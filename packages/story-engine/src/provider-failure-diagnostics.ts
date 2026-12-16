@@ -1,9 +1,35 @@
-import { providerRejectionKeyword, providerRejectionMessage, providerRejectionSignal, type ProviderRejection, openRouterErrorTypeSchema, providerFailureEvidenceSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { manifestCodeSchema, providerRejectionKeyword, providerRejectionMessage, providerRejectionSignal, type ProviderRejection, openRouterErrorTypeSchema, providerFailureEvidenceSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 
 const codes = new Set(["rate_limit_exceeded", "provider_overloaded", "provider_unavailable", "in_flight_budget_exhausted", "weight_exceeds_budget", "insufficient_credits", "invalid_api_key", "permission_denied"]);
 const sources = new Set(["openrouter_platform", "upstream_provider", "upstream_provider_shared_pool", "openrouter_in_flight_budget", "openrouter_key_limit", "openrouter_credits"]);
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+const manifestAuth = { reason: "authentication", route: "authentication", code: "provider_authentication_failed", status: 401 } as const;
+const manifestQuota = { reason: "quota", route: "authentication", code: "provider_account_limit", status: 402 } as const;
+const manifestRate = { reason: "rate", route: "rate_limit", code: "provider_rate_limited", status: 429 } as const;
+const manifestUnavailable = { reason: "unavailable", route: "provider_unavailable", code: "provider_route_unavailable", status: 503 } as const;
+const manifestInvalid = { reason: "invalid", route: "unknown", code: "provider_invalid_prompt", status: 400 } as const;
+
+const manifestFailures = {
+  M001: manifestAuth, M002: manifestAuth, M003: manifestAuth, M004: manifestAuth, M005: manifestAuth,
+  M100: manifestAuth, M101: manifestUnavailable, M102: manifestAuth,
+  M200: manifestQuota, M201: manifestRate, M202: manifestRate, M203: manifestRate, M204: manifestQuota,
+  M300: manifestInvalid, M301: manifestInvalid,
+  M302: { reason: "model", route: "model_unavailable", code: "provider_model_unavailable", status: 404 },
+  M303: manifestUnavailable, M500: manifestUnavailable,
+  manifest_auth: manifestAuth, PLAN_LIMIT_REQUESTS: manifestQuota, fallback_exhausted: manifestUnavailable
+} as const;
+
+/** Manifest can deliver a gateway rejection as an SDK error or as assistant text. */
+export function manifestRejection(headers: Headers, payload: unknown) {
+  const error = record(record(payload).error);
+  const message = typeof payload === "string" ? payload : error.message;
+  const marker = typeof message === "string" ? /^\[🦚 Manifest (M\d{3})\]/u.exec(message.trimStart())?.[1] : undefined;
+  const exhausted = headers.get("x-manifest-fallback-exhausted") === "true";
+  const manifestCode = exhausted ? "fallback_exhausted" : manifestCodeSchema.safeParse(marker ?? error.code).data;
+  return manifestCode ? { ...manifestFailures[manifestCode], manifestCode } : null;
 }
 
 const ACCOUNT_LIMITS = new Set([

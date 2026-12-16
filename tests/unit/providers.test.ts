@@ -84,6 +84,62 @@ function createTestProviderTransport(fetcher: typeof fetch): ProviderTransport {
 
 afterEach(() => vi.restoreAllMocks());
 
+describe("Manifest gateway failures", () => {
+  const target = { ...profile, baseUrl: "https://manifest.test/v1", providerType: "manifest", model: "auto" } as const;
+  const request = { systemPrompt: "system", input: "input" };
+
+  it.each(["M201", "M202", "M203"])("passes %s through the normal HTTP 429 retry path", async marker => {
+    const transport = createTestProviderTransport(async () => Response.json({ error: {
+      message: `[🦚 Manifest ${marker}] PRIVATE_PROMPT`, type: "rate_limit_error", code: "untrusted_PRIVATE"
+    } }, { status: 429, headers: { "Retry-After": "2", "X-Manifest-Provider": "manifest" } }));
+    const error = await callTextProvider(target, request, transport).catch(e => e);
+    expect(error).toMatchObject({ code: "provider_rate_limited", statusCode: 429, retryAfterMs: 2000,
+      providerFailure: { reason: "rate_limit", retryAfterMs: 2000, rejection: { manifestCode: marker } } });
+    expect(error.retryable).not.toBe(false);
+    expect(error.message).toContain(marker);
+    expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
+  });
+
+  it.each([
+    [402, "[🦚 Manifest M204] PRIVATE", "PLAN_LIMIT_REQUESTS", "M204"],
+    [402, "PRIVATE", "PLAN_LIMIT_REQUESTS", "PLAN_LIMIT_REQUESTS"],
+    [401, "[🦚 Manifest M004] PRIVATE", "manifest_auth", "M004"]
+  ] as const)("reports safe Manifest discovery failures for %s %s", async (status, message, code, marker) => {
+    const transport = createTestProviderTransport(async () => Response.json({ error: { message, code } }, { status }));
+    const error = await discoverModels(target, transport).catch(e => e);
+    expect(error).toMatchObject({ statusCode: status, retryable: false,
+      code: status === 402 ? "provider_account_limit" : "provider_authentication_failed",
+      providerFailure: { rejection: { manifestCode: marker } } });
+    expect(error.message).toContain(marker);
+    expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
+  });
+
+  it.each([
+    ["fallback_exhausted", {}],
+    ["PRIVATE_UPSTREAM", { "X-Manifest-Fallback-Exhausted": "true" }]
+  ] as const)("recognizes an exhausted chain even when Manifest preserves %s", async (code, headers) => {
+    const transport = createTestProviderTransport(async () => Response.json({ error: {
+      type: "invalid_request_error", code, message: "PRIVATE_PROMPT"
+    } }, { status: 400, headers }));
+    const error = await callTextProvider(target, request, transport).catch(e => e);
+    expect(error).toMatchObject({ code: "provider_route_unavailable", statusCode: 400,
+      providerFailure: { reason: "provider_unavailable", rejection: { manifestCode: "fallback_exhausted" } } });
+    expect(error.message).toContain("fallback_exhausted");
+    expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
+  });
+
+  it("reports the harness authentication code without forwarding the key or provider message", async () => {
+    const transport = createTestProviderTransport(async () => Response.json({ error: {
+      type: "authentication_error", code: "manifest_auth", message: "[🦚 Manifest M005] mnfst_PRIVATE PRIVATE_PROMPT"
+    } }, { status: 401 }));
+    const error = await callTextProvider(target, request, transport).catch(e => e);
+    expect(error).toMatchObject({ code: "provider_authentication_failed", statusCode: 401, retryable: false,
+      providerFailure: { reason: "authentication", rejection: { manifestCode: "M005" } } });
+    expect(error.message).toContain("M005");
+    expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
+  });
+});
+
 describe("text provider adapters", () => {
   it("returns typed HTTP retry metadata and forbids hidden response-format retries for authoring", async () => {
     const openAiProfile: TextProviderProfile = {

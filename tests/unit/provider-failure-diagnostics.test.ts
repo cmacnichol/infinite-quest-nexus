@@ -30,6 +30,20 @@ describe("bounded provider failure evidence", () => {
       providerFailure: projectProviderFailure(evidence) });
     expect(JSON.stringify(result)).not.toMatch(/PRIVATE_CANARY|Known Provider|upstreamCode|rateLimit/);
   });
+  it("projects only known Manifest gateway codes with a failed generation", () => {
+    const project = (manifestCode: string) => projectGenerationFailureDiagnostic({
+      version: 1, category: "provider_rejection", code: "provider_rate_limited",
+      phase: "story_generation", attemptNumber: 1, occurredAt: evidence.observedAt,
+      providerFailure: { ...evidence, rejection: { reason: "rate", manifestCode } }
+    });
+    const result = project("M203");
+    expect(result?.providerFailure).toMatchObject({ reason: "rate_limit", manifestCode: "M203" });
+    expect(providerFailureProjectionSchema.safeParse(result?.providerFailure).success).toBe(true);
+    expect(JSON.stringify(result)).not.toMatch(/Known Provider|upstreamCode|rateLimit|rejection/);
+    for (const value of ["M203 PRIVATE", "mnfst_PRIVATE", "M999"]) {
+      expect(project(value)?.providerFailure).toEqual(projectProviderFailure(evidence));
+    }
+  });
   it("bounds serialized UTF-8 evidence and rejects unsafe counters", () => {
     expect(providerFailureEvidenceSchema.safeParse({ ...evidence, observedAt: `2026-10-03T14:00:00.${"0".repeat(4096)}Z` }).success).toBe(false);
     expect(projectProviderFailureEvidence({ ...evidence, rateLimit: { limit: Number.MAX_SAFE_INTEGER + 1, remaining: 0, resetAt: null } })).toBeNull();

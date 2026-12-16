@@ -1,6 +1,8 @@
 import { manifestIdentifier, manifestRoutingSchema, type ManifestRouting } from "../../../../contracts/src/manifest-routing.js";
+import { manifestCodeSchema } from "../../../../contracts/src/provider-failure.js";
+import type { TextStreamEvent } from "./wire.js";
 import { readSseFrames } from "./sse-framer.js";
-import { responseIdleLimit } from "../../provider-http.js";
+import { manifestError, responseIdleLimit } from "../../provider-http.js";
 import { readBoundedResponseText } from "../../provider-response.js";
 
 export function manifestHeaders(headers: Headers, apiKey?: string): ManifestRouting | undefined {
@@ -14,6 +16,29 @@ export function manifestHeaders(headers: Headers, apiKey?: string): ManifestRout
   const exhausted = headers.get("x-manifest-fallback-exhausted");
   if (exhausted === "true" || exhausted === "false") route.fallbackExhausted = exhausted === "true";
   return manifestRoutingSchema.safeParse(route).data;
+}
+
+const markers = manifestCodeSchema.options.filter(code => code.startsWith("M")).map(code => "[🦚 Manifest " + code + "]");
+
+/** Hold only an ambiguous prefix. The error text must never reach partial narration or the chunk callback. */
+export function manifestStreamPrefix(response: Response) {
+  const pending: string[] = [];
+  let prefix = "";
+  let failure: ReturnType<typeof manifestError> = null;
+  return {
+    get failure() { return failure; },
+    read(event: TextStreamEvent): TextStreamEvent {
+      if (event.delta) {
+        pending.push(event.delta);
+        prefix += prefix ? event.delta : event.delta.trimStart();
+      }
+      if (!event.terminal && markers.some(marker => marker.startsWith(prefix) && marker !== prefix)) {
+        return { ...event, delta: "" };
+      }
+      failure = manifestError(response, prefix, "sse_error", false);
+      return { ...event, delta: "", deferredDeltas: failure ? [] : pending };
+    }
+  };
 }
 
 /** Only a finite local explanation can leave this boundary, even for a malformed gateway reply. */
@@ -54,5 +79,6 @@ export async function rejectManifestBlock(response: Response): Promise<void> {
     idle?.stop();
     void response.body?.cancel().catch(() => undefined);
   }
-  throw new ManifestBlockError(provider, reason);
+  const source = response.headers.get("content-type")?.includes("event-stream") ? "sse_error" : "http_error";
+  throw manifestError(response, reason, source, false) ?? new ManifestBlockError(provider, reason);
 }

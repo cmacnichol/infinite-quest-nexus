@@ -50,7 +50,7 @@ const partialJson = `{\"narration\":\"Mira reaches the observatory.\",\"scratchp
 const successfulRpgAssessment = JSON.stringify({ stat_id: "insight", difficulty_modifier: 0, rationale: "The archive must be studied carefully.", favorable_outcome: "Mira recognizes the lantern's old signal.", setback_outcome: "Dust obscures the archive's first clue." });
 
 type FixtureProvider = "manifest" | "openrouter" | "openai_compatible" | "openai" | "anthropic";
-type Scenario = "manifest_block" | "manifest_success" | "explicit_refusal" | "filtered" | "filtered_stream" | "policy_stream" | "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
+type Scenario = "manifest_rate" | "manifest_block" | "manifest_success" | "explicit_refusal" | "filtered" | "filtered_stream" | "policy_stream" | "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
 const successfulStory = JSON.stringify({ narration: "Mira reaches the observatory.", choices: ["Wait.", "Listen.", "Enter.", "Leave."], custom_action_suggestion: "Study the lantern.", scratchpad: "private fixture", tracker_updates: [], image_prompt: "", continuity_summary: "Mira reaches the observatory.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] });
 const duplicateChoiceStory = JSON.stringify({ ...JSON.parse(successfulStory), choices: ["Wait.", "Wait.", "Enter.", "Leave."] });
 const successfulChoiceRepair = JSON.stringify({ choices: ["Search the archive.", "Follow the lantern.", "Call for the archivist.", "Leave a marker."], custom_action_suggestion: "Study the constellation chart." });
@@ -206,6 +206,12 @@ integration("response-contract provider failures", () => {
           return;
         }
         requestBodies.push(body);
+        if (scenario === "manifest_rate") {
+          response.writeHead(429, { "content-type": "application/json", "retry-after": "2" });
+          response.end(JSON.stringify({ error: { type: "rate_limit_error", code: "rate_limit_exceeded",
+            message: "[🦚 Manifest M203] Too many concurrent requests " + canary } }));
+          return;
+        }
         if (scenario === "manifest_block" || scenario === "manifest_success") {
           const block = scenario === "manifest_block";
           const stream = JSON.parse(body).stream;
@@ -948,8 +954,22 @@ integration("response-contract provider failures", () => {
     expect(await authority(value.campaignId)).toEqual(before);
     const job = await publicFailure(value.job.id);
     expect(job).toMatchObject({ status: "failed", partialNarration: null, resultTurnId: null,
-      failureDiagnostic: { code: "provider_account_limit", message: expect.stringMatching(/spending limit/) },
+      failureDiagnostic: { code: "provider_account_limit", message: expect.stringMatching(/spending limit/),
+        providerFailure: { manifestCode: "M200", httpStatus: 200 } },
       responseFormat: { manifestRouting: { tier: "simple", provider: "manifest" } } });
+    expect(JSON.stringify((await pool.query("SELECT * FROM generation_jobs WHERE id=$1", [value.job.id])).rows)).not.toContain(canary);
+  }, 60_000);
+
+  it("keeps a Manifest 429 without routing headers on the failed job and leaves the turn unchanged", async () => {
+    scenario = "manifest_rate";
+    const value = await fixture("legacy", false, true, "model", { providerType: "manifest", unverified: true });
+    const before = await authority(value.campaignId);
+    await executeOnce(value);
+    expect(requestBodies).toHaveLength(1);
+    expect(await authority(value.campaignId)).toEqual(before);
+    expect(await publicFailure(value.job.id)).toMatchObject({ status: "failed", partialNarration: null, resultTurnId: null,
+      failureDiagnostic: { code: "provider_rate_limited",
+        providerFailure: { manifestCode: "M203", httpStatus: 429, reason: "rate_limit", retryAfterMs: 2000 } } });
     expect(JSON.stringify((await pool.query("SELECT * FROM generation_jobs WHERE id=$1", [value.job.id])).rows)).not.toContain(canary);
   }, 60_000);
 

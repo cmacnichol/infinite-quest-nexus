@@ -140,6 +140,27 @@ async function installRecoveryApi(page: Page, options: { failureDiagnostic?: { c
   return { ...payloads, requests, writes };
 }
 
+test("Manifest gateway concurrency guidance survives reloading a failed Story", async ({ page }) => {
+  const payloads = await installRecoveryApi(page, { liveFailure: true, legacyDiagnostic: true,
+    responseFormat: { savedPolicy: "legacy", effectiveMode: "legacy", preflight: "selected", requestedModel: "auto" },
+    failureDiagnostic: {
+      code: "provider_rate_limited", message: "The provider rate limit was reached. Wait before retrying.",
+      providerFailure: { version: 1, source: "http_error", httpStatus: 429, upstreamStatus: null, reason: "rate_limit",
+        manifestCode: "M203", limitSource: "unknown", retryAfterMs: null, retryAt: null }
+    }
+  });
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await page.goto(`${webNextOrigin}/app/story/${payloads.campaignId}`);
+  const recovery = page.locator("[data-story-recovery]");
+  await expect(recovery).toContainText("Manifest M203. Too many requests are in progress.");
+  await page.reload();
+  await expect(recovery).toContainText("Manifest M203. Too many requests are in progress.");
+  await expect(recovery).not.toContainText("did not identify");
+  await expect(page.locator("body")).not.toContainText(PRIVATE_CANARY);
+  expect(payloads.requests.filter(value => value.startsWith("POST "))).toEqual([]);
+  await captureEvidence(page, { path: "test-results/manifest-errors/story.png", fullPage: true, animations: "disabled" });
+});
+
 for (const [source, message, retryAt, timing] of [
   ["upstream_provider", "An upstream provider reported a rate limit.", "2099-10-03T14:14:37.000Z", "Provider suggested retry time:"],
   ["unknown", "The provider did not identify which limit was reached.", "2020-10-03T14:14:37.000Z", "The suggested wait has elapsed; you can retry."]
