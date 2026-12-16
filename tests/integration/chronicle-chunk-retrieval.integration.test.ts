@@ -187,7 +187,8 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     queries: string[],
     providerRole: "embedding" | "text" = "embedding",
     configuredDimensions: number | null = 2,
-    embedBatches: string[][] = []
+    embedBatches: string[][] = [],
+    responseVector: (document: string, index: number) => number[] = () => [1, 0]
   ) {
     return createPostgresChronicleGenerationTransactionPort({
       embeddings: {
@@ -210,7 +211,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
             providerType: "openai_compatible",
             configuration: configuredDimensions === null ? {} : { embeddingDimensions: configuredDimensions },
             async embed(documents: readonly string[]) {
-              return { embeddings: documents.map(() => [1, 0]), responseId: "unused", usage: {}, reportedCost: null };
+              return { embeddings: documents.map(responseVector), responseId: "unused", usage: {}, reportedCost: null };
             }
           };
         },
@@ -1813,6 +1814,27 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       [fixture.campaignId]
     );
     expect(cached.rows[0]?.count).toBe("0");
+  });
+
+  it("avoids partial query cache writes when a later vector has incompatible dimensions", async () => {
+    const { fixture, providerId } = await configuredFixture("partial query cache");
+    const content = "The amber lantern marks the safe archive crossing.";
+    const turnId = await turn(fixture, 1, "Open the gate.", content);
+    const memory = await parent(fixture, { turnId, kind: "turn_fiction", ordinal: 1, content });
+    await embeddedChunk(fixture, providerId, {
+      parentId: memory.id, parentContentHash: memory.contentHash, kind: "turn_narration", content, vector: [1, 0]
+    });
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [fixture.campaignId]);
+    const queries: string[] = [];
+    const generation = transaction(providerId, queries, "embedding", 2, [], (_, index) => index ? [1, 0, 0] : [1, 0]);
+    const request = { ...fixture, request: { budgetTokens: 4096, compression: "auto" as const, query: "Search the archive.", recentTurns: 1 } };
+    const preview = await generation.buildContextPreview(pool, request);
+    expect(queries.length).toBeGreaterThan(1);
+    expect(preview.retrieval).toMatchObject({ semanticAvailable: false });
+    const cached = await pool.query("SELECT id FROM chronicle_query_embedding_cache WHERE campaign_id=$1", [fixture.campaignId]);
+    expect(cached.rows).toHaveLength(0);
+    const recovered = await transaction(providerId, []).buildContextPreview(pool, request);
+    expect(recovered.retrieval).toMatchObject({ semanticAvailable: true });
   });
 
   it("treats a stale incompatible cached chunk query vector as a miss and replaces it from the provider", async () => {

@@ -880,11 +880,21 @@ function parseVector(value: unknown): readonly number[] | null {
   return parsed;
 }
 
+function validateQueryBatch(
+  vectors: readonly (readonly number[])[],
+  count: number,
+  expectedDimensions: number | null
+): readonly (readonly number[])[] {
+  if (vectors.length !== count) throw new Error("Embedding provider returned an incomplete Chronicle query batch.");
+  const dimensions = expectedDimensions ?? vectors[0]?.length ?? null;
+  return Array.from(vectors, (vector) => requireUsableQueryVector(vector, dimensions));
+}
+
 function requireUsableQueryVector(
   vector: readonly number[] | null | undefined,
   expectedDimensions: number | null
 ): readonly number[] {
-  if (!vector?.length || !vector.every(Number.isFinite)) {
+  if (!Array.isArray(vector) || !vector.length || vector.length > 16_000 || !vector.every(Number.isFinite)) {
     throw new Error("Embedding provider returned an invalid Chronicle query vector.");
   }
   if (expectedDimensions !== null && vector.length !== expectedDimensions) {
@@ -1089,6 +1099,7 @@ async function applyContextSemanticRelevance(
     if (missed.length) {
       embeddingRequests = 1;
       const result = await dependencies.embeddings.embed(provider, missed.map((index) => `${prefixes.queryPrefix}${queries[index]!.query}`));
+      const validVectors = validateQueryBatch(result.embeddings, missed.length, expectedDimensions);
       costId = await dependencies.embeddings.recordCost(client, provider, {
         ownerUserId: scope.ownerUserId,
         campaignId: scope.campaignId,
@@ -1097,8 +1108,6 @@ async function applyContextSemanticRelevance(
           : {}),
         operation: scope.costAttribution?.operation ?? "context_preview_embedding"
       }, result);
-      if (result.embeddings.length !== missed.length) throw new Error("Incomplete Chronicle query embedding batch.");
-      const validVectors = result.embeddings.map((value) => requireUsableQueryVector(value, expectedDimensions));
       auditTrace = { ...auditTrace, providerCallOutcome: "succeeded", queryEmbeddingRequests: embeddingRequests };
       for (let index = 0; index < missed.length; index += 1) {
         const position = missed[index]!;
@@ -2015,6 +2024,7 @@ async function applyChunkedRankFusion(
             provider,
             missedIndexes.map((index) => `${prefixes.queryPrefix}${variants[index]!.query}`)
           );
+          const validVectors = validateQueryBatch(result.embeddings, missedIndexes.length, expectedDimensions);
           const costId = await dependencies.embeddings.recordCost(client, provider, {
             ownerUserId: scope.ownerUserId,
             campaignId: scope.campaignId,
@@ -2024,12 +2034,9 @@ async function applyChunkedRankFusion(
             operation: scope.costAttribution?.operation ?? "context_preview_embedding"
           }, result);
           if (costId) costIds.push(costId);
-          if (result.embeddings.length !== missedIndexes.length) {
-            throw new Error("Embedding provider returned an incomplete Chronicle query batch.");
-          }
           for (let resultIndex = 0; resultIndex < missedIndexes.length; resultIndex += 1) {
             const variantIndex = missedIndexes[resultIndex]!;
-            const vector = requireUsableQueryVector(result.embeddings[resultIndex], expectedDimensions);
+            const vector = validVectors[resultIndex]!;
             queryVectors[variantIndex] = vector;
             await cache.putQueryEmbedding(scope, cacheKeys[variantIndex]!, vector);
           }
