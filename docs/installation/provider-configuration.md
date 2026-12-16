@@ -102,10 +102,24 @@ identity and use the text profile's server-side credential authority.
 
 For new turns with **Require verified schema** and native execution admission enabled, the writer needs a whole Story response for recovery. Streaming profiles also need a streamed Story response with the same schema hash. Storyteller needs `choices` for choice repair. Game needs `rpg_assessment`, `event_trigger_before`, `event_trigger_after`, `scene_coverage` and `event_coverage`. With continuity review enabled, verify `continuity_review` for the reviewer, which defaults to the writer. Jobs already in the queue keep their original set of operations.
 
-Model discovery is advisory. Its process-local cache expires after 24 hours;
-**Refresh endpoint** requests fresh discovery. Saving or editing a form cannot
-create verified schema support. Unsaved configuration changes leave capability
-status unknown until compatible server evidence is available.
+A successful model list is cached for 24 hours per process. **Refresh endpoint**
+requests fresh discovery. A valid empty inventory is different from an HTML
+login form, malformed JSON or an unrecognized reply. These invalid responses
+fail discovery and are never cached as healthy inventories.
+
+[OpenAI checks model-read access separately](https://developers.openai.com/api/docs/guides/rbac/).
+If a direct OpenAI or OpenAI-compatible text profile receives HTTP 403 or 404
+when listing models, Settings reports the listing restriction. Enter the exact
+model ID and set conservative context and output limits. New turns can use
+those limits without a listing. **Require verified schema** still needs current
+probe records for the same route, model, operation, schema and delivery mode.
+An explicit negative capability still takes precedence. Invalid credentials,
+blocked destinations and malformed lists stop preparation. Presets and
+OpenRouter retain their own discovery requirements.
+
+The compatible smoke command reports an unavailable list as a failed check and
+still runs the direct requests. Review each step and any resulting records
+before installation. Saving an edited form cannot verify schema support.
 
 Runtime roles load an operator-reviewed JSON array from the optional
 `TEXT_SCHEMA_VERIFICATION_FILE` environment setting at startup. With no setting,
@@ -284,7 +298,7 @@ After System Import:
 
 1. Review the disabled-provider count in the durable Import Report.
 2. Supply the destination credential for each text, image, and embedding profile independently.
-3. Verify endpoint health **and model discovery** for each profile. Confirm the selected model still supports the intended role.
+3. Verify endpoint health and model discovery. For restricted text listings, follow the [direct model checks](#operator-verification-records) and confirm the configured limits.
 4. Explicitly enable the profile and review assignments before generating or rebuilding.
 5. Rebuild Chronicle indexes only after the embedding profile, model, dimensions, and prefix protocol are correct.
 

@@ -63,7 +63,7 @@ type ProviderApiComposition = Readonly<{
     eligibilityV2?(input: Omit<ResponseFormatEligibilityV2Input, "verifications">): Readonly<{
       status: string; reason: string; verification: Readonly<{ verifiedAt: string; expiresAt: string }> | null
     }>;
-    eligibility(input: Readonly<{ advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible" | "lmstudio"; endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1"; operation: ResponseSchemaOperation; schemaHash: string; streaming: boolean; now: string; nativeOpenTrackerObjects: boolean }>): Readonly<{ status: string; reason: string; verification: Readonly<{ verifiedAt: string; expiresAt: string }> | null }>;
+    eligibility(input: Readonly<{ advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible" | "lmstudio"; endpointIdentity: string; apiRootIdentity?: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1"; operation: ResponseSchemaOperation; schemaHash: string; streaming: boolean; now: string; nativeOpenTrackerObjects: boolean }>): Readonly<{ status: string; reason: string; verification: Readonly<{ verifiedAt: string; expiresAt: string }> | null }>;
   }>;
   transaction<T>(work: (binding: Readonly<{
     application: ProviderApplication;
@@ -86,7 +86,7 @@ function explainVerificationPolicy(
   const routeConfigHash = capabilityRouteConfigHash({
     ...profile.configuration, textResponseFormatPolicy: policy === "auto" ? "required" : "auto"
   });
-  const alternate = { providerType, endpointIdentity: providerEndpointIdentity(profile.baseUrl), model,
+  const alternate = { providerType, endpointIdentity: providerEndpointIdentity(profile.baseUrl), ...openAiProbeIdentity(providerType, profile.baseUrl), model,
     advertisement: advertisement ?? null, routeConfigHash, now: capabilities.now?.() ?? new Date().toISOString() } as const;
   return (reason: string, operation: ResponseSchemaOperation, streaming: boolean) => {
     if (reason !== "missing_verification") return reason;
@@ -135,7 +135,7 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
         schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
     }
     const schema = getProviderOutputSchema(operation);
-    const result = supportedProvider ? capabilities.eligibility({ advertisement: advertisement ?? null, providerType: profile.providerType, endpointIdentity, model, routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v1", operation, schemaHash: schema.schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString(), nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects }) : { status: "unknown", reason: "discovery_unavailable", verification: null };
+    const result = supportedProvider ? capabilities.eligibility({ advertisement: advertisement ?? null, providerType: profile.providerType, endpointIdentity, ...probeIdentity, model, routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v1", operation, schemaHash: schema.schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString(), nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects }) : { status: "unknown", reason: "discovery_unavailable", verification: null };
     return { operation, streaming, status: result.status, reason: explain(result.reason, operation, streaming), schemaVersion: schema.version, schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
   });
   return { version: 1 as const, model, expectedRegistryDigest: capabilities.registryDigest, advertisedAt: advertisement?.discoveredAt ?? null, operations };

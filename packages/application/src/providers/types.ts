@@ -225,6 +225,8 @@ export type ProviderModelInventoryRequest = OwnerScope & Readonly<{
   providerRole: ProviderRole;
   /** Explicit operator/API discovery may replace cached metadata. */
   refresh?: boolean;
+  /** Internal execution only. A direct model can use the profile budget when the model list is restricted. */
+  directModel?: string;
 }>;
 
 /** Minimal cancellation shape without coupling the framework-free application package to DOM or Node types. */

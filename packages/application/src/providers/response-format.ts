@@ -29,6 +29,7 @@ export type ResponseFormatSelection = "legacy" | "json_object" | "json_schema" |
 export type ResponseFormatEligibilityInput = Readonly<{
   advertisement: ModelParameterAdvertisement | null; providerType: ResponseContractProviderType;
   endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1";
+  apiRootIdentity?: string | undefined;
   operation: ResponseSchemaOperation; schemaHash: string; streaming: boolean; now: string; verifications: readonly SchemaVerification[];
   nativeOpenTrackerObjects?: boolean;
 }>;
@@ -39,14 +40,23 @@ function verifiedAnswer<T extends SchemaVerification | SchemaVerificationV2>(rec
   return (record.providerType !== "lmstudio" && record.providerType !== "openai_compatible") || record.visibleAnswer === true;
 }
 
+export function isExplicitResponseModel(model: string): boolean {
+  return Boolean(model.trim()) && !/(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(model.trim());
+}
+
+function matchesEndpoint(input: ResponseFormatEligibilityInput | ResponseFormatEligibilityV2Input, endpointIdentity: string): boolean {
+  return endpointIdentity === input.endpointIdentity || ((input.providerType === "openai" || input.providerType === "openai_compatible")
+    && endpointIdentity === input.apiRootIdentity);
+}
+
 export function resolveResponseFormatEligibility(input: ResponseFormatEligibilityInput): ResponseFormatEligibility {
-  if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
+  if (!isExplicitResponseModel(input.model) || !input.endpointIdentity.trim()) return { status: "unknown", reason: "unresolved_model", verification: null };
   const advertised = modelParameterNames(input.advertisement?.supportedParameters);
   const blocked = advertisementBlocks(input.providerType, advertised);
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
-    && verification.endpointIdentity === input.endpointIdentity && verification.model === input.model
+    && matchesEndpoint(input, verification.endpointIdentity) && verification.model === input.model
     && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol
     && verification.operation === input.operation && verification.schemaHash === input.schemaHash
     && verification.streaming === input.streaming && (input.operation !== "story" || verification.nativeOpenTrackerObjects));
@@ -54,7 +64,7 @@ export function resolveResponseFormatEligibility(input: ResponseFormatEligibilit
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
   if (!matching) return { status: advertised ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
   const { visibleAnswer: _provenance, ...verification } = matching;
-  return { status: "verified", reason: "verified", verification };
+  return { status: "verified", reason: "verified", verification: { ...verification, endpointIdentity: input.endpointIdentity } };
 }
 
 export function selectResponseFormat(policy: TextResponseFormatPolicy | undefined, eligibility: ResponseFormatEligibility): ResponseFormatSelection {
@@ -94,15 +104,13 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
       return { status: "unsupported", reason: "schema_incompatible", verification: null };
     }
   }
-  if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
+  if (!isExplicitResponseModel(input.model) || !input.endpointIdentity.trim()) return { status: "unknown", reason: "unresolved_model", verification: null };
   const advertised = modelParameterNames(input.advertisement?.supportedParameters);
   const blocked = advertisementBlocks(input.providerType, advertised);
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
-    && (verification.endpointIdentity === input.endpointIdentity
-      || ((input.providerType === "openai" || input.providerType === "openai_compatible")
-        && verification.endpointIdentity === input.apiRootIdentity))
+    && matchesEndpoint(input, verification.endpointIdentity)
     && verification.model === input.model
     && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol
     && verification.operation === input.operation && verification.schemaHash === input.schemaHash

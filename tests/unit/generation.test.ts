@@ -147,7 +147,8 @@ describe("generation contracts", () => {
 
     it.each([
       "https://user:private@example.test/v1", "https://example.test/v1?tenant=private",
-      "https://example.test/v1#private", "https://example.test/v1?", "http://example.test/#"
+      "https://example.test/v1#private", "https://example.test/v1?", "http://example.test/#",
+      "https://@gateway.test", "https:///gateway.test", "https://gateway.test:99999", "http://host\\@other.test"
     ])("rejects URL credentials, queries and fragments on create, test and edit (%#)", (baseUrl) => {
       for (const result of [
         providerProfileInputSchema.safeParse({ name: "Direct", providerType: "openai", baseUrl }),

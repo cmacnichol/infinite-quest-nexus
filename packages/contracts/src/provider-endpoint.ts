@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { providerEndpointIdentity } from "./provider-capability-identity.js";
 
+const httpUrl = z.url({ protocol: /^https?$/ });
+
 /** Only the transport may append operation paths and request parameters. */
-export const providerBaseUrlSchema = z.string().trim().refine((value) => {
-  if (!/^https?:\/\/[^/]/.test(value) || /[?#\\\s]/.test(value) || !URL.canParse(value)) return false;
-  const url = new URL(value);
-  return !url.username && !url.password && !/^https?:\/\/[^/]*@/.test(value);
-}, "Base URL must use HTTP or HTTPS without credentials, query or fragment.");
+export const providerBaseUrlSchema = z.string().trim().refine((value) =>
+    /^https?:\/\/[^/]/.test(value) && !/[?#\\\s]/.test(value)
+      && !/^https?:\/\/[^/]*@/.test(value) && httpUrl.safeParse(value).success,
+  "Base URL must use HTTP or HTTPS without credentials, query or fragment.");
 
 /** OpenAI and compatible routes share the same effective versioned path. */
 export function openAiApiRoot(baseUrl: string): string {
