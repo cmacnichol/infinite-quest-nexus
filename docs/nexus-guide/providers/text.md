@@ -60,6 +60,8 @@ Anthropic and OpenAI do not send a cost with a response and do not list prices w
 - Leave a cache price empty only for a model that does not use the prompt cache. A call that reads from or writes to the cache, and has no price for it, shows no cost rather than a guessed one.
 - To change a price, edit the row and save the profile. To clear it, choose **Remove** and save. A price applies to calls made after the save; recorded costs keep the price they were computed with. Changing a price does not interrupt a turn that is queued.
 
+Entered prices require valid input and output counts. A reported zero is valid. If a count is missing or the usage details conflict, Nexus keeps the available counts and leaves the cost unknown. A valid charge from the provider takes precedence even with partial usage. Missing cost information never blocks a turn.
+
 Nexus computes the cost of each call from the token counts the provider reports: input that was not read from or written to the cache at the input price, cache reads and cache writes at their own prices, and output at the output price. No token is charged twice. A call that fails after the provider reported its usage is costed the same way, as a reported cost is kept for a failed call.
 
 Prices are a Portable Setting: they are kept with the profile in a System Archive and restored by System Import. They are not shown on a profile whose provider reports its own cost.

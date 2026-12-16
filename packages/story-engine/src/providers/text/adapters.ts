@@ -44,8 +44,8 @@ export async function callTextProvider(
     || matchesOpenAiModel(providerEndpointIdentity(profile.baseUrl), profile.model, returned);
   try {
     const result = await textProviderAdapterFor(profile, request).execute(profile, request, transport);
-    return result.reportedCost || result.usageReported === false || !priceApplies(result.returnedModel)
-      ? result : { ...result, reportedCost: enteredPriceCost(price, result.usage) };
+    return result.reportedCost || result.invalidPricingCounts || !result.observedUsage || !priceApplies(result.returnedModel)
+      ? result : { ...result, reportedCost: enteredPriceCost(price, result.observedUsage) };
   } catch (error) {
     if (!priceApplies((error as { returnedModel?: unknown } | null)?.returnedModel)) throw error;
     throw withEnteredPriceCost(error, price);
@@ -60,9 +60,8 @@ export async function callTextProvider(
  */
 function withEnteredPriceCost(error: unknown, price: ModelPrice): unknown {
   if (!error || typeof error !== "object") return error;
-  const source = error as { observedUsage?: unknown; observedReportedCost?: unknown };
-  const usage = source.observedUsage as { inputTokens?: unknown; outputTokens?: unknown } | null | undefined;
-  if (source.observedReportedCost || !usage || typeof usage.inputTokens !== "number" || typeof usage.outputTokens !== "number") return error;
-  const cost = enteredPriceCost(price, usage as Parameters<typeof enteredPriceCost>[1]);
+  const source = error as Pick<ProviderResult, "observedUsage" | "invalidPricingCounts"> & { observedReportedCost?: unknown };
+  if (source.observedReportedCost || source.invalidPricingCounts || !source.observedUsage) return error;
+  const cost = enteredPriceCost(price, source.observedUsage);
   return cost ? Object.assign(error, { observedReportedCost: cost }) : error;
 }

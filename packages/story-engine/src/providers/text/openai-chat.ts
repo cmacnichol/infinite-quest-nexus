@@ -8,7 +8,7 @@ import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "..
 import { PreparedResponseContractError, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
-import { limitReason, observedProviderUsage, reportedCacheTokens, reportedProviderCost } from "../../provider-usage.js";
+import { limitReason, observedProviderUsage, reportedProviderCost, resultUsage } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { openAiChatWire } from "./openai-chat-wire.js";
 import { jsonObjectPreference, rejectsJsonObject } from "./json-object-support.js";
@@ -101,6 +101,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     return content;
   };
   let response: Response | undefined;
+  let rejectedUsage: unknown;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
   let providerFailure: ProviderFailureEvidenceV1 | undefined;
@@ -148,6 +149,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     }
     let bodyStatus: "parsed" | "absent" | "malformed" = text ? "parsed" : "absent";
     const parsed = text ? (() => { try { return JSON.parse(text) ?? {}; } catch { bodyStatus = "malformed"; return {}; } })() : {};
+    rejectedUsage = parsed.usage;
     const rejection = permanentProviderError(parsed, response.status);
     if (rejection) throw Object.assign(rejection, {
       ...responseContractEvidence(response, parsed), diagnosticCode: rejection.code === "provider_refusal" ? "provider_refusal" : null,
@@ -156,6 +158,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     });
     if (!retry && preference && rejectsJsonObject(response.status, bodyStatus === "malformed" ? text : parsed)
       && JSON.parse(prepared.body).response_format?.type === "json_object") {
+      rejectedUsage = undefined;
       preference.remember();
       prepared = withoutFormat();
       response = await send(prepared);
@@ -230,9 +233,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       Object.assign(error, { ...evidence, observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       throw error;
     }
-    const usageObj = allData.findLast((item) => item.usage)?.usage || finalData.usage || {};
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
-    content = completedContent(content, finishReason, usageObj);
+    content = completedContent(content, finishReason, streamUsage);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
     const modelInstanceId = checkModels ? evidence.returnedModel ?? ""
       : String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
@@ -245,15 +247,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       returnedModel: checkModels ? evidence.returnedModel
         : safeObservedIdentity(allData.map((item) => item.model).find(Boolean)) ?? safeObservedIdentity(finalData.model),
       returnedProviderRoute: safeObservedIdentity(allData.map((item) => item.provider).find(Boolean)) ?? safeObservedIdentity(finalData.provider),
-      usage: {
-        inputTokens: Number(usageObj.prompt_tokens || 0),
-        outputTokens: Number(usageObj.completion_tokens || 0),
-        totalTokens: Number(usageObj.total_tokens || 0),
-        ...reportedCacheTokens(usageObj)
-      },
-      usageReported: allData.some((item) => item.usage && typeof item.usage === "object") || Boolean(finalData.usage && typeof finalData.usage === "object"),
-      observedUsage: observedProviderUsage(usageObj),
-      reportedCost: reportedProviderCost(usageObj),
+      ...resultUsage({ observedUsage: observedProviderUsage(streamUsage) }),
+      reportedCost: reportedProviderCost(streamUsage),
       rawMetadata: { model: modelInstanceId, provider: finalData.provider || "" },
       preparedRequest: { body: prepared.body, payloadHash: prepared.payloadHash }
     };
@@ -274,20 +269,17 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     modelInstanceId: profile.providerType === "openai_compatible" ? safeObservedIdentity(data.model) ?? "" : String(data.model || profile.model),
     returnedModel: safeObservedIdentity(data.model),
     returnedProviderRoute: safeObservedIdentity(data.provider),
-    usage: {
-      inputTokens: Number(data.usage?.prompt_tokens || 0),
-      outputTokens: Number(data.usage?.completion_tokens || 0),
-      totalTokens: Number(data.usage?.total_tokens || 0),
-      ...reportedCacheTokens(data.usage)
-    },
-    usageReported: Boolean(data.usage && typeof data.usage === "object"),
-    observedUsage: observedProviderUsage(data.usage),
+    ...resultUsage({ observedUsage: observedProviderUsage(data.usage) }),
     reportedCost: reportedProviderCost(data.usage),
     rawMetadata: { model: data.model || "", provider: data.provider || "" },
     preparedRequest: { body: prepared.body, payloadHash: prepared.payloadHash }
   };
   } catch (error) {
     const source = error as Record<string, any>;
+    if (rejectedUsage) {
+      source.observedUsage = observedProviderUsage(rejectedUsage);
+      source.observedReportedCost = reportedProviderCost(rejectedUsage);
+    }
     if (response) source.providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
     providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode || source.diagnosticCode
       || source.code === "empty_output" || error instanceof OutputCallbackError ? undefined : capture("transport_error", null, "absent"));

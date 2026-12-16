@@ -8,7 +8,7 @@ import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "..
 import { PreparedResponseContractError, openAiContractContent } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
-import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../provider-usage.js";
+import { observedNativeUsage, reportedProviderCost, reportedTokenCount, resultUsage } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { openAiResponseFormat, openAiResponsesWire } from "./openai-responses-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
@@ -25,13 +25,9 @@ const counting = textProviderCapabilities("openai")!.usage;
  */
 function usageOf(usage: unknown) {
   const source = usage && typeof usage === "object" ? usage as Record<string, any> : {};
-  const input = reportedTokenCount(source.input_tokens), output = reportedTokenCount(source.output_tokens);
-  const cache = cacheTokenCounts(reportedTokenCount(source.input_tokens_details?.cached_tokens),
-    reportedTokenCount(source.input_tokens_details?.cache_write_tokens));
+  const cache = { read: source.input_tokens_details?.cached_tokens, written: source.input_tokens_details?.cache_write_tokens };
   const reasoningTokens = reportedTokenCount(source.output_tokens_details?.reasoning_tokens);
-  const reported = input !== null || output !== null;
-  const inputTokens = totalInputTokens(input ?? 0, cache, counting), outputTokens = output ?? 0;
-  return { reported, reasoningTokens, usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, ...cache } };
+  return { counts: observedNativeUsage(source, cache, counting), reportedCost: reportedProviderCost(usage), reasoningTokens };
 }
 
 /** Error types and statuses that mean the provider could not serve the request at the moment. */
@@ -46,14 +42,21 @@ async function failure(response: Response): Promise<Error> {
   finally { idle?.stop(); }
   const { data, providerFailure } = parseProviderRejection(response, text);
   const providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
+  const { counts, reportedCost } = usageOf(data.usage);
+  const responseId = safeResponseIdentity(data.id);
+  const evidence = {
+    providerRequestId, providerFailure, returnedModel: safeObservedIdentity(data.model),
+    ...(responseId ? { responseId, providerResponseId: responseId } : {}),
+    ...(reportedCost ? { observedReportedCost: reportedCost } : {}), ...counts
+  };
   const rejection = permanentProviderError(data, response.status);
-  if (rejection) return Object.assign(rejection, { providerRequestId, providerFailure });
+  if (rejection) return Object.assign(rejection, evidence);
   const type = typeof data.error?.type === "string" ? data.error.type.slice(0, 100) : "";
   const code = typeof data.error?.code === "string" ? data.error.code.slice(0, 100) : "";
   const message = String(data.error?.message || text || response.statusText).slice(0, 2000);
   const error = providerHttpError(response, rejectionSummary(providerFailure));
   return Object.assign(error, {
-    providerRequestId, providerFailure,
+    ...evidence,
     // OpenAI rejects a strict schema it cannot use with a 400 whose code is `invalid_json_schema`.
     ...(response.status === 400 && (code === "invalid_json_schema" || /json_schema|text\.format/i.test(message))
       ? { responseFormatDiagnosticCode: "provider_schema_unsupported" } : {}),
@@ -140,13 +143,14 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
   const evidence = () => {
     const responseId = safeResponseIdentity(terminal()?.response?.id)
       ?? safeResponseIdentity(records.find((record) => record.type === "response.created")?.response?.id);
-    const { reported, usage } = usageOf(records.findLast(record => record.response?.usage)?.response.usage);
+    const { counts, reportedCost } = usageOf(records.findLast(record => record.response?.usage)?.response.usage);
     return {
       providerRequestId: safeResponseIdentity(response.headers.get("x-request-id")),
       partialContent: content,
       returnedModel: servedModel(),
       ...(responseId ? { responseId, providerResponseId: responseId } : {}),
-      ...(reported ? { observedUsage: usage } : {})
+      ...(reportedCost ? { observedReportedCost: reportedCost } : {}),
+      ...counts
     };
   };
   const validateCompleted = (closing: Record<string, any>) => {
@@ -285,7 +289,7 @@ export async function callOpenAiResponses(profile: TextProviderProfile, request:
       returnedModel: safeObservedIdentity(source.returnedModel),
       partialContent: typeof source.partialContent === "string" ? source.partialContent : "",
       diagnosticCode: source.responseFormatDiagnosticCode ?? source.diagnosticCode ?? null,
-      observedUsage: source.observedUsage ?? null
+      observedUsage: source.observedUsage ?? null, observedReportedCost: source.observedReportedCost ?? null
     });
   }
 }
@@ -303,12 +307,13 @@ async function sendOpenAiResponses(
     ? await streamedResponse(response, profile, request, url)
     : await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
   const responseId = safeResponseIdentity(data.id) ?? "";
-  const { reported, reasoningTokens, usage } = usageOf(data.usage);
+  const { reasoningTokens, counts, reportedCost } = usageOf(data.usage);
   const { text, refusal, phased } = outputParts(data.output);
   const status = typeof data.status === "string" ? data.status.slice(0, 100) : "";
   const incompleteReason = typeof data.incomplete_details?.reason === "string" ? data.incomplete_details.reason.slice(0, 100) : "";
   const returnedModel = safeObservedIdentity(data.model);
-  const evidence = { providerRequestId: safeResponseIdentity(response.headers.get("x-request-id")), responseId, returnedModel, providerResponseId: responseId || null, partialContent: text, ...(reported ? { observedUsage: usage } : {}) };
+  const evidence = { providerRequestId: safeResponseIdentity(response.headers.get("x-request-id")), responseId, returnedModel, providerResponseId: responseId || null, partialContent: text,
+    ...(reportedCost ? { observedReportedCost: reportedCost } : {}), ...counts };
   // The status says whether the content can be used, so it is read first.
   if (refusal || (status === "incomplete" && incompleteReason === "content_filter")) {
     throw Object.assign(new Error("The provider refused the request."), { ...evidence, code: "provider_refusal", routeFailureReason: "refusal", diagnosticCode: "provider_refusal" });
@@ -344,10 +349,8 @@ async function sendOpenAiResponses(
     modelInstanceId: returnedModel ?? "",
     returnedModel,
     returnedProviderRoute: null,
-    usage,
-    usageReported: reported,
-    ...(reported ? { observedUsage: usage } : {}),
-    reportedCost: null,
+    ...resultUsage(counts),
+    reportedCost,
     rawMetadata: { model: returnedModel ?? "", status: finishReason, ...(reasoningTokens === null ? {} : { reasoningTokens }) },
     preparedRequest: { body: prepared.body, payloadHash: prepared.payloadHash }
   };

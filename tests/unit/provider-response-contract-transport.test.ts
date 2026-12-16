@@ -200,8 +200,9 @@ describe("prepared response-contract transport", () => {
     ["json_object", "no_endpoint", "provider_route_unavailable"],
     ["json_schema", "content_filter", "provider_refusal"]
   ] as const)("classifies %s HTTP failures as %s without a redispatch", async (mode, code, diagnosticCode) => {
-    const { error, fetcher } = await failure(mode, new Response(JSON.stringify({ id: "body-id", model: "body-model", provider: "body-route", error: { code, message: "private upstream detail" } }), { status: 400, headers: { "x-generation-id": "header-id" } }));
+    const { error, fetcher } = await failure(mode, new Response(JSON.stringify({ id: "body-id", model: "body-model", provider: "body-route", usage: { prompt_tokens: 100, cost: 0 }, error: { code, message: "private upstream detail" } }), { status: 400, headers: { "x-generation-id": "header-id" } }));
     expect(fetcher).toHaveBeenCalledOnce();
+    expect(error).toMatchObject({ observedUsage: { inputTokens: 100 }, observedReportedCost: { amount: "0", currency: "USD" } });
     expect(error).toMatchObject({ diagnosticCode, responseId: "header-id", returnedModel: "body-model", returnedProviderRoute: "body-route", preparedRequest: { body: expect.any(String), payloadHash: expect.any(String) } });
     expect(error.message).not.toContain("private upstream detail");
   });

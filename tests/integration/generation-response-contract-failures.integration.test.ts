@@ -66,6 +66,7 @@ integration("response-contract provider failures", () => {
   let plainModelList = false;
   let scenario: Scenario = "schema_rejection";
   let failedResponseCode = "";
+  let responseUsage: Record<string, unknown> | undefined;
   let routerError: { status: number; type: string };
   let continuityReviewCalls = 0;
   let presetMetadataAvailable = true;
@@ -159,10 +160,10 @@ integration("response-contract provider failures", () => {
             return;
           }
           const result = {
-            id: "resp_1", object: "response", model, status: "completed", store: false, error: null, incomplete_details: null,
+            id: `resp_${randomUUID()}`, object: "response", model, status: "completed", store: false, error: null, incomplete_details: null,
             output: [{ id: "msg_1", type: "message", role: "assistant", status: "completed",
               content: [{ type: "output_text", text, annotations: [] }] }],
-            usage: { input_tokens: 12, output_tokens: 5, total_tokens: 17 }
+            usage: responseUsage ?? { input_tokens: 12, output_tokens: 5, total_tokens: 17 }
           };
           if (scenario === "explicit_refusal" || scenario === "filtered" || scenario === "filtered_stream") {
             const refusal = { ...result, output: [{ ...result.output[0], content: [{ type: "refusal", refusal: canary }] }] };
@@ -403,6 +404,7 @@ integration("response-contract provider failures", () => {
       );
       ownedJobIds.length = 0;
     }
+    responseUsage = undefined;
     plainModelList = false;
     requestBodies.length = 0; continuityReviewCalls = 0; presetMetadataAvailable = true; sceneCoverageResults = []; sceneStoryRequestCount = 0; postOutputRejection = false;
   });
@@ -806,6 +808,43 @@ integration("response-contract provider failures", () => {
       expect(request.output_config?.format).toBeUndefined();
     }
     expect((await authority(value.campaignId)).accepted).toBe(before.accepted + 1);
+  }, 60_000);
+
+  it.each([
+    { streaming: false, failed: false, usage: { input_tokens: 100 }, observed: { inputTokens: 100 }, amount: null },
+    { streaming: true, failed: false, usage: { input_tokens: 0, output_tokens: 0 },
+      observed: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, amount: 0 },
+    { streaming: true, failed: true, usage: { input_tokens: 100, output_tokens: -2 }, observed: { inputTokens: 100 }, amount: null },
+    { streaming: true, failed: true, usage: { input_tokens: 100, output_tokens: 2, input_tokens_details: { cached_tokens: -1 } },
+      observed: { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, amount: null },
+    { streaming: false, failed: false, usage: { input_tokens: 100, output_tokens: 2 },
+      observed: { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, amount: 0.104 },
+    { streaming: false, failed: true, usage: { input_tokens: 100, output_tokens: 2 },
+      observed: { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, amount: 0.104 },
+    { streaming: true, failed: false, usage: { output_tokens: 1, cost: "0.003" }, observed: { outputTokens: 1 }, amount: 0.003 }
+  ])("records only known OpenAI usage and at most one charge for $usage", async ({ streaming, failed, usage, observed, amount }) => {
+    scenario = failed ? "filtered" : "success";
+    responseUsage = usage;
+    const value = await fixture("required", streaming, true, "model", { providerType: "openai" });
+    await pool.query("UPDATE provider_profiles SET configuration=configuration || $2::jsonb WHERE id=$1", [
+      value.providerId, JSON.stringify({ modelPrices: { [model]: { input: "0.001", output: "0.002" } } })
+    ]);
+    const before = await authority(value.campaignId);
+    await executeOnce(value);
+    await expect(value.application.enqueueAppend({ ownerUserId, campaignId: value.campaignId }, value.request))
+      .resolves.toMatchObject({ id: value.job.id, duplicate: true });
+    expect(requestBodies).toHaveLength(1);
+    const after = await authority(value.campaignId);
+    expect(after.accepted).toBe(before.accepted + (failed ? 0 : 1));
+    if (failed) expect(after).toEqual(before);
+    const attempts = await pool.query(`SELECT id,usage,reported_cost FROM prepared_text_physical_attempts
+      WHERE logical_reservation->>'generationJobId'=$1`, [value.job.id]);
+    expect(attempts.rows).toHaveLength(1);
+    expect(attempts.rows[0].usage).toEqual(observed);
+    expect(attempts.rows[0].reported_cost).toEqual(amount === null ? null : { amount: String(amount), currency: "USD" });
+    const charges = await pool.query(`SELECT local_call_id, amount::float8 AS amount, usage_metadata FROM provider_cost_events
+      WHERE generation_job_id=$1 AND operation='story_generation'`, [value.job.id]);
+    expect(charges.rows).toEqual(amount === null ? [] : [{ local_call_id: attempts.rows[0].id, amount, usage_metadata: observed }]);
   }, 60_000);
 
   it.each([

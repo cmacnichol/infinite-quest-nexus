@@ -6,7 +6,7 @@ import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "..
 import { PreparedResponseContractError } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
-import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../provider-usage.js";
+import { observedNativeUsage, reportedProviderCost, resultUsage } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { anthropicMessagesWire } from "./anthropic-messages-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
@@ -23,11 +23,8 @@ const counting = textProviderCapabilities("anthropic")!.usage;
  */
 function usageOf(usage: unknown) {
   const source = usage && typeof usage === "object" ? usage as Record<string, unknown> : {};
-  const fresh = reportedTokenCount(source.input_tokens), output = reportedTokenCount(source.output_tokens);
-  const cache = cacheTokenCounts(reportedTokenCount(source.cache_read_input_tokens), reportedTokenCount(source.cache_creation_input_tokens));
-  const reported = fresh !== null || output !== null;
-  const inputTokens = totalInputTokens(fresh ?? 0, cache, counting), outputTokens = output ?? 0;
-  return { reported, usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, ...cache } };
+  const cache = { read: source.cache_read_input_tokens, written: source.cache_creation_input_tokens };
+  return { counts: observedNativeUsage(source, cache, counting), reportedCost: reportedProviderCost(usage) };
 }
 
 /** An error response. Overload and server errors are a provider that is unavailable; `retry-after` is kept. */
@@ -38,6 +35,7 @@ async function failure(response: Response): Promise<Error> {
   finally { idle?.stop(); }
   const { data, providerFailure } = parseProviderRejection(response, text);
   const type = typeof data.error?.type === "string" ? data.error.type : "";
+  const { counts, reportedCost } = usageOf(data.usage);
   const message = String(data.error?.message || text || response.statusText).slice(0, 2000);
   const error = providerHttpError(response, rejectionSummary(providerFailure));
   const requestId = safeResponseIdentity(data.request_id) ?? safeResponseIdentity(response.headers.get("request-id"));
@@ -45,6 +43,7 @@ async function failure(response: Response): Promise<Error> {
     providerFailure, providerRequestId: requestId,
     // Anthropic rejects a schema it cannot use with an invalid-request error that names the schema.
     ...(response.status === 400 && /schema|output_config|grammar|compil/i.test(message) ? { responseFormatDiagnosticCode: "provider_schema_unsupported" } : {}),
+    ...(reportedCost ? { observedReportedCost: reportedCost } : {}), ...counts,
     ...(response.status === 529 || response.status === 500 || response.status === 504 || type === "overloaded_error"
       ? { routeFailureReason: "provider_unavailable" } : {})
   });
@@ -113,7 +112,7 @@ export async function callAnthropicMessages(profile: TextProviderProfile, reques
       returnedModel: safeObservedIdentity(source.returnedModel),
       partialContent: typeof source.partialContent === "string" ? source.partialContent : "",
       diagnosticCode: source.responseFormatDiagnosticCode ?? source.diagnosticCode ?? null,
-      observedUsage: source.observedUsage ?? null
+      observedUsage: source.observedUsage ?? null, observedReportedCost: source.observedReportedCost ?? null
     });
   }
 }
@@ -145,12 +144,12 @@ async function readAnthropicMessage(
     const records: Record<string, any>[] = [];
     let content = "";
     const evidence = () => {
-      const { reported, usage } = usageOf(streamedMessage(records, content).usage);
+      const { counts, reportedCost } = usageOf(streamedMessage(records, content).usage);
       const responseId = safeResponseIdentity(records.find((record) => record.type === "message_start")?.message?.id);
       return {
         partialContent: content,
         ...(responseId ? { responseId, providerResponseId: responseId } : {}),
-        ...(reported ? { observedUsage: usage } : {})
+        ...(reportedCost ? { observedReportedCost: reportedCost } : {}), ...counts
       };
     };
     let terminalSignal = false;
@@ -175,13 +174,14 @@ async function readAnthropicMessage(
     data = await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
   }
   const responseId = safeResponseIdentity(data.id) ?? "";
-  const { reported, usage } = usageOf(data.usage);
+  const { counts, reportedCost } = usageOf(data.usage);
   // The stop reason says whether the content can be used, so it is read first.
   const stopReason = typeof data.stop_reason === "string" ? data.stop_reason : "";
   const content = (Array.isArray(data.content) ? data.content : [])
     .filter((block: any) => block?.type === "text" && typeof block.text === "string")
     .map((block: any) => block.text as string).join("");
-  const evidence = { responseId, providerResponseId: responseId || null, partialContent: content, ...(reported ? { observedUsage: usage } : {}) };
+  const evidence = { responseId, providerResponseId: responseId || null, partialContent: content,
+    ...(reportedCost ? { observedReportedCost: reportedCost } : {}), ...counts };
   if (stopReason === "refusal") {
     throw Object.assign(new Error("The provider refused the request."), { ...evidence, routeFailureReason: "refusal", diagnosticCode: "provider_refusal" });
   }
@@ -205,10 +205,8 @@ async function readAnthropicMessage(
     // An alias answers with the dated model it points at. That is the requested model, not another one.
     returnedModel: returned && returned.startsWith(`${profile.model}-`) ? profile.model : returned,
     returnedProviderRoute: null,
-    usage,
-    usageReported: reported,
-    ...(reported ? { observedUsage: usage } : {}),
-    reportedCost: null,
+    ...resultUsage(counts),
+    reportedCost,
     rawMetadata: { model: returned ?? "", stopReason },
     preparedRequest: { body: prepared.body, payloadHash: prepared.payloadHash }
   };

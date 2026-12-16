@@ -75,7 +75,8 @@ export function enteredModelPrice(providerType: string, configuration: unknown, 
  * cache, so no token is charged twice. A call that used the cache in a way the model has no price for has no cost,
  * rather than a guessed one.
  */
-export function enteredPriceCost(price: ModelPrice, usage: PricedUsage): Readonly<{ amount: string; currency: "USD" }> | null {
+export function enteredPriceCost(price: ModelPrice, usage: Partial<PricedUsage>): Readonly<{ amount: string; currency: "USD" }> | null {
+  if (usage.inputTokens === undefined || usage.outputTokens === undefined) return null;
   const read = usage.cachedInputTokens ?? 0, written = usage.cacheWriteInputTokens ?? 0;
   const counts = [usage.inputTokens, usage.outputTokens, read, written];
   if (!counts.every((count) => Number.isSafeInteger(count) && count >= 0)) return null;

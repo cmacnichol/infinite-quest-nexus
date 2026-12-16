@@ -65,6 +65,7 @@ export class PreparedResponseContractError extends Error {
     this.openRouterErrorType = openRouterErrorTypeSchema.safeParse(details.openRouterErrorType).data ?? null;
     Object.assign(this, error && typeof error === "object" ? {
       code: (error as any).code, statusCode: (error as any).statusCode, retryAfterMs: (error as any).retryAfterMs,
+      ...((error as any).invalidPricingCounts === true ? { invalidPricingCounts: true } : {}),
       transport: (error as any).transport, routeFailureReason: (error as any).routeFailureReason,
       providerRequestId: (error as any).providerRequestId, retryable: (error as any).retryable
     } : {});

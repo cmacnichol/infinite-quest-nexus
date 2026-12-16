@@ -162,6 +162,8 @@ describe("text provider capability declarations", () => {
     const price = { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" };
     expect(enteredPriceCost(price, { inputTokens: 1000, outputTokens: 5, cachedInputTokens: 900, cacheWriteInputTokens: 90 }))
       .toEqual({ amount: "0.0007125", currency: "USD" });
+    expect(enteredPriceCost(price, { inputTokens: 0 })).toBeNull();
+    expect(enteredPriceCost(price, { outputTokens: 0 })).toBeNull();
     expect(enteredPriceCost(price, { inputTokens: 0, outputTokens: 0 })).toEqual({ amount: "0", currency: "USD" });
     // Cache counts larger than the prompt are not a usage a cost can be read from.
     expect(enteredPriceCost(price, { inputTokens: 10, outputTokens: 5, cachedInputTokens: 11 })).toBeNull();

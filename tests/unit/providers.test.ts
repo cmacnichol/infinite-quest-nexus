@@ -603,6 +603,8 @@ describe("text provider adapters", () => {
     expect(reportedProviderCost({ cost: "1.2e-7", currency: "usd" })).toEqual({ amount: "0.00000012", currency: "USD" });
     expect(reportedProviderCost({ cost: 0, currency: "usd" })).toEqual({ amount: "0", currency: "USD" });
     expect(reportedProviderCost({ prompt_tokens: 10 })).toBeNull();
+    expect(reportedProviderCost({ cost: "1e-999999999999999999" })).toBeNull();
+    expect(reportedProviderCost({ cost: "0.01", currency: { toString: null } })).toBeNull();
     expect(reportedProviderCost({ cost: -1 })).toBeNull();
     expect(reportedProviderCost({ cost: "not-a-number" })).toBeNull();
     expect(reportedProviderCost({ cost: 1, currency: "credits" })).toBeNull();
@@ -1410,6 +1412,31 @@ describe("text provider adapters", () => {
     const call = (reported: unknown) => callTextProvider(openAiProfile, request, createTestProviderTransport(
       (async () => Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: reported })) as typeof fetch));
 
+    it.each(["openai_compatible", "openrouter"] as const)("retains partial usage and charges from %s HTTP errors", async providerType => {
+      const body = { error: { type: "invalid_request_error" }, usage: { prompt_tokens: 100, cost: 0.01 } };
+      const transport = createTestProviderTransport(async () => Response.json(body, { status: 400 }));
+      await expect(callTextProvider({ ...openAiProfile, providerType }, request, transport)).rejects.toMatchObject({
+        statusCode: 400, observedUsage: { inputTokens: 100 }, observedReportedCost: { amount: "0.01", currency: "USD" }
+      });
+    });
+
+    it.each(["100", null, false, -1, 3.2, 1e17, {}])("does not coerce invalid Chat counts (%j) or drop independent cost", async invalid => {
+      const partial = { prompt_tokens: invalid, completion_tokens: 0, total_tokens: invalid, cost: "0.0625" };
+      const frames = [{ choices: [{ delta: { content: "{}" }, finish_reason: "stop" }] }, { choices: [], usage: partial }]
+        .map(frame => "data: " + JSON.stringify(frame) + "\n\n").join("");
+      const streamed = await callTextProvider(openAiProfile, { ...request, onChunk: () => undefined }, createTestProviderTransport(
+        async () => new Response(frames, { headers: { "content-type": "text/event-stream" } })));
+      for (const result of [await call(partial), streamed]) {
+        expect(result.usage).toEqual({ inputTokens: 0, outputTokens: 0, totalTokens: 0 });
+        expect(result.observedUsage).toEqual({ outputTokens: 0 });
+        expect(result.reportedCost).toEqual({ amount: "0.0625", currency: "USD" });
+      }
+      const unreported = await call({ completion_tokens: invalid, cost: 0 });
+      expect(unreported.usageReported).toBe(false);
+      expect(unreported.observedUsage).toBeNull();
+      expect(unreported.reportedCost).toEqual({ amount: "0", currency: "USD" });
+    });
+
     it("reads cached prompt tokens from a JSON response", async () => {
       const result = await call(usage({ cached_tokens: 80 }));
       expect(result.usage).toEqual({ inputTokens: 100, outputTokens: 5, totalTokens: 105, cachedInputTokens: 80 });
@@ -1978,6 +2005,35 @@ describe("Anthropic Messages", () => {
       expect((await callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ usage: {} })))).reportedCost).toBeNull();
     });
 
+    it.each([0, 0.1234])("prefers the Anthropic gateway's explicit charge %s on success and failure", async cost => {
+      const profile = priced({ "claude-test-model": price });
+      const charge = { amount: String(cost), currency: "USD" };
+      const usage = { input_tokens: 10, output_tokens: 5, cost };
+      expect((await callTextProvider(profile, request, answer(message({ usage })))).reportedCost).toEqual(charge);
+      await expect(callTextProvider(profile, request, answer(message({ usage: { cost }, stop_reason: "refusal" }))))
+        .rejects.toMatchObject({ observedReportedCost: charge });
+    });
+
+    it("keeps partial usage and a gateway charge on an Anthropic HTTP rejection", async () => {
+      const profile = priced({ "claude-test-model": price });
+      const body = { error: { type: "invalid_request_error" }, usage: { input_tokens: 100, cost: 0.01 } };
+      await expect(callTextProvider(profile, request, answer(body, { status: 400 }))).rejects.toMatchObject({
+        statusCode: 400, observedUsage: { inputTokens: 100 }, observedReportedCost: { amount: "0.01", currency: "USD" }
+      });
+    });
+
+    it("keeps partial Anthropic counts without billing cache reads as a complete input", async () => {
+      const profile = priced({ "claude-test-model": price });
+      const usage = { output_tokens: 5, cache_read_input_tokens: 2 };
+      const result = await callTextProvider(profile, request, answer(message({ usage })));
+      expect(result.observedUsage).toEqual({ outputTokens: 5, cachedInputTokens: 2 });
+      expect(result.reportedCost).toBeNull();
+      const error = await callTextProvider(profile, request, answer(message({ usage, stop_reason: "refusal", content: [] })))
+        .then(() => { throw new Error("Accepted a refusal"); }, cause => cause);
+      expect(error.observedUsage).toEqual(result.observedUsage);
+      expect(error.observedReportedCost).toBeUndefined();
+    });
+
     it("costs a failed call by the usage it reported", async () => {
       await expect(callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ stop_reason: "refusal", content: [] }))))
         .rejects.toMatchObject({ routeFailureReason: "refusal", observedReportedCost: { amount: "0.000141", currency: "USD" } });
@@ -2104,6 +2160,73 @@ describe("OpenAI Responses", () => {
     ...fields
   });
   const answer = (body: unknown, init?: ResponseInit) => createTestProviderTransport((async () => Response.json(body, init)) as typeof fetch);
+
+  it.each([
+    ["invalid_request_error", undefined, { input_tokens: 100, cost: 0.01 }, { inputTokens: 100 }, "0.01"],
+    ["invalid_prompt", "other-model", { output_tokens: 0, cost: 0 }, { outputTokens: 0 }, "0"],
+    ["invalid_prompt", openAi.model, { input_tokens: 100, output_tokens: 2 }, { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, "0.104"],
+    ["invalid_request_error", "other-model", { input_tokens: 100, output_tokens: 2 }, { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, null],
+    ["invalid_prompt", undefined, { input_tokens: 100, output_tokens: 2 }, { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, null]
+  ] as const)("keeps HTTP 400 usage for %s with model %s and usage %j", async (code, model, usage, observed, amount) => {
+    const priced = { ...openAi, configuration: { modelPrices: { [openAi.model]: { input: "0.001", output: "0.002" } } } };
+    const transport = answer({ error: { code }, model, usage }, { status: 400, headers: { "x-request-id": "req_01" } });
+    const error = await callTextProvider(priced, request, transport)
+      .then(() => { throw new Error("Accepted an HTTP error"); }, cause => cause);
+    expect(error).toMatchObject({ statusCode: 400, providerRequestId: "req_01", observedUsage: observed });
+    if (code === "invalid_prompt") expect(error).toMatchObject({ code: "provider_invalid_prompt", retryable: false });
+    expect(error.observedReportedCost ?? null).toEqual(amount === null ? null : { amount, currency: "USD" });
+  });
+
+  it("keeps partial input usage without turning missing output into free output or losing the turn", async () => {
+    const priced = { ...openAi, configuration: { modelPrices: { [openAi.model]: { input: "0.001", output: "0.002" } } } };
+    const result = await callTextProvider(priced, request, answer(reply({ model: openAi.model, usage: { input_tokens: 100 } })));
+    expect(result.content).toBe('{"narration":"Done."}');
+    expect(result.reportedCost).toBeNull();
+    expect(result.observedUsage).toEqual({ inputTokens: 100 });
+  });
+
+  it.each([
+    [{ output_tokens: 2 }, { outputTokens: 2 }, null],
+    [{ input_tokens: "100", output_tokens: 2 }, { outputTokens: 2 }, null],
+    [{ input_tokens: 100, output_tokens: -2 }, { inputTokens: 100 }, null],
+    [{ input_tokens: 100, output_tokens: 2.3 }, { inputTokens: 100 }, null],
+    [{ input_tokens: null, output_tokens: 0, total_tokens: 10 }, { outputTokens: 0, totalTokens: 10 }, null],
+    [{ input_tokens: 0, output_tokens: 0 }, { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, "0"],
+    [{ input_tokens: 100, input_tokens_details: { cached_tokens: 30, cache_write_tokens: 20 },
+      output_tokens: 10, output_tokens_details: { reasoning_tokens: 6 } },
+    { inputTokens: 100, outputTokens: 10, totalTokens: 110, cachedInputTokens: 30, cacheWriteInputTokens: 20 }, "0.125"],
+    [{ input_tokens: 12, output_tokens: 5, input_tokens_details: { cached_tokens: "10" } },
+      { inputTokens: 12, outputTokens: 5, totalTokens: 17 }, null],
+    [{ input_tokens: 12, output_tokens: 5, total_tokens: 11 }, { inputTokens: 12, outputTokens: 5, totalTokens: 11 }, null],
+    [{ input_tokens: 100, cost: "0.0042" }, { inputTokens: 100 }, "0.0042"]
+  ] as const)("keeps actual counts and charges on streamed and whole completions and failures for %j", async (usage, observed, amount) => {
+    const price = { input: "0.001", output: "0.002", cacheRead: "0.0005", cacheWrite: "0.002" };
+    const priced = { ...openAi, configuration: { modelPrices: { [openAi.model]: price } } };
+    const frame = (record: unknown) => "data: " + JSON.stringify(record) + "\n\n";
+    const text = '{"narration":"Done."}';
+    const expectedCost = amount === null ? null : { amount, currency: "USD" };
+    for (const streaming of [false, true]) {
+      for (const failed of [false, true]) {
+        const status = failed ? "failed" : "completed";
+        const response = reply({ model: openAi.model, usage, status, ...(failed ? { output: [] } : {}) });
+        const body = (failed ? "" : frame({ type: "response.output_text.delta", item_id: "msg_01", output_index: 1, content_index: 0, delta: text }))
+          + frame({ type: "response." + status, response });
+        const transport = streaming ? createTestProviderTransport(async () => new Response(body, { headers: { "content-type": "text/event-stream" } }))
+          : answer(response);
+        const task = callTextProvider(priced, { ...request, ...(streaming ? { onChunk: () => undefined } : {}) }, transport);
+        if (failed) {
+          const error = await task.then(() => { throw new Error("Accepted a failed response"); }, cause => cause);
+          expect(error.observedUsage).toEqual(observed);
+          expect(error.observedReportedCost ?? null).toEqual(expectedCost);
+        } else {
+          const result = await task;
+          expect(result.content).toBe(text);
+          expect(result.observedUsage).toEqual(observed);
+          expect(result.reportedCost).toEqual(expectedCost);
+        }
+      }
+    }
+  });
 
   it("completes a turn that is not streamed, statelessly, with usage that includes cached and reasoning tokens", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(reply()));
