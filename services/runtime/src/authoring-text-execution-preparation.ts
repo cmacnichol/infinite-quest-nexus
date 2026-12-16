@@ -46,6 +46,7 @@ import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../..
 import type { LogicalReservation, PhysicalAttemptAccountingScope, PhysicalAttemptAccountingSummary, PhysicalAttemptFinalizationFailure, PhysicalAttemptResultEvidence } from "../../../packages/story-engine/src/preset-route-execution.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
+import { effectiveSchemaPolicy } from "../../../packages/contracts/src/provider-capability-identity.js";
 import type { ProviderResponseFormatCapabilities } from "./provider-response-format-capabilities.js";
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import { resolveTextExecutionPlans, type TextExecutionPlanDiscoveryPorts } from "./provider-preset-resolution.js";
@@ -163,6 +164,38 @@ function canonicalAuthoringRequest(request: ProviderRequest): CanonicalProviderR
   };
 }
 
+/** Decide before dispatch. A verified compatible model still goes through full plan and inventory checks. */
+export function useCompatibleCharacterJson(
+  execution: RuntimeTextExecution,
+  operation: "supporting_character" | "standalone_character",
+  capabilities: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]
+): boolean {
+  if (execution.providerType !== "openai_compatible" || execution.textSelection?.kind === "openrouter_preset") return false;
+  const policy = effectiveSchemaPolicy(execution.configuration);
+  if (policy !== "auto") return policy === "legacy";
+  if (!capabilities) return true;
+  const { eligible } = authoringEligibility(execution, execution.textSelection?.modelId ?? execution.model, null, capabilities);
+  return !providerOutputSchemaVersionsV2(operation).some(schema => eligible(operation, false, schema).status === "verified");
+}
+
+function authoringEligibility(
+  execution: RuntimeTextExecution, model: string, advertisement: ModelParameterAdvertisement | null,
+  capabilities: NonNullable<DirectAuthoringTextPlanOptions["responseFormatCapabilities"]>
+) {
+  const providerType = execution.providerType;
+  if (!acceptsResponseContracts(providerType)) {
+    throw new Error("Direct-model authoring requires a response-contract capable provider.");
+  }
+  const routeConfigHash = capabilityRouteConfigHash(execution.configuration);
+  const eligible = (operation: ProviderOutputSchemaOperationV2, streaming: boolean, schema = getProviderOutputSchemaV2(operation)) => capabilities.eligibilityV2({
+    advertisement, providerType, endpointIdentity: execution.endpointIdentity ?? "",
+    apiRootIdentity: execution.apiRootIdentity, model, routeConfigHash,
+    adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash,
+    streaming, now: capabilities.now(), expectedRegistryDigest: capabilities.registryDigest
+  });
+  return { providerType, routeConfigHash, eligible };
+}
+
 export function prepareTextResponseContractAdmission(input: Readonly<{
   execution: RuntimeTextExecution;
   selection: TextModelSelection;
@@ -197,25 +230,9 @@ export function prepareTextResponseContractAdmission(input: Readonly<{
   }
   const capabilities = input.capabilities;
   if (!capabilities) throw new Error("Direct-model authoring requires response-contract capability verification.");
-  const providerType = execution.providerType;
-  if (!acceptsResponseContracts(providerType)) {
-    throw new Error("Direct-model authoring requires a response-contract capable provider.");
-  }
-  const routeConfigHash = capabilityRouteConfigHash(execution.configuration);
-  const eligible = (operation: ProviderOutputSchemaOperationV2, streaming: boolean, schema = getProviderOutputSchemaV2(operation)) => capabilities.eligibilityV2({
-    advertisement: input.modelAdvertisements[selection.modelId] ?? null,
-    providerType,
-    endpointIdentity: execution.endpointIdentity ?? "",
-    apiRootIdentity: execution.apiRootIdentity,
-    model: selection.modelId,
-    routeConfigHash,
-    adapterProtocol: "text-schema-adapter-v2",
-    operation,
-    schemaHash: schema.schemaHash,
-    streaming,
-    now: capabilities.now(),
-    expectedRegistryDigest: capabilities.registryDigest
-  });
+  const { providerType, routeConfigHash, eligible } = authoringEligibility(
+    execution, selection.modelId, input.modelAdvertisements[selection.modelId] ?? null, capabilities
+  );
   const firstKey = input.invocationKeys[0];
   if (!firstKey) throw new Error("Direct authoring requires a response-contract invocation.");
   if (providerType === "openai") {

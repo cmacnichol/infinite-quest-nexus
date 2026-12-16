@@ -6,7 +6,7 @@ import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine
 import { estimateStoryTokens } from "../../packages/story-engine/src/token-estimate.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
-import { prepareDirectAuthoringTextExecution } from "../../services/runtime/src/authoring-text-execution-preparation.js";
+import { prepareDirectAuthoringTextExecution, useCompatibleCharacterJson } from "../../services/runtime/src/authoring-text-execution-preparation.js";
 import type { ProviderResult } from "../../packages/story-engine/src/providers.js";
 
 const PROFILE_ID = "11111111-1111-4111-8111-111111111111";
@@ -88,6 +88,20 @@ function discoveryPorts(preset = false,
 }
 
 describe("direct authoring v2 response contracts", () => {
+  it("selects compatible JSON only for unverified Auto character operations or explicit Legacy JSON", () => {
+    const provider = { ...execution(undefined), providerType: "openai_compatible" as const, configuration: { textResponseFormatPolicy: "auto" } };
+    const capabilities = createProviderResponseFormatCapabilities({
+      records: [{ ...verification("supporting_character"), providerType: "openai_compatible", visibleAnswer: true,
+        routeConfigHash: capabilityRouteConfigHash(provider.configuration), providerRoutingSlugs: [] }],
+      now: () => Date.parse("2026-09-20T00:00:00.000Z")
+    });
+    expect(useCompatibleCharacterJson(provider, "supporting_character", capabilities)).toBe(false);
+    expect(useCompatibleCharacterJson(provider, "standalone_character", capabilities)).toBe(true);
+    expect(useCompatibleCharacterJson({ ...provider, configuration: { textResponseFormatPolicy: "legacy" } }, "supporting_character", capabilities)).toBe(true);
+    expect(useCompatibleCharacterJson({ ...provider, configuration: {} }, "standalone_character", capabilities)).toBe(false);
+    expect(useCompatibleCharacterJson({ ...provider, providerType: "openrouter" }, "standalone_character", capabilities)).toBe(false);
+  });
+
   it("rejects a preset when native preparation is unavailable, including an explicit alias override", async () => {
     const provider = execution({ kind: "openrouter_preset", slug: "authoring" });
     await expect(prepareDirectAuthoringTextExecution({

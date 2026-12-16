@@ -7,7 +7,9 @@ import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../pac
 import { createPostgresPreparedTextAttemptRepository } from "../../packages/database/src/prepared-text-attempt-repository.js";
 import { buildServer } from "../../services/api/src/server.js";
 import { inertStorageServerOptions } from "../helpers/build-server-options.js";
-import { createApiProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
+import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
+import { createRuntimeAuthoringApplication, createRuntimeAuthoringWorkerApplication } from "../../services/runtime/src/authoring-composition.js";
+import { sha256 } from "../../packages/domain/src/text.js";
 import { createProviderApplicationAdapter } from "../../services/api/src/provider-application-adapter.js";
 import { createApiWorldCampaignApplication } from "../../services/runtime/src/world-campaign-composition.js";
 import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
@@ -42,9 +44,9 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
     await migrateDatabase(pool, resolve("database/migrations"));
     transport = installIntegrationProviderTransport();
     server = createServer((request, response) => {
-      if (nativeAccountingFixture && request.method === "GET" && request.url?.includes("/models")) {
+      if (request.method === "GET" && request.url?.includes("/models")) {
         response.writeHead(200, { "Content-Type": "application/json" });
-        response.end(JSON.stringify({ data: [{ id: "native-model", context_length: 16_384, supported_parameters: ["response_format", "structured_outputs"] }] }));
+        response.end(JSON.stringify({ data: [{ id: nativeAccountingFixture ? "native-model" : "synthetic-authoring", context_length: 16_384, supported_parameters: ["response_format", "structured_outputs"] }] }));
         return;
       }
       if (nativeAccountingFixture && request.method === "GET" && request.url?.includes("/presets/charged-terminal")) {
@@ -171,6 +173,56 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
     expect(saved.statusCode).toBe(200);
     expect(saved.json().revision).toBe(2);
     expect((await snapshot()).drafts[0].revision).toBe(2);
+  });
+  describe("compatible character generation with native plans enabled", () => {
+    const profile = (policy: string) => pool.query("UPDATE provider_profiles SET configuration = $2 WHERE id = $1", [providerId, {
+      textResponseFormatPolicy: policy, chatCompletions: { preset: "modern", streamUsageOption: true }
+    }]);
+    const options = () => ({ credentialSecret: config.credentialEncryptionKey, transport, nativeTextExecutionPlanAdmission: true });
+    afterAll(async () => { await pool.query("UPDATE provider_profiles SET configuration = '{}' WHERE id = $1", [providerId]); });
+
+    it.each(["auto", "legacy"])("generates a supporting character preview using %s without saving", async policy => {
+      await profile(policy);
+      const graph = createApiProviderApplicationComposition(pool, options());
+      const preview = await buildServer(inertStorageServerOptions({ pool, config, providers: createProviderApplicationAdapter(graph),
+        worldCampaign: createApiWorldCampaignApplication(pool, graph) }));
+      try {
+        const before = await snapshot();
+        replies = [fixture.malformed, JSON.stringify(fixture.character)];
+        const response = await preview.inject({ method: "POST", url: "/api/v1/worlds/playable-characters/generate-preview",
+          payload: { content, prompt, campaignUse: "supporting", progressKey: crypto.randomUUID() } });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json().character).toMatchObject({ name: fixture.character.name, campaignUse: "supporting" });
+        expect(requests).toHaveLength(2);
+        for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" } });
+        expect(await snapshot()).toEqual(before);
+      } finally { await preview.close(); }
+    });
+
+    it("blocks an unverified required schema before dispatch", async () => {
+      await profile("required");
+      const application = createApiWorldCampaignApplication(pool, createApiProviderApplicationComposition(pool, options()));
+      await expect(application.generatePlayableCharacterPreview({ ownerUserId: await initialOwnerId(pool) }, {
+        content, prompt, campaignUse: "supporting"
+      })).rejects.toThrow("verified response contract");
+      expect(requests).toHaveLength(0);
+    });
+
+    it("keeps an unverified Auto playable character proposal reviewable without changing the draft", async () => {
+      await profile("auto");
+      const scope = { ownerUserId: await initialOwnerId(pool) };
+      const before = await snapshot();
+      const api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+      const job = await api.submit(scope, { kind: "character", idempotencyKey: crypto.randomUUID(),
+        target: { kind: "world_draft", worldId, expectedRevision: before.drafts[0].revision }, content, prompt });
+      const graph = createWorkerProviderApplicationComposition(pool, options());
+      const worker = createRuntimeAuthoringWorkerApplication({ pool, providers: graph.worldGeneration, nativePresetPlansEnabled: true, sha256 });
+      replies = [JSON.stringify(fixture.character)];
+      await worker.runNext({ workerId: "character-test", leaseSeconds: 60 });
+      expect(await api.get(scope, job.id)).toMatchObject({ status: "awaiting_review" });
+      expect(requests).toMatchObject([{ response_format: { type: "json_object" } }]);
+      expect(await snapshot()).toEqual(before);
+    });
   });
   it("sends unsaved existing and new section candidates to the provider without saving", async () => {
     const before = await snapshot();

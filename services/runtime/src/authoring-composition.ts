@@ -21,7 +21,7 @@ import { buildSourceExtractionPrompt, buildSourceWorldPrompt, effectiveAuthoring
 import type { AuthoringSubmit } from "@infinite-quest/contracts";
 import { SourceExtractionSplitNeededError } from "./source-authoring-adapter.js";
 import { resolveSourceAuthoringTextExecution } from "./source-authoring-budget.js";
-import { prepareAuthoringResponseContractExecution } from "./authoring-text-execution-preparation.js";
+import { prepareAuthoringResponseContractExecution, useCompatibleCharacterJson } from "./authoring-text-execution-preparation.js";
 
 type RuntimeRepository = AuthoringExecutionRepository;
 
@@ -65,6 +65,7 @@ function authoringOperationPrompts(prompts: ReturnType<typeof snapshotPrompts>, 
   const extraction = (repair: boolean) => buildSourceExtractionPrompt({ instructions: "", sourceText: "", mode, chunk: { sourceRange: { start: 0, end: 0 }, paragraphSpans: [] }, repair }).systemPrompt;
   const sourceWorld = (repair: boolean) => buildSourceWorldPrompt({ instructions: "", reviewGeneration: 0, selection: { source: { id: "snapshot", name: "snapshot", sha256: "0".repeat(64) }, boundaryParagraphId: "snapshot", acceptedFacts: [], selectedCharacterFactIds: [], characterIdentityGroups: [], mode }, repair }).systemPrompt;
   const standalone = effectiveAuthoringPrompt("character", prompts.character_generation.replaceAll("{{protocol}}", CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION)).content;
+  if (input.kind === "character") return { standaloneCharacter: standalone, standaloneCharacterRepair: standalone };
   return {
     worldOutline: effectiveAuthoringPrompt("world", prompts.world_generation).content,
     worldOutlineRepair: effectiveAuthoringPrompt("world", prompts.world_generation_recovery).content,
@@ -155,6 +156,11 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
               return createAuthoringExecutionSnapshot(provider, prompts, input.kind === "story_source"
                 ? { ...AUTHORING_EXECUTION_PROTOCOLS, source: SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, sourceWorld: SOURCE_WORLD_PROMPT_PROTOCOL_VERSION }
                 : AUTHORING_EXECUTION_PROTOCOLS, options.sha256);
+            }
+            if (input.kind === "character" && useCompatibleCharacterJson(provider, "standalone_character", planOptions.responseFormatCapabilities)) {
+              return createAuthoringExecutionSnapshot(provider, prompts, {
+                ...AUTHORING_EXECUTION_PROTOCOLS, characterResponse: "compatible-json-v1"
+              }, options.sha256);
             }
             const prepared = await prepareAuthoringResponseContractExecution({
               ownerUserId: claim.ownerUserId,
