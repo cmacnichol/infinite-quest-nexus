@@ -730,6 +730,51 @@ integration("Chronicle HTTP completion audit", () => {
     expect(Number(durable.rows[0]!.cost_amount)).toBeCloseTo(responseNumber * 0.001, 6);
   });
 
+  it("retains charges for rejected query and worker batches without caching vectors or raw response data", async () => {
+    const campaignId = await campaign();
+    const provider = await pool.query<{ id: string }>(
+      `INSERT INTO provider_profiles (owner_user_id,name,provider_type,provider_role,base_url,default_model)
+       VALUES ($1,$2,'openai_compatible','embedding','http://embedding.test','billed-model') RETURNING id`,
+      [ownerUserId, `Rejected embeddings ${crypto.randomUUID()}`]
+    );
+    const providerProfileId = provider.rows[0]!.id;
+    testProviderIds.add(providerProfileId);
+    const configured = await app.inject({
+      method: "PUT", url: `/api/v1/campaigns/${campaignId}/memory/embedding-config`,
+      payload: { enabled: true, providerProfileId, model: "billed-model", batchSize: 2 }
+    });
+    expect(configured.statusCode).toBe(200);
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_input: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { input: string[] };
+      return Response.json({
+        id: `rejected-${++calls}`,
+        data: body.input.map(() => ({ index: 0, embedding: [1, "private-response"] })),
+        usage: { cost: "0.012", prompt_tokens: 3, total_tokens: 3, extra: "private-usage" }
+      });
+    }));
+    const preview = await app.inject({
+      method: "GET", url: `/api/v1/campaigns/${campaignId}/memory/context-preview?query=lantern`
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json().retrieval).toMatchObject({ semanticAvailable: false });
+    expect(preview.body).not.toMatch(/private-response|private-usage/);
+    const worker = createWorkerMemoryApplication(pool, credentialSecret);
+    await worker.runNextChronicle({ workerId: "billed-invalid", leaseSeconds: 30, retrieval: { batchLimit: 2 } });
+    expect(calls).toBe(2);
+    const ledger = await pool.query(
+      `SELECT operation, amount::float8, usage_metadata, chronicle_job_id
+         FROM provider_cost_events WHERE campaign_id=$1 ORDER BY provider_response_id`, [campaignId]
+    );
+    const charge = { amount: 0.012, usage_metadata: { inputTokens: 3, totalTokens: 3 } };
+    expect(ledger.rows).toEqual([
+      { ...charge, operation: "context_preview_embedding", chronicle_job_id: null },
+      { ...charge, operation: "memory_embedding", chronicle_job_id: configured.json().jobId }
+    ]);
+    expect((await pool.query("SELECT id FROM chronicle_query_embedding_cache WHERE campaign_id=$1", [campaignId])).rows).toEqual([]);
+    expect((await pool.query("SELECT id FROM chronicle_memories WHERE campaign_id=$1 AND embedding IS NOT NULL", [campaignId])).rows).toEqual([]);
+  });
+
   it("terminalizes composed provider failure with safe projection and no partial embedding writes", async () => {
     const campaignId = await campaign();
     const provider = await pool.query<{ id: string }>(

@@ -139,3 +139,14 @@ export function assertCompleteEmbeddingBatch(
   }
   return dimensions;
 }
+
+/** A failed embedding call may still be billed. Never carry the response body or its vectors. */
+export class EmbeddingBatchError extends Error {
+  constructor(message: string, readonly billing: Readonly<{
+    responseId: string;
+    usage: { inputTokens: number; totalTokens: number };
+    reportedCost: { amount: string; currency: string } | null;
+  }>) {
+    super(message);
+  }
+}

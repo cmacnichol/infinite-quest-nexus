@@ -17,6 +17,7 @@ import type {
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
 import { withTransaction } from "../../../packages/database/src/pool.js";
 import { logger as applicationLogger } from "../../../packages/logger/src/index.js";
+import { EmbeddingBatchError } from "../../../packages/domain/src/chronicle-embedding-capabilities.js";
 import { ProviderResponseTooLargeError } from "../../../packages/story-engine/src/provider-response.js";
 import { providerTransportErrorDetails } from "../../../packages/story-engine/src/providers.js";
 import type { ChronicleEmbeddingProviderPort } from "./chronicle-platform-adapter.js";
@@ -156,6 +157,12 @@ async function executeChronicleClaim(
         result = await dependencies.embeddings.embed(provider, memories.map((memory) => `${prefixes.documentPrefix}${memory.content}`));
         if (result.embeddings.length !== memories.length) throw new Error("Embedding provider returned an incomplete Chronicle batch.");
       } catch (error) {
+        if (error instanceof EmbeddingBatchError && error.billing.reportedCost) {
+          await dependencies.embeddings.recordCost(pool, provider, {
+            ownerUserId: claim.ownerUserId, campaignId: claim.campaignId,
+            chronicleJobId: claim.jobId, operation: "memory_embedding"
+          }, error.billing);
+        }
         (dependencies.logger ?? applicationLogger).error({
           event: "chronicle_embedding_batch_failed",
           ...embeddingFailureDiagnostic(error),

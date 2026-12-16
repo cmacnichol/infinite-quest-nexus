@@ -160,7 +160,7 @@ export type ChronicleTransactionEmbeddingPort = Readonly<{
       chronicleJobId?: string;
       operation: "memory_embedding" | "retrieval_embedding" | "context_preview_embedding";
     }>,
-    result: ChronicleTransactionEmbeddingResult,
+    result: Omit<ChronicleTransactionEmbeddingResult, "embeddings">,
   ): Promise<string | null>;
   logDiagnostic(error: unknown, context: Readonly<Record<string, unknown>>): void;
 }>;

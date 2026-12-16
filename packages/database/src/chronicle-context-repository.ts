@@ -1,5 +1,6 @@
 import { normalizeStoryEvidenceSource, selectVerifiedNarrativeExcerpt, verifyStoryEvidenceSpan, type StorySourceSpan } from "../../domain/src/story-evidence-spans.js";
 import { createHash } from "node:crypto";
+import { EmbeddingBatchError } from "../../domain/src/chronicle-embedding-capabilities.js";
 import type { ChronicleContextPreview, MemoryGenerationTransactionPort } from "../../application/src/memory/index.js";
 import type { GenerationHistoryReservation, GenerationOptionalFactFrontier } from "../../application/src/memory/types.js";
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
@@ -880,6 +881,32 @@ function parseVector(value: unknown): readonly number[] | null {
   return parsed;
 }
 
+async function embedQueryBatch(
+  client: DatabaseClient,
+  scope: ChronicleRetrievalScope,
+  embeddings: ChronicleGenerationTransactionDependencies["embeddings"],
+  provider: ChronicleTransactionEmbeddingExecution,
+  documents: readonly string[],
+  expectedDimensions: number | null,
+  costIds: string[]
+): Promise<readonly (readonly number[])[]> {
+  // Account for the call independently of whether its result can enter the index.
+  const result = await embeddings.embed(provider, documents).catch((error: unknown) => {
+    if (!(error instanceof EmbeddingBatchError)) throw error;
+    return error;
+  });
+  const { responseId, usage, reportedCost } = result instanceof EmbeddingBatchError ? result.billing : result;
+  const costId = await embeddings.recordCost(client, provider, {
+    ownerUserId: scope.ownerUserId,
+    campaignId: scope.campaignId,
+    ...(scope.costAttribution?.generationJobId ? { generationJobId: scope.costAttribution.generationJobId } : {}),
+    operation: scope.costAttribution?.operation ?? "context_preview_embedding"
+  }, { responseId, usage, reportedCost });
+  if (costId) costIds.push(costId);
+  if (result instanceof EmbeddingBatchError) throw result;
+  return validateQueryBatch(result.embeddings, documents.length, expectedDimensions);
+}
+
 function validateQueryBatch(
   vectors: readonly (readonly number[])[],
   count: number,
@@ -1054,6 +1081,7 @@ async function applyContextSemanticRelevance(
   };
   const providerProfileId = resolution.providerProfileId;
   const providerScope = { ownerUserId: scope.ownerUserId, providerProfileId, model: config.embedding_model };
+  const costIds: string[] = [];
   try {
     const provider = await dependencies.embeddings.load(client, providerScope);
     const prefixes = modelAwareEmbeddingPrefixes(
@@ -1095,19 +1123,10 @@ async function applyContextSemanticRelevance(
       if (vector) queryCacheHits += 1;
       else { queryCacheMisses += 1; missed.push(index); }
     }
-    let costId: string | null = null;
     if (missed.length) {
       embeddingRequests = 1;
-      const result = await dependencies.embeddings.embed(provider, missed.map((index) => `${prefixes.queryPrefix}${queries[index]!.query}`));
-      const validVectors = validateQueryBatch(result.embeddings, missed.length, expectedDimensions);
-      costId = await dependencies.embeddings.recordCost(client, provider, {
-        ownerUserId: scope.ownerUserId,
-        campaignId: scope.campaignId,
-        ...(scope.costAttribution?.generationJobId
-          ? { generationJobId: scope.costAttribution.generationJobId }
-          : {}),
-        operation: scope.costAttribution?.operation ?? "context_preview_embedding"
-      }, result);
+      const validVectors = await embedQueryBatch(client, scope, dependencies.embeddings, provider,
+        missed.map((index) => `${prefixes.queryPrefix}${queries[index]!.query}`), expectedDimensions, costIds);
       auditTrace = { ...auditTrace, providerCallOutcome: "succeeded", queryEmbeddingRequests: embeddingRequests };
       for (let index = 0; index < missed.length; index += 1) {
         const position = missed[index]!;
@@ -1158,7 +1177,7 @@ async function applyContextSemanticRelevance(
           queryCacheMisses
         },
         providerFingerprint: fingerprint,
-        costIds: costId ? [costId] : [],
+        costIds,
         auditTrace: {
           ...auditTrace,
           queryEmbeddingRequests: embeddingRequests,
@@ -1213,7 +1232,7 @@ async function applyContextSemanticRelevance(
         queryCacheMisses
       },
       providerFingerprint: fingerprint,
-      costIds: costId ? [costId] : [],
+      costIds,
       auditTrace: {
         ...auditTrace,
         queryEmbeddingRequests: embeddingRequests,
@@ -1259,7 +1278,7 @@ async function applyContextSemanticRelevance(
         queryCacheMisses
       },
       providerFingerprint: null,
-      costIds: [],
+      costIds,
       auditTrace: {
         ...auditTrace,
         queryEmbeddingRequests: embeddingRequests,
@@ -2020,20 +2039,8 @@ async function applyChunkedRankFusion(
         }
         if (missedIndexes.length > 0) {
           embeddingRequests = 1;
-          const result = await dependencies.embeddings.embed(
-            provider,
-            missedIndexes.map((index) => `${prefixes.queryPrefix}${variants[index]!.query}`)
-          );
-          const validVectors = validateQueryBatch(result.embeddings, missedIndexes.length, expectedDimensions);
-          const costId = await dependencies.embeddings.recordCost(client, provider, {
-            ownerUserId: scope.ownerUserId,
-            campaignId: scope.campaignId,
-            ...(scope.costAttribution?.generationJobId
-              ? { generationJobId: scope.costAttribution.generationJobId }
-              : {}),
-            operation: scope.costAttribution?.operation ?? "context_preview_embedding"
-          }, result);
-          if (costId) costIds.push(costId);
+          const validVectors = await embedQueryBatch(client, scope, dependencies.embeddings, provider,
+            missedIndexes.map((index) => `${prefixes.queryPrefix}${variants[index]!.query}`), expectedDimensions, costIds);
           for (let resultIndex = 0; resultIndex < missedIndexes.length; resultIndex += 1) {
             const variantIndex = missedIndexes[resultIndex]!;
             const vector = validVectors[resultIndex]!;

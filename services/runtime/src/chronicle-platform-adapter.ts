@@ -70,7 +70,7 @@ export type ChronicleEmbeddingProviderDependencies = Readonly<{
       chronicleJobId?: string;
       operation: "memory_embedding" | "retrieval_embedding" | "context_preview_embedding";
     }>,
-    result: ChronicleEmbeddingResult,
+    result: Omit<ChronicleEmbeddingResult, "embeddings">,
   ): Promise<string | null>;
   logProviderTransportError(error: unknown, context: Readonly<Record<string, unknown>>): void;
 }>;

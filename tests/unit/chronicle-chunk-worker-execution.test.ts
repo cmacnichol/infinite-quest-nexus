@@ -382,6 +382,21 @@ describe("Chronicle chunk worker execution", () => {
     }
   });
 
+  it("accounts for every billed retry without persisting malformed vectors", async () => {
+    const values = dependencies();
+    let attempt = 0;
+    values.provider.embed.mockImplementation(async () => ({
+      embeddings: [[1, 0, 1]], responseId: `rejected-${++attempt}`, usage: {}, reportedCost: { amount: "0.002", currency: "USD" }
+    }));
+    const execution = createChronicleChunkWorkerExecution(values);
+    await expect(execution.execute({ ...claim, progress: { ...claim.progress, parentCursor: null, processedParents: 0 } }))
+      .rejects.toThrow(/Embedding response/);
+    expect(values.batches.commitParentBatch).not.toHaveBeenCalled();
+    expect(values.embeddings.recordCost.mock.calls.map(([, , billing]) => billing)).toEqual(
+      [1, 2, 3].map((id) => ({ responseId: `rejected-${id}`, usage: {}, reportedCost: { amount: "0.002", currency: "USD" } }))
+    );
+  });
+
   it("rejects an incomplete provider response before any durable write", async () => {
     const values = dependencies();
     values.provider.embed.mockResolvedValue({

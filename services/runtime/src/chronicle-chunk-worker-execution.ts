@@ -7,6 +7,7 @@ import type {
   ChronicleClaimExecutionLifecycle
 } from "../../../packages/application/src/memory/index.js";
 import {
+  EmbeddingBatchError,
   assertCompleteEmbeddingBatch,
   resolveEmbeddingCapability,
   splitChunkForCapability,
@@ -44,6 +45,11 @@ export type ChronicleChunkEmbeddingWorkerPort = Readonly<{
     provider: ChronicleTransactionEmbeddingProvider,
     prefixes: Readonly<{ documentPrefix: string; queryPrefix: string; automatic: boolean }>,
   ): Promise<string>;
+  recordCost(
+    scope: Pick<ChronicleChunkLeaseScope, "ownerUserId" | "campaignId">,
+    provider: ChronicleTransactionEmbeddingProvider,
+    billing: Omit<ChronicleTransactionEmbeddingResult, "embeddings">
+  ): Promise<string | null>;
   recordHealth(
     scope: Readonly<{ ownerUserId: string; providerProfileId: string; model: string }>,
     healthy: boolean,
@@ -235,6 +241,7 @@ function boundedBatches(
 }
 
 async function embedWithRetry(
+  claim: ChronicleChunkLeaseScope,
   dependencies: ChronicleChunkWorkerExecutionDependencies,
   provider: ChronicleTransactionEmbeddingExecution,
   documents: readonly string[],
@@ -247,11 +254,17 @@ async function embedWithRetry(
   }));
   for (let attempt = 0; ; attempt += 1) {
     throwIfLeaseLost(lifecycle);
+    let result: ChronicleTransactionEmbeddingResult | undefined;
     try {
-      const result = await dependencies.embeddings.embed(provider, documents);
+      result = await dependencies.embeddings.embed(provider, documents);
       assertCompleteEmbeddingBatch(result.embeddings, documents.length, capability);
       return result;
     } catch (error) {
+      const billing = error instanceof EmbeddingBatchError ? error.billing : result;
+      if (billing?.reportedCost) {
+        const { responseId, usage, reportedCost } = billing;
+        await dependencies.embeddings.recordCost(claim, provider, { responseId, usage, reportedCost });
+      }
       if (attempt >= Math.min(2, capability.maxRetries)) throw error;
       await sleep(250 * 2 ** attempt);
     }
@@ -409,6 +422,7 @@ export function createChronicleChunkWorkerExecution(
                 attemptedBatchSize: batch.length,
                 processedParents: progress.processedParents
               }, () => embedWithRetry(
+                  claim,
                   dependencies,
                   provider!,
                   batch.map((pending) => `${capability!.documentPrefix}${pending.chunk.content}`),
@@ -421,6 +435,10 @@ export function createChronicleChunkWorkerExecution(
                 vectorsByParent[pending.parentIndex]![pending.draftIndex] = vector;
               }
             } catch (error) {
+              // Earlier successful calls were awaiting the first parent commit, which will no longer happen.
+              for (const { responseId, usage, reportedCost } of pageCostResults) {
+                if (reportedCost) await dependencies.embeddings.recordCost(claim, provider, { responseId, usage, reportedCost });
+              }
               throwIfLeaseLost(lifecycle);
               await dependencies.embeddings.recordHealth({
                 ownerUserId: claim.ownerUserId,

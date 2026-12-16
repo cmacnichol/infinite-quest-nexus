@@ -187,7 +187,8 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     queries: string[],
     configuredDimensions: number | null = 2,
     embedBatches: string[][] = [],
-    responseVector: (document: string, index: number) => number[] = () => [1, 0]
+    responseVector: (document: string, index: number) => number[] = () => [1, 0],
+    charge?: (amount: string) => void
   ) {
     return createPostgresChronicleGenerationTransactionPort({
       embeddings: {
@@ -210,7 +211,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
             providerType: "openai_compatible",
             configuration: configuredDimensions === null ? {} : { embeddingDimensions: configuredDimensions },
             async embed(documents: readonly string[]) {
-              return { embeddings: documents.map(responseVector), responseId: "unused", usage: {}, reportedCost: null };
+              return { embeddings: documents.map(responseVector), responseId: "unused", usage: {}, reportedCost: charge ? { amount: "0.003", currency: "USD" } : null };
             }
           };
         },
@@ -221,7 +222,10 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
         },
         async fingerprint() { return "chunk-fingerprint"; },
         async recordHealth() {},
-        async recordCost() { return null; },
+        async recordCost(_client, _provider, _scope, result) {
+          if (result.reportedCost) charge?.(result.reportedCost.amount);
+          return null;
+        },
         logDiagnostic() {}
       }
     });
@@ -1825,10 +1829,12 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     });
     await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [fixture.campaignId]);
     const queries: string[] = [];
-    const generation = transaction(providerId, queries, 2, [], (_, index) => index ? [1, 0, 0] : [1, 0]);
+    const charges: string[] = [];
+    const generation = transaction(providerId, queries, 2, [], (_, index) => index ? [1, 0, 0] : [1, 0], (amount) => charges.push(amount));
     const request = { ...fixture, request: { budgetTokens: 4096, compression: "auto" as const, query: "Search the archive.", recentTurns: 1 } };
     const preview = await generation.buildContextPreview(pool, request);
     expect(queries.length).toBeGreaterThan(1);
+    expect(charges).toEqual(["0.003"]);
     expect(preview.retrieval).toMatchObject({ semanticAvailable: false });
     const cached = await pool.query("SELECT id FROM chronicle_query_embedding_cache WHERE campaign_id=$1", [fixture.campaignId]);
     expect(cached.rows).toHaveLength(0);
