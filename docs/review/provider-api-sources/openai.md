@@ -1,10 +1,10 @@
 # OpenAI API reference for an HTTP text-generation adapter (raw fetch)
 
-Date: 2026-12-12
+First read 2026-12-12. Sections with updates give the date and source of each review. This note compares the published API with Nexus code and local tests. Live account results require separate evidence.
 
 ## Pages read
 
-All pages are official OpenAI developer documentation. Source URLs are given per fact below. No page failed to load. Several large reference pages were read in chunks; where a chunk did not contain a field, the field is marked "not found in the docs".
+The original review used the following pages. Later checks below supersede the partial reads.
 
 - https://developers.openai.com/api/docs (index)
 - https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create (Chat Completions create)
@@ -39,7 +39,7 @@ Facts marked "(2026-12-13)" below come from these pages. The streaming-events re
 - https://developers.openai.com/llms.txt (docs index)
 - https://github.com/openai/openai-openapi/blob/main/openapi.yaml (official OpenAPI spec, branch `main`, last pushed 2026-12-12). Cited below as "spec" with the schema or path name.
 - Secondary evidence, official SDK source: https://github.com/openai/openai-python/blob/main/src/openai/_streaming.py and the `types/responses/` event classes (`response_text_delta_event.py`, `response_completed_event.py`, `response_error_event.py`).
-- For the `prompt_cache_key` entry (issue 290): https://developers.openai.com/api/reference/resources/responses/methods/create.md (body parameters) and https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response_create_params.py. Nexus sends a 64-character hexadecimal key; a live account has not confirmed whether the API enforces a shorter limit.
+- For the `prompt_cache_key` entry (issue 290): https://developers.openai.com/api/reference/resources/responses/methods/create.md (body parameters) and https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response_create_params.py. Nexus uses a 64-character hexadecimal key. See section 5 for its purpose.
 
 ### Page read on 2026-12-13 (structured output, issue 284)
 
@@ -59,9 +59,9 @@ Facts marked "(2026-12-13, issue 284)" below come from this page, read in full (
 | `x-request-id` (response) | Server-generated unique request ID. Docs recommend logging it. | overview |
 | `X-Client-Request-Id` (request) | Optional caller-supplied ID; ASCII, max 512 characters, otherwise HTTP 400. Not added automatically. | overview |
 | `openai-organization` (response) | Organization associated with the response. Distinct from the request header. | overview |
-| `OpenAI-Beta` | not found in the docs | overview |
-| `Idempotency-Key` | not found in the docs | overview |
-| `Content-Type` | not stated on the pages read (JSON bodies are shown in examples) | - |
+| `Content-Type` | `application/json` for JSON requests | [Responses examples](https://developers.openai.com/api/reference/resources/responses/methods/create), read 2026-12-16 |
+
+The [API overview](https://developers.openai.com/api/reference/overview) (read 2026-12-16) describes when to specify an organization and project. The two selection headers are conditional. A project key for a single organization can authenticate with the bearer header alone.
 
 ## 2. Chat Completions (`POST /v1/chat/completions`)
 
@@ -73,7 +73,7 @@ Source: Chat Completions create reference.
 |---|---|---|
 | `max_completion_tokens` | integer or null | Caps visible output plus reasoning tokens. |
 | `max_tokens` | integer or null | "Deprecated in favor of `max_completion_tokens`. Not compatible with o-series models." |
-| `reasoning_effort` | string or null, default `medium` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Support varies by model. |
+| `reasoning_effort` | string or null | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Support and defaults vary by model. |
 | `verbosity` | `low`/`medium`/`high`/null, default `medium` | Response length. |
 | `temperature` | number or null, default `1` | Range 0 to 2. Docs recommend changing this or `top_p`, not both. Per-model rejection: not found in the docs. |
 | `top_p` | number or null, default `1` | Range 0 to 1. |
@@ -97,9 +97,9 @@ Source: Chat Completions create reference.
 | `safety_identifier` | string or null, max 128 chars | Stable per-user ID, ideally hashed. |
 | `service_tier` | `auto` (default), `default`, `flex`, `scale`, `priority`, `fast`, or null | `auto` uses the project setting (default `default`). |
 
-**Roles.** Both `developer` and `system` are listed. The fetched pages do not say `system` is legacy. The migration guide maps standing rules to a first `developer` message in Responses `input`, or to top-level `instructions`.
+**Roles and token limits.** The [Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) (read 2026-12-16) directs applications to use `developer` messages for instructions on o1 and newer models. It deprecates `max_tokens`, which o-series models cannot use.
 
-**`max_tokens` vs `max_completion_tokens` by model.** The docs mark `max_tokens` deprecated and say it is not compatible with o-series models. Which other models require which: not found in the docs.
+**Nexus.** From dialect revision 5 the OpenAI-compatible Modern preset defaults to `developer` and `max_completion_tokens`. Legacy and profiles without a preset default to `system` and `max_tokens`. The operator can override individual fields for a gateway. OpenRouter routing options and cache markers are vendor extensions. The native OpenAI provider uses Responses as described in [0053-native-wire-dialects.md](../../architecture/0053-native-wire-dialects.md).
 
 **Response (`chat.completion`).** `id`, `object` (`"chat.completion"`), `created`, `model`, `choices[]` (`index`, `finish_reason`, `logprobs`, `message`), optional `usage`, `service_tier`, `system_fingerprint`, `metadata`, `moderation`.
 - `message`: `role` (`"assistant"`), `content` (string or null), `refusal`, `tool_calls`, `annotations`, `audio`, deprecated `function_call`.
@@ -109,7 +109,7 @@ Source: Chat Completions create reference.
 
 Sources: Responses create reference; migrate-to-responses.md.
 
-**Recommendation.** Migrate guide: "While Chat Completions remains supported, Responses is recommended for all new projects." and "We recommend migrating all flows to the Responses API over time." Chat Completions is not called legacy or deprecated. The Assistants API is described as "officially sunset on August 26, 2026."
+The [migration guide](https://developers.openai.com/api/docs/guides/migrate-to-responses) (read 2026-12-16) recommends Responses for new applications and continues to support Chat Completions.
 
 **Field mapping (from migrate guide).**
 - `messages[]` becomes `input` (string or array of items).
@@ -133,8 +133,8 @@ Sources: Responses create reference; migrate-to-responses.md.
 | `previous_response_id` | string or null | Chains responses. "All previous input tokens for responses in the chain are billed as input tokens." |
 | `temperature` | number or null, default `1`, range 0 to 2 | Reference: change this or `top_p`, not both. No model is named as rejecting it (2026-12-13). See section 9. |
 | `top_p` | number or null, default `1`, range 0 to 1 | Same as `temperature`. |
-| `reasoning` | object or null | `effort` (default `medium`; `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `summary` (e.g. `auto`), `context` (`auto`, `current_turn`, `all_turns`), `mode`, `experimental`; `generate_summary` deprecated. |
-| `prompt_cache_key` | string or null, optional | Top-level body field, between `prompt` and `prompt_cache_options` in the reference. "Used by OpenAI to cache responses for similar requests to optimize your cache hit rates. Replaces the `user` field." No length limit is stated in the reference or in the official Python SDK's `response_create_params.py`, which do state limits for `metadata` and `safety_identifier` (2026-12-13; sources below). |
+| `reasoning` | object or null | `effort` (model-dependent), `summary`, `context`, `mode`, `experimental`. `generate_summary` is deprecated. |
+| `prompt_cache_key` | string or null, optional | Top-level body field. The effect depends on the model family (section 5). |
 | `prompt_cache_retention` | `in_memory`, `24h`, or null | **Deprecated**; use `prompt_cache_options.ttl`. |
 | `prompt_cache_options` | object: `mode` (`implicit`/`explicit`), `ttl` (`"30m"` or `"12h"`), `prewarm` (boolean), `comparison_response_id` | `12h` is Responses only. |
 | `service_tier` | `auto` (default), `default`, `flex`, `scale`, `priority`, `fast`, `ultrafast` | |
@@ -155,7 +155,9 @@ Sources: Responses create reference; migrate-to-responses.md.
 
 ## 4. Streaming
 
-**Chat Completions.** Source: Chat streaming-events reference.
+**Stream size.** Both [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) (read 2026-12-16) add random padding to streamed deltas by default to reduce information leakage through payload sizes. On a trusted connection, `stream_options.include_obfuscation: false` saves bandwidth. Nexus should keep omitting this option to preserve OpenAI's default protection and avoid requiring gateway support. Chat's optional `include_usage` is independent.
+
+**Chat Completions.** See the [streaming events reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events) (read 2026-12-16).
 - Each chunk is a `chat.completion.chunk` object. `id` is the same on every chunk. `created` is the same on every chunk.
 - `choices[]` has `delta`, `index`, `finish_reason`, `logprobs`.
 - `delta` fields: `role` (`developer`, `system`, `user`, `assistant`, `tool`), `content` (string or null), `refusal` (string or null), `tool_calls` (array with `index`, `id`, `function` {`name`, `arguments`}, `type: "function"`).
@@ -171,7 +173,7 @@ Sources: Responses create reference; migrate-to-responses.md.
 - `response.output_text.done` finalizes one text part, not the whole response.
 - Treat streamed text as provisional until `response.completed` arrives.
 - The guide warns the iterator "can return without an exception even when the response is unfinished." Check for a completed, failed, or incomplete event.
-- Background + streaming: resume from the last saved event cursor (cursor format not stated).
+- For a [background stream](https://developers.openai.com/api/docs/guides/background) (read 2026-12-16), resume by passing the last stored event's `sequence_number` as `starting_after`. Nexus uses foreground requests.
 
 **Responses wire framing (2026-12-13).** The spec's streaming example for `POST /responses` (path `/responses`, example "Streaming") shows each event as an `event: <type>` line followed by a `data: <json>` line and a blank line. The JSON `type` matches the `event:` name. The example also shows an SSE comment line (`: Intermediate response events omitted.`). The 200 response lists `text/event-stream` with schema `ResponseStreamEvent`.
 
@@ -215,15 +217,24 @@ Whether a `response.failed` event follows an `error` event, or the stream simply
 
 ## 5. Prompt caching
 
-Source: prompt-caching.md.
+The [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching) (read 2026-12-16) distinguishes the boundaries OpenAI writes from the boundaries it checks for a match. A hit requires the same rendered prefix through the matching boundary, including relevant settings. Changing earlier content can invalidate every later match.
 
-**2026-12-16 implementation check.** The [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching) describes models that append top-level instructions after eligible breakpoints. Native Responses revision 6 instead starts `input` with developer instructions, then separates stable user rules and canon from the changing action. For recognized models supporting explicit mode, Nexus marks that stable user block. The [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create) defines the message roles, breakpoint and reasoning fields. A repeated campaign key alone cannot demonstrate prefix reuse.
+**GPT-5.6 and later.** A prefix needs at least 1,024 visible input tokens. Hidden system tokens are excluded. Choose the mode with `prompt_cache_options.mode`. OpenAI checks the longest eligible prefix first and works backward.
 
-- **Trigger.** Automatic: "enabled by default for supported OpenAI models." On GPT-5.6 and later, `prompt_cache_options.mode` is `implicit` (default; OpenAI picks breakpoints) or `explicit` (caller sets `prompt_cache_breakpoint`). Earlier models support implicit only.
-- **Minimum size.** GPT-5.6 and later: 1,024 visible input tokens minimum cacheable prefix; hidden system content does not count. Earlier models: the minimum varies with tools, images, output schemas, reasoning effort, and verbosity.
-- **Start of prompt.** The cacheable prefix is the unchanged leading tokens: instructions, developer messages, tool definitions, conversation history. The whole rendered prefix must match; a change before a breakpoint prevents a match.
-- **`prompt_cache_key`.** Before GPT-5.6: a stable key that influences routing; it does not guarantee a hit; about 15 requests per minute per key suggested for busy groups. GPT-5.6 and later: optional; used for separate cache accounting (for example per customer).
-- **Retention.** GPT-5.6 and later: `prompt_cache_options.ttl` is `"30m"` (default) or `"12h"` (Responses only); per-breakpoint override via `prompt_cache_breakpoint.ttl`. Earlier models: `prompt_cache_retention` is `in_memory` or `24h`. For GPT-5.5 and GPT-5.5 Pro only `24h`. Orgs without Zero Data Retention default to `24h`; orgs with ZDR default to `in_memory`.
+| Mode | Where to write | Where to look for earlier writes |
+| --- | --- | --- |
+| `explicit` | Set `prompt_cache_breakpoint: { mode: "explicit" }` on a supported content block. Up to four writes are possible. Without a mark there is no cache read or write. | The first two and most recent 50 explicit breakpoints. |
+| `implicit` (default) | The latest eligible message ending uses one slot. Three slots remain for explicit writes. | The same explicit boundaries, the implicit breakpoint, up to 20 previous eligible endings and the end of the initial group of developer messages. |
+
+Eligible endings are each user message, the final tool result in a consecutive group and the final developer message in the initial consecutive group.
+
+**GPT-6.2 and later.** Responses appends top-level `instructions` after `input`, beyond the cache boundaries. Repeating them incurs the uncached input rate each time. Put reusable application instructions in a leading `developer` message. Top-level `instructions` cannot carry an explicit breakpoint.
+
+**Before GPT-5.6.** OpenAI sets implicit breakpoints at model-specific intervals. The minimum prefix depends on request settings. A stable `prompt_cache_key` can influence routing. From GPT-5.6 onward OpenAI routes automatically and the key is optional for separate cache accounting.
+
+**Nexus.** [Responses revision 6](../../architecture/0053-native-wire-dialects.md#native-responses-layout-and-reasoning) puts application instructions first in a developer message. When Nexus can identify a stable prefix, it splits the user input after rules and world canon. Only recognized models with this split get explicit mode and a breakpoint on that stable user block. Other requests use implicit caching. Revisions 1–5 keep top-level `instructions`. Campaign requests include an opaque key. Confirm reuse from reported cached tokens.
+
+- **Retention.** GPT-5.6 and later: `prompt_cache_options.ttl` is `"30m"` (default) or `"12h"` (Responses only); per-breakpoint override via `prompt_cache_breakpoint.ttl`. Earlier models: `prompt_cache_retention` is `in_memory` or `24h`. For GPT-5.5 and GPT-5.5 Pro only `24h`. Where both options are available, organizations with Zero Data Retention default to `in_memory` and others default to `24h`.
 - **Deprecation.** The guide says, for GPT-5.6 and later, "Replace `prompt_cache_retention` with `prompt_cache_options.ttl`."
 - **Usage fields.**
   - Responses: `usage.input_tokens_details.cached_tokens`; writes at `usage.input_tokens_details.cache_write_tokens`, with `cache_write_tokens_details` (`ttl_30m_tokens`, `ttl_12h_tokens`).
@@ -245,17 +256,24 @@ Reasoning tokens are not visible through the API; they use context and are bille
 
 ## 8. Structured outputs
 
-Source: structured-outputs.md (first 100,000 characters only).
-- Responses: `text: { format: { type: "json_schema", name, schema, strict: true } }`. `description` is optional.
-- Chat: `response_format: { type: "json_schema", json_schema: {...} }`. The guide says Responses is the focus; the exact Chat `json_schema` wrapper keys were not confirmed in the chunk read.
-- JSON mode: `text.format.type: "json_object"` (Responses) or `response_format: {type: "json_object"}` (Chat). Listed compatible models include `gpt-3.5-turbo`, `gpt-4-*`, `gpt-4o-*`, and compatible GPT-5 models. A requirement to mention JSON in the messages: not found in the docs as read.
-- Schema practice in examples: `"additionalProperties": false`; all properties in `required`; nullable types as `["string", "null"]`; recursion via `$ref`/`$defs`.
+**Request formats.** The [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create) and the [Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) (read 2026-12-16) place the schema at different levels.
+
+| API | Schema format | JSON mode |
+| --- | --- | --- |
+| Responses | `text.format` has `type: "json_schema"`, required `name` and `schema`, optional `description` and `strict`. | `text.format.type: "json_object"` |
+| Chat Completions | Set `response_format.type` to `"json_schema"`. The nested `response_format.json_schema` has required `name` and optional `description`, `schema` and `strict`. | `response_format.type: "json_object"` |
+
+Both names allow up to 64 ASCII letters, digits, underscores and hyphens. Both references default `strict` to false. Nexus sends `name`, `schema` and `strict: true` for schema-bound output.
+
+**JSON mode.** The [Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs) (read 2026-12-16) requires an explicit instruction to produce JSON. The API rejects a context missing the literal string `JSON`. A vague instruction risks whitespace until the token limit. Check for incomplete output and validate the result locally because JSON mode guarantees no specific schema.
+
+**Nexus admission.** The native Responses adapter accepts version 2 schema contracts. With `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION` off, new native OpenAI Story requests with Required, automatic or missing policy fail before enqueue with HTTP 409 (`response_schema_v2_required`). An explicit Legacy JSON profile can proceed without a prepared schema. For native Responses this omits `text.format`. A historical version 1 Required job fails preflight with `response_contract_unsupported_adapter` before discovery or text dispatch. These are local checks covered in `tests/unit/generation-response-contract-preflight.test.ts`. Enabling admission still requires matching verification for Required operations and delivery modes.
 
 **Supported schemas (2026-12-13, issue 284).** Source: structured-outputs.md, section "Supported schemas".
 - Supported types: `string`, `number`, `boolean`, `integer`, `object`, `array`, `enum`, `anyOf`.
 - Supported keywords: strings `minLength`, `maxLength`, `pattern`, `format`; numbers `multipleOf`, `maximum`, `exclusiveMaximum`, `minimum`, `exclusiveMinimum`; arrays `minItems`, `maxItems`. Fine-tuned models do not support these string, number and array keywords, nor `patternProperties`.
 - Unsupported composition: `allOf`, `not`, `dependentRequired`, `dependentSchemas`, `if`, `then`, `else`.
-- `oneOf` and `uniqueItems` are not mentioned. `const` is not listed as a keyword, but `const` values count toward the size limit below, so they are accepted in a schema.
+- The [guide](https://developers.openai.com/api/docs/guides/structured-outputs) (rechecked 2026-12-16) counts `const` values toward the string budget. That rule alone cannot establish which forms a model accepts. Nexus requires an explicit type for `const` in new schemas and excludes the unlisted `oneOf` and `uniqueItems` from its OpenAI wire schemas.
 - The root must be an object and must not be `anyOf`.
 - "`additionalProperties: false` must always be set in objects."
 - "All fields or function parameters must be specified as `required`." An optional value stays in `required` and allows `null`.
@@ -267,23 +285,21 @@ Source: structured-outputs.md (first 100,000 characters only).
 
 ## 9. Reasoning models
 
-Source: reasoning.md; Chat and Responses references.
-- Rejected parameters: the guide does not say which parameters reasoning models reject. The only documented rejection: effort `none` is refused by GPT-6 Astra, GPT-6.2 Astra and GPT-6.2 Sol. GPT-6 Astra returns HTTP 400 for `none`. GPT-6.1 Sol rejects `none` and `minimal`.
-- Sampling parameters (`temperature`, `top_p`), checked again on 2026-12-13: **not stated.** The Responses create reference gives only the range and default and says to change one or the other, not both. The reasoning guide does not mention `temperature` or `top_p`. The model pages read (GPT-6.3 Astra, GPT-6 Sol, GPT-5.5) list modalities, limits and prices but no supported-parameter list. The spec's Chat Completions create description says parameter support "can differ" for reasoning models and points to the reasoning guide for "the current state of unsupported parameters", but that guide has no such list. Whether these parameters are rejected (and with what error) or ignored is not documented. Forum posts report HTTP 400 "Unsupported parameter" errors, but forum posts are not official and are not used here.
-- The documented 400 body shape for an invalid request is the general error body in section 11. A specific error `code` for an unsupported parameter is not documented on the pages read.
-- Defaults: GPT-6 Sol, GPT-6 Luna, GPT-5.5, GPT-5.6 default to `medium`. Per-model defaults for others: not stated.
-- Recommendation: Responses for reasoning models; Chat Completions "still supported" but Responses is preferred. Chat uses `reasoning_effort`; Responses uses `reasoning.effort`. Function calling with GPT-6 Astra and GPT-6.1 Sol requires Responses (as stated in the guide).
-- Reasoning summaries appear in `reasoning` output items only when requested. Raw reasoning text is not returned. In stateless mode (`store: false` or ZDR), reasoning items include `encrypted_content` by default.
+The [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning) (read 2026-12-16) recommends reserving **at least 25,000 tokens for reasoning and output combined** during initial experiments. Adjust that allowance from observed usage. A budget exhausted during reasoning can yield an incomplete result before any visible answer.
+
+OpenAI recommends Responses for reasoning models. Chat uses `reasoning_effort`. Responses uses `reasoning.effort`. Effort choices and defaults depend on the model. For example, GPT-6.1 Sol defaults to `medium` and rejects `none` and `minimal`. The [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create) describes sampling fields generally. Model-specific support needs separate evidence.
+
+**Nexus.** New native profiles start with a context estimate of 40,960 tokens and reserve up to 25,000 output tokens. Smaller contexts can reduce this allowance. The [revision 6 serializer](../../architecture/0053-native-wire-dialects.md#native-responses-layout-and-reasoning) sends a selected effort only for a recognized model and supported value. Nexus restricts temperature to selected older model families and omits `top_p`. The adapter requests no reasoning summary and sends `store: false` without `previous_response_id`.
 
 ## 10. Models list
 
-Sources: models.md; models list reference and spec `ListModelsResponse` / `Model` (read 2026-12-13).
-- `GET /v1/models` returns `{ "object": "list", "data": [Model, ...] }`. Both fields are required.
-- Each `Model`: `id` (string), `object` (always `"model"`), `created` (Unix seconds), `owned_by` (string), and `shutdown_date` (`YYYY-MM-DD` date, or null if no shutdown is announced). `id`, `object`, `created`, `owned_by` are required; `shutdown_date` is optional.
-- Spec example of one model: `{"id":"gpt-4o-2024-05-13","object":"model","created":1686935002,"owned_by":"openai","shutdown_date":"2026-10-23"}`.
-- Paging: none. No `after`, `limit` or `has_more` parameter or field is documented; the request takes no query parameters. A 403 is documented when the credential may not list models.
-- Context window, max output tokens and prices are **not in the list response**. They appear only on the per-model doc pages, for example the GPT-6.3 Astra page lists a 1,050,000 context window, 922,000 maximum input tokens, 128,000 max output tokens and per-1M-token prices. An adapter must keep these limits in its own configuration.
-- The page says the latest models support "text and image input, text output, multilingual capabilities, and vision."
+[List models](https://developers.openai.com/api/reference/resources/models/methods/list) (read 2026-12-16) describes `GET /v1/models`. The response has `object: "list"` and a `data` array. Each model has `id`, `object: "model"`, `created` (Unix seconds) and `owned_by`. Optional `shutdown_date` is a calendar date (`YYYY-MM-DD`) or null. The standard listing supplies no context window, output cap, price, output modalities or supported parameter list.
+
+[OpenAI permissions](https://developers.openai.com/api/docs/guides/rbac) (read 2026-12-16) separate listing from making model requests. A successful list cannot verify access to Responses or Chat Completions, streaming or a particular schema. A denied list alone leaves inference access unknown.
+
+**Nexus discovery.** [Decision #376](https://github.com/cmacnichol/infinite-quest-nexus/issues/376#issuecomment-7758635532) keeps returned IDs and manual choices available. The text picker groups models as Verified, Unverified or Incompatible for the selected operation. Explicitly unsupported operations and reliable non-text output metadata can establish incompatibility. A gateway's `output_modalities` is an extension. An unknown model name alone leaves support unverified.
+
+Nexus validates `shutdown_date` separately. A valid date after today in UTC displays as Retiring. Today or earlier displays as Retired. A snapshot suffix, absent date, null or malformed value adds no warning. A successful refresh can mark a saved ID unlisted. A failed refresh cannot establish that the ID disappeared. Neither changes the saved choice or queued jobs.
 
 ### Compatible gateway context limits (2026-12-16)
 
@@ -306,14 +322,15 @@ Sources: error-codes.md; rate-limits.md.
   The error-codes guide gives one more worked case: a 400 `invalid_request_error` with `error.param` set to `service_tier` for a disallowed service tier.
 - **Responses 400:** described in the spec as "Invalid response request or incompatible request parameters."
 - **Status codes (error-codes.md):** 400 (invalid `service_tier`, etc.), 401 (invalid or missing auth; wrong org; IP not authorized), 403 (region not supported), 404 (not found; `model_not_found`), 409 (not in the page's HTTP list; SDK ConflictError), 413 and 422 (not in the HTTP list; SDK UnprocessableEntityError), 429 (rate limit, `slow_down`, or spend/quota), 500 (server error), 503 (`server_is_overloaded`).
-- **Codes seen:** `model_not_found`, `slow_down`, `server_is_overloaded`, `rate_limit_exceeded`, `credit_balance_exhausted`, `project_spend_limit_exceeded`, `organization_spend_limit_exceeded`, `previous_response_not_found`, `websocket_connection_limit_reached`.
+- The [error codes guide](https://developers.openai.com/api/docs/guides/error-codes) (read 2026-12-16) distinguishes transient HTTP 429 responses from account limits. `api_key_spend_limit_exceeded` means a project key hit its monthly hard cap. `organization_usage_limit_exceeded` means the organization hit OpenAI's monthly usage ceiling. Other account codes include `credit_balance_exhausted`, `project_spend_limit_exceeded` and `organization_spend_limit_exceeded`. Nexus stops retry and fallback on these account limits.
+- Other documented codes include `model_not_found`, `slow_down`, `server_is_overloaded`, `rate_limit_exceeded`, `previous_response_not_found` and `websocket_connection_limit_reached`.
 - **Types seen:** `rate_limit_error`, `service_unavailable_error`, `invalid_request_error`, `insufficient_quota`. The spec examples also use `server_error`. No complete list of `type` values is published on the pages read.
 - **Retry guidance:** honor `Retry-After` when present (wait at least that long). Without it: exponential backoff with jitter. Bound attempts and total time. Billing/spend/quota errors are not fixed by retrying. Avoid stacking SDK retries with your own. Official SDKs default to 2 retries (.NET 3).
 - **Other:** ramp traffic no more than 50% every 15 minutes once above 1M input TPM.
 
 ## 12. Rate limits
 
-Source: rate-limits.md.
+See the [rate limits guide](https://developers.openai.com/api/docs/guides/rate-limits) (read 2026-12-16).
 
 `Retry-After` (2026-12-13): an integer number of seconds, minimum 1, the minimum wait before retrying (spec `InferenceRateLimited` and `InferenceServiceUnavailable`; rate-limits.md example value `56`). It may be present on a 429 from a temporary rate limit and on a 503 from model overload, and may be omitted. It does not mean quota or billing errors can be fixed by retrying. The `x-ratelimit-reset-*` headers are durations such as `1s`, `3s` or `6m0s` (rate-limits.md header table). The Java and Ruby SDKs can cap the retry delay at 8 seconds even when `Retry-After` is larger.
 
@@ -346,19 +363,11 @@ A second read confirmed or corrected these points:
 
 The HTTP error body shape was resolved on 2026-12-13 (section 11).
 
-## Still unstated (as of 2026-12-13)
+## Limits of the evidence
 
-Pages searched for these are listed under "Pages read on 2026-12-13" above.
+The [Responses stream reference](https://developers.openai.com/api/reference/resources/responses/streaming-events) (rechecked 2026-12-16) documents terminal events. Nexus requires a terminal response for success. It treats a bare `[DONE]` as insufficient, handles `error` without assuming a later `response.failed`, and allows missing usage on failure or interruption.
 
-- Which models reject or ignore `temperature` and `top_p` on the Responses API, and the exact error if rejected. Searched: Responses create reference, reasoning guide, three model pages, latest-model guide, error-codes guide, spec.
-- Whether Responses streams ever send `[DONE]`. No page says so, and the spec example ends without one.
-- Whether usage is filled in on `response.failed` and `response.incomplete` (typed optional or null; examples show null).
-- What follows an `error` stream event (a `response.failed` event, or the end of the stream).
-- A specific error `code` for an unsupported parameter, and a full list of error `type` values.
-- Which models require `max_completion_tokens` (Chat Completions only; not needed for the Responses adapter).
-- `OpenAI-Beta` and `Idempotency-Key` headers.
-- Developer vs system role preference (only the migrate guide's mapping).
-- Whether `oneOf` and `uniqueItems` are accepted in a strict schema (not mentioned), and the JSON-mode message requirement.
+The request references describe available fields. A complete matrix of model-specific sampling and token-limit support, every error code, or strict support for keywords outside the documented subset would require additional evidence.
 
 ## Chat stream policy decisions and Responses phases (2026-12-16)
 
