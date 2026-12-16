@@ -49,6 +49,30 @@ integration("durable preset physical attempts", () => {
     };
   }
 
+  it("admits Manifest auto, a reported fallback and a custom route alias while retaining concrete identity checks", async () => {
+    const attempts = createPostgresPreparedTextAttemptRepository(pool);
+    const requestScopeId = crypto.randomUUID();
+    const invoke = (modelId: string, model: string, provider: string, fallback = false, providerType = "manifest") => executePresetRoutes({
+      candidates: [{ modelId, providerPolicy: {}, contextWindowTokens: 16_000, maxOutputTokens: 1_000 }],
+      planProvenance: { ...planProvenance, preset: null }, attempts, totalDeadlineMs: 2000,
+      logicalReservation: { kind: "direct", ownerUserId, requestScopeId, invocationId: crypto.randomUUID(), operation: "initial" },
+      prepareCandidate: () => ({ body: "{}", payloadHash: "f".repeat(64) }),
+      beforeDispatch: async () => ({ providerType }),
+      invoke: async () => ({ returnedModel: model, returnedProviderRoute: provider,
+        manifestRouting: { provider, model, ...(fallback ? { fallbackFrom: modelId, fallbackIndex: 0 } : {}) } })
+    });
+    await invoke("auto", "vendor/served", "vendor");
+    const fallback = await invoke("named", "vendor/served", "vendor", true);
+    const custom = "custom:00000000-0000-4000-8000-000000000001";
+    await invoke("omlx/model", custom + "/model", custom);
+    await expect(invoke("named", "foreign", "vendor")).rejects.toMatchObject({ reason: "invalid_identity" });
+    await expect(invoke("named", "foreign", "vendor", true, "openrouter")).rejects.toMatchObject({ reason: "invalid_identity" });
+    const rows = await pool.query("SELECT returned_model,returned_provider_route,manifest_routing FROM prepared_text_physical_attempts WHERE id=$1",
+      [fallback.attemptId]);
+    expect(rows.rows).toMatchObject([{ returned_model: "vendor/served", returned_provider_route: "vendor",
+      manifest_routing: { fallbackFrom: "named", fallbackIndex: 0 } }]);
+  });
+
   it("persists safe fallback attempts in frozen order and isolates logical owners", async () => {
     const attempts = createPostgresPreparedTextAttemptRepository(pool);
     const firstScope = { kind: "direct", ownerUserId, requestScopeId: crypto.randomUUID(), invocationId: crypto.randomUUID(), operation: "initial" } as const;

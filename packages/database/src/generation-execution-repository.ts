@@ -1,3 +1,4 @@
+import { manifestRoutingSchema } from "../../contracts/src/manifest-routing.js";
 import { logger } from "../../logger/src/index.js";
 import { campaignCharacterTracking, recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
 import type { CharacterTrackingInstallation, CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
@@ -1782,6 +1783,8 @@ async function commitAcceptedTurn(
         providerType: provider.providerType,
         model: provider.model,
         modelInstanceId: response.modelInstanceId,
+        ...(provider.providerType === "manifest" && response.manifestRouting
+          ? { manifestRouting: manifestRoutingSchema.parse(response.manifestRouting) } : {}),
         responseId: response.responseId,
         usage: response.usage,
         promptProtocolVersion: job.prompt_protocol_version,

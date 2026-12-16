@@ -1,3 +1,4 @@
+import { manifestModelMatches, type ManifestRouting } from "../../contracts/src/manifest-routing.js";
 import type { TextRouteCandidate } from "../../contracts/src/text-execution-plan.js";
 import { openRouterErrorTypeSchema, projectProviderFailureEvidence, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 import { PreparedResponseContractError } from "./provider-response-format.js";
@@ -33,6 +34,7 @@ export type PhysicalAttemptRecord = Readonly<{
   candidate: TextRouteCandidate;
   request: PreparedPhysicalRequest;
   responseStarted?: boolean;
+  manifestRouting?: ManifestRouting;
   failureDiagnostic?: ProviderFailureEvidenceV1 | null;
   openRouterErrorType?: OpenRouterErrorType | null;
   providerResponseId?: string | null;
@@ -108,6 +110,7 @@ export type PhysicalAttemptRepository = Readonly<{
     providerResponseId: string | null;
     returnedModel: string | null;
     returnedProviderRoute: string | null;
+    manifestRouting?: ManifestRouting;
     emittedOutput: boolean;
     usage: PhysicalAttemptUsage;
     reportedCost: ReportedProviderCost | null;
@@ -192,6 +195,7 @@ type RouteFailureCarrier = Readonly<{
   responseId?: unknown;
   returnedModel?: unknown;
   returnedProviderRoute?: unknown;
+  manifestRouting?: ManifestRouting;
   partialContent?: unknown;
   diagnosticCode?: unknown;
 }>;
@@ -259,12 +263,14 @@ export function classifyPresetRouteFailure(error: unknown): Readonly<PresetRoute
 type DispatchIdentity = Readonly<{ providerType: string; endpointIdentity?: string }>;
 
 function assertReturnedIdentity(
-  candidate: TextRouteCandidate, value: Readonly<{ returnedModel?: string | null; returnedProviderRoute?: string | null }>,
+  candidate: TextRouteCandidate, value: Readonly<{ manifestRouting?: ManifestRouting; returnedModel?: string | null; returnedProviderRoute?: string | null }>,
   identity: DispatchIdentity | void
 ): void {
   const matches = identity?.providerType === "openai" || identity?.providerType === "openai_compatible"
     ? matchesOpenAiModel(identity.endpointIdentity, candidate.modelId, value.returnedModel)
-    : !value.returnedModel || value.returnedModel === candidate.modelId;
+    : identity?.providerType === "manifest"
+      ? manifestModelMatches(candidate.modelId, value.returnedModel, value.manifestRouting)
+      : !value.returnedModel || value.returnedModel === candidate.modelId;
   if (!matches) {
     throw new PreparedRouteTerminalError("prepared_route_identity_mismatch", "invalid_identity", "The provider returned a model outside the frozen route candidate.", null, undefined, value);
   }
@@ -330,6 +336,7 @@ export async function executePresetRoutes<T extends Readonly<{
   responseId?: string | null;
   returnedModel?: string | null;
   returnedProviderRoute?: string | null;
+  manifestRouting?: ManifestRouting;
   usage?: PhysicalAttemptUsage;
   observedUsage?: PhysicalAttemptUsage;
   reportedCost?: ReportedProviderCost | null;
@@ -462,6 +469,7 @@ export async function executePresetRoutes<T extends Readonly<{
         outcome: "succeeded", providerResponseId: providerResponseId ?? null,
         returnedModel: value.returnedModel ?? responseEvidence.returnedModel,
         returnedProviderRoute: value.returnedProviderRoute ?? responseEvidence.returnedProviderRoute,
+        ...(identity?.providerType === "manifest" && value.manifestRouting ? { manifestRouting: value.manifestRouting } : {}),
         emittedOutput,
         usage: observedUsage(value.observedUsage ?? (value.usageReported === false ? null : value.usage)),
         reportedCost: observedCost(value.reportedCost)
@@ -518,6 +526,7 @@ export async function executePresetRoutes<T extends Readonly<{
         providerResponseId: failureIdentity.providerResponseId,
         returnedModel: failureIdentity.returnedModel,
         returnedProviderRoute: failureIdentity.returnedProviderRoute,
+        ...(identity?.providerType === "manifest" && source.manifestRouting ? { manifestRouting: source.manifestRouting } : {}),
         emittedOutput: observed.emittedOutput,
         usage: observedUsage(accounting.observedUsage ?? (accounting.usageReported === false ? null : accounting.usage)),
         reportedCost: observedCost(accounting.observedReportedCost ?? accounting.reportedCost)

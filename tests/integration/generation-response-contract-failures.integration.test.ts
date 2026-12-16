@@ -49,8 +49,8 @@ const canary = "PRIVATE_PROVIDER_FAILURE_CANARY";
 const partialJson = `{\"narration\":\"Mira reaches the observatory.\",\"scratchpad\":\"${canary}`;
 const successfulRpgAssessment = JSON.stringify({ stat_id: "insight", difficulty_modifier: 0, rationale: "The archive must be studied carefully.", favorable_outcome: "Mira recognizes the lantern's old signal.", setback_outcome: "Dust obscures the archive's first clue." });
 
-type FixtureProvider = "openrouter" | "openai_compatible" | "openai" | "anthropic";
-type Scenario = "explicit_refusal" | "filtered" | "filtered_stream" | "policy_stream" | "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
+type FixtureProvider = "manifest" | "openrouter" | "openai_compatible" | "openai" | "anthropic";
+type Scenario = "manifest_block" | "manifest_success" | "explicit_refusal" | "filtered" | "filtered_stream" | "policy_stream" | "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
 const successfulStory = JSON.stringify({ narration: "Mira reaches the observatory.", choices: ["Wait.", "Listen.", "Enter.", "Leave."], custom_action_suggestion: "Study the lantern.", scratchpad: "private fixture", tracker_updates: [], image_prompt: "", continuity_summary: "Mira reaches the observatory.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] });
 const duplicateChoiceStory = JSON.stringify({ ...JSON.parse(successfulStory), choices: ["Wait.", "Wait.", "Enter.", "Leave."] });
 const successfulChoiceRepair = JSON.stringify({ choices: ["Search the archive.", "Follow the lantern.", "Call for the archivist.", "Leave a marker."], custom_action_suggestion: "Study the constellation chart." });
@@ -206,6 +206,21 @@ integration("response-contract provider failures", () => {
           return;
         }
         requestBodies.push(body);
+        if (scenario === "manifest_block" || scenario === "manifest_success") {
+          const block = scenario === "manifest_block";
+          const stream = JSON.parse(body).stream;
+          response.writeHead(200, {
+            "content-type": stream ? "text/event-stream" : "application/json",
+            "x-manifest-provider": block ? "manifest" : "vendor",
+            "x-manifest-model": block ? "manifest" : "served",
+            "x-manifest-tier": block ? "simple" : "standard",
+            ...(block ? {} : { "x-manifest-fallback-from": model, "x-manifest-fallback-index": "0" })
+          });
+          const content = block ? "[🦚 Manifest M200] Spending limit reached " + canary : successfulStory;
+          const data = JSON.stringify({ model: "auto", choices: [{ [stream ? "delta" : "message"]: { content }, finish_reason: "stop" }] });
+          response.end(stream ? "data: " + data + "\n\ndata: [DONE]\n\n" : data);
+          return;
+        }
         if (scenario === "explicit_refusal" || scenario === "filtered") {
           const choice = scenario === "explicit_refusal"
             ? { message: { refusal: canary }, finish_reason: "stop" }
@@ -478,7 +493,7 @@ integration("response-contract provider failures", () => {
     // Keep the profile default a concrete model: imported campaigns may use it
     // for independent embedding fallback. The queued explicit selection below
     // is the preset behavior this fixture exercises.
-    const provider = await createProvider(pool, { name: `response-contract-failure-${randomUUID()}`, providerType: options.providerType ?? "openrouter", providerRole: "text", baseUrl, defaultModel: model, contextWindowTokens: options.contextWindowTokens ?? 65_536, maxOutputTokens: 4_096, temperature: 0, enabled: true, configuration, apiKey: "test" }, credentialSecret);
+    const provider = await createProvider(pool, { name: `response-contract-failure-${randomUUID()}`, providerType: options.providerType ?? "openrouter", providerRole: "text", baseUrl, defaultModel: options.providerType === "manifest" ? "auto" : model, contextWindowTokens: options.contextWindowTokens ?? 65_536, maxOutputTokens: 4_096, temperature: 0, enabled: true, configuration, apiKey: "test" }, credentialSecret);
     const legacy = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
     legacy.world.title = `response-contract-failure-${randomUUID()}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "response-contract-failure.story", story: legacy }));
@@ -922,6 +937,35 @@ integration("response-contract provider failures", () => {
       expect(attempts.rows).toEqual([{ outcome: "failed", failure_reason: scenario === "quota" ? "authentication"
         : code === "provider_refusal" ? "refusal" : "unknown" }]);
     }
+  }, 60_000);
+
+  it.each([false, true])("persists a Manifest block without changing the turn or exposing the gateway message (stream %s)", async streaming => {
+    scenario = "manifest_block";
+    const value = await fixture("legacy", streaming, true, "model", { providerType: "manifest", unverified: true });
+    const before = await authority(value.campaignId);
+    await executeOnce(value);
+    expect(requestBodies).toHaveLength(1);
+    expect(await authority(value.campaignId)).toEqual(before);
+    const job = await publicFailure(value.job.id);
+    expect(job).toMatchObject({ status: "failed", partialNarration: null, resultTurnId: null,
+      failureDiagnostic: { code: "provider_account_limit", message: expect.stringMatching(/spending limit/) },
+      responseFormat: { manifestRouting: { tier: "simple", provider: "manifest" } } });
+    expect(JSON.stringify((await pool.query("SELECT * FROM generation_jobs WHERE id=$1", [value.job.id])).rows)).not.toContain(canary);
+  }, 60_000);
+
+  it.each([false, true])("retains the actual Manifest route on a successful auto turn (stream %s)", async streaming => {
+    scenario = "manifest_success";
+    const value = await fixture("legacy", streaming, true, "model", { providerType: "manifest", unverified: true });
+    await executeOnce(value);
+    const scope = { ownerUserId, jobId: value.job.id };
+    const job = await value.application.getJob(scope);
+    const manifestRouting = { provider: "vendor", model: "served", tier: "standard", fallbackFrom: model, fallbackIndex: 0 };
+    expect(JSON.parse(requestBodies[0]!)).toMatchObject({ model: "auto", max_tokens: 4096 });
+    expect(job).toMatchObject({ status: "completed",
+      responseFormat: { returnedModel: "served", returnedRoute: "vendor", manifestRouting } });
+    expect(await value.application.getResult(scope)).toMatchObject({
+      modelMetadata: { model: "auto", modelInstanceId: "served", manifestRouting }
+    });
   }, 60_000);
 
   it("executes an OpenAI-compatible direct Model with exact v2 authority", async () => {

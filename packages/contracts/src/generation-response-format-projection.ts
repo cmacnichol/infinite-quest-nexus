@@ -1,3 +1,4 @@
+import { manifestRoutingSchema } from "./manifest-routing.js";
 import { z } from "zod";
 import { textModelSelectionSchema } from "./provider-selection.js";
 import { providerOutputSchemaOperationV2Schema } from "./provider-output-schema.js";
@@ -6,6 +7,7 @@ import { responseInvocationKeyV2Schema } from "./text-response-format.js";
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const boundedIdentifier = z.string().trim().min(1).max(256);
 const projectionBaseShape = {
+  manifestRouting: manifestRoutingSchema.optional(),
   savedPolicy: z.enum(["legacy", "auto", "required", "unknown"]),
   effectiveMode: z.enum(["legacy", "json_object", "json_schema", "unavailable", "unknown"]),
   schemaVersion: boundedIdentifier.nullable(),
@@ -76,7 +78,9 @@ function diagnosticCode(value: unknown): GenerationResponseFormatProjection["dia
 }
 
 function projectV2(source: Record<string, unknown>, queued: Record<string, unknown>): GenerationResponseFormatProjection {
+  const manifestRouting = manifestRoutingSchema.safeParse(source.manifestRouting).data;
   const base = {
+    ...(manifestRouting ? { manifestRouting } : {}),
     version: 2 as const, savedPolicy: queued.policy === "required" ? "required" as const : "unknown" as const,
     schemaVersion: null, schemaHash: null, operation: null, streaming: null,
     requestedSelection: null, assurance: null, actualServedIdentity: { status: "unknown" as const, model: null, providerRoute: null },
@@ -143,12 +147,15 @@ export function projectGenerationResponseFormat(value: unknown): GenerationRespo
   const queuedCurrent = queued?.version === undefined || queued.version === 1;
   const savedPolicy = queuedCurrent && (queued?.policy === "auto" || queued?.policy === "required") ? queued.policy
     : queued === null && (source.queuedResponsePolicy === undefined || source.queuedResponsePolicy === null) ? "legacy" : "unknown";
+  const manifestRouting = manifestRoutingSchema.safeParse(source.manifestRouting).data;
   const base = {
+    ...(manifestRouting ? { manifestRouting } : {}),
     version: 1 as const, savedPolicy, schemaVersion: null, schemaHash: null, operation: null,
     streaming: null, requestedModel: null, returnedModel: null, returnedRoute: null, diagnosticCode: null, preflightDiagnostic: null
   };
   if (savedPolicy === "legacy") return generationResponseFormatProjectionSchema.parse({
-    ...base, effectiveMode: "legacy", preflight: "unknown"
+    ...base, effectiveMode: "legacy", preflight: "unknown",
+    returnedModel: manifestRouting?.model ?? null, returnedRoute: manifestRouting?.provider ?? null
   });
   if (savedPolicy === "unknown") return generationResponseFormatProjectionSchema.parse({
     ...base, effectiveMode: "unknown", preflight: "unknown"
