@@ -628,6 +628,16 @@ describe("text provider adapters", () => {
     }
   });
 
+  it("never coerces malformed compatible IDs or loaded instances to model identifiers", async () => {
+    const discover = (data: unknown[]) => discoverModels({ ...profile, providerType: "openai_compatible" },
+      createTestProviderTransport(async () => Response.json({ data })));
+    await expect(discover([{ loaded_instances: [{ id: "valid" }, { id: 42 }] }]))
+      .resolves.toMatchObject([{ id: "valid", instanceId: "valid" }]);
+    await expect(discover([{ id: "real", key: {}, loaded_instances: [{}] }, { id: " ", key: "fallback", instance_id: 42 }]))
+      .resolves.toMatchObject([{ id: "real", instanceId: "real" }, { id: "fallback", instanceId: "fallback" }]);
+    await expect(discover([{ loaded_instances: [{ id: 42 }] }])).rejects.toThrow("invalid model list");
+  });
+
   it("uses positive whole context lengths from compatible plain and loaded model listings", async () => {
     const fetcher = vi.fn(async () => Response.json({ data: [
       { id: "omlx", max_model_len: 32768 },

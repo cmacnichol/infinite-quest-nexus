@@ -348,12 +348,14 @@ integration("response-contract composed generation workflow", () => {
         expect(JSON.parse(sent).stream === true).toBe(streaming);
         const writes = await pool.query("SELECT request_body FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1", [jobId]);
         expect(writes.rows).toEqual([{ request_body: sent }]);
-        // Recreate the preview immediately before the health write advances profile.updated_at.
-        await pool.query("UPDATE provider_profiles SET updated_at=(SELECT created_at FROM generation_jobs WHERE id=$2) WHERE id=$1", [profile.id, jobId]);
         const preview = createCastContextPreview(pool, { castContextEnabled: true, storyMemoryCapability: "r3", storyMemoryEnforceEnabled: true });
         const beforePreview = completions.length;
         const estimate = await preview(ownerUserId, imported.campaignId, { query: "Wait.", inputMode: "scene" });
         expect(estimate.disabledReason).toBeNull();
+        expect(estimate.note).toContain("and the saved route");
+        await api.application.updateProfile({ ownerUserId, providerProfileId: profile.id, changes: { temperature: 0.5 } });
+        const edited = await preview(ownerUserId, imported.campaignId, { query: "Wait.", inputMode: "scene" });
+        expect(edited.note).toContain("without a matching saved route");
         expect(completions).toHaveLength(beforePreview);
       }
       if (providerType === "openai_compatible") {
