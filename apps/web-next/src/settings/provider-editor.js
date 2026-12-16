@@ -1678,8 +1678,8 @@ export function mountProviderEditor(root, ports) {
     }
     openManagedModal(elements.providerModelDialog);
     renderProviderModelPicker();
-    if (forceRefresh || !discoveredProfileModels.length) await refreshProviderModelsFromForm();
     elements.providerModelFilter.focus();
+    if (forceRefresh || !discoveredProfileModels.length) await refreshProviderModelsFromForm();
   }
   function applyCustomProviderModel() {
     const value = elements.providerCustomModel.value.trim();

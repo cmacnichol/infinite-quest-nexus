@@ -497,6 +497,63 @@ test("refreshing a saved model never substitutes another model or rewrites its l
   await expectDraft();
 });
 
+async function delayNextDiscovery(page: Page) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/providers/discover-models", async route => {
+    await gate;
+    await route.fallback();
+  }, { times: 1 });
+  return release;
+}
+
+test("delayed discovery and retry keep focus in the custom model ID", async ({ page }) => {
+  await installProviderApi(page, { providers: [], failFirstInventory: true });
+  await openNewProvider(page);
+  await page.locator("#providerType").selectOption("openai");
+  const filter = page.locator("#providerModelFilter");
+  const custom = page.locator("#providerCustomModel");
+  const selected = page.locator("#providerDefaultModel");
+  const refresh = page.locator("#refreshProviderModelDialog");
+  for (const [trigger, draft, status] of [
+    [selected, "vendor/", "unavailable"],
+    [refresh, "vendor/custom", "1 model entry found"]
+  ] as const) {
+    const release = await delayNextDiscovery(page);
+    await trigger.click();
+    await expect(refresh).toBeDisabled();
+    if (trigger === selected) {
+      await expect(filter).toBeFocused();
+      await filter.fill("story");
+    }
+    await custom.fill(draft);
+    release();
+    await expect(page.locator("#providerModelPickerStatus")).toContainText(status);
+    await expect(custom).toBeFocused();
+    await expect(custom).toHaveValue(draft);
+    await expect(filter).toHaveValue("story");
+  }
+  await page.keyboard.type("-model");
+  await captureEvidence(page.locator("#providerModelDialog"), { path: "test-results/provider-focus-418/custom-id.png" });
+  await page.locator("#applyCustomProviderModel").click();
+  await expect(selected).toHaveValue("vendor/custom-model");
+});
+
+test("delayed discovery cannot take focus after the picker closes", async ({ page }) => {
+  await installProviderApi(page, { providers: [] });
+  await openNewProvider(page);
+  const release = await delayNextDiscovery(page);
+  await page.locator("#providerDefaultModel").click();
+  await expect(page.locator("#refreshProviderModelDialog")).toBeDisabled();
+  await page.locator("#closeProviderModelDialog").click();
+  const name = page.locator("#providerName");
+  await name.fill("Local Story");
+  release();
+  await expect(page.locator("#providerModelPickerStatus")).toContainText("1 model entry found");
+  await expect(page.locator("#providerModelDialog")).toBeHidden();
+  await expect(name).toBeFocused();
+});
+
 test("explicit model inventory retry preserves the unsaved provider draft", async ({ page }) => {
   const api = await installProviderApi(page, { failFirstInventory: true });
   await openNewProvider(page);
