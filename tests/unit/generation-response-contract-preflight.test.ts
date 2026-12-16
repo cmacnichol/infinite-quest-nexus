@@ -375,14 +375,26 @@ describe("generation response-contract production preflight collaborators", () =
     await expect(resolve(["temperature"])).rejects.toMatchObject({ kind: "conflict", details: { reason: "required_response_schema_unverified" } });
 
     // The worker reads the model list again; a model listed without parameters is sent the recorded form.
-    const worker = createGenerationExecutionCollaborators({} as never, {} as never, { generation: {} } as never, {
-      ...collaborators().providers, responseFormatCapabilities: capabilities,
-      responseFormatInventory: { listModels: vi.fn(async () => ({ models: [{ id: profile.model, responseFormatAdvertisement: { supportedParameters: null, discoveredAt: "2026-12-15T00:00:00.000Z" } }] })) }
-    } as never);
-    const frozen = await worker.resolveResponseContracts!("owner", compatibleProfile as never, policy!, {
-      id: profile.id, providerType: "openai_compatible", model: profile.model, endpointIdentity: profile.endpointIdentity, configurationHash: "a".repeat(64)
-    });
-    expect(frozen.contracts["story:nonstream"]).toMatchObject({ schemaVersion: lmStudioOutputSchemaVersions("story")[0]!.version });
+    const refresh = (supportedParameters: unknown) => {
+      const worker = createGenerationExecutionCollaborators({} as never, {} as never, { generation: {} } as never, {
+        ...collaborators().providers, responseFormatCapabilities: capabilities,
+        responseFormatInventory: { listModels: async () => ({ models: [{ id: profile.model, responseFormatAdvertisement: {
+          supportedParameters, discoveredAt: "2026-12-15T00:00:00.000Z"
+        } }] }) }
+      } as never);
+      return worker.resolveResponseContracts!("owner", compatibleProfile as never, policy!, {
+        id: profile.id, providerType: "openai_compatible", model: profile.model, endpointIdentity: profile.endpointIdentity, configurationHash: "a".repeat(64)
+      });
+    };
+    const names = (count: number) => Array.from({ length: count }, (_, index) => `name${index}`);
+    for (const parameters of [null, [123], names(129), [...names(127), "response_format"]]) {
+      const frozen = await refresh(parameters);
+      expect(frozen.contracts["story:nonstream"]).toMatchObject({ schemaVersion: lmStudioOutputSchemaVersions("story")[0]!.version });
+    }
+    for (const count of [0, 64, 65, 128]) {
+      await expect(resolve(names(count))).rejects.toMatchObject({ details: { reason: "required_response_schema_unverified" } });
+      await expect(refresh(names(count))).rejects.toMatchObject({ code: "response_contract_unavailable" });
+    }
   });
 
   it("uses the supplied composition client for queue-time profile loading without borrowing from the pool", async () => {

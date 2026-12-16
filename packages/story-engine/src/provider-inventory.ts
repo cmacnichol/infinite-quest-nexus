@@ -1,3 +1,4 @@
+import { modelParameterNames } from "../../contracts/src/text-response-format.js";
 import { checkedJson, headers, lmStudioRoot, openAiRoot, providerFetch } from "./provider-http.js";
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
@@ -14,12 +15,7 @@ export function inventoryRows(data: Record<string, any> | any[]): any[] {
 export function inventoryItems(models: any[], advertiseResponseFormat = false): ModelInventoryItem[] {
   return models.flatMap((model: any) => {
     const instances = Array.isArray(model.loaded_instances) ? model.loaded_instances : [];
-    const parameterValues = model?.supported_parameters;
-    const supportedParameters = Array.isArray(parameterValues)
-      && parameterValues.length <= 128
-      && parameterValues.every((value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 128)
-      ? [...new Set(parameterValues)]
-      : null;
+    const supportedParameters = modelParameterNames(model?.supported_parameters);
     // A successful text inventory always records what was observed. Null is
     // unknown (absent/malformed); [] is the provider's explicit negative.
     const responseFormatAdvertisement = { supportedParameters, discoveredAt: new Date().toISOString() };

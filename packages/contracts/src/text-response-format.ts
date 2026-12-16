@@ -5,6 +5,13 @@ import { findProviderOutputSchemaV2, getProviderOutputSchemaV2, providerOutputSc
 export type TextResponseFormatPolicy = "legacy" | "auto" | "required";
 export type ResponseSchemaOperation = "story" | "choices" | "continuity_review";
 export type ModelParameterAdvertisement = Readonly<{ supportedParameters: readonly string[] | null; discoveredAt: string }>;
+/** A malformed or absent gateway extension is unknown. An empty list explicitly advertises no parameters. */
+export function modelParameterNames(value: unknown): string[] | null {
+  return Array.isArray(value) && value.length <= 128
+    && value.every((entry) => typeof entry === "string" && entry.length > 0 && entry.length <= 128)
+    ? [...new Set<string>(value)] : null;
+}
+
 export type SchemaVerification = Readonly<{
   version: 1; providerType: ResponseContractV1ProviderType; endpointIdentity: string; model: string;
   routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1"; operation: ResponseSchemaOperation;

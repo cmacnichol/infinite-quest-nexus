@@ -35,6 +35,16 @@ describe("response-format eligibility", () => {
       .toMatchObject({ status: "unsupported", reason: "not_advertised" });
   });
 
+  it("ignores malformed advertisements consistently when reporting missing evidence", () => {
+    for (const supportedParameters of [["response_format", ""], ["x".repeat(129)], Array(129).fill("response_format")]) {
+      const input = { ...record, advertisement: { supportedParameters, discoveredAt: now }, now, verifications: [] };
+      expect(resolveResponseFormatEligibility(input)).toMatchObject({ status: "unknown", reason: "missing_metadata" });
+      expect(resolveResponseFormatEligibilityV2({
+        ...input, providerType: "openai_compatible", adapterProtocol: "text-schema-adapter-v2"
+      })).toMatchObject({ status: "unknown", reason: "missing_verification" });
+    }
+  });
+
   it("requires both advertisement and an exact current operator record before schema mode", () => {
     const verified = resolveResponseFormatEligibility({
       advertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: now },

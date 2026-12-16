@@ -128,7 +128,9 @@ export function resolveGenerationResponseContractsV2(input: Readonly<{
         selection: { kind: "model", modelId: input.queuedPolicy.authority.model } satisfies TextModelSelection,
         directEligibility: () => {
           const eligibility = input.eligible?.(operation, streaming, schema);
-          if (!eligibility) throw new ResponseContractPreflightError("response_contract_unavailable", `The required response contract is unavailable for ${key}.`);
+          if (eligibility?.status !== "verified" || !eligibility.verification) {
+            throw new ResponseContractPreflightError("response_contract_unavailable", `The direct model does not have a verified response contract for ${key}.`);
+          }
           return eligibility;
         }
       });
