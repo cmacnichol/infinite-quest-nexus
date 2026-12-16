@@ -1046,7 +1046,8 @@ describe("OpenRouter smoke test", () => {
       const { content: text, finish_reason, usage, ...identity } = answer;
       if (!body.stream) return Response.json({ ...identity, usage, choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason }] });
       const event = (data: unknown) => `data: ${JSON.stringify(data)}\n\n`;
-      return new Response(event({ ...identity, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })
+      return new Response(event({ id: answer.id, model: body.model, provider: target.route, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] })
+        + event({ ...identity, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })
         + event({ ...identity, choices: [{ index: 0, delta: {}, finish_reason }] })
         + event({ ...identity, choices: [], usage }) + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
     });
@@ -1148,5 +1149,14 @@ describe("OpenRouter smoke test", () => {
     expect(records.find(row => row.operation === "cast_discovery")).toMatchObject({
       castEvidence: true, schemaHash: getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v2").schemaHash
     });
+  });
+
+  it.each(["model", "provider"])("rejects a streamed %s change after a matching role frame", async field => {
+    const { steps, records } = await run((body, answer) => {
+      if (body.stream && body.response_format?.type === "json_schema") answer[field] = "other/identity";
+    });
+    expect(steps.filter(step => step.status === "failed")).toMatchObject([{ streaming: true }]);
+    expect(records.some(row => row.streaming)).toBe(false);
+    expect(records.some(row => row.operation === "story" && !row.streaming)).toBe(true);
   });
 });

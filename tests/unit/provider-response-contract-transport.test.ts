@@ -293,6 +293,21 @@ describe("prepared response-contract transport", () => {
     expect(error).toMatchObject({ code: "provider_refusal", retryable: false });
   });
 
+  it("retains the conflicting OpenRouter identity and billed usage on a rejected stream", async () => {
+    const frames = [
+      { id: "stream-id", model: profile.model, provider: "provider/region", choices: [{ delta: { role: "assistant" } }] },
+      { model: "different/model", provider: "other/region", choices: [{ delta: { content: "{}" }, finish_reason: "stop" }] },
+      { choices: [], usage: { prompt_tokens: 18, completion_tokens: 2, total_tokens: 20, cost: 0.0001 } }
+    ];
+    const response = new Response(frames.map(frame => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } });
+    const { error } = await failure("json_schema", response, { onChunk: vi.fn(), responseContract: contract("json_schema", true) });
+    expect(error).toMatchObject({
+      responseId: "stream-id", returnedModel: "different/model", returnedProviderRoute: "other/region", partialContent: "{}",
+      observedUsage: { inputTokens: 18, outputTokens: 2, totalTokens: 20 }, observedReportedCost: { amount: "0.0001", currency: "USD" }
+    });
+  });
+
   it("keeps the conflicting Chat model when the connection drops after an initial echo", async () => {
     const frames = [profile.model, "sibling"].map(model => "data: " + JSON.stringify({
       id: "stream-id", model, choices: [{ delta: { content: "part" } }]

@@ -236,6 +236,20 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
     content = completedContent(content, finishReason, usageObj);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
+    if (profile.providerType === "openrouter") {
+      // A role frame can echo the requested target before a different upstream supplies the answer.
+      const modelChange = allData.find(item => item.model != null && item.model !== evidence.returnedModel);
+      const routeChange = allData.find(item => item.provider != null
+        && safeObservedIdentity(item.provider)?.toLowerCase() !== evidence.returnedProviderRoute?.toLowerCase());
+      if (modelChange || routeChange) {
+        throw Object.assign(new Error("OpenRouter changed the model or provider during the stream."), {
+          ...evidence, routeFailureReason: "invalid_identity", retryable: false,
+          returnedModel: safeObservedIdentity(modelChange?.model) ?? evidence.returnedModel,
+          returnedProviderRoute: safeObservedIdentity(routeChange?.provider) ?? evidence.returnedProviderRoute,
+          observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage)
+        });
+      }
+    }
     const modelInstanceId = checkModels ? evidence.returnedModel ?? ""
       : String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
     return {
