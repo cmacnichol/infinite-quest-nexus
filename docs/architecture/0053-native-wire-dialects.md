@@ -84,6 +84,16 @@ An OpenAI-compatible Story profile can explicitly select Modern or Legacy. An ab
 
 Schema evidence includes the effective Chat settings. Legacy defaults keep the original identity. A changed wire needs matching probe records. The editor offers setup shortcuts based on the operator's knowledge of the server. Model inventories supply no reliable software identifier, so Nexus never infers software from a model name, address or provider label. See [compatible Chat settings](../installation/provider-configuration.md#compatible-chat-settings).
 
+### Amendment 2026-12-16 · Verified named Manifest routes
+
+[Decision #329](https://github.com/cmacnichol/infinite-quest-nexus/issues/329) permits **Require verified schema** only for a named Manifest `provider/model`. Automatic routing stays on Legacy JSON. A session key can encourage reuse but cannot guarantee an upstream. For campaign requests Nexus derives a separate, stable `x-session-key` from the owner and campaign under the Manifest domain label. Authoring, cast discovery and profile tests omit it.
+
+The December 15 synthetic control put a random value only in the strict schema. Named oMLX, named OpenRouter GPT-4.1 nano and automatic routing all returned that value in whole and streamed answers. The real cast-discovery-v2 sample on the nano route returned HTTP 400 twice. The other routes passed with precise quotation instructions. One automatic sample missed punctuation, and repeated selection of the same model cannot establish a routing guarantee.
+
+On December 16 the [Manifest smoke test](../installation/provider-configuration.md#verified-structured-output-for-manifest) passed 14 checks on the configured self-hosted gateway. The named oMLX route returned visible, locally valid answers for whole and streamed Story, choices, continuity review and both cast schemas. Its custom upstream identifier differed from the public alias. The repeated prefix reported cached tokens on both requests and no response charge. These observations qualify only the tested configuration. They do not establish a cache saving, verify Game, or install any records.
+
+For [#385](https://github.com/cmacnichol/infinite-quest-nexus/issues/385), v2 evidence binds the requested name, gateway endpoint, route settings, operation, exact wire schema hash, delivery mode and expiry. Require a visible answer and a `manifestUpstreamHash` equal to the SHA-256 of the stable JSON object `{ provider, model }` from the validated `X-Manifest-Provider` and `X-Manifest-Model` headers. Keep the gateway's alias intact. New jobs require the full operation set, including whole Story for repair. Recheck evidence at dispatch and reject changed or missing serving identity and fallback before exposing content. Never silently relax Required. Existing frozen jobs retain their contract.
+
 ## Alternatives considered
 
 - **OpenAI on Chat Completions.** It reuses the existing wire, but `max_tokens` is deprecated there and the long cache retention is not offered.
