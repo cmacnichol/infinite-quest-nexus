@@ -51,7 +51,7 @@ function body(revision: TextWirePayloadInput["revision"], profile: TextWirePaylo
     ...(temperature !== undefined && modelAcceptsSampling("openai", model) ? { temperature } : {}),
     store: false,
     ...(streaming ? { stream: true } : {}),
-    // One opaque key per campaign routes its turns to the same prompt cache; a request without a campaign sends none.
+    // A campaign key separates cache accounting. Prefix reuse still depends on the model and matching input.
     ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {})
   };
 }
