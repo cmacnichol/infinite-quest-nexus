@@ -69,6 +69,66 @@ function sse(chunks: string[], terminalError?: Error): ReadableStream<Uint8Array
   });
 }
 
+describe("Manifest gateway", () => {
+  const manifest = { ...profile, providerType: "manifest" as const, model: "auto" };
+  const request = { systemPrompt: "rules", input: "action" };
+
+  it("rejects a gateway spending block without retaining its assistant message", async () => {
+    const response = Response.json({ choices: [{ message: { content: "Spending limit reached. Bearer canary-secret" } }] },
+      { headers: { "X-Manifest-Provider": "Manifest" } });
+    const error = await callTextProvider(manifest, request, transport(async () => response)).catch(e => e);
+    expect(error).toMatchObject({ code: "provider_account_limit", retryable: false, returnedProviderRoute: "Manifest" });
+    expect(error.message).toMatch(/Manifest.*spending limit/i);
+    expect(JSON.stringify(error)).not.toContain("canary-secret");
+  });
+
+  it("fails a streamed block before any delivery and preserves the safe reason", async () => {
+    const onChunk = vi.fn();
+    const response = new Response(sse([
+      'data: {"choices":[{"delta":{"content":"Spend"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"ing limit exceeded. private canary"}}]}\n\n',
+      'data: [DONE]\n\n'
+    ]), { headers: { "Content-Type": "text/event-stream", "X-Manifest-Provider": "manifest" } });
+    const error = await callTextProvider(manifest, { ...request, onChunk },
+      transport(async () => response)).catch(e => e);
+    expect(onChunk).not.toHaveBeenCalled();
+    expect(error).toMatchObject({ code: "provider_account_limit", returnedProviderRoute: "manifest" });
+    expect(error.message).toMatch(/Manifest.*spending limit/i);
+    expect(JSON.stringify(error)).not.toContain("private canary");
+  });
+
+  it.each([false, true])("prefers the gateway identity and records zero-based fallback diagnostics (stream %s)", async stream => {
+    const headers = { "X-Manifest-Model": "vendor/served-v2", "X-Manifest-Provider": "openrouter",
+      "X-Manifest-Tier": "simple", "X-Manifest-Fallback-From": "original",
+      "X-Manifest-Fallback-Index": "0", "X-Manifest-Fallback-Exhausted": "false" };
+    const data = { model: "auto", provider: "proxy", choices: [{ [stream ? "delta" : "message"]: { content: "answer" }, finish_reason: "stop" }] };
+    const result = await callTextProvider(manifest, { ...request, ...(stream ? { onChunk: vi.fn() } : {}) }, transport(async () =>
+      stream ? new Response("data: " + JSON.stringify(data) + "\n\ndata: [DONE]\n\n", { headers: { ...headers, "content-type": "text/event-stream" } })
+        : Response.json(data, { headers })));
+    expect(result).toMatchObject({
+      content: "answer", returnedModel: "vendor/served-v2", modelInstanceId: "vendor/served-v2", returnedProviderRoute: "openrouter",
+      manifestRouting: { tier: "simple", fallbackFrom: "original", fallbackIndex: 0, fallbackExhausted: false },
+      rawMetadata: { model: "vendor/served-v2", provider: "openrouter" }
+    });
+  });
+
+  it("ignores gateway headers from other provider types and discards malformed Manifest fields", async () => {
+    const data = { model: "body/model", provider: "body", choices: [{ message: { content: "answer" } }] };
+    const response = (provider: string) => Response.json(data, { headers: {
+      "X-Manifest-Provider": provider, "X-Manifest-Model": "Bearer canary-secret", "X-Manifest-Fallback-Index": "-1",
+      "X-Manifest-Tier": "Private prose", "X-Manifest-Fallback-From": "mnfst_canary", "X-Manifest-Fallback-Exhausted": "yes"
+    } });
+    for (const result of [
+      await callTextProvider(profile, request, transport(async () => response("manifest"))),
+      await callTextProvider(manifest, request, transport(async () => response("Bearer canary"))),
+      await callTextProvider(manifest, request, transport(async () => Response.json(data)))
+    ]) {
+      expect(result).toMatchObject({ content: "answer", returnedModel: "body/model", returnedProviderRoute: "body" });
+      expect(result).not.toHaveProperty("manifestRouting");
+    }
+  });
+});
+
 describe("prepared response-contract transport", () => {
   it.each([
     JSON.stringify({ error: { type: "invalid_request_error", message: 'Unimplemented keys: ["uniqueItems"] private prompt' } }),
