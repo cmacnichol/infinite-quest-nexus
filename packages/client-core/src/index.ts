@@ -8,7 +8,7 @@ export type {
   PendingSubmissionStore,
   SessionPort
 } from "./ports.js";
-export { openAiOutputDefault, openAiReasoningOptions } from "@infinite-quest/contracts";
+export { OPENAI_DEFAULT_CONTEXT_TOKENS, openAiOutputDefault, openAiReasoningOptions } from "@infinite-quest/contracts";
 export {
   DEFAULT_STORY_CONTEXT_BUDGET_TOKENS,
   STORY_CONTEXT_BUDGET_PRESETS,

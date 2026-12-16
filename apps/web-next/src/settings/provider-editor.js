@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { openAiOutputDefault, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
+import { OPENAI_DEFAULT_CONTEXT_TOKENS, openAiOutputDefault, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
@@ -60,6 +60,8 @@ export function mountProviderEditor(root, ports) {
   let editableContext = null;
   let clampedOutput = null;
   let outputEdited = false;
+  let contextEdited = false;
+  const defaultContext = () => elements.providerType.value === "openai" ? String(OPENAI_DEFAULT_CONTEXT_TOKENS) : "32768";
   const rangeDefaults = [elements.providerSogniSteps, elements.providerSogniGuidance, elements.providerSogniPreviewCount]
     .map(input => ({input, min: input.min, max: input.max, step: input.step}));
   const destination = () => JSON.stringify([elements.providerType.value, elements.providerRole.value, elements.providerBaseUrl.value.trim()]);
@@ -70,7 +72,7 @@ export function mountProviderEditor(root, ports) {
   }
   function restoreConfiguredLimits(destinationChanged) {
     if (elements.providerContextTokens.readOnly) {
-      elements.providerContextTokens.value = destinationChanged ? "32768" : editableContext ?? elements.providerContextTokens.value;
+      elements.providerContextTokens.value = destinationChanged ? defaultContext() : editableContext ?? elements.providerContextTokens.value;
     }
     if (clampedOutput && elements.providerOutputTokens.value === clampedOutput.effective) {
       elements.providerOutputTokens.value = clampedOutput.configured;
@@ -791,11 +793,12 @@ export function mountProviderEditor(root, ports) {
     editingProviderId = "";
     elements.providerForm.reset();
     outputEdited = false;
+    contextEdited = false;
     elements.providerName.value = nextAvailableProviderName("Local LM Studio");
     elements.providerType.value = "lmstudio";
     elements.providerRole.value = "text";
     elements.providerBaseUrl.value = DEFAULT_LM_STUDIO_BASE_URL;
-    elements.providerContextTokens.value = "32768";
+    elements.providerContextTokens.value = defaultContext();
     elements.providerOutputTokens.value = "4096";
     elements.providerTemperature.value = "0.8";
     setChatSettings({ preset: "modern" });
@@ -1722,6 +1725,9 @@ export function mountProviderEditor(root, ports) {
     }
     syncProviderRoleSettings({ applySuggestedDefaults: !editingProviderId });
     syncDestination();
+    if (!editingProviderId && !contextEdited && !elements.providerContextTokens.readOnly) {
+      elements.providerContextTokens.value = defaultContext();
+    }
     syncOutputDefault();
   });
 
@@ -1747,6 +1753,7 @@ export function mountProviderEditor(root, ports) {
   elements.providerReasoningEffort.addEventListener("change", clearResponseFormatCapability);
   elements.providerOutputTokens.addEventListener("input", () => { outputEdited = true; clampedOutput = null; });
   elements.providerContextTokens.addEventListener("input", () => {
+    contextEdited = true;
     editableContext = null;
     if (elements.providerType.value === "openai") syncOutputDefault();
   });

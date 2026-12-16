@@ -43,12 +43,13 @@ export function freezeOpenAiResponses(model: string, configuration?: Readonly<Re
   return { dialectRevision: 6 as const, ...(reasoningEffort ? { reasoningEffort } : {}) };
 }
 
-/** The recommended starting budget includes private reasoning and visible output.
- * Reserve 4K for input and its safety allowance, or half of a small context.
- * Allow the profile's minimum 512 input tokens plus its estimated safety margin
- * where possible. A very small window can still fail request admission. */
+/** A starting estimate for new profiles, never an advertised model limit. */
+export const OPENAI_DEFAULT_CONTEXT_TOKENS = 40_960;
+
+/** The shipped Story prompt, strict schema and safety allowance need nearly 8K
+ * before adding world and campaign context. Leave 12K for input where possible.
+ * Tiny contexts can still fail the per-request budget check. */
 export function openAiOutputDefault(contextWindowTokens: number): number {
-  const minimumInput = 512 + Math.ceil(512 * 0.2) + 1024;
-  const inputReserve = Math.min(4096, Math.max(minimumInput, Math.ceil(contextWindowTokens / 2)));
+  const inputReserve = Math.max(8_192, Math.min(12_288, Math.ceil(contextWindowTokens * 0.75)));
   return Math.max(128, Math.min(25_000, contextWindowTokens - inputReserve));
 }

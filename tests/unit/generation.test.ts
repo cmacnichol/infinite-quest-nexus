@@ -97,7 +97,10 @@ describe("generation contracts", () => {
     it("reserves room for reasoning on new native profiles while keeping overrides and compatible profiles intact", () => {
       const profile = { name: "Native", providerType: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5" };
       expect(providerProfileInputSchema.parse(profile).maxOutputTokens).toBe(25_000);
-      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 8192 }).maxOutputTokens).toBe(4096);
+      expect(providerProfileInputSchema.parse(profile).contextWindowTokens).toBe(40_960);
+      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 32_768 }).maxOutputTokens).toBe(20_480);
+      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 16_384 }).maxOutputTokens).toBe(4096);
+      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 8192 }).maxOutputTokens).toBe(128);
       // Leave room for the minimum prompt and the estimated input safety allowance.
       expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 2048 }).maxOutputTokens).toBeLessThanOrEqual(409);
       expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 1024 }).maxOutputTokens).toBe(128);

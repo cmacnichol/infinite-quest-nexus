@@ -1,3 +1,8 @@
+import { providerProfileInputSchema } from "../../packages/contracts/src/generation.js";
+import { STORY_SYSTEM_PROMPT, STORY_MEMORY_PROMPT_PROTOCOL_VERSION, storyOutputEncodingContract } from "../../packages/contracts/src/story-prompt.js";
+import { composeEffectiveStorySystemPrompt } from "../../packages/story-engine/src/effective-story-system-prompt.js";
+import { buildStoryMemoryUserPrompt, buildStoryUserPrompt } from "../../packages/story-engine/src/prompt.js";
+import { checkedStoryRequest } from "../../packages/story-engine/src/providers/text/prepared.js";
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
@@ -605,6 +610,26 @@ describe("OpenAI response contracts", () => {
     const fetcher = answering({});
     await expect(callTextProvider(compatible, { ...request, preparedRequest }, transport(fetcher))).rejects.toThrow(/verified schema/);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 32_768, 16_384])("fits the verified OpenAI Story request at the default output reserve for context %s", contextWindowTokens => {
+    const model = openAi.model;
+    const profile = providerProfileInputSchema.parse({ name: "Native", providerType: "openai", defaultModel: model,
+      baseUrl: openAi.baseUrl, contextWindowTokens });
+    const schema = openAiOutputSchemaVersions("story")[0]!;
+    const responseContract = schemaContract("story", schema.version, false, openAi.providerType);
+    for (const memory of [true, false]) {
+      const systemPrompt = composeEffectiveStorySystemPrompt({
+        writerPrompt: STORY_SYSTEM_PROMPT, storyOnlyPolicy: null,
+        storyMemoryPromptProtocol: memory ? STORY_MEMORY_PROMPT_PROTOCOL_VERSION : null,
+        encodingContract: storyOutputEncodingContract(schema.version)
+      });
+      const input = (memory ? buildStoryMemoryUserPrompt : buildStoryUserPrompt)(
+        { worldCanon: {}, campaignCanon: {}, chronicle: [], currentScene: null }, "Wait.");
+      const prepared = checkedStoryRequest({ ...openAi, model, dialectRevision: 6, contextWindowTokens: profile.contextWindowTokens,
+        maxOutputTokens: profile.maxOutputTokens }, { systemPrompt, input, responseContract });
+      expect(prepared.budgetAudit?.inputLimit).toBe(profile.contextWindowTokens - profile.maxOutputTokens);
+    }
   });
 
   it.each([openAi, compatible])("rejects repeated nested tracker keys on direct and prepared $providerType calls", async target => {

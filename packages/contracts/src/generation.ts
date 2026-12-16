@@ -1,4 +1,4 @@
-import { openAiOutputDefault } from "./openai-reasoning.js";
+import { OPENAI_DEFAULT_CONTEXT_TOKENS, openAiOutputDefault } from "./openai-reasoning.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { MAX_PROVIDER_MODEL_ID_LENGTH, selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
@@ -44,7 +44,7 @@ export const providerProfileInputSchema = z.object({
   baseUrl: providerBaseUrlSchema,
   defaultModel: z.string().trim().max(MAX_PROVIDER_MODEL_ID_LENGTH).default(""),
   textSelection: textModelSelectionSchema.optional(),
-  contextWindowTokens: z.coerce.number().int().min(1024).max(4_000_000).default(32768),
+  contextWindowTokens: z.coerce.number().int().min(1024).max(4_000_000).optional(),
   maxOutputTokens: z.coerce.number().int().min(128).max(262144).optional(),
   temperature: z.coerce.number().min(0).max(2).default(0.8),
   requestTimeoutMs: z.coerce.number().int().min(5_000).max(3_600_000).default(300_000),
@@ -52,10 +52,12 @@ export const providerProfileInputSchema = z.object({
   enabled: z.boolean().default(true),
   isDefault: z.boolean().default(false),
   configuration: z.record(z.string(), z.unknown()).default({})
-}).transform(value => ({
-  ...value,
-  maxOutputTokens: value.maxOutputTokens ?? (value.providerType === "openai" ? openAiOutputDefault(value.contextWindowTokens) : 4096)
-})).superRefine((value, context) => {
+}).transform(value => {
+  const native = value.providerType === "openai";
+  const contextWindowTokens = value.contextWindowTokens ?? (native ? OPENAI_DEFAULT_CONTEXT_TOKENS : 32_768);
+  const maxOutputTokens = value.maxOutputTokens ?? (native ? openAiOutputDefault(contextWindowTokens) : 4096);
+  return { ...value, contextWindowTokens, maxOutputTokens };
+}).superRefine((value, context) => {
   if (value.providerRole === "text" && value.maxOutputTokens + 512 >= value.contextWindowTokens) {
     context.addIssue({ code: "custom", path: ["maxOutputTokens"], message: "Text output reserve must leave at least 512 tokens for input context." });
   }

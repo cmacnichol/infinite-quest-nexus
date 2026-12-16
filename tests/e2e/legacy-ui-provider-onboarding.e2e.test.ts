@@ -238,9 +238,12 @@ test("native reasoning follows model support and keeps explicit output budgets",
   const effort = page.locator("#providerReasoningEffort");
   await expect(output).toHaveValue("25000");
   await expect(page.locator("#providerReasoningNote")).toContainText("25,000");
-  await context.fill("8192");
+  await expect(context).toHaveValue("40960");
+  await context.fill("16384");
   await expect(output).toHaveValue("4096");
   await context.fill("32768");
+  await expect(output).toHaveValue("20480");
+  await context.fill("40960");
   await expect(output).toHaveValue("25000");
   await expect(effort).toBeHidden();
   const choose = async (id: string) => {
