@@ -94,7 +94,7 @@ export const generationReviewDecisionRequestSchema = z.discriminatedUnion("decis
 export const generationFailureDiagnosticSchema = z.strictObject({
   version: z.literal(1),
   category: z.enum(["format", "mechanics", "continuity", "provider_timeout", "provider_transport", "provider_rejection", "output_incomplete", "authority", "unknown"]),
-  code: z.enum(["provider_rate_limited", "provider_authentication_failed", "provider_route_unavailable", "provider_model_unavailable", "provider_refusal", "provider_schema_invalid", "provider_schema_unsupported", "invalid_schema", "mechanics_leak", "scene_coverage", "provider_request_timeout", "provider_transport_error", "empty_output", "output_limit", "stale_campaign", "generation_failed"]),
+  code: z.enum(["provider_account_limit", "provider_invalid_prompt", "provider_rate_limited", "provider_authentication_failed", "provider_route_unavailable", "provider_model_unavailable", "provider_refusal", "provider_schema_invalid", "provider_schema_unsupported", "invalid_schema", "mechanics_leak", "scene_coverage", "provider_request_timeout", "provider_transport_error", "empty_output", "output_limit", "stale_campaign", "generation_failed"]),
   phase: z.string().trim().min(1).max(80),
   attemptNumber: z.number().int().min(0),
   occurredAt: z.iso.datetime(),
@@ -102,12 +102,14 @@ export const generationFailureDiagnosticSchema = z.strictObject({
 });
 
 export const generationFailureDiagnosticProjectionSchema = z.strictObject({
-  code: z.enum(["provider_rate_limited", "provider_authentication_failed", "provider_route_unavailable", "provider_model_unavailable", "provider_refusal", "provider_schema_invalid", "provider_schema_unsupported", "provider_request_timeout", "provider_transport_error", "empty_output", "output_limit", "generation_failed"]),
+  code: z.enum(["provider_account_limit", "provider_invalid_prompt", "provider_rate_limited", "provider_authentication_failed", "provider_route_unavailable", "provider_model_unavailable", "provider_refusal", "provider_schema_invalid", "provider_schema_unsupported", "provider_request_timeout", "provider_transport_error", "empty_output", "output_limit", "generation_failed"]),
   message: z.string().trim().min(1).max(160),
   providerFailure: providerFailureProjectionSchema.optional().catch(undefined)
 });
 
 const publicFailureDiagnosticMessages = {
+  provider_account_limit: "The provider account reached a credit or spending limit. Check the balance and limits before retrying.",
+  provider_invalid_prompt: "The provider rejected the prompt. Review the input before retrying.",
   provider_rate_limited: "The provider rate limit was reached. Wait before retrying.",
   provider_authentication_failed: "The provider rejected authentication or access. Check the provider credentials and permissions.",
   provider_route_unavailable: "The provider route is unavailable. Try again later or choose another provider.",
@@ -117,7 +119,7 @@ const publicFailureDiagnosticMessages = {
   provider_schema_unsupported: "The provider does not support the requested response schema.",
   provider_request_timeout: "The provider request timed out.",
   provider_transport_error: "The provider connection failed.",
-  empty_output: "The provider returned no usable output.",
+  empty_output: "The provider returned no usable output. Check the model and chat template for visible assistant content.",
   output_limit: "The provider output was incomplete.",
   generation_failed: "The generation could not be completed."
 } as const;

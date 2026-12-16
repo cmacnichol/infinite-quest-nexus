@@ -519,9 +519,11 @@ function providerExecutionDiagnostic(
     };
   }
   if (providerStatusCode !== null) {
+    const rejection = chain.find(item => item.code === "provider_invalid_prompt"
+      || item.code === "provider_account_limit" || item.code === "provider_refusal");
     return {
       diagnosticCode: "provider_http_error",
-      failureReason: providerHttpFailureReason(providerStatusCode)
+      failureReason: rejection ? String(rejection.code) : providerHttpFailureReason(providerStatusCode)
     };
   }
   const messages = chain.map((item) => typeof item.message === "string" ? item.message : "");

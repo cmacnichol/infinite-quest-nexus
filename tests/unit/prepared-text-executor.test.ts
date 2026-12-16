@@ -208,7 +208,7 @@ describe("frozen contracts in prepared dispatch", () => {
     const profile = { providerType, baseUrl: "https://provider.test/v1", model, contextWindowTokens: 32_768,
       maxOutputTokens: 2_048, temperature: 0.2 };
     const execute = vi.fn((request: ProviderRequest) => callTextProvider(profile, request, transport));
-    const execution = { ...authority(execute), ...profile, id: randomUUID(), executionRevision: "profile-v1" };
+    const execution = { ...authority(execute), ...profile, endpointIdentity: hash(profile.baseUrl), id: randomUUID(), executionRevision: "profile-v1" };
     const ports = {
       resolvePreset: vi.fn(async () => { throw new Error("Unexpected preset"); }),
       discoverModels: async () => [{ id: model, contextWindowTokens: profile.contextWindowTokens, maxOutputTokens: profile.maxOutputTokens }]
@@ -218,7 +218,7 @@ describe("frozen contracts in prepared dispatch", () => {
       records: [{ version: 2, providerType, endpointIdentity: execution.endpointIdentity, model,
         routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2", operation,
         schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z",
-        expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true }]
+        expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true, visibleAnswer: true }]
     });
     const attempts = repository(vi.fn());
     const complete = vi.spyOn(attempts, "complete");
@@ -268,12 +268,10 @@ describe("frozen contracts in prepared dispatch", () => {
     });
   });
 
-  it("returns only validated fields when a reasoning answer repeats a JSON key", async () => {
+  it("ignores a reasoning answer even when duplicate keys parse to a valid value", async () => {
     const f = fixture("cast_suggestion", { content: "", reasoning_content: '{"seeds":"PRIVATE","seeds":[]}' });
     try {
-      const result = await f.suggest();
-      expect(result.content).toBe('{"seeds":[]}');
-      expect(JSON.stringify(result)).not.toContain("PRIVATE");
+      await expect(f.suggest()).rejects.toMatchObject({ cause: { name: "PreparedResponseContractError" } });
       f.checkDispatch();
     } finally { await f.transport.close(); }
   });
@@ -359,13 +357,12 @@ describe("frozen contracts in prepared dispatch", () => {
     } finally { await f.transport.close(); }
   });
 
-  it.each(["PRIVATE", '{"reasoning":"PRIVATE"}', '{"seeds":[]}'])("uses only a complete schema answer from the compatible reasoning field (%#)", async (reasoning) => {
+  it.each(["PRIVATE", '{"reasoning":"PRIVATE"}', '{"seeds":[]}'])("rejects reasoning without visible content (%#)", async (reasoning) => {
     const f = fixture("cast_suggestion", { content: "", reasoning_content: reasoning });
     try {
       const outcome = await f.suggest().catch((error: unknown) => error);
       expect(JSON.stringify(outcome)).not.toContain("PRIVATE");
-      if (reasoning.includes("PRIVATE")) expect(outcome).toMatchObject({ cause: { name: "PreparedResponseContractError" } });
-      else expect(outcome).toMatchObject({ content: reasoning });
+      expect(outcome).toMatchObject({ cause: { name: "PreparedResponseContractError" } });
       f.checkDispatch();
     } finally { await f.transport.close(); }
   });
@@ -859,7 +856,7 @@ describe("OpenAI served model evidence", () => {
           if (native) {
             const response = { id: "resp_1", status: "completed", model: served,
               usage: { input_tokens: 12, output_tokens: 5, input_tokens_details: { cached_tokens: schema ? 0 : 1 } },
-              output: [{ type: "message", content: [{ type: "output_text", text }] }] };
+              output: [{ id: "msg_1", type: "message", content: [{ type: "output_text", text }] }] };
             // A sibling in the opening event cannot be hidden by a closing event that echoes the request.
             if (!body.stream) return Response.json(response);
             const intermediate = served === "gpt-4.1-mini-2025-04-14" ? "response.in_progress"
@@ -867,7 +864,7 @@ describe("OpenAI served model evidence", () => {
             const closing = intermediate || served === "gpt-4.1-mini" ? { ...response, model } : response;
             return new Response(event({ type: "response.created", response: { id: response.id, model: intermediate ? model : served } })
               + (intermediate ? event({ type: intermediate, response: { id: response.id, model: served } }) : "")
-              + event({ type: "response.output_text.delta", delta: text })
+              + event({ type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: text })
               + event({ type: "response.completed", response: closing }), { headers });
           }
           const chat = { id: "chat_1", model: served, usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 } };

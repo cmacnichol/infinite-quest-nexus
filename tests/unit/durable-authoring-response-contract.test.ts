@@ -49,6 +49,7 @@ describe("durable authoring response contracts", () => {
           routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2",
           operation, schemaHash: schema.schemaHash, streaming: false,
           verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z",
+          ...(providerType === "lmstudio" || providerType === "openai_compatible" ? { visibleAnswer: true as const } : {}),
           providerRoutingSlugs: providerType === "openrouter" ? ["openai"] : [], nativeOpenTrackerObjects: true
         };
       });

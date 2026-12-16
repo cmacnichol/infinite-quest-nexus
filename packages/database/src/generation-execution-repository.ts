@@ -2577,6 +2577,7 @@ export function createPostgresGenerationExecutionRepository(
       return withTransaction(pool, async (client) => {
         const result = await client.query<{ id: string }>(
           `UPDATE generation_jobs SET status = 'failed', error_code = $4, error_message = $5,
+             partial_output = CASE WHEN $7::jsonb->>'code' = 'provider_refusal' THEN NULL ELSE partial_output END,
              recovery_metadata = recovery_metadata || $6::jsonb,
              orchestration_private = CASE WHEN $7::jsonb IS NULL THEN orchestration_private
                ELSE orchestration_private || jsonb_build_object('lastFailureDiagnostic', $7::jsonb) END,

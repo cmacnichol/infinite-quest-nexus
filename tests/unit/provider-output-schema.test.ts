@@ -361,7 +361,45 @@ describe("Anthropic wire versions", () => {
 });
 
 describe("OpenAI wire versions", () => {
-  const WIRE_OPERATIONS = ["story", "continuity_review", "event_trigger_before", "event_trigger_after"];
+  const WIRE_OPERATIONS = ["cast_discovery", "story", "continuity_review", "event_trigger_before", "event_trigger_after"];
+
+  it("retains frozen originals while typing cast versions and nested continuity kinds", () => {
+    for (const [i, wire] of openAiOutputSchemaVersions("cast_discovery").entries()) {
+      const original = getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + (i + 1));
+      expect(openAiSchemaIssues(original.schema)).toContain("missing type for const at /version");
+      expect(wire.schemaHash).not.toBe(original.schemaHash);
+      expect((wire.schema as any).properties.version).toEqual({ type: "integer", const: i + 1 });
+      expect(originalProviderSchemaVersion(wire.version)).toBe(original.version);
+    }
+    const prior = getProviderOutputSchemaV2("continuity_review", "continuity-review-v2-openai-wire");
+    expect(openAiSchemaIssues(prior.schema)).toContain("missing type for const at /findings/items/anyOf[0]/basis/anyOf[0]/kind");
+    const wire = openAiOutputSchemaVersions("continuity_review")[0]!;
+    expect(wire.schemaHash).not.toBe(prior.schemaHash);
+    const alternatives = (wire.schema as any).properties.findings.items.anyOf[0].properties.basis.anyOf;
+    expect(alternatives.map((item: any) => item.properties.kind)).toEqual([
+      { type: "string", const: "source" }, { type: "string", const: "candidate" }
+    ]);
+    expect(openAiOutputSchemaVersions("source_extraction")[0]).toBe(getProviderOutputSchemaV2("source_extraction"));
+  });
+
+  it("counts property, definition, enum and constant characters and validates formats", () => {
+    const check = (property: unknown) => openAiSchemaIssues({ type: "object", properties: { a: property },
+      required: ["a"], additionalProperties: false, $defs: { b: { type: "string", const: "x" } } });
+    for (const size of [119999, 120000, 120001]) {
+      expect(check({ enum: ["y".repeat(size - 3)] }).join()).toBe(size > 120000
+        ? "120001 string characters, above the limit of 120000" : "");
+    }
+    for (const count of [250, 251]) for (const size of [14999, 15000, 15001]) {
+      const values = Array.from({ length: count - 1 }, (_, i) => String(i));
+      values.push("z".repeat(size - values.join("").length));
+      expect(check({ type: "string", enum: values }).join()).toBe(count > 250 && size > 15000
+        ? "15001 enum characters at /a, above the limit of 15000" : "");
+    }
+    for (const format of ["date", "time", "date-time", "duration", "email", "hostname", "ipv4", "ipv6", "uuid"]) {
+      expect(check({ type: "string", format })).toEqual([]);
+    }
+    expect(check({ type: "string", format: "uri" })).toContain("unsupported format at /a");
+  });
 
   it("sends every operation a schema that OpenAI's strict structured output accepts", () => {
     for (const operation of providerOutputSchemaOperationV2Schema.options) {

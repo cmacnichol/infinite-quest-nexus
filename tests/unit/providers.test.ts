@@ -2018,13 +2018,13 @@ describe("OpenAI Responses", () => {
       .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("stopped before the response completed") });
   });
 
-  it.each([["server_error", 500, "provider_unavailable"], ["rate_limit_exceeded", 429, undefined], ["invalid_prompt", 502, undefined]])(
+  it.each([["server_error", 500, "provider_unavailable"], ["rate_limit_exceeded", 429, undefined], ["invalid_prompt", 400, "unknown"]])(
     "fails a response that failed with '%s'", async (code, statusCode, routeFailureReason) => {
       const thrown = await callTextProvider(openAi, request, answer(reply({
         status: "failed", output: [], usage: null, error: { code, message: "The model failed to generate a response." }
       }))).catch((error: unknown) => error);
       expect(thrown).toBeInstanceOf(ProviderHttpError);
-      expect(thrown).toMatchObject({ statusCode, message: `Provider response failed: The model failed to generate a response. (${code})`, providerResponseId: "resp_01" });
+      expect(thrown).toMatchObject({ statusCode, message: code === "invalid_prompt" ? expect.stringMatching(/prompt/) : `Provider response failed: The model failed to generate a response. (${code})`, providerResponseId: "resp_01" });
       expect((thrown as { routeFailureReason?: string }).routeFailureReason).toBe(routeFailureReason);
       expect(thrown).not.toHaveProperty("observedUsage");
     });
@@ -2035,7 +2035,7 @@ describe("OpenAI Responses", () => {
       { status: 429, headers: { "retry-after": "7", "x-request-id": "req_02" } })).catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(ProviderHttpError);
     expect(thrown).toMatchObject({
-      statusCode: 429, retryAfterMs: 7_000, providerResponseId: "req_02",
+      statusCode: 429, retryAfterMs: 7_000, providerRequestId: "req_02",
       message: "Provider request failed (429): Your request rate increased too quickly. (rate_limit_error, slow_down)"
     });
     expect(thrown).not.toHaveProperty("routeFailureReason");

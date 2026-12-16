@@ -101,7 +101,7 @@ integration("campaign Character tracking gates", () => {
     schemaVerifications = [{ version: 2, providerType: "openai_compatible", endpointIdentity: execution.endpointIdentity!, model: "deterministic-mock",
       routeConfigHash: capabilityRouteConfigHash(execution.configuration), adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery",
       schemaHash: getProviderOutputSchemaV2("cast_discovery").schemaHash, streaming: false, verifiedAt: new Date(Date.now() - 60_000).toISOString(),
-      expiresAt: new Date(Date.now() + 86_400_000).toISOString(), providerRoutingSlugs: [], nativeOpenTrackerObjects: true }];
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(), providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: true }];
   });
 
   afterAll(async () => {

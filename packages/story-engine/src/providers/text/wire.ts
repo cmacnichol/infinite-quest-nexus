@@ -55,7 +55,11 @@ export type TextWireLegacyPayloadInput = Readonly<{
 }>;
 
 /** A progress event can identify a model without the reader retaining its full payload. */
-export type TextStreamEvent = Readonly<{ record?: Record<string, any>; observedModel?: unknown; delta?: string; terminal?: boolean }>;
+export type TextStreamEvent = Readonly<{
+  answerPart?: Readonly<{ outputIndex: number; contentIndex: number; itemId: string }>;
+  refused?: boolean;
+  record?: Record<string, any>; observedModel?: unknown; delta?: string; terminal?: boolean;
+}>;
 
 /**
  * Reads one event document of a dialect's stream. It returns null for an event the dialect ignores and throws on

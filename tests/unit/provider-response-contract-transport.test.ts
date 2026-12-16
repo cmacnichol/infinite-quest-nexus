@@ -136,7 +136,7 @@ describe("prepared response-contract transport", () => {
       authority: { kind: "model_verified" as const, providerProfileId: "00000000-0000-4000-8000-000000000001", providerType, endpointIdentity: "endpoint", model: profile.model, providerConfigurationHash: "b".repeat(64), routeConfigHash: "a".repeat(64), verificationRegistryHash: "c".repeat(64) } };
   }
 
-  it("keeps a reasoning-only stream out of V2 content and failure evidence unless it answers the schema", async () => {
+  it("keeps a reasoning-only stream out of V2 content and failure evidence", async () => {
     const onChunk = vi.fn();
     const stream = sse([
       'data: {"id":"stream-id","choices":[{"delta":{"reasoning_content":"PRIVATE"},"finish_reason":"stop"}]}\n\n',
@@ -214,7 +214,7 @@ describe("prepared response-contract transport", () => {
     expect(error).toMatchObject({ diagnosticCode: "provider_refusal", responseId: "ordinary-stream", partialContent: "" });
   });
 
-  it("reads an LM Studio schema-bound answer from the reasoning field, but not past a refusal", async () => {
+  it("rejects reasoning-only LM Studio streams and prioritizes refusal", async () => {
     const lmStudio = { ...profile, providerType: "lmstudio" as const, baseUrl: "https://lm.example" };
     const request = (onChunk: () => void) => ({ systemPrompt: "system", input: "input", onChunk, responseContract: { ...contract("json_schema", true), providerRoutingSlugs: [] } });
     const stream = (...deltas: Record<string, unknown>[]) => vi.fn(async () => new Response(sse([
@@ -223,8 +223,8 @@ describe("prepared response-contract transport", () => {
     ]), { status: 200, headers: { "content-type": "text/event-stream" } }));
     const answered = vi.fn();
     await expect(callTextProvider(lmStudio, request(answered), transport(stream({ reasoning_content: "{" }, { reasoning_content: "}" }) as typeof fetch)))
-      .resolves.toMatchObject({ content: "{}" });
-    expect(answered.mock.calls).toEqual([["{}", "{}"]]);
+      .rejects.toMatchObject({ code: "empty_output", partialContent: "" });
+    expect(answered).not.toHaveBeenCalled();
 
     const refused = vi.fn();
     const fetcher = stream({ reasoning_content: "{}" }, { refusal: "I cannot help with that." });
@@ -477,6 +477,23 @@ describe("OpenAI response contracts", () => {
   const sent = (fetcher: ReturnType<typeof answering>) => JSON.parse(String(fetcher.mock.calls[0]![1]!.body));
   const choices = { choices: ["Go north.", "Go south.", "Wait.", "Speak."], custom_action_suggestion: "Open the door." };
 
+  it("checks unchanged native output and rejects unsupported fine-tune constraints before dispatch", async () => {
+    const contract = schemaContract("choices", "choices-v2");
+    const fetcher = answering(response([text('{"choices":[]}')]));
+    await expect(callTextProvider(openAi, { systemPrompt: "s", input: "i", responseContract: contract },
+      transport(fetcher as typeof fetch))).rejects.toMatchObject({ name: "PreparedResponseContractError" });
+    const model = "ft:gpt-4.1-mini:example:model";
+    const prepared = serializeProviderRequest(openAi, { systemPrompt: "s", input: "i", responseContract: contract });
+    contract.authority.model = contract.admission.verification.model = model;
+    const body = prepared.body.replace(openAi.model, model);
+    const preparedRequest = { ...prepared, body, payloadHash: createHash("sha256").update(body).digest("hex") };
+    await expect(callTextProvider({ ...openAi, model }, { systemPrompt: "s", input: "i", responseContract: contract, preparedRequest },
+      transport(fetcher as typeof fetch))).rejects.toThrow(/choices.*fine-tuned.*maxItems/);
+    await expect(callTextProvider({ ...openAi, model }, { systemPrompt: "s", input: "i", responseContract: contract },
+      transport(fetcher as typeof fetch))).rejects.toThrow(/choices.*fine-tuned.*maxItems/);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("sends a registered schema OpenAI accepts as it is, strictly, in text.format, and returns output that passes the contract", async () => {
     const contract = schemaContract("choices", "choices-v2");
     const fetcher = answering(response([text(JSON.stringify(choices))]));
@@ -622,17 +639,56 @@ describe("OpenAI response contracts", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it.each(["invalid_prompt", "bio_policy", "misalignment_policy_violation", "insufficient_quota",
+    "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+    "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded"])("stops before any fallback on %s", async signal => {
+    const code = signal === "invalid_prompt" ? "provider_invalid_prompt" : signal.includes("policy") ? "provider_refusal" : "provider_account_limit";
+    for (const field of ["code", "type"]) {
+      const error = { [field]: signal, message: "PRIVATE structured output" };
+      for (const target of [openAi, compatible]) {
+        const fetcher = answering({ error }, { status: 429, headers: { "x-request-id": "req_1" } });
+        const failure = await callTextProvider(target, { input: "i", systemPrompt: "s" }, transport(fetcher as typeof fetch)).catch(e => e);
+        expect(fetcher).toHaveBeenCalledOnce();
+        expect(failure).toMatchObject({ code, statusCode: 429, providerFailure: { httpStatus: 429 } });
+        expect(failure.message).not.toContain("PRIVATE");
+      }
+      for (const target of [openAi, compatible]) {
+        const event = target === openAi ? { type: "error", code: signal, message: "PRIVATE" } : { error };
+        const fetcher = vi.fn(async () => new Response("data: " + JSON.stringify(event) + "\n\n",
+          { headers: { "content-type": "text/event-stream" } }));
+        await expect(callTextProvider(target, { input: "i", systemPrompt: "s", onChunk: vi.fn() },
+          transport(fetcher as typeof fetch))).rejects.toMatchObject({ code, providerFailure: { httpStatus: 200 } });
+        expect(fetcher).toHaveBeenCalledOnce();
+      }
+      for (const streaming of [false, true]) {
+        const failed = response([], { status: "failed", error });
+        const fetcher = vi.fn(async () => streaming
+          ? new Response("data: " + JSON.stringify({ type: "response.failed", response: failed }) + "\n\n", { headers: { "content-type": "text/event-stream" } })
+          : Response.json(failed));
+        await expect(callTextProvider(openAi, { input: "i", systemPrompt: "s", ...(streaming ? { onChunk: vi.fn() } : {}) },
+          transport(fetcher as typeof fetch))).rejects.toMatchObject({ code, responseId: "resp_01" });
+        expect(fetcher).toHaveBeenCalledOnce();
+      }
+    }
+  });
+
   it("reports a schema the provider rejects as an unsupported schema, without the provider's text", async () => {
     const fetcher = answering({ error: { message: "Invalid schema for response_format 'x': too deep.", type: "invalid_request_error", param: "text.format.schema", code: "invalid_json_schema" } },
       { status: 400, headers: { "x-request-id": "req_01" } });
     const error: any = await callTextProvider(openAi, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2") }, transport(fetcher as typeof fetch))
       .catch((caught: unknown) => caught);
     expect(error).toMatchObject({
-      name: "PreparedResponseContractError", diagnosticCode: "provider_schema_unsupported", statusCode: 400, responseId: "req_01",
+      name: "PreparedResponseContractError", diagnosticCode: "provider_schema_unsupported", statusCode: 400, providerRequestId: "req_01", responseId: null,
       preparedRequest: { body: expect.any(String), payloadHash: expect.any(String) }
     });
     expect(error.message).not.toContain("too deep");
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([null, "  "])("keeps visible output for an empty refusal field (%s)", async (refusal) => {
+    const fetcher = answering(response([{ type: "refusal", refusal }, { type: "output_text", text: "Visible" }]));
+    await expect(callTextProvider(openAi, { systemPrompt: "s", input: "i" }, transport(fetcher as typeof fetch)))
+      .resolves.toMatchObject({ content: "Visible" });
   });
 
   it("reports a refusal of a schema-bound request as a refusal", async () => {
@@ -641,6 +697,53 @@ describe("OpenAI response contracts", () => {
       .catch((caught: unknown) => caught);
     expect(error).toMatchObject({ name: "PreparedResponseContractError", diagnosticCode: "provider_refusal", responseId: "resp_01",
       observedUsage: { inputTokens: 20, outputTokens: 9, totalTokens: 29 } });
+  });
+
+  const frame = (item: unknown) => "data: " + JSON.stringify(item) + "\n\n";
+  const delta = (value: string, index = 0) => frame({ type: "response.output_text.delta", item_id: "msg_01", output_index: 0, content_index: index, delta: value });
+  const streamed = (body: string, broken = false) => vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode(body)); },
+    pull(controller) { if (broken) controller.error(new Error("disconnect")); else controller.close(); }
+  }), { headers: { "content-type": "text/event-stream" } }));
+
+  it.each([false, true])("matches terminal text to each streamed part (schema %s)", async strict => {
+    const answer = JSON.stringify(choices);
+    const end = frame({ type: "response.completed", response: response([text(answer.slice(0, 6)), text(answer.slice(6))]) });
+    const parts = delta(answer.slice(0, 6)) + delta(answer.slice(6), 1);
+    const run = (body: string) => callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk: vi.fn(),
+      ...(strict ? { responseContract: schemaContract("choices", "choices-v2", true) } : {}) }, transport(streamed(body) as typeof fetch));
+    await expect(run(parts + end)).resolves.toMatchObject({ content: answer });
+    for (const bad of ["", delta(answer), parts.replace("Go north.", "Go south."), parts.replace("msg_01", "msg_02"),
+      parts.replace('"output_index":0', '"output_index":1'), "data: {oops\n\n" + parts]) {
+      await expect(run(bad + end)).rejects.toBeDefined();
+    }
+  });
+
+  it.each([false, true])("stops on a failed output recorder (async %s)", async promise => {
+    const cause = new Error("PRIVATE lost lease");
+    const onChunk = vi.fn(() => { if (promise) return Promise.reject(cause); throw cause; });
+    const body = delta("{") + delta("}") + frame({ type: "response.completed", response: response([text("{}")]) });
+    const error = await callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk }, transport(streamed(body) as typeof fetch)).catch(e => e);
+    expect(error.cause).toBe(cause);
+    expect(JSON.stringify(error)).not.toContain("PRIVATE");
+    expect(onChunk).toHaveBeenCalledOnce();
+  });
+
+  it.each([openAi, compatible])("retains explicit refusal across a broken $providerType stream", async target => {
+    const native = target === openAi;
+    for (const strict of [true, false]) for (const partial of [true, false]) for (const broken of [true, false]) {
+      const first = native ? frame({ type: "response.created", response: { id: "resp_01", model: target.model } }) : "";
+      const prefix = partial ? (native ? delta("{}") : frame({ choices: [{ delta: { content: "{}" } }] })) : "";
+      const refusal = native ? (partial ? { type: "response.refusal.delta", delta: "PRIVATE" } : { type: "response.refusal.done", refusal: "PRIVATE" })
+        : { id: "resp_01", model: target.model, choices: [partial ? { delta: { refusal: "PRIVATE" } } : { finish_reason: "content_filter" }] };
+      const fetcher = streamed(first + prefix + frame(refusal) + (broken ? "" : "data: {oops\n\n"), broken);
+      const error = await callTextProvider(target, { input: "i", systemPrompt: "s", onChunk: vi.fn(),
+        ...(strict ? { responseContract: schemaContract("choices", "choices-v2", true, target.providerType) } : {})
+      }, transport(fetcher as typeof fetch)).catch(e => e);
+      expect(error).toMatchObject({ diagnosticCode: "provider_refusal", responseId: "resp_01", returnedModel: target.model });
+      expect(JSON.stringify(error)).not.toContain("PRIVATE");
+      expect(fetcher).toHaveBeenCalledOnce();
+    }
   });
 
   it("reports a refusal in a streamed schema-bound response as a refusal", async () => {

@@ -40,7 +40,7 @@ const SCHEMA_NAME = /^[A-Za-z0-9_-]{1,64}$/;
  * uses a feature it does not accept, so the contract must name a registered version that OpenAI takes as it is or
  * an OpenAI wire version, and the schema is checked here, before anything is sent.
  */
-function contractFormat(contract: TextWirePayloadInput["responseContract"]): Readonly<Record<string, unknown>> | undefined {
+export function openAiResponseFormat(contract: TextWirePayloadInput["responseContract"], model: string): Readonly<Record<string, unknown>> | undefined {
   if (!contract) return undefined;
   // A version 1 contract, or a JSON-object one, is refused as it was before this provider type accepted any.
   if (contract.mode !== "json_schema" || contract.version !== 2) {
@@ -50,8 +50,9 @@ function contractFormat(contract: TextWirePayloadInput["responseContract"]): Rea
     throw new Error(`Schema version '${contract.schemaVersion}' is not a version OpenAI is sent.`);
   }
   if (!SCHEMA_NAME.test(contract.schemaName)) throw new Error(`Schema name '${contract.schemaName}' is not one OpenAI accepts.`);
-  const issues = openAiSchemaIssues(contract.schema);
-  if (issues.length) throw new Error(`The response schema uses features OpenAI does not accept: ${issues.slice(0, 5).join("; ")}.`);
+  const frozen = ["cast-discovery-v1", "cast-discovery-v2", "continuity-review-v2-openai-wire"].includes(contract.schemaVersion);
+  const issues = openAiSchemaIssues(contract.schema, { model, frozen });
+  if (issues.length) throw new Error(`The ${contract.operation} response schema uses features OpenAI does not accept: ${issues.slice(0, 5).join("; ")}.`);
   return { type: "json_schema", name: contract.schemaName, schema: contract.schema, strict: true };
 }
 
@@ -64,7 +65,7 @@ export const openAiResponsesWire: TextWire = Object.freeze({
       { role: "user", content: input },
       ...(recoveryInput && rejectedResponse ? [{ role: "assistant" as const, content: rejectedResponse }] : []),
       ...(recoveryInput ? [{ role: "user" as const, content: recoveryInput }] : [])
-    ], temperature, streaming, promptCacheKey, contractFormat(responseContract));
+    ], temperature, streaming, promptCacheKey, openAiResponseFormat(responseContract, profile.model));
   },
 
   buildLegacyPayload({ profile, request, rejectedResponse }) {

@@ -47,7 +47,7 @@ const partialJson = `{\"narration\":\"Mira reaches the observatory.\",\"scratchp
 const successfulRpgAssessment = JSON.stringify({ stat_id: "insight", difficulty_modifier: 0, rationale: "The archive must be studied carefully.", favorable_outcome: "Mira recognizes the lantern's old signal.", setback_outcome: "Dust obscures the archive's first clue." });
 
 type FixtureProvider = "openrouter" | "openai_compatible" | "openai" | "anthropic";
-type Scenario = "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
+type Scenario = "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
 const successfulStory = JSON.stringify({ narration: "Mira reaches the observatory.", choices: ["Wait.", "Listen.", "Enter.", "Leave."], custom_action_suggestion: "Study the lantern.", scratchpad: "private fixture", tracker_updates: [], image_prompt: "", continuity_summary: "Mira reaches the observatory.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] });
 const duplicateChoiceStory = JSON.stringify({ ...JSON.parse(successfulStory), choices: ["Wait.", "Wait.", "Enter.", "Leave."] });
 const successfulChoiceRepair = JSON.stringify({ choices: ["Search the archive.", "Follow the lantern.", "Call for the archivist.", "Leave a marker."], custom_action_suggestion: "Study the constellation chart." });
@@ -62,6 +62,7 @@ integration("response-contract provider failures", () => {
   let endpointIdentity = "";
   let plainModelList = false;
   let scenario: Scenario = "schema_rejection";
+  let failedResponseCode = "";
   let continuityReviewCalls = 0;
   let presetMetadataAvailable = true;
   let sceneCoverageResults: boolean[] = [];
@@ -162,6 +163,17 @@ integration("response-contract provider failures", () => {
           if (requestBody.stream) {
             const event = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
             response.writeHead(200, { "content-type": "text/event-stream" });
+            if (scenario === "quota") {
+              response.end(event("response.failed", { response: { ...result, status: "failed", output: [],
+                error: { code: failedResponseCode, message: canary } } }) + "data: {broken\n\n");
+              return;
+            }
+            if (scenario === "refused_stream") {
+              response.end(event("response.output_text.delta", { item_id: "msg_1", output_index: 0, content_index: 0, delta: text })
+                + event("response.refusal.delta", { delta: canary }) + "data: {broken\n\n");
+              return;
+            }
+            if (scenario === "mismatch") result.output[0]!.content[0]!.text = text.replace("Mira", "Dana");
             response.end(event("response.created", { response: { ...result, status: "in_progress", output: [], usage: null } })
               + event("response.output_text.delta", { item_id: "msg_1", output_index: 0, content_index: 0, delta: text })
               + event("response.completed", { response: result }));
@@ -177,6 +189,24 @@ integration("response-contract provider failures", () => {
           return;
         }
         requestBodies.push(body);
+        if (scenario === "refused_stream") {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.end("data: " + JSON.stringify({ model, choices: [{ delta: { content: successfulStory } }] }) + "\n\n"
+            + "data: " + JSON.stringify({ model, choices: [{ delta: { refusal: canary } }] }) + "\n\ndata: {broken\n\n");
+          return;
+        }
+        if (scenario === "reasoning") {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify({ model, choices: [{ message: {
+            content: "  ", reasoning_content: successfulStory.replace("private fixture", canary)
+          }, finish_reason: "stop" }] }));
+          return;
+        }
+        if (scenario === "quota") {
+          response.writeHead(429, { "content-type": "application/json", "retry-after": "7", "x-request-id": "quota-request" });
+          response.end(JSON.stringify({ error: { code: "insufficient_quota", message: "structured output " + canary } }));
+          return;
+        }
         if (scenario === "route_typed_stream_error") {
           const responseId = "gen-typed-rejection";
           response.writeHead(200, { "content-type": "text/event-stream", "x-generation-id": responseId });
@@ -373,6 +403,7 @@ integration("response-contract provider failures", () => {
       routeConfigHash: capabilityRouteConfigHash({ textResponseFormatPolicy: "required", ...(streaming ? { streaming: true } : {}) }),
       adapterProtocol: "text-schema-adapter-v2" as const, operation,
       schemaHash: schemaFor(operation).schemaHash, streaming: false,
+      ...(providerType === "openai_compatible" ? { visibleAnswer: true } : {}),
       verifiedAt: verificationVerifiedAt, expiresAt: verificationExpiresAt, providerRoutingSlugs: providerType === "openrouter" ? ["verified-route"] : [], nativeOpenTrackerObjects: true
     }));
     return streaming ? [...base, { ...base[0]!, streaming: true }] : base;
@@ -722,6 +753,64 @@ integration("response-contract provider failures", () => {
       expect(request.output_config?.format).toBeUndefined();
     }
     expect((await authority(value.campaignId)).accepted).toBe(before.accepted + 1);
+  }, 60_000);
+
+  it.each([
+    ["invalid_prompt", "provider_invalid_prompt", "unknown"],
+    ["bio_policy", "provider_refusal", "refusal"],
+    ["misalignment_policy_violation", "provider_refusal", "refusal"],
+    ...["insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+      "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded"].map(code => [code, "provider_account_limit", "authentication"] as const)
+  ] as const)("persists a failed Responses stream for %s without retry", async (signal, code, reason) => {
+    scenario = "quota";
+    failedResponseCode = signal;
+    const value = await fixture("required", true, true, "model", { providerType: "openai" });
+    const before = await authority(value.campaignId);
+    await executeOnce(value);
+    const attempts = await pool.query(
+      "SELECT outcome, failure_reason, failure_diagnostic, usage FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1",
+      [value.job.id]
+    );
+    expect(requestBodies).toHaveLength(1);
+    expect(await authority(value.campaignId)).toEqual(before);
+    const job = await value.application.getJob({ ownerUserId, jobId: value.job.id });
+    expect(job).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: { code } });
+    expect(attempts.rows).toMatchObject([{ outcome: "failed", failure_reason: reason, usage: { totalTokens: 17 },
+      failure_diagnostic: { source: "sse_error", httpStatus: 200, reason, successfulResponseStarted: true } }]);
+    expect(JSON.stringify([job, attempts.rows])).not.toContain(canary);
+  }, 60_000);
+
+  it.each([
+    ["quota", "openai_compatible", "required", "provider_account_limit"],
+    ["reasoning", "openai_compatible", "required", "empty_output"],
+    ["mismatch", "openai", "required", "generation_failed"],
+    ["refused_stream", "openai", "required", "provider_refusal"],
+    ["refused_stream", "openai_compatible", "required", "provider_refusal"],
+    ["refused_stream", "openai", "legacy", "provider_refusal"],
+    ["refused_stream", "openai_compatible", "legacy", "provider_refusal"]
+  ] as const)("stops %s on %s with %s after one dispatch and reload", async (failureScenario, providerType, policy, code) => {
+    scenario = failureScenario;
+    const streaming = scenario === "mismatch" || scenario === "refused_stream";
+    const value = await fixture(policy, streaming, true, "model", { providerType, unverified: policy === "legacy" });
+    const before = await authority(value.campaignId);
+    await executeOnce(value);
+    const attempts = await pool.query(
+      "SELECT outcome, failure_reason FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1",
+      [value.job.id]
+    );
+    const job = (await pool.query("SELECT * FROM generation_jobs WHERE id=$1", [value.job.id])).rows[0];
+    expect(requestBodies).toHaveLength(1);
+    expect(await authority(value.campaignId)).toEqual(before);
+    expect(JSON.stringify(job)).not.toContain(canary);
+    expect(job.status).toBe("failed");
+    const publicJob = await value.application.getJob({ ownerUserId, jobId: value.job.id });
+    expect(publicJob).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: { code } });
+    if (scenario === "refused_stream") expect(publicJob.partialNarration).toBeNull();
+    expect(JSON.stringify(publicJob)).not.toContain(canary);
+    if (policy === "required") {
+      expect(attempts.rows).toEqual([{ outcome: "failed", failure_reason: scenario === "quota" ? "authentication"
+        : scenario === "refused_stream" ? "refusal" : "unknown" }]);
+    }
   }, 60_000);
 
   it("executes an OpenAI-compatible direct Model with exact v2 authority", async () => {

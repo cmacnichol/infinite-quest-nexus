@@ -22,7 +22,7 @@ describe("safe public generation diagnostics", () => {
     expect(projectGenerationFailureDiagnostic({
       version: 1, category: "output_incomplete", code: "empty_output", phase: "story_validation", attemptNumber: 2,
       occurredAt: "2026-09-18T00:00:00.000Z", response: privateMessage
-    })).toEqual({ code: "empty_output", message: "The provider returned no usable output." });
+    })).toEqual({ code: "empty_output", message: "The provider returned no usable output. Check the model and chat template for visible assistant content." });
     expect(projectGenerationFailureDiagnostic({ code: "private_provider_token", message: privateMessage })).toBeNull();
   });
   it("preserves rate limits through the public failure and recovery contracts", () => {

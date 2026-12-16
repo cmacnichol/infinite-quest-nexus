@@ -1,12 +1,9 @@
-import { Ajv } from "ajv";
-import { getProviderOutputSchemaV2 } from "../../../../contracts/src/provider-output-schema.js";
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
-import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
 import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
-import { captureOpenRouterErrorType, captureProviderFailure } from "../../provider-failure-diagnostics.js";
-import { checkedJson, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
+import { captureOpenRouterErrorType, captureProviderFailure, permanentProviderRejection } from "../../provider-failure-diagnostics.js";
+import { checkedJson, permanentProviderError, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
 import { PreparedResponseContractError, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBoundedResponseText } from "../../provider-response.js";
@@ -17,6 +14,7 @@ import { openAiChatWire } from "./openai-chat-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
 import {
   incompleteStreamError,
+  OutputCallbackError,
   isStreamFailure,
   observedOpenAiStreamModel,
   streamFailureError,
@@ -52,6 +50,17 @@ function assertStrictChatBinding(profile: TextProviderProfile, request: Provider
   }
 }
 
+/** Bounded, positive schema rejection only. A generic bad request is ambiguous. */
+function schemaRejected(status: number, body: Record<string, any>): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const error = body?.error ?? body;
+  if (error?.code === "invalid_json_schema" || error?.type === "invalid_json_schema") return true;
+  if (error?.code || (error?.type && error.type !== "invalid_request_error")) return false;
+  const message = typeof error === "string" ? error : error?.message;
+  return typeof message === "string" && message.length <= 1024
+    && /(?:unimplemented keys|unsupported (?:schema )?keyword).*\b(?:uniqueItems|pattern|oneOf|additionalProperties)\b|invalid schema for response_format/i.test(message);
+}
+
 /** OpenAI Chat Completions (`/v1/chat/completions`), as spoken by OpenRouter, Manifest and compatible servers. */
 
 export async function callOpenAiCompatible(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
@@ -68,6 +77,11 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const completedContent = (content: string, finishReason: string, usage: unknown) => {
     if (limitReason([finishReason])) return content;
     const contract = request.responseContract;
+    if (contract && (profile.providerType === "openai_compatible" || profile.providerType === "lmstudio") && !content.trim()) {
+      throw Object.assign(new Error("No visible assistant answer. Check the model and chat template, then verify again."), {
+        code: "empty_output", observedUsage: observedProviderUsage(usage), observedReportedCost: reportedProviderCost(usage)
+      });
+    }
     if (profile.providerType === "openai_compatible") {
       try { content = openAiContractContent(contract, content); }
       catch (error) {
@@ -82,29 +96,6 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     }
     return content;
   };
-  /**
-   * A server may put the whole answer to a schema-bound request in the reasoning field and leave the content empty
-   * (LM Studio does for a reasoning model, whole and streamed). For a provider type that declares it, an empty
-   * content is then read from that field. The answer still has to pass the contract's checks.
-   */
-  const readsReasoningField = Boolean(request.responseContract)
-    && textProviderCapabilities(profile.providerType)?.responseContracts?.answerInReasoningField === true;
-  const reasoningText = (value: unknown) => typeof value === "string" ? value : "";
-  // Only promote a complete V2 answer. Prose, unrelated JSON and invalid fields must never reach
-  // content, a streamed callback, or the partial response kept for recovery.
-  function reasoningAnswer(answer: string): string {
-    const contract = request.responseContract;
-    if (contract?.version !== 2) return answer;
-    let decoded: unknown;
-    try { decoded = JSON.parse(answer); } catch { decoded = null; }
-    const schema = getProviderOutputSchemaV2(contract.operation, contract.schemaVersion);
-    if (!reasoningValidator.validate(schema.schema, decoded)
-      || !validLmStudioOutputLimits(contract.operation, contract.schemaVersion, decoded)) {
-      throw new Error("The provider did not return a complete structured answer.");
-    }
-    // JSON.parse keeps the last value of a repeated key. Do not forward earlier, unchecked values.
-    return JSON.stringify(decoded);
-  }
   let response: Response | undefined;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
@@ -122,7 +113,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
    */
   const refusalError = (usage: unknown) => Object.assign(
     new Error(request.responseContract ? "Provider refused the prepared response contract." : "The provider refused the request."),
-    { ...evidence, routeFailureReason: "refusal", diagnosticCode: "provider_refusal",
+    { ...evidence, code: "provider_refusal", routeFailureReason: "refusal", diagnosticCode: "provider_refusal",
       ...(request.responseContract ? { responseFormatDiagnosticCode: "provider_refusal" } : {}),
       observedUsage: observedProviderUsage(usage), observedReportedCost: reportedProviderCost(usage) });
   const send = async (preparedRequest: PreparedProviderRequest) => {
@@ -133,7 +124,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   };
   try {
   response = await send(prepared);
-  if (!response.ok) {
+  for (let retry = false; !response.ok; retry = true) {
     const clone = response.clone();
     const originalCancellation = response.body?.cancel();
     // A streamed request refused with an error body: the body is read under the same idle limit, which then ends.
@@ -151,19 +142,24 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       idle?.stop();
       await originalCancellation?.catch(() => undefined);
     }
-    if (!request.responseContract && request.responseFormatFallback !== "forbid" && /response_format|json.?mode|structured.?output|grammar/i.test(text)) {
+    let bodyStatus: "parsed" | "absent" | "malformed" = text ? "parsed" : "absent";
+    const parsed = text ? (() => { try { return JSON.parse(text) ?? {}; } catch { bodyStatus = "malformed"; return {}; } })() : {};
+    const rejection = permanentProviderError(parsed, response.status);
+    if (rejection) throw Object.assign(rejection, {
+      providerFailure: capture("http_error", parsed, bodyStatus),
+      providerRequestId: safeResponseIdentity(response.headers.get("x-request-id"))
+    });
+    if (!retry && [400, 422].includes(response.status) && !request.responseContract && request.responseFormatFallback !== "forbid" && /response_format|json.?mode|structured.?output|grammar/i.test(text)) {
       prepared = request.canonicalBudgeting
         ? checkedStoryRequest(profile, request, false)
         : serializeLegacyProviderRequest(profile, request, { responseFormat: false });
       response = await send(prepared);
     } else {
-      let bodyStatus: "parsed" | "absent" | "malformed" = text ? "parsed" : "absent";
-      const parsed = text ? (() => { try { return JSON.parse(text); } catch { bodyStatus = "malformed"; return {}; } })() : {};
       providerFailure = capture("http_error", parsed, bodyStatus);
       evidence = { ...responseContractEvidence(response, parsed), diagnosticCode: classifyResponseFormatFailure(response.status, parsed) };
       if (request.responseContract) {
         const error = providerHttpError(response, `Provider request failed (${response.status}).`);
-        Object.assign(error, { providerFailure, responseFormatDiagnosticCode: evidence.diagnosticCode, ...evidence });
+        Object.assign(error, { providerFailure, schemaRejected: schemaRejected(response.status, parsed), responseFormatDiagnosticCode: evidence.diagnosticCode, ...evidence });
         throw error;
       }
       const data = parsed as Record<string, any>;
@@ -180,22 +176,39 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
         if (openRouterErrorType === undefined) openRouterErrorType = captureOpenRouterErrorType(frame);
       }
       : undefined;
+    let refused = false;
+    let rejectedFrame: Record<string, any> | undefined;
+    const stopped = () => refused || Boolean(rejectedFrame);
     const streamed = await readSseStream(response, async (delta, accumulated) => {
       if (delta) emittedOutput = true;
       await request.onChunk!(delta, accumulated);
-    }, openAiChatWire.interpretStream, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError);
+    }, (document, state, name) => {
+      const event = openAiChatWire.interpretStream(document, state, name);
+      if (event?.record && !stopped()) {
+        if (isStreamFailure(event.record)) {
+          if (permanentProviderRejection(event.record)) rejectedFrame = event.record;
+        } else if (responseRefusal(event.record)) refused = true;
+      }
+      return event && stopped() ? { ...event, delta: "" } : event;
+    }, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError,
+    () => stopped() && !request.abortSignal?.aborted);
     const { finalData, allData } = streamed;
     let content = streamed.content;
-    const refused = responseRefusal(finalData, allData);
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
-    if (profile.providerType === "openai_compatible") {
+    const checkModels = profile.providerType === "openai_compatible" || profile.providerType === "lmstudio";
+    if (checkModels) {
       evidence.returnedModel = observedOpenAiStreamModel(profile, allData.map(item => item.model));
     }
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
     // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
-    const sseError = allData.find(isStreamFailure);
+    if (refused) throw refusalError(streamUsage);
+    const sseError = rejectedFrame ?? allData.find(isStreamFailure);
     if (sseError) {
       providerFailure = capture("sse_error", sseError, "parsed");
+      const rejected = permanentProviderError(sseError);
+      if (rejected) throw Object.assign(rejected, { ...evidence, providerFailure,
+        diagnosticCode: rejected.code === "provider_refusal" ? "provider_refusal" : null,
+        observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       const error = request.responseContract
         ? new Error("Provider returned an SSE error event for the prepared response contract.")
         : streamFailureError(sseError);
@@ -206,8 +219,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       });
       throw error;
     }
-    // The text streamed before a refusal stays in the error's partial content.
-    if (refused) throw refusalError(streamUsage);
+
     if (!streamed.terminalSignal) {
       const error = request.responseContract
         ? new Error("Provider stream ended before the prepared response contract completed.")
@@ -215,20 +227,11 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       Object.assign(error, { ...evidence, observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       throw error;
     }
-    if (readsReasoningField && !content.trim()) {
-      const answer = allData.map((item) => reasoningText(item.choices?.[0]?.delta?.reasoning_content)).join("");
-      if (answer.trim()) {
-        content = reasoningAnswer(answer);
-        emittedOutput = true;
-        // The stream carried no content, so the answer reaches the caller in one piece.
-        await request.onChunk!(content, content);
-      }
-    }
     const usageObj = allData.findLast((item) => item.usage)?.usage || finalData.usage || {};
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
     content = completedContent(content, finishReason, usageObj);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
-    const modelInstanceId = profile.providerType === "openai_compatible" ? evidence.returnedModel ?? ""
+    const modelInstanceId = checkModels ? evidence.returnedModel ?? ""
       : String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
     return {
       content: content.trim(),
@@ -236,7 +239,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       finishReason,
       outputLimited: limitReason([finishReason]),
       modelInstanceId,
-      returnedModel: profile.providerType === "openai_compatible" ? evidence.returnedModel
+      returnedModel: checkModels ? evidence.returnedModel
         : safeObservedIdentity(allData.map((item) => item.model).find(Boolean)) ?? safeObservedIdentity(finalData.model),
       returnedProviderRoute: safeObservedIdentity(allData.map((item) => item.provider).find(Boolean)) ?? safeObservedIdentity(finalData.provider),
       usage: {
@@ -257,10 +260,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   if (responseRefusal(data)) throw refusalError(data.usage);
   const choice = data.choices?.[0] || {};
   const contentValue = choice.message?.content;
-  const messageContent = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
+  const content = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
     ? contentValue.map((part: any) => part?.text || "").join("") : "";
-  const content = readsReasoningField && !messageContent.trim() && reasoningText(choice.message?.reasoning_content).trim()
-    ? reasoningAnswer(choice.message.reasoning_content) : messageContent;
   const finishReason = String(choice.finish_reason || "");
   return {
     content: completedContent(content, finishReason, data.usage).trim(),
@@ -284,7 +285,9 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   };
   } catch (error) {
     const source = error as Record<string, any>;
-    providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode || source.diagnosticCode ? undefined : capture("transport_error", null, "absent"));
+    if (response) source.providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
+    providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode || source.diagnosticCode
+      || source.code === "empty_output" || error instanceof OutputCallbackError ? undefined : capture("transport_error", null, "absent"));
     if (!request.responseContract) {
       Object.assign(error as object, { providerFailure });
       throw error;
@@ -300,6 +303,3 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     });
   }
 }
-
-// Only immutable catalog schemas are compiled and cached, never the provider's output or a supplied schema.
-const reasoningValidator = new Ajv({ strict: false, strictNumbers: true, ownProperties: true });

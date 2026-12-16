@@ -24,7 +24,7 @@ const record = {
 
 describe("response-format eligibility", () => {
   it("qualifies LM Studio without advertising only when the current exact tuple was probed", () => {
-    const evidence = { ...record, version: 2 as const, providerType: "lmstudio" as const, adapterProtocol: "text-schema-adapter-v2" as const };
+    const evidence = { ...record, visibleAnswer: true as const, version: 2 as const, providerType: "lmstudio" as const, adapterProtocol: "text-schema-adapter-v2" as const };
     const input = { ...evidence, advertisement: null, now, verifications: [evidence] };
     expect(resolveResponseFormatEligibilityV2(input)).toMatchObject({ status: "verified" });
     for (const change of [{ endpointIdentity: "other" }, { streaming: true }, { schemaHash: "other" },
