@@ -894,11 +894,12 @@ describe("generation executor adapter", () => {
   });
 
   describe.each(["contract", "legacy"] as const)("provider session of a %s call", (path) => {
-    async function dispatch(overrides: Partial<GenerationExecutionPayload> = {}) {
+    async function dispatch(overrides: Partial<GenerationExecutionPayload> = {}, manifest = false) {
       const spies = (["info", "warn", "error"] as const).map((level) => vi.spyOn(logger, level).mockImplementation(() => undefined));
       try {
         const { job, provider, dependencies } = contractDispatchFixture();
         Object.assign(job, overrides);
+        if (manifest) provider.providerType = "manifest";
         if (path === "legacy") delete (job.orchestration_private as { frozenResponseContracts?: unknown }).frozenResponseContracts;
         provider.execute = vi.fn(async (request: any) => ({
           content: "{}", responseId: "result", finishReason: "stop", outputLimited: false, modelInstanceId: "test",
@@ -911,6 +912,19 @@ describe("generation executor adapter", () => {
           logs: JSON.stringify(spies.map((spy) => spy.mock.calls)) };
       } finally { for (const spy of spies) spy.mockRestore(); }
     }
+
+    if (path === "legacy") it("derives a distinct opaque Manifest session from saved campaign and owner IDs", async () => {
+      const first = await dispatch({}, true);
+      const other = await dispatch();
+      const key = first.sessionKey;
+      expect(key).toBe(createHash("sha256")
+        .update(`manifest-session-v1|${first.job.owner_user_id}|${first.job.campaign_id}`).digest("hex"));
+      expect((await dispatch({ id: "99999999-9999-4999-8999-999999999991" }, true)).sessionKey).toBe(key);
+      expect((await dispatch({ campaign_id: "99999999-9999-4999-8999-999999999992" }, true)).sessionKey).not.toBe(key);
+      expect((await dispatch({ owner_user_id: "99999999-9999-4999-8999-999999999993" }, true)).sessionKey).not.toBe(key);
+      expect([other.sessionKey, other.promptCacheKey]).not.toContain(key);
+      expect(first.logs).not.toContain(key);
+    });
 
     it("keeps one value for a campaign and separates campaigns and owners", async () => {
       const first = await dispatch();

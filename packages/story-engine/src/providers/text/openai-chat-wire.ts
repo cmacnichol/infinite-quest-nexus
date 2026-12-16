@@ -124,7 +124,10 @@ export const openAiChatWire: TextWire = Object.freeze({
         ? { "X-OpenRouter-Cache": String(prepared.responseCache.enabled) } : {}),
       ...(profile.providerType === "openrouter" && prepared.responseCache?.ttlSeconds !== undefined
         ? { "X-OpenRouter-Cache-TTL": String(prepared.responseCache.ttlSeconds) } : {}),
-      // The key links a campaign's turns, so only OpenRouter itself may receive it.
+      // A Manifest session uses only a derived campaign digest, including on self-hosted gateways.
+      ...(profile.providerType === "manifest" && sessionKey && /^[a-f0-9]{64}$/.test(sessionKey)
+        && new URL(url).origin === new URL(profile.baseUrl).origin ? { "x-session-key": sessionKey } : {}),
+      // Only OpenRouter itself may receive its session ID.
       ...(sessionKey && profile.providerType === "openrouter" && new URL(url).origin === "https://openrouter.ai"
         ? { "x-session-id": sessionKey } : {})
     };
