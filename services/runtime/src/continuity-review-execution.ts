@@ -37,8 +37,8 @@ function frozenRoute(routeBasis: TextExecutionRouteBasis, providerType: string, 
 export function prepareFrozenContinuityReviewRequest(
   route: NonNullable<ContinuityReviewExecutionSnapshot["primary"]>,
   request: ProviderRequest,
-  /** The dialect revision frozen on the job the review belongs to. Absent means the first revision. */
-  dialectRevision?: TextDialectRevision
+  /** Prefer the frozen job revision, falling back to the native route snapshot when present. */
+  dialectRevision: TextDialectRevision | undefined = route.routeBasis.openAiResponses?.dialectRevision
 ) {
   const trustedOperationPrompt = route.routeBasis.selection.kind === "openrouter_preset"
     && route.routeBasis.presetSystemPrompt
@@ -68,7 +68,7 @@ export function prepareFrozenContinuityReviewRequest(
     maxOutputTokens: route.effectiveOutputTokens,
     temperature: route.routeBasis.parameters.temperature ?? 0,
     requestTimeoutMs: route.routeBasis.requestTimeoutMs,
-    configuration: route.routeBasis.chatCompletions ? { chatCompletions: route.routeBasis.chatCompletions } : {},
+    configuration: route.routeBasis.openAiResponses ?? (route.routeBasis.chatCompletions ? { chatCompletions: route.routeBasis.chatCompletions } : {}),
     ...(dialectRevision === undefined ? {} : { dialectRevision })
   };
   const checked = {

@@ -17,7 +17,7 @@ export function openAiReasoningOptions(model: string): readonly OpenAiReasoningE
   if (/^gpt-5\.(2|4|5)-pro$/.test(id)) return ["medium", "high", "xhigh"];
   if (id === "gpt-5.3-codex") return highCapacity;
   if (/^gpt-5\.(2|4(?:-mini|-nano)?|5)$/.test(id)) return ["none", ...highCapacity];
-  if (/^gpt-(5\.6(?:-sol|-luna)?|6-sol|6-luna)$/.test(id)) return ["none", ...extended];
+  if (/^gpt-(5\.6(?:-sol|-luna)?|6-sol|6-luna|6\.1-terra)$/.test(id)) return ["none", ...extended];
   if (/^gpt-6(?:-astra|\.1-sol|\.2-(?:astra|sol)|\.3-astra)$/.test(id)) return extended;
   return [];
 }
@@ -39,8 +39,10 @@ export function freezeOpenAiResponses(model: string, configuration?: Readonly<Re
 
 /** The recommended starting budget includes private reasoning and visible output.
  * Reserve 4K for input and its safety allowance, or half of a small context.
- * The existing profile validator always requires more than 512 input tokens. */
+ * Allow the profile's minimum 512 input tokens plus its estimated safety margin
+ * where possible. A very small window can still fail request admission. */
 export function openAiOutputDefault(contextWindowTokens: number): number {
-  const inputReserve = Math.min(4096, Math.max(513, Math.ceil(contextWindowTokens / 2)));
-  return Math.min(25_000, contextWindowTokens - inputReserve);
+  const minimumInput = 512 + Math.ceil(512 * 0.2) + 1024;
+  const inputReserve = Math.min(4096, Math.max(minimumInput, Math.ceil(contextWindowTokens / 2)));
+  return Math.max(128, Math.min(25_000, contextWindowTokens - inputReserve));
 }

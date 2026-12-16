@@ -478,7 +478,7 @@ expectTypeOf<InfiniteWorldsPromptPort>().toBeObject();
 expectTypeOf<InfiniteWorldsCostPort>().toBeObject();
 
 it("uses only supported model and effort pairs for native OpenAI", () => {
-  for (const [model, setting] of [["o3", "high"], ["gpt-5-mini", "minimal"], ["gpt-5.1", "none"], ["gpt-5.4-2026-03-05", "xhigh"], ["gpt-6.3-astra", "max"]] as const) {
+  for (const [model, setting] of [["o3", "high"], ["gpt-5-mini", "minimal"], ["gpt-5.1", "none"], ["gpt-5.4-2026-03-05", "xhigh"], ["gpt-6.1-terra", "none"], ["gpt-6.1-terra", "max"], ["gpt-6.3-astra", "max"]] as const) {
     expect(openAiReasoningEffort(model, { reasoningEffort: setting })).toBe(setting);
     expect(openAiReasoningEffort(model)).toBeUndefined();
   }

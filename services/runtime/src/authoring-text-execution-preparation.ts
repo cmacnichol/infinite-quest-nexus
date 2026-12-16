@@ -145,7 +145,9 @@ function frozenProfile(
     maxOutputTokens: candidate.maxOutputTokens,
     temperature: routeBasis.parameters.temperature ?? 0,
     requestTimeoutMs: routeBasis.requestTimeoutMs,
-    configuration: execution.providerType === "openai_compatible" ? { chatCompletions: routeBasis.chatCompletions } : execution.configuration
+    ...(routeBasis.openAiResponses ? { dialectRevision: routeBasis.openAiResponses.dialectRevision } : {}),
+    configuration: execution.providerType === "openai" ? routeBasis.openAiResponses ?? {}
+      : execution.providerType === "openai_compatible" ? { chatCompletions: routeBasis.chatCompletions } : execution.configuration
   };
 }
 

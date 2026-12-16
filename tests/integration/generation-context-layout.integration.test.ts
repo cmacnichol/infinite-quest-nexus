@@ -94,8 +94,9 @@ integration("the frozen context layout", () => {
 
   /** Claims and runs the queued job with a synthetic provider. `loseWorkerAfterDraft` ends the lease once the draft is validated. */
   async function run(jobId: string, settings: { content?: (request: ProviderRequest) => string; loseWorkerAfterDraft?: boolean } = {}) {
+    const efforts: Array<string | null | undefined> = [];
     const requests: ProviderRequest[] = [], workerId = `layout-${randomUUID()}`, stored = createPostgresGenerationExecutionRepository(pool);
-    const profile = (await pool.query("SELECT base_url,request_timeout_ms,configuration FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
+    const profile = (await pool.query("SELECT base_url,request_timeout_ms,configuration,provider_type,default_model FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
     const repository = { ...stored, saveOrchestration: async (...args: Parameters<typeof stored.saveOrchestration>) => {
       const saved = await stored.saveOrchestration(...args);
       if (settings.loseWorkerAfterDraft && saved && "validatedMainDraft" in args[1]) await pool.query("UPDATE generation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [jobId]);
@@ -105,8 +106,9 @@ integration("the frozen context layout", () => {
       memory: memoryGeneration(pool, credentialSecret),
       illustration: { loadStreamingIllustrationConfig: async () => illustrations, createProvisionalSet: async () => null, createProvisionalSegment: async () => false,
         promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined, enqueueAcceptedTurnIllustrationSegments: async () => null },
-      loadTextExecution: async () => ({ ...provider, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration(profile.configuration), endpointIdentity: sha256(profile.base_url),
-        execute: async (request: ProviderRequest) => {
+      loadTextExecution: async () => ({ ...provider, providerType: profile.provider_type, model: profile.default_model, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration(profile.configuration), endpointIdentity: sha256(profile.base_url),
+        execute: async (request: ProviderRequest, policy?: { frozenReasoningEffort?: string | null }) => {
+          efforts.push(policy?.frozenReasoningEffort);
           requests.push(request);
           return { content: settings.content?.(request) ?? story(), responseId: randomUUID(), finishReason: "stop", outputLimited: false, modelInstanceId: "synthetic",
             usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 }, reportedCost: null, rawMetadata: {} };
@@ -118,7 +120,7 @@ integration("the frozen context layout", () => {
     expect(claim?.jobId).toBe(jobId);
     await createGenerationExecutor({ pool, repository, collaborators }).execute({ workerId, leaseSeconds: 60, claim: claim! });
     const job = (await pool.query("SELECT status,error_code,attempts,recovery_metadata FROM generation_jobs WHERE id=$1", [jobId])).rows[0];
-    return { requests, job };
+    return { requests, job, efforts };
   }
   const sentKeys = (request: ProviderRequest) => Object.keys(JSON.parse(String(request.input)).authoritative_context);
   const factsFirst = (request: ProviderRequest) => { const keys = sentKeys(request); return keys.indexOf("protectedFacts") < keys.indexOf("selectedCharacterId"); };
@@ -196,6 +198,32 @@ integration("the frozen context layout", () => {
     } finally {
       await profile("openai_compatible", {});
     }
+  });
+
+  it("freezes native reasoning effort on append and replace and replays after a profile change", async () => {
+    const update = (type: string, model: string, configuration: object) =>
+      pool.query("UPDATE provider_profiles SET provider_type=$2, default_model=$3, configuration=$4 WHERE id=$1", [providerProfileId, type, model, configuration]);
+    try {
+      await update("openai", "gpt-5.4", { reasoningEffort: "low", textResponseFormatPolicy: "legacy" });
+      const jobId = await append(await campaign());
+      const replace = await application().enqueueReplacement((await campaign()).scope, generationRetryLatestRequestSchema.parse({ ...body({ reasoningEffort: "high" }), expectedCurrentTurnNumber: 2 }));
+      await update("openai", "gpt-5.4", { reasoningEffort: "high", textResponseFormatPolicy: "legacy" });
+      for (const id of [jobId, replace.id]) expect((await options(id)).reasoningEffort).toBe("low");
+      const { requests, job, efforts } = await run(jobId);
+      expect(job).toMatchObject({ status: "completed", error_code: null });
+      expect(requests.length).toBeGreaterThan(0);
+      expect(new Set(efforts)).toEqual(new Set(["low"]));
+    } finally {
+      await update("openai_compatible", "layout-test", {});
+    }
+  });
+
+  it("a worker refuses malformed frozen reasoning settings before dispatch", async () => {
+    const jobId = await append(await campaign());
+    await pool.query(`UPDATE generation_jobs SET context_options=context_options||'{"reasoningEffort":"invalid"}' WHERE id=$1`, [jobId]);
+    const { requests, job } = await run(jobId);
+    expect(requests).toEqual([]);
+    expect(job).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible" });
   });
 
   it("replays a compatible profile's frozen settings even when the saved preset changes", async () => {

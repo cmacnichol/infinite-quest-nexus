@@ -64,6 +64,20 @@ function input(overrides: Record<string, unknown> = {}) {
   };
 }
 
+it("freezes native revision, effort and a lower model cap on direct routes", async () => {
+  const configuration = { reasoningEffort: "xhigh" };
+  const basis = await resolveTextExecutionRouteBasis({
+    profile: { ...profile, providerType: "openai", selection: { kind: "model", modelId: "gpt-5.4" }, configuration, maxOutputTokens: 25_000 },
+    ports: { ...input().ports, discoverModels: async () => [{ id: "gpt-5.4", contextWindowTokens: 32_000, maxOutputTokens: 1200 }] }
+  });
+  configuration.reasoningEffort = "none";
+  const plan = deriveTextExecutionPlan(JSON.parse(JSON.stringify(basis)), "Write.");
+  expect(plan.openAiResponses).toEqual({ dialectRevision: 6, reasoningEffort: "xhigh" });
+  expect(plan.candidates[0]?.maxOutputTokens).toBe(1200);
+  expect(readTextExecutionPlan(plan)).toEqual(plan);
+  expect(contractsTextExecutionPlanSchema.safeParse({ ...plan, openAiResponses: { dialectRevision: 6, reasoningEffort: "invalid" } }).success).toBe(false);
+});
+
 it("derives compatible Chat plans from a complete immutable preset snapshot", async () => {
   const configuration = { chatCompletions: { preset: "modern", streamUsageOption: true }, unrelated: "private" };
   const basis = await resolveTextExecutionRouteBasis({

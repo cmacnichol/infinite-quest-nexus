@@ -98,6 +98,9 @@ describe("generation contracts", () => {
       const profile = { name: "Native", providerType: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5" };
       expect(providerProfileInputSchema.parse(profile).maxOutputTokens).toBe(25_000);
       expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 8192 }).maxOutputTokens).toBe(4096);
+      // Leave room for the minimum prompt and the estimated input safety allowance.
+      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 2048 }).maxOutputTokens).toBeLessThanOrEqual(409);
+      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 1024 }).maxOutputTokens).toBe(128);
       expect(providerProfileInputSchema.parse({ ...profile, maxOutputTokens: 1200 }).maxOutputTokens).toBe(1200);
       expect(providerProfileInputSchema.parse({ ...profile, providerType: "openai_compatible" }).maxOutputTokens).toBe(4096);
     });

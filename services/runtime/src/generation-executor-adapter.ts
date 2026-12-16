@@ -11,7 +11,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenCacheMarkerModel, readFrozenChatCompletions, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView, readFrozenPromptCacheLifetime } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenCacheMarkerModel, readFrozenChatCompletions, readFrozenReasoningEffort, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView, readFrozenPromptCacheLifetime } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -1445,6 +1445,7 @@ function effectiveProviderConfigurationHash(provider: GenerationTextProvider, jo
     temperature: routeBasis ? routeBasis.parameters.temperature ?? 0 : provider.temperature,
     requestTimeoutMs: routeBasis?.requestTimeoutMs ?? provider.requestTimeoutMs,
     configuration: frozenCandidate ? {
+      ...(routeBasis!.openAiResponses ? { openAiResponses: routeBasis!.openAiResponses } : {}),
       ...(routeBasis!.chatCompletions ? { chatCompletions: routeBasis!.chatCompletions } : {}),
       parameters: routeBasis!.parameters, providerPolicy: frozenCandidate.providerPolicy
     } : provider.configuration,
@@ -2239,6 +2240,7 @@ async function executeLoadedGeneration(
   let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
   let cacheMarkerModel: string | null = null;
   let promptCacheLifetime: "5m" | null = null;
+  let frozenEffort: ReturnType<typeof readFrozenReasoningEffort>;
   let frozenChat: ReturnType<typeof readFrozenChatCompletions>;
   try {
     frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
@@ -2248,6 +2250,7 @@ async function executeLoadedGeneration(
     if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
     if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
     if (!needsNewerBinary) cacheMarkerModel = readFrozenCacheMarkerModel(job.context_options);
+    if (!needsNewerBinary && dialectRevision >= 6) frozenEffort = readFrozenReasoningEffort(job.context_options);
     if (!needsNewerBinary && dialectRevision >= 5) frozenChat = readFrozenChatCompletions(job.context_options);
     if (!needsNewerBinary) promptCacheLifetime = readFrozenPromptCacheLifetime(job.context_options);
     if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
@@ -2530,6 +2533,13 @@ async function executeLoadedGeneration(
       if (!routeBasis) {
         const live = await collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id,
           storedRouteBasis?.candidates[0]?.modelId ?? job.requested_model);
+        if (live.providerType === "openai" && (frozenEffort || live.configuration.reasoningEffort)) {
+          const { reasoningEffort: _liveEffort, ...otherSettings } = live.configuration;
+          return {
+            ...live, configuration: frozenEffort ? { ...otherSettings, reasoningEffort: frozenEffort } : otherSettings,
+            execute: (request, policy) => live.execute(request, { ...policy, frozenReasoningEffort: frozenEffort ?? null })
+          } satisfies GenerationTextProvider;
+        }
         if (live.providerType !== "openai_compatible" || (!frozenChat && !live.configuration.chatCompletions)) return live;
         const { chatCompletions: _liveSettings, ...otherSettings } = live.configuration;
         const configuration = frozenChat ? { ...otherSettings, chatCompletions: frozenChat } : otherSettings;
@@ -2558,7 +2568,9 @@ async function executeLoadedGeneration(
         requestTimeoutMs: routeBasis.requestTimeoutMs,
         endpointIdentity: routeBasis.endpointReference,
         ...(typeof authority === "object" ? { apiRootIdentity: authority.apiRootIdentity } : {}),
-        configuration: providerType === "openai_compatible" && routeBasis.chatCompletions
+        configuration: providerType === "openai" && routeBasis.openAiResponses
+          ? routeBasis.openAiResponses
+          : providerType === "openai_compatible" && routeBasis.chatCompletions
           ? { chatCompletions: routeBasis.chatCompletions }
           : promptCacheLifetime && providerType === "anthropic" ? { promptCacheLifetime } : {},
         execute: async () => { throw new Error("Frozen Story routes must use the prepared text executor."); }

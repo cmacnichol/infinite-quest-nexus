@@ -75,6 +75,8 @@ type RuntimeTextExecutionPolicy = Readonly<{
   maxOutputTokens?: number;
   temperature?: number;
   requestTimeoutMs?: number;
+  /** Null preserves the model default even if the profile has since changed. */
+  frozenReasoningEffort?: import("@infinite-quest/contracts").OpenAiReasoningEffort | null;
   /** An explicit null restores the original Chat wire on a pre-preset job. */
   frozenChatCompletions?: import("@infinite-quest/contracts").ChatCompletions | null;
 }>;
@@ -419,8 +421,11 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           request: ProviderRequest,
           policy?: RuntimeTextExecutionPolicy,
         ) => {
-          const { frozenChatCompletions, ...limits } = policy ?? {};
+          const { frozenChatCompletions, frozenReasoningEffort, ...limits } = policy ?? {};
           const profile = { ...transportProfile(row, selectedModel), ...limits };
+          if (profile.providerType === "openai" && frozenReasoningEffort !== undefined) {
+            profile.configuration = { ...profile.configuration, reasoningEffort: frozenReasoningEffort ?? undefined };
+          }
           if (profile.providerType === "openai_compatible" && frozenChatCompletions !== undefined) {
             profile.configuration = { ...profile.configuration, chatCompletions: frozenChatCompletions ?? undefined };
           }
