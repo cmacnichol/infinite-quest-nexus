@@ -1697,9 +1697,10 @@ function timeFirstOutput(request: Pick<ProviderRequest, "onChunk">, startedAt: n
   };
 }
 
-/** Gives every turn of one campaign the same opaque value, so OpenRouter can keep it on the provider that cached its prompt. */
-function campaignSessionKey(job: GenerationExecutionPayload): string {
-  return sha256(`openrouter-session-v1|${job.owner_user_id}|${job.campaign_id}`);
+/** Use the saved identities across turns and restarts, with separate gateway namespaces. */
+function campaignSessionKey(job: GenerationExecutionPayload, providerType: GenerationTextProvider["providerType"]): string {
+  const label = providerType === "manifest" ? "manifest-session-v1" : "openrouter-session-v1";
+  return sha256(`${label}|${job.owner_user_id}|${job.campaign_id}`);
 }
 
 /**
@@ -1880,7 +1881,7 @@ export async function callCampaignTextProvider(
         ...firstOutput.request,
         ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision }),
         ...(provider.cacheMarkerModel === undefined ? {} : { cacheMarkerModel: provider.cacheMarkerModel }),
-        sessionKey: campaignSessionKey(job),
+        sessionKey: campaignSessionKey(job, provider.providerType),
         promptCacheKey: campaignPromptCacheKey(job),
         canonicalBudgeting: true,
         effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job)
@@ -2032,7 +2033,7 @@ export async function callCampaignTextProvider(
       ...firstOutput.request,
       ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision }),
       ...(provider.cacheMarkerModel === undefined ? {} : { cacheMarkerModel: provider.cacheMarkerModel }),
-      sessionKey: campaignSessionKey(job),
+      sessionKey: campaignSessionKey(job, provider.providerType),
       promptCacheKey: campaignPromptCacheKey(job),
       // Every generation operation is serialized and checked before transport.
       // The transport adapter sends these prepared bytes without rebuilding them.
