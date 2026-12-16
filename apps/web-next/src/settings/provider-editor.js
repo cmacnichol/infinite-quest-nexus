@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
+import { assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
@@ -245,6 +245,7 @@ export function mountProviderEditor(root, ports) {
       expired: "Expired",
       malformed: "Malformed evidence",
       "identity-mismatch": "Does not match current model/schema",
+      partial: "Partial coverage",
       unsupported: "Not supported",
       verified: "Verified for current schema"
     };
@@ -255,11 +256,30 @@ export function mountProviderEditor(root, ports) {
     for (const role of ["text", "image", "embedding"]) {
       const card = elements.providers.querySelector(`[data-provider-readiness="${role}"]`);
       if (!card) continue;
-      const readiness = providerReadinessForRole(role, providers, providerInventoryObservations, Date.now(), Date.parse);
+      const now = Date.now();
+      const readiness = providerReadinessForRole(role, providers, providerInventoryObservations, now, Date.parse);
+      const profile = providers.find(item => item.id === readiness.profileId);
+      const observation = profile && inventoryObservation(profile);
       card.dataset.readinessState = readiness.state;
       card.querySelector("[data-readiness-health]").textContent = readiness.health.replaceAll("-", " ");
-      card.querySelector("[data-readiness-inventory]").textContent = readiness.inventory.replaceAll("-", " ");
+      const unlisted = observation?.status === "available" && profile.defaultModel && !observation.modelIds.includes(profile.defaultModel);
+      const failure = observation?.status === "unavailable" && observation.failure;
+      card.querySelector("[data-readiness-inventory]").textContent = unlisted ? "unlisted"
+        : failure ? "unavailable · " + failure : readiness.inventory.replaceAll("-", " ");
       card.querySelector("[data-readiness-capability]").textContent = providerReadinessCapabilityLabel(readiness.capability);
+      if (role === "text") {
+        const capability = observation?.responseFormatCapability ?? profile?.responseFormatCapability;
+        const gaps = card.querySelector("[data-readiness-gaps]");
+        gaps.textContent = "";
+        if (capability?.requirements && readiness.capability !== "verified") {
+          const coverage = assessProviderSchemas(capability, profile.defaultModel,
+            providerStreamingEnabled(profile.configuration ?? {}), now, Date.parse);
+          if (coverage.operations.length) {
+            const missing = requiredSchemaGaps(capability.requirements, coverage.operations);
+            gaps.textContent = modeSummary(coverage) + (missing.length ? " · " + missing.join(", ") : "");
+          }
+        }
+      }
       card.querySelector("[data-readiness-state]").textContent = readiness.state === "ready"
         ? "Ready · current observed evidence"
         : readiness.state === "checking"
@@ -275,35 +295,64 @@ export function mountProviderEditor(root, ports) {
     }
   }
 
+  function inventoryObservation(profile) {
+    return matchingInventory(profile, providerInventoryObservations);
+  }
+
+  function inventoryIdentity(profile) {
+    return {
+      profileId: profile.id, role: profile.providerRole, providerType: profile.providerType,
+      baseUrl: profile.baseUrl, modelId: profile.defaultModel, profileUpdatedAt: profile.updatedAt,
+      registryDigest: profile.responseFormatCapability?.expectedRegistryDigest ?? null
+    };
+  }
+
+  function inventoryFailure(error) {
+    switch (error?.domainCode) {
+      case "model_list_forbidden": return "Access to the model list is forbidden (HTTP 403).";
+      case "model_list_not_found": return "The model list endpoint was not found (HTTP 404).";
+      case "invalid_model_list": return "The provider returned an invalid model list.";
+      default: return "";
+    }
+  }
+
+  function observeInventory(profile, models, error) {
+    const selected = models?.find(item => profileModelValue(item) === profile.defaultModel);
+    const capability = selected?.responseFormatCapability ?? inventoryObservation(profile)?.responseFormatCapability;
+    providerInventoryObservations = providerInventoryObservations.filter(item => item.profileId !== profile.id);
+    const checkedAt = new Date().toISOString();
+    // A successful saved-profile discovery records a healthy check on the server.
+    if (models) providers = providers.map(item => item.id === profile.id
+      ? { ...item, healthStatus: "healthy", lastHealthCheckAt: checkedAt, consecutiveFailures: 0, lastHealthError: null } : item);
+    providerInventoryObservations.push({
+      ...inventoryIdentity(profile), checkedAt,
+      status: models ? "available" : "unavailable", modelIds: models?.map(profileModelValue).filter(Boolean) ?? [],
+      failure: inventoryFailure(error),
+      ...(capability?.model === profile.defaultModel ? { responseFormatCapability: capability } : {})
+    });
+  }
+
   async function refreshProviderReadinessInventory(role) {
     const card = elements.providers.querySelector(`[data-provider-readiness="${role}"]`);
     const readiness = providerReadinessForRole(role, providers, providerInventoryObservations, Date.now(), Date.parse);
     const profile = providers.find((item) => item.id === readiness.profileId);
     if (!card || !profile) return;
-    const identity = {
-      profileId: profile.id,
-      role,
-      providerType: profile.providerType,
-      baseUrl: profile.baseUrl,
-      modelId: profile.defaultModel
-    };
+    const identity = inventoryIdentity(profile);
     const requestEpoch = ++providerInventoryRequestSequence;
     providerInventoryRequestEpochs.set(profile.id, requestEpoch);
+    const previous = inventoryObservation(profile);
     providerInventoryObservations = providerInventoryObservations.filter((item) => item.profileId !== profile.id);
-    providerInventoryObservations.push({ ...identity, status: "checking", modelIds: [], checkedAt: null });
+    providerInventoryObservations.push({ ...previous, ...identity, status: "checking", modelIds: [], checkedAt: null });
     renderProviderReadiness();
     try {
       const result = await ports.models(profile.id, signal);
       if (providerInventoryRequestEpochs.get(profile.id) !== requestEpoch) return;
       const currentProfile = providers.find((item) => item.id === profile.id);
-      if (!currentProfile || currentProfile.providerRole !== identity.role || currentProfile.providerType !== identity.providerType || currentProfile.baseUrl !== identity.baseUrl || currentProfile.defaultModel !== identity.modelId) return;
-      const modelIds = Array.isArray(result.models) ? result.models.map(profileModelValue).filter((modelId) => typeof modelId === "string" && modelId.length > 0) : [];
-      providerInventoryObservations = providerInventoryObservations.filter((item) => item.profileId !== profile.id);
-      providerInventoryObservations.push({ ...identity, status: modelIds.length ? "available" : "unavailable", modelIds, checkedAt: new Date().toISOString() });
-    } catch {
+      if (!currentProfile || !matchingInventory(currentProfile, [identity])) return;
+      observeInventory(profile, Array.isArray(result.models) ? result.models : null);
+    } catch (error) {
       if (providerInventoryRequestEpochs.get(profile.id) !== requestEpoch) return;
-      providerInventoryObservations = providerInventoryObservations.filter((item) => item.profileId !== profile.id);
-      providerInventoryObservations.push({ ...identity, status: "unavailable", modelIds: [], checkedAt: new Date().toISOString() });
+      observeInventory(profile, null, error);
     } finally {
       if (providerInventoryRequestEpochs.get(profile.id) === requestEpoch) {
         providerInventoryRequestEpochs.delete(profile.id);
@@ -748,52 +797,86 @@ export function mountProviderEditor(root, ports) {
     return [editingProviderId, elements.providerRole.value, elements.providerType.value, elements.providerBaseUrl.value.trim(), elements.providerDefaultModel.value.trim(), elements.providerStreaming.checked, elements.providerResponseFormatPolicy.value].join("\u001f");
   }
 
-  function capabilityTime(value) {
-    const date = typeof value === "string" ? new Date(value) : null;
-    return date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : null;
+  function safeResponseFormatReason(reason) {
+    switch (reason) {
+      case "schema_incompatible": return "The current tracker schema is incompatible with this adapter.";
+      case "discovery_unavailable": return "Server verification is unavailable.";
+      case "non_text_output": return "This model lists only non-text outputs.";
+      case "not_advertised": return "The model does not advertise the required parameters.";
+      case "no_common_version": return "Streaming and recovery require the same verified Story version.";
+      case "policy_mismatch": return "Only a different policy has current verification.";
+      case "missing_verification": return "Missing verification.";
+      case "missing_metadata": return "Missing model metadata.";
+      default: return "";
+    }
   }
 
-  function safeResponseFormatReason(reason) {
-    if (reason === "schema_incompatible") return "The current tracker schema is incompatible with this adapter.";
-    if (reason === "discovery_unavailable") return "Server verification is unavailable.";
-    return "Server verification has not confirmed this capability.";
+  const operationLabels = {
+    story: "Story", choices: "Choices", continuity_review: "Continuity review", rpg_assessment: "RPG assessment",
+    event_trigger_before: "Before triggers", event_trigger_after: "After triggers",
+    scene_coverage: "Scene coverage", event_coverage: "Event coverage"
+  };
+
+  function modeSummary(coverage) {
+    return "Game: " + coverage.game + " · Storyteller: " + coverage.storyteller;
+  }
+
+  function requiredSchemaGaps(requirements, operations, missingOnly = false) {
+    const rows = new Map(operations.map(row => [row.operation + (row.streaming ? ":stream" : ":nonstream"), row]));
+    const gaps = [];
+    for (const key of new Set([...requirements.game, ...requirements.storyteller])) {
+      const row = rows.get(key);
+      if (row && (missingOnly || row.state === "verified")) continue;
+      const [operation, mode] = key.split(":");
+      const delivery = operation === "story" ? (mode === "stream" ? " streaming" : " whole response") : "";
+      gaps.push(operationLabels[operation] + delivery);
+    }
+    return gaps;
   }
 
   function renderResponseFormatCapability(capability, identity = responseFormatCapabilityIdentity()) {
     if (identity !== responseFormatCapabilityIdentity() || !elements.providerResponseFormatCapability) return;
     const status = elements.providerResponseFormatCapability;
-    const operations = Array.isArray(capability?.operations) ? capability.operations : [];
-    const now = Date.now();
-    const verified = operations.filter((operation) => operation?.status === "verified" && capabilityTime(operation.expiresAt) && new Date(operation.expiresAt).getTime() > now);
-    const unsupported = operations.find((operation) => operation?.status === "unsupported");
-    const advertised = operations.some((operation) => operation?.status === "advertised");
-    const advertisedAt = capabilityTime(capability?.advertisedAt);
-    const otherPolicy = operations.some(operation => operation.reason === "policy_mismatch"
-      && (!operation.streaming || elements.providerStreaming.checked));
-    if (otherPolicy && !unsupported) {
+    const assessment = assessProviderSchemas(capability, elements.providerDefaultModel.value.trim(),
+      elements.providerStreaming.checked, Date.now(), Date.parse);
+    const { state, operations } = assessment;
+    const mixed = state === "unsupported" && !capability?.requirements && operations.some(row => row.state === "verified");
+    const title = state === "verified" ? "Verified schema coverage" : mixed ? "Mixed schema coverage"
+      : state === "unknown" ? "Schema compatibility is unknown" : providerReadinessCapabilityLabel(state);
+    const modes = capability?.requirements && operations.length ? " · " + modeSummary(assessment) : "";
+    status.className = "text-model-setting field-note" + (state === "verified" ? " success" : " warning");
+    status.textContent = title + modes + ".";
+    if (state !== "unsupported" && operations.some(row => row.reason === "policy_mismatch"
+      && (!row.streaming || elements.providerStreaming.checked))) {
       const policy = elements.providerResponseFormatPolicy.value === "auto" ? "Use schema when verified" : "Require verified schema";
-      status.textContent = `Some verification records use a different schema policy. Run the endpoint check again for “${policy}” with the saved streaming setting.`;
-      status.className = "text-model-setting field-note warning";
-    } else if (verified.length && unsupported) {
-      const verifiedCoverage = verified.map((operation) => operation.operation === "continuity_review" ? "continuity review" : operation.operation).join(", ");
-      const unavailableOperation = unsupported.operation === "continuity_review" ? "continuity review" : unsupported.operation;
-      status.textContent = `Mixed schema coverage: verified for ${verifiedCoverage}; ${unavailableOperation} is unavailable. ${safeResponseFormatReason(unsupported.reason)}`;
-      status.className = "text-model-setting field-note warning";
-    } else if (verified.length) {
-      const coverage = verified.map((operation) => `${operation.operation === "continuity_review" ? "continuity review" : operation.operation}${operation.streaming ? " streaming" : ""}`).join(", ");
-      const expiresAt = capabilityTime(verified.map((operation) => operation.expiresAt).sort()[0]);
-      status.textContent = `Verified schema coverage: ${coverage}${advertisedAt ? `, discovered ${advertisedAt}` : ""}${expiresAt ? `, expires ${expiresAt}` : ""}. Server verification is required before schema use.`;
-      status.className = "text-model-setting field-note success";
-    } else if (unsupported) {
-      status.textContent = `Schema support is unavailable. ${safeResponseFormatReason(unsupported.reason)}`;
-      status.className = "text-model-setting field-note warning";
-    } else if (advertised) {
-      status.textContent = `Schema support is advertised${advertisedAt ? ` from ${advertisedAt}` : ""}, but is not verified. Required blocks a new job before dispatch.`;
-      status.className = "text-model-setting field-note warning";
-    } else {
-      status.textContent = "Schema compatibility is unknown. Required blocks a new job before dispatch until the server verifies it.";
-      status.className = "text-model-setting field-note warning";
+      status.textContent += " Some verification records use a different schema policy. Run the endpoint check again for " + policy + " with the saved streaming setting.";
     }
+    if (!operations.length) return;
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Operation details and schema hashes";
+    details.append(summary);
+    for (const row of operations) {
+      const item = document.createElement("div");
+      const name = operationLabels[row.operation];
+      const delivery = row.streaming ? " streaming" : row.operation === "story" ? " whole response" : "";
+      const result = row.state === "unsupported" ? "unavailable" : row.state;
+      const reason = safeResponseFormatReason(row.reason);
+      const date = row.state === "verified" ? " · expires " + new Date(row.expiresAt).toLocaleString() : "";
+      item.textContent = name + delivery + " · " + result + date + (reason ? " · " + reason : "");
+      const hash = document.createElement("code");
+      hash.textContent = row.schemaVersion + " · " + row.schemaHash;
+      item.append(hash);
+      details.append(item);
+    }
+    if (capability.requirements) {
+      for (const name of requiredSchemaGaps(capability.requirements, operations, true)) {
+        const missing = document.createElement("div");
+        missing.textContent = name + " · Missing verification.";
+        details.append(missing);
+      }
+    }
+    status.append(details);
   }
 
   function nextAvailableProviderName(baseName) {
@@ -1095,8 +1178,8 @@ export function mountProviderEditor(root, ports) {
     elements.saveProvider.textContent = "Save changes";
     elements.cancelProviderEdit.classList.remove("hidden");
     discoveredProfileModels = [];
-    responseFormatCapabilityProfile = provider.responseFormatCapability?.model === provider.defaultModel
-      ? provider.responseFormatCapability : null;
+    const savedCapability = inventoryObservation(provider)?.responseFormatCapability ?? provider.responseFormatCapability;
+    responseFormatCapabilityProfile = savedCapability?.model === provider.defaultModel ? savedCapability : null;
     elements.providerModelPickerList.replaceChildren();
     initializeProviderSelectionEditor(provider);
     elements.providerAdvancedSettings.open = false;
@@ -1211,23 +1294,36 @@ export function mountProviderEditor(root, ports) {
             configuration: providerConfigurationFromForm(existingConfig)
       }, request.signal);
       if (request.signal.aborted || sequence !== responseFormatCapabilitySequence || identity !== responseFormatCapabilityIdentity()) return;
-      discoveredProfileModels = result.models || [];
+      if (!Array.isArray(result.models)) throw new Error("Invalid inventory");
+      discoveredProfileModels = result.models;
       discoveredProfileModelsIdentity = identity;
       // Refresh evidence for the saved identity. Only an explicit choice changes the draft.
       const current = elements.providerDefaultModel.value.trim();
       const selected = discoveredProfileModels.find(model => profileModelValue(model) === current);
-      if (useStoredProfile && storedProfileMatchesResponseFormatIdentity()
-        && selected?.responseFormatCapability?.model === current) {
-        responseFormatCapabilityProfile = selected.responseFormatCapability;
-        renderResponseFormatCapability(responseFormatCapabilityProfile, identity);
+      if (useStoredProfile && storedProfileMatchesResponseFormatIdentity()) {
+        const saved = providers.find(item => item.id === editingProviderId);
+        providerInventoryRequestEpochs.delete(saved.id);
+        observeInventory(saved, discoveredProfileModels);
+        renderProviderReadiness();
+        if (selected?.responseFormatCapability?.model === current) {
+          responseFormatCapabilityProfile = selected.responseFormatCapability;
+          renderResponseFormatCapability(responseFormatCapabilityProfile, identity);
+        }
       }
       renderProviderModelPicker();
-      elements.providerModelPickerStatus.textContent = `${discoveredProfileModels.length} model entr${discoveredProfileModels.length === 1 ? "y" : "ies"} found. Active models are listed first.`;
+      elements.providerModelPickerStatus.textContent = inventoryMessage();
       elements.providerModelPickerStatus.className = "status success";
-      providerMessage(`${discoveredProfileModels.length} model entr${discoveredProfileModels.length === 1 ? "y" : "ies"} found. Select one from Default model and save the profile.`, "success");
+      providerMessage(inventoryMessage(), "success");
     } catch (error) {
       if (request.signal.aborted || sequence !== responseFormatCapabilitySequence || identity !== responseFormatCapabilityIdentity()) return;
-      const message = "Model inventory is unavailable. Check the endpoint and credentials, then refresh.";
+      if (useSavedProviderPresetApi() && storedProfileMatchesResponseFormatIdentity()) {
+        const saved = providers.find(item => item.id === editingProviderId);
+        providerInventoryRequestEpochs.delete(saved.id);
+        observeInventory(saved, null, error);
+        renderProviderReadiness();
+      }
+      const message = "Model inventory is unavailable. " + (inventoryFailure(error) || "Check the endpoint and credentials, then refresh.")
+        + (discoveredProfileModels.length ? " Showing cached results." : "");
       providerMessage(message, "error");
       elements.providerModelPickerStatus.textContent = message;
       elements.providerModelPickerStatus.className = "status error";
@@ -1344,6 +1440,30 @@ export function mountProviderEditor(root, ports) {
     elements.providerSogniScheduler.value = options.schedulers.includes(selectedScheduler) ? selectedScheduler : options.defaultScheduler || "";
     elements.providerSogniPreviewCount.max = String(options.maximumPreviews ?? 10);
   }
+  function inventoryMessage() {
+    const count = discoveredProfileModels.length;
+    const selected = elements.providerDefaultModel.value.trim();
+    const unlisted = selected && !discoveredProfileModels.some(model => profileModelValue(model) === selected);
+    return count + " model entr" + (count === 1 ? "y" : "ies") + " found."
+      + (unlisted ? " The selected ID is unlisted. Your selection is unchanged." : "");
+  }
+
+  function modelSupportGroup(model, value, current, now) {
+    if (model.textOutputUnsupported === true) return "Incompatible";
+    if (!current || !model.responseFormatCapability) return "Unverified";
+    const streaming = elements.providerStreaming.checked;
+    const operation = elements.providerModelOperation.value;
+    const { operations } = assessProviderSchemas(model.responseFormatCapability, value, streaming, now, Date.parse);
+    const rows = operations.filter(row => row.operation === operation && (operation === "story"
+      ? row.streaming === streaming || (streaming && model.responseFormatCapability.requirements)
+      : !row.streaming));
+    if (rows.some(row => row.state === "unsupported")) return "Incompatible";
+    const recovery = operation === "story" && streaming && model.responseFormatCapability.requirements;
+    const verified = rows.length === (recovery ? 2 : 1)
+      && rows.every(row => row.state === "verified" && row.schemaHash === rows[0].schemaHash);
+    return verified ? "Verified" : "Unverified";
+  }
+
   function renderProviderModelPicker() {
     const query = elements.providerModelFilter.value.trim().toLowerCase();
     const discoveredModels = discoveredProfileModels;
@@ -1352,6 +1472,23 @@ export function mountProviderEditor(root, ports) {
       .sort((left, right) => Number(right.loaded) - Number(left.loaded) || left.displayName.localeCompare(right.displayName))
       .filter((model) => !query || `${model.displayName} ${model.id} ${model.instanceId}`.toLowerCase().includes(query));
     elements.providerModelPickerList.replaceChildren();
+    const text = elements.providerRole.value === "text";
+    const current = useSavedProviderPresetApi() && discoveredProfileModelsIdentity === responseFormatCapabilityIdentity()
+      && storedProfileMatchesResponseFormatIdentity();
+    const now = Date.now();
+    const today = new Date(now).toISOString().slice(0, 10);
+    const groups = new Map();
+    if (text) {
+      for (const label of ["Verified", "Unverified", "Incompatible"]) {
+        const group = document.createElement("section");
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", label);
+        const heading = document.createElement("h3");
+        heading.textContent = label;
+        group.append(heading);
+        groups.set(label, group);
+      }
+    }
     for (const model of orderedModels) {
       const value = profileModelValue(model);
       const button = document.createElement("button");
@@ -1368,12 +1505,24 @@ export function mountProviderEditor(root, ports) {
         : model.contextLength ? `${number(model.contextLength)} context` : "context not advertised";
       meta.textContent = `${value} · ${capability}${pricing ? ` · ${pricing}` : ""}`;
       details.append(name, meta);
+      const date = model.shutdownDate;
+      if (typeof date === "string" && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date))
+        && new Date(date).toISOString().slice(0, 10) === date) {
+        const advisory = document.createElement("span");
+        advisory.className = "provider-model-retirement";
+        advisory.textContent = (date <= today ? "Retired " : "Retiring ") + date;
+        details.append(advisory);
+      }
       const state = document.createElement("span");
       state.className = `provider-model-state${model.loaded ? " active" : ""}`;
       state.textContent = model.loaded ? "Active" : "Not active";
       button.append(details, state);
       button.addEventListener("click", () => chooseProviderModel(value));
-      elements.providerModelPickerList.append(button);
+      const parent = text ? groups.get(modelSupportGroup(model, value, current, now)) : elements.providerModelPickerList;
+      parent.append(button);
+    }
+    for (const group of groups.values()) {
+      if (group.childElementCount > 1) elements.providerModelPickerList.append(group);
     }
     if (!orderedModels.length) {
       const empty = document.createElement("p");
@@ -1392,13 +1541,16 @@ export function mountProviderEditor(root, ports) {
       ? "Only image-capable models are shown when the provider advertises modality data. Active models appear first."
       : role === "embedding"
         ? "Only embedding models are shown when the provider offers a dedicated inventory. Active models appear first."
-        : "Active models appear first. You may also select an available model that is not currently loaded.";
+        : "Groups show structured output support for the selected operation. Active models appear first in each group.";
+    elements.providerModelOperationField.hidden = role !== "text";
     elements.providerModelFilter.value = "";
     elements.providerCustomModel.value = elements.providerDefaultModel.value;
-    elements.providerModelPickerStatus.textContent = discoveredProfileModels.length
-      ? `${discoveredProfileModels.length} cached model entries. Refresh the endpoint to update this inventory.`
-      : "Refresh the endpoint to browse its model inventory.";
-    elements.providerModelPickerStatus.className = "status";
+    if (!discoveredProfileModels.length || !elements.providerModelPickerStatus.classList.contains("error")) {
+      elements.providerModelPickerStatus.textContent = discoveredProfileModels.length
+        ? inventoryMessage() + " Showing cached results."
+        : "Refresh the endpoint to browse its model inventory.";
+      elements.providerModelPickerStatus.className = "status";
+    }
     openManagedModal(elements.providerModelDialog);
     renderProviderModelPicker();
     if (forceRefresh || !discoveredProfileModels.length) await refreshProviderModelsFromForm();
@@ -1566,6 +1718,13 @@ export function mountProviderEditor(root, ports) {
   elements.closeProviderModelDialog.addEventListener("click", () => elements.providerModelDialog.close());
   elements.refreshProviderModelDialog.addEventListener("click", refreshProviderModelsFromForm);
   elements.providerModelFilter.addEventListener("input", renderProviderModelPicker);
+  for (const [operation, label] of Object.entries(operationLabels)) {
+    const option = document.createElement("option");
+    option.value = operation;
+    option.textContent = label;
+    elements.providerModelOperation.append(option);
+  }
+  elements.providerModelOperation.addEventListener("change", renderProviderModelPicker);
   elements.applyCustomProviderModel.addEventListener("click", applyCustomProviderModel);
   elements.providerDefaultModel.addEventListener("change", () => chooseProviderModel(elements.providerDefaultModel.value.trim()));
 

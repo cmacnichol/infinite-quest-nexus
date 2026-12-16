@@ -104,6 +104,14 @@ describe("provider API configuration boundary", () => {
     const [compatible, openRouter, implicitV1, otherGateway] = await value.adapter.list(owner);
     expect(implicitV1?.responseFormatCapability).toEqual(compatible?.responseFormatCapability);
     expect(otherGateway?.responseFormatCapability?.operations.some((op) => op.status === "verified")).toBe(false);
+    expect(compatible?.responseFormatCapability?.requirements).toEqual({
+      game: ["story:nonstream", "rpg_assessment:nonstream", "event_trigger_before:nonstream",
+        "event_trigger_after:nonstream", "scene_coverage:nonstream", "event_coverage:nonstream"],
+      storyteller: ["story:nonstream", "choices:nonstream"]
+    });
+    expect(compatible?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
+      operation: "event_coverage", streaming: false, status: "unknown", reason: "missing_verification"
+    }));
     for (const streaming of [false, true]) {
       expect(compatible?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
         operation: "story", streaming, status: "verified", schemaVersion: story.version, schemaHash: story.schemaHash
@@ -112,6 +120,36 @@ describe("provider API configuration boundary", () => {
     expect(openRouter?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
       operation: "story", streaming: false, status: "unknown", reason: "missing_metadata"
     }));
+  });
+
+  it("projects a common verified Story schema for streaming and recovery, or explains the gap", async () => {
+    const [first, second] = lmStudioOutputSchemaVersions("story");
+    const modelProfile = { ...input, id, providerType: "openai_compatible",
+      configuration: { streaming: true }, health: { status: "healthy", consecutiveFailures: 0, lastCheckedAt: null } };
+    const records = [false, true].map((streaming) => ({
+      version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: providerEndpointIdentity(input.baseUrl),
+      model: "model", routeConfigHash: capabilityRouteConfigHash(modelProfile.configuration),
+      adapterProtocol: "text-schema-adapter-v2" as const, operation: "story" as const,
+      schemaHash: streaming ? first!.schemaHash : second!.schemaHash, streaming,
+      verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
+      providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: true
+    }));
+    const coverage = async (evidence: typeof records, now = "2026-12-15T00:00:00.000Z") => {
+      const capabilities = createProviderResponseFormatCapabilities({ records: evidence, now: () => Date.parse(now) });
+      const value = adapter({ ...capabilities, nativeTextExecutionPlanAdmission: true });
+      value.application.listProfiles.mockResolvedValue([modelProfile]);
+      const [profile] = await value.adapter.list(owner);
+      return profile!.responseFormatCapability!.operations.filter(row => row.operation === "story");
+    };
+    expect(await coverage(records)).toEqual([
+      expect.objectContaining({ status: "unknown", reason: "no_common_version" }),
+      expect.objectContaining({ status: "unknown", reason: "no_common_version" })
+    ]);
+    const complete = [...records, { ...records[1]!, schemaHash: second!.schemaHash }];
+    expect(await coverage(complete)).toEqual([false, true].map(streaming =>
+      expect.objectContaining({ streaming, status: "verified", schemaHash: second!.schemaHash })));
+    expect(await coverage(complete, "2027-01-14T00:00:00.000Z")).toEqual([false, true].map(streaming =>
+      expect.objectContaining({ streaming, status: "unknown", reason: "expired" })));
   });
 
   it.each([
@@ -301,6 +339,32 @@ describe("provider API configuration boundary", () => {
     expect(embedding[0]).not.toHaveProperty("responseFormatRegistryDigest");
   });
 
+  it("keeps bounded text advisories on saved and candidate inventory without treating them as schema evidence", async () => {
+    const value = adapter();
+    const models = [{ id: "custom", name: "Custom", shutdownDate: "2027-01-01", textOutputUnsupported: true },
+      { id: "another", name: "Another", shutdownDate: "invalid" }];
+    value.application.listProfiles.mockResolvedValue([{ ...input, id }]);
+    value.application.listModels.mockResolvedValue({ models });
+    value.runtime.discoverCandidateModelsWithCredential.mockResolvedValue({ models });
+    for (const rows of [await value.adapter.models(owner, id, "text"), await value.adapter.discoverModels(owner, input as never)]) {
+      expect(rows[0]).toMatchObject({ id: "custom", shutdownDate: "2027-01-01", textOutputUnsupported: true });
+      expect(rows[0]).not.toHaveProperty("responseFormatCapability", expect.anything());
+      expect(rows[1]).not.toHaveProperty("shutdownDate");
+    }
+  });
+
+  it("lets explicit non-text output evidence override a verified response on refresh", async () => {
+    const value = adapter({ registryDigest: "a".repeat(64), eligibility: () => ({
+      status: "verified", reason: "verified", verification: { verifiedAt: "2026-09-18T00:00:00Z", expiresAt: "2026-09-19T00:00:00Z" }
+    }) });
+    value.application.listProfiles.mockResolvedValue([{ ...input, id }]);
+    value.application.listModels.mockResolvedValue({ models: [{ id: "model", name: "Model", textOutputUnsupported: true }] });
+    const [row] = await value.adapter.models(owner, id, "text");
+    expect(row!.responseFormatCapability!.operations).toContainEqual(expect.objectContaining({
+      operation: "story", status: "unsupported", reason: "non_text_output", verifiedAt: null, expiresAt: null
+    }));
+  });
+
   it("projects text-model capability only from server inventory and verification state", async () => {
     const capabilities = { registryDigest: "a".repeat(64), now: () => "2026-09-18T12:00:00.000Z", eligibility: vi.fn(() => ({ status: "verified", reason: "verified", verification: { verifiedAt: "2026-09-18T00:00:00.000Z", expiresAt: "2026-09-19T00:00:00.000Z" } })) };
     const value = adapter(capabilities);
@@ -314,5 +378,9 @@ describe("provider API configuration boundary", () => {
     expect(capability.operations).toEqual(expect.arrayContaining([expect.objectContaining({ operation: "story", streaming: true, status: "verified" })]));
     expect(capabilities.eligibility).toHaveBeenCalledWith(expect.objectContaining({ now: "2026-09-18T12:00:00.000Z", endpointIdentity: providerEndpointIdentity(input.baseUrl) }));
     expect(JSON.stringify(model!.responseFormatCapability)).not.toContain("browserProof");
+    value.application.listModels.mockResolvedValue({ models: [{ id: "model", name: "Model",
+      responseFormatAdvertisement: { supportedParameters: null, discoveredAt: "2026-09-18T00:00:00.000Z" } }] });
+    const [plain] = await value.adapter.models(owner, id, "text");
+    expect(plain!.responseFormatCapability?.advertisedAt).toBeNull();
   });
 });

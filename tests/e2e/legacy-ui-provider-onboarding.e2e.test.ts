@@ -304,11 +304,12 @@ test("refreshing a saved model never substitutes another model or rewrites its l
   };
   await edit();
   const evidence = page.locator("#providerResponseFormatCapability");
-  const originalEvidence = await evidence.innerText();
+  const originalEvidence = await evidence.textContent() ?? "";
   for (const ids of [["other/smaller-model"], [], ["vendor/story-model"]]) {
     inventory.splice(0, inventory.length, ...ids);
     await page.locator("#refreshProviderModels").click();
     await expect(page.locator("#providerModelPickerStatus")).toContainText(`${ids.length} model entr`);
+    if (!ids.includes("vendor/story-model")) await expect(page.locator("#providerModelPickerStatus")).toContainText("unlisted");
     await page.locator("#closeProviderModelDialog").click();
     await expectDraft();
     await expect(evidence).toHaveText(originalEvidence);
@@ -334,7 +335,7 @@ test("explicit model inventory retry preserves the unsaved provider draft", asyn
   await page.locator("#providerRole").selectOption("text");
   await page.locator("#providerBaseUrl").fill("https://draft.example.test/v1");
   await page.locator("#providerApiKey").fill("synthetic-retry-secret");
-  await page.locator("#providerAdvancedSettings").locator("summary").click();
+  await page.locator("#providerAdvancedSettings").locator(":scope > summary").click();
   await page.locator("#providerContextTokens").fill("49152");
 
   await page.locator("#providerDefaultModel").click();
@@ -449,7 +450,7 @@ test("Model-mode Advanced structured settings are visible by keyboard and round-
   await captureEvidence(page, { path: "test-results/sdd-evidence/legacy-ui-2026-10-03/T23-provider-basic.png", fullPage: true });
   const advanced = page.locator("#providerAdvancedSettings");
   await expect(advanced).not.toHaveAttribute("open", "");
-  const summary = advanced.locator("summary");
+  const summary = advanced.locator(":scope > summary");
   await summary.focus();
   await summary.press("Enter");
   await expect(advanced).toHaveAttribute("open", "");
@@ -476,7 +477,7 @@ test("Model-mode Advanced structured settings are visible by keyboard and round-
   });
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).first().click();
   await expect(page.locator("#providerAdvancedSettings")).not.toHaveAttribute("open", "");
-  await page.locator("#providerAdvancedSettings").locator("summary").click();
+  await page.locator("#providerAdvancedSettings").locator(":scope > summary").click();
   await expect(page.locator("#providerContextTokens")).toHaveValue("57344");
   await expect(page.locator("#providerOutputTokens")).toHaveValue("6144");
   await expect(page.locator("#providerTemperature")).toHaveValue("0.55");
@@ -492,7 +493,7 @@ test("a successful inventory listing without the selected model remains not read
   await expect(text).toHaveAttribute("data-readiness-state", "unavailable");
   await text.getByRole("button", { name: "Check model inventory" }).click();
   await expect.poll(() => api.inventoryResponses.length).toBe(1);
-  await expect(text.locator("[data-readiness-inventory]")).toHaveText("unavailable");
+  await expect(text.locator("[data-readiness-inventory]")).toHaveText("unlisted");
   await expect(text).toHaveAttribute("data-readiness-state", "unavailable");
   expect(api.inventoryResponses).toEqual([{ profileId: textProfileId, modelIds: ["vendor/other-model"] }]);
   expect(api.getInventoryCalls()).toBe(1);
@@ -597,7 +598,7 @@ test("preset Advanced override edits are saved and Inherit clears the saved over
   await expect(page.locator("#newProviderButton")).toBeVisible();
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).first().click();
   const advanced = page.locator("#providerAdvancedSettings");
-  await advanced.locator("summary").click();
+  await advanced.locator(":scope > summary").click();
   const overrideMode = page.locator("#providerTextOverrideMode");
   await expect(overrideMode).toBeVisible();
   await overrideMode.selectOption("explicit");
@@ -616,7 +617,7 @@ test("preset Advanced override edits are saved and Inherit clears the saved over
   });
 
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).first().click();
-  await page.locator("#providerAdvancedSettings").locator("summary").click();
+  await page.locator("#providerAdvancedSettings").locator(":scope > summary").click();
   await expect(page.locator("#providerOverrideTemperature")).toHaveValue("0.47");
   await page.locator("#providerTextOverrideMode").selectOption("inherit");
   await page.locator("#saveProvider").click();
@@ -649,7 +650,7 @@ test("provider tuning stays advanced and round-trips text and Sogni profile valu
   await expect(page.locator("#providerBaseUrl")).toBeVisible();
   await expect(page.locator("#providerApiKey")).toBeVisible();
   await expect(advanced).not.toHaveAttribute("open", "");
-  await advanced.locator("summary").click();
+  await advanced.locator(":scope > summary").click();
   await expect(advanced.locator("#providerContextTokens")).toBeVisible();
   await expect(advanced.locator("#providerOutputTokens")).toBeVisible();
   await expect(advanced.locator("#providerTemperature")).toBeVisible();
@@ -672,7 +673,7 @@ test("provider tuning stays advanced and round-trips text and Sogni profile valu
     }
   });
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).first().click();
-  await page.locator("#providerAdvancedSettings").locator("summary").click();
+  await page.locator("#providerAdvancedSettings").locator(":scope > summary").click();
   await expect(page.locator("#providerContextTokens")).toHaveValue("49152");
   await expect(page.locator("#providerOutputTokens")).toHaveValue("3072");
   await expect(page.locator("#providerTemperature")).toHaveValue("0.45");
@@ -681,7 +682,7 @@ test("provider tuning stays advanced and round-trips text and Sogni profile valu
   await page.locator("#cancelProviderEdit").click();
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).last().click();
   await expect(page.locator("#providerAdvancedSettings")).not.toHaveAttribute("open", "");
-  await page.locator("#providerAdvancedSettings").locator("summary").click();
+  await page.locator("#providerAdvancedSettings").locator(":scope > summary").click();
   await expect(page.locator("#providerRole")).toHaveValue("image");
   await expect(page.locator("#providerSogniWidth")).toHaveValue("1536");
   await expect(page.locator("#providerSogniHeight")).toHaveValue("1024");

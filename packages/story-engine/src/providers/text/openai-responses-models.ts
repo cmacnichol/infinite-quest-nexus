@@ -1,3 +1,4 @@
+import { modelAdvisories } from "../../../../contracts/src/provider-profile-view.js";
 import { checkedJson, ProviderHttpError, headers, openAiRoot, providerFetch } from "../../provider-http.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "../../providers.js";
@@ -65,10 +66,21 @@ export async function openAiModelRows(profile: TextProviderProfile, transport: P
   return valid;
 }
 
-/**
- * OpenAI's model list (`GET /v1/models`), one page with no paging. Each model has only `id`, `object`, `created` and
- * `owned_by`: no context window, output limit or price, so the profile states the context window itself.
- */
+const NON_TEXT_OUTPUTS = new Set(["image", "audio", "video", "embedding", "embeddings"]);
+
+/** Gateways sometimes advertise output modalities. An unknown or conflicting list is inconclusive. */
+export function textModelAdvisories(model: Record<string, unknown>) {
+  const outputs = [model, model.architecture, model.capabilities]
+    .map(item => item && typeof item === "object" && "output_modalities" in item ? item.output_modalities : undefined)
+    .filter(value => value !== undefined);
+  const nonText = outputs.length > 0 && outputs.every(value => Array.isArray(value) && value.length > 0
+    && value.length <= 16 && value.every(mode => typeof mode === "string" && NON_TEXT_OUTPUTS.has(mode)));
+  return modelAdvisories({ ...(typeof model.shutdown_date === "string" ? { shutdownDate: model.shutdown_date } : {}), ...(nonText ? { textOutputUnsupported: true } : {}) });
+}
+
+/** The OpenAI list can announce retirement. Context and operation support need separate evidence. */
 export async function discoverOpenAiModels(profile: TextProviderProfile, transport: ProviderTransport): Promise<ModelInventoryItem[]> {
-  return (await openAiModelRows(profile, transport)).map(({ id }) => ({ id, displayName: id, loaded: false, instanceId: id, contextLength: 0 }));
+  return (await openAiModelRows(profile, transport)).map(model => ({
+    id: model.id, displayName: model.id, loaded: false, instanceId: model.id, contextLength: 0, ...textModelAdvisories(model)
+  }));
 }

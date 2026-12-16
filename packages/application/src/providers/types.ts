@@ -1,4 +1,5 @@
 import type {
+  ModelAdvisories,
   PromptTemplateKey,
   PromptCatalogKey,
   ProviderType
@@ -205,7 +206,7 @@ export type ProviderProfileMutationResult = Readonly<{
   configurationProjection: ProviderConfigurationProjection;
 }>;
 
-export type ProviderModel = Readonly<{
+export type ProviderModel = ModelAdvisories & Readonly<{
   id: string;
   name: string;
   contextWindowTokens?: number;

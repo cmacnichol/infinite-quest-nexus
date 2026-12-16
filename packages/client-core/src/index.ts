@@ -126,7 +126,7 @@ export { filterSortCampaigns, filterSortWorlds } from "./management-collections.
 export type { CampaignCollectionOptions, WorldCollectionOptions } from "./management-collections.js";
 export { pricePerMillionTokens, pricePerToken, providerSamplingSettings, takesEnteredPrices } from "./provider-capabilities.js";
 export { effectiveSchemaPolicy, providerStreamingEnabled } from "@infinite-quest/contracts";
-export { providerReadinessForRole } from "./provider-readiness.js";
+export { assessProviderSchemas, matchingInventory, providerReadinessForRole } from "./provider-readiness.js";
 export type {
   ProviderInventoryObservation,
   ProviderInventoryStatus,

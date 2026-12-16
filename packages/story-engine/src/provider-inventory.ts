@@ -3,7 +3,7 @@ import { checkedJson, headers, lmStudioRoot, openAiRoot, providerFetch } from ".
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
-import { discoverOpenAiModels, openAiModelRows } from "./providers/text/openai-responses-models.js";
+import { discoverOpenAiModels, openAiModelRows, textModelAdvisories } from "./providers/text/openai-responses-models.js";
 import { textWireDialect } from "./providers/text/wires.js";
 
 /** Model inventory for text profiles, and the LM Studio load step that depends on it. */
@@ -28,19 +28,20 @@ export function inventoryItems(models: any[], advertiseResponseFormat = false): 
     // A successful text inventory always records what was observed. Null is
     // unknown (absent/malformed); [] is the provider's explicit negative.
     const responseFormatAdvertisement = { supportedParameters, discoveredAt: new Date().toISOString() };
+    const advisories = advertiseResponseFormat ? textModelAdvisories(model) : {};
     if (instances.length) return instances.map((instance: any) => ({
       id: String(model.key || model.id || instance.id || ""),
       displayName: String(model.display_name || model.name || model.key || model.id || ""),
       loaded: true,
       instanceId: String(instance.id || model.key || model.id || ""),
-      contextLength: inventoryContextLength(model, instance), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+      contextLength: inventoryContextLength(model, instance), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }));
     return [{
       id: String(model.id || model.key || ""),
       displayName: String(model.name || model.display_name || model.id || model.key || ""),
       loaded: Boolean(model.loaded),
       instanceId: String(model.instance_id || model.id || model.key || ""),
-      contextLength: inventoryContextLength(model), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+      contextLength: inventoryContextLength(model), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }];
   }).filter((model: ModelInventoryItem) => model.id);
 }

@@ -6,11 +6,30 @@ import { textModelSelectionSchema } from "./provider-selection.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 import { continuityReviewExecutionPolicySchema } from "./continuity-review-execution.js";
 import { modelPricesSchema } from "./model-prices.js";
+import { responseInvocationKeyV2Schema } from "./text-response-format.js";
+
+export type ModelAdvisories = Readonly<{ shutdownDate?: string; textOutputUnsupported?: true }>;
+const shutdownDateSchema = z.iso.date();
+
+/** Only public advisory fields can cross the inventory, cache and profile boundaries. */
+export function modelAdvisories(model: ModelAdvisories): ModelAdvisories {
+  return {
+    ...(typeof model.shutdownDate === "string" && model.shutdownDate.length === 10 && shutdownDateSchema.safeParse(model.shutdownDate).success
+      ? { shutdownDate: model.shutdownDate } : {}),
+    ...(model.textOutputUnsupported === true ? { textOutputUnsupported: true } : {})
+  };
+}
 
 export const CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY = Object.freeze({
   schemaVersion: "story-native-v1",
   schemaHash: "10765575fa1c47721ba4f72f81d918edc2dbf6df288e952f84ae4f485bcc55d7"
 });
+
+export const LEGACY_RESPONSE_FORMAT_IDENTITIES = {
+  story: CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY,
+  choices: { schemaVersion: "choices-v1", schemaHash: "52c734ad617562bce2ee04cd1a9e741e90f5a5c89d20cfc23fe14abb6c4281af" },
+  continuity_review: { schemaVersion: "continuity-review-v1", schemaHash: "04be7bbeb5a12747155231aa60728920ab16dd86892fb41ff3dcad1048501f7e" }
+} as const;
 
 /** Text profiles: how many character tracking requests this profile runs at once. Absent: they share the installation limit. */
 export const trackingConcurrencySchema = z.number().int().min(1).max(1000);
@@ -37,10 +56,15 @@ export const safeProviderConfigurationSchema = z.object({
   modelPrices: modelPricesSchema.optional()
 }).strict();
 
-const responseFormatCapabilitySchema = z.object({
+export const responseFormatCapabilitySchema = z.object({
   version: z.literal(1), model: z.string().trim().min(1).max(500), expectedRegistryDigest: z.string().trim().min(1).max(500),
+  requirements: z.object({
+    game: z.array(responseInvocationKeyV2Schema).min(1),
+    storyteller: z.array(responseInvocationKeyV2Schema).min(1)
+  }).strict().optional(),
   advertisedAt: apiTimestampSchema.nullable(), operations: z.array(z.object({
-    operation: z.enum(["story", "choices", "continuity_review"]), streaming: z.boolean(),
+    operation: z.enum(["story", "choices", "continuity_review", "rpg_assessment", "event_trigger_before",
+      "event_trigger_after", "scene_coverage", "event_coverage"]), streaming: z.boolean(),
     status: z.enum(["verified", "unsupported", "unknown"]), reason: z.string().trim().min(1).max(200).nullable(),
     schemaVersion: z.string().trim().min(1).max(500), schemaHash: z.string().regex(/^[a-f0-9]{64}$/u),
     verifiedAt: apiTimestampSchema.nullable(), expiresAt: apiTimestampSchema.nullable()

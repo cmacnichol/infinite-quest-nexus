@@ -13,7 +13,7 @@ import type {
   ProviderRuntimeLeasePort
 } from "../../../packages/application/src/providers/index.js";
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
-import { normalizeTextSelection, withoutModelPrices, type TextModelSelection } from "@infinite-quest/contracts";
+import { modelAdvisories, normalizeTextSelection, withoutModelPrices, type TextModelSelection } from "@infinite-quest/contracts";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
   loadPrivateProviderCredentialRow,
@@ -279,6 +279,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
                 id: value.id,
                 name: value.displayName,
                 ...(value.contextLength > 0 ? { contextWindowTokens: value.contextLength } : {}),
+                ...modelAdvisories(value),
                 ...(value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
                 ...(value.promptCacheWritePriced ? { promptCacheWritePriced: true } : {})
               }))
@@ -297,6 +298,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
             id: value.id,
             name: "displayName" in value ? value.displayName : value.name,
             ...(() => { const contextWindowTokens = "contextLength" in value ? value.contextLength : value.contextWindowTokens; return contextWindowTokens !== undefined && contextWindowTokens > 0 ? { contextWindowTokens } : {}; })(),
+            ...(request.providerRole === "text" ? modelAdvisories(value) : {}),
             ...(request.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
             ...(request.providerRole === "text" && "promptCacheWritePriced" in value && value.promptCacheWritePriced ? { promptCacheWritePriced: true } : {})
           }))
@@ -385,6 +387,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           id: value.id,
           name: value.displayName,
           ...(value.contextLength > 0 ? { contextWindowTokens: value.contextLength } : {}),
+          ...(candidate.providerRole === "text" ? modelAdvisories(value) : {}),
           ...(candidate.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {})
         }))
       };

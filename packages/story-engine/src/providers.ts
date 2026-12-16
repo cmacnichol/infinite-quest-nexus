@@ -151,7 +151,7 @@ export type ReportedProviderCost = {
   currency: string;
 };
 
-export type ModelInventoryItem = {
+export type ModelInventoryItem = import("../../contracts/src/provider-profile-view.js").ModelAdvisories & {
   id: string;
   displayName: string;
   loaded: boolean;

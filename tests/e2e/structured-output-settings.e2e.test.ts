@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { captureEvidence } from "./helpers/evidence.js";
+import { type SafeProviderProfileView, LEGACY_RESPONSE_FORMAT_IDENTITIES, CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
+import { openAiOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 
 const screenshots = "test-results/review-assets/settings-panel";
 
@@ -30,12 +32,17 @@ function relevantRuntimeErrors(errors: readonly string[]) {
   return errors.filter((error) => error !== "Failed to load resource: the server responded with a status of 404 (Not Found)");
 }
 
-const capability = (status: "verified" | "advertised" | "unsupported" | "unknown", expiresInMs = 60_000) => ({
+type Capability = NonNullable<SafeProviderProfileView["responseFormatCapability"]>;
+
+const capability = (status: "verified" | "advertised" | "unsupported" | "unknown", expiresInMs = 60_000): Capability => ({
   version: 1,
   model: "safe-model",
   expectedRegistryDigest: "bounded-digest",
   advertisedAt: new Date(Date.now() - 1_000).toISOString(),
-  operations: [{ operation: "story", streaming: true, status, reason: status === "unsupported" ? "schema_incompatible" : "available", schemaVersion: "story-native-v1", schemaHash: "1".repeat(64), verifiedAt: status === "verified" ? new Date(Date.now() - 1_000).toISOString() : null, expiresAt: status === "verified" ? new Date(Date.now() + expiresInMs).toISOString() : null }]
+  operations: [{ operation: "story", streaming: false, status: status === "advertised" ? "unknown" : status,
+    reason: status === "unsupported" ? "schema_incompatible" : "available", ...CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY,
+    verifiedAt: status === "verified" ? new Date(Date.now() - 1_000).toISOString() : null,
+    expiresAt: status === "verified" ? new Date(Date.now() + expiresInMs).toISOString() : null }]
 });
 
 async function installProviderApi(page: Page) {
@@ -89,6 +96,127 @@ async function openTextAProviderEditor(page: Page) {
   await advanced.locator(":scope > summary").click();
   await expect(advanced).toHaveAttribute("open", "");
 }
+
+function currentCoverage(model = "safe-model"): Capability {
+  const game = ["rpg_assessment", "event_trigger_before", "event_trigger_after", "scene_coverage", "event_coverage"] as const;
+  const all = ["story", "choices", "continuity_review", ...game] as const;
+  return {
+    ...capability("verified"), model,
+    requirements: { game: ["story:nonstream", ...game.map(name => `${name}:nonstream` as const)], storyteller: ["story:nonstream", "choices:nonstream"] },
+    operations: all.map(operation => {
+      const schema = requiredAt(openAiOutputSchemaVersions(operation), 0, "OpenAI schema");
+      return { ...requiredAt(capability("verified").operations, 0, "operation"), operation,
+        schemaVersion: schema.version, schemaHash: schema.schemaHash };
+    })
+  };
+}
+
+test("V2 readiness and editor agree after an inventory check and a rejected refresh", async ({ page }) => {
+  const api = await installProviderApi(page);
+  const evidence = currentCoverage();
+  const profile = requiredAt(api.providers, 0, "provider");
+  Object.assign(profile, { providerType: "openai", healthStatus: "unknown", lastHealthCheckAt: null, responseFormatCapability: evidence });
+  api.setModelCapability(evidence);
+  await page.setViewportSize({ width: 1280, height: 1060 });
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  const card = page.locator('[data-provider-readiness="text"]');
+  await card.locator("[data-readiness-check]").click();
+  await expect(card).toHaveAttribute("data-readiness-state", "ready");
+  await openTextAProviderEditor(page);
+  const summary = page.locator("#providerResponseFormatCapability");
+  await expect(summary).toContainText("Verified schema coverage");
+  await summary.locator("summary").click();
+  await expect(summary).toContainText(requiredAt(evidence.operations, 0, "story").schemaHash);
+  await expect(summary).toContainText(/Continuity review/);
+  await summary.scrollIntoViewIfNeeded();
+  await captureEvidence(page, { path: "test-results/provider-readiness-picker/schema-coverage.png", animations: "disabled" });
+  api.setModelCapability({ ...evidence, operations: evidence.operations.map(row => row.operation === "rpg_assessment"
+    ? { ...row, status: "unknown", reason: "expired", verifiedAt: null, expiresAt: null } : row) });
+  await page.locator("#refreshProviderModels").click();
+  await expect(summary).toContainText("Game: expired");
+  await expect(summary).toContainText("Storyteller: verified");
+  await expect(summary).toContainText(/RPG assessment.*expired/i);
+  await expect(card.locator("[data-readiness-capability]")).toContainText("Partial");
+  await expect(card).toContainText(/Game: expired.*RPG assessment/i);
+  api.setModelCapability({ ...evidence, operations: evidence.operations.filter(row => row.operation !== "choices") });
+  await page.locator("#refreshProviderModelDialog").click();
+  await expect(summary).toContainText(/Choices.*missing verification/i);
+  await expect(card).toContainText(/Storyteller: unknown.*Choices/i);
+  api.setModelCapability({ ...evidence, operations: evidence.operations.map(row => ({
+    ...row, status: "unsupported", reason: "not_advertised", verifiedAt: null, expiresAt: null
+  })) });
+  await page.locator("#refreshProviderModelDialog").click();
+  await expect(summary).toContainText(/does not advertise/i);
+  await expect(card.locator("[data-readiness-capability]")).toHaveText("Not supported");
+  await expect(card).toHaveAttribute("data-readiness-state", "unavailable");
+  expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
+});
+
+for (const width of [1280, 390]) test(`provider model groups keep retirement independent of operation support at ${width}px`, async ({ page }) => {
+  const api = await installProviderApi(page);
+  const profile = requiredAt(api.providers, 0, "provider");
+  Object.assign(profile, { providerType: width === 390 ? "openai_compatible" : "openai" });
+  const evidence = currentCoverage();
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const models = [
+    { id: "safe-model", displayName: "Storyteller", shutdownDate: tomorrow, responseFormatCapability: {
+      ...evidence, operations: evidence.operations.map(row => row.operation === "choices"
+        ? { ...row, status: "unsupported", reason: "schema_incompatible", verifiedAt: null, expiresAt: null } : row)
+    } },
+    { id: "custom-image-2026-10-01", displayName: "Custom gateway model" },
+    { id: "archived", displayName: "Archived", shutdownDate: today },
+    { id: "audio", displayName: "Audio only", textOutputUnsupported: true }
+  ];
+  let failureCode = "";
+  await page.route("**/api/v1/providers/*/models?*", route => failureCode
+    ? route.fulfill({ status: 502, json: { code: failureCode, message: "Private message" } })
+    : route.fulfill({ json: { models } }));
+  await page.setViewportSize({ width, height: width < 600 ? 900 : 1100 });
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  await openTextAProviderEditor(page);
+  const field = page.locator("#providerDefaultModel");
+  await field.click();
+  const dialog = page.locator("#providerModelDialog");
+  const group = (name: string) => dialog.getByRole("group", { name, exact: true });
+  await expect(group("Verified")).toContainText("Retiring " + tomorrow);
+  await expect(group("Unverified")).toContainText("Retired " + today);
+  const manual = group("Unverified").getByRole("button", { name: /Custom gateway model/ });
+  await expect(manual).toBeEnabled();
+  await expect(manual).not.toContainText(/retired|retiring/i);
+  await expect(group("Incompatible").getByRole("button", { name: /Audio only/ })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Use custom ID" })).toBeVisible();
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await captureEvidence(page, { path: `test-results/provider-readiness-picker/operation-groups-${width}.png`, animations: "disabled" });
+  await dialog.getByLabel("Check operation").selectOption("choices");
+  await expect(group("Incompatible")).toContainText("Retiring " + tomorrow);
+  await expect(field).toHaveValue("safe-model");
+  models.shift();
+  const status = dialog.locator("#providerModelPickerStatus");
+  await dialog.locator("#refreshProviderModelDialog").click();
+  await expect(status).toContainText("unlisted");
+  const inventory = page.locator('[data-provider-readiness="text"] [data-readiness-inventory]');
+  await expect(inventory).toHaveText("unlisted");
+  for (const [code, reason] of [
+    ["model_list_forbidden", "HTTP 403"],
+    ["model_list_not_found", "HTTP 404"],
+    ["invalid_model_list", "invalid model list"],
+    ["unrecognized_error", "Check the endpoint and credentials"]
+  ] as const) {
+    failureCode = code;
+    await dialog.locator("#refreshProviderModelDialog").click();
+    await expect(status).toContainText(reason);
+    await expect(status).not.toContainText(/unlisted|Private message/);
+    await expect(inventory).toContainText("unavailable");
+    await expect(inventory).not.toContainText("Private message");
+    if (code !== "unrecognized_error") await expect(inventory).toContainText(reason);
+  }
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveValue("safe-model");
+  await expect(page.locator("#providerContextTokens")).toHaveValue("32768");
+  expect(relevantRuntimeErrors(api.runtimeErrors).filter(message => !message.includes("status of 502"))).toEqual([]);
+  expect(api.writes).toHaveLength(0);
+});
 
 test("Nexus defaults absent policy to Required while saving explicit compatibility choices", async ({ page }) => {
   const api = await installProviderApi(page);
@@ -151,7 +279,7 @@ test("only an explicit model choice switches sampling, limits and verification t
   const temperature = page.locator("#providerTemperature");
   const policy = page.locator("#providerResponseFormatPolicy");
   const evidence = page.locator("#providerResponseFormatCapability");
-  const originalEvidence = await evidence.innerText();
+  const originalEvidence = await evidence.textContent() ?? "";
   await model.click();
   await expect(page.getByRole("button", { name: /Loaded alias/ })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -291,16 +419,16 @@ test("Nexus fences discovery to the current model configuration and presents fin
   api.setModelCapability({
     ...capability("verified"),
     operations: [
-      { operation: "story", streaming: true, status: "unsupported", reason: "schema_incompatible", schemaVersion: "story-native-v1", schemaHash: "1".repeat(64), verifiedAt: null, expiresAt: null },
-      { operation: "choices", streaming: false, status: "verified", reason: "available", schemaVersion: "story-native-v1", schemaHash: "1".repeat(64), verifiedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }
+      { ...requiredAt(capability("unsupported").operations, 0, "story") },
+      { operation: "choices", streaming: false, status: "verified", reason: "available", ...LEGACY_RESPONSE_FORMAT_IDENTITIES.choices, verifiedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }
     ]
   });
   await page.locator("#refreshProviderModelDialog").click();
   await expect(page.locator("#providerResponseFormatCapability")).toContainText("Mixed schema coverage");
-  await expect(page.locator("#providerResponseFormatCapability")).toContainText("story is unavailable");
+  await expect(page.locator("#providerResponseFormatCapability")).toContainText(/Story whole response · unavailable/i);
   api.setModelCapability(capability("verified", -1));
   await page.locator("#refreshProviderModelDialog").click();
-  await expect(page.locator("#providerResponseFormatCapability")).toContainText("unknown");
+  await expect(page.locator("#providerResponseFormatCapability")).toContainText(/expired/i);
   await api.holdNextModelDiscovery();
   await page.locator("#refreshProviderModelDialog").click();
   await page.locator("#providerResponseFormatPolicy").selectOption("auto");
