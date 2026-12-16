@@ -2410,6 +2410,29 @@ describe("OpenAI Responses", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("keeps discovery and execution on each profile's bearer key without routing overrides", async () => {
+    const fetcher = vi.fn(async (url: string | URL | Request, _init?: RequestInit) =>
+      Response.json(String(url).endsWith("/models") ? { data: [{ id: openAi.model }] } : reply()));
+    const transport = createTestProviderTransport(fetcher as typeof fetch);
+    const configuration = { headers: { "OpenAI-Organization": "other-org", "OpenAI-Project": "other-project", "X-Custom": "ignored" } };
+    try {
+      for (const apiKey of ["project-a-key", "project-b-key"]) {
+        const scoped = { ...openAi, apiKey, configuration };
+        await discoverModels(scoped, transport);
+        await callTextProvider(scoped, request, transport);
+        expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([openAi.baseUrl + "/models", openAi.baseUrl + "/responses"]);
+        for (const [, init] of fetcher.mock.calls) {
+          const headers = new Headers(init?.headers);
+          expect(headers.get("authorization")).toBe("Bearer " + apiKey);
+          expect(headers.has("OpenAI-Organization")).toBe(false);
+          expect(headers.has("OpenAI-Project")).toBe(false);
+          expect(headers.has("X-Custom")).toBe(false);
+        }
+        fetcher.mockClear();
+      }
+    } finally { await transport.close(); }
+  });
+
   it("lists the provider's models, which state no context window", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ object: "list", data: [
       { id: "gpt-a", object: "model", created: 1_686_935_002, owned_by: "openai" },
