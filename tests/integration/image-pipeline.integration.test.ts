@@ -241,8 +241,12 @@ integration("independent illustration pipeline", () => {
         }
         if (request.url?.endsWith("/images/generations")) {
           imageRequests.push(parsed);
-          if (parsed.model === "independent-image-model" && request.headers.authorization !== "Bearer image-key") {
+          if (parsed.model === "gpt-image-1" && request.headers.authorization !== "Bearer image-key") {
             response.writeHead(401).end("{}");
+            return;
+          }
+          if ((parsed.model === "gpt-image-1" || parsed.model === "gpt-image-2") && "response_format" in parsed) {
+            response.writeHead(400).end("{}");
             return;
           }
           if (parsed.model === "synthetic-text-only-model") {
@@ -361,14 +365,14 @@ integration("independent illustration pipeline", () => {
     await rm(assetRoot, { recursive: true, force: true });
   });
 
-  async function campaign(maxAttempts = 3) {
+  async function campaign(maxAttempts = 3, model = "synthetic-image-model") {
     const fixture = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
     fixture.world.title = `Synthetic illustrated campaign ${crypto.randomUUID()}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "synthetic-image.story", story: fixture }));
     await setIllustrationConfig(pool, imported.campaignId, illustrationConfigSchema.parse({
       enabled: true,
       providerProfileId: imageProviderId,
-      model: "synthetic-image-model",
+      model,
       size: "1024x1024",
       aspectRatio: "1:1",
       quality: "auto",
@@ -2558,12 +2562,12 @@ integration("independent illustration pipeline", () => {
     }, credentialSecret);
     const imageProfile = await createProvider(pool, {
       name: "Independent image " + crypto.randomUUID(), providerType: "openai_compatible", providerRole: "image",
-      baseUrl, defaultModel: "independent-image-model", contextWindowTokens: 8192, maxOutputTokens: 1024,
+      baseUrl, defaultModel: "gpt-image-1", contextWindowTokens: 8192, maxOutputTokens: 1024,
       enabled: true, apiKey: "image-key", temperature: 0, configuration: {}
     }, credentialSecret);
     await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [campaignId, profile.id]);
     await setIllustrationConfig(pool, campaignId, illustrationConfigSchema.parse({
-      enabled: true, sourcePolicy: "generate_only", providerProfileId: imageProfile.id, model: "independent-image-model",
+      enabled: true, sourcePolicy: "generate_only", providerProfileId: imageProfile.id, model: "gpt-image-1",
       segmentPromptMode: "ai_refined", segmentWordCount: 100, imagesPerSegment: 1, maxAttempts: 1
     }));
     const turn = (await pool.query("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number DESC LIMIT 1", [campaignId])).rows[0];
@@ -2606,7 +2610,7 @@ integration("independent illustration pipeline", () => {
               size, aspect_ratio, quality, output_format, negative_prompt, remote_job_id
          FROM image_jobs WHERE segment_id=$1`, [valid.segment_id]
     )).rows[0];
-    expect(image).toMatchObject({ provider_profile_id: imageProfile.id, requested_model: "independent-image-model",
+    expect(image).toMatchObject({ provider_profile_id: imageProfile.id, requested_model: "gpt-image-1",
       prompt: expect.stringContaining("Mira raises a lantern") });
     const firstImage = imageRequests.length;
     // Exercise credential selection and HTTP delivery independently of platform-specific asset publication.
@@ -2617,8 +2621,9 @@ integration("independent illustration pipeline", () => {
       size: image.size, aspectRatio: image.aspect_ratio, quality: image.quality, outputFormat: image.output_format,
       negativePrompt: image.negative_prompt, remoteJobId: image.remote_job_id
     })).resolves.toMatchObject({ status: "completed", providerRole: "image", providerProfileId: imageProfile.id });
-    const delivered = imageRequests.slice(firstImage).filter((request) => request.model === "independent-image-model");
+    const delivered = imageRequests.slice(firstImage).filter((request) => request.model === "gpt-image-1");
     expect(delivered).toEqual([expect.objectContaining({ prompt: expect.stringContaining("Mira raises a lantern") })]);
+    expect(delivered[0]).not.toHaveProperty("response_format");
     expect(JSON.stringify(delivered)).not.toContain("refinement-key");
     expect(responsesBodies[0]).not.toContain("image-key");
 
@@ -3427,16 +3432,18 @@ integration("independent illustration pipeline", () => {
     expect(await acceptedStorySnapshot(imported.campaignId, storyJob.id)).toEqual(acceptedBefore);
   });
 
-  secureGeneratedAssetsIt("retries an unsuccessful image independently without rerunning or mutating its accepted story", async () => {
+  secureGeneratedAssetsIt.each(["synthetic-image-model", "gpt-image-2"])("retries an unsuccessful image independently without rerunning or mutating its accepted story (%s)", async model => {
     failImages = true;
     try {
-      const imported = await campaign(1);
+      const imported = await campaign(1, model);
       const storyJob = await generate(imported.campaignId);
       const [imageJob] = await listCampaignImageJobs(pool, imported.campaignId);
-      expect(imageJob).toMatchObject({ status: "queued", model: "synthetic-image-model" });
+      expect(imageJob).toMatchObject({ status: "queued", model });
+      const beforeFailure = await acceptedStorySnapshot(imported.campaignId, storyJob.id);
       expect(await processThroughTerminal(imageJob!.id, "synthetic-image-retry-failure-worker"))
         .toMatchObject({ status: "recoverable", errorCode: "image_generation_failed" });
       const acceptedBeforeRetry = await acceptedStorySnapshot(imported.campaignId, storyJob.id);
+      expect(acceptedBeforeRetry).toEqual(beforeFailure);
       const storyRequestCount = storyRequests.length;
 
       failImages = false;
@@ -3445,8 +3452,13 @@ integration("independent illustration pipeline", () => {
         status: "queued",
         attempts: 0
       });
-      await expect(processThroughTerminal(imageJob!.id, "synthetic-image-retry-success-worker"))
-        .resolves.toMatchObject({ status: "completed", assetUrl: expect.stringMatching(/^\/api\/v1\/assets\//) });
+      const completed = await processThroughTerminal(imageJob!.id, "synthetic-image-retry-success-worker");
+      expect(completed).toMatchObject({ status: "completed", assetUrl: expect.stringMatching(/^\/api\/v1\/assets\//) });
+      const owner = await initialOwnerId(pool);
+      const image = (await listAssets(pool, owner)).find(asset => asset.url === completed.assetUrl);
+      expect(image).toMatchObject({ width: 1, height: 1, origin: "generated", reviewStatus: "eligible" });
+      const thumbnail = await readAssetDerivative(pool, { root: assetRoot }, owner, image!.id, "thumbnail");
+      await expect(sharp(thumbnail.bytes).metadata()).resolves.toMatchObject({ format: "webp", width: 1, height: 1 });
 
       expect(await acceptedStorySnapshot(imported.campaignId, storyJob.id)).toEqual(acceptedBeforeRetry);
       expect(storyRequests).toHaveLength(storyRequestCount);

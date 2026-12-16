@@ -20,6 +20,18 @@ When a campaign uses **AI-refined visual prompt** mode, **Campaign illustrations
 
 For each refinement call, Nexus sends the selected fiction excerpt plus a compact fiction-only context: world premise, genre and tone, the campaign art style, the selected character description, the end of the previous turn, and the end of the preceding segment of the same turn. Segments refined while a turn is still streaming receive the same context. The context is capped and labeled as continuity reference so the model illustrates the selected excerpt rather than an earlier event. Mechanics, private reasoning, and unsafe scratchpad content remain excluded.
 
+### GPT Image and compatible servers
+
+Select **OpenAI-compatible** with the **Illustrations** role. Enter the image endpoint and its own credential. The native OpenAI Story profile handles text only.
+
+For a recognized GPT Image model ID, Nexus calls `/v1/images/generations` with `output_format` and reads the base64 result. The [Images API](https://developers.openai.com/api/reference/resources/images/methods/generate) rejects the legacy `response_format` field on these models. Use the model ID advertised by the server. For other compatible model IDs, including custom aliases, Nexus retains `response_format: "b64_json"` for servers that require it.
+
+- Choose PNG, JPEG or WebP and Auto, Low, Medium or High quality.
+- Use `1024x1024`, `1536x1024` or `1024x1536` for GPT Image 1 variants and `chatgpt-image-latest`. Older IDs remain available for compatible servers that still offer them.
+- GPT Image 2 and the Sunburst and Flare models also accept [custom dimensions](https://developers.openai.com/api/docs/guides/image-generation). Both edges must be multiples of 16 and at most 3,840 pixels. Keep the aspect ratio between 1:3 and 3:1 and the total between 655,360 and 8,294,400 pixels.
+
+Nexus checks these options before sending the image request. If a server rejects a generation, correct the illustration settings and regenerate the image. Retrying an image job leaves the accepted turn intact.
+
 ### Style and exclusions
 
 The **Style** group appears when the campaign generates images.
