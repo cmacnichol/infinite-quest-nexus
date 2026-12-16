@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { historicalCapabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { capabilityRouteConfigHash, ProviderCapabilityCache } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
@@ -100,8 +101,22 @@ describe("provider capability cache", () => {
     expect(capabilityRouteConfigHash({ textResponseFormatPolicy: "auto" })).not.toBe(capabilityRouteConfigHash({ textResponseFormatPolicy: "required" }));
   });
 
+  it("matches new-work defaults and aliases without borrowing another delivery mode or policy", () => {
+    const whole = capabilityRouteConfigHash({ streaming: false, textResponseFormatPolicy: "required" });
+    const streamed = capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "required" });
+    expect(capabilityRouteConfigHash({})).toBe(whole);
+    expect(capabilityRouteConfigHash({ streamingSupport: false })).toBe(whole);
+    expect(capabilityRouteConfigHash({ streamingSupport: true })).toBe(streamed);
+    expect(capabilityRouteConfigHash({ streaming: false, streamingSupport: true })).toBe(whole);
+    expect(capabilityRouteConfigHash({ streaming: true, streamingSupport: false })).toBe(streamed);
+    expect(capabilityRouteConfigHash({ textResponseFormatPolicy: "auto" })).not.toBe(whole);
+    expect(capabilityRouteConfigHash({ textResponseFormatPolicy: "legacy" })).not.toBe(whole);
+    expect(streamed).not.toBe(whole);
+  });
+
   it("preserves stable cross-layer capability identities", () => {
-    expect(capabilityRouteConfigHash({})).toBe("2430f1a2ad2982d0067885488a4c89e21ad1d7c83b115ba8f1b20acc88dfaea8");
+    expect(capabilityRouteConfigHash({})).toBe("de4a0ca5e22e8804f690690ebab4f962a861df33b80687ef513ca454f0176b55");
+    expect(historicalCapabilityRouteConfigHash({})).toBe("2430f1a2ad2982d0067885488a4c89e21ad1d7c83b115ba8f1b20acc88dfaea8");
     expect(providerEndpointIdentity("https://example.test/api///")).toBe("066c887c55bc422605d7b5dd62443bcff0dbfb13bb965b4a981a372b94a7367d");
   });
 

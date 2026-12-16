@@ -20,7 +20,7 @@ import { STORY_PRESET_ROUTE_PROTOCOL_V2 } from "../../../packages/contracts/src/
 import { normalizeTextSelection } from "../../../packages/contracts/src/provider-selection.js";
 import { normalizeNewTextResponsePolicy, resolveResponseContractAdmission } from "../../../packages/application/src/providers/response-format.js";
 import { getProviderOutputSchemaV2, openAiFineTuneRejectsOperation, selectProviderOutputSchemaV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
-import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
+import { capabilityRouteConfigHash, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import { responseContractInvocationClosureV2 } from "./generation-response-contract.js";
 import { resolveEffectiveTextExecutionOverrides } from "./text-execution-overrides.js";
 import { disabledContinuityReviewExecution, resolveContinuityReviewExecution } from "./continuity-review-execution.js";
@@ -95,7 +95,7 @@ export function createQueuedResponsePolicyResolver(
       // A dedicated reviewer already froze its own contracts. Only the default review path calls the writer.
       const reviewer = preparedTextExecution.continuityReviewExecution;
       const invocationKeys = responseContractInvocationClosureV2({
-        streamingPrimary: profile.configuration.streaming === true || profile.configuration.streamingSupport === true,
+        streamingPrimary: providerStreamingEnabled(profile.configuration),
         storyOnly: scope.generationPolicy.playMode === "story_only",
         continuityReview: reviewer?.enabled && reviewer.primary?.responseContracts.contracts["continuity_review:nonstream"]
           ? "off" : scope.storyMemoryPolicy?.policy.continuityReview ?? "off"
@@ -209,7 +209,7 @@ export function createQueuedResponsePolicyResolver(
         endpointIdentity: profile.endpointIdentity ?? "", configurationHash },
       verificationRegistryHash: providers.responseFormatCapabilities.registryDigest,
       invocationKeys: responseContractInvocationClosure({
-        streamingPrimary: profile.configuration.streaming === true || profile.configuration.streamingSupport === true,
+        streamingPrimary: providerStreamingEnabled(profile.configuration),
         storyOnly: scope.generationPolicy.playMode === "story_only",
         continuityReview: scope.storyMemoryPolicy?.policy.continuityReview ?? "off"
       })

@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
+import { createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
@@ -422,7 +422,7 @@ export function mountProviderEditor(root, ports) {
     const authority = providerSelectionAuthority(provider);
     providerSelectionEditor = createSelectionEditorState({
       savedSelection: providerTextSelection(provider),
-      responseFormatPolicy: provider?.configuration?.textResponseFormatPolicy || "required",
+      responseFormatPolicy: effectiveSchemaPolicy(provider?.configuration ?? {}),
       ...(provider?.configuration?.textExecutionOverrides ? { textExecutionOverrides: provider.configuration.textExecutionOverrides } : {}),
       ...authority
     });
@@ -583,6 +583,12 @@ export function mountProviderEditor(root, ports) {
     renderProviderOverrides();
   }
 
+  function configurationWithStreamingChoice(existing) {
+    const configuration = { ...existing, streaming: elements.providerStreaming.checked };
+    delete configuration.streamingSupport;
+    return configuration;
+  }
+
   function providerPresetCandidate() {
     const existing = editingProviderId ? providers.find((item) => item.id === editingProviderId) : null;
     const discoverySelection = { kind: "model", modelId: providerSelectionEditor.modelDraft.modelId };
@@ -600,7 +606,7 @@ export function mountProviderEditor(root, ports) {
       ...(suppliedCredential() ? { apiKey: suppliedCredential() } : {}),
       enabled: elements.providerEnabled.checked,
       isDefault: elements.providerIsDefault.checked,
-      configuration: { ...(existing?.configuration || {}), textResponseFormatPolicy: "required", streaming: elements.providerStreaming.checked }
+      configuration: { ...configurationWithStreamingChoice(existing?.configuration), textResponseFormatPolicy: "required" }
     };
   }
 
@@ -731,8 +737,8 @@ export function mountProviderEditor(root, ports) {
       && profile.providerType === elements.providerType.value
       && profile.baseUrl === elements.providerBaseUrl.value
       && (profile.defaultModel || "") === elements.providerDefaultModel.value
-      && Boolean(profile.configuration?.streaming || profile.configuration?.streamingSupport) === elements.providerStreaming.checked
-      && (profile.configuration?.textResponseFormatPolicy || "required") === elements.providerResponseFormatPolicy.value;
+      && providerStreamingEnabled(profile.configuration ?? {}) === elements.providerStreaming.checked
+      && effectiveSchemaPolicy(profile.configuration ?? {}) === elements.providerResponseFormatPolicy.value;
   }
 
   function responseFormatCapabilityIdentity() {
@@ -759,7 +765,13 @@ export function mountProviderEditor(root, ports) {
     const unsupported = operations.find((operation) => operation?.status === "unsupported");
     const advertised = operations.some((operation) => operation?.status === "advertised");
     const advertisedAt = capabilityTime(capability?.advertisedAt);
-    if (verified.length && unsupported) {
+    const otherPolicy = operations.some(operation => operation.reason === "policy_mismatch"
+      && (!operation.streaming || elements.providerStreaming.checked));
+    if (otherPolicy && !unsupported) {
+      const policy = elements.providerResponseFormatPolicy.value === "auto" ? "Use schema when verified" : "Require verified schema";
+      status.textContent = `Some verification records use a different schema policy. Run the endpoint check again for “${policy}” with the saved streaming setting.`;
+      status.className = "text-model-setting field-note warning";
+    } else if (verified.length && unsupported) {
       const verifiedCoverage = verified.map((operation) => operation.operation === "continuity_review" ? "continuity review" : operation.operation).join(", ");
       const unavailableOperation = unsupported.operation === "continuity_review" ? "continuity review" : unsupported.operation;
       status.textContent = `Mixed schema coverage: verified for ${verifiedCoverage}; ${unavailableOperation} is unavailable. ${safeResponseFormatReason(unsupported.reason)}`;
@@ -896,7 +908,7 @@ export function mountProviderEditor(root, ports) {
   }
 
   function providerConfigurationFromForm(existingConfig = {}) {
-    const configuration = { ...existingConfig, streaming: elements.providerStreaming.checked };
+    const configuration = configurationWithStreamingChoice(existingConfig);
     // Empty, or a profile that is not a text profile: character tracking shares the installation limit.
     const trackingConcurrency = Number(elements.providerTrackingConcurrency.value);
     if (elements.providerRole.value === "text" && elements.providerTrackingConcurrency.value.trim() !== ""
@@ -1066,13 +1078,13 @@ export function mountProviderEditor(root, ports) {
     elements.providerContextTokens.value = String(provider.contextWindowTokens);
     elements.providerOutputTokens.value = String(provider.maxOutputTokens);
     elements.providerTemperature.value = String(provider.temperature);
-    elements.providerResponseFormatPolicy.value = provider.configuration?.textResponseFormatPolicy || "required";
+    elements.providerResponseFormatPolicy.value = effectiveSchemaPolicy(provider.configuration ?? {});
     elements.providerRequestTimeoutMinutes.value = String(Number(provider.requestTimeoutMs || 300000) / 60000);
     elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";
     elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";
     renderModelPrices(provider.configuration);
     applySogniConfiguration(provider.configuration, provider.providerType);
-    elements.providerStreaming.checked = Boolean(provider.configuration?.streaming || provider.configuration?.streamingSupport);
+    elements.providerStreaming.checked = providerStreamingEnabled(provider.configuration ?? {});
     elements.providerEnabled.checked = provider.enabled;
     elements.providerIsDefault.checked = provider.isDefault;
     elements.providerType.disabled = true;

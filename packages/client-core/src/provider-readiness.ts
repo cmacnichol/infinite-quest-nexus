@@ -1,5 +1,5 @@
 import type { SafeProviderProfileView } from "@infinite-quest/contracts";
-import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "@infinite-quest/contracts";
+import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY, providerStreamingEnabled } from "@infinite-quest/contracts";
 
 export type ProviderTimestampParser = (value: string) => number;
 
@@ -45,7 +45,7 @@ function capabilityState(profile: SafeProviderProfileView, now: number, parseTim
   if (value.model !== profile.defaultModel) return "identity-mismatch";
   const operations = value.operations.filter((operation): operation is Record<string, unknown> => Boolean(operation) && typeof operation === "object" && !Array.isArray(operation));
   if (operations.length !== value.operations.length) return "malformed";
-  const story = operations.filter((operation) => operation.operation === "story" && operation.streaming === Boolean(profile.configuration.streaming || profile.configuration.streamingSupport));
+  const story = operations.filter((operation) => operation.operation === "story" && operation.streaming === providerStreamingEnabled(profile.configuration));
   if (!story.length) return operations.some((operation) => operation.operation === "story") ? "identity-mismatch" : "unknown";
   const exact = story.find((operation) => operation.schemaVersion === CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY.schemaVersion && operation.schemaHash === CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY.schemaHash);
   if (!exact) return "identity-mismatch";
