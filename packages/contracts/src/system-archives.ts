@@ -1,3 +1,4 @@
+import { openAiReasoningEffortSchema } from "./openai-reasoning.js";
 import { chatCompletionsSchema } from "./chat-completions.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
@@ -245,6 +246,7 @@ const safeProviderConfigurationSchema = z.object({
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(),
   textExecutionOverrides: textExecutionOverridesSchema.optional(),
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
+  reasoningEffort: openAiReasoningEffortSchema.optional(),
   chatCompletions: chatCompletionsSchema.optional(),
   promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
   // Absent from archives written before prices could be entered, which import unchanged.
@@ -925,6 +927,9 @@ const systemPortableProviderV2Schema = systemPortableProviderSchema.safeExtend({
     createdAt: archiveTimestampSchema,
     updatedAt: archiveTimestampSchema
   }).strict().superRefine((authority, context) => {
+    if (authority.configuration.reasoningEffort && (authority.providerType !== "openai" || !["text", "intent"].includes(authority.providerRole))) {
+      context.addIssue({ code: "custom", path: ["configuration", "reasoningEffort"], message: "Reasoning effort requires a native OpenAI text or intent profile." });
+    }
     if (authority.configuration.chatCompletions && (authority.providerType !== "openai_compatible" || authority.providerRole !== "text")) {
       context.addIssue({ code: "custom", path: ["configuration", "chatCompletions"], message: "Chat presets require a compatible text profile." });
     }

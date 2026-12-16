@@ -494,6 +494,10 @@ describe("System Archive contracts", () => {
         }
       }
     });
+    expect(systemRecordEnvelopeSchema.parse(provider({ reasoningEffort: "medium" }, "text", "openai")))
+      .toMatchObject({ record: { authority: { configuration: { reasoningEffort: "medium" } } } });
+    expect(() => systemRecordEnvelopeSchema.parse(provider({ reasoningEffort: "high" }, "text", "openai_compatible"))).toThrow();
+    expect(() => systemRecordEnvelopeSchema.parse(provider({ reasoningEffort: "invalid" }, "text", "openai"))).toThrow();
     const chatCompletions = { preset: "modern", streamUsageOption: true, jsonObject: false };
     expect(systemRecordEnvelopeSchema.parse(provider({ chatCompletions }, "text", "openai_compatible")))
       .toMatchObject({ record: { authority: { configuration: { chatCompletions } } } });

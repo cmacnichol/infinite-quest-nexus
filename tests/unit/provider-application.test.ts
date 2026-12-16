@@ -1,3 +1,4 @@
+import { openAiReasoningEffort } from "../../packages/contracts/src/openai-reasoning.js";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   assertProviderConfiguration,
@@ -317,6 +318,12 @@ describe("provider application contracts", () => {
 
     expect(configuration).toEqual({ streaming: true, maximumAttempts: 3, retryLimit: 4 });
     expect(Object.isFrozen(configuration)).toBe(true);
+    const effort = { reasoningEffort: "high" };
+    expect(toSafeProviderConfiguration(effort)).toEqual(effort);
+    expect(toSafeProviderConfiguration({ reasoningEffort: "credential" })).toEqual({});
+    expect(() => assertProviderConfiguration(effort, "text", "openai_compatible")).toThrow();
+    expect(() => assertProviderConfiguration(effort, "image", "openai")).toThrow();
+    expect(() => assertProviderConfiguration({ reasoningEffort: "invalid" }, "text", "openai")).toThrow();
     const chatCompletions = { preset: "modern", instructionRole: "system", streamUsageOption: true };
     expect(toSafeProviderConfiguration({ chatCompletions })).toEqual({ chatCompletions });
     for (const bad of [{ ...chatCompletions, key: "never expose" }, { preset: "guess" }, { preset: "modern", sampling: 1 }]) {
@@ -469,3 +476,14 @@ expectTypeOf<CharacterOrganizationPromptPort>().toBeObject();
 expectTypeOf<CharacterOrganizationCostPort>().toBeObject();
 expectTypeOf<InfiniteWorldsPromptPort>().toBeObject();
 expectTypeOf<InfiniteWorldsCostPort>().toBeObject();
+
+it("uses only supported model and effort pairs for native OpenAI", () => {
+  for (const [model, setting] of [["o3", "high"], ["gpt-5-mini", "minimal"], ["gpt-5.1", "none"], ["gpt-5.4-2026-03-05", "xhigh"], ["gpt-6.3-astra", "max"]] as const) {
+    expect(openAiReasoningEffort(model, { reasoningEffort: setting })).toBe(setting);
+    expect(openAiReasoningEffort(model)).toBeUndefined();
+  }
+  for (const [model, setting] of [["o3", "none"], ["gpt-5-pro", "low"], ["gpt-5.1", "xhigh"], ["gpt-4o", "high"],
+    ["gpt-6.2-astra", "none"], ["gpt-5-local", "low"], ["vendor/gpt-5", "low"], ["gpt-5", "secret"], ["toString", "high"]] as const) {
+    expect(openAiReasoningEffort(model, { reasoningEffort: setting })).toBeUndefined();
+  }
+});
