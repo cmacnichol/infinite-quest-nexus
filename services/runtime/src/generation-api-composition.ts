@@ -14,7 +14,7 @@ import { resolveCharacterTracking, type CharacterTrackingSetting } from "../../.
 import { effectiveProviderConfigurationFingerprint } from "../../../packages/contracts/src/story-memory-policy.js";
 import { resolveEffectiveContextWindowTokens } from "../../../packages/story-engine/src/index.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
-import { queuedResponseContractPolicy, responseContractInvocationClosure } from "./generation-response-contract.js";
+import { generationProviderFingerprint, queuedResponseContractPolicy, responseContractInvocationClosure } from "./generation-response-contract.js";
 import { resolveTextExecutionRouteBasis } from "./provider-preset-resolution.js";
 import { STORY_PRESET_ROUTE_PROTOCOL_V2 } from "../../../packages/contracts/src/text-execution-plan.js";
 import { normalizeTextSelection } from "../../../packages/contracts/src/provider-selection.js";
@@ -198,13 +198,7 @@ export function createQueuedResponsePolicyResolver(
     if (acceptsResponseContracts(profile.providerType) && !acceptsResponseContractsV1(profile.providerType)) {
       throw new GenerationApplicationError("conflict", { reason: "response_schema_v2_required" });
     }
-    const effectiveContextWindowTokens = resolveEffectiveContextWindowTokens(profile.contextWindowTokens, scope.modelContextWindowTokens);
-    const configurationHash = effectiveProviderConfigurationFingerprint({
-      providerId: profile.id, providerType: profile.providerType, endpointIdentity: profile.endpointIdentity ?? "",
-      model: profile.model, contextWindowTokens: profile.contextWindowTokens, maxOutputTokens: profile.maxOutputTokens,
-      temperature: profile.temperature, requestTimeoutMs: profile.requestTimeoutMs, configuration: profile.configuration,
-      effectiveContextWindowTokens, inputSafetyPolicy: "estimated_20_percent_plus_1024"
-    });
+    const configurationHash = generationProviderFingerprint(profile, preparedTextExecution?.routeBasis, scope.modelContextWindowTokens);
     return queuedResponseContractPolicy({
       policy,
       profile: { id: profile.id, providerType: profile.providerType, model: profile.model,

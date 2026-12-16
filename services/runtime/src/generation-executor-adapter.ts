@@ -45,7 +45,7 @@ import {
   PromptTemplateKey
 } from "../../../packages/contracts/src/prompt-library.js";
 import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema, storytellerTrackersInactive } from "../../../packages/contracts/src/campaign-generation-policy.js";
-import { effectiveProviderConfigurationFingerprint, frozenRouteConfiguration, isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
+import { isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
 import { renderPromptTemplate } from "../../../packages/contracts/src/prompt-library.js";
 import {
   storyLengthProfileFromUnknown,
@@ -138,7 +138,7 @@ import {
 import { CampaignTrackerUpdateError } from "../../../packages/domain/src/campaign-trackers.js";
 import { logger } from "../../../packages/logger/src/index.js";
 import { providerPromptProtocolVersion } from "./provider-application-composition.js";
-import type { ResponseContractRuntimeProfile } from "./generation-response-contract.js";
+import { generationProviderFingerprint, type ResponseContractRuntimeProfile } from "./generation-response-contract.js";
 import { assertDirectResponseContractRouteBasisAuthority, bindFrozenResponseContractInvocationV2, queuedResponsePolicyHash, queuedResponsePolicyVersionedHash, responseContractInvocationLedgerLimitV2, responseContractOperationV2Schema, sceneCoverageReplayResultHash, type FrozenResponseContracts, type FrozenResponseContractsV2, type FrozenResponseContractsVersioned, type QueuedResponsePolicyVersioned, type ResponseContractOperation, type ResponseContractOperationV2 } from "../../../packages/contracts/src/generation-response-contract.js";
 import { preparedResponseContractSchema, preparedResponseContractV2Schema, type PreparedResponseContract, type ResponseInvocationKey, type ResponseInvocationKeyV2 } from "../../../packages/contracts/src/text-response-format.js";
 import { presetPromptInjectedRemotely, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
@@ -1441,22 +1441,7 @@ function requirePreparedTextExecutor(collaborators: GenerationExecutionCollabora
 }
 
 function effectiveProviderConfigurationHash(provider: GenerationTextProvider, job: GenerationExecutionPayload): string {
-  const routeBasis = job.orchestration_private?.textExecutionRouteBasis;
-  const frozenCandidate = routeBasis?.candidates[0];
-  return effectiveProviderConfigurationFingerprint({
-    providerId: provider.id, providerType: provider.providerType, model: frozenCandidate?.modelId ?? provider.model,
-    endpointIdentity: routeBasis?.endpointReference ?? provider.endpointIdentity ?? "",
-    contextWindowTokens: frozenCandidate?.contextWindowTokens ?? provider.contextWindowTokens,
-    maxOutputTokens: frozenCandidate?.maxOutputTokens ?? provider.maxOutputTokens,
-    // A frozen route must preserve an intentional omitted temperature rather
-    // than reading a later profile default. Historical no-basis jobs still
-    // fingerprint the live provider setting.
-    temperature: routeBasis ? routeBasis.parameters.temperature ?? 0 : provider.temperature,
-    requestTimeoutMs: routeBasis?.requestTimeoutMs ?? provider.requestTimeoutMs,
-    configuration: frozenRouteConfiguration(routeBasis) ?? provider.configuration,
-    effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job),
-    inputSafetyPolicy: "estimated_20_percent_plus_1024"
-  });
+  return generationProviderFingerprint(provider, job.orchestration_private?.textExecutionRouteBasis, job.context_options.modelContextWindowTokens);
 }
 
 function responseContractProfile(provider: GenerationTextProvider, job: GenerationExecutionPayload): ResponseContractRuntimeProfile {

@@ -19,6 +19,7 @@ import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import {
   assertQueuedResponseContractProfile,
   assertResponseContractAdapter,
+  generationProviderFingerprint,
   ResponseContractPreflightError,
   resolveGenerationResponseContracts,
   resolveGenerationResponseContractsV2
@@ -172,10 +173,9 @@ export function createGenerationExecutionCollaborators(
       // boundary and fail closed if the captured execution snapshot became
       // stale; never adopt the newer profile for this leased job.
       const current = await providers.execution.text({ ownerUserId }, profile.id, "text", profile.model);
-      if (current.id !== profile.id || current.providerType !== profile.providerType || current.model !== profile.model
-        || current.endpointIdentity !== profile.endpointIdentity || current.contextWindowTokens !== profile.contextWindowTokens
-        || current.maxOutputTokens !== profile.maxOutputTokens || current.temperature !== profile.temperature
-        || current.requestTimeoutMs !== profile.requestTimeoutMs || stableStringify(current.configuration) !== stableStringify(profile.configuration)) {
+      // Compare the profiles without route overrides so real edits remain visible,
+      // but a shorthand Chat preset matches the job's expanded defaults.
+      if (generationProviderFingerprint(current) !== generationProviderFingerprint(profile)) {
         throw new ResponseContractPreflightError("response_contract_identity_mismatch", "The provider profile changed during response-contract discovery.");
       }
       const verificationEvidence: unknown[] = [];

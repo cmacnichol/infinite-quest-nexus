@@ -9,6 +9,7 @@ import type { WorkerGenerationProviderCollaborators } from "../../services/runti
 import { readFrozenResponseContracts, readQueuedResponsePolicy, readQueuedResponsePolicyV2 } from "../../packages/contracts/src/generation-response-contract.js";
 import { getProviderOutputSchemaV2, lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
+import { resolveChatCompletions } from "../../packages/contracts/src/chat-completions.js";
 
 const profile = {
   id: "11111111-1111-4111-8111-111111111111", providerType: "openrouter", model: "model-a",
@@ -529,6 +530,22 @@ describe("generation response-contract production preflight collaborators", () =
     expect(listModels).toHaveBeenCalledOnce();
     expect(selection.contracts["story:nonstream"]).toMatchObject({ mode: "json_object" });
     expect(selection.capabilityEvidenceHash).not.toBe(registryDigest);
+  });
+
+  it("rejects a Chat override changed during discovery even when the preset name matches", async () => {
+    const { result, providers, listModels } = collaborators();
+    const configuration = { ...profile.configuration, chatCompletions: { preset: "modern" } };
+    const captured = { ...profile, providerType: "openai_compatible",
+      configuration: { ...configuration, chatCompletions: resolveChatCompletions(configuration) } };
+    (providers.execution.text as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...captured, configuration: { ...configuration, chatCompletions: { preset: "modern", sampling: true } }
+    });
+    const policy = queuedPolicy();
+    await expect(result.resolveResponseContracts!("owner", captured as never, policy, {
+      id: captured.id, providerType: captured.providerType, model: captured.model, endpointIdentity: captured.endpointIdentity,
+      configurationHash: policy.providerConfigurationHash
+    })).rejects.toMatchObject({ code: "response_contract_identity_mismatch" });
+    expect(listModels).toHaveBeenCalledOnce();
   });
 
   it("rejects a captured provider execution when the profile changes during discovery", async () => {

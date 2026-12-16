@@ -155,7 +155,8 @@ integration("response-contract composed generation workflow", () => {
         }
         if (payload.stream === true) {
           const { narration, ...fields } = JSON.parse(storyResponse());
-          const content = JSON.stringify({ narration_paragraphs: [narration], ...fields });
+          const content = payload.response_format?.type === "json_object"
+            ? storyResponse() : JSON.stringify({ narration_paragraphs: [narration], ...fields });
           response.writeHead(200, { "content-type": "text/event-stream" });
           response.end(`data: ${JSON.stringify({ id: randomUUID(), model: "workflow-model", choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
           return;
@@ -189,7 +190,7 @@ integration("response-contract composed generation workflow", () => {
     }
   });
 
-  async function provider(policy: "auto" | "required" | "legacy") {
+  async function provider(policy: "auto" | "required" | "legacy", withChatPreset = false) {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("workflow provider did not bind");
     return createProvider(pool, {
@@ -202,7 +203,7 @@ integration("response-contract composed generation workflow", () => {
       maxOutputTokens: 4_096,
       temperature: 0,
       enabled: true,
-      configuration: { textResponseFormatPolicy: policy }
+      configuration: { textResponseFormatPolicy: policy, ...(withChatPreset ? { streaming: true, chatCompletions: { preset: "modern" } } : {}) }
     }, credentialSecret);
   }
 
@@ -214,13 +215,14 @@ integration("response-contract composed generation workflow", () => {
     return imported;
   }
 
-  async function enqueue(policy: "auto" | "required" | "legacy") {
-    const [profile, imported] = await Promise.all([provider(policy), campaign()]);
+  async function enqueue(policy: "auto" | "required" | "legacy", { nativeAdmission = false, modern = false } = {}) {
+    const [profile, imported] = await Promise.all([provider(policy, modern), campaign()]);
     const application = createApiGenerationApplication(
       pool,
       apiProviderGraph(pool, credentialSecret).generation,
       undefined,
-      { installedCapability: "r3", enforceEnabled: true }
+      { installedCapability: "r3", enforceEnabled: true },
+      nativeAdmission
     );
     const job = await application.enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, generationRequestSchema.parse({
       action: "Open the observatory archive.", providerProfileId: profile.id, idempotencyKey: randomUUID(),
@@ -545,21 +547,35 @@ integration("response-contract composed generation workflow", () => {
     await assertSchemaTurn(process.env.IQ_LMSTUDIO_SMOKE_URL!, model, { records: [], digest: "a".repeat(64) }, "legacy");
   }, 270_000);
 
-  it("freezes an auto contract before the one composed primary dispatch and retains its completed durable invocation", async () => {
-    const fixture = await enqueue("auto");
+  it.each([
+    { nativeAdmission: false, modern: false },
+    { nativeAdmission: true, modern: false },
+    { nativeAdmission: false, modern: true },
+    { nativeAdmission: true, modern: true }
+  ])("commits one auto contract invocation with native admission $nativeAdmission and streaming Modern Chat $modern", async ({ nativeAdmission, modern }) => {
+    const fixture = await enqueue("auto", { nativeAdmission, modern });
     const callsBefore = completions.length;
 
     await expect(runGenerationJob(pool, `response-contract-auto-${randomUUID()}`, 30, credentialSecret)).resolves.toBe(true);
 
-    const row = await pool.query<{ status: string; orchestrationPrivate: Record<string, any>; attempts: number; resultTurnId: string | null }>(
-      "SELECT status,attempts,result_turn_id AS \"resultTurnId\",orchestration_private AS \"orchestrationPrivate\" FROM generation_jobs WHERE id=$1", [fixture.job.id]
+    const row = await pool.query<{ status: string; error_code: string | null; orchestrationPrivate: Record<string, any>; attempts: number; resultTurnId: string | null }>(
+      "SELECT status,error_code,attempts,result_turn_id AS \"resultTurnId\",orchestration_private AS \"orchestrationPrivate\" FROM generation_jobs WHERE id=$1", [fixture.job.id]
     );
-    expect(row.rows[0]).toMatchObject({ status: "completed", resultTurnId: expect.any(String) });
+    expect(row.rows[0]).toMatchObject({ status: "completed", error_code: null, resultTurnId: expect.any(String) });
+    if (nativeAdmission) expect(row.rows[0]!.orchestrationPrivate.textExecutionRouteBasis).toMatchObject({
+      selection: { kind: "model", modelId: "workflow-model" },
+      ...(modern ? { chatCompletions: { preset: "modern", instructionRole: "developer" } } : {})
+    });
     expect(completions).toHaveLength(callsBefore + 1);
-    expect(row.rows[0]!.orchestrationPrivate.queuedResponsePolicy).toMatchObject({ policy: "auto", invocationKeys: ["story:nonstream"] });
-    expect(row.rows[0]!.orchestrationPrivate.frozenResponseContracts).toMatchObject({ contracts: { "story:nonstream": { mode: "json_object", operation: "story", streaming: false } } });
+    const invocationKey = modern ? "story:stream" : "story:nonstream";
+    expect(row.rows[0]!.orchestrationPrivate.queuedResponsePolicy).toMatchObject({
+      policy: "auto", invocationKeys: modern ? ["story:nonstream", "story:stream"] : ["story:nonstream"]
+    });
+    expect(row.rows[0]!.orchestrationPrivate.frozenResponseContracts).toMatchObject({
+      contracts: { [invocationKey]: { mode: "json_object", operation: "story", streaming: modern } }
+    });
     expect(row.rows[0]!.orchestrationPrivate.responseContractInvocations).toEqual([
-      expect.objectContaining({ invocationKey: "story:nonstream", operation: "story_generation", status: "completed", requestPayloadHash: expect.any(String) })
+      expect.objectContaining({ invocationKey, operation: "story_generation", status: "completed", requestPayloadHash: expect.any(String) })
     ]);
     expect(await runGenerationJob(pool, `response-contract-auto-idempotent-${randomUUID()}`, 30, credentialSecret)).toBe(false);
     expect(completions).toHaveLength(callsBefore + 1);
