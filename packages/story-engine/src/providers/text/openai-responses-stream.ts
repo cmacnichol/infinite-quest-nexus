@@ -20,6 +20,15 @@ export const interpretOpenAiResponsesStream: TextStreamInterpreter = (data, _sta
     const value = type === "response.refusal.delta" ? event.delta : event.refusal;
     return typeof value === "string" && value.trim() ? { refused: true } : null;
   }
+  if ((type === "response.output_item.added" || type === "response.output_item.done") && event.item?.type === "message") {
+    const { output_index: outputIndex, item } = event;
+    if (!Number.isSafeInteger(outputIndex) || outputIndex < 0 || typeof item.id !== "string" || !item.id) {
+      throw new Error("Invalid message item.");
+    }
+    const refused = Array.isArray(item.content) && item.content.some((part: Record<string, unknown>) =>
+      part?.type === "refusal" && typeof part.refusal === "string" && part.refusal.trim());
+    return { responseMessage: { itemId: item.id, outputIndex, phase: item.phase }, refused };
+  }
   if (type === "response.output_text.delta") {
     const { output_index: outputIndex, content_index: contentIndex, item_id: itemId, delta } = event;
     if (!Number.isSafeInteger(outputIndex) || outputIndex < 0 || !Number.isSafeInteger(contentIndex) || contentIndex < 0

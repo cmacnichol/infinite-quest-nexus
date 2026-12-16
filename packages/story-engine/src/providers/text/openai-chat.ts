@@ -146,6 +146,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const parsed = text ? (() => { try { return JSON.parse(text) ?? {}; } catch { bodyStatus = "malformed"; return {}; } })() : {};
     const rejection = permanentProviderError(parsed, response.status);
     if (rejection) throw Object.assign(rejection, {
+      ...responseContractEvidence(response, parsed), diagnosticCode: rejection.code === "provider_refusal" ? "provider_refusal" : null,
       providerFailure: capture("http_error", parsed, bodyStatus),
       providerRequestId: safeResponseIdentity(response.headers.get("x-request-id"))
     });

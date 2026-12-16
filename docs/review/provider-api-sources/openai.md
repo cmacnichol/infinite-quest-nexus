@@ -348,3 +348,16 @@ Pages searched for these are listed under "Pages read on 2026-12-13" above.
 - `OpenAI-Beta` and `Idempotency-Key` headers.
 - Developer vs system role preference (only the migrate guide's mapping).
 - Whether `oneOf` and `uniqueItems` are accepted in a strict schema (not mentioned), and the JSON-mode message requirement.
+
+## Chat stream policy decisions and Responses phases (2026-12-16)
+
+[Issue 351 investigation](https://github.com/cmacnichol/infinite-quest-nexus/issues/351#issuecomment-7760585890) used synthetic streams, without live provider calls. A Chat stream error with `code: content_filter` reached the outer authoring retry as a 502 both before and after a text delta. The prepared path classified it as a refusal. Both paths now stop on explicit policy signals. A message, parameter name or HTTP status alone cannot establish a refusal.
+
+| Source | Evidence |
+| --- | --- |
+| [OpenAI Chat streaming](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events) | The stream may include `delta.refusal` or end with `finish_reason: content_filter`. A separate error event with that string code and its timing relative to text are unconfirmed. |
+| [OpenRouter errors](https://openrouter.ai/docs/api-reference/errors) and [streaming](https://openrouter.ai/docs/api/reference/streaming) | Chat can report a top-level error after text under HTTP 200. `error.metadata.error_type` distinguishes 403 `content_policy_violation` and `refusal` from permission errors. The reference does not guarantee preceding text. Payment errors and provider outages remain separate. |
+| [LM Studio compatible Chat](https://lmstudio.ai/docs/developer/openai-compat/chat-completions) | No policy code or event timing documented. The [native error event](https://lmstudio.ai/docs/developer/rest/streaming-events) belongs to a different endpoint. |
+| [oMLX server source](https://github.com/jundot/omlx/blob/919aaa4af59bd9fbaf21a928c268cccfd7879c0a/omlx/server.py) | `stream_chat_completion` can send errors after deltas. `_streaming_error_payload` uses `error.type: server_error` for generic failures and handles memory errors separately. No explicit policy signal found there. |
+
+[OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) lists `bio_policy` and `misalignment_policy_violation` among response errors. The optional assistant message `phase` distinguishes `commentary` from `final_answer`. When any message has a phase, only final answers contribute text. The [stream events](https://developers.openai.com/api/reference/resources/responses/streaming-events) associate text deltas with an item ID, output index and content index. Nexus streams explicitly identified final answers immediately when no earlier delta awaits classification. It holds unlabelled deltas until the stream ends, since a later item or the terminal response can supply the phase. An entirely unphased response retains the same text and callback boundaries with delayed delivery. A completed response containing only commentary fails as `empty_output`.
