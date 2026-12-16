@@ -218,6 +218,8 @@ export function createPreparedTextExecutor(input: Readonly<{
             ...(plan.parameters.temperature === undefined ? {} : { temperature: execution.request.recoveryInput ? 0.2 : plan.parameters.temperature }),
             requestTimeoutMs: Math.max(1_000, requestTimeoutMs)
           });
+          // Whole reviewer responses have no chunk callback. Capture output before checkpoint attestation.
+          if (!onChunk && execution.operation === "story_continuity_review" && value.content) await attempt.onOutput(value.content);
           return value;
         }
         });

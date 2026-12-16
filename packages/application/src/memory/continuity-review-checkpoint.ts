@@ -171,7 +171,17 @@ export function bindManifestToProducingRequest(value: GenerationEvidenceManifest
   const manifest = generationEvidenceManifestSchema.parse(value);
   const wire = JSON.parse(requestBody) as Record<string, unknown>;
   const inputs: string[] = typeof wire.input === "string" ? [wire.input] : [];
-  if (Array.isArray(wire.messages)) for (const message of wire.messages) if (message?.role === "user" && typeof message.content === "string") inputs.push(message.content);
+  if (Array.isArray(wire.messages)) for (const message of wire.messages) {
+    if (message?.role !== "user") continue;
+    const content = message.content;
+    if (typeof content === "string") inputs.push(content);
+    // The cache breakpoint splits one user envelope into two consecutive text blocks.
+    // Never join across messages or skip an intervening non-text block.
+    else if (Array.isArray(content) && content.length === 2 && content[0]?.cache_control?.type === "ephemeral"
+      && content.every(block => block?.type === "text" && typeof block.text === "string")) {
+      inputs.push(content[0].text + content[1].text);
+    }
+  }
   let envelope: Record<string, unknown> | undefined;
   for (const input of inputs) {
     try {

@@ -768,6 +768,16 @@ describe("layered generation context planner", () => {
     expect(castEntries.some((entry) => entry.semanticRole === "corrected_state" && entry.content.includes("green eyes"))).toBe(true);
     expect(() => bindManifestToProducingRequest(planned.sourceManifest!, planned.contextPlan.serializedRequest)).not.toThrow();
     expect(() => bindManifestToProducingRequest(planned.sourceManifest!, planned.contextPlan.serializedRequest.replace("green eyes", "blue eyes"))).toThrow();
+    const split = planned.storyInput.indexOf("green eyes");
+    const cached = JSON.stringify({ messages: [{ role: "user", content: [
+      { type: "text", text: planned.storyInput.slice(0, split), cache_control: { type: "ephemeral" } },
+      { type: "text", text: planned.storyInput.slice(split) }
+    ] }] });
+    expect(() => bindManifestToProducingRequest(planned.sourceManifest!, cached)).not.toThrow();
+    for (const altered of [cached.replace("green eyes", "blue eyes"), cached.replace('"user"', '"assistant"'),
+      cached.replace('"type":"text"', '"type":"thinking"')]) {
+      expect(() => bindManifestToProducingRequest(planned.sourceManifest!, altered)).toThrow();
+    }
     expect(planned.contextPlan.requestTokens + planned.contextPlan.safetyAllowanceTokens).toBeLessThanOrEqual(31_900);
     expect(planned.layerDiagnostics.cast?.allocatedTokens).toBeLessThanOrEqual(3000);
     const oldContext = { ...context, authority: { ...context.authority, castSnapshot: undefined },

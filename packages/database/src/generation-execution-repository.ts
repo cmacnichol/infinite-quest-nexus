@@ -262,7 +262,20 @@ async function completedReviewerPhysicalAttempt(
     ? attempt.requestedPresetSlug !== preset.slug || attempt.requestedPresetVersionId !== preset.versionId || attempt.requestedPresetConfigHash !== preset.configHash
     : attempt.requestedPresetSlug !== null || attempt.requestedPresetVersionId !== null || attempt.requestedPresetConfigHash !== null) return false;
   try {
-    const wire = JSON.parse(attempt.requestBody) as { messages?: Array<{ role?: unknown; content?: unknown }>; response_format?: { type?: unknown; json_schema?: { name?: unknown; strict?: unknown; schema?: unknown } } };
+    const wire = JSON.parse(attempt.requestBody) as {
+      system?: string | { type: string; text: string }[];
+      output_config?: { format?: { type?: string; schema?: unknown } };
+      messages?: Array<{ role?: unknown; content?: unknown }>;
+      response_format?: { type?: unknown; json_schema?: { name?: unknown; strict?: unknown; schema?: unknown } };
+    };
+    if (route.providerType === "anthropic") {
+      const system = wire.system;
+      const prompt = typeof system === "string" ? system
+        : Array.isArray(system) && system.length === 1 && system[0]?.type === "text" ? system[0].text : undefined;
+      const format = wire.output_config?.format;
+      return typeof prompt === "string" && attempt.planHash === deriveTextExecutionPlan(route.routeBasis, prompt).planHash
+        && contract.mode === "json_schema" && format?.type === "json_schema" && stableJsonHash(format.schema) === contract.schemaHash;
+    }
     const systemPrompt = wire.messages?.find((message) => message?.role === "system")?.content;
     if (typeof systemPrompt !== "string") return false;
     const prefix = route.routeBasis.presetSystemPrompt ? `${route.routeBasis.presetSystemPrompt}\n\n` : "";
