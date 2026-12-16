@@ -2,6 +2,65 @@
 
 First read 2026-12-12. Sections with updates give the date and source of each review. This note compares the published API with Nexus code and local tests. Live account results require separate evidence.
 
+## Live Responses observations on 2026-12-15
+
+The [#285 account check](https://github.com/cmacnichol/infinite-quest-nexus/issues/285#issuecomment-7758935047) at `d1199f34` used synthetic inputs. OpenAI returned `gpt-4.1-mini-2025-04-14` for `gpt-4.1-mini`. Plain turns and strict `story-native-v3-openai-wire-v2` passed whole and streamed.
+
+Two isolated PostgreSQL workers used saved Required profiles, live probe records and a test credential replaced at outbound transport. The profiles set streaming to false and true respectively. Each duplicate enqueue returned the original job. Each job sent one live Story request with `store: false` and a 64-character cache key, completed and added exactly one accepted turn. On this build, omitting the streaming setting produced a different verification hash from explicit false.
+
+A deliberately invalid outbound schema produced HTTP 400 and a persisted `provider_schema_unsupported` diagnostic with zero accepted turns. A duplicate choice injected into a live Storyteller response left the turn pending review. Explicit retry used live `choices-v2` and committed one turn. The Game control skipped this Storyteller review. Some successful runs also logged `provider_execution_failed`. Their cause remained unresolved.
+
+A temporary smoke variant put shared synthetic world context in `input` and varied the final action. The immediate pair missed. A fresh pair with a short pause reported 0 then 6,912 cached tokens out of 7,030. A separate direct Responses pair reported 0 then 3,968 out of 4,189. The repository script at that commit repeated identical requests, so these measurements apply only to the modified probe and direct control.
+
+The [#344 strict schema checks](https://github.com/cmacnichol/infinite-quest-nexus/issues/344#issuecomment-7758924198) returned HTTP 400 `invalid_json_schema` for a missing `type` at `properties.version` in both `cast-discovery-v1` and `cast-discovery-v2`, and at the nested finding basis kind in `continuity-review-v2-openai-wire`. Adding explicit types to untyped literal constraints in isolated probes (three nodes per cast schema and ten for continuity) yielded completed HTTP 200 responses. These variants established endpoint acceptance only and produced no verification records. The original `source-extraction-v1` passed. The failures were specific to the tested constraints.
+
+## Live Responses observations on 2026-12-16
+
+The follow-up used synthetic requests to the first-party Responses API with dialect revision 6 and `store: false`. The findings apply to the tested account, model, configuration and operations only.
+
+The live checks covered [prompt caching (#339)](https://github.com/cmacnichol/infinite-quest-nexus/issues/339), [typed schemas (#344)](https://github.com/cmacnichol/infinite-quest-nexus/issues/344) and [character tracking (#365)](https://github.com/cmacnichol/infinite-quest-nexus/issues/365). Local PostgreSQL fixtures also verify parent scan completion and the exact quote, paragraph and turn for both tracking schemas.
+
+### Whole and streamed output, strict schemas and implicit caching
+
+At `49fe5800`, the repository's `runOpenAiSmoke` ran with `gpt-4.1-mini`, Required policy and `profileStreaming: true`. All nine requests passed and returned `gpt-4.1-mini-2025-04-14`. The five strict requests passed the application checks and produced five verification records.
+
+| Request | Delivery | Input tokens per call | Output tokens per call |
+| --- | --- | ---: | ---: |
+| Plain turn | Whole and streamed (seven chunks) | 25 | 8 |
+| Shared prefix, two questions | Whole | 7,027 | 15 |
+| `story-native-v3-openai-wire-v2` | Whole and streamed | 568 | 175 |
+| `cast-discovery-v1-openai-typed-v1` | Whole | 364 | 53 |
+| `cast-discovery-v2-openai-typed-v1` | Whole | 447 | 86 |
+| `continuity-review-v2-openai-typed-v1` | Whole | 436 | 21 |
+
+The cache pair used the same 64-character key, identical developer instructions and stable user context, and different user questions about waypoints 12 and 13. OpenAI reported zero cached input tokens on the first call and 6,016 on the immediate second call. Both counts were present. The second call measured a hit without a delayed retry.
+
+### Character tracking with saved profiles
+
+A temporary PostgreSQL integration test used synthetic one-turn campaigns, saved Required profiles with streaming enabled and a placeholder credential replaced only at outbound transport. The first test transport blocked model discovery, so both previews stopped before generation. After allowing the first-party model list, the harness repeated only the cast schema checks with the smoke script's validation loop. Each run passed the matching live record directly to the API and worker. The model, endpoint, route configuration hash, schema hash and whole delivery matched. No production registry changed.
+
+Both previews selected the intended profile without a generation request. Each job made one strict, nonstreaming call to the same model snapshot. Each stored request body matched the bytes sent. Both jobs completed, recorded one Observation with the expected field and value, and left the single accepted turn and its narration unchanged.
+
+| Character tracking provider | Wire schema | Input / output tokens | Scan result |
+| --- | --- | ---: | --- |
+| Explicit profile | `cast-discovery-v2-openai-typed-v1` | 1,014 / 86 | Job complete. Parent scan still running at the last read. The test checked the wrong property for the quote, so exact quote equality remains unverified here. |
+| Inherited Story profile | `cast-discovery-v1-openai-typed-v1` | 709 / 89 | Initially queued in the shared fixture. An isolated rerun with a fresh v1 record and a scheduler step after publication completed the scan with one completed turn. The stored quote, paragraph and source turn matched. |
+
+In total, the `gpt-4.1-mini` checks used 14 Responses requests (nine smoke requests, three repeat cast probes and two worker calls) and two model list reads. The saved-profile Story generation and failure controls above are from December 15.
+
+### Explicit prompt caching and reasoning settings
+
+On a local test merge of #402 and #403 with the same executable code as `49fe5800`, a plain request for `gpt-5-mini` returned HTTP 404. That model was absent from the account's list. The result does not establish retirement. The following check used the listed `gpt-6.2-sol`, which both responses returned.
+
+Two calls through `callTextProvider` used native defaults of 40,960 context tokens and 25,000 output tokens with a per-request output cap of 512, `reasoning.effort` set to `low` and no summary requested. They ran about three seconds apart with the same key, identical developer instructions and stable user prefix, and different final questions. Both used explicit mode and placed the cache breakpoint on the stable user block.
+
+| Request | Input tokens | Output tokens | Cache writes | Cache reads | Reasoning tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 1,642 | 5 | 1,620 | 0 | 0 |
+| Second | 1,642 | 5 | 0 | 1,620 | 0 |
+
+Both calls returned the correct visible answer. The second measured reuse of the marked prefix for #339. The API accepted the reasoning setting and reported zero reasoning tokens. Neither response reported an explicit charge and no model price was configured. No billed amount was verified. Partial usage and cost ledger checks used fixtures only.
+
 ## Pages read
 
 The original review used the following pages. Later checks below supersede the partial reads.
