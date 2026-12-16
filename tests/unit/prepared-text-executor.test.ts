@@ -850,7 +850,7 @@ describe("OpenAI served model evidence", () => {
           else if (schema && phase === "stream") frozen.set(Boolean(body.stream), raw);
           const passWhole = phase === "stream" && !matches && !body.stream;
           const served = schema && !passWhole ? returned : model;
-          const prompt = native ? body.input[0].content : body.messages.at(-1).content;
+          const prompt = native ? body.input.at(-1).content : body.messages.at(-1).content;
           const text = schema ? prompt.slice(prompt.indexOf(": ") + 2) : "{}";
           const headers = { "content-type": "text/event-stream" };
           const event = (value: unknown) => "data: " + JSON.stringify(value) + "\n\n";

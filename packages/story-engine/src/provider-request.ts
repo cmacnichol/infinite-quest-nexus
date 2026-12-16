@@ -95,6 +95,10 @@ export function resolveDialectRevision(
   if (profile.dialectRevision !== undefined && request.dialectRevision !== undefined && profile.dialectRevision !== request.dialectRevision) {
     throw new Error("The request and its provider profile state different dialect revisions.");
   }
+  // Revision 6 introduced explicit effort. Older unversioned native plans never carried it.
+  if (profile.providerType === "openai" && profile.configuration?.reasoningEffort !== undefined) {
+    return request.dialectRevision ?? profile.dialectRevision ?? 6;
+  }
   // Some persisted direct plans have Chat settings but no revision. Keep their original wire.
   return request.dialectRevision ?? profile.dialectRevision ?? (profile.providerType === "openai_compatible"
     && profile.configuration?.chatCompletions !== undefined ? COMPATIBLE_CHAT_DIALECT_REVISION : FIRST_TEXT_DIALECT_REVISION);

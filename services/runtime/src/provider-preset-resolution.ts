@@ -1,7 +1,7 @@
 import type { ModelParameterAdvertisement, ResolvedPreset, TextModelSelection } from "@infinite-quest/contracts";
 import {
   deriveTextExecutionPlan as deriveTextExecutionPlanFromContracts,
-  resolveChatCompletions,
+  freezeOpenAiResponses, resolveChatCompletions,
   textExecutionPlanSchema,
   textExecutionRouteBasisSchema,
   textGenerationParametersSchema,
@@ -256,6 +256,8 @@ function createRouteBasis(inputs: ResolvedPlanInputs): TextExecutionRouteBasis {
     endpointReference: inputs.profile.endpointReference,
     credentialReference: inputs.profile.credentialReference,
     profileRevision: inputs.profile.profileRevision,
+    ...(inputs.profile.providerType === "openai" && inputs.selection.kind === "model"
+      ? { openAiResponses: freezeOpenAiResponses(inputs.selection.modelId, inputs.profile.configuration) } : {}),
     ...(inputs.profile.providerType === "openai_compatible" && inputs.profile.configuration?.chatCompletions !== undefined
       ? { chatCompletions: resolveChatCompletions(inputs.profile.configuration) } : {}),
     ...(inputs.profile.authorityRevision === undefined ? {} : { authorityRevision: inputs.profile.authorityRevision }),

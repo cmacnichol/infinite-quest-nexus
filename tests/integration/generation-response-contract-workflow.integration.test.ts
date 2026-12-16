@@ -82,7 +82,7 @@ integration("response-contract composed generation workflow", () => {
           response.end(JSON.stringify({ error: { message: "private fixture" } }));
           return;
         }
-        response.end(JSON.stringify({ data: [{ id: "workflow-model" }, { id: "workflow-strict", supported_parameters: advertisedParameters }] }));
+        response.end(JSON.stringify({ data: [{ id: "workflow-model" }, { id: "gpt-5.4" }, { id: "workflow-strict", supported_parameters: advertisedParameters }] }));
         return;
       }
       let body = "";
@@ -256,7 +256,7 @@ integration("response-contract composed generation workflow", () => {
         baseUrl, defaultModel: model, contextWindowTokens: 32768,
         maxOutputTokens: policy === "legacy" && model !== "workflow-model" ? 10_000 : 2048, temperature: 0,
         requestTimeoutMs: 240_000, configuration: toSafeProviderConfiguration(importedStreaming === undefined
-          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true, ...(modern ? { chatCompletions: { preset: "modern" } } : {}) }),
+          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true, ...(providerType === "openai" && streaming ? { reasoningEffort: "high" } : {}), ...(modern ? { chatCompletions: { preset: "modern" } } : {}) }),
         enabled: true, isDefault: false
       });
       if (importedStreaming === false) {
@@ -339,6 +339,17 @@ integration("response-contract composed generation workflow", () => {
           FROM generation_jobs WHERE id=$1`, [jobId]);
         expect(saved.rows[0].valid).toBe(true);
         const evidence = saved.rows[0].evidence;
+        if (providerType === "openai") {
+          const basis = evidence.textExecutionRouteBasis;
+          expect(basis.openAiResponses).toEqual({ dialectRevision: 6, ...(streaming ? { reasoningEffort: "high" } : {}) });
+          const invalid = { ...basis, openAiResponses: { dialectRevision: 6, reasoningEffort: "other" } };
+          const validation = await pool.query("SELECT valid_text_execution_route_shape($1, false) AS valid, valid_text_execution_route_shape($2::jsonb || jsonb_build_object('routeBasisHash',canonical_jsonb_sha256($2::jsonb-'routeBasisHash')), false) AS invalid", [basis, invalid]);
+          expect(validation.rows[0]).toEqual({ valid: true, invalid: false });
+          const sent = JSON.parse(completions.at(-1)!);
+          expect(sent.reasoning).toEqual(streaming ? { effort: "high" } : undefined);
+          expect(sent.max_output_tokens).toBe(2048);
+          expect(sent.input[0].role).toBe("developer");
+        }
         if (modern) {
           const basis = evidence.textExecutionRouteBasis;
           expect(basis.chatCompletions).toMatchObject({ preset: "modern", sampling: false, instructionRole: "developer" });
@@ -407,12 +418,13 @@ integration("response-contract composed generation workflow", () => {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
       const baseUrl = `http://127.0.0.1:${address.port}/v1`;
-      const model = "workflow-strict";
+      const model = providerType === "openai" ? "gpt-5.4" : "workflow-strict";
       const records: SchemaVerificationV2[] = (["story", "choices"] as const).flatMap(operation => {
         const schema = openAiOutputSchemaVersions(operation)[0]!;
         return (operation === "story" && streaming ? [false, true] : [false]).map(mode => ({
           version: 2, providerType, endpointIdentity: providerEndpointIdentity(baseUrl), model,
           routeConfigHash: capabilityRouteConfigHash({ streaming, textResponseFormatPolicy: "required",
+            ...(providerType === "openai" && streaming ? { reasoningEffort: "high" } : {}),
             ...(providerType === "openai_compatible" && streaming ? { chatCompletions: { preset: "modern" } } : {}) }),
           adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming: mode,
           verifiedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),

@@ -99,7 +99,9 @@ export function createCastDiscoveryExtractor(input: {
     const candidate = plan.candidates[0]!;
     const profile = { providerType: admission.providerType, baseUrl: "", model: candidate.modelId,
       contextWindowTokens: candidate.contextWindowTokens, maxOutputTokens: candidate.maxOutputTokens,
-      temperature: plan.parameters.temperature ?? 0, requestTimeoutMs: plan.requestTimeoutMs, configuration: admission.configuration };
+      temperature: plan.parameters.temperature ?? 0, requestTimeoutMs: plan.requestTimeoutMs,
+      ...(plan.openAiResponses ? { dialectRevision: plan.openAiResponses.dialectRevision, configuration: plan.openAiResponses }
+        : { configuration: admission.configuration }) };
     const binding = { frozen: admission.frozenResponseContracts, routeBasis: admission.routeBasis, plan,
       invocationKey: "cast_discovery:nonstream" as const, operation: "cast_discovery" as const, trustedOperationPrompt: prompt };
     const checkedOptions = { inputLimit: candidate.contextWindowTokens - candidate.maxOutputTokens,

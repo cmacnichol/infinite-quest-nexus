@@ -99,7 +99,9 @@ describe("runtime source authoring request budget", () => {
     await budget.executeInitial(initialRequest);
     await budget.executeRepair({ ...initialRequest, recoveryInput: "Correct the cited facts.", rejectedResponse: '{"facts":[]}' });
     const dispatched = execute.mock.calls.map(([, checked]) => checked);
-    expect(dispatched.map(({ body }) => JSON.parse(body).instructions)).toEqual(["Extract cited facts.", "Repair cited facts."]);
+    expect(dispatched.map(({ body }) => JSON.parse(body).input[0])).toEqual([
+      { role: "developer", content: "Extract cited facts." }, { role: "developer", content: "Repair cited facts." }
+    ]);
     for (const { body, budgetAudit } of dispatched) {
       expect(JSON.parse(body)).toMatchObject({ model: provider.model, max_output_tokens: 2_048,
         text: { format: { type: "json_schema", name: schema.name, strict: true } } });

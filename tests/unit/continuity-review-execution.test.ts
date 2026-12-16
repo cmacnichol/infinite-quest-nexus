@@ -37,12 +37,12 @@ const directProfile = {
 describe("continuity review execution", () => {
   it("uses the writer profile limit for a separately verified OpenAI reviewer with no advertised capacity", async () => {
     const schema = openAiOutputSchemaVersions("continuity_review")[0]!;
-    const profile = { ...directProfile, providerType: "openai" as const };
+    const profile = { ...directProfile, providerType: "openai" as const, configuration: { reasoningEffort: "low" as const } };
     const capabilities = createProviderResponseFormatCapabilities({
       now: () => Date.parse("2026-12-15T00:00:00Z"),
       records: [{
-        version: 2, providerType: profile.providerType, endpointIdentity: profile.endpointReference, model: "review-model",
-        routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2",
+        version: 2, providerType: profile.providerType, endpointIdentity: profile.endpointReference, model: "gpt-5.4",
+        routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v2",
         operation: "continuity_review", schemaHash: schema.schemaHash, streaming: false,
         verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
         providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
@@ -50,19 +50,19 @@ describe("continuity review execution", () => {
     });
     const snapshot = await resolveContinuityReviewExecution({
       profile,
-      policy: { version: 1, primary: { selection: { kind: "model", modelId: "review-model" } }, maximumAutomaticFallbacks: 0 },
+      policy: { version: 1, primary: { selection: { kind: "model", modelId: "gpt-5.4" } }, maximumAutomaticFallbacks: 0 },
       ports: {
         resolvePreset: async () => { throw new Error("Unexpected preset"); },
         discoverModels: async ({ modelIds }) => {
-          expect(modelIds).toEqual(["review-model"]);
-          return [{ id: "review-model" }];
+          expect(modelIds).toEqual(["gpt-5.4"]);
+          return [{ id: "gpt-5.4" }];
         }
       },
       prepareResponseContracts: async (routeBasis, selection) => resolveGenerationResponseContractsV2(
         prepareTextResponseContractAdmission({
           execution: { ...profile, id: profile.providerProfileId, providerRole: "text", name: "Text",
             executionRevision: profile.profileRevision, endpointIdentity: profile.endpointReference, model: profile.selection.modelId,
-            temperature: 0, requestTimeoutMs: 30_000, configuration: {}, execute: async () => { throw new Error("Unexpected call"); } },
+            temperature: 0, requestTimeoutMs: 30_000, configuration: profile.configuration, execute: async () => { throw new Error("Unexpected call"); } },
           selection, routeBasis, invocationKeys: ["continuity_review:nonstream"], modelAdvertisements: {}, capabilities
         })
       )
@@ -70,7 +70,7 @@ describe("continuity review execution", () => {
     const { preparedRequest } = prepareFrozenContinuityReviewRequest(snapshot.primary!, {
       systemPrompt: "Assess the candidate.", input: "A quiet night.", budgetOutput: { kind: "continuity_review" }
     });
-    expect(JSON.parse(preparedRequest.body)).toMatchObject({ model: "review-model", text: { format: { name: schema.name } } });
+    expect(JSON.parse(preparedRequest.body)).toMatchObject({ model: "gpt-5.4", reasoning: { effort: "low" }, text: { format: { name: schema.name } } });
     expect(preparedRequest.budgetAudit).toMatchObject({ inputLimit: 28_000, outputReserveTokens: 4_000 });
   });
 

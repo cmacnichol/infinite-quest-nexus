@@ -2602,7 +2602,7 @@ integration("independent illustration pipeline", () => {
     expect(responsesBodies).toHaveLength(1);
     expect(attempts.rows).toEqual([{ request_body: responsesBodies[0], outcome: "succeeded" }]);
     expect(JSON.parse(responsesBodies[0]!)).toMatchObject({
-      model, store: false, instructions: expect.any(String), input: expect.any(Array),
+      model, store: false, input: [{ role: "developer", content: expect.any(String) }, { role: "user", content: expect.any(String) }],
       text: { format: { type: "json_schema", strict: true, name: "infinite_quest_illustration_prompt_refinement_v1" } }
     });
     const image = (await pool.query(

@@ -10,6 +10,11 @@ const key = {
 };
 
 describe("provider capability cache", () => {
+  it("requires independent verification for explicitly chosen native reasoning effort", () => {
+    const high = capabilityRouteConfigHash({ reasoningEffort: "high" });
+    expect(high).not.toEqual(capabilityRouteConfigHash({}));
+    expect(high).not.toEqual(capabilityRouteConfigHash({ reasoningEffort: "low" }));
+  });
   it("isolates verification by effective Chat fields while retaining legacy record identities", () => {
     const digest = (chatCompletions: Record<string, unknown>) => capabilityRouteConfigHash({ chatCompletions });
     expect(digest({ preset: "legacy" })).toBe(capabilityRouteConfigHash({}));

@@ -1,3 +1,4 @@
+import { frozenOpenAiResponsesSchema } from "./openai-reasoning.js";
 import { chatCompletionsSchema } from "./chat-completions.js";
 import { z } from "zod";
 import { textModelSelectionSchema } from "./provider-selection.js";
@@ -63,6 +64,7 @@ export const textRouteCandidateSchema = z.object({ modelId: z.string().trim().mi
  */
 const textExecutionRouteShape = {
   chatCompletions: chatCompletionsSchema.required().optional(),
+  openAiResponses: frozenOpenAiResponsesSchema.optional(),
   version: z.literal(2), selection: textModelSelectionSchema,
   preset: z.object({ slug: z.string().trim().min(1).max(200), versionId: z.string().trim().min(1).max(500), configHash: hashSchema }).strict().nullable(),
   candidates: z.array(textRouteCandidateSchema).min(1).max(32), presetSystemPrompt: z.string().max(200_000),
@@ -73,19 +75,20 @@ const textExecutionRouteShape = {
   protocolVersion: z.string().trim().min(1).max(500)
 };
 
-function chatSettingsMatchSelection(route: { selection: z.infer<typeof textModelSelectionSchema>; chatCompletions?: unknown }) {
-  return route.chatCompletions === undefined || route.selection.kind === "model";
+function wireSettingsMatchSelection(route: { selection: z.infer<typeof textModelSelectionSchema>; chatCompletions?: unknown; openAiResponses?: unknown }) {
+  if (route.chatCompletions === undefined && route.openAiResponses === undefined) return true;
+  return route.selection.kind === "model" && (route.chatCompletions === undefined || route.openAiResponses === undefined);
 }
 
 export const textExecutionRouteBasisSchema = z.object({
   ...textExecutionRouteShape, requestTimeoutMs: positiveIntegerSchema, routeBasisHash: hashSchema
-}).strict().refine(chatSettingsMatchSelection, "Compatible Chat settings require a direct model.");
+}).strict().refine(wireSettingsMatchSelection, "Only one direct model dialect can be selected.");
 
 export const textExecutionPlanSchema = z.object({
   ...textExecutionRouteShape, prompt: z.string().min(1).max(400_000), promptHash: hashSchema,
   /** Present only for plans derived from a frozen route basis. */
   routeBasisHash: hashSchema.optional(), planHash: hashSchema
-}).strict().refine(chatSettingsMatchSelection, "Compatible Chat settings require a direct model.");
+}).strict().refine(wireSettingsMatchSelection, "Only one direct model dialect can be selected.");
 
 export const textExecutionPlanPublicSummarySchema = z.object({ version: z.literal(2), selection: textModelSelectionSchema, preset: z.object({ slug: z.string().trim().min(1), versionId: z.string().trim().min(1), configHash: hashSchema }).strict().nullable(), candidates: z.array(textRouteCandidateSchema).min(1), parameters: textGenerationParametersSchema, planHash: hashSchema }).strict();
 
@@ -170,6 +173,7 @@ export function deriveTextExecutionPlan(routeBasisValue: unknown, operationPromp
     candidates: basis.candidates,
     presetSystemPrompt: basis.presetSystemPrompt,
     parameters: basis.parameters,
+    ...(basis.openAiResponses === undefined ? {} : { openAiResponses: basis.openAiResponses }),
     ...(basis.chatCompletions === undefined ? {} : { chatCompletions: basis.chatCompletions }),
     ...(basis.responseCache === undefined ? {} : { responseCache: basis.responseCache }),
     prompt,

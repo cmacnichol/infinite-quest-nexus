@@ -132,7 +132,8 @@ async function installProviderApi(page: Page, options: { providers?: Provider[];
         providerRole: body.providerRole as Provider["providerRole"],
         baseUrl: String(body.baseUrl),
         defaultModel: String(body.defaultModel ?? ""),
-        ...(body.textSelection ? { textSelection: body.textSelection as Provider["textSelection"] } : {}),
+        ...(body.textSelection ? { textSelection: body.textSelection as Provider["textSelection"] }
+          : body.providerType === "openai" ? { textSelection: { kind: "model", modelId: String(body.defaultModel) } as const } : {}),
         contextWindowTokens: Number(body.contextWindowTokens ?? 32768),
         maxOutputTokens: Number(body.maxOutputTokens ?? 4096),
         temperature: Number(body.temperature ?? 0.8),
@@ -225,6 +226,60 @@ async function openNewProvider(page: Page) {
   await page.getByRole("button", { name: "New provider profile" }).click();
   await expect(page.locator("#providerDialog")).toBeVisible();
 }
+test("native reasoning follows model support and keeps explicit output budgets", async ({ page }) => {
+  const api = await installProviderApi(page, { providers: [] });
+  await page.setViewportSize({ width: 1440, height: 1440 });
+  await openNewProvider(page);
+  await page.locator("#providerName").fill("OpenAI story");
+  await page.locator("#providerType").selectOption("openai");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  const output = page.locator("#providerOutputTokens");
+  const context = page.locator("#providerContextTokens");
+  const effort = page.locator("#providerReasoningEffort");
+  await expect(output).toHaveValue("25000");
+  await expect(page.locator("#providerReasoningNote")).toContainText("25,000");
+  await expect(context).toHaveValue("40960");
+  await context.fill("16384");
+  await expect(output).toHaveValue("4096");
+  await context.fill("32768");
+  await expect(output).toHaveValue("20480");
+  await context.fill("40960");
+  await expect(output).toHaveValue("25000");
+  await expect(effort).toBeHidden();
+  const choose = async (id: string) => {
+    await page.locator("#providerDefaultModel").click();
+    await page.locator("#providerCustomModel").fill(id);
+    await page.locator("#applyCustomProviderModel").click();
+  };
+  await choose("gpt-5.4");
+  await expect(effort).toHaveValue("");
+  await expect(effort.locator("option")).toHaveText(["Model default", "none", "low", "medium", "high", "xhigh"]);
+  await effort.selectOption("high");
+  await effort.scrollIntoViewIfNeeded();
+  await captureEvidence(page.locator("#providerDialog"), { path: "test-results/provider-native-reasoning/desktop.png" });
+  await output.fill("4096");
+  await choose("gpt-4o");
+  await expect(effort).toBeHidden();
+  await choose("gpt-5.4");
+  await expect(effort).toHaveValue("");
+  await effort.selectOption("low");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(requiredItem(api.writes, 0).body).toMatchObject({ defaultModel: "gpt-5.4", maxOutputTokens: 4096, configuration: { reasoningEffort: "low" } });
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+  await page.locator("#providerAdvancedSettings > summary").click();
+  await expect(effort).toHaveValue("low");
+  await expect(output).toHaveValue("4096");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.evaluate(element => element.scrollIntoView({ block: "center" }));
+  await expect(effort).toBeInViewport();
+  await captureEvidence(page, { path: "test-results/provider-native-reasoning/phone.png" });
+  await effort.selectOption("");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(2);
+  expect(requiredItem(api.writes, 1).body.configuration).not.toHaveProperty("reasoningEffort");
+});
+
 test("compatible Chat presets follow explicit server choices and preserve individual overrides", async ({ page }) => {
   const api = await installProviderApi(page);
   await openNewProvider(page);

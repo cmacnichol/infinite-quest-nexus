@@ -9,7 +9,7 @@ import type {
   SafeProviderConfiguration,
   SafeProviderConfigurationFields
 } from "./types.js";
-import { chatCompletionsSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
+import { allowsOpenAiReasoning, openAiReasoningEffortSchema, chatCompletionsSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
 
 function freezeConfiguration(configuration: SafeProviderConfiguration): SafeProviderConfiguration {
   return Object.freeze({ ...configuration }) as SafeProviderConfiguration;
@@ -68,6 +68,7 @@ function isSafeConfigurationEntry(key: string, value: unknown): boolean {
   if (key === "tokenType") return value === "auto" || value === "sogni" || value === "spark";
   if (key === "contentFilter") return value === "enabled" || value === "disabled";
   if (key === "textResponseFormatPolicy") return value === "legacy" || value === "auto" || value === "required";
+  if (key === "reasoningEffort") return openAiReasoningEffortSchema.safeParse(value).success;
   if (key === "chatCompletions") return chatCompletionsSchema.safeParse(value).success;
   if (key === "promptCacheLifetime") return value === "5m" || value === "1h";
   if (key === "textExecutionOverrides") return textExecutionOverridesSchema.safeParse(value).success;
@@ -149,6 +150,11 @@ export function assertModelPrices(configuration: unknown, providerRole?: string)
 }
 
 export function assertProviderConfiguration(configuration: unknown, providerRole?: string, providerType?: string): void {
+  if (configuration && typeof configuration === "object" && "reasoningEffort" in configuration
+    && (!allowsOpenAiReasoning(providerType, providerRole)
+      || !openAiReasoningEffortSchema.safeParse(configuration.reasoningEffort).success)) {
+    throw Object.assign(new Error("Reasoning effort requires a native OpenAI text or intent profile and a valid effort."), { statusCode: 400 });
+  }
   if (configuration && typeof configuration === "object" && "chatCompletions" in configuration
     && ((providerRole !== undefined && providerRole !== "text") || (providerType !== undefined && providerType !== "openai_compatible")
       || !chatCompletionsSchema.safeParse(configuration.chatCompletions).success)) {

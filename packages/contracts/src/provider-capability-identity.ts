@@ -24,6 +24,7 @@ export function capabilityRouteConfigHash(configuration: RouteConfiguration): st
     version: 1,
     streaming: providerStreamingEnabled(configuration),
     textResponseFormatPolicy: effectiveSchemaPolicy(configuration),
+    ...(configuration.reasoningEffort === undefined ? {} : { reasoningEffort: configuration.reasoningEffort }),
     ...(unchanged ? {} : { chatCompletions: settings })
   }));
 }

@@ -1,3 +1,4 @@
+export * from "./openai-reasoning.js";
 export * from "./chat-completions.js";
 export * from "./imports.js";
 export * from "./memory.js";

@@ -1,4 +1,4 @@
-import { chatCompletionsSchema } from "@infinite-quest/contracts";
+import { chatCompletionsSchema, openAiReasoningEffortSchema } from "@infinite-quest/contracts";
 import { FIRST_TEXT_DIALECT_REVISION, isTextDialectRevision, type TextDialectRevision } from "@infinite-quest/contracts";
 import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationContextLayoutSchema, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, z, type GenerationContextLayout, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
@@ -111,6 +111,11 @@ export function readFrozenPromptCacheLifetime(contextOptions: unknown): "5m" | n
   if ((contextOptions as Record<string, unknown>).promptCacheLifetime !== "5m") throw new Error("The frozen prompt cache lifetime is not known to this build.");
   return "5m";
 }
+export function readFrozenReasoningEffort(contextOptions: unknown) {
+  if (!contextOptions || typeof contextOptions !== "object" || !("reasoningEffort" in contextOptions)) return undefined;
+  return openAiReasoningEffortSchema.parse(contextOptions.reasoningEffort);
+}
+
 /** Only the server may freeze a fully resolved set of compatible Chat options. */
 export function readFrozenChatCompletions(contextOptions: unknown) {
   if (!contextOptions || typeof contextOptions !== "object" || !("chatCompletions" in contextOptions)) return undefined;

@@ -27,13 +27,13 @@ const onChunk = () => undefined;
 const body = (prepared: { body: string }) => JSON.parse(prepared.body) as Record<string, unknown>;
 
 describe("frozen dialect revision", () => {
-  it("names the fifth revision as current, and the first as the one a job without the marker has", () => {
-    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2, 3, 4, 5]);
+  it("names the sixth revision as current, and the first as the one a job without the marker has", () => {
+    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2, 3, 4, 5, 6]);
     expect(FIRST_TEXT_DIALECT_REVISION).toBe(1);
-    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(5);
+    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(6);
     expect(CURRENT_TEXT_DIALECT_REVISION).toBe(TEXT_DIALECT_REVISIONS.at(-1));
-    for (const value of [1, 2, 3, 4, 5]) expect(isTextDialectRevision(value)).toBe(true);
-    for (const value of [0, 6, "1", "4", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
+    for (const value of [1, 2, 3, 4, 5, 6]) expect(isTextDialectRevision(value)).toBe(true);
+    for (const value of [0, 7, "1", "4", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
   });
 
   it("reads a job from an earlier build as the first revision", () => {
@@ -53,7 +53,7 @@ describe("frozen dialect revision", () => {
   });
 
   it("refuses a revision this build does not know", () => {
-    for (const dialectRevision of [6, 0, "1", null, undefined, { version: 1 }]) {
+    for (const dialectRevision of [7, 0, "1", null, undefined, { version: 1 }]) {
       expect(() => readFrozenDialectRevision({ dialectRevision })).toThrow(/not known to this build/);
     }
   });
@@ -327,4 +327,59 @@ describe("compatible Chat revision 5", () => {
       expect(serialize(modern, { ...stream, dialectRevision: FOURTH })).toEqual(legacy);
     }
   });
+});
+
+describe("native Responses revision 6", () => {
+  const target = { ...profile, providerType: "openai" as const, model: "gpt-4o", baseUrl: "https://api.openai.com/v1" };
+  for (const serialize of [serializeProviderRequest, serializeLegacyProviderRequest]) {
+    it(`keeps the trusted instructions and stable user context at separate boundaries with ${serialize.name}`, () => {
+      const turn = (canon: string, action: string) => {
+        const input = JSON.stringify({ authoritative_context: { authoritativeRules: ["Listen"], worldCanon: canon, currentScene: action }, current_turn_input: action });
+        const payload = JSON.parse(serialize({ ...target, dialectRevision: 6 }, { ...request, input }).body);
+        expect(payload).not.toHaveProperty("instructions");
+        expect(payload.input.slice(1).map((m: { content: string }) => m.content).join("")).toBe(input);
+        return payload.input;
+      };
+      const first = turn("North", "Open"), next = turn("North", "Wait");
+      expect(first.slice(0, 2)).toEqual([{ role: "developer", content: request.systemPrompt },
+        { role: "user", content: '{"authoritative_context":{"authoritativeRules":["Listen"],"worldCanon":"North"' }]);
+      expect(next.slice(0, 2)).toEqual(first.slice(0, 2));
+      expect(next[2]).not.toEqual(first[2]);
+      expect(turn("South", "Wait")[1]).not.toEqual(next[1]);
+    });
+
+    it(`marks the stable user prefix only for a supported native model with ${serialize.name}`, () => {
+      const prefix = '{"authoritative_context":{"worldCanon":"North"';
+      const story = { ...request, input: prefix + '},"current_turn_input":"Go."}' };
+      const payload = JSON.parse(serialize({ ...target, dialectRevision: 6, model: "gpt-6.2-astra" }, story).body);
+      expect(payload.prompt_cache_options).toEqual({ mode: "explicit" });
+      expect(payload.input[1]).toEqual({ role: "user", content: [
+        { type: "input_text", text: prefix, prompt_cache_breakpoint: { mode: "explicit" } }
+      ] });
+      expect(prefix + payload.input[2].content).toBe(story.input);
+      for (const [model, value] of [["gpt-4o", story], ["other-gpt-6.2-astra", story], ["gpt-6.2-astra", request]] as const) {
+        const unmarked = serialize({ ...target, dialectRevision: 6, model }, value).body;
+        expect(unmarked).not.toContain("prompt_cache_breakpoint");
+        expect(unmarked).not.toContain("prompt_cache_options");
+      }
+    });
+
+    it(`sends effort only on a matching revision and native model with ${serialize.name}`, () => {
+      const reasoning = { ...target, model: "o3", configuration: { reasoningEffort: "medium" } };
+      const payload = body(serialize({ ...reasoning, dialectRevision: 6 }, request));
+      expect(payload.reasoning).toEqual({ effort: "medium" });
+      expect(payload).not.toHaveProperty("temperature");
+      expect(body(serialize({ ...reasoning, dialectRevision: 5 }, request))).not.toHaveProperty("reasoning");
+      for (const model of ["other/o3", "gpt-4o"]) {
+        expect(body(serialize({ ...reasoning, model, dialectRevision: 6 }, request))).not.toHaveProperty("reasoning");
+      }
+    });
+
+    it(`preserves exact original bytes through revision 5 with ${serialize.name}`, () => {
+      for (const dialectRevision of [1, 2, 3, 4, 5] as const) {
+        expect(serialize({ ...target, dialectRevision }, { systemPrompt: "Rules", input: "Wait." }).body)
+          .toBe('{"model":"gpt-4o","instructions":"Rules","input":[{"role":"user","content":"Wait."}],"max_output_tokens":4096,"temperature":0.8,"store":false}');
+      }
+    });
+  }
 });

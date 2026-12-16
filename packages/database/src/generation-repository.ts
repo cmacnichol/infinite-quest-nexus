@@ -1,3 +1,4 @@
+import { openAiReasoningEffortSchema } from "../../contracts/src/openai-reasoning.js";
 import { resolveChatCompletions } from "../../contracts/src/chat-completions.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../contracts/src/text-provider-capabilities.js";
 import { captureCancelledIllustrationActivity, captureGenerationActivity } from "./generation-activity.js";
@@ -439,12 +440,16 @@ export async function resolveTextProviderId(
 
 /** Freeze the wire options for jobs that execute without a prepared route. */
 async function frozenWireSettings(client: DatabaseClient, ownerUserId: string, providerProfileId: string) {
-  const result = await client.query<{ provider_type: string; lifetime: string | null; chat: unknown }>(
-    `SELECT provider_type, configuration->>'promptCacheLifetime' AS lifetime, configuration->'chatCompletions' AS chat
-     FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_type IN ('anthropic', 'openai_compatible')`,
+  const result = await client.query<{ provider_type: string; lifetime: string | null; chat: unknown; effort: unknown }>(
+    `SELECT provider_type, configuration->>'promptCacheLifetime' AS lifetime, configuration->'chatCompletions' AS chat,
+            configuration->'reasoningEffort' AS effort
+     FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_type IN ('anthropic', 'openai_compatible', 'openai')`,
     [providerProfileId, ownerUserId]
   );
   const profile = result.rows[0];
+  if (profile?.provider_type === "openai" && profile.effort != null) {
+    return { reasoningEffort: openAiReasoningEffortSchema.parse(profile.effort) };
+  }
   if (profile?.provider_type === "openai_compatible" && profile.chat != null) {
     return { chatCompletions: resolveChatCompletions({ chatCompletions: profile.chat }) };
   }

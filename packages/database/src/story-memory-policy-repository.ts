@@ -1,4 +1,4 @@
-import { defaultStoryMemoryPolicy, effectiveProviderConfigurationFingerprint, resolveStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySchema, type StoryMemoryCapability, type StoryMemoryLevel, type StoryMemoryPolicySnapshot, type StoryMemorySettings } from "../../contracts/src/story-memory-policy.js";
+import { defaultStoryMemoryPolicy, effectiveProviderConfigurationFingerprint, frozenRouteConfiguration, resolveStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySchema, type StoryMemoryCapability, type StoryMemoryLevel, type StoryMemoryPolicySnapshot, type StoryMemorySettings } from "../../contracts/src/story-memory-policy.js";
 import { STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, STORY_MEMORY_CONTEXT_POLICY_VERSION, STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../contracts/src/story-prompt.js";
 import { sha256 } from "../../domain/src/index.js";
 import { resolveEffectiveContextWindowTokens } from "../../story-engine/src/context-budget.js";
@@ -160,11 +160,7 @@ export async function resolveStoryMemoryPolicySnapshot(client: DatabaseClient, s
         ? scope.textExecutionRouteBasis.parameters.temperature ?? 0
         : row.temperature,
       requestTimeoutMs: scope.textExecutionRouteBasis?.requestTimeoutMs ?? row.request_timeout_ms,
-      configuration: frozenCandidate ? {
-        ...(scope.textExecutionRouteBasis!.chatCompletions ? { chatCompletions: scope.textExecutionRouteBasis!.chatCompletions } : {}),
-        parameters: scope.textExecutionRouteBasis!.parameters,
-        providerPolicy: frozenCandidate.providerPolicy
-      } : toSafeProviderConfiguration(row.configuration),
+      configuration: frozenRouteConfiguration(scope.textExecutionRouteBasis) ?? toSafeProviderConfiguration(row.configuration),
       effectiveContextWindowTokens,
       inputSafetyPolicy: "estimated_20_percent_plus_1024"
     })

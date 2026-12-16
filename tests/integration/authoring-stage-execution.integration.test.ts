@@ -613,7 +613,7 @@ integration("durable authoring real repository and stage dispatcher", () => {
       let body = "";
       for await (const chunk of request) body += chunk;
       bodies.push(body);
-      const frame = JSON.parse(JSON.parse(body).input[0].content);
+      const frame = JSON.parse(JSON.parse(body).input.find((item: { role: string }) => item.role === "user").content);
       const evidenceId = bodies.length === 1 ? "evidence:" + "0".repeat(24) : frame.chunk.paragraphSpans[0].evidenceId;
       const facts = [{ category: "character", subject: "Iris", predicate: "clothing", value: "blue coat",
         provenance: "stated", citations: [{ evidenceId }] }];
@@ -666,8 +666,9 @@ integration("durable authoring real repository and stage dispatcher", () => {
       expect(attempts.rows).toEqual(["initial", "repair"].map((operation, index) =>
         ({ operation, request_body: bodies[index], outcome: "succeeded" })));
       for (const body of bodies) {
-        expect(JSON.parse(body)).toMatchObject({ model, store: false, instructions: expect.any(String),
-          input: expect.any(Array), text: { format: { type: "json_schema", strict: true,
+        expect(JSON.parse(body)).not.toHaveProperty("instructions");
+        expect(JSON.parse(body).input[0]).toEqual({ role: "developer", content: expect.any(String) });
+        expect(JSON.parse(body)).toMatchObject({ model, store: false, text: { format: { type: "json_schema", strict: true,
             name: snapshot.frozenResponseContracts.contracts["source_extraction:nonstream"].schemaName } } });
         expect(JSON.parse(body)).not.toHaveProperty("response_format");
       }

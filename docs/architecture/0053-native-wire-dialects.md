@@ -46,7 +46,7 @@ Further rules:
 - Anthropic and OpenAI profiles hold per-model prices, because neither model list returns them.
 - Anthropic and OpenAI profiles accept a custom base URL. Only the first-party hosts are tested.
 - OpenAI does not document which models reject `temperature` and `top_p`. An OpenAI request carries the profile's temperature only for model names of the GPT-3.5 and GPT-4 families (`gpt-3.5`, `gpt-4`, `gpt-4o`, `gpt-4.1`, `gpt-4.5`, `chatgpt-4o`, and fine-tunes of them), which came before the reasoning models; every other model gets none, and the editor hides the setting for it. Leaving the optional parameter out cannot fail a request; sending it to a model that rejects it can. `top_p` is never sent. The rule is in `modelAcceptsSampling` and can widen when OpenAI documents support.
-- An OpenAI request puts the system prompt in `instructions` and the turn in `input` as messages, so a recovery replays the rejected draft as an assistant message, as on the other dialects.
+- OpenAI revisions 1–5 use top-level `instructions`. Revision 6 starts `input` with a developer message. Recovery still appends a rejected draft in the assistant role and a user repair request.
 - An OpenAI request of a campaign carries `prompt_cache_key`: a SHA-256 hash of a fixed label and the saved owner and campaign identities, so it is the same on every turn and after a restart and reveals neither. It is derived like the OpenRouter session key but with its own label, so the two providers see different values. The key is in the hashed body, so every serializer of a campaign request receives it. Requests without a campaign (world authoring, cast discovery, a profile's test request) carry none, as they carry no OpenRouter session. The key was added to every dialect revision without a new revision, because the OpenAI type was in no deployed build, so no prepared job held OpenAI bytes to preserve.
 
 ### Amendment 2026-12-15 · Strict schemas on compatible Chat routes
@@ -61,11 +61,22 @@ The new Story version appends tracker encoding instructions that override the de
 
 | Revision | Change |
 | --- | --- |
-| 1 | The bytes written before revisions were recorded. Direct work without a revision or compatible Chat settings also uses these bytes. |
+| 1 | The bytes written before revisions were recorded. Unmarked historical jobs also use these bytes. |
 | 2 | OpenRouter writes `max_completion_tokens` and no `stream_options.include_usage`; LM Studio native story turns send `store: false`. |
 | 3 | An Anthropic Messages request carries one cache breakpoint at the end of the world's rules and canon, with the profile's lifetime. |
 | 4 | An OpenRouter request to a model the job froze as having a cache-write price carries one cache marker at the same boundary. |
 | 5 | Compatible Chat requests use the configured token field, instruction role, sampling, streamed usage and Legacy JSON format. Other providers keep revision 4 behavior. |
+| 6 | Native OpenAI Responses places reusable instructions first and freezes supported reasoning effort. All other providers keep revision 5 behavior. |
+
+### Native Responses layout and reasoning
+
+The [OpenAI prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching) explains why reusable instructions belong at the start of `input`. Revision 6 puts application instructions in a developer message. When `crossTurnInputPrefix` confirms the exact rules and canon bytes, a separate **user** message holds that prefix. The next user message contains the changing suffix. Concatenating their content restores the original input. Imported world material never gains developer authority.
+
+For recognized native models that support explicit breaks, the request marks only that stable text block and uses explicit mode. This avoids writing the changing action to the cache. Older and unknown IDs, and requests without a stable split, retain implicit caching. Campaign keys stay opaque. Cache hits and savings require measured usage.
+
+The [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) accepts model-specific reasoning options. An unset or unsupported effort sends no field. No summaries are requested. New native profiles start with a configurable context estimate of 40,960 and reserve up to 25,000 output tokens. The previous estimate of 32,768 left too little room for even an empty Story Memory turn with the strict schema. For an explicitly smaller context, the suggested output gives priority to 8,192–12,288 tokens of input and respects the profile minimum of 128 output tokens. The final serialized request still has to pass budget validation. Existing limits and compatible endpoints keep their settings.
+
+Migration `0164_openai_responses_settings` allows new native direct routes to freeze `openAiResponses` with dialect revision 6 and optional effort. Retain revision 1–5 serializers and drain newer jobs before rolling back the validator.
 
 ### Compatible Chat presets
 

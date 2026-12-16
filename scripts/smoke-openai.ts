@@ -24,6 +24,7 @@ const label = { passed: "ok  ", failed: "FAIL", not_run: "skip" } as const;
 try {
   const result = await runOpenAiSmoke({
     baseUrl, model, apiKey, operations, transport, schemaPolicy,
+    ...(process.env.OPENAI_REASONING_EFFORT === undefined ? {} : { reasoningEffort: process.env.OPENAI_REASONING_EFFORT }),
     // A record binds the streaming setting of the profile it is for.
     profileStreaming: process.env.OPENAI_STREAMING !== "false",
     // The same 64 hexadecimal characters Nexus sends for a campaign, new for each run.

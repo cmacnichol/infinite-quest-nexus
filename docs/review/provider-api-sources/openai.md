@@ -217,6 +217,8 @@ Whether a `response.failed` event follows an `error` event, or the stream simply
 
 Source: prompt-caching.md.
 
+**2026-12-16 implementation check.** The [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching) describes models that append top-level instructions after eligible breakpoints. Native Responses revision 6 instead starts `input` with developer instructions, then separates stable user rules and canon from the changing action. For recognized models supporting explicit mode, Nexus marks that stable user block. The [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create) defines the message roles, breakpoint and reasoning fields. A repeated campaign key alone cannot demonstrate prefix reuse.
+
 - **Trigger.** Automatic: "enabled by default for supported OpenAI models." On GPT-5.6 and later, `prompt_cache_options.mode` is `implicit` (default; OpenAI picks breakpoints) or `explicit` (caller sets `prompt_cache_breakpoint`). Earlier models support implicit only.
 - **Minimum size.** GPT-5.6 and later: 1,024 visible input tokens minimum cacheable prefix; hidden system content does not count. Earlier models: the minimum varies with tools, images, output schemas, reasoning effort, and verbosity.
 - **Start of prompt.** The cacheable prefix is the unchanged leading tokens: instructions, developer messages, tool definitions, conversation history. The whole rendered prefix must match; a change before a breakpoint prevents a match.
