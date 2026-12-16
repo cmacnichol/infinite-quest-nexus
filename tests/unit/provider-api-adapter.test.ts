@@ -309,6 +309,18 @@ describe("provider API configuration boundary", () => {
     }
   });
 
+  it("lets explicit non-text output evidence override a verified response on refresh", async () => {
+    const value = adapter({ registryDigest: "a".repeat(64), eligibility: () => ({
+      status: "verified", reason: "verified", verification: { verifiedAt: "2026-09-18T00:00:00Z", expiresAt: "2026-09-19T00:00:00Z" }
+    }) });
+    value.application.listProfiles.mockResolvedValue([{ ...input, id }]);
+    value.application.listModels.mockResolvedValue({ models: [{ id: "model", name: "Model", textOutputUnsupported: true }] });
+    const [row] = await value.adapter.models(owner, id, "text");
+    expect(row!.responseFormatCapability!.operations).toContainEqual(expect.objectContaining({
+      operation: "story", status: "unsupported", reason: "non_text_output", verifiedAt: null, expiresAt: null
+    }));
+  });
+
   it("projects text-model capability only from server inventory and verification state", async () => {
     const capabilities = { registryDigest: "a".repeat(64), now: () => "2026-09-18T12:00:00.000Z", eligibility: vi.fn(() => ({ status: "verified", reason: "verified", verification: { verifiedAt: "2026-09-18T00:00:00.000Z", expiresAt: "2026-09-19T00:00:00.000Z" } })) };
     const value = adapter(capabilities);

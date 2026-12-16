@@ -72,7 +72,7 @@ type ProviderApiComposition = Readonly<{
   }>) => Promise<T>): Promise<T>;
 }>;
 
-function responseFormatCapability(profile: ProviderProfileView, model: string, advertisement: ModelParameterAdvertisement | null | undefined, capabilities: ProviderApiComposition["responseFormatCapabilities"]) {
+function responseFormatCapability(profile: ProviderProfileView, model: string, advertisement: ModelParameterAdvertisement | null | undefined, capabilities: ProviderApiComposition["responseFormatCapabilities"], textOutputUnsupported = false) {
   if (profile.providerRole !== "text" || !capabilities) return undefined;
   const supportedProvider = acceptsResponseContractsV1(profile.providerType);
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
@@ -137,7 +137,9 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
     return capabilityOperation(operation, streaming, schema, result);
   });
   return { version: 1 as const, model, expectedRegistryDigest: capabilities.registryDigest,
-    advertisedAt: advertisement?.discoveredAt ?? null, requirements, operations };
+    advertisedAt: advertisement?.discoveredAt ?? null, requirements,
+    operations: textOutputUnsupported ? operations.map(row => ({ ...row, status: "unsupported",
+      reason: "non_text_output", verifiedAt: null, expiresAt: null })) : operations };
 }
 
 function capabilityOperation(
@@ -367,7 +369,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
         ...(exposeTextResponseFormatMetadata ? modelAdvisories(model) : {}),
         ...(exposeTextResponseFormatMetadata && model.responseFormatAdvertisement ? { responseFormatAdvertisement: model.responseFormatAdvertisement } : {}),
         ...(exposeTextResponseFormatMetadata && composition.responseFormatCapabilities?.registryDigest ? { responseFormatRegistryDigest: composition.responseFormatCapabilities.registryDigest } : {}),
-        ...(exposeTextResponseFormatMetadata ? { responseFormatCapability: responseFormatCapability(profile, model.id, model.responseFormatAdvertisement, composition.responseFormatCapabilities) } : {})
+        ...(exposeTextResponseFormatMetadata ? { responseFormatCapability: responseFormatCapability(profile, model.id, model.responseFormatAdvertisement, composition.responseFormatCapabilities, model.textOutputUnsupported) } : {})
       }));
     },
 
