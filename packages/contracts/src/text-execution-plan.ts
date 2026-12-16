@@ -73,15 +73,19 @@ const textExecutionRouteShape = {
   protocolVersion: z.string().trim().min(1).max(500)
 };
 
+function chatSettingsMatchSelection(route: { selection: z.infer<typeof textModelSelectionSchema>; chatCompletions?: unknown }) {
+  return route.chatCompletions === undefined || route.selection.kind === "model";
+}
+
 export const textExecutionRouteBasisSchema = z.object({
   ...textExecutionRouteShape, requestTimeoutMs: positiveIntegerSchema, routeBasisHash: hashSchema
-}).strict();
+}).strict().refine(chatSettingsMatchSelection, "Compatible Chat settings require a direct model.");
 
 export const textExecutionPlanSchema = z.object({
   ...textExecutionRouteShape, prompt: z.string().min(1).max(400_000), promptHash: hashSchema,
   /** Present only for plans derived from a frozen route basis. */
   routeBasisHash: hashSchema.optional(), planHash: hashSchema
-}).strict();
+}).strict().refine(chatSettingsMatchSelection, "Compatible Chat settings require a direct model.");
 
 export const textExecutionPlanPublicSummarySchema = z.object({ version: z.literal(2), selection: textModelSelectionSchema, preset: z.object({ slug: z.string().trim().min(1), versionId: z.string().trim().min(1), configHash: hashSchema }).strict().nullable(), candidates: z.array(textRouteCandidateSchema).min(1), parameters: textGenerationParametersSchema, planHash: hashSchema }).strict();
 
