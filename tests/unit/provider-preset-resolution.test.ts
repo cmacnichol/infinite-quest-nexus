@@ -9,7 +9,7 @@ import {
   publicTextExecutionPlanSummary,
   textExecutionPlanSchema as applicationTextExecutionPlanSchema
 } from "../../packages/application/src/providers/text-execution-plan.js";
-import { readTextExecutionPlan, textExecutionPlanSchema as contractsTextExecutionPlanSchema } from "../../packages/contracts/src/text-execution-plan.js";
+import { readTextExecutionPlan, textExecutionRouteBasisSchema, textExecutionPlanSchema as contractsTextExecutionPlanSchema } from "../../packages/contracts/src/text-execution-plan.js";
 
 const profile = {
   ownerUserId: "00000000-0000-4000-8000-000000000001",
@@ -89,6 +89,10 @@ describe("preset execution-plan resolution", () => {
       contextWindowTokens: 16_000, maxOutputTokens: 1_000 }]);
     expect(deriveTextExecutionPlan(basis, "Write the turn.").candidates).toEqual(basis.candidates);
     expect(basis.preset?.versionId).toBe("preset-version-4");
+    const chatCompletions = { preset: "modern", tokenLimitField: "max_completion_tokens",
+      instructionRole: "developer", sampling: false, streamUsageOption: true, jsonObject: true };
+    expect(textExecutionRouteBasisSchema.safeParse({ ...basis, chatCompletions }).success).toBe(false);
+    expect(contractsTextExecutionPlanSchema.safeParse({ ...deriveTextExecutionPlan(basis, "Write."), chatCompletions }).success).toBe(false);
   });
 
   it.each([true, false])("freezes preset cache settings separately from generation parameters: %s", async (enabled) => {
