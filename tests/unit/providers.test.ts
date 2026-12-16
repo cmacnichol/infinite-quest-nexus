@@ -1983,6 +1983,13 @@ describe("Anthropic Messages", () => {
         .rejects.toMatchObject({ statusCode: status, retryAfterMs: null, message: expect.stringContaining(`(${type})`), providerFailure: { httpStatus: status } });
     });
 
+  it("keeps the Anthropic request ID when the response body fails before a message ID is available", async () => {
+    const transport = createTestProviderTransport(async () => new Response("{", { headers: { "request-id": "req_broken" } }));
+    const failure = await callTextProvider(anthropic, request, transport).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ providerRequestId: "req_broken" });
+    expect(failure).not.toHaveProperty("providerResponseId");
+  });
+
   it("reports an error body that is not JSON", async () => {
     const transport = createTestProviderTransport((async () => new Response("upstream gateway failure", { status: 502 })) as typeof fetch);
     await expect(callTextProvider(anthropic, request, transport))

@@ -121,11 +121,24 @@ export async function callAnthropicMessages(profile: TextProviderProfile, reques
 async function sendAnthropicMessages(
   profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport, prepared: PreparedProviderRequest
 ): Promise<ProviderResult> {
-  const url = anthropicMessagesWire.endpoint(profile);
   // For a streamed request the profile's request timeout is an idle limit; otherwise it limits the whole request.
   const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
   await reportResponseHeaders(request, response);
   if (!response.ok) throw await failure(response);
+  try {
+    return await readAnthropicMessage(profile, request, response, prepared);
+  } catch (error) {
+    // The request ID is available even when decoding fails before the message starts.
+    const providerRequestId = safeResponseIdentity(response.headers.get("request-id"));
+    if (providerRequestId && error instanceof Error) Object.assign(error, { providerRequestId });
+    throw error;
+  }
+}
+
+async function readAnthropicMessage(
+  profile: TextProviderProfile, request: ProviderRequest, response: Response, prepared: PreparedProviderRequest
+): Promise<ProviderResult> {
+  const url = anthropicMessagesWire.endpoint(profile);
   let data: Record<string, any>;
   if (request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
     // The events are also kept here, so a stream that breaks while it is read still reports its id and usage.
@@ -136,7 +149,6 @@ async function sendAnthropicMessages(
       const responseId = safeResponseIdentity(records.find((record) => record.type === "message_start")?.message?.id);
       return {
         partialContent: content,
-        providerRequestId: safeResponseIdentity(response.headers.get("request-id")),
         ...(responseId ? { responseId, providerResponseId: responseId } : {}),
         ...(reported ? { observedUsage: usage } : {})
       };
@@ -169,7 +181,7 @@ async function sendAnthropicMessages(
   const content = (Array.isArray(data.content) ? data.content : [])
     .filter((block: any) => block?.type === "text" && typeof block.text === "string")
     .map((block: any) => block.text as string).join("");
-  const evidence = { providerRequestId: safeResponseIdentity(response.headers.get("request-id")), responseId, providerResponseId: responseId || null, partialContent: content, ...(reported ? { observedUsage: usage } : {}) };
+  const evidence = { responseId, providerResponseId: responseId || null, partialContent: content, ...(reported ? { observedUsage: usage } : {}) };
   if (stopReason === "refusal") {
     throw Object.assign(new Error("The provider refused the request."), { ...evidence, routeFailureReason: "refusal", diagnosticCode: "provider_refusal" });
   }
