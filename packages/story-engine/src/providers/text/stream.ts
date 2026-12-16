@@ -61,9 +61,9 @@ export async function readSseStream(
         }
         try {
           if (onStructuredError && event.record && isStructuredSseError(event.record)) onStructuredError(event.record);
-          if (event.delta) {
-            accumulated += event.delta;
-            await onChunk(event.delta, accumulated);
+          for (const delta of event.deferredDeltas ?? (event.delta ? [event.delta] : [])) {
+            accumulated += delta;
+            await onChunk(delta, accumulated);
           }
         } catch (cause) {
           throw new OutputCallbackError(cause);

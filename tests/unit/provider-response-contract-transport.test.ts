@@ -789,9 +789,10 @@ describe("OpenAI response contracts", () => {
     }, transport(streamed(body + frame({ type: "response.completed", response: response([], { output: items }) })) as typeof fetch));
     await expect(run(output)).resolves.toMatchObject({ content: answer });
     expect(onChunk.mock.calls).toEqual([[answer, answer]]);
+    onChunk.mockClear();
     await expect(run([output[0], output[1], { ...output[2], content: [text("changed")] }])).rejects.toBeDefined();
     await expect(run([{ ...output[0], content: [text("changed")] }, ...output.slice(1)])).rejects.toBeDefined();
-    expect(JSON.stringify(onChunk.mock.calls)).not.toContain("PRIVATE");
+    expect(onChunk).not.toHaveBeenCalled();
   });
 
   it("keeps commentary out of failure evidence, partial output and observers", async () => {
@@ -829,6 +830,25 @@ describe("OpenAI response contracts", () => {
     expect(shownBeforeTerminal).toEqual([["{}", "{}"]]);
   });
 
+  it("publishes verified unphased deltas at completion without waiting for the connection to close", async () => {
+    const encoder = new TextEncoder();
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = stream.writable.getWriter();
+    const onChunk = vi.fn();
+    const result = callTextProvider(openAi, { systemPrompt: "s", input: "i", onChunk }, transport(async () =>
+      new Response(stream.readable, { headers: { "content-type": "text/event-stream" } })));
+    await writer.write(encoder.encode(delta("{") + delta("}")));
+    await writer.write(encoder.encode(": heartbeat\n\n"));
+    expect(onChunk).not.toHaveBeenCalled();
+    await writer.write(encoder.encode(frame({ type: "response.completed", response: response([text("{}")]) })));
+    await writer.write(encoder.encode(": heartbeat\n\n"));
+    const shownBeforeClose = onChunk.mock.calls.slice();
+    await writer.close();
+    await expect(result).resolves.toMatchObject({ content: "{}" });
+    expect(shownBeforeClose).toEqual([["{", "{"], ["}", "{}"]]);
+    expect(onChunk.mock.calls).toEqual(shownBeforeClose);
+  });
+
   it("rejects ambiguous message identity before publishing deferred deltas", async () => {
     const first = { id: "msg_01", type: "message", content: [text("PRIVATE")] };
     const last = { ...first, phase: "final_answer", content: [text("{}")] };
@@ -858,8 +878,13 @@ describe("OpenAI response contracts", () => {
     const reason = new Error("cancel");
     const onChunk = vi.fn(async () => { await Promise.resolve(); abort.abort(reason); });
     const body = delta("{") + delta("}") + frame({ type: "response.completed", response: response([text("{}")]) });
-    await expect(callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk, abortSignal: abort.signal },
+    const priced = { ...openAi, configuration: { modelPrices: { [openAi.model]: { input: "0.01", output: "0.02" } } } };
+    await expect(callTextProvider(priced, { input: "i", systemPrompt: "s", onChunk, abortSignal: abort.signal },
       transport(streamed(body) as typeof fetch))).rejects.toBe(reason);
+    expect(reason).toMatchObject({
+      responseId: "resp_01", returnedModel: openAi.model, observedUsage: { inputTokens: 20, outputTokens: 9 },
+      observedReportedCost: { amount: "0.38", currency: "USD" }
+    });
     expect(onChunk.mock.calls).toEqual([["{", "{"]]);
   });
 
@@ -867,12 +892,15 @@ describe("OpenAI response contracts", () => {
     const answer = JSON.stringify(choices);
     const end = frame({ type: "response.completed", response: response([text(answer.slice(0, 6)), text(answer.slice(6))]) });
     const parts = delta(answer.slice(0, 6)) + delta(answer.slice(6), 1);
-    const run = (body: string) => callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk: vi.fn(),
+    const onChunk = vi.fn();
+    const run = (body: string) => callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk,
       ...(strict ? { responseContract: schemaContract("choices", "choices-v2", true) } : {}) }, transport(streamed(body) as typeof fetch));
     await expect(run(parts + end)).resolves.toMatchObject({ content: answer });
     for (const bad of ["", delta(answer), parts.replace("Go north.", "Go south."), parts.replace("msg_01", "msg_02"),
       parts.replace('"output_index":0', '"output_index":1'), "data: {oops\n\n" + parts]) {
+      onChunk.mockClear();
       await expect(run(bad + end)).rejects.toBeDefined();
+      expect(onChunk).not.toHaveBeenCalled();
     }
   });
 
