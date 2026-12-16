@@ -124,10 +124,12 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
     }
   }
 
-  for (const operation of input.operations) {
-    // The version an OpenAI model is sent first: the schema itself, or its OpenAI wire version where it has one.
-    const schema = openAiOutputSchemaVersions(operation)[0];
-    if (!schema) continue;
+  const schemas = input.operations.flatMap(operation => {
+    const versions = openAiOutputSchemaVersions(operation);
+    return operation === "cast_discovery" ? versions : versions.slice(0, 1);
+  });
+  for (const schema of schemas) {
+    const operation = schema.operation;
     const issues = openAiSchemaIssues(schema.schema, { model: input.model });
     if (issues.length) {
       record(schema.version, false, "failed", operation + " — " + issues.slice(0, 5).join(", "));
@@ -161,7 +163,7 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
           validation = validateResponse(operation, JSON.parse(result.content), original);
         } catch { validation = { ok: false, reason: "not_json" }; }
         const ok = validation.ok && !result.outputLimited && sameModel(result.returnedModel);
-        if (ok) records.push(evidence);
+        if (ok) records.push(operation === "cast_discovery" ? { ...evidence, castEvidence: true } : evidence);
         record(schema.version, streaming, outcome(ok), `${validation.ok ? "" : `${validation.reason}, `}${usageDetail(result)}${modelDetail(result.returnedModel)}`);
       } catch (error) {
         record(schema.version, streaming, "failed", failureDetail(error));

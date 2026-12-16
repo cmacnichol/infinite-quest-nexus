@@ -1,3 +1,4 @@
+import { castFactPolicyOutputSchemaVersion } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
 import { callTextProvider, discoverModels, ProviderHttpError, ProviderModelInventoryError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
@@ -78,15 +79,15 @@ function parsesAsJsonObject(content: string): boolean {
  * the registered schema, then its LM Studio form when it has one, because such a server may run the engine LM Studio
  * does and refuse a keyword of the registered schema. Strict servers can require closed objects and anyOf.
  */
-function schemaVersions(providerType: EndpointSmokeProviderType, operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
+function schemaVersions(providerType: EndpointSmokeProviderType, operation: ProviderOutputSchemaOperationV2, version?: string): readonly ProviderOutputSchemaV2[] {
   if (providerType === "lmstudio") {
-    const preferred = lmStudioOutputSchemaVersions(operation)[0]!;
+    const preferred = lmStudioOutputSchemaVersions(operation).find(schema => !version || originalProviderSchemaVersion(schema.version) === version)!;
     const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(preferred.version));
     return preferred === original ? [preferred] : [preferred, original];
   }
-  const registered = getProviderOutputSchemaV2(operation);
+  const registered = getProviderOutputSchemaV2(operation, version);
   const fallback = lmStudioSchemaFormOf(registered);
-  const strict = openAiOutputSchemaVersions(operation)[0];
+  const strict = openAiOutputSchemaVersions(operation).find(schema => !version || originalProviderSchemaVersion(schema.version) === version);
   return [registered, ...(fallback ? [fallback] : []), ...(strict && strict !== registered ? [strict] : [])];
 }
 
@@ -243,8 +244,12 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
     }
   }
 
-  for (const operation of input.operations) {
-    const versions = schemaVersions(input.providerType, operation);
+  // Each cast policy qualifies independently. Only a rejection of a wire form permits a fallback within that policy.
+  const checks = input.operations.flatMap(operation => (operation === "cast_discovery"
+    ? Object.values(castFactPolicyOutputSchemaVersion) : [undefined]).map(version => ({
+      operation, versions: schemaVersions(input.providerType, operation, version)
+    })));
+  for (const { operation, versions } of checks) {
     const modes = operation === "story" && input.profileStreaming ? [false, true] : [false];
     if (stopped) {
       for (const streaming of modes) record(versions[0]?.version ?? operation, streaming, "not_run", skipped);
@@ -302,7 +307,7 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
       if (successes.length === modes.length) {
         const history = failures.map(attempt => `; the server did not pass ${attempt.version} (${attempt.detail})`).join("");
         for (const { evidence, detail } of successes) {
-          records.push({ ...evidence, visibleAnswer: true });
+          records.push({ ...evidence, visibleAnswer: true, ...(operation === "cast_discovery" ? { castEvidence: true as const } : {}) });
           record(schema.version, evidence.streaming, "passed", detail + history);
         }
         if ((input.schemaPolicy === "auto" || includeLegacy)

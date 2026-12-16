@@ -17,6 +17,7 @@ import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-
 import {
   DEFAULT_STRUCTURED_OUTPUT_PROBE,
   prepareStructuredOutputProbe,
+  providerRequestForPreparedProbe,
   runStructuredOutputProbe,
   syntheticRequestInput,
   validateExecutionPriceObservation,
@@ -68,6 +69,21 @@ it("prepares the complete v2 operation and stream catalog without loading live r
   });
   expect(JSON.stringify(plan.safePlan)).not.toContain("Synthetic lantern");
   expect(JSON.stringify(plan.safePlan)).not.toContain("secret");
+});
+
+it.each([["strict", 1], ["sentence_v2", 2]] as const)("pins the OpenRouter %s cast schema within the authorized batch", async (castPolicy, version) => {
+  const plan = prepareStructuredOutputProbe({ ...options, castPolicy });
+  const request = plan.requests.find(item => item.operation === "cast_discovery")!;
+  const schema = getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + version);
+  expect(plan.requests).toHaveLength(options.maxCalls);
+  expect(request.schemaHash).toBe(schema.schemaHash);
+  expect(request.syntheticResponse).toMatchObject({ version });
+  expect(providerRequestForPreparedProbe(request, plan.routeConfigHash).responseContract.schemaHash).toBe(schema.schemaHash);
+  const result = await runStructuredOutputProbe(plan, async row => ({
+    content: JSON.stringify(row.syntheticResponse), finishReason: "stop", returnedModel: row.model,
+    returnedProviderRoute: row.route, preparedRequest: { body: row.body, payloadHash: row.payloadHash }
+  }));
+  expect(result.proposedRecords.find(row => row.operation === "cast_discovery")).toMatchObject({ schemaHash: schema.schemaHash, castEvidence: true });
 });
 
 it("rejects invalid execution ceilings and non-canonical target metadata before dispatch", () => {
@@ -482,11 +498,34 @@ describe("OpenAI smoke test", () => {
     const schemaSteps = result.steps.slice(4);
     expect(schemaSteps.filter(step => step.status !== "passed")).toEqual([]);
     expect(schemaSteps.map(step => [step.name, step.streaming])).toEqual(operations.flatMap(operation => {
+      if (operation === "cast_discovery") return openAiOutputSchemaVersions(operation).map(schema => [schema.version, false]);
       const version = openAiOutputSchemaVersions(operation)[0]!.version;
       return operation === "story" ? [[version, false], [version, true]] : [[version, false]];
     }));
     expect(schemaSteps.map(step => step.name).filter(name => isOpenAiWireSchemaVersion(name)).length).toBeGreaterThanOrEqual(5);
     expect(result.records).toHaveLength(schemaSteps.length);
+  });
+
+  it.each(["name", "quote", "paragraphId", "status", "empty"])("blocks incorrect native cast %s while keeping valid V1 evidence", async field => {
+    const { fetcher } = account(body => {
+      const prompt = String(body.input[0].content);
+      const value = JSON.parse(prompt.slice(prompt.indexOf(": ") + 2));
+      if (value.version === 2) {
+        const person = value.characters[0];
+        if (field === "empty") person.observations = [];
+        if (field === "status") person.observations[0].value = "dead";
+        if (field === "paragraphId") person.observations[0].paragraphId = "p2";
+        if (field === "quote") person.observations[0].quote = "Mira is missing";
+        if (field === "name") person.name = "Other";
+      }
+      return JSON.stringify(value);
+    });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const result = await runOpenAiSmoke({ ...base, operations: ["cast_discovery"], transport });
+      expect(result.steps.slice(4).map(step => step.status)).toEqual(["passed", "failed"]);
+      expect(result.records).toMatchObject([{ castEvidence: true, schemaHash: openAiOutputSchemaVersions("cast_discovery")[0]!.schemaHash }]);
+    } finally { await transport.close(); }
   });
 
   it("fails the repeated turn when OpenAI reports no cached tokens", async () => {
@@ -589,6 +628,24 @@ describe("endpoint smoke test", () => {
     });
     return { calls, fetcher };
   };
+
+  it.each([[[1, 2]], [[1]], [[2]], [[]]] as [number[]][])("qualifies cast versions independently using exact evidence %#", async (supported) => {
+    const observed: number[] = [];
+    const { fetcher } = chatServer({ text(body) {
+      const answer = JSON.parse(shown(body.messages.at(-1).content));
+      observed.push(answer.version);
+      if (!supported.includes(answer.version)) answer.characters[0].identityEvidence[0].quote = "Mira is missing";
+      return JSON.stringify(answer);
+    } });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const result = await probeEndpointSchemas({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: ["cast_discovery"], transport }, "required");
+      expect(observed).toEqual([1, 2]);
+      expect(result.records.map(record => record.schemaHash)).toEqual(supported.map(version =>
+        getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + version).schemaHash));
+      for (const record of result.records) expect(record).toMatchObject({ castEvidence: true, visibleAnswer: true });
+    } finally { await transport.close(); }
+  });
 
   it("defaults both smoke commands to Required and rejects unsupported policies", () => {
     expect(endpointSchemaPolicy(undefined)).toBe("required");
