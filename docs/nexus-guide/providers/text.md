@@ -72,9 +72,13 @@ An **OpenAI-compatible** profile sends Chat Completions requests to any server t
 Anthropic and OpenAI do not send a cost with a response and do not list prices with their models. An Anthropic or OpenAI profile therefore has a **Model prices** section, where you enter the prices of each model you use. With a price entered, the turn cost appears where it appears for a provider that reports cost, such as OpenRouter. Without one, Nexus records token counts and no cost.
 
 - Choose **Add model price**. The row starts with the profile's default model, if it has no price yet. A model chosen for a single campaign or task needs its own row, under the same model id.
-- Enter **Input**, **Output**, **Cache read** and **Cache write** in US dollars per million tokens, as your provider publishes them. Input and output are required.
-- Leave a cache price empty only for a model that does not use the prompt cache. A call that reads from or writes to the cache, and has no price for it, shows no cost rather than a guessed one.
-- To change a price, edit the row and save the profile. To clear it, choose **Remove** and save. A price applies to calls made after the save; recorded costs keep the price they were computed with. Changing a price does not interrupt a turn that is queued.
+- Enter rates in US dollars per million tokens. **Input** (uncached) and **Output** are required. Enter **Cache read** for tokens retrieved from the prompt cache.
+- For Anthropic, enter **5m cache write** (five minutes) and **1h cache write** (one hour) separately. Both start blank. A queued story request keeps its original **Prompt cache lifetime**. A continuity review can use one hour even when the story uses five minutes.
+- For OpenAI, enter the single **Cache write** rate.
+- Leave an unknown cache rate blank. Enter zero only for a free category. If a call uses a category without a rate, Nexus keeps the token counts and leaves that call's cost unknown.
+- To change a price, edit the row and save the profile. To clear it, choose **Remove** and save. Editing a price leaves queued turns and previously recorded costs intact.
+
+Nexus uses Anthropic's reported token counts for each cache lifetime when available. If Anthropic reports only a write total, Nexus uses the lifetime sent with that request. If the lifetime is unclear, the call has no recorded cost.
 
 Entered prices require valid input and output counts. A reported zero is valid. If a count is missing or the usage details conflict, Nexus keeps the available counts and leaves the cost unknown. A valid charge from the provider takes precedence even with partial usage. Missing cost information never blocks a turn.
 
