@@ -97,6 +97,29 @@ async function openTextAProviderEditor(page: Page) {
   await expect(advanced).toHaveAttribute("open", "");
 }
 
+test("Manifest gateway inventory shows a validated code and drops private rejection text", async ({ page }) => {
+  const api = await installProviderApi(page);
+  Object.assign(requiredAt(api.providers, 0, "provider"), { providerType: "manifest" });
+  let manifestCode = "M005";
+  await page.route("**/api/v1/providers/*/models?*", route => route.fulfill({ status: 502, json: {
+    code: "provider_request_rejected", message: "PRIVATE_PROMPT",
+    details: { httpStatus: 401, rejection: { reason: "authentication", manifestCode } }
+  } }));
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  await openTextAProviderEditor(page);
+  await page.locator("#providerDefaultModel").click();
+  const status = page.locator("#providerModelPickerStatus");
+  await page.locator("#refreshProviderModelDialog").click();
+  await expect(status).toContainText("HTTP 401");
+  await expect(status).toContainText("M005");
+  await expect(page.locator("body")).not.toContainText("PRIVATE");
+  await captureEvidence(page, { path: "test-results/manifest-errors/inventory.png", animations: "disabled" });
+  manifestCode = "mnfst_PRIVATE";
+  await page.locator("#refreshProviderModelDialog").click();
+  await expect(status).toContainText("Check the endpoint and credentials");
+  await expect(page.locator("body")).not.toContainText("PRIVATE");
+});
+
 function currentCoverage(model = "safe-model"): Capability {
   const game = ["rpg_assessment", "event_trigger_before", "event_trigger_after", "scene_coverage", "event_coverage"] as const;
   const all = ["story", "choices", "continuity_review", ...game] as const;

@@ -3,14 +3,14 @@ import { providerEndpointIdentity } from "../../../../contracts/src/provider-cap
 import { manifestUpstreamHash, preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
 import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { captureOpenRouterErrorType, captureProviderFailure, permanentProviderRejection, rejectionSummary } from "../../provider-failure-diagnostics.js";
-import { checkedJson, permanentProviderError, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
+import { checkedJson, manifestError, permanentProviderError, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
 import { PreparedResponseContractError, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import { limitReason, observedProviderUsage, reportedProviderCost, resultUsage } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
-import { ManifestBlockError, manifestHeaders, rejectManifestBlock } from "./manifest.js";
+import { ManifestBlockError, manifestHeaders, manifestStreamPrefix, rejectManifestBlock } from "./manifest.js";
 import { openAiChatWire } from "./openai-chat-wire.js";
 import { jsonObjectPreference, rejectsJsonObject } from "./json-object-support.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
@@ -140,7 +140,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal, request.sessionKey, Boolean(request.onChunk));
     if (profile.providerType === "manifest") {
       routing = manifestHeaders(response.headers, profile.apiKey);
-      await rejectManifestBlock(response);
+      if (response.ok) await rejectManifestBlock(response);
       const contract = request.responseContract;
       if (response.ok && contract?.version === 2) {
         const verification = contract.admission.basis === "model_verified" ? contract.admission.verification : undefined;
@@ -149,7 +149,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
           responseIdleLimit(response)?.stop();
           void response.body?.cancel().catch(() => undefined);
           throw Object.assign(new Error("Manifest returned an unverified upstream for this schema."), {
-            code: "provider_schema_unsupported", routeFailureReason: "schema_rejected", manifestRouting: routing
+            code: "provider_schema_unsupported", routeFailureReason: "invalid_identity", retryable: false, manifestRouting: routing
           });
         }
       }
@@ -181,6 +181,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     let bodyStatus: "parsed" | "absent" | "malformed" = text ? "parsed" : "absent";
     const parsed = text ? (() => { try { return JSON.parse(text) ?? {}; } catch { bodyStatus = "malformed"; return {}; } })() : {};
     rejectedUsage = parsed.usage;
+    if (profile.providerType === "manifest") {
+      const failure = manifestError(response, parsed, "http_error", false);
+      if (failure) throw failure;
+    }
     const rejection = permanentProviderError(parsed, response.status);
     if (rejection) throw Object.assign(rejection, {
       ...responseContractEvidence(response, parsed), diagnosticCode: rejection.code === "provider_refusal" ? "provider_refusal" : null,
@@ -215,7 +219,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       : undefined;
     let refused = false;
     let rejectedFrame: Record<string, any> | undefined;
-    const stopped = () => refused || Boolean(rejectedFrame);
+    const prefix = profile.providerType === "manifest" ? manifestStreamPrefix(response) : undefined;
+    const stopped = () => refused || Boolean(rejectedFrame || prefix?.failure);
     const streamed = await readSseStream(response, async (delta, accumulated) => {
       if (delta) emittedOutput = true;
       await request.onChunk!(delta, accumulated);
@@ -223,9 +228,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       const event = openAiChatWire.interpretStream(document, state, name);
       if (event?.record && !stopped()) {
         if (isStreamFailure(event.record)) {
-          if (permanentProviderRejection(event.record)) rejectedFrame = event.record;
+          if (profile.providerType === "manifest" || permanentProviderRejection(event.record)) rejectedFrame = event.record;
         } else if (responseRefusal(event.record)) refused = true;
       }
+      if (event && prefix && !stopped() && !emittedOutput) return prefix.read(event);
       return event && stopped() ? { ...event, delta: "" } : event;
     }, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError,
     () => stopped() && !request.abortSignal?.aborted);
@@ -238,12 +244,14 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     }
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
     // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
+    if (prefix?.failure) throw prefix.failure;
     if (refused) throw refusalError(streamUsage);
     const sseError = rejectedFrame ?? allData.find(isStreamFailure);
     if (sseError) {
       providerFailure = capture("sse_error", sseError, "parsed");
-      const rejected = permanentProviderError(sseError);
-      if (rejected) throw Object.assign(rejected, { ...evidence, providerFailure,
+      const gateway = profile.providerType === "manifest" ? manifestError(response, sseError, "sse_error", emittedOutput) : null;
+      const rejected = gateway ?? permanentProviderError(sseError);
+      if (rejected) throw Object.assign(rejected, { ...evidence, providerFailure: rejected.providerFailure ?? providerFailure,
         diagnosticCode: rejected.code === "provider_refusal" ? "provider_refusal" : null,
         observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       const error = request.responseContract
@@ -306,6 +314,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const contentValue = choice.message?.content;
   const content = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
     ? contentValue.map((part: any) => part?.text || "").join("") : "";
+  if (profile.providerType === "manifest") {
+    const failure = manifestError(response, data.error ? data : content, "http_error", false);
+    if (failure) throw failure;
+  }
   const finishReason = String(choice.finish_reason || "");
   return {
     content: completedContent(content, finishReason, data.usage).trim(),

@@ -255,7 +255,7 @@ describe("provider failure snapshot changes", () => {
   });
   it.each([
     { version: 2 }, { source: "sse_error" }, { httpStatus: 200 }, { upstreamStatus: 429 },
-    { reason: "provider_unavailable" }, { limitSource: "upstream_provider" }, { retryAfterMs: 0 },
+    { reason: "provider_unavailable" }, { limitSource: "upstream_provider" }, { retryAfterMs: 0 }, { manifestCode: "M203" },
     { retryAt: "2026-10-03T15:00:15.000Z" }
   ])("observes every evidence field change: %j", (change) => {
     const machine = createGenerationMachine();

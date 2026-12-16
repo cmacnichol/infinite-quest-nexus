@@ -74,6 +74,58 @@ describe("Manifest gateway", () => {
   const manifest = { ...profile, providerType: "manifest" as const, model: "auto" };
   const request = { systemPrompt: "rules", input: "action" };
 
+  it.each([
+    ["M200", "provider_account_limit", "authentication", "manifest"],
+    ["M302", "provider_model_unavailable", "model_unavailable", ""],
+    ["M101", "provider_route_unavailable", "provider_unavailable", ""],
+    ["M005", "provider_authentication_failed", "authentication", ""]
+  ])("rejects the HTTP 200 gateway message %s without retaining assistant text", async (marker, code, reason, provider) => {
+    const response = Response.json({ choices: [{ message: { content: `[🦚 Manifest ${marker}] mnfst_PRIVATE PRIVATE_PROMPT` } }] },
+      { headers: provider ? { "X-Manifest-Provider": provider } : {} });
+    const error = await callTextProvider(manifest, request,
+      transport(async () => response)).catch(e => e);
+    expect(error).toMatchObject({ code, retryable: false,
+      providerFailure: { httpStatus: 200, reason, emittedOutput: false, rejection: { manifestCode: marker } } });
+    expect(error.message).toContain(marker);
+    expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
+  });
+
+  it.each(["M302", "M200"])("recognizes split HTTP 200 %s without a routing header or any provisional answer", async marker => {
+    const onChunk = vi.fn();
+    const response = new Response(sse([" [", "🦚 Man", "ifest M", marker.slice(1), "] PRIVATE_PROMPT"].map(content =>
+      "data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\n").concat("data: [DONE]\n\n")),
+    { headers: { "content-type": "text/event-stream" } });
+    const error = await callTextProvider(manifest, { ...request, onChunk }, transport(async () => response)).catch(e => e);
+    expect(onChunk).not.toHaveBeenCalled();
+    expect(error).toMatchObject({ code: marker === "M302" ? "provider_model_unavailable" : "provider_account_limit",
+      providerFailure: { source: "sse_error", httpStatus: 200, emittedOutput: false, rejection: { manifestCode: marker } } });
+    expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
+  });
+
+  it("preserves the first structured Manifest error after visible output without replaying the stream", async () => {
+    const onChunk = vi.fn();
+    const response = new Response(sse([
+      'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n',
+      'data: {"error":{"code":"manifest_auth","message":"[🦚 Manifest M005] PRIVATE"}}\n\n',
+      'data: {"choices":[{"delta":{"content":"PRIVATE"}}]}\n\ndata: [DONE]\n\n'
+    ]), { headers: { "content-type": "text/event-stream" } });
+    const error = await callTextProvider(manifest, { ...request, onChunk }, transport(async () => response)).catch(e => e);
+    expect(onChunk).toHaveBeenCalledExactlyOnceWith("partial", "partial");
+    expect(error).toMatchObject({ code: "provider_authentication_failed", retryable: false,
+      providerFailure: { source: "sse_error", httpStatus: 200, emittedOutput: true, rejection: { manifestCode: "M005" } } });
+    expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
+  });
+
+  it("delivers an ordinary bracketed stream intact once it diverges from the gateway prefix", async () => {
+    const onChunk = vi.fn();
+    const response = new Response(sse(["  [", "A", "] [🦚 Manifest M200]"].map(content =>
+      "data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\n").concat("data: [DONE]\n\n")),
+    { headers: { "content-type": "text/event-stream" } });
+    const result = await callTextProvider(manifest, { ...request, onChunk }, transport(async () => response));
+    expect(result.content).toBe("[A] [🦚 Manifest M200]");
+    expect(onChunk.mock.calls.map(([delta]) => delta).join("")).toBe("  [A] [🦚 Manifest M200]");
+  });
+
   it("rejects a gateway spending block without retaining its assistant message", async () => {
     const response = Response.json({ choices: [{ message: { content: "Spending limit reached. Bearer canary-secret" } }] },
       { headers: { "X-Manifest-Provider": "Manifest" } });

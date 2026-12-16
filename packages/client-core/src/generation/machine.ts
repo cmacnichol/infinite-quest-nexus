@@ -52,6 +52,7 @@ function isSameProviderFailure(
   return left?.version === right?.version && left?.source === right?.source
     && left?.httpStatus === right?.httpStatus && left?.upstreamStatus === right?.upstreamStatus
     && left?.reason === right?.reason && left?.limitSource === right?.limitSource
+    && left?.manifestCode === right?.manifestCode
     && left?.retryAfterMs === right?.retryAfterMs && left?.retryAt === right?.retryAt;
 }
 
