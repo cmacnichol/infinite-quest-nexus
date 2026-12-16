@@ -35,7 +35,7 @@ Further rules:
 - An Anthropic profile has no sampling settings. Requests use the current API version and send no sampling parameters.
 - Anthropic and OpenAI have one request shape for story turns and world authoring. They have no stateful variant.
 - LM Studio story turns send `store: false`. World authoring stays stateful until it leaves the legacy path.
-- Manifest remains a provider type and shares the Chat Completions adapter.
+- Manifest remains a provider type and shares the Chat Completions adapter. The [Manifest gateway source notes](../review/provider-api-sources/manifest.md) record routing, fallback, error delivery and the limits of the published contract.
 - Each adapter declares its capabilities: sampling, the token-limit field, structured-output modes, cache mode and how usage is counted.
 - Each job records one dialect revision beside its context layout. Any change to the bytes of a dialect is a new revision. A job keeps the revision it was prepared with. The name avoids "wire version", which `0050-lm-studio-structured-output.md` uses for schema registries.
 - Anthropic requests carry one cache breakpoint at the stable-prefix boundary, with a lifetime set on the profile and defaulting to one hour. OpenRouter requests carry a marker for models whose listing has a cache-write price. OpenAI requests carry a prompt cache key.

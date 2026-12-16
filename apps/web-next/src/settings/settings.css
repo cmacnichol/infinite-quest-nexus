@@ -65,6 +65,10 @@ main[data-page="settings"] { padding: var(--edge, 32px); max-width: 1440px; marg
 .settings-owner-editor dialog, .settings-owner-editor .provider-dialog-header { background: var(--surface-entry-hover); }
 .settings-owner-editor .provider-dialog-header { position: sticky; inset-block-start: calc(-1 * clamp(.75rem, 2vw, 2rem)); z-index: 2; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--rule); padding-block: .5rem; margin: 0; }
 .settings-owner-editor .provider-dialog-header h2 { margin: 0; }
+.settings-owner-editor #providerBaseUrl { width: 100%; }
+@media (min-width: 621px) {
+  .settings-owner-editor label:has(> #providerBaseUrl) { grid-column: span 2; }
+}
 
 .settings-owner-editor #providerResponseFormatCapability { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .settings-owner-editor #providerResponseFormatCapability details > div { padding-block: .5rem; border-top: 1px solid var(--rule); color: var(--text-primary); }

@@ -1,7 +1,8 @@
 import type { Dispatcher } from "undici";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { providerProfileInputSchema } from "../../packages/contracts/src/generation.js";
-import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
+import { parseProviderAllowlist } from "../../packages/database/src/config.js";
+import { createProviderNetworkPolicy, ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
 import { ProviderResponseTooLargeError } from "../../packages/story-engine/src/provider-response.js";
 import {
   MAX_IMAGE_PROVIDER_RESPONSE_BYTES,
@@ -783,6 +784,28 @@ describe("text provider adapters", () => {
     const models = await discoverModels({ ...profile, providerType: "openai_compatible" },
       createTestProviderTransport(fetcher as typeof fetch));
     expect(models.map((model) => model.contextLength)).toEqual([32768, 0, 0, 8192, 4096, 16384, 65536]);
+  });
+
+  it("allows Manifest discovery on loopback and requires explicit approval for a private gateway", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request) => Response.json({ data: [{ id: "vendor/direct-model" }] }));
+    const discover = async (host: string, allowlist?: string) => {
+      const transport = createProviderTransport({
+        policy: createProviderNetworkPolicy({ allowlist: parseProviderAllowlist(allowlist) }),
+        fetcher
+      });
+      try {
+        return await discoverModels({ ...profile, providerType: "manifest", baseUrl: `http://${host}:2099/v1`, model: "auto" }, transport);
+      } finally {
+        await transport.close();
+      }
+    };
+    await expect(discover("10.20.30.40")).rejects.toMatchObject({ code: "PROVIDER_DESTINATION_NOT_ALLOWED" });
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(discover("127.0.0.1")).resolves.toContainEqual(expect.objectContaining({ id: "vendor/direct-model" }));
+    await expect(discover("10.20.30.40", "10.20.30.40")).resolves.toContainEqual(expect.objectContaining({ id: "vendor/direct-model" }));
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      "http://127.0.0.1:2099/v1/models?cost=true&capabilities=true", "http://10.20.30.40:2099/v1/models?cost=true&capabilities=true"
+    ]);
   });
 
   it("uses the advertised loaded context length and instance ID from model inventory", async () => {
