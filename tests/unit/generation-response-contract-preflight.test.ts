@@ -344,6 +344,25 @@ describe("generation response-contract production preflight collaborators", () =
     expect(eligibilityV2).toHaveBeenCalledWith(expect.objectContaining({ providerType }));
   });
 
+  it("names the strict operation a fine-tuned OpenAI model cannot perform before enqueue", async () => {
+    const model = "ft:gpt-4.1-mini:example:test";
+    const resolve = createQueuedResponsePolicyResolver({
+      loadQueuedTextProfile: async () => ({ ...profile, providerType: "openai", model, authorityRevision: "authority",
+        configuration: { textResponseFormatPolicy: "required" } }),
+      responseFormatCapabilities: createProviderResponseFormatCapabilities()
+    } as never, true);
+    await expect(resolve({} as never, {
+      ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: model,
+      operationKind: "append", generationPolicy: { playMode: "story_only" }, storyMemoryPolicy: null,
+      preparedTextExecution: {
+        providerProfileId: profile.id, selection: { kind: "model", modelId: model }, authorityRevision: "authority",
+        endpointIdentity: profile.endpointIdentity, advertisement: null
+      }
+    } as never)).rejects.toMatchObject({
+      kind: "conflict", details: { reason: "required_response_schema_incompatible", operation: "story" }
+    });
+  });
+
   it("requires only reachable Storyteller operations, including whole repairs and enabled continuity review", async () => {
     const configuration = { textResponseFormatPolicy: "required" as const, streaming: true };
     const expected = ["story:nonstream", "story:stream", "choices:nonstream", "continuity_review:nonstream"] as const;

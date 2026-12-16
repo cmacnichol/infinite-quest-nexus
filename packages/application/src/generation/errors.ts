@@ -1,4 +1,4 @@
-import type { GenerationJobStatus, PointOfViewErrorCode } from "@infinite-quest/contracts";
+import type { GenerationJobStatus, PointOfViewErrorCode, ResponseSchemaOperationV2 } from "@infinite-quest/contracts";
 
 export type GenerationApplicationErrorKind =
   | "not_found"
@@ -13,6 +13,7 @@ export type GenerationApplicationErrorReason =
   | "provider_profile_changed_refresh_required"
   | "response_schema_v2_required"
   | "required_response_schema_unverified"
+  | "required_response_schema_incompatible"
   | "native_text_execution_unavailable"
   | "action_only_mode"
   | "explicit_input_mode_mismatch"
@@ -49,6 +50,7 @@ export type PendingGeneration = Readonly<{
 export type GenerationApplicationErrorDetails = Readonly<{
   campaignId?: string;
   reason?: GenerationApplicationErrorReason;
+  operation?: ResponseSchemaOperationV2;
   expectedTurnNumber?: number;
   actualTurnNumber?: number;
   generationStatus?: GenerationJobStatus["status"];

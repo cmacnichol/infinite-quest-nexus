@@ -60,6 +60,11 @@ const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> 
   idempotency_mismatch: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The idempotency key was already used for a different generation request." },
   provider_profile_changed_refresh_required: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The selected text provider changed while this generation was being prepared. Refresh and try again.", expectedDetails: { code: "provider_profile_changed_refresh_required" } },
   response_schema_v2_required: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This provider needs V2 for structured output. Set NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true and verify the model, or choose Legacy JSON in Settings > Provider Profiles > Advanced model and provider settings > Structured output.", expectedDetails: { code: "response_schema_v2_required" } },
+  required_response_schema_incompatible: {
+    kind: "conflict", details: { operation: "story" }, expectedStatusCode: 409,
+    expectedMessage: "The strict story schema uses constraints that fine-tuned OpenAI models do not support. Choose a model that supports this operation.",
+    expectedDetails: { code: "required_response_schema_incompatible", operation: "story" }
+  },
   required_response_schema_unverified: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The selected model has no current verification for a required response schema and delivery mode. Load current records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose Legacy JSON under Structured output in Provider Profiles.", expectedDetails: { code: "required_response_schema_unverified" } },
   native_text_execution_unavailable: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", expectedDetails: { code: "native_text_execution_unavailable" } },
   action_only_mode: { kind: "invalid_state", details: {}, expectedStatusCode: 400, expectedMessage: "This campaign accepts player actions only." },

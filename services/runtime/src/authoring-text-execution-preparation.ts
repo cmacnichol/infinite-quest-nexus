@@ -5,6 +5,7 @@ import {
   directAuthoringTextOperationV2Schema,
   deriveTextExecutionPlan,
   getProviderOutputSchemaV2,
+  openAiFineTuneRejectsOperation,
   providerOutputSchemaVersionsV2,
   type AuthoringTextOperation,
   type AuthoringTextOperationV2,
@@ -214,6 +215,15 @@ export function prepareTextResponseContractAdmission(input: Readonly<{
   });
   const firstKey = input.invocationKeys[0];
   if (!firstKey) throw new Error("Direct authoring requires a response-contract invocation.");
+  if (providerType === "openai") {
+    for (const key of input.invocationKeys) {
+      const [operation] = key.split(":") as [ProviderOutputSchemaOperationV2];
+      if (openAiFineTuneRejectsOperation(operation, selection.modelId)) {
+        throw Object.assign(new Error(`The strict ${operation} schema uses constraints that fine-tuned OpenAI models do not support.`),
+          { code: "required_response_schema_incompatible", statusCode: 409 });
+      }
+    }
+  }
   const [firstOperation] = firstKey.split(":") as [ProviderOutputSchemaOperationV2];
   const admission = resolveResponseContractAdmission({ selection, directEligibility: () => {
     for (const schema of providerOutputSchemaVersionsV2(firstOperation)) {
