@@ -1,7 +1,7 @@
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import { stableJsonHash } from "../../../../contracts/src/provider-output-schema.js";
 import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
-import { permanentProviderRejection, responseFailureEvidence, rejectionSummary } from "../../provider-failure-diagnostics.js";
+import { permanentProviderRejection, parseProviderRejection, responseFailureEvidence, rejectionSummary } from "../../provider-failure-diagnostics.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { ProviderHttpError, permanentProviderError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
@@ -44,10 +44,7 @@ async function failure(response: Response): Promise<Error> {
   const idle = responseIdleLimit(response);
   try { text = await readBoundedResponseText(response, MAX_PROVIDER_JSON_RESPONSE_BYTES, idle?.touch); } catch { /* The status alone is reported. */ }
   finally { idle?.stop(); }
-  let data: Record<string, any> = {};
-  let malformed = false;
-  try { data = text ? JSON.parse(text) ?? {} : {}; } catch { malformed = true; }
-  const providerFailure = responseFailureEvidence(response, malformed ? text : data, !text ? "absent" : malformed ? "malformed" : "parsed");
+  const { data, providerFailure } = parseProviderRejection(response, text);
   const providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
   const rejection = permanentProviderError(data, response.status);
   if (rejection) return Object.assign(rejection, { providerRequestId, providerFailure });

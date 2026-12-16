@@ -68,6 +68,16 @@ function rejectionFor(raw: unknown, status: number | null, permanent: ReturnType
   return reason ? { reason, ...(type ? { type } : {}), ...(code ? { code } : {}), ...(keyword ? { keyword } : {}) } : null;
 }
 
+/** Keep provider-specific classification local to the adapter and persist only bounded evidence. */
+export function parseProviderRejection(response: Response, text: string) {
+  let data: Record<string, any> = {};
+  let bodyStatus: "absent" | "parsed" | "malformed" = text ? "parsed" : "absent";
+  if (text) {
+    try { data = JSON.parse(text) ?? {}; } catch { bodyStatus = "malformed"; }
+  }
+  return { data, providerFailure: responseFailureEvidence(response, bodyStatus === "malformed" ? text : data, bodyStatus) };
+}
+
 export function responseFailureEvidence(
   response: Response, body: unknown, bodyStatus: "parsed" | "absent" | "malformed",
   source: "http_error" | "sse_error" = "http_error", emittedOutput = false

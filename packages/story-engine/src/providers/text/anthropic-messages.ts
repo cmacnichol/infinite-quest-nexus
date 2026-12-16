@@ -1,4 +1,4 @@
-import { responseFailureEvidence, rejectionSummary } from "../../provider-failure-diagnostics.js";
+import { parseProviderRejection, responseFailureEvidence, rejectionSummary } from "../../provider-failure-diagnostics.js";
 import { decodeAnthropicWireOutput, validAnthropicOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { ProviderHttpError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
@@ -36,10 +36,7 @@ async function failure(response: Response): Promise<Error> {
   const idle = responseIdleLimit(response);
   try { text = await readBoundedResponseText(response, MAX_PROVIDER_JSON_RESPONSE_BYTES, idle?.touch); } catch { /* The status alone is reported. */ }
   finally { idle?.stop(); }
-  let data: Record<string, any> = {};
-  let malformed = false;
-  try { data = text ? JSON.parse(text) ?? {} : {}; } catch { malformed = true; }
-  const providerFailure = responseFailureEvidence(response, malformed ? text : data, !text ? "absent" : malformed ? "malformed" : "parsed");
+  const { data, providerFailure } = parseProviderRejection(response, text);
   const type = typeof data.error?.type === "string" ? data.error.type : "";
   const message = String(data.error?.message || text || response.statusText).slice(0, 2000);
   const error = providerHttpError(response, rejectionSummary(providerFailure));
