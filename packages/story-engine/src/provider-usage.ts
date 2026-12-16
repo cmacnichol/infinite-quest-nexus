@@ -1,4 +1,4 @@
-import type { ReportedProviderCost } from "./providers.js";
+import type { ProviderResult, ReportedProviderCost } from "./providers.js";
 
 /** Reads provider-reported usage and cost without inventing values the provider did not send. */
 
@@ -8,7 +8,7 @@ export function limitReason(values: unknown[]): boolean {
 
 export function providerCostAmount(rawCost: number | string): string | null {
   const source = String(rawCost).trim().toLowerCase().replace(/^\+/, "");
-  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/.test(source)) return null;
+  if (source.length > 64 || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/.test(source)) return null;
   const numericCost = Number(source);
   if (!Number.isFinite(numericCost) || numericCost < 0) return null;
 
@@ -17,6 +17,8 @@ export function providerCostAmount(rawCost: number | string): string | null {
   const decimalOffset = coefficient!.indexOf(".");
   const digits = coefficient!.replace(".", "");
   const decimalIndex = (decimalOffset === -1 ? digits.length : decimalOffset) + exponent;
+  // Bound decimal expansion before allocating padding. The ledger accepts at most 64 characters.
+  if (decimalIndex < -64 || decimalIndex > 64) return null;
   const expanded = decimalIndex <= 0
     ? `0.${"0".repeat(-decimalIndex)}${digits}`
     : decimalIndex >= digits.length
@@ -34,8 +36,10 @@ export function reportedProviderCost(usage: unknown): ReportedProviderCost | nul
   const rawCost = (usage as { cost?: unknown }).cost;
   if ((typeof rawCost !== "number" && typeof rawCost !== "string") || String(rawCost).trim() === "") return null;
   const amount = providerCostAmount(rawCost);
-  if (amount === null) return null;
-  const currency = String((usage as { currency?: unknown }).currency || "USD").trim().toUpperCase();
+  if (amount === null || amount.length > 64) return null;
+  const rawCurrency = (usage as { currency?: unknown }).currency ?? "USD";
+  if (typeof rawCurrency !== "string") return null;
+  const currency = (rawCurrency || "USD").trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) return null;
   return { amount, currency };
 }
@@ -85,4 +89,33 @@ export function observedProviderUsage(value: unknown): import("./preset-route-ex
     return tokens === null ? [] : [[local, tokens]];
   })), ...reportedCacheTokens(source) };
   return Object.keys(fields).length ? fields : null;
+}
+
+/** Responses and Messages can supply only part of the usage, especially on a failed stream. */
+export function observedNativeUsage(source: Record<string, unknown>, cacheFields: { read: unknown; written: unknown },
+  counting: Readonly<{ inputIncludesCachedTokens: boolean }>) {
+  const read = reportedTokenCount(cacheFields.read), written = reportedTokenCount(cacheFields.written);
+  const cache = cacheTokenCounts(read, written);
+  const input = reportedTokenCount(source.input_tokens), output = reportedTokenCount(source.output_tokens);
+  const inputTokens = input === null ? null : reportedTokenCount(totalInputTokens(input, cache, counting));
+  const reportedTotal = reportedTokenCount(source.total_tokens);
+  const sum = inputTokens !== null && output !== null ? inputTokens + output : null;
+  const total = reportedTotal ?? reportedTokenCount(sum);
+  const counts = {
+    ...(inputTokens === null ? {} : { inputTokens }), ...(output === null ? {} : { outputTokens: output }),
+    ...(total === null ? {} : { totalTokens: total }), ...cache
+  };
+  // Preserve valid observations, but do not charge malformed cache reads as ordinary input.
+  const invalid = (cacheFields.read !== undefined && read === null) || (cacheFields.written !== undefined && written === null)
+    || (source.total_tokens !== undefined && (reportedTotal === null || (sum !== null && reportedTotal !== sum)));
+  return { ...(Object.keys(counts).length ? { observedUsage: counts } : {}), ...(invalid ? { invalidPricingCounts: true as const } : {}) };
+}
+
+/** Keep the numeric result shape separate from the counts eligible for accounting. */
+export function resultUsage(counts: Pick<ProviderResult, "observedUsage" | "invalidPricingCounts">) {
+  return {
+    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, ...counts.observedUsage },
+    usageReported: Boolean(counts.observedUsage),
+    ...counts
+  };
 }

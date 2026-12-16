@@ -131,6 +131,8 @@ export type ProviderResult = {
   usage: { inputTokens: number; outputTokens: number; totalTokens: number; cachedInputTokens?: number; cacheWriteInputTokens?: number };
   /** False when the upstream omitted accounting; zero values then remain compatibility placeholders only. */
   usageReported?: boolean;
+  /** Valid observations remain useful even if conflicting or malformed details prevent pricing. */
+  invalidPricingCounts?: true;
   /** Only fields actually reported by the provider; used by the physical-attempt ledger. */
   observedUsage?: import("./preset-route-execution.js").PhysicalAttemptUsage;
   reportedCost: ReportedProviderCost | null;
