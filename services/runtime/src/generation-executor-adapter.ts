@@ -1,3 +1,4 @@
+import { manifestRoutingSchema } from "../../../packages/contracts/src/manifest-routing.js";
 import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
 import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
@@ -869,7 +870,11 @@ const failureCategories = {
 function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: string, responseContractDiagnostic: string | null = null): GenerationFailureDiagnostic {
   const transport = providerTransportErrorDetails(error);
   const routeError = preparedRouteTerminalError(error);
-  const providerFailure = projectProviderFailureEvidence(routeError?.providerFailure ?? preparedResponseContractError(error)?.providerFailure);
+  const preparedError = preparedResponseContractError(error);
+  const gateway = preparedError ?? routeError?.cause ?? error;
+  const manifestRouting = manifestRoutingSchema.safeParse((gateway as ProviderResult | null)?.manifestRouting).data;
+  const providerFailure = projectProviderFailureEvidence(routeError?.providerFailure ?? preparedError?.providerFailure
+    ?? (manifestRouting ? (gateway as { providerFailure?: unknown }).providerFailure : undefined));
   const routeReason = routeError?.reason;
   const routeCode = routeReason === "rate_limit" ? "provider_rate_limited"
     : routeReason === "authentication" ? "provider_authentication_failed"
@@ -878,7 +883,7 @@ function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: stri
     : routeReason === "refusal" ? "provider_refusal"
     : routeReason === "schema_invalid" ? "provider_schema_invalid"
     : routeReason === "deadline" ? "provider_request_timeout" : null;
-  const providerCode = errorCodeFrom(preparedResponseContractError(error) ?? routeError?.cause ?? error);
+  const providerCode = errorCodeFrom(gateway);
   const rejection = providerCode === "provider_account_limit" || providerCode === "provider_invalid_prompt"
     || providerCode === "empty_output" || providerCode === "provider_refusal" ? providerCode : null;
   const code = rejection ?? responseContractDiagnostic ?? routeCode
@@ -893,6 +898,7 @@ function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: stri
     code: supportedCode === "invalid_json" ? "invalid_schema" : supportedCode,
     phase,
     attemptNumber,
+    ...(manifestRouting ? { manifestRouting } : {}),
     occurredAt: new Date().toISOString(),
     ...(providerFailure ? { providerFailure } : {})
   } as GenerationFailureDiagnostic;
@@ -1996,7 +2002,9 @@ export async function callCampaignTextProvider(
       ...generationLogContext(job), storyOperation: operation, providerType: provider.providerType,
       requestedModel: provider.model, streaming: typeof request.onChunk === "function", recovery: Boolean(request.recoveryInput),
       providerResponseId: result.responseId || null, finishReason: result.finishReason || null, outputLimited: result.outputLimited,
-      modelInstanceId: result.modelInstanceId || null, inputTokens: result.usage.inputTokens,
+      modelInstanceId: result.modelInstanceId || null,
+      ...(result.manifestRouting ? { manifestRouting: result.manifestRouting } : {}),
+      inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens, totalTokens: result.usage.totalTokens,
       ...(result.usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: result.usage.cachedInputTokens }),
       ...(result.usage.cacheWriteInputTokens === undefined ? {} : { cacheWriteInputTokens: result.usage.cacheWriteInputTokens }),
@@ -2074,6 +2082,7 @@ export async function callCampaignTextProvider(
       finishReason: result.finishReason || null,
       outputLimited: result.outputLimited,
       modelInstanceId: result.modelInstanceId || null,
+      ...(result.manifestRouting ? { manifestRouting: result.manifestRouting } : {}),
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
       totalTokens: result.usage.totalTokens,
@@ -3685,7 +3694,8 @@ async function executeLoadedGeneration(
         responseMetadata: {
           usage: result.usage,
           outputLimited: result.outputLimited,
-          modelInstanceId: result.modelInstanceId
+          modelInstanceId: result.modelInstanceId,
+          ...(result.manifestRouting ? { manifestRouting: result.manifestRouting } : {})
         },
         providerResponseId: result.responseId || null,
         finishReason: result.finishReason || null,
@@ -5357,6 +5367,7 @@ async function executeLoadedGeneration(
         ? (transportError.timedOut ? "provider_request_timeout" : "provider_transport_error")
         : safeCode === "unclassified_error" ? failureDiagnostic.code : safeCode),
       failureReason: failureDiagnostic.code,
+      ...(failureDiagnostic.manifestRouting ? { manifestRouting: failureDiagnostic.manifestRouting } : {}),
       errorType: diagnosticErrorName(error),
       durationMs: Date.now() - generationStartedAt,
       transportTimedOut: Boolean(transportError?.timedOut),

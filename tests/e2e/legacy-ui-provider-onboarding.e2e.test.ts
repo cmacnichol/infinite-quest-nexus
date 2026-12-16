@@ -180,6 +180,10 @@ async function installProviderApi(page: Page, options: { providers?: Provider[];
       discoveries.push(body);
       inventoryCalls += 1;
       if (options.failFirstInventory && inventoryCalls === 1) return send({ code: "provider_unavailable", message: "Synthetic model inventory unavailable." }, 503);
+      if (body.providerType === "manifest") return send({ models: [
+        { id: "auto", displayName: "Automatic routing", loaded: false, instanceId: "auto", contextLength: 0 },
+        { id: "vendor/a", displayName: "A named model", loaded: true, instanceId: "vendor/a", contextLength: 65536 }
+      ] });
       const image = body.providerRole === "image";
       return send({ models: [{ id: image ? "vendor/synthetic-image" : "vendor/discovered-story", displayName: image ? "Synthetic image model" : "Synthetic story model", loaded: true, instanceId: image ? "vendor/synthetic-image" : "vendor/discovered-story", contextLength: 65536 }] });
     }
@@ -226,6 +230,31 @@ async function openNewProvider(page: Page) {
   await page.getByRole("button", { name: "New provider profile" }).click();
   await expect(page.locator("#providerDialog")).toBeVisible();
 }
+
+test("offers Manifest auto first and saves the user's explicit limits with Legacy JSON", async ({ page }) => {
+  const api = await installProviderApi(page, { providers: [] });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await openNewProvider(page);
+  await page.locator("#providerName").fill("Manifest story");
+  await page.locator("#providerType").selectOption("manifest");
+  await page.locator("#providerBaseUrl").fill("https://gateway.example.test/v1");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  await page.locator("#providerContextTokens").fill("26214");
+  await page.locator("#providerOutputTokens").fill("3000");
+  await page.locator("#providerDefaultModel").click();
+  const first = page.locator("#providerModelPickerList .provider-model-choice").first();
+  await expect(first).toContainText("Automatic routing");
+  await captureEvidence(page.locator("#providerModelDialog"), { path: "test-results/manifest-response-integrity/auto-picker.png" });
+  await first.click();
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("legacy");
+  await expect(page.locator("#providerContextTokens")).toHaveValue("26214");
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("3000");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(requiredItem(api.writes, 0).body).toMatchObject({ defaultModel: "auto", contextWindowTokens: 26214,
+    maxOutputTokens: 3000, configuration: { textResponseFormatPolicy: "legacy" } });
+});
+
 test("native reasoning follows model support and keeps explicit output budgets", async ({ page }) => {
   const api = await installProviderApi(page, { providers: [] });
   await page.setViewportSize({ width: 1440, height: 1440 });

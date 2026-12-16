@@ -62,6 +62,7 @@ function isSameResponseFormat(
 ): boolean {
   if (left === undefined || right === undefined) return left === right;
   if (left.version !== right.version
+    || JSON.stringify(left.manifestRouting) !== JSON.stringify(right.manifestRouting)
     || left.savedPolicy !== right.savedPolicy
     || left.effectiveMode !== right.effectiveMode
     || left.schemaVersion !== right.schemaVersion

@@ -11,3 +11,12 @@ export const manifestRoutingSchema = z.strictObject({
   fallbackExhausted: z.boolean().optional()
 }).refine(value => Object.keys(value).length > 0);
 export type ManifestRouting = z.infer<typeof manifestRoutingSchema>;
+
+/** A gateway custom integration names its upstream by UUID instead of the user's alias. */
+export function manifestModelMatches(requested: string, returned: string | null | undefined, routing?: ManifestRouting): boolean {
+  if (!returned || requested === returned || requested === "auto") return true;
+  if (routing?.fallbackExhausted !== true && (routing?.fallbackFrom || routing?.fallbackIndex !== undefined)) return true;
+  const slash = requested.indexOf("/");
+  return Boolean(slash > 0 && routing?.provider && /^custom:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(routing.provider)
+    && routing.model === returned && returned === routing.provider + requested.slice(slash));
+}

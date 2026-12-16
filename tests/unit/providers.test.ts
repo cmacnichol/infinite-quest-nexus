@@ -678,6 +678,14 @@ describe("text provider adapters", () => {
     ]);
   });
 
+  it("offers Manifest auto first, without adopting listing limits or duplicating the gateway entry", async () => {
+    const fetcher = async () => Response.json({ data: [{ id: "named", context_length: 16384 }, { id: "auto", context_length: 16384 }] });
+    const models = await discoverModels({ ...profile, providerType: "manifest" }, createTestProviderTransport(fetcher));
+    expect(models).toMatchObject([{ id: "auto", contextLength: 0 }, { id: "named", contextLength: 16384 }]);
+    expect(await discoverModels({ ...profile, providerType: "manifest" }, createTestProviderTransport(async () => Response.json({ data: [] }))))
+      .toMatchObject([{ id: "auto", contextLength: 0 }]);
+  });
+
   it.each(["openai", "openai_compatible"] as const)("rejects malformed %s inventories without confusing them with a valid empty list", async (providerType) => {
     const discover = (body: string) => discoverModels({ ...profile, providerType },
       createTestProviderTransport(async () => new Response(body)));

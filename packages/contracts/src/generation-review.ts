@@ -1,3 +1,4 @@
+import { manifestRoutingSchema } from "./manifest-routing.js";
 import { z } from "zod";
 import { providerFailureEvidenceSchema, providerFailureProjectionSchema, projectProviderFailure, projectProviderFailureEvidence } from "./provider-failure.js";
 import { continuityReviewSchema } from "./story-continuity-review.js";
@@ -98,6 +99,7 @@ export const generationFailureDiagnosticSchema = z.strictObject({
   phase: z.string().trim().min(1).max(80),
   attemptNumber: z.number().int().min(0),
   occurredAt: z.iso.datetime(),
+  manifestRouting: manifestRoutingSchema.optional(),
   providerFailure: providerFailureEvidenceSchema.optional().catch(undefined)
 });
 

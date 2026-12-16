@@ -87,6 +87,12 @@ export async function discoverModels(
   const data = await checkedJson(await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport), profile, "model discovery", url);
   const rows = inventoryRows(data);
   const items = inventoryItems(rows, true);
+  if (profile.providerType === "manifest") {
+    return [
+      { id: "auto", displayName: "Automatic routing", loaded: false, instanceId: "auto", contextLength: 0 },
+      ...items.filter(item => item.id !== "auto")
+    ];
+  }
   if (profile.providerType !== "openrouter") return items;
   const byId = new Map(rows.map((row: any) => [String(row.id || row.key || ""), row]));
   return items.map((item) => {
