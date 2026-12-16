@@ -115,6 +115,8 @@ Queue admission, Story Memory and the worker share the same calculation for requ
 
 New Story Memory jobs without a saved route store an opaque provider authority revision alongside the request fingerprint. The worker checks that revision before dispatch so a credential rotation cannot silently change the job. Historical snapshots without the field retain their original checks. An ordinary retry preserves the frozen response policy. After a response contract identity mismatch, the player must explicitly discard the job and submit a new turn.
 
+Deploy the worker and API together, or update all workers first. Older workers reject the new `providerAuthorityRevision` field on Story Memory snapshots. Before rolling back workers, stop new submissions and let jobs carrying that field finish on the updated workers.
+
 ## Consequences
 
 - A user who sets a temperature gets no effect on an Anthropic profile, so the setting is absent there.

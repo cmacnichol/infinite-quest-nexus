@@ -142,6 +142,8 @@ integration("submitting a turn with a point of view", () => {
       before.context_options.contextLayout = "stable-prefix-v1";
       // Every new job records the dialect revision its requests are written in.
       before.context_options.dialectRevision = CURRENT_TEXT_DIALECT_REVISION;
+      // This fixed profile has no credential. New jobs bind its original endpoint and credential authority.
+      before.context_options.storyMemoryPolicy.providerAuthorityRevision = "83330e2e9a32c4cd86e58cc49212eb6dcdb4ff31f11d52d10a3d174e12ba9e39";
       Object.assign(before.context_options.storyMemoryPolicy, { promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" });
       // A stored profile starts at revision 1. The recorded release kept it on the campaign, at 0.
       before.generation_base_identity.characterProfileRevision = 1;
