@@ -1,4 +1,4 @@
-export { openAiOutputDefault, openAiReasoningOptions, providerBaseUrlSchema, resolveChatCompletions } from "@infinite-quest/contracts";
+export { providerBaseUrlSchema, resolveChatCompletions } from "@infinite-quest/contracts";
 export type {
   AbortSignalLike,
   Clock,
@@ -8,6 +8,7 @@ export type {
   PendingSubmissionStore,
   SessionPort
 } from "./ports.js";
+export { openAiOutputDefault, openAiReasoningOptions } from "@infinite-quest/contracts";
 export {
   DEFAULT_STORY_CONTEXT_BUDGET_TOKENS,
   STORY_CONTEXT_BUDGET_PRESETS,
