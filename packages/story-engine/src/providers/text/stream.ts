@@ -61,10 +61,13 @@ export async function readSseStream(
         }
         try {
           if (onStructuredError && event.record && isStructuredSseError(event.record)) onStructuredError(event.record);
+          // The provider has already sent the entire batch. Only time spent waiting for more data counts as idle.
+          const resume = event.deferredDeltas?.length ? idle?.pause() : undefined;
           for (const delta of event.deferredDeltas ?? (event.delta ? [event.delta] : [])) {
             accumulated += delta;
             await onChunk(delta, accumulated);
           }
+          resume?.();
         } catch (cause) {
           throw new OutputCallbackError(cause);
         }

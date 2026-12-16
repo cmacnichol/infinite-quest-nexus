@@ -111,6 +111,32 @@ describe("the request timeout of a streamed request is an idle limit", () => {
     }
   });
 
+  it.each([[550, true], [1_100, true], [550, false]] as const)(
+    "excludes %sms deferred Responses callbacks from provider silence and resumes the watch (close %s)",
+    async (callbackMs, close) => {
+      vi.useFakeTimers();
+      const profile = { ...openRouter, providerType: "openai" as const, baseUrl: "https://test.example/v1" };
+      const item = { id: "msg", type: "message", content: [{ type: "output_text", text: "{}" }] };
+      const { transport, signals } = scripted([
+        ...["{", "}"].map(delta => ({ afterMs: 0, text: native("response.output_text.delta", {
+          item_id: item.id, output_index: 0, content_index: 0, delta
+        }) })),
+        { afterMs: 0, text: native("response.completed", { response: { model: profile.model, status: "completed", output: [item] } }) },
+        ...(close ? [{ afterMs: 0 }] : [])
+      ]);
+      const onChunk = vi.fn(async () => { await new Promise(resolve => setTimeout(resolve, callbackMs)); });
+      const { value, error } = await settle(callTextProvider(profile, { ...request, onChunk }, transport), 5_000);
+      expect(onChunk.mock.calls).toEqual([["{", "{"], ["}", "{}"]]);
+      if (close) {
+        expect(error).toBeUndefined();
+        expect(value?.content).toBe("{}");
+        expect(signals[0]!.aborted).toBe(false);
+      } else {
+        expect(providerTransportErrorDetails(error)).toMatchObject({ transportCode: "STREAM_IDLE_TIMEOUT", durationMs: 2 * callbackMs + TIMEOUT_MS });
+      }
+    }
+  );
+
   it("abandons a stream that goes silent for the timeout, and says it was idle", async () => {
     vi.useFakeTimers();
     const { transport, signals } = scripted([{ afterMs: 100, text: chat("The door") }]);

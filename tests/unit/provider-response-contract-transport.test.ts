@@ -849,6 +849,16 @@ describe("OpenAI response contracts", () => {
     expect(onChunk.mock.calls).toEqual(shownBeforeClose);
   });
 
+  it.each(["added", "done"])("rejects a message %s event after the completed response", async suffix => {
+    const body = delta("{") + delta("}") + frame({ type: "response.completed", response: response([text("{}")]) })
+      + frame({ type: "response.output_item." + suffix, output_index: 0,
+        item: { id: "msg_01", type: "message", phase: "commentary", content: [text("{}")] } });
+    await expect(callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk: vi.fn() },
+      transport(streamed(body) as typeof fetch))).rejects.toMatchObject({
+      message: "The streamed answer is inconsistent with the provider response.", responseId: "resp_01"
+    });
+  });
+
   it("rejects ambiguous message identity before publishing deferred deltas", async () => {
     const first = { id: "msg_01", type: "message", content: [text("PRIVATE")] };
     const last = { ...first, phase: "final_answer", content: [text("{}")] };

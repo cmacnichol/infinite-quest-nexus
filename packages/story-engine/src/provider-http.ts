@@ -86,9 +86,10 @@ export class ProviderStreamIdleError extends Error {
 
 /**
  * The idle limit of one streamed request. `touch` records that something arrived; `signal` aborts, with a
- * `ProviderStreamIdleError`, once nothing has arrived for the limit; `stop` ends the watch.
+ * `ProviderStreamIdleError`, once nothing has arrived for the limit. `pause` returns a function that restarts
+ * the watch after local work, and `stop` ends it permanently.
  */
-export type ProviderIdleLimit = Readonly<{ signal: AbortSignal; touch(): void; stop(): void }>;
+export type ProviderIdleLimit = Readonly<{ signal: AbortSignal; touch(): void; pause(): () => void; stop(): void }>;
 
 function startIdleLimit(timeoutMs: number): ProviderIdleLimit {
   const controller = new AbortController();
@@ -111,6 +112,10 @@ function startIdleLimit(timeoutMs: number): ProviderIdleLimit {
   return {
     signal: controller.signal,
     touch: () => { lastActivityAt = Date.now(); },
+    pause() {
+      clearTimeout(timer);
+      return () => { lastActivityAt = Date.now(); check(); };
+    },
     stop: () => { stopped = true; clearTimeout(timer); }
   };
 }

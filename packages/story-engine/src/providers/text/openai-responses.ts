@@ -186,6 +186,7 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
       request.abortSignal?.throwIfAborted();
     }, (document, state, eventName) => {
       const event = openAiResponsesWire.interpretStream(document, state, eventName);
+      if (event?.responseMessage && terminal()) throw new InvalidResponseStreamError();
       if (event?.refused) refused = true;
       if (event?.responseMessage) {
         const { outputIndex, itemId, phase } = event.responseMessage;
