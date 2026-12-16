@@ -317,10 +317,7 @@ export function lmStudioRoot(baseUrl: string): string {
   return rootUrl(baseUrl).replace(/\/(?:api\/v1|v1)$/i, "");
 }
 
-export function openAiRoot(baseUrl: string): string {
-  const root = rootUrl(baseUrl);
-  return /\/v1$/i.test(root) ? root : `${root}/v1`;
-}
+export { openAiApiRoot as openAiRoot } from "../../contracts/src/provider-endpoint.js";
 
 export function headers(profile: TextProviderProfile, endpoint?: string): Record<string, string> {
   let forwardAuthorization = Boolean(profile.apiKey);

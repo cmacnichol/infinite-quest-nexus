@@ -128,6 +128,7 @@ export function createQueuedResponsePolicyResolver(
         advertisement: preparedTextExecution.advertisement,
         providerType: profile.providerType as ResponseContractProviderType,
         endpointIdentity: profile.endpointIdentity ?? "",
+        apiRootIdentity: profile.apiRootIdentity,
         model: selection.modelId,
         routeConfigHash,
         adapterProtocol: "text-schema-adapter-v2",
@@ -345,6 +346,7 @@ function createQueuedTextExecutionPreparation(
                   advertisement,
                   providerType: defaultProfile.providerType as ResponseContractProviderType,
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
+                  apiRootIdentity: defaultProfile.apiRootIdentity,
                   model: reviewerSelection.modelId,
                   routeConfigHash,
                   adapterProtocol: "text-schema-adapter-v2",
@@ -389,6 +391,7 @@ function createQueuedTextExecutionPreparation(
                 return providers.responseFormatCapabilities.eligibilityV2({ advertisement,
                   providerType: defaultProfile.providerType as ResponseContractProviderType,
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
+                  apiRootIdentity: defaultProfile.apiRootIdentity,
                   model: reviewerSelection.kind === "model" ? reviewerSelection.modelId : `@preset/${reviewerSelection.slug}`,
                   routeConfigHash, adapterProtocol: "text-schema-adapter-v2", operation: "continuity_review",
                   schemaHash: schema.schemaHash, streaming: false, now: providers.responseFormatCapabilities.now() });

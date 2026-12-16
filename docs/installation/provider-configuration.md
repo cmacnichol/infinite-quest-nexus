@@ -17,6 +17,22 @@ Create separate profiles for **Story text**, **Chronicle embeddings**, and
 Direction jobs do not use a classifier. Never reuse an endpoint or key across
 roles merely because the provider brand is the same.
 
+## OpenAI and compatible gateway URLs
+
+Use an HTTP or HTTPS base URL with the gateway's path prefix, for example
+`https://gateway.example/team` or `https://gateway.example/team/v1/`. Nexus
+appends the version once, so model discovery, Chat, Responses and verification
+use the same root. The native OpenAI smoke command requires HTTPS. A different
+prefix or host requires separate verification. Existing evidence for the exact
+saved URL remains valid until it expires.
+
+Keep credentials in the API key field. Queries, fragments and URL credentials
+are unsupported in a base URL. Nexus withholds unsafe historical URLs in
+Settings and blocks their use. Edit the profile, enter a clean URL and re-enter
+its key if credentialed. Rotate any credential previously embedded in the URL.
+Refresh the models and rerun the appropriate smoke command before use. Repair
+invalid profiles at the source before exporting a System Archive.
+
 ## Structured output policy for Story text
 
 The **Structured output** control appears only on Story text profiles. It changes

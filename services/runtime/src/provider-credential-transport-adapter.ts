@@ -1,4 +1,5 @@
 import type { TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import { openAiProbeIdentity, providerBaseUrlSchema } from "../../../packages/contracts/src/provider-endpoint.js";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   ProviderHealthDiagnosticCode,
@@ -55,6 +56,7 @@ export type RuntimeProviderDescriptor<R extends ProviderRole = ProviderRole> = R
   requestTimeoutMs: number;
   /** Opaque hash of the effective non-secret provider destination. */
   endpointIdentity?: string;
+  apiRootIdentity?: string;
   configuration: Readonly<Record<string, unknown>>;
   /** The dialect revision frozen on the job this provider serves; set by the job's executor, never stored on a profile. */
   dialectRevision?: TextDialectRevision;
@@ -147,6 +149,9 @@ export function createRuntimeProviderAdapter(options: Readonly<{
   async function load(ownerUserId: string, providerProfileId: string) {
     const row = await loadPrivateProviderCredentialRow(options.database, ownerUserId, providerProfileId);
     if (!row) throw Object.assign(new Error("Enabled provider profile not found."), { statusCode: 404 });
+    if (!providerBaseUrlSchema.safeParse(row.baseUrl).success) {
+      throw Object.assign(new Error("Replace the invalid provider base URL before using this profile."), { statusCode: 400 });
+    }
     return row;
   }
 
@@ -197,6 +202,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
       temperature: row.temperature,
       requestTimeoutMs: row.requestTimeoutMs,
       endpointIdentity: providerEndpointIdentity(row.baseUrl),
+      ...openAiProbeIdentity(row.providerType, row.baseUrl),
       // Prices are read from the profile when a call is made (`transportProfile`); they are no part of a job's identity.
       configuration: Object.freeze({ ...withoutModelPrices(row.configuration) })
       , executionRevision: row.executionRevision

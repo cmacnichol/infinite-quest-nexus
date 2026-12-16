@@ -24,6 +24,18 @@ function adapter(responseFormatCapabilities?: object) {
 }
 
 describe("provider API configuration boundary", () => {
+  it("hides unsafe historical URLs and their capability state until the endpoint is repaired", async () => {
+    const value = adapter({ registryDigest: "a".repeat(64), eligibility: vi.fn() });
+    value.application.listProfiles.mockResolvedValue([{ ...input, id, providerType: "openai",
+      baseUrl: "https://user:private@gateway.test/v1?key=private", health: {
+        status: "unknown", consecutiveFailures: 0, lastCheckedAt: null
+      } }]);
+    const [saved] = await value.adapter.list(owner);
+    expect(saved?.baseUrl).toBe("");
+    expect(saved?.responseFormatCapability).toBeUndefined();
+    expect(JSON.stringify(saved)).not.toContain("private");
+  });
+
   it("shows verified LM Studio v2 coverage from the operator registry without model advertising", async () => {
     const story = lmStudioOutputSchemaVersions("story")[0]!;
     const value = adapter({
@@ -85,9 +97,13 @@ describe("provider API configuration boundary", () => {
     const health = { status: "healthy", consecutiveFailures: 0, lastCheckedAt: null };
     value.application.listProfiles.mockResolvedValue([
       { ...input, id, providerType: "openai_compatible", baseUrl, configuration, health },
-      { ...input, id, configuration, health }
+      { ...input, id, configuration, health },
+      { ...input, id, providerType: "openai_compatible", baseUrl: "http://server.test:1234/", configuration, health },
+      { ...input, id, providerType: "openai_compatible", baseUrl: "http://server.test:1234/other", configuration, health }
     ]);
-    const [compatible, openRouter] = await value.adapter.list(owner);
+    const [compatible, openRouter, implicitV1, otherGateway] = await value.adapter.list(owner);
+    expect(implicitV1?.responseFormatCapability).toEqual(compatible?.responseFormatCapability);
+    expect(otherGateway?.responseFormatCapability?.operations.some((op) => op.status === "verified")).toBe(false);
     for (const streaming of [false, true]) {
       expect(compatible?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
         operation: "story", streaming, status: "verified", schemaVersion: story.version, schemaHash: story.schemaHash

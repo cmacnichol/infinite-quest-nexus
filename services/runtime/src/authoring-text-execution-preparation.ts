@@ -204,6 +204,7 @@ export function prepareTextResponseContractAdmission(input: Readonly<{
     advertisement: input.modelAdvertisements[selection.modelId] ?? null,
     providerType,
     endpointIdentity: execution.endpointIdentity ?? "",
+    apiRootIdentity: execution.apiRootIdentity,
     model: selection.modelId,
     routeConfigHash,
     adapterProtocol: "text-schema-adapter-v2",

@@ -1,3 +1,4 @@
+import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
 import { callTextProvider, discoverModels, ProviderHttpError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
   getProviderOutputSchemaV2,
@@ -117,14 +118,15 @@ export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "a
 async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, includeLegacy = false): Promise<EndpointSmokeResult> {
   const now = input.now ?? (() => new Date());
   const profile: TextProviderProfile = {
-    providerType: input.providerType, baseUrl: input.baseUrl, model: input.model,
+    providerType: input.providerType, model: input.model,
+    baseUrl: input.providerType === "openai_compatible" ? openAiApiRoot(input.baseUrl) : input.baseUrl,
     ...(input.apiKey ? { apiKey: input.apiKey } : {}),
     contextWindowTokens: 32_768, maxOutputTokens: schemaOnly ? 2_048 : 4_096, temperature: 0,
     requestTimeoutMs: input.requestTimeoutMs ?? 600_000,
     // The bytes a new job is written in.
     dialectRevision: CURRENT_TEXT_DIALECT_REVISION
   };
-  const endpointIdentity = providerEndpointIdentity(input.baseUrl);
+  const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
   const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required" });
   const steps: EndpointSmokeStep[] = [];
   const records: (SchemaVerificationV2 | SchemaVerification)[] = [];
