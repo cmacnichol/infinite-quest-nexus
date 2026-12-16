@@ -137,6 +137,8 @@ test("only an explicit model choice switches sampling, limits and verification t
     responseFormatCapability: { ...capability("verified"), model: "gpt-4o" }
   });
   await page.route("**/api/v1/providers/*/models?*", route => route.fulfill({ json: { models: [
+    { id: "large", displayName: "Large window", loaded: false, contextLength: 8000000 },
+    { id: "small", displayName: "Tiny window", loaded: false, contextLength: 900 },
     { id: "o3", displayName: "Smaller reasoning model", loaded: true, contextLength: 4096 },
     { id: "gpt-4o", instanceId: "different-instance", displayName: "Loaded alias", loaded: true, contextLength: 16384 }
   ] } }));
@@ -158,6 +160,14 @@ test("only an explicit model choice switches sampling, limits and verification t
   await expect(context).toHaveValue("32768");
   await expect(policy).toHaveValue("legacy");
   await expect(evidence).toHaveText(originalEvidence);
+  await model.click();
+  await page.getByRole("button", { name: /Large window/ }).click();
+  await expect(context).toHaveValue("4000000");
+  await expect(page.locator("#providerContextSource")).toContainText(/8,?000,?000/);
+  await model.click();
+  await page.getByRole("button", { name: /Tiny window/ }).click();
+  await expect(page.locator("#providerContextSource")).toContainText(/below the profile minimum/);
+  await expect(context).toBeEditable();
   await model.click();
   await page.getByRole("button", { name: /Smaller reasoning model/ }).click();
   await expect(model).toHaveValue("o3");
