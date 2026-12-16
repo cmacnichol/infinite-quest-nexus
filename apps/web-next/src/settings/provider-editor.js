@@ -482,7 +482,8 @@ export function mountProviderEditor(root, ports) {
     const authority = providerSelectionAuthority(provider);
     providerSelectionEditor = createSelectionEditorState({
       savedSelection: providerTextSelection(provider),
-      responseFormatPolicy: effectiveSchemaPolicy(provider?.configuration ?? {}),
+      responseFormatPolicy: provider?.providerType === "manifest" && provider.defaultModel === "auto"
+        ? "legacy" : effectiveSchemaPolicy(provider?.configuration ?? {}),
       ...(provider?.configuration?.textExecutionOverrides ? { textExecutionOverrides: provider.configuration.textExecutionOverrides } : {}),
       ...authority
     });
@@ -609,7 +610,11 @@ export function mountProviderEditor(root, ports) {
       elements.providerDefaultModel.value = providerSelectionEditor.modelDraft.modelId;
       syncTemperatureField();
       elements.providerResponseFormatPolicy.value = providerSelectionEditor.modelDraft.responseFormatPolicy;
-      elements.providerResponseFormatPolicyNote.textContent = elements.providerType.value === "lmstudio"
+      const automatic = elements.providerType.value === "manifest" && elements.providerDefaultModel.value === "auto";
+      elements.providerResponseFormatPolicy.disabled = automatic;
+      elements.providerResponseFormatPolicyNote.textContent = automatic
+        ? "Automatic routing uses Legacy JSON. Set the context window and output limit to fit the models Manifest can select."
+        : elements.providerType.value === "lmstudio"
         ? "Nexus sends verified schemas through LM Studio Chat Completions. Legacy JSON uses native LM Studio chat."
         : elements.providerType.value === "anthropic"
         ? "Nexus sends Anthropic a verified schema in the form Anthropic accepts and checks the remaining limits itself. Anthropic has no JSON-object mode, so a schema is either required or not used."
@@ -1440,7 +1445,8 @@ export function mountProviderEditor(root, ports) {
   function chooseProviderModel(value) {
     elements.providerDefaultModel.value = value;
     if (providerSelectionEditor && providerSelectionEditor.mode === "model") {
-      const policy = compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
+      const policy = elements.providerType.value === "manifest" && value === "auto" ? "legacy"
+        : compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
         ? providerSelectionEditor.modelDraft.responseFormatPolicy
         : "required";
       setProviderSelectionState({ type: "modelDraftChanged", modelId: value, responseFormatPolicy: policy });
@@ -1617,7 +1623,9 @@ export function mountProviderEditor(root, ports) {
       state.textContent = model.loaded ? "Active" : "Not active";
       button.append(details, state);
       button.addEventListener("click", () => chooseProviderModel(value));
-      const parent = text ? groups.get(modelSupportGroup(model, value, current, now)) : elements.providerModelPickerList;
+      const automatic = text && elements.providerType.value === "manifest" && value === "auto";
+      if (automatic) state.textContent = "Gateway";
+      const parent = text && !automatic ? groups.get(modelSupportGroup(model, value, current, now)) : elements.providerModelPickerList;
       parent.append(button);
     }
     for (const group of groups.values()) {

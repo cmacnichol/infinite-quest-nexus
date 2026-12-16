@@ -1,3 +1,4 @@
+import { manifestRoutingSchema, type ManifestRouting } from "../../contracts/src/manifest-routing.js";
 import { projectProviderFailureEvidence, openRouterErrorTypeSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 import {
   preparedResponseContractSchema,
@@ -39,6 +40,7 @@ export function openAiContractContent(contract: AnyPreparedResponseContract | un
 
 /** Private transport evidence for durable recovery; the message never contains provider text. */
 export class PreparedResponseContractError extends Error {
+  readonly manifestRouting?: ManifestRouting;
   readonly providerFailure?: ProviderFailureEvidenceV1;
   readonly openRouterErrorType: OpenRouterErrorType | null;
   readonly preparedRequest: Readonly<{ body: string; payloadHash: string }>;
@@ -61,6 +63,8 @@ export class PreparedResponseContractError extends Error {
     const providerFailure = projectProviderFailureEvidence(details.providerFailure ?? (error as { providerFailure?: unknown } | null)?.providerFailure);
     super(providerFailure?.rejection ? rejectionSummary(providerFailure) : "The provider response could not be used for the prepared response contract.");
     this.name = "PreparedResponseContractError";
+    const manifestRouting = manifestRoutingSchema.safeParse((error as { manifestRouting?: unknown } | null)?.manifestRouting).data;
+    if (manifestRouting) this.manifestRouting = manifestRouting;
     if (providerFailure) this.providerFailure = providerFailure;
     this.openRouterErrorType = openRouterErrorTypeSchema.safeParse(details.openRouterErrorType).data ?? null;
     Object.assign(this, error && typeof error === "object" ? {

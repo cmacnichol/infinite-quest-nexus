@@ -539,6 +539,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
         content: result.content,
         finishReason: result.finishReason,
         model: result.modelInstanceId || provider.model,
+        ...(result.manifestRouting ? { manifestRouting: result.manifestRouting } : {}),
         usage: result.usage
       };
     },
