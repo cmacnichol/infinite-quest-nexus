@@ -16,7 +16,7 @@ import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { importLegacyStoryWithMemoryOff } from "../helpers/memory-aware-services.js";
 import { createProvider } from "../helpers/provider-application-fixtures.js";
 import { runGenerationJob } from "../helpers/generation-worker-harness.js";
-import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
+import { installIntegrationProviderTransport, serveModelList } from "./provider-transport-test-helper.js";
 
 import { getIllustrationConfig, insertImageJob, runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import type { IllustrationWorkerPorts } from "../../packages/application/src/index.js";
@@ -56,6 +56,7 @@ function validStory(narration = "Location Gamma opens and Marker Three becomes v
     ownerUserId = await initialOwnerId(pool);
     transport = installIntegrationProviderTransport();
     provider = createServer((request, response) => {
+      if (serveModelList(request, response, "deterministic-mock")) return;
       request.resume();
       request.on("end", () => {
         providerCalls++;

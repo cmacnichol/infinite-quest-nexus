@@ -39,7 +39,7 @@ import {
   inertWorkerIllustration,
   inertWorkerMemory
 } from "../helpers/memory-applications.js";
-import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
+import { installIntegrationProviderTransport, serveModelList } from "./provider-transport-test-helper.js";
 import { createGenerationWorkflow } from "../../packages/client-core/src/index.js";
 import { runGenerationJob } from "../helpers/generation-worker-harness.js";
 import {
@@ -251,6 +251,7 @@ integration("durable Story Engine integration", () => {
     await migrateDatabase(pool, resolve(repositoryRoot, "database/migrations"));
     providerTransport = installIntegrationProviderTransport();
     server = createServer((request, response) => {
+      if (serveModelList(request, response, "deterministic-mock")) return;
       let body = "";
       request.setEncoding("utf8");
       request.on("data", (chunk) => { body += chunk; });
@@ -258,6 +259,11 @@ integration("durable Story Engine integration", () => {
         const providerRequest = JSON.parse(body || "{}");
         requests.push(providerRequest);
         const isTextGeneration = request.method === "POST" && request.url?.endsWith("/chat/completions");
+        // Let discovery succeed, then drop the replacement request at the transport boundary.
+        if (isTextGeneration && providerRequest.model === "unavailable-model") {
+          request.socket.destroy();
+          return;
+        }
         const reply = isTextGeneration
           ? replies.shift() || { content: validStory() }
           : { content: JSON.stringify({ data: [] }) };
@@ -1417,7 +1423,7 @@ integration("durable Story Engine integration", () => {
       name: `Unavailable replacement provider ${crypto.randomUUID()}`,
       providerType: "openai_compatible",
       providerRole: "text",
-      baseUrl: "http://127.0.0.1:1",
+      baseUrl,
       defaultModel: "unavailable-model",
       contextWindowTokens: 32768,
       maxOutputTokens: 4096,
@@ -1453,7 +1459,7 @@ integration("durable Story Engine integration", () => {
         expect.objectContaining({
           event: "turn_generation_provider_failed",
           errorCode: "provider_transport_error",
-          providerCategory: "transport",
+          providerCategory: "network",
           transportTimedOut: false
         }),
         expect.objectContaining({ event: "turn_generation_failed", errorCode: "provider_transport_error" })
