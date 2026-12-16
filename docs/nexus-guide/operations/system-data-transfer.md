@@ -74,6 +74,8 @@ payload/record version 3 and must:
 - have no conflicting active work other than infrastructure evaluating this import; and
 - have enough verified free space in both private archive staging and Original Asset storage.
 
+Provider model IDs up to 500 characters are preserved in profiles, model prices and cost history. Older releases that enforce a 300-character limit can reject a longer ID even if they support the same record version. Upgrade the destination before import and keep the complete IDs so that similarly named models remain distinct.
+
 Import never merges, overwrites, synchronizes, or contacts the Source Instance. A second System Import into the now-populated destination fails the emptiness check. Keep the source intact until the destination is verified and cutover is complete.
 
 ## Export and download
