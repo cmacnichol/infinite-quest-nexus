@@ -484,7 +484,7 @@ integration("response-contract provider failures", () => {
     streaming = false,
     native = false,
     selection: "model" | "preset" | "fallback" | "mutable" = "model",
-    options: Readonly<{ storyOnly?: boolean; scene?: boolean; rpg?: boolean; triggers?: boolean; eventExtension?: boolean; continuity?: "enforce"; contextWindowTokens?: number; providerType?: FixtureProvider; unverified?: boolean; verificationProviderType?: "openrouter" | "openai_compatible"; useOpenRouterOrigin?: boolean }> = {}
+    options: Readonly<{ storyOnly?: boolean; scene?: boolean; rpg?: boolean; triggers?: boolean; eventExtension?: boolean; continuity?: "enforce"; contextWindowTokens?: number; providerType?: FixtureProvider; promptCacheLifetime?: "5m" | "1h" | undefined; unverified?: boolean; verificationProviderType?: "openrouter" | "openai_compatible"; useOpenRouterOrigin?: boolean }> = {}
   ) {
     const address = server.address(); if (!address || typeof address === "string") throw new Error("failure provider did not bind");
     const localBaseUrl = `http://127.0.0.1:${address.port}/v1`;
@@ -500,7 +500,8 @@ integration("response-contract provider failures", () => {
       }
     } : localTransport;
     plainModelList = options.providerType === "openai";
-    const configuration = { ...(policy ? { textResponseFormatPolicy: policy } : {}), ...(streaming ? { streaming: true } : {}) };
+    const configuration = { ...(policy ? { textResponseFormatPolicy: policy } : {}), ...(streaming ? { streaming: true } : {}),
+      ...(options.promptCacheLifetime ? { promptCacheLifetime: options.promptCacheLifetime } : {}) };
     // Keep the profile default a concrete model: imported campaigns may use it
     // for independent embedding fallback. The queued explicit selection below
     // is the preset behavior this fixture exercises.
@@ -834,6 +835,27 @@ integration("response-contract provider failures", () => {
       expect(request.output_config?.format).toBeUndefined();
     }
     expect((await authority(value.campaignId)).accepted).toBe(before.accepted + 1);
+  }, 60_000);
+
+  it.each([
+    { queued: "5m", edited: "1h", marker: { type: "ephemeral" } },
+    { queued: undefined, edited: "5m", marker: { type: "ephemeral", ttl: "1h" } }
+  ] as const)("keeps the queued Anthropic cache lifetime after the profile changes to $edited", async ({ queued, edited, marker }) => {
+    scenario = "success";
+    const value = await fixture("required", false, true, "model", { providerType: "anthropic", promptCacheLifetime: queued });
+    const update = await pool.query("UPDATE provider_profiles SET configuration=configuration || $2::jsonb WHERE id=$1 AND owner_user_id=$3", [
+      value.providerId, JSON.stringify({ promptCacheLifetime: edited }), ownerUserId
+    ]);
+    expect(update.rowCount).toBe(1);
+    await executeOnce(value);
+
+    expect(requestBodies).toHaveLength(1);
+    const request = JSON.parse(requestBodies[0]!);
+    expect(request.output_config.format).toEqual({ type: "json_schema", schema: anthropicOutputSchemaVersions("story")[0]!.schema });
+    expect(request.messages[0].content[0].cache_control).toEqual(marker);
+    await expect(pool.query(
+      "SELECT status, context_options->>'promptCacheLifetime' AS lifetime FROM generation_jobs WHERE id=$1", [value.job.id]
+    )).resolves.toMatchObject({ rows: [{ status: "completed", lifetime: queued ?? null }] });
   }, 60_000);
 
   it.each([
