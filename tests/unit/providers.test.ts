@@ -804,7 +804,7 @@ describe("text provider adapters", () => {
     await expect(discover("127.0.0.1")).resolves.toContainEqual(expect.objectContaining({ id: "vendor/direct-model" }));
     await expect(discover("10.20.30.40", "10.20.30.40")).resolves.toContainEqual(expect.objectContaining({ id: "vendor/direct-model" }));
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
-      "http://127.0.0.1:2099/v1/models", "http://10.20.30.40:2099/v1/models"
+      "http://127.0.0.1:2099/v1/models?cost=true&capabilities=true", "http://10.20.30.40:2099/v1/models?cost=true&capabilities=true"
     ]);
   });
 
