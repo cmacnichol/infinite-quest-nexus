@@ -34,11 +34,15 @@ export function castTrackingOffMessage(error: unknown): string | null {
 }
 
 /** Scan failure copy. An Off campaign is named plainly; only a real revision conflict asks for a refresh. */
-export function castScanErrorMessage(error: unknown): { text: string; conflict: boolean } {
+export function castScanErrorMessage(error: unknown, action: "admission" | "update" = "update"): { text: string; conflict: boolean; discardPreview?: boolean } {
   const failure = error as { statusCode?: number; domainCode?: string | null };
   const trackingOff = castTrackingOffMessage(error);
-  if (trackingOff) return { text: trackingOff, conflict: false };
-  if (failure?.domainCode === "cast_discovery_unavailable") return {
+  if (trackingOff) return { text: trackingOff, conflict: false, ...(action === "admission" ? { discardPreview: true } : {}) };
+  if (action === "admission" && failure?.domainCode === "cast_discovery_disabled") return {
+    text: "New history scans are disabled. Saved progress remains available.", conflict: false, discardPreview: true
+  };
+  if (action === "admission" && failure?.domainCode === "cast_discovery_unavailable") return {
+    discardPreview: true,
     text: "The tracking provider is unavailable. Verify character tracking for this model and profile, then preview the scan again.", conflict: false
   };
   if (failure?.statusCode === 409) return { text: "The story or cast changed. Refresh scan before trying again.", conflict: true };
@@ -59,7 +63,7 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
     const value = node("button", label); value.type = "button"; value.disabled = disabled; value.addEventListener("click", action); return value;
   };
   let busy = false;
-  async function run(action: () => Promise<unknown>, refresh = true) {
+  async function run(action: () => Promise<unknown>, preview?: HTMLElement) {
     if (busy || !options.current()) return;
     busy = true;
     const controls = [...root.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input,button")].map(control => ({ control, disabled: control.disabled }));
@@ -67,10 +71,12 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
     let conflict = false;
     try {
       await action();
-      if (options.current()) { feedback.textContent = ""; if (refresh) await options.refresh(); }
+      if (options.current()) { feedback.textContent = ""; if (!preview) await options.refresh(); }
     } catch (error) {
       if (!options.current()) return;
-      const message = castScanErrorMessage(error);
+      const message = castScanErrorMessage(error, preview ? "admission" : "update");
+      // A dropped response can follow a successful Start. Keep its idempotency key for the retry.
+      if (message.discardPreview) preview?.replaceChildren();
       conflict = message.conflict;
       feedback.textContent = message.text;
     } finally {
@@ -147,7 +153,6 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
       request ??= { fromTurn: Number(from.value), throughTurn: Number(through.value), expectedBoundary: options.authority.boundary, idempotencyKey: crypto.randomUUID() };
       const submitted = request;
       void run(async () => {
-        preview.replaceChildren();
         const result = await options.api.preview(options.campaignId, submitted);
         if (!options.current() || request !== submitted) return;
         preview.replaceChildren(node("h3", "Ready to scan"), node("p", `${result.turnCount} turn${result.turnCount === 1 ? "" : "s"}; ${result.estimatedChunkRequests} estimated request${result.estimatedChunkRequests === 1 ? "" : "s"}; ${result.completedTurns} turns already scanned.`),
@@ -163,12 +168,11 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
           if (!request || options.generationActive()) return;
           const startRequest = request;
           void run(async () => {
-            preview.replaceChildren();
             const started = await options.api.start(options.campaignId, startRequest);
             if (options.current()) await options.refresh(started.id);
-          }, false);
+          }, preview);
         }, options.generationActive()));
-      }, false);
+      }, preview);
     });
     root.append(form, preview);
   }
