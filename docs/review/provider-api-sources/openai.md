@@ -99,7 +99,7 @@ Source: Chat Completions create reference.
 
 **Roles and token limits.** The [Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) (read 2026-12-16) directs applications to use `developer` messages for instructions on o1 and newer models. It deprecates `max_tokens`, which o-series models cannot use.
 
-**Nexus.** From dialect revision 5 the OpenAI-compatible Modern preset defaults to `developer` and `max_completion_tokens`. Legacy and profiles without a preset default to `system` and `max_tokens`. The operator can override individual fields for a gateway. OpenRouter routing options and cache markers are vendor extensions. The native OpenAI provider uses Responses as described in [ADR 0053](../../architecture/0053-native-wire-dialects.md).
+**Nexus.** From dialect revision 5 the OpenAI-compatible Modern preset defaults to `developer` and `max_completion_tokens`. Legacy and profiles without a preset default to `system` and `max_tokens`. The operator can override individual fields for a gateway. OpenRouter routing options and cache markers are vendor extensions. The native OpenAI provider uses Responses as described in [0053-native-wire-dialects.md](../../architecture/0053-native-wire-dialects.md).
 
 **Response (`chat.completion`).** `id`, `object` (`"chat.completion"`), `created`, `model`, `choices[]` (`index`, `finish_reason`, `logprobs`, `message`), optional `usage`, `service_tier`, `system_fingerprint`, `metadata`, `moderation`.
 - `message`: `role` (`"assistant"`), `content` (string or null), `refusal`, `tool_calls`, `annotations`, `audio`, deprecated `function_call`.
