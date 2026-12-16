@@ -25,12 +25,16 @@ import { createPostgresPreparedTextAttemptRepository } from "../../packages/data
 describe("accepted-history scan preview", () => {
   let pool: DatabasePool, ownerUserId: string;
   const campaignIds: string[] = [];
+  const scanProfileIds: string[] = [];
   beforeAll(async () => {
     pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 4);
     await migrateDatabase(pool, resolve("database/migrations"));
     ownerUserId = await initialOwnerId(pool);
   }, 60000);
-  afterEach(async () => { await pool.query("DELETE FROM campaigns WHERE id=ANY($1::uuid[])", [campaignIds.splice(0)]); });
+  afterEach(async () => {
+    await pool.query("DELETE FROM campaigns WHERE id=ANY($1::uuid[])", [campaignIds.splice(0)]);
+    if (scanProfileIds.length) await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=ANY($1::uuid[])", [scanProfileIds.splice(0)]);
+  });
   afterAll(async () => { await pool?.end(); });
   async function fixture(timeoutMs = 30000, turns = 3) {
     const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), providerProfileId = randomUUID();
@@ -105,17 +109,20 @@ describe("accepted-history scan preview", () => {
         const address = server.address();
         if (!address || typeof address === "string") throw new Error("Scan fixture did not bind.");
         const baseUrl = "http://127.0.0.1:" + address.port + "/v1";
+        const modern = providerType === "openai_compatible" && selection === "explicit";
+        const configuration = { textResponseFormatPolicy: "required" as const, ...(modern ? { chatCompletions: { preset: "modern" as const } } : {}) };
         const profile = await createProvider(pool, {
           name: "Scan " + randomUUID(), providerType, providerRole: "text", baseUrl,
           defaultModel: model, contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0,
-          enabled: true, apiKey: "synthetic-scan-key", configuration: { textResponseFormatPolicy: "required" }
+          enabled: true, apiKey: "synthetic-scan-key", configuration
         }, credentialSecret);
+        scanProfileIds.push(profile.id);
         await pool.query("UPDATE campaigns SET text_provider_profile_id=$2, character_tracking_provider_profile_id=$3 WHERE id=$1",
           [f.scope.campaignId, selection === "inherited" ? profile.id : null, selection === "explicit" ? profile.id : null]);
         const flags = { castEditingEnabled: true, castDiscoveryEnabled: true, castBackfillEnabled: true, nativeTextExecutionPlanAdmission: true };
         const options = { ...flags, credentialSecret, transport, clock: () => Date.parse("2026-09-20T00:00:00.000Z"),
           schemaVerifications: [{ version: 2 as const, providerType, endpointIdentity: providerEndpointIdentity(baseUrl), model,
-            routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2" as const, operation: "cast_discovery" as const,
+            routeConfigHash: capabilityRouteConfigHash(configuration), adapterProtocol: "text-schema-adapter-v2" as const, operation: "cast_discovery" as const,
             schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2026-10-01T00:00:00.000Z",
             providerRoutingSlugs: providerType === "openrouter" ? ["fixture"] : [], nativeOpenTrackerObjects: false, visibleAnswer: true as const, castEvidence: true as const }] };
         const api = createApiCastBackfillApplication(pool, flags, createApiProviderApplicationComposition(pool, options).generation);
@@ -139,6 +146,13 @@ describe("accepted-history scan preview", () => {
         expect(calls).toHaveLength(1);
         expect(calls[0]!.path).toBe(providerType === "openai" ? "/v1/responses" : "/v1/chat/completions");
         expect(calls[0]!.body).toContain(schema.name);
+        if (providerType === "openai_compatible") {
+          const wire = JSON.parse(calls[0]!.body);
+          expect(wire.messages[0].role).toBe(modern ? "developer" : "system");
+          expect(wire[modern ? "max_completion_tokens" : "max_tokens"]).toBe(2048);
+          expect(wire).not.toHaveProperty(modern ? "max_tokens" : "max_completion_tokens");
+          expect("temperature" in wire).toBe(!modern);
+        }
         const repository = createPostgresCampaignCastRepository(pool);
         const person = (await repository.current(f.scope)).characters.find(character => character.name === "Mara")!;
         expect(person.profile).toMatchObject({ [observation.field]: observation.value });
