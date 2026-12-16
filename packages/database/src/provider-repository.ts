@@ -134,7 +134,7 @@ export function validateProviderConfiguration(
   configuration: unknown,
   providerRole?: ProviderRole,
 ): SafeProviderConfiguration {
-  assertProviderConfiguration(configuration, providerRole);
+  assertProviderConfiguration(configuration, providerRole, providerType);
   const validated = providerType === "sogni"
     ? sogniIllustrationProviderConfigSchema.parse(configuration)
     : providerType === "sogni_sdk"

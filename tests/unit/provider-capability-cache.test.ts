@@ -10,6 +10,18 @@ const key = {
 };
 
 describe("provider capability cache", () => {
+  it("isolates verification by effective Chat fields while retaining legacy record identities", () => {
+    const digest = (chatCompletions: Record<string, unknown>) => capabilityRouteConfigHash({ chatCompletions });
+    expect(digest({ preset: "legacy" })).toBe(capabilityRouteConfigHash({}));
+    const modern = digest({ preset: "modern" });
+    expect(modern).not.toBe(capabilityRouteConfigHash({}));
+    expect(digest({ preset: "modern", instructionRole: "developer", sampling: false })).toBe(modern);
+    for (const override of [{ instructionRole: "system" }, { sampling: true }, { streamUsageOption: true },
+      { tokenLimitField: "max_tokens" }, { jsonObject: false }]) {
+      expect(digest({ preset: "modern", ...override })).not.toBe(modern);
+    }
+  });
+
   it("single-flights matching loads and expires exactly at twenty-four hours", async () => {
     let now = 0;
     const cache = new ProviderCapabilityCache({ now: () => now });

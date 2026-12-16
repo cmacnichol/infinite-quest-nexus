@@ -271,7 +271,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     },
 
     async create(ownerUserId: string, input: ProviderProfileInput) {
-      assertProviderConfiguration(input.configuration, input.providerRole);
+      assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
       const textSelection = input.providerRole === "text" || input.providerRole === "intent"
         ? normalizeTextSelection(input)
@@ -293,7 +293,9 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
           maxOutputTokens: input.maxOutputTokens,
           temperature: input.temperature,
           requestTimeoutMs: input.requestTimeoutMs,
-          configuration: toSafeProviderConfiguration(input.configuration),
+          configuration: toSafeProviderConfiguration(input.providerType === "openai_compatible" && input.providerRole === "text"
+            ? { textResponseFormatPolicy: "legacy", chatCompletions: { preset: "modern" }, ...input.configuration }
+            : input.configuration),
           enabled: input.enabled,
           isDefault: input.isDefault
         });
@@ -321,6 +323,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
       if (authority?.hasCredential && input.baseUrl !== undefined && input.baseUrl !== authority.candidate.baseUrl && !input.apiKey?.trim()) {
         throw Object.assign(new Error("A new API key is required when changing the endpoint of a credentialed provider."), {statusCode: 400});
       }
+      assertProviderConfiguration(input.configuration, current.providerRole, current.providerType);
       const nextSelection = updatedSelection(current, input);
       const selectionChanged = nextSelection && current.textSelection
         ? selectionCompatibilityId(nextSelection) !== selectionCompatibilityId(current.textSelection)
@@ -430,7 +433,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     },
 
     async discoverModels(ownerUserId: string, input: ProviderProfileInput) {
-      assertProviderConfiguration(input.configuration, input.providerRole);
+      assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
       const textSelection = input.providerRole === "text" || input.providerRole === "intent"
         ? normalizeTextSelection(input)
@@ -464,7 +467,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     },
 
     async discoverPresets(ownerUserId: string, input: ProviderProfileInput, offset: number, limit: number, signal?: AbortSignal) {
-      assertProviderConfiguration(input.configuration, input.providerRole);
+      assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
       const textSelection = input.providerRole === "text" || input.providerRole === "intent" ? normalizeTextSelection(input) : undefined;
       const candidate: ProviderCandidate = { ownerUserId, name: input.name, providerType: input.providerType, providerRole: input.providerRole, baseUrl: input.baseUrl, defaultModel: textSelection ? selectionCompatibilityId(textSelection) : input.defaultModel, ...(textSelection ? { textSelection } : {}), contextWindowTokens: input.contextWindowTokens, maxOutputTokens: input.maxOutputTokens, temperature: input.temperature, requestTimeoutMs: input.requestTimeoutMs, configuration: toSafeProviderConfiguration(input.configuration), enabled: input.enabled, isDefault: input.isDefault };
@@ -472,7 +475,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     },
 
     async resolvePreset(ownerUserId: string, input: ProviderProfileInput, slug: string, signal?: AbortSignal) {
-      assertProviderConfiguration(input.configuration, input.providerRole);
+      assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
       const textSelection = input.providerRole === "text" || input.providerRole === "intent" ? normalizeTextSelection(input) : undefined;
       const candidate: ProviderCandidate = { ownerUserId, name: input.name, providerType: input.providerType, providerRole: input.providerRole, baseUrl: input.baseUrl, defaultModel: textSelection ? selectionCompatibilityId(textSelection) : input.defaultModel, ...(textSelection ? { textSelection } : {}), contextWindowTokens: input.contextWindowTokens, maxOutputTokens: input.maxOutputTokens, temperature: input.temperature, requestTimeoutMs: input.requestTimeoutMs, configuration: toSafeProviderConfiguration(input.configuration), enabled: input.enabled, isDefault: input.isDefault };

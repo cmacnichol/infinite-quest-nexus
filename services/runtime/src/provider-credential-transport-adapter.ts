@@ -71,10 +71,18 @@ export type RuntimeProviderDescriptor<R extends ProviderRole = ProviderRole> = R
   textSelection?: TextModelSelection;
 }>;
 
+type RuntimeTextExecutionPolicy = Readonly<{
+  maxOutputTokens?: number;
+  temperature?: number;
+  requestTimeoutMs?: number;
+  /** An explicit null restores the original Chat wire on a pre-preset job. */
+  frozenChatCompletions?: import("@infinite-quest/contracts").ChatCompletions | null;
+}>;
+
 export type RuntimeTextExecution = RuntimeProviderDescriptor<"text" | "intent"> & Readonly<{
   execute(
     request: ProviderRequest,
-    policy?: Readonly<{ maxOutputTokens?: number; temperature?: number; requestTimeoutMs?: number }>,
+    policy?: RuntimeTextExecutionPolicy,
   ): Promise<ProviderResult>;
 }>;
 
@@ -409,9 +417,13 @@ export function createRuntimeProviderAdapter(options: Readonly<{
         ...descriptor(row, providerRole, selectedModel, contextWindowTokens),
         execute: (
           request: ProviderRequest,
-          policy?: Readonly<{ maxOutputTokens?: number; temperature?: number; requestTimeoutMs?: number }>,
+          policy?: RuntimeTextExecutionPolicy,
         ) => {
-          const profile = { ...transportProfile(row, selectedModel), ...policy };
+          const { frozenChatCompletions, ...limits } = policy ?? {};
+          const profile = { ...transportProfile(row, selectedModel), ...limits };
+          if (profile.providerType === "openai_compatible" && frozenChatCompletions !== undefined) {
+            profile.configuration = { ...profile.configuration, chatCompletions: frozenChatCompletions ?? undefined };
+          }
           return options.capacity ? options.capacity.execute({
             timeoutMs: profile.requestTimeoutMs ?? 300_000,
             streamed: Boolean(request.onChunk),

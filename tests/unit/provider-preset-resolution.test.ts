@@ -64,6 +64,20 @@ function input(overrides: Record<string, unknown> = {}) {
   };
 }
 
+it("derives compatible Chat plans from a complete immutable preset snapshot", async () => {
+  const configuration = { chatCompletions: { preset: "modern", streamUsageOption: true }, unrelated: "private" };
+  const basis = await resolveTextExecutionRouteBasis({
+    profile: { ...profile, providerType: "openai_compatible", selection: { kind: "model", modelId: "openai/gpt-4.1" }, configuration },
+    ports: input().ports
+  });
+  configuration.chatCompletions.preset = "legacy";
+  expect(basis).not.toHaveProperty("configuration");
+  const plan = deriveTextExecutionPlan(JSON.parse(JSON.stringify(basis)), "Write.");
+  expect(plan.chatCompletions).toEqual({ preset: "modern", instructionRole: "developer", sampling: false,
+    tokenLimitField: "max_completion_tokens", streamUsageOption: true, jsonObject: true });
+  expect(readTextExecutionPlan(plan)).toEqual(plan);
+});
+
 describe("preset execution-plan resolution", () => {
   it("keeps one preset-reference route when OpenRouter owns Story routing", async () => {
     const request = input();

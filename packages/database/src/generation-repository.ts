@@ -1,3 +1,4 @@
+import { resolveChatCompletions } from "../../contracts/src/chat-completions.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../contracts/src/text-provider-capabilities.js";
 import { captureCancelledIllustrationActivity, captureGenerationActivity } from "./generation-activity.js";
 import type {
@@ -436,17 +437,18 @@ export async function resolveTextProviderId(
   return null;
 }
 
-/**
- * The cache lifetime to freeze on a job as `context_options.promptCacheLifetime`: five minutes when the job's Anthropic
- * profile chose it, otherwise nothing, which means one hour. A frozen Story route carries no profile configuration,
- * so the job itself must hold the choice.
- */
-async function frozenPromptCacheLifetime(client: DatabaseClient, ownerUserId: string, providerProfileId: string): Promise<{ promptCacheLifetime?: "5m" }> {
-  const result = await client.query<{ lifetime: string | null }>(
-    "SELECT configuration->>'promptCacheLifetime' AS lifetime FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_type = 'anthropic'",
+/** Freeze the wire options for jobs that execute without a prepared route. */
+async function frozenWireSettings(client: DatabaseClient, ownerUserId: string, providerProfileId: string) {
+  const result = await client.query<{ provider_type: string; lifetime: string | null; chat: unknown }>(
+    `SELECT provider_type, configuration->>'promptCacheLifetime' AS lifetime, configuration->'chatCompletions' AS chat
+     FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_type IN ('anthropic', 'openai_compatible')`,
     [providerProfileId, ownerUserId]
   );
-  return result.rows[0]?.lifetime === "5m" ? { promptCacheLifetime: "5m" } : {};
+  const profile = result.rows[0];
+  if (profile?.provider_type === "openai_compatible" && profile.chat != null) {
+    return { chatCompletions: resolveChatCompletions({ chatCompletions: profile.chat }) };
+  }
+  return profile?.provider_type === "anthropic" && profile.lifetime === "5m" ? { promptCacheLifetime: "5m" } : {};
 }
 
 async function activeGenerationConflict(client: DatabaseClient | DatabasePool, ownerUserId: string, campaignId: string): Promise<never> {
@@ -631,7 +633,7 @@ export function createPostgresGenerationCommandRepository(
           , ...frozenContextLayout(storyMemoryPolicy)
           , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
           , ...(cacheMarkerModel ? { cacheMarkerModel } : {})
-          , ...await frozenPromptCacheLifetime(client, scope.ownerUserId, providerProfileId)
+          , ...await frozenWireSettings(client, scope.ownerUserId, providerProfileId)
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
         try {
@@ -846,7 +848,7 @@ export function createPostgresGenerationCommandRepository(
           , ...frozenContextLayout(storyMemoryPolicy)
           , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
           , ...(cacheMarkerModel ? { cacheMarkerModel } : {})
-          , ...await frozenPromptCacheLifetime(client, scope.ownerUserId, providerProfileId)
+          , ...await frozenWireSettings(client, scope.ownerUserId, providerProfileId)
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");
         try {

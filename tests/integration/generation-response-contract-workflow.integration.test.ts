@@ -244,6 +244,7 @@ integration("response-contract composed generation workflow", () => {
     } = {}) {
     const { afterQueue, providerType = "lmstudio", storyteller, importedStreaming } = scenario;
     const streaming = importedStreaming ?? true;
+    const modern = providerType === "openai_compatible" && importedStreaming === true;
     const liveTransport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: [new URL(baseUrl).hostname] }) });
     try {
       const options = { credentialSecret, transport: liveTransport, schemaVerifications: evidence.records,
@@ -255,7 +256,7 @@ integration("response-contract composed generation workflow", () => {
         baseUrl, defaultModel: model, contextWindowTokens: 32768,
         maxOutputTokens: policy === "legacy" && model !== "workflow-model" ? 10_000 : 2048, temperature: 0,
         requestTimeoutMs: 240_000, configuration: toSafeProviderConfiguration(importedStreaming === undefined
-          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true }),
+          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true, ...(modern ? { chatCompletions: { preset: "modern" } } : {}) }),
         enabled: true, isDefault: false
       });
       if (importedStreaming === false) {
@@ -338,6 +339,13 @@ integration("response-contract composed generation workflow", () => {
           FROM generation_jobs WHERE id=$1`, [jobId]);
         expect(saved.rows[0].valid).toBe(true);
         const evidence = saved.rows[0].evidence;
+        if (modern) {
+          const basis = evidence.textExecutionRouteBasis;
+          expect(basis.chatCompletions).toMatchObject({ preset: "modern", sampling: false, instructionRole: "developer" });
+          const invalid = { ...basis, chatCompletions: { ...basis.chatCompletions, sampling: "false" } };
+          const validation = await pool.query("SELECT valid_text_execution_route_shape($1, false) AS valid, valid_text_execution_route_shape($2::jsonb || jsonb_build_object('routeBasisHash',canonical_jsonb_sha256($2::jsonb-'routeBasisHash')), false) AS invalid", [basis, invalid]);
+          expect(validation.rows[0]).toEqual({ valid: true, invalid: false });
+        }
         const frozen = readFrozenResponseContractsV2(evidence.frozenResponseContracts);
         expect(frozen.queuedPolicy).toEqual(evidence.queuedResponsePolicy);
         expect(frozen.queuedPolicy.invocationKeys).toEqual(expectedKeys);
@@ -368,6 +376,11 @@ integration("response-contract composed generation workflow", () => {
         const accepted = await pool.query(`SELECT state_snapshot_private->'acceptedTrackerUpdateEvidence'->'updates' AS updates
           FROM turns WHERE campaign_id=$1 AND id=$2`, [imported.campaignId, result.rows[0].result_turn_id]);
         expect(accepted.rows[0].updates).toEqual(storyteller ? null : [{ name: "Observatory", value: "open", metadata: { history: [true, null, 2, {}] } }]);
+        if (modern) {
+          expect(JSON.parse(body).messages[0].role).toBe("developer");
+          expect(JSON.parse(body)).toHaveProperty("max_completion_tokens");
+          expect(JSON.parse(body)).not.toHaveProperty("temperature");
+        }
         const sent = JSON.parse(body).response_format.json_schema;
         expect(sent.strict).toBe(true);
         expect(stableJsonHash(sent.schema)).toBe(evidence.records.find(record => record.operation === "story" && record.streaming === streaming)?.schemaHash);
@@ -399,7 +412,8 @@ integration("response-contract composed generation workflow", () => {
         const schema = openAiOutputSchemaVersions(operation)[0]!;
         return (operation === "story" && streaming ? [false, true] : [false]).map(mode => ({
           version: 2, providerType, endpointIdentity: providerEndpointIdentity(baseUrl), model,
-          routeConfigHash: capabilityRouteConfigHash({ streaming, textResponseFormatPolicy: "required" }),
+          routeConfigHash: capabilityRouteConfigHash({ streaming, textResponseFormatPolicy: "required",
+            ...(providerType === "openai_compatible" && streaming ? { chatCompletions: { preset: "modern" } } : {}) }),
           adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming: mode,
           verifiedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
           providerRoutingSlugs: [], visibleAnswer: true, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects

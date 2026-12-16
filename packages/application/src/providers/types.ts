@@ -57,6 +57,7 @@ export type SafeProviderConfigurationFields = Readonly<{
   textExecutionOverrides?: TextExecutionOverrides;
   continuityReviewExecutionPolicy?: ContinuityReviewExecutionPolicy | null;
   /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
+  chatCompletions?: import("@infinite-quest/contracts").ChatCompletions;
   promptCacheLifetime?: "5m" | "1h";
   /** Entered prices by model id, in US dollars per token, for a provider type that publishes none. */
   modelPrices?: ModelPrices;

@@ -123,7 +123,7 @@ export async function prepareAuthoringTextExecution(input: Readonly<{
     ...(input.textExecutionOverrides === undefined ? {} : { requestOverrides: input.textExecutionOverrides })
   });
   const resolved = await resolveTextExecutionPlans({
-    profile: { ownerUserId: input.ownerUserId, providerProfileId: input.execution.id, profileRevision: input.execution.executionRevision, authorityRevision: input.execution.authorityRevision, providerType: input.execution.providerType, selection, contextWindowTokens: input.execution.contextWindowTokens, maxOutputTokens: input.execution.maxOutputTokens, requestTimeoutMs: input.execution.requestTimeoutMs, parameters: { temperature: input.execution.temperature }, endpointReference: input.execution.endpointIdentity ?? input.execution.id, credentialReference: input.execution.id, protocolVersion: input.protocolVersion ?? "authoring-text-plan-v2" },
+    profile: { ownerUserId: input.ownerUserId, providerProfileId: input.execution.id, profileRevision: input.execution.executionRevision, configuration: input.execution.configuration, authorityRevision: input.execution.authorityRevision, providerType: input.execution.providerType, selection, contextWindowTokens: input.execution.contextWindowTokens, maxOutputTokens: input.execution.maxOutputTokens, requestTimeoutMs: input.execution.requestTimeoutMs, parameters: { temperature: input.execution.temperature }, endpointReference: input.execution.endpointIdentity ?? input.execution.id, credentialReference: input.execution.id, protocolVersion: input.protocolVersion ?? "authoring-text-plan-v2" },
     operationPrompts: input.operationPrompts,
     ...(overrides === undefined ? {} : { overrides }),
     ports: input.ports
@@ -145,7 +145,7 @@ function frozenProfile(
     maxOutputTokens: candidate.maxOutputTokens,
     temperature: routeBasis.parameters.temperature ?? 0,
     requestTimeoutMs: routeBasis.requestTimeoutMs,
-    configuration: execution.configuration
+    configuration: execution.providerType === "openai_compatible" ? { chatCompletions: routeBasis.chatCompletions } : execution.configuration
   };
 }
 
