@@ -533,6 +533,7 @@ describe("OpenAI smoke test", () => {
     await transport.close();
     expect(rejected.steps[4]).toMatchObject({ status: "failed", detail: expect.stringContaining("HTTP 400") });
     expect(rejected.steps[4]?.detail).toContain("provider_schema_unsupported");
+    expect(rejected.steps[4]?.detail).toContain("invalid_json_schema");
     expect(rejected.records).toEqual([]);
 
     const { fetcher } = account(() => JSON.stringify({ ...choices, choices: ["Only one."] }));
@@ -604,6 +605,7 @@ describe("endpoint smoke test", () => {
     await transport.close();
     expect(result.records.map(record => record.version)).toEqual([2, 2]);
     expect(result.steps.at(-1)).toMatchObject({ status: "failed", streaming: true, name: getProviderOutputSchema("story").version });
+    expect(result.steps.at(-1)?.detail).toMatch(/HTTP 400.*invalid_json_schema/);
   });
 
   it.each(["lmstudio", "openai_compatible"] as const)("issues usable Auto evidence for %s in both delivery modes", async providerType => {
@@ -710,6 +712,7 @@ describe("endpoint smoke test", () => {
     expect(reported).toEqual(["models:passed", "story turn:failed", "story turn:not_run", "authoring turn:not_run", "repeat 1:not_run", "repeat 2:not_run",
       `${getProviderOutputSchemaV2("choices").version}:not_run`]);
     expect(result.steps[1]?.detail).toContain("HTTP 401");
+    expect(result.steps[1]?.detail).toContain("Check the provider credentials and permissions");
     expect(result.steps[1]?.detail).not.toContain("Invalid token");
     expect(JSON.stringify(result)).not.toContain("test-key");
     expect(result.records).toEqual([]);
@@ -755,6 +758,7 @@ describe("endpoint smoke test", () => {
     const form = lmStudioOutputSchemaVersions("continuity_review")[0]!;
     expect(result.steps.slice(6).map(step => [step.name, step.status])).toEqual([[form.version, "passed"], ["choices-v2", "passed"]]);
     expect(result.steps[6]?.detail).toContain("the server did not pass continuity-review-v2 (HTTP 400");
+    expect(result.steps[6]?.detail).toContain("uniqueItems");
     // The registered schema is sent first; a schema the server takes is never replaced by its other form.
     expect(calls.slice(6).map(call => call.body!.response_format.json_schema.name)).toEqual([
       "infinite_quest_continuity_review_v2", form.name, "infinite_quest_choices_v2"

@@ -168,8 +168,8 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
           adapterProtocol: "text-schema-adapter-v1", operation, schemaHash: schema.schemaHash, visibleAnswer: true,
           streaming, verifiedAt, expiresAt: new Date(Date.parse(verifiedAt) + THIRTY_DAYS_MS).toISOString(),
           providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects });
-      } catch {
-        record(schema.version, streaming, "failed", "V1 verification failed");
+      } catch (error) {
+        record(schema.version, streaming, "failed", "V1 verification failed. " + failureDetail(error));
         return;
       }
     }

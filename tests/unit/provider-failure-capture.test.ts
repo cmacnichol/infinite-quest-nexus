@@ -4,7 +4,8 @@ import { createProviderTransport } from "../../packages/story-engine/src/provide
 import { captureProviderFailure } from "../../packages/story-engine/src/provider-failure-diagnostics.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES } from "../../packages/story-engine/src/provider-response.js";
 import type { Dispatcher } from "undici";
-import { providerFailureEvidenceSchema } from "../../packages/contracts/src/provider-failure.js";
+import { failureDetail } from "../../scripts/lib/anthropic-smoke.js";
+import { projectProviderFailureEvidence, providerFailureEvidenceSchema, providerRejectionMessage } from "../../packages/contracts/src/provider-failure.js";
 import { logger } from "../../packages/logger/src/index.js";
 const now = new Date("2026-10-03T12:00:00.000Z");
 const profile: TextProviderProfile = { providerType: "openrouter", baseUrl: "https://openrouter.ai/api/v1", model: "@preset/test", contextWindowTokens: 32768, maxOutputTokens: 1024, temperature: 0.5 };
@@ -31,6 +32,16 @@ describe("safe provider failure capture", () => {
   });
   it.each(["-1", "NaN", "Infinity", "86401", "Sat, 03 Oct 2026 11:59:59 GMT"])("rejects retry %s", value => {
     expect(captureProviderFailure({ ...input, headers: new Headers({ "retry-after": value }) }).retryAfterMs).toBeNull();
+  });
+  it("rejects untrusted diagnostic fields while preserving validated status and retry evidence", () => {
+    const evidence = captureProviderFailure({ ...input, body: { error: { type: "rate_limit_error", code: "rate_limit_exceeded",
+      message: "PRIVATE".repeat(1000) } } });
+    expect(providerRejectionMessage(evidence.rejection)).toMatch(/^The provider rate limit was reached/);
+    expect(providerRejectionMessage(evidence.rejection)!.length).toBeLessThanOrEqual(180);
+    const forged = { ...evidence, rejection: { ...evidence.rejection, keyword: "PRIVATE" } };
+    expect(providerRejectionMessage(forged.rejection)).toBeNull();
+    expect(projectProviderFailureEvidence(forged)).toMatchObject({ httpStatus: 429, reason: "rate_limit" });
+    expect(projectProviderFailureEvidence(forged)).not.toHaveProperty("rejection");
   });
   it("keeps unsupported reset units unknown and rejects uncorroborated identity", () => {
     expect(captureProviderFailure({ ...input, headers: new Headers({ "x-ratelimit-limit": "10", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1791028802" }), body: { error: { code: "rate_limit_exceeded", metadata: { provider_name: "Unknown", raw: "PRIVATE", remedy_hint: "PRIVATE" }, message: "PRIVATE" } } })).toMatchObject({ providerName: null, limitSource: "unknown", rateLimit: { limit: 10, remaining: 0, resetAt: null } });
@@ -74,6 +85,9 @@ describe("safe provider failure capture", () => {
     const content = output ? 'data: {"id":"gen-stream","choices":[{"delta":{"content":"partial"}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n' : "";
     const error = await failure(new Response(content + 'data: {"error":{"code":429,"metadata":{"provider_code":"rate_limit_exceeded"}}}\n\ndata: [DONE]\n\n', { headers: { "content-type": "text/event-stream" } }), true);
     expect(error.providerFailure).toMatchObject({ source: "sse_error", httpStatus: 200, upstreamStatus: 429, successfulResponseStarted: true, emittedOutput: output });
+    expect(failureDetail(error)).toContain("HTTP 200, stream error, upstream 429");
+    expect(failureDetail(error)).toContain("provider rate limit");
+    expect(failureDetail(error)).not.toContain("partial");
     expect(error.partialContent).toBe(output ? "partial" : "");
     if (output) expect(error.observedUsage).toMatchObject({ inputTokens: 3, outputTokens: 2 });
   });

@@ -1,4 +1,4 @@
-import { permanentProviderRejection } from "./provider-failure-diagnostics.js";
+import { permanentProviderRejection, responseFailureEvidence, rejectionSummary } from "./provider-failure-diagnostics.js";
 import { logger } from "../../logger/src/index.js";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
@@ -365,8 +365,8 @@ export async function checkedJson(
   let malformed = false;
   try { data = text ? JSON.parse(text) as Record<string, any> : {}; } catch { malformed = true; }
   if (!response.ok) {
-    const message = String(data?.error?.message || data?.error || text || response.statusText).slice(0, 2000);
-    const failure = providerHttpError(response, `Provider request failed (${response.status}): ${message}`);
+    const providerFailure = responseFailureEvidence(response, malformed ? text : data, !text ? "absent" : malformed ? "malformed" : "parsed");
+    const failure = Object.assign(providerHttpError(response, rejectionSummary(providerFailure)), { providerFailure });
     if (data?.error?.code === "invalid_api_key" || data?.error?.type === "authentication_error") failure.authenticationRejected = true;
     throw failure;
   }

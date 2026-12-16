@@ -6,6 +6,8 @@ import { z } from "zod";
 import { buildServer } from "../../services/api/src/server.js";
 import { inertStorageServerOptions as serverOptions, testWorldCampaignApplication } from "../helpers/build-server-options.js";
 import { createProviderApplicationAdapter } from "../../services/api/src/provider-application-adapter.js";
+import { ProviderHttpError } from "../../packages/story-engine/src/providers.js";
+import { responseFailureEvidence } from "../../packages/story-engine/src/provider-failure-diagnostics.js";
 import { ProviderModelInventoryError } from "../../packages/story-engine/src/providers/text/openai-responses-models.js";
 import type { RuntimeConfig } from "../../packages/database/src/config.js";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
@@ -350,7 +352,11 @@ describe("API server security and CORS headers", () => {
   it("exposes only typed upstream model listing failures", async () => {
     const id = "66666666-6666-4666-8666-666666666666";
     const failure = new ProviderModelInventoryError("model_list_forbidden");
+    const evidence = responseFailureEvidence(new Response(null, { status: 503 }),
+      { error: { type: "overloaded_error", message: "Private prompt" } }, "parsed");
+    const rejected = Object.assign(new ProviderHttpError(503, null, "Private prompt", evidence), { providerRequestId: "private-id" });
     const listModels = vi.fn().mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(rejected)
       .mockRejectedValueOnce(Object.assign(new Error("private"), { name: failure.name, statusCode: 502, expose: true }));
     const providers = createProviderApplicationAdapter({
       application: { listProfiles: vi.fn().mockResolvedValue([{ id, providerRole: "text" }]), listModels },
@@ -362,6 +368,13 @@ describe("API server security and CORS headers", () => {
       const response = await app.inject(options);
       expect(response.statusCode).toBe(502);
       expect(response.json()).toMatchObject({ code: failure.code, message: expect.stringContaining("HTTP 403") });
+      const unavailable = await app.inject(options);
+      expect(unavailable.statusCode).toBe(503);
+      expect(unavailable.json()).toMatchObject({
+        code: "provider_request_rejected", message: expect.stringContaining("temporarily unavailable"),
+        details: { rejection: { reason: "unavailable", type: "overloaded_error" }, httpStatus: 503 }
+      });
+      expect(unavailable.body).not.toMatch(/private|observedAt/i);
       expect((await app.inject(options)).body).not.toContain("private");
     } finally { await app.close(); }
   });

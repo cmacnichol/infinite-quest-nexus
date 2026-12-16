@@ -100,7 +100,8 @@ import {
   userProfileResponseSchema,
   worldCreateResponseSchema
 } from "../../../packages/contracts/src/client-api.js";
-import { providerTransportErrorDetails } from "../../../packages/story-engine/src/providers.js";
+import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
+import { ProviderHttpError, providerTransportErrorDetails } from "../../../packages/story-engine/src/providers.js";
 import { OpenRouterPresetError } from "../../../packages/story-engine/src/openrouter-presets.js";
 import { ProviderModelInventoryError } from "../../../packages/story-engine/src/providers/text/openai-responses-models.js";
 import { formatNarrationParagraphs } from "../../../packages/story-engine/src/narration-formatting.js";
@@ -788,7 +789,16 @@ export async function buildServer({
 
   app.setErrorHandler((error, request, reply) => {
     const code = statusCode(error);
-    const details = errorDetails(error);
+    const evidence = error instanceof ProviderHttpError ? projectProviderFailureEvidence(error.providerFailure) : null;
+    const explanation = providerRejectionMessage(evidence?.rejection);
+    const inventoryCheck = request.routeOptions.url === "/api/v1/providers/:providerId/models"
+      || request.routeOptions.url === "/api/v1/providers/discover-models";
+    // Only the editor's model checks receive the closed vocabulary. Never expose the error object.
+    const inventoryFailure = inventoryCheck && explanation && evidence ? {
+      name: "ProviderHttpError", code: "provider_request_rejected", message: explanation,
+      details: { rejection: evidence.rejection, httpStatus: evidence.httpStatus }
+    } : null;
+    const details: ReturnType<typeof errorDetails> = inventoryFailure ?? errorDetails(error);
     const staticState = staticRequestStateByRequest.get(request);
     const identityRepresentation = staticState?.identityRepresentation;
     const guardedStaticRangeError = code === 416
@@ -806,7 +816,7 @@ export async function buildServer({
       appendVaryHeader(reply, "Accept-Encoding");
     }
     const privateAuthoringRoute = request.routeOptions.url === "/api/v1/worlds/playable-characters/suggest-cast-preview" || request.routeOptions.url === "/api/v1/worlds/playable-characters/generate-preview";
-    const exposed = exposeError(error, code);
+    const exposed = inventoryFailure !== null || exposeError(error, code);
     const transport = providerTransportErrorDetails(error);
     const authoringFailure = typeof error === "object" && error !== null && "authoringFailure" in error
       ? authoringFailureSchema.safeParse((error as { authoringFailure?: unknown }).authoringFailure)
@@ -822,7 +832,7 @@ export async function buildServer({
         // A malformed error carrier must not replace its original failure.
       }
     }
-    const safeFiveXX = safeAuthoringFailure !== null || isKnownSafeFiveXX(error, details, transport);
+    const safeFiveXX = inventoryFailure !== null || safeAuthoringFailure !== null || isKnownSafeFiveXX(error, details, transport);
     const exposedError = (details.name === "ArchiveError" || details.name === "OriginNotAllowedError") && details.code
       ? details.code
       : details.name;
@@ -840,6 +850,9 @@ export async function buildServer({
         providerCategory: transport.causeCategory,
         durationMs: transport.durationMs
       }, "request_failed");
+    } else if (error instanceof ProviderHttpError) {
+      request.log.error({ correlationId: request.id, code, providerFailureHttpStatus: evidence?.httpStatus,
+        providerFailureExplanation: explanation }, "request_failed");
     } else if (privateAuthoringRoute) {
       request.log.error({ correlationId: request.id, code }, "request_failed");
     } else {

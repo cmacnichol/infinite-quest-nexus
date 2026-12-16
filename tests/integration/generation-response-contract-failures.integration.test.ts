@@ -266,7 +266,7 @@ integration("response-contract provider failures", () => {
         if (scenario === "route_exhausted") {
           response.writeHead(400, { "content-type": "application/json", "x-generation-id": "fallback-schema-id" });
           response.end(JSON.stringify({ id: "fallback-schema-id", model: fallbackModels[1], provider: "preset-route",
-            error: { code: "response_format_invalid", message: canary } }));
+            error: { code: "response_format_invalid", message: `Unimplemented keys: ["uniqueItems"]\n${canary}` } }));
           return;
         }
         if (scenario === "historical_http_error") {
@@ -1382,7 +1382,7 @@ integration("response-contract provider failures", () => {
     expect(failed).toEqual([expect.objectContaining({ outcome: "failed", provider_response_id: "rejected-rate-limit-id",
       response_started_at: null, usage: null, reported_cost: null, failure_diagnostic: expect.objectContaining({
         version: 1, source: "http_error", httpStatus: 429, reason: "rate_limit", limitSource: "upstream_provider",
-        retryAfterMs: 2000, successfulResponseStarted: false, emittedOutput: false, metadataStatus: "recognized"
+        rejection: { reason: "rate", code: "rate_limit_exceeded" }, retryAfterMs: 2000, successfulResponseStarted: false, emittedOutput: false, metadataStatus: "recognized"
       }) })]);
     const publicJob = await value.application.getJob({ ownerUserId, jobId: job.id });
     expect(publicJob).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: { code: "provider_rate_limited",
@@ -1433,10 +1433,10 @@ integration("response-contract provider failures", () => {
     )).rows[0]!;
     const attempts = await pool.query<{
       id: string; candidateOrdinal: number; outcome: string; failureReason: string;
-      usage: unknown; reportedCost: unknown;
+      usage: unknown; reportedCost: unknown; failureDiagnostic: unknown;
     }>(
       `SELECT id,candidate_ordinal AS "candidateOrdinal",outcome,failure_reason AS "failureReason",usage,
-              reported_cost AS "reportedCost"
+              reported_cost AS "reportedCost", failure_diagnostic AS "failureDiagnostic"
          FROM prepared_text_physical_attempts
         WHERE logical_reservation->>'generationJobId'=$1 ORDER BY candidate_ordinal`,
       [value.job.id]
@@ -1448,6 +1448,10 @@ integration("response-contract provider failures", () => {
     expect(attempts.rows).toEqual([
       expect.objectContaining({ candidateOrdinal: 0, outcome: "failed", failureReason: "schema_invalid", usage: null, reportedCost: null })
     ]);
+    expect(attempts.rows[0]!.failureDiagnostic).toMatchObject({
+      source: "http_error", httpStatus: 400, rejection: { reason: "schema", code: "response_format_invalid", keyword: "uniqueItems" }
+    });
+    expect(JSON.stringify(attempts.rows)).not.toContain(canary);
     expect(job.orchestrationPrivate.preparedResponseFailures).toEqual([
       expect.objectContaining({ responseId: "fallback-schema-id", diagnosticCode: "provider_schema_invalid",
         requestBody: requestBodies[0], requestPayloadHash: bodyHash })
@@ -1526,7 +1530,8 @@ integration("response-contract provider failures", () => {
       expect(errors).toHaveBeenCalledWith(expect.objectContaining({
         event: "turn_generation_failure_observed", generationJobId: value.job.id, physicalAttemptId: attempts.rows[0]!.id,
         providerResponseId: "gen-typed-rejection", providerFailureOpenRouterErrorType: type,
-        providerFailureHttpStatus: 200, providerFailureUpstreamStatus: status
+        providerFailureHttpStatus: 200, providerFailureUpstreamStatus: status,
+        providerFailureExplanation: type === "context_length_exceeded" ? "The request exceeds the model's context window." : expect.any(String)
       }));
       expect(requestBodies).toHaveLength(1);
       expect(await authority(value.campaignId)).toEqual(before);
@@ -1536,6 +1541,7 @@ integration("response-contract provider failures", () => {
         providerFailure: { httpStatus: 200, upstreamStatus: status, reason }
       } });
       expect(JSON.stringify(publicJob)).not.toContain("error_type");
+      expect(publicJob.failureDiagnostic?.providerFailure).not.toHaveProperty("rejection");
       if (type !== "refusal") expect(JSON.stringify(publicJob)).not.toContain(type);
       expect(JSON.stringify([attempts.rows, errors.mock.calls, publicJob])).not.toContain(canary);
     } finally {

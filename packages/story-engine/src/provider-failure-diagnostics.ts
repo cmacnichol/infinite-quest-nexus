@@ -1,4 +1,4 @@
-import { openRouterErrorTypeSchema, providerFailureEvidenceSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { providerRejectionKeyword, providerRejectionMessage, providerRejectionSignal, type ProviderRejection, openRouterErrorTypeSchema, providerFailureEvidenceSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 
 const codes = new Set(["rate_limit_exceeded", "provider_overloaded", "provider_unavailable", "in_flight_budget_exhausted", "weight_exceeds_budget", "insufficient_credits", "invalid_api_key", "permission_denied"]);
 const sources = new Set(["openrouter_platform", "upstream_provider", "upstream_provider_shared_pool", "openrouter_in_flight_budget", "openrouter_key_limit", "openrouter_credits"]);
@@ -36,6 +36,56 @@ export function permanentProviderRejection(body: unknown) {
   return null;
 }
 
+/** Use untrusted prose only as a classifier. All retained text comes from the local vocabulary. */
+function rejectionFor(raw: unknown, status: number | null, permanent: ReturnType<typeof permanentProviderRejection>): ProviderRejection | null {
+  const error = record(raw);
+  const code = providerRejectionSignal.safeParse(error.code).data;
+  const type = providerRejectionSignal.safeParse(error.type).data;
+  const signal = code ?? type ?? providerRejectionSignal.safeParse(record(error.metadata).error_type).data;
+  const message = typeof raw === "string" ? raw : typeof error.message === "string" ? error.message : "";
+  const text = message.slice(0, 1024);
+  let reason: ProviderRejection["reason"] | undefined;
+  let keyword: ProviderRejection["keyword"];
+  if (permanent?.code === "provider_account_limit" || status === 402) reason = "quota";
+  else if (permanent?.code === "provider_refusal") reason = "policy";
+  else if (permanent?.code === "provider_invalid_prompt") reason = "prompt";
+  else if (signal === "invalid_api_key" || signal === "authentication_error" || signal === "permission_denied"
+    || signal === "permission_error" || status === 401 || status === 403) reason = "authentication";
+  else if (signal === "rate_limit_error" || signal === "rate_limit_exceeded" || signal === "slow_down" || status === 429) reason = "rate";
+  else if (signal === "model_not_found" || status === 404) reason = "model";
+  else if (signal === "context_length_exceeded") reason = "context";
+  else if (signal === "overloaded_error" || signal === "server_error" || signal === "server_is_overloaded"
+    || signal === "service_unavailable_error" || (status ?? 0) >= 500) reason = "unavailable";
+  else {
+    const match = /(?:unimplemented keys?|unsupported (?:schema )?keyword)\s*:?\s*\[?\s*["'\x60]?([\w$]+)/i.exec(text);
+    keyword = providerRejectionKeyword.safeParse(match?.[1]).data;
+    if (keyword || signal === "invalid_json_schema" || signal === "invalid_schema" || signal === "response_format_invalid"
+      || /invalid schema for response_format|output_config\.format\.schema|unsupported (?:json )?schema/i.test(text)) reason = "schema";
+    else if (signal === "unsupported_response_format" || /response_format(?:\.type)?['"]? (?:must be|is (?:not supported|unsupported))|unsupported response_format/i.test(text)) reason = "format";
+    else if (signal === "unsupported_parameter" || signal === "unsupported_value" || signal === "invalid_value" || signal === "missing_required_parameter") reason = "parameter";
+    else if (signal || status === 400 || status === 422) reason = "invalid";
+  }
+  return reason ? { reason, ...(type ? { type } : {}), ...(code ? { code } : {}), ...(keyword ? { keyword } : {}) } : null;
+}
+
+export function responseFailureEvidence(
+  response: Response, body: unknown, bodyStatus: "parsed" | "absent" | "malformed",
+  source: "http_error" | "sse_error" = "http_error", emittedOutput = false
+): ProviderFailureEvidenceV1 {
+  return captureProviderFailure({
+    source, httpStatus: response.status, headers: response.headers, body, bodyStatus, observedAt: new Date(),
+    knownProviderNames: [], successfulResponseStarted: response.ok, emittedOutput
+  });
+}
+
+export function rejectionSummary(evidence: ProviderFailureEvidenceV1): string {
+  const parts = [evidence.source === "sse_error" ? "Provider stream failed" : "Provider request failed"];
+  if (evidence.httpStatus !== null) parts.push("HTTP " + evidence.httpStatus);
+  if (evidence.upstreamStatus !== null) parts.push("upstream " + evidence.upstreamStatus);
+  const summary = providerRejectionMessage(evidence.rejection);
+  return parts.join(", ") + (summary ? ". " + summary : ".");
+}
+
 export function captureOpenRouterErrorType(frame: unknown): OpenRouterErrorType | null {
   const metadata = record(record(record(frame).error).metadata);
   return openRouterErrorTypeSchema.safeParse(metadata.error_type).data ?? null;
@@ -64,12 +114,14 @@ export function captureProviderFailure(input: {
   const upstreamCode = rejection?.code === "provider_account_limit" ? "insufficient_credits" : values.find(value => typeof value === "string" && codes.has(value)) as ProviderFailureEvidenceV1["upstreamCode"] | undefined;
   const upstreamStatus = status(error.code);
   const effectiveStatus = upstreamStatus ?? status(input.httpStatus);
+  const detail = input.source === "transport_error" ? null : rejectionFor(rawError, effectiveStatus, rejection);
   let reason: ProviderFailureEvidenceV1["reason"] = "unknown";
   if (rejection) reason = rejection.routeFailureReason;
   else if (effectiveStatus === 429 || ["rate_limit_exceeded", "in_flight_budget_exhausted", "weight_exceeds_budget"].includes(upstreamCode ?? "")) reason = "rate_limit";
   else if ([401, 402, 403].includes(effectiveStatus ?? 0) || ["invalid_api_key", "permission_denied", "insufficient_credits"].includes(upstreamCode ?? "")) reason = "authentication";
   else if (effectiveStatus === 404) reason = "model_unavailable";
   else if ((effectiveStatus ?? 0) >= 500 || ["provider_overloaded", "provider_unavailable"].includes(upstreamCode ?? "")) reason = "provider_unavailable";
+  else if (detail?.reason === "schema") reason = "schema_invalid";
   else if (input.source === "transport_error") reason = "ambiguous_transport";
   const limit = counter(input.headers?.get("x-ratelimit-limit") ?? null);
   const remaining = counter(input.headers?.get("x-ratelimit-remaining") ?? null);
@@ -89,10 +141,11 @@ export function captureProviderFailure(input: {
       : /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(retry) ? Date.parse(retry) - input.observedAt.getTime() : NaN;
     if (Number.isSafeInteger(delay) && delay >= 0 && delay <= 86400000) retryAfterMs = delay;
   }
-  const recognized = rejection || upstreamCode || upstreamStatus || providerName || limitSource !== "unknown";
+  const recognized = rejection || detail?.code || detail?.type || detail?.keyword || upstreamCode || upstreamStatus || providerName || limitSource !== "unknown";
   const hasMetadata = Object.keys(error).length > 0;
   const evidence: ProviderFailureEvidenceV1 = {
     version: 1, source: input.source, observedAt: input.observedAt.toISOString(), httpStatus: status(input.httpStatus), upstreamStatus,
+    ...(detail ? { rejection: detail } : {}),
     reason, limitSource, upstreamCode: upstreamCode ?? null, providerName, retryAfterMs,
     retryAt: retryAfterMs === null ? null : new Date(input.observedAt.getTime() + retryAfterMs).toISOString(),
     // OpenRouter documents the reset header but not its units; never infer units from digit count.

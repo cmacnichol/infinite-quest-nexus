@@ -1,4 +1,4 @@
-import { openRouterErrorTypeSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { projectProviderFailureEvidence, openRouterErrorTypeSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 import {
   preparedResponseContractSchema,
   preparedResponseContractV2Schema,
@@ -8,7 +8,7 @@ import {
 } from "../../contracts/src/text-response-format.js";
 import { Ajv } from "ajv";
 import { decodeOpenAiWireOutput, getProviderOutputSchemaV2, isOpenAiWireSchemaVersion, originalProviderSchemaVersion } from "../../contracts/src/provider-output-schema.js";
-import { permanentProviderRejection } from "./provider-failure-diagnostics.js";
+import { permanentProviderRejection, rejectionSummary } from "./provider-failure-diagnostics.js";
 import { getProviderOutputSchema } from "./provider-output-schema.js";
 import type { PhysicalAttemptUsage } from "./preset-route-execution.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
@@ -58,9 +58,9 @@ export class PreparedResponseContractError extends Error {
     observedUsage?: PhysicalAttemptUsage;
     observedReportedCost?: Readonly<{ amount: string; currency: string }> | null;
   } = {}) {
-    super("The provider response could not be used for the prepared response contract.");
+    const providerFailure = projectProviderFailureEvidence(details.providerFailure ?? (error as { providerFailure?: unknown } | null)?.providerFailure);
+    super(providerFailure?.rejection ? rejectionSummary(providerFailure) : "The provider response could not be used for the prepared response contract.");
     this.name = "PreparedResponseContractError";
-    const providerFailure = details.providerFailure ?? (error as { providerFailure?: ProviderFailureEvidenceV1 } | null)?.providerFailure;
     if (providerFailure) this.providerFailure = providerFailure;
     this.openRouterErrorType = openRouterErrorTypeSchema.safeParse(details.openRouterErrorType).data ?? null;
     Object.assign(this, error && typeof error === "object" ? {

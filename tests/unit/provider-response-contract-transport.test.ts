@@ -65,6 +65,40 @@ function sse(chunks: string[], terminalError?: Error): ReadableStream<Uint8Array
 }
 
 describe("prepared response-contract transport", () => {
+  it.each([
+    JSON.stringify({ error: { type: "invalid_request_error", message: 'Unimplemented keys: ["uniqueItems"] private prompt' } }),
+    'Unimplemented keys: ["uniqueItems"]\r\nAuthorization: Bearer canary-key'
+  ])("preserves a safe reason for rejected Chat schemas across wrapping", async body => {
+    const { error } = await failure("json_schema", new Response(body, { status: 400, headers: { "x-request-id": "req_01" } }));
+    expect(error.message).toContain("HTTP 400");
+    expect(error.message).toContain("uniqueItems");
+    expect(error.providerFailure).toMatchObject({ reason: "schema_invalid", rejection: { keyword: "uniqueItems" } });
+    expect(error).toMatchObject({ responseId: null, providerRequestId: "req_01" });
+    expect([error.message, error.cause.message, JSON.stringify(error.providerFailure)].join(" ")).not.toMatch(/private prompt|canary-key|Authorization/);
+  });
+  it.each(["lmstudio", "openai", "anthropic", "openai_compatible"] as const)("does not echo unrecognized %s error bodies", async providerType => {
+    const fetcher = vi.fn(async () => new Response("<html>private prompt\r\nAuthorization: Bearer canary-key</html>", { status: 400 }));
+    const error = await callTextProvider({ ...profile, providerType, apiKey: "canary-key" }, {
+      systemPrompt: "private prompt", input: "private input", responseFormatFallback: "forbid"
+    }, transport(fetcher as typeof fetch)).catch(cause => cause);
+    expect(error.message).toBe("Provider request failed, HTTP 400. The provider rejected the request.");
+    expect(JSON.stringify(error)).not.toMatch(/private prompt|canary-key|Authorization/);
+  });
+
+  it.each(["lmstudio", "openai", "anthropic", "openai_compatible"] as const)("keeps %s SSE reasons and status without upstream text", async providerType => {
+    const errorData = { type: "invalid_request_error", code: "invalid_json_schema", message: "private input, Bearer canary-key" };
+    const event = providerType === "openai" ? { ...errorData, type: "error" } : { type: "error", error: errorData };
+    const fetcher = vi.fn(async () => new Response("data: " + JSON.stringify(event) + "\n\n", {
+      headers: { "content-type": "text/event-stream" }
+    }));
+    const error = await callTextProvider({ ...profile, providerType, apiKey: "canary-key" }, {
+      systemPrompt: "private prompt", input: "private input", onChunk: vi.fn()
+    }, transport(fetcher as typeof fetch)).catch(cause => cause);
+    expect(error.providerFailure).toMatchObject({ source: "sse_error", httpStatus: 200, rejection: { code: "invalid_json_schema" } });
+    expect(error.message).toContain("invalid_json_schema");
+    expect(error.message).not.toMatch(/private input|canary-key/);
+  });
+
   it.each(["https://lm.example", "https://lm.example/api/v1"])("sends the exact structured request to LM Studio at %s", async (baseUrl) => {
     const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       expect(String(url)).toBe("https://lm.example/v1/chat/completions");
@@ -487,10 +521,12 @@ describe("Anthropic response contracts", () => {
     const error: any = await callTextProvider(anthropic, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2-anthropic-wire") }, transport(fetcher as typeof fetch))
       .catch((caught: unknown) => caught);
     expect(error).toMatchObject({
-      name: "PreparedResponseContractError", diagnosticCode: "provider_schema_unsupported", statusCode: 400, responseId: "req_01",
+      name: "PreparedResponseContractError", diagnosticCode: "provider_schema_unsupported", statusCode: 400, providerRequestId: "req_01", responseId: null,
       preparedRequest: { body: expect.any(String), payloadHash: expect.any(String) }
     });
+    expect(error.message).toContain("output schema");
     expect(error.message).not.toContain("too complex");
+    expect(error.cause.message).not.toContain("too complex");
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
@@ -732,7 +768,9 @@ describe("OpenAI response contracts", () => {
       name: "PreparedResponseContractError", diagnosticCode: "provider_schema_unsupported", statusCode: 400, providerRequestId: "req_01", responseId: null,
       preparedRequest: { body: expect.any(String), payloadHash: expect.any(String) }
     });
+    expect(error.message).toContain("invalid_json_schema");
     expect(error.message).not.toContain("too deep");
+    expect(error.cause.message).not.toContain("too deep");
     expect(fetcher).toHaveBeenCalledOnce();
   });
 

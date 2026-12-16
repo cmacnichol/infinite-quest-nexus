@@ -169,8 +169,9 @@ for (const width of [1280, 390]) test(`provider model groups keep retirement ind
     { id: "audio", displayName: "Audio only", textOutputUnsupported: true }
   ];
   let failureCode = "";
+  let rejection: Record<string, string> = {};
   await page.route("**/api/v1/providers/*/models?*", route => failureCode
-    ? route.fulfill({ status: 502, json: { code: failureCode, message: "Private message" } })
+    ? route.fulfill({ status: 502, json: { code: failureCode, message: "Private message", details: { httpStatus: 429, rejection } } })
     : route.fulfill({ json: { models } }));
   await page.setViewportSize({ width, height: width < 600 ? 900 : 1100 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
@@ -211,6 +212,17 @@ for (const width of [1280, 390]) test(`provider model groups keep retirement ind
     await expect(inventory).not.toContainText("Private message");
     if (code !== "unrecognized_error") await expect(inventory).toContainText(reason);
   }
+  failureCode = "provider_request_rejected";
+  rejection = { reason: "rate", code: "rate_limit_exceeded" };
+  await dialog.locator("#refreshProviderModelDialog").click();
+  await expect(status).toContainText("HTTP 429");
+  await expect(inventory).toContainText("The provider rate limit was reached.");
+  await expect(status).not.toContainText("Private message");
+  await captureEvidence(page, { path: `test-results/provider-safe-diagnostics/rejection-${width}.png`, animations: "disabled" });
+  rejection = { reason: "rate", code: "Private message" };
+  await dialog.locator("#refreshProviderModelDialog").click();
+  await expect(status).toContainText("Check the endpoint and credentials");
+  await expect(status).not.toContainText("Private message");
   await page.keyboard.press("Escape");
   await expect(field).toHaveValue("safe-model");
   await expect(page.locator("#providerContextTokens")).toHaveValue("32768");
