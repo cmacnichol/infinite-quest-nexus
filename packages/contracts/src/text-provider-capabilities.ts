@@ -46,8 +46,9 @@ export type TextProviderCapabilities = Readonly<{
    * Where the cost of a call comes from. `reported`: the cost the provider sends with a response, recorded only when
    * it sends one. `entered`: the provider publishes no prices, so the user enters prices per model on the profile
    * (`configuration.modelPrices`) and the cost is computed from them and the reported usage. `none`: no cost.
+   * `listed`: prefer a reported charge, otherwise use the serving model's published prices and reported usage.
    */
-  prices: "reported" | "entered" | "none";
+  prices: "reported" | "entered" | "listed" | "none";
   /**
    * How this type writes a Chat Completions request from dialect revision 2 on: the field that limits output tokens,
    * and whether a streamed request asks for usage with `stream_options.include_usage`. Revision 1 writes `max_tokens`
@@ -107,7 +108,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
-    prices: "reported",
+    prices: "listed",
     chatCompletions: chatCompletionsUnchanged
   },
   anthropic: {

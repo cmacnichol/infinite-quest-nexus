@@ -11,7 +11,9 @@ Open **Settings → Providers** to manage the current user's provider profiles. 
 | OpenAI | Story text | Responses API with a [project-scoped key](#openai-project-keys) |
 | OpenAI-compatible | Text, embeddings, or images | Capability depends on the selected endpoint |
 
-Turn cost comes from the provider. OpenRouter, and an OpenAI-compatible or Manifest endpoint that does the same, reports the cost of each response, and Nexus records it. Anthropic and OpenAI report none and list no prices, so an Anthropic or OpenAI profile takes prices you enter for each model; see [Model prices](../nexus-guide/providers/text.md#model-prices). LM Studio has no cost.
+Nexus records response costs from OpenRouter, OpenAI-compatible endpoints and Manifest when available. For Anthropic and OpenAI, enter [model prices](../nexus-guide/providers/text.md#model-prices) on the profile. LM Studio has no cost.
+
+The Manifest model picker shows listed input and output prices in USD per million tokens. When the gateway omits the charge, Nexus uses the serving model's exact listing and reported token counts. A missing price or missing usage leaves the cost unknown. This can happen with a custom route or a streamed response. See the [model picker](../review/assets/manifest-pricing/inventory.png) and [Story recovery details](../review/assets/manifest-pricing/usage-missing.png).
 
 Create separate profiles for **Story text**, **Chronicle embeddings**, and
 **Illustrations**. The Turn intent classification role is retired; new Story

@@ -116,6 +116,18 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       rawMetadata: { model: returnedModel ?? "", provider: returnedProviderRoute ?? "" }
     };
   }
+  function chatUsage(usage: unknown) {
+    const observedUsage = observedProviderUsage(usage);
+    if (profile.providerType !== "manifest" || !observedUsage) return resultUsage({ observedUsage });
+    const source = usage as { total_tokens?: unknown; prompt_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown } };
+    const details = source.prompt_tokens_details;
+    const invalid = (source.total_tokens !== undefined && (observedUsage.totalTokens === undefined
+      || (observedUsage.inputTokens !== undefined && observedUsage.outputTokens !== undefined
+        && observedUsage.totalTokens !== observedUsage.inputTokens + observedUsage.outputTokens)))
+      || (details?.cached_tokens !== undefined && observedUsage.cachedInputTokens === undefined)
+      || (details?.cache_write_tokens !== undefined && observedUsage.cacheWriteInputTokens === undefined);
+    return resultUsage({ observedUsage, ...(invalid ? { invalidPricingCounts: true } : {}) });
+  }
   let rejectedUsage: unknown;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
@@ -242,10 +254,15 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     if (checkModels) {
       evidence.returnedModel = observedOpenAiStreamModel(profile, allData.map(item => item.model));
     }
-    const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
+    // A gateway charge and the final token counts can arrive in different frames.
+    const streamUsage = allData.findLast(item => profile.providerType === "manifest"
+      ? observedProviderUsage(item.usage) : item.usage)?.usage ?? finalData.usage;
+    const streamCost = profile.providerType === "manifest"
+      ? reportedProviderCost(allData.findLast(item => reportedProviderCost(item.usage))?.usage)
+      : reportedProviderCost(streamUsage);
     // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
     if (prefix?.failure) throw prefix.failure;
-    if (refused) throw refusalError(streamUsage);
+    if (refused) throw Object.assign(refusalError(streamUsage), { observedReportedCost: streamCost });
     const sseError = rejectedFrame ?? allData.find(isStreamFailure);
     if (sseError) {
       providerFailure = capture("sse_error", sseError, "parsed");
@@ -253,14 +270,14 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       const rejected = gateway ?? permanentProviderError(sseError);
       if (rejected) throw Object.assign(rejected, { ...evidence, providerFailure: rejected.providerFailure ?? providerFailure,
         diagnosticCode: rejected.code === "provider_refusal" ? "provider_refusal" : null,
-        observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
+        observedUsage: observedProviderUsage(streamUsage), observedReportedCost: streamCost });
       const error = request.responseContract
         ? new Error("Provider returned an SSE error event for the prepared response contract.")
         : streamFailureError(sseError, providerFailure);
       Object.assign(error, {
         ...evidence, providerFailure,
         ...(request.responseContract ? { responseFormatDiagnosticCode: classifyResponseFormatFailure(200, sseError) } : {}),
-        observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage)
+        observedUsage: observedProviderUsage(streamUsage), observedReportedCost: streamCost
       });
       throw error;
     }
@@ -269,7 +286,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       const error = request.responseContract
         ? new Error("Provider stream ended before the prepared response contract completed.")
         : incompleteStreamError();
-      Object.assign(error, { ...evidence, observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
+      Object.assign(error, { ...evidence, observedUsage: observedProviderUsage(streamUsage), observedReportedCost: streamCost });
       throw error;
     }
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
@@ -285,7 +302,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
           ...evidence, routeFailureReason: "invalid_identity", retryable: false,
           returnedModel: safeObservedIdentity(modelChange?.model) ?? evidence.returnedModel,
           returnedProviderRoute: safeObservedIdentity(routeChange?.provider) ?? evidence.returnedProviderRoute,
-          observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage)
+          observedUsage: observedProviderUsage(streamUsage), observedReportedCost: streamCost
         });
       }
     }
@@ -300,8 +317,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       returnedModel: checkModels ? evidence.returnedModel
         : safeObservedIdentity(allData.map((item) => item.model).find(Boolean)) ?? safeObservedIdentity(finalData.model),
       returnedProviderRoute: safeObservedIdentity(allData.map((item) => item.provider).find(Boolean)) ?? safeObservedIdentity(finalData.provider),
-      ...resultUsage({ observedUsage: observedProviderUsage(streamUsage) }),
-      reportedCost: reportedProviderCost(streamUsage),
+      ...chatUsage(streamUsage),
+      reportedCost: streamCost,
       rawMetadata: { model: modelInstanceId, provider: finalData.provider || "" },
       ...served(evidence.returnedModel, evidence.returnedProviderRoute),
       preparedRequest: { body: prepared.body, payloadHash: prepared.payloadHash }
@@ -327,7 +344,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     modelInstanceId: profile.providerType === "openai_compatible" ? safeObservedIdentity(data.model) ?? "" : String(data.model || profile.model),
     returnedModel: safeObservedIdentity(data.model),
     returnedProviderRoute: safeObservedIdentity(data.provider),
-    ...resultUsage({ observedUsage: observedProviderUsage(data.usage) }),
+    ...chatUsage(data.usage),
     reportedCost: reportedProviderCost(data.usage),
     rawMetadata: { model: data.model || "", provider: data.provider || "" },
     ...served(evidence.returnedModel, evidence.returnedProviderRoute),

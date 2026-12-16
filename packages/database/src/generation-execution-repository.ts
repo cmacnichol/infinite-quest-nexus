@@ -647,6 +647,7 @@ export type GenerationOrchestrationState = {
     requestBody: string;
     requestPayloadHash: string;
     response: ProviderResult;
+    manifestUsageReported?: boolean;
     sentFactIds: readonly string[];
     providerConfigurationHash: string;
     contextFingerprint: string;
@@ -1787,6 +1788,8 @@ async function commitAcceptedTurn(
           ? { manifestRouting: manifestRoutingSchema.parse(response.manifestRouting) } : {}),
         responseId: response.responseId,
         usage: response.usage,
+        ...(provider.providerType === "manifest" && typeof response.usageReported === "boolean"
+          ? { usageReported: response.usageReported } : {}),
         promptProtocolVersion: job.prompt_protocol_version,
         generationPolicy: job.generation_policy,
         contextFingerprint: input.contextFingerprint,

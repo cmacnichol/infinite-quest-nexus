@@ -8,6 +8,7 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const boundedIdentifier = z.string().trim().min(1).max(256);
 const projectionBaseShape = {
   manifestRouting: manifestRoutingSchema.optional(),
+  usageReported: z.boolean().optional(),
   savedPolicy: z.enum(["legacy", "auto", "required", "unknown"]),
   effectiveMode: z.enum(["legacy", "json_object", "json_schema", "unavailable", "unknown"]),
   schemaVersion: boundedIdentifier.nullable(),
@@ -81,6 +82,7 @@ function projectV2(source: Record<string, unknown>, queued: Record<string, unkno
   const manifestRouting = manifestRoutingSchema.safeParse(source.manifestRouting).data;
   const base = {
     ...(manifestRouting ? { manifestRouting } : {}),
+    ...(typeof source.usageReported === "boolean" ? { usageReported: source.usageReported } : {}),
     version: 2 as const, savedPolicy: queued.policy === "required" ? "required" as const : "unknown" as const,
     schemaVersion: null, schemaHash: null, operation: null, streaming: null,
     requestedSelection: null, assurance: null, actualServedIdentity: { status: "unknown" as const, model: null, providerRoute: null },
@@ -150,6 +152,7 @@ export function projectGenerationResponseFormat(value: unknown): GenerationRespo
   const manifestRouting = manifestRoutingSchema.safeParse(source.manifestRouting).data;
   const base = {
     ...(manifestRouting ? { manifestRouting } : {}),
+    ...(typeof source.usageReported === "boolean" ? { usageReported: source.usageReported } : {}),
     version: 1 as const, savedPolicy, schemaVersion: null, schemaHash: null, operation: null,
     streaming: null, requestedModel: null, returnedModel: null, returnedRoute: null, diagnosticCode: null, preflightDiagnostic: null
   };

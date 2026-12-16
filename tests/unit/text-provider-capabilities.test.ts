@@ -144,6 +144,7 @@ describe("text provider capability declarations", () => {
       expect(takesEnteredPrices(providerType), providerType).toBe(providerType === "anthropic" || providerType === "openai");
     }
     expect(textProviderCapabilities("openrouter")?.prices).toBe("reported");
+    expect(textProviderCapabilities("manifest")?.prices).toBe("listed");
     expect(textProviderCapabilities("lmstudio")?.prices).toBe("none");
   });
 
