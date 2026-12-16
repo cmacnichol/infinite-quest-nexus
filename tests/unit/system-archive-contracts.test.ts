@@ -449,6 +449,28 @@ describe("System Archive contracts", () => {
     }
   });
 
+  it.each([1, 2, 3])("preserves full provider model identifiers in archive records v%i", (formatVersion) => {
+    const createdAt = "2026-08-25T12:00:00.123Z";
+    const provider = (selectedModel: string, defaultModel = selectedModel) => ({
+      domain: "providers", formatVersion, sourceId: providerId,
+      record: {
+        ...validProviderRecord, selectedModel,
+        ...(formatVersion === 1 ? {} : { authority: {
+          providerType: "openai_compatible", providerRole: "text", defaultModel,
+          contextWindowTokens: 32_768, maxOutputTokens: 4_096, temperature: 0.8, configuration: {},
+          requestTimeoutMs: 300_000, enabled: true, isDefault: false, createdAt, updatedAt: createdAt
+        } })
+      }
+    });
+    for (const length of [300, 301, 500]) {
+      const record = provider("a".repeat(length));
+      expect(systemRecordEnvelopeSchema.parse(record)).toMatchObject(record);
+    }
+    const tooLong = "x".repeat(501);
+    expect(systemRecordEnvelopeSchema.safeParse(provider(tooLong, "valid")).success).toBe(false);
+    if (formatVersion !== 1) expect(systemRecordEnvelopeSchema.safeParse(provider("valid", tooLong)).success).toBe(false);
+  });
+
   it("refuses unsafe provider base URLs at the System Archive boundary", () => {
     for (const baseUrl of ["https://user:private@example.test/v1", "https://example.test/?key=private", "https://example.test/#private"]) {
       const result = systemRecordEnvelopeSchema.safeParse({

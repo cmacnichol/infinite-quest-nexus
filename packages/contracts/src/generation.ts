@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
-import { selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
+import { MAX_PROVIDER_MODEL_ID_LENGTH, selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
 import { generationResponseFormatProjectionSchema } from "./generation-response-format-projection.js";
 export {
   canonicalFactUpdateSchema,
@@ -41,7 +41,7 @@ export const providerProfileInputSchema = z.object({
   providerType: providerTypeSchema,
   providerRole: providerRoleSchema.default("text"),
   baseUrl: providerBaseUrlSchema,
-  defaultModel: z.string().trim().max(500).default(""),
+  defaultModel: z.string().trim().max(MAX_PROVIDER_MODEL_ID_LENGTH).default(""),
   textSelection: textModelSelectionSchema.optional(),
   contextWindowTokens: z.coerce.number().int().min(1024).max(4_000_000).default(32768),
   maxOutputTokens: z.coerce.number().int().min(128).max(262144).default(4096),
@@ -84,7 +84,7 @@ export const providerProfileInputSchema = z.object({
 export const providerProfileUpdateSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   baseUrl: providerBaseUrlSchema.optional(),
-  defaultModel: z.string().trim().max(500).optional(),
+  defaultModel: z.string().trim().max(MAX_PROVIDER_MODEL_ID_LENGTH).optional(),
   textSelection: textModelSelectionSchema.optional(),
   contextWindowTokens: z.coerce.number().int().min(1024).max(4_000_000).optional(),
   maxOutputTokens: z.coerce.number().int().min(128).max(262144).optional(),

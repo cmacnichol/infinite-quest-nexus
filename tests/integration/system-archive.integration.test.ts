@@ -2234,7 +2234,23 @@ integration("deterministic owner-wide System Archive export", () => {
     expect(await writer.unpublishedArtifactCount()).toBe(0);
   });
 
-  it("removes recursive secret and capability authority from export bytes and restored rows", async () => {
+  it("round-trips model IDs, prices and cost history while excluding secrets and capabilities", async () => {
+    const prefix = "a".repeat(300);
+    const models = [prefix, prefix + "b", prefix + "c".repeat(200)];
+    const modelPrices = Object.fromEntries(models.map((model, index) => [
+      model, { input: "0.00000" + (index + 1), output: "0.000005" }
+    ]));
+    for (const modelId of models) {
+      await pool.query(
+        `INSERT INTO provider_profiles (
+           owner_user_id,name,provider_type,provider_role,base_url,default_model,text_selection,
+           configuration,encrypted_api_key,credential_nonce,credential_auth_tag,credential_key_version
+         ) VALUES ($1,$2,'openai_compatible','text','https://portable.invalid/v1',$3,$4::jsonb,
+                   $5::jsonb,'excluded-model-credential','nonce','tag',1)`,
+        [ownerUserId, "Gateway " + modelId.length, modelId, JSON.stringify({ kind: "model", modelId }),
+          JSON.stringify({ modelPrices })],
+      );
+    }
     const sentinel = "second-final-capability-sentinel";
     const artifactUrlSentinel = "artifact-url-authority-sentinel";
     const providerResponseSentinel = "provider-response-authority-sentinel";
@@ -2281,9 +2297,9 @@ integration("deterministic owner-wide System Archive export", () => {
     );
     await pool.query(
       `UPDATE provider_cost_events
-          SET usage_metadata=$2::jsonb,provider_response_id=$3
+          SET usage_metadata=$2::jsonb,provider_response_id=$3,requested_model=$4,resolved_model=$5
         WHERE campaign_id=$1`,
-      [campaignId, JSON.stringify(excludedAuthority), providerResponseSentinel],
+      [campaignId, JSON.stringify(excludedAuthority), providerResponseSentinel, models[1], models[2]],
     );
     await pool.query(
       "UPDATE activity_events SET details=$2::jsonb WHERE campaign_id=$1",
@@ -2299,6 +2315,7 @@ integration("deterministic owner-wide System Archive export", () => {
     expect(serialized).not.toContain(sentinel);
     expect(serialized).not.toContain(artifactUrlSentinel);
     expect(serialized).not.toContain(providerResponseSentinel);
+    expect(serialized).not.toContain("excluded-model-credential");
     expect(serialized).toContain('"markdown":"retained"');
     expect(serialized).toContain('"artifactLore":"retained"');
 
@@ -2357,8 +2374,19 @@ integration("deterministic owner-wide System Archive export", () => {
       mechanics: { nested: [{}], safe: { markdown: "retained" } },
       providerResponseId: null,
     });
+    await expect(pool.query(
+      `SELECT default_model,text_selection,configuration,enabled,encrypted_api_key
+         FROM provider_profiles WHERE owner_user_id=$1 AND name LIKE 'Gateway %' ORDER BY name`,
+      [ownerUserId],
+    )).resolves.toMatchObject({ rows: models.map((modelId) => ({
+      default_model: modelId, text_selection: { kind: "model", modelId },
+      configuration: { modelPrices }, enabled: false, encrypted_api_key: null
+    })) });
+    await expect(pool.query(
+      "SELECT requested_model,resolved_model FROM provider_cost_events WHERE campaign_id=$1", [campaignId],
+    )).resolves.toMatchObject({ rows: [{ requested_model: models[1], resolved_model: models[2] }] });
     await expect(pool.query<{ configuration: Record<string, unknown> }>(
-      "SELECT configuration FROM provider_profiles WHERE owner_user_id=$1", [ownerUserId]
+      "SELECT configuration FROM provider_profiles WHERE owner_user_id=$1 AND name='Portable text'", [ownerUserId]
     )).resolves.toMatchObject({ rows: [{ configuration: {
       retryLimit: 2,
       modelPrices: { "story-model": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" } },

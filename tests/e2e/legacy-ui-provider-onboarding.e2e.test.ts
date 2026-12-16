@@ -281,6 +281,51 @@ test("provider profiles keep endpoint credentials scoped to their selected role"
   expect(api.requests.some(({ path }) => /generations|\/turns(?:\/|$)/.test(path))).toBe(false);
 });
 
+test("refreshing a saved model never substitutes another model or rewrites its limits", async ({ page }) => {
+  const profile = providerFixture({
+    contextWindowTokens: 131072, maxOutputTokens: 70000,
+    configuration: { textResponseFormatPolicy: "auto" },
+    responseFormatCapability: verifiedStoryCapability(now, "2026-10-04T12:00:00.000Z")
+  });
+  const inventory = ["other/smaller-model"];
+  const api = await installProviderApi(page, { providers: [profile], inventoryModelIds: inventory });
+  await page.clock.install({ time: new Date(now) });
+  await page.setViewportSize({ width: 1440, height: 1440 });
+  await page.goto(`${origin}/nexus/index.html#providers`);
+  const edit = async () => {
+    await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+    await page.locator("#providerAdvancedSettings > summary").click();
+  };
+  const expectDraft = async () => {
+    await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/story-model");
+    await expect(page.locator("#providerContextTokens")).toHaveValue("131072");
+    await expect(page.locator("#providerOutputTokens")).toHaveValue("70000");
+    await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("auto");
+  };
+  await edit();
+  const evidence = page.locator("#providerResponseFormatCapability");
+  const originalEvidence = await evidence.innerText();
+  for (const ids of [["other/smaller-model"], [], ["vendor/story-model"]]) {
+    inventory.splice(0, inventory.length, ...ids);
+    await page.locator("#refreshProviderModels").click();
+    await expect(page.locator("#providerModelPickerStatus")).toContainText(`${ids.length} model entr`);
+    await page.locator("#closeProviderModelDialog").click();
+    await expectDraft();
+    await expect(evidence).toHaveText(originalEvidence);
+  }
+  await captureEvidence(page, { path: "test-results/provider-model-persistence/legacy-preserved.png", animations: "disabled" });
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(requiredItem(api.writes, 0).body).toMatchObject({
+    defaultModel: "vendor/story-model", contextWindowTokens: 131072, maxOutputTokens: 70000,
+    textSelection: { kind: "model", modelId: "vendor/story-model" },
+    configuration: { textResponseFormatPolicy: "auto" }
+  });
+  await page.reload();
+  await edit();
+  await expectDraft();
+});
+
 test("explicit model inventory retry preserves the unsaved provider draft", async ({ page }) => {
   const api = await installProviderApi(page, { failFirstInventory: true });
   await openNewProvider(page);
@@ -307,6 +352,10 @@ test("explicit model inventory retry preserves the unsaved provider draft", asyn
   await page.locator("#refreshProviderModelDialog").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("1 model entry found");
   await expect(page.locator("#providerModelPickerList .provider-model-state")).toHaveText("Active");
+  await expect(page.locator("#providerDefaultModel")).toHaveValue("");
+  await expect(page.locator("#providerContextTokens")).toHaveValue("100000");
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("70000");
+  await page.getByRole("button", { name: /Synthetic story model/ }).click();
   await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/discovered-story");
   // The model's 65,536-token window has to leave room for the prompt.
   await expect(page.locator("#providerOutputTokens")).toHaveValue("65023");

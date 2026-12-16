@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
-import { selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
+import { MAX_PROVIDER_MODEL_ID_LENGTH, selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
 import {
   archiveAssetRecordSchema,
   archiveErrorCodeSchema,
@@ -61,7 +61,7 @@ export const systemPortableProviderSchema = z.object({
   kind: providerRoleSchema,
   displayName: boundedStringSchema(200),
   baseUrl: providerBaseUrlSchema.max(2_000).nullable(),
-  selectedModel: boundedStringSchema(300).nullable(),
+  selectedModel: boundedStringSchema(MAX_PROVIDER_MODEL_ID_LENGTH).nullable(),
   contextWindow: nonnegativeSafeIntegerSchema.nullable(),
   timeoutMs: nonnegativeSafeIntegerSchema.nullable(),
   retryLimit: nonnegativeSafeIntegerSchema.nullable(),
@@ -911,7 +911,7 @@ const systemPortableProviderV2Schema = systemPortableProviderSchema.safeExtend({
   authority: z.object({
     providerType: providerTypeSchema,
     providerRole: providerRoleSchema,
-    defaultModel: z.string().max(300),
+    defaultModel: z.string().max(MAX_PROVIDER_MODEL_ID_LENGTH),
     textSelection: textModelSelectionSchema.nullable().optional(),
     contextWindowTokens: nonnegativeSafeIntegerSchema,
     maxOutputTokens: nonnegativeSafeIntegerSchema,
@@ -1161,8 +1161,8 @@ const systemCostEventRecordV2Schema = z.object({
     providerType: providerTypeSchema,
     category: z.enum(["story", "image", "memory"]),
     operation: nonBlankStringSchema(300),
-    requestedModel: z.string().max(300).nullable(),
-    resolvedModel: z.string().max(300).nullable(),
+    requestedModel: z.string().max(MAX_PROVIDER_MODEL_ID_LENGTH).nullable(),
+    resolvedModel: z.string().max(MAX_PROVIDER_MODEL_ID_LENGTH).nullable(),
     amount: z.string().regex(/^-?\d+(?:\.\d+)?$/),
     currency: nonBlankStringSchema(20),
     usageMetadata: portableJsonObjectSchema,

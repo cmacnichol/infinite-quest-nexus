@@ -67,6 +67,16 @@ export function mountProviderEditor(root, ports) {
     return profile && profile.providerType === elements.providerType.value && profile.providerRole === elements.providerRole.value
       && profile.baseUrl === elements.providerBaseUrl.value.trim();
   }
+  function restoreConfiguredLimits(destinationChanged) {
+    if (elements.providerContextTokens.readOnly) {
+      elements.providerContextTokens.value = destinationChanged ? "32768" : editableContext ?? elements.providerContextTokens.value;
+    }
+    if (clampedOutput && elements.providerOutputTokens.value === clampedOutput.effective) {
+      elements.providerOutputTokens.value = clampedOutput.configured;
+    }
+    editableContext = null;
+    clampedOutput = null;
+  }
   function invalidateInventory(destinationChanged) {
     inventoryRequest?.abort();
     inventoryRequest = null;
@@ -85,14 +95,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerCustomModel.value = "";
     elements.refreshProviderModels.disabled = false;
     elements.refreshProviderModelDialog.disabled = false;
-    if (elements.providerContextTokens.readOnly) {
-      elements.providerContextTokens.value = destinationChanged ? "32768" : editableContext ?? elements.providerContextTokens.value;
-    }
-    if (clampedOutput && elements.providerOutputTokens.value === clampedOutput.effective) {
-      elements.providerOutputTokens.value = clampedOutput.configured;
-    }
-    editableContext = null;
-    clampedOutput = null;
+    restoreConfiguredLimits(destinationChanged);
     applyProfileModelContext();
     if (hadInventory) {
       for (const {input, min, max, step} of rangeDefaults) { input.min = min; input.max = max; input.step = step; }
@@ -715,7 +718,7 @@ export function mountProviderEditor(root, ports) {
     discoveredProfileModels = [];
     elements.providerModelPickerList.replaceChildren();
     elements.providerContextTokens.readOnly = false;
-    elements.providerContextSource.textContent = "Editable until model discovery supplies a context length.";
+    elements.providerContextSource.textContent = "Choose a listed model to apply its advertised context length.";
     elements.providerContextSource.className = "field-note";
     initializeProviderSelectionEditor();
     syncProviderRoleSettings();
@@ -1092,7 +1095,8 @@ export function mountProviderEditor(root, ports) {
     elements.saveProvider.textContent = "Save changes";
     elements.cancelProviderEdit.classList.remove("hidden");
     discoveredProfileModels = [];
-    responseFormatCapabilityProfile = provider.responseFormatCapability || null;
+    responseFormatCapabilityProfile = provider.responseFormatCapability?.model === provider.defaultModel
+      ? provider.responseFormatCapability : null;
     elements.providerModelPickerList.replaceChildren();
     initializeProviderSelectionEditor(provider);
     elements.providerAdvancedSettings.open = false;
@@ -1179,7 +1183,6 @@ export function mountProviderEditor(root, ports) {
     inventoryRequest = request;
     const sequence = ++responseFormatCapabilitySequence;
     const identity = responseFormatCapabilityIdentity();
-    clearResponseFormatCapability();
     elements.refreshProviderModels.disabled = true;
     elements.refreshProviderModelDialog.disabled = true;
     providerMessage("Discovering models from this provider profile…");
@@ -1207,33 +1210,23 @@ export function mountProviderEditor(root, ports) {
             isDefault: elements.providerIsDefault.checked,
             configuration: providerConfigurationFromForm(existingConfig)
       }, request.signal);
-      if (request.signal.aborted || sequence !== responseFormatCapabilitySequence - 1 || identity !== responseFormatCapabilityIdentity()) return;
+      if (request.signal.aborted || sequence !== responseFormatCapabilitySequence || identity !== responseFormatCapabilityIdentity()) return;
       discoveredProfileModels = result.models || [];
       discoveredProfileModelsIdentity = identity;
-      const orderedModels = [...discoveredProfileModels].sort((left, right) => Number(right.loaded) - Number(left.loaded) || left.displayName.localeCompare(right.displayName));
+      // Refresh evidence for the saved identity. Only an explicit choice changes the draft.
       const current = elements.providerDefaultModel.value.trim();
-      const selected = orderedModels.find((model) => profileModelValue(model) === current || model.id === current)
-        || orderedModels.find((model) => model.loaded)
-        || orderedModels[0]
-        || null;
-      if (selected) {
-        const value = profileModelValue(selected);
-        elements.providerDefaultModel.value = value;
-        applySogniSdkModelOptions(selected);
+      const selected = discoveredProfileModels.find(model => profileModelValue(model) === current);
+      if (useStoredProfile && storedProfileMatchesResponseFormatIdentity()
+        && selected?.responseFormatCapability?.model === current) {
+        responseFormatCapabilityProfile = selected.responseFormatCapability;
+        renderResponseFormatCapability(responseFormatCapabilityProfile, identity);
       }
-      const responseFormatIdentityMatches = discoveredProfileModelsIdentity === responseFormatCapabilityIdentity() && storedProfileMatchesResponseFormatIdentity();
-      const selectedCapability = responseFormatIdentityMatches
-        ? selected?.responseFormatCapability || (responseFormatCapabilityProfile?.model === elements.providerDefaultModel.value ? responseFormatCapabilityProfile : null)
-        : null;
-      renderResponseFormatCapability(selectedCapability, identity);
-      applyProfileModelContext();
       renderProviderModelPicker();
       elements.providerModelPickerStatus.textContent = `${discoveredProfileModels.length} model entr${discoveredProfileModels.length === 1 ? "y" : "ies"} found. Active models are listed first.`;
       elements.providerModelPickerStatus.className = "status success";
       providerMessage(`${discoveredProfileModels.length} model entr${discoveredProfileModels.length === 1 ? "y" : "ies"} found. Select one from Default model and save the profile.`, "success");
     } catch (error) {
-      if (request.signal.aborted || sequence !== responseFormatCapabilitySequence - 1 || identity !== responseFormatCapabilityIdentity()) return;
-      clearResponseFormatCapability();
+      if (request.signal.aborted || sequence !== responseFormatCapabilitySequence || identity !== responseFormatCapabilityIdentity()) return;
       const message = "Model inventory is unavailable. Check the endpoint and credentials, then refresh.";
       providerMessage(message, "error");
       elements.providerModelPickerStatus.textContent = message;
@@ -1258,9 +1251,14 @@ export function mountProviderEditor(root, ports) {
       setProviderSelectionState({ type: "modelDraftChanged", modelId: value, responseFormatPolicy: policy });
     }
     clearResponseFormatCapability();
-    if (discoveredProfileModelsIdentity === responseFormatCapabilityIdentity() && storedProfileMatchesResponseFormatIdentity()) renderResponseFormatCapability(discoveredProfileModels.find((item) => profileModelValue(item) === value || item.id === value)?.responseFormatCapability);
+    const model = discoveredProfileModels.find(item => profileModelValue(item) === value);
+    if (useSavedProviderPresetApi() && discoveredProfileModelsIdentity === responseFormatCapabilityIdentity()
+      && storedProfileMatchesResponseFormatIdentity() && model?.responseFormatCapability?.model === value) {
+      renderResponseFormatCapability(model.responseFormatCapability);
+    }
+    restoreConfiguredLimits(false);
     applyProfileModelContext();
-    applySogniSdkModelOptions(discoveredProfileModels.find((item) => profileModelValue(item) === value || item.id === value));
+    applySogniSdkModelOptions(model);
     elements.providerModelDialog.close();
     providerMessage(`${value} selected as the profile default. Save the profile to keep this change.`);
   }
@@ -1358,7 +1356,7 @@ export function mountProviderEditor(root, ports) {
       const value = profileModelValue(model);
       const button = document.createElement("button");
       button.type = "button";
-      button.className = `provider-model-choice${selectedValue === value || selectedValue === model.id ? " selected" : ""}`;
+      button.className = `provider-model-choice${selectedValue === value ? " selected" : ""}`;
       const details = document.createElement("span");
       const name = document.createElement("strong");
       name.textContent = model.displayName;
@@ -1413,21 +1411,26 @@ export function mountProviderEditor(root, ports) {
   }
   function applyProfileModelContext() {
     const selectedValue = elements.providerDefaultModel.value.trim();
-    const model = discoveredProfileModels.find((item) => profileModelValue(item) === selectedValue || item.id === selectedValue);
-    const contextLength = Number(model?.contextLength || 0);
-    if (contextLength > 0) {
+    const model = discoveredProfileModels.find((item) => profileModelValue(item) === selectedValue);
+    const advertised = Number(model?.contextLength || 0);
+    const minimum = Number(elements.providerContextTokens.min);
+    const contextLength = Math.min(advertised, Number(elements.providerContextTokens.max));
+    if (contextLength >= minimum) {
       if (editableContext === null) editableContext = elements.providerContextTokens.value;
       elements.providerContextTokens.value = String(contextLength);
       elements.providerContextTokens.readOnly = true;
-      elements.providerContextSource.textContent = `Locked to ${number(contextLength)} tokens advertised by ${model.displayName}.`;
+      elements.providerContextSource.textContent = advertised > contextLength
+        ? `Using the profile maximum of ${number(contextLength)} tokens. ${model.displayName} advertises ${number(advertised)}.`
+        : `Locked to ${number(contextLength)} tokens advertised by ${model.displayName}.`;
       elements.providerContextSource.className = "field-note api-supplied";
       constrainProviderOutputReserve(contextLength);
     } else {
       elements.providerContextTokens.readOnly = false;
       elements.providerOutputTokens.setCustomValidity("");
-      elements.providerContextSource.textContent = model
-        ? "The endpoint did not advertise a context length for this model; enter it manually."
-        : "Editable until a discovered model supplies a context length.";
+      elements.providerContextSource.textContent = advertised > 0
+        ? `The advertised ${number(advertised)} tokens are below the profile minimum of ${number(minimum)}. Check the limit or choose another model.`
+        : model ? "The endpoint did not advertise a context length for this model; enter it manually."
+        : "Choose a listed model to apply its advertised context length.";
       elements.providerContextSource.className = contextLength ? "field-note api-supplied" : "field-note manual-entry";
     }
     syncTemperatureField();
@@ -1564,11 +1567,7 @@ export function mountProviderEditor(root, ports) {
   elements.refreshProviderModelDialog.addEventListener("click", refreshProviderModelsFromForm);
   elements.providerModelFilter.addEventListener("input", renderProviderModelPicker);
   elements.applyCustomProviderModel.addEventListener("click", applyCustomProviderModel);
-  elements.providerDefaultModel.addEventListener("change", () => {
-    clearResponseFormatCapability();
-    applyProfileModelContext();
-    renderResponseFormatCapability(discoveredProfileModels.find((item) => profileModelValue(item) === elements.providerDefaultModel.value || item.id === elements.providerDefaultModel.value)?.responseFormatCapability);
-  });
+  elements.providerDefaultModel.addEventListener("change", () => chooseProviderModel(elements.providerDefaultModel.value.trim()));
 
   elements.providerDialog.addEventListener("click", event => {
     if (event.target !== elements.providerDialog || providerSaveBusy) return;
