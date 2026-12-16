@@ -15,7 +15,7 @@ import { runImageJob } from "../../services/runtime/src/illustration-image-job-a
 import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/archive-io.js";
 import type { RuntimeConfig } from "../../packages/database/src/config.js";
 import { LEXICAL_NO_PROVIDER_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
-import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
+import { installIntegrationProviderTransport, serveModelList } from "./provider-transport-test-helper.js";
 import {
   campaignListResponseSchema,
   campaignSyncStatusSchema,
@@ -152,6 +152,7 @@ integration("gameplay: complete Story Engine & Story Player API integration", ()
     }));
 
     mockServer = createServer((req, res) => {
+      if (serveModelList(req, res, "deterministic-mock")) return;
       let body = "";
       req.on("data", chunk => body += chunk);
       req.on("end", () => {

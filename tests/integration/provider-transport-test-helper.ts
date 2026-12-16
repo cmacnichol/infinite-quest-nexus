@@ -1,6 +1,15 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createProviderNetworkPolicy, type ProviderNetworkResolver } from "../../packages/security/src/provider-network-policy.js";
 import { configureDefaultProviderTransport, createProviderTransport } from "../../packages/story-engine/src/provider-transport.js";
 import type { ProviderTransport } from "../../packages/story-engine/src/provider-transport.js";
+
+/** Serve discovery separately so it cannot consume a queued Chat reply. */
+export function serveModelList(request: IncomingMessage, response: ServerResponse, model: string): boolean {
+  if (request.method !== "GET" || request.url !== "/v1/models") return false;
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(JSON.stringify({ object: "list", data: [{ id: model, object: "model" }] }));
+  return true;
+}
 
 const TEST_HOSTS = new Set(["embedding.test"]);
 let installedTransport: ProviderTransport | null = null;
