@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { loadRuntimeConfig } from "../../packages/database/src/config.js";
+import { buildServer } from "../../services/api/src/server.js";
+import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { readFrozenResponseContractsV2 } from "../../packages/contracts/src/generation-response-contract.js";
 import { generationRequestSchema } from "../../packages/contracts/src/generation.js";
@@ -693,6 +696,61 @@ integration("response-contract composed generation workflow", () => {
     ]);
     expect(await runGenerationJob(pool, `response-contract-auto-idempotent-${randomUUID()}`, 30, credentialSecret)).toBe(false);
     expect(completions).toHaveLength(callsBefore + 1);
+  }, 60_000);
+
+  it("requires an explicit fresh submission after a saved Auto provider identity mismatch", async () => {
+    const { job, application, campaignId } = await enqueue("auto", { nativeAdmission: true });
+    // The queued policy is immutable. Insert a separate historical job with a stale fingerprint.
+    await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE id=$1", [job.id]);
+    const historical = await pool.query(`INSERT INTO generation_jobs
+      SELECT (jsonb_populate_record(j, jsonb_build_object('id', gen_random_uuid(), 'idempotency_key', gen_random_uuid(),
+        'status', 'queued', 'orchestration_private', jsonb_set(orchestration_private,
+        '{queuedResponsePolicy,providerConfigurationHash}', to_jsonb(repeat('a',64)))))).*
+      FROM generation_jobs j WHERE id=$1 RETURNING id,provider_profile_id`, [job.id]);
+    const { id, provider_profile_id: providerProfileId } = historical.rows[0];
+    ownedJobIds.push(id);
+    const before = await authoritySnapshot(campaignId);
+    const calls = completions.length;
+    const readFailure = async () => (await pool.query(`SELECT status, attempts, error_code, recovery_metadata,
+        orchestration_private, (SELECT count(*)::int FROM generation_attempts WHERE generation_job_id=$1) AS dispatches
+      FROM generation_jobs WHERE id=$1`, [id])).rows[0];
+    expect(await runGenerationJob(pool, randomUUID(), 30, credentialSecret)).toBe(true);
+    const failed = await readFailure();
+    expect(failed).toMatchObject({ status: "recoverable", attempts: 1, dispatches: 0,
+      error_code: "response_contract_identity_mismatch", recovery_metadata: { retryable: false },
+      orchestration_private: { queuedResponsePolicy: { version: 1, providerConfigurationHash: "a".repeat(64) } } });
+
+    // A retry request from an older client can target a job saved by a worker that offered Retry.
+    await pool.query("UPDATE generation_jobs SET recovery_metadata=jsonb_set(recovery_metadata,'{retryable}','true') WHERE id=$1", [id]);
+    const beforeRetry = await readFailure();
+    const listingsBeforeRetry = listings;
+    vi.stubEnv("DATABASE_URL", databaseUrl!);
+    vi.stubEnv("APP_ROLE", "api");
+    let config;
+    try { config = loadRuntimeConfig(); } finally { vi.unstubAllEnvs(); }
+    const api = await buildServer(inertStorageServerOptions({ pool, config: { ...config, credentialEncryptionKey: credentialSecret }, generation: application }));
+    try {
+      const url = `/api/v1/generation-jobs/${id}`;
+      const retry = await api.inject({ method: "POST", url: `${url}/retry` });
+      expect(retry.statusCode).toBe(409);
+      expect(retry.json()).toMatchObject({ message: expect.stringMatching(/discard.*submit/i), details: { code: "response_contract_identity_mismatch" } });
+      const reload = await api.inject({ method: "GET", url });
+      expect(reload.json()).toMatchObject({ status: "recoverable", responseFormat: { preflight: "identity_mismatch" } });
+      expect(await runGenerationJob(pool, randomUUID(), 30, credentialSecret)).toBe(false);
+      expect(await readFailure()).toEqual(beforeRetry);
+      expect(listings).toBe(listingsBeforeRetry);
+      expect(completions).toHaveLength(calls);
+      expect(await authoritySnapshot(campaignId)).toEqual(before);
+      expect((await api.inject({ method: "POST", url: `${url}/discard` })).statusCode).toBe(200);
+    } finally { await api.close(); }
+    const fresh = await application.enqueueAppend({ ownerUserId, campaignId }, generationRequestSchema.parse({
+      action: "Open the observatory archive.", providerProfileId, idempotencyKey: randomUUID(),
+      context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+    }));
+    ownedJobIds.push(fresh.id);
+    expect(await runGenerationJob(pool, randomUUID(), 30, credentialSecret)).toBe(true);
+    expect(await application.getJob({ ownerUserId, jobId: fresh.id })).toMatchObject({ status: "completed" });
+    expect(completions).toHaveLength(calls + 1);
   }, 60_000);
 
   it("rejects required selection before dispatch and leaves accepted and derived authority unchanged", async () => {

@@ -97,6 +97,11 @@ const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> 
   active_illustration: { kind: "active_job", details: {}, expectedStatusCode: 409, expectedMessage: "Wait for the latest turn illustration to finish before retrying the turn." },
   result_not_completed: { kind: "invalid_state", details: { generationStatus: "failed" }, expectedStatusCode: 409, expectedMessage: "Generation could not be completed." },
   retry_protocol_incompatible: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This generation uses an incompatible prompt protocol. Discard it and enqueue a new generation." },
+  response_contract_identity_mismatch: {
+    kind: "conflict", details: {}, expectedStatusCode: 409,
+    expectedMessage: "The saved provider settings no longer match this job. Discard this generation and submit the turn again.",
+    expectedDetails: { code: "response_contract_identity_mismatch" }
+  },
   story_memory_capability_unavailable: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "Story Memory capability is unavailable. Update the campaign enrollment or operator capability before enqueuing." },
   story_memory_enforce_disabled: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "Story Memory enforce mode is disabled. Update the campaign enrollment or operator configuration before enqueuing." },
   review_decision_required: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This generation is waiting for a review decision. Refresh the story page and use Retry in the review panel.", expectedDetails: { code: "generation_review_required" } },

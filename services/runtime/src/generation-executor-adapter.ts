@@ -822,7 +822,7 @@ function recoverableIntegrityDiagnostic(error: unknown): Readonly<{
       ? "The prepared provider request exceeds the durable evidence limit. Reduce included context or shorten the input before retrying."
       : "Generation context could not be safely prepared.",
     recoveryMetadata: {
-      retryable: true,
+      retryable: errorCode !== "response_contract_identity_mismatch",
       ...(scope ? { budgetScope: scope } : {}),
       ...(diagnostic ? { diagnostic } : {})
     }

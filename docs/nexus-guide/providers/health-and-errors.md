@@ -11,6 +11,10 @@
 
 For Sogni, the request timeout applies separately to workflow submission and polling calls, while the generation deadline bounds the complete asynchronous workflow. A successful inventory request, submission, or poll marks the profile healthy. Repeated failures move it through degraded to unavailable; that health summary does not replace the durable status and error recorded on each image job.
 
+## Saved provider identity mismatch
+
+If Story reports that the saved provider identity no longer matches a job, check the provider settings, select **Discard generation job**, then submit the turn again. A retry would reuse the incompatible settings. Only a fresh submission uses the current settings. Discarding the job leaves accepted turns unchanged.
+
 ## Manifest gateway errors
 
 Manifest can return an error in an assistant message even when HTTP reports success. Nexus checks the opening code before showing the answer, including when a stream splits the code across chunks. The model picker and Story recovery show recognized codes with a local explanation. Keep the harness key and request text private.

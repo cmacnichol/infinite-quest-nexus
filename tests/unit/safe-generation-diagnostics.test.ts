@@ -137,6 +137,7 @@ describe("safe public generation diagnostics", () => {
         "The saved provider identity no longer matches this job. Review the provider settings before starting a new generation.",
         "Historical jobs keep their saved response-format selection."
       ],
+      recovery: { message: "Discard this generation and submit the turn again.", retryable: false },
       retryable: false
     });
   });

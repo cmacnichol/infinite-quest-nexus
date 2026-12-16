@@ -3414,6 +3414,10 @@ function showGenerationRecovery(jobId, message, kind = "generation", guidance = 
   const responseFormat = generationResponseFormatPresentation(
     state.generationRecovery?.responseFormat ?? state.pendingGeneration?.responseFormat
   );
+  if (kind !== "result" && !reviewView && responseFormat?.recovery) {
+    guidance = responseFormat.recovery;
+    message = guidance.message;
+  }
   state.generationRecoveryKind = kind;
   if (panel) {
     panel.dataset.jobId = jobId;
@@ -3442,7 +3446,7 @@ function showGenerationRecovery(jobId, message, kind = "generation", guidance = 
       responseFormatDetails.append(item);
     }
   }
-  if (continueButton) continueButton.classList.toggle("hidden", reviewView !== null || kind === "result" || Boolean(guidance?.discardLabel));
+  if (continueButton) continueButton.classList.toggle("hidden", reviewView !== null || kind === "result" || Boolean(responseFormat?.recovery || guidance?.discardLabel));
   if (retryButton) {
     retryButton.classList.toggle("hidden", reviewView !== null || (kind !== "result" && guidance?.retryable === false));
     retryButton.textContent = kind === "result" ? "Retry loading result" : "Retry generation job";

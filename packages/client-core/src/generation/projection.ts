@@ -39,6 +39,8 @@ export type GenerationResponseFormatPresentation = Readonly<{
   heading: string;
   details: readonly string[];
   retryable: boolean;
+  /** Only a permanent mismatch overrides ordinary recovery, never an authorized review decision. */
+  recovery?: GenerationRecoveryGuidance;
 }>;
 
 export type GenerationReviewPresentation =
@@ -309,6 +311,7 @@ export function generationResponseFormatPresentation(value: unknown): Generation
   return {
     heading,
     details,
+    ...(format.preflight === "identity_mismatch" ? { recovery: recoveryGuidanceByAction.discard_and_reenqueue } : {}),
     retryable: format.preflight !== "unavailable" && format.preflight !== "identity_mismatch"
       && format.preflightDiagnostic === null && format.diagnosticCode === null
   };

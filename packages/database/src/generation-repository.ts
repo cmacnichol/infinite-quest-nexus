@@ -1167,6 +1167,10 @@ export function createPostgresGenerationCommandRepository(
         if (job.generationStatus !== "recoverable" && job.generationStatus !== "failed") {
           throw new GenerationApplicationError("invalid_state", { reason: "retry_source_state", generationStatus: job.generationStatus });
         }
+        // Retry retains the queued policy. Older workers marked this permanent mismatch retryable.
+        if (job.errorCode === "response_contract_identity_mismatch") {
+          throw new GenerationApplicationError("conflict", { reason: job.errorCode });
+        }
         const storedPolicy = job.contextOptions && Object.hasOwn(job.contextOptions, "storyMemoryPolicy")
           ? storyMemoryPolicySnapshotSchema.safeParse(job.contextOptions.storyMemoryPolicy) : null;
         if (storedPolicy && (!storedPolicy.success

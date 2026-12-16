@@ -105,6 +105,8 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       return generationHttpError("This generation is waiting for a review decision. Refresh the story page and use Retry in the review panel.", 409, { code: "generation_review_required" });
     case "retry_protocol_incompatible":
       return generationHttpError("This generation uses an incompatible prompt protocol. Discard it and enqueue a new generation.", 409);
+    case "response_contract_identity_mismatch":
+      return generationHttpError("The saved provider settings no longer match this job. Discard this generation and submit the turn again.", 409, { code: details.reason });
     case "story_memory_capability_unavailable":
       return generationHttpError("Story Memory capability is unavailable. Update the campaign enrollment or operator capability before enqueuing.", 409);
     case "story_memory_enforce_disabled":
