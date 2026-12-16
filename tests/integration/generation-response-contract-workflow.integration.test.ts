@@ -330,7 +330,7 @@ integration("response-contract composed generation workflow", () => {
         version: 2, providerType: "lmstudio", endpointIdentity: providerEndpointIdentity(baseUrl), model, routeConfigHash,
         adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming,
         verifiedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
+        providerRoutingSlugs: [], visibleAnswer: true, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
       }));
     });
     await assertSchemaTurn(baseUrl, model, { records, digest: "a".repeat(64) });

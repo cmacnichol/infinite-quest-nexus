@@ -54,7 +54,8 @@ function readBounded(path: string): Buffer {
 function record(value: unknown, now: number): SchemaVerificationRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
   const item = value as Record<string, unknown>;
-  if (Object.keys(item).some((key) => !ALLOWED_RECORD_KEYS.has(key)) || Object.keys(item).length !== ALLOWED_RECORD_KEYS.size) return invalid();
+  if (Object.keys(item).some(key => key !== "visibleAnswer" && !ALLOWED_RECORD_KEYS.has(key))
+    || ("visibleAnswer" in item && item.visibleAnswer !== true)) return invalid();
   const v1Operation = item.operation === "story" || item.operation === "choices" || item.operation === "continuity_review";
   const v2Operation = providerOutputSchemaOperationV2Schema.safeParse(item.operation).success;
   if ((item.version !== 1 && item.version !== 2) || typeof item.providerType !== "string" || !acceptsResponseContracts(item.providerType)
@@ -69,6 +70,7 @@ function record(value: unknown, now: number): SchemaVerificationRecord {
   if (expiresAt <= verifiedAt || expiresAt - verifiedAt > MAX_DURATION_MS || verifiedAt > now) return invalid();
   return Object.freeze({
     version: item.version,
+    ...(item.visibleAnswer === true ? { visibleAnswer: true } : {}),
     providerType: item.providerType,
     endpointIdentity: item.endpointIdentity,
     model: item.model,

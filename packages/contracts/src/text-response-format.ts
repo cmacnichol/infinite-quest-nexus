@@ -10,6 +10,8 @@ export type SchemaVerification = Readonly<{
   routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1"; operation: ResponseSchemaOperation;
   schemaHash: string; streaming: boolean; verifiedAt: string; expiresAt: string;
   providerRoutingSlugs: readonly string[]; nativeOpenTrackerObjects: boolean;
+  /** Probe provenance only, excluded from the frozen contract. */
+  visibleAnswer?: true;
 }>;
 export type ResponseFormatEligibility = Readonly<{
   status: "verified" | "advertised" | "unsupported" | "unknown";
@@ -38,6 +40,8 @@ export type SchemaVerificationV2 = Readonly<{
   routeConfigHash: string; adapterProtocol: "text-schema-adapter-v2"; operation: ResponseSchemaOperationV2;
   schemaHash: string; streaming: boolean; verifiedAt: string; expiresAt: string;
   providerRoutingSlugs: readonly string[]; nativeOpenTrackerObjects: boolean;
+  /** Probe provenance only, excluded from the frozen contract. */
+  visibleAnswer?: true;
 }>;
 export type ResponseFormatEligibilityV2 = Readonly<{
   status: "verified" | "advertised" | "unsupported" | "unknown";

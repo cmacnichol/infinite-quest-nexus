@@ -315,6 +315,7 @@ function anthropicWireSchema(value: unknown): unknown {
 }
 
 const openAiWireSuffix = "-openai-wire";
+const openAiTypedSuffix = "-openai-typed-v1";
 const openAiTrackerSuffix = "-openai-wire-v2";
 
 // A nested array stays an array. A nested object has a closed wrapper, so even
@@ -376,6 +377,21 @@ function openAiWireSchema(value: unknown): unknown {
   }));
 }
 
+// The three strict forms rejected by Responses need explicit scalar types.
+// Keep the old catalog bytes available when replaying an existing binding.
+function typedOpenAiLiterals(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(typedOpenAiLiterals);
+  if (!value || typeof value !== "object") return value;
+  const node = value as JsonSchema;
+  if (!node.type && ("const" in node || Array.isArray(node.enum))) {
+    return { ...node, type: typeof node.const === "number" ? "integer" : "string" };
+  }
+  return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, typedOpenAiLiterals(child)]));
+}
+
+const OPENAI_FORMATS = new Set(["date-time", "time", "date", "duration", "email", "hostname", "ipv4", "ipv6", "uuid"]);
+const FINE_TUNE_LIMITS = ["minLength", "maxLength", "pattern", "format", "minimum", "maximum", "multipleOf", "minItems", "maxItems"];
+
 function buildVersionedRegistry() {
   const registry = { ...baseVersionedRegistry };
   for (const operation of providerOutputSchemaOperationV2Schema.options) {
@@ -389,12 +405,15 @@ function buildVersionedRegistry() {
     const anthropic = versions.map(schema => entry(schema.operation, schema.version + anthropicWireSuffix, schema.name + "_anthropic",
       anthropicWireSchema(schema.schema) as JsonSchema, schema.requiresOpenTrackerObjects));
     // Only a version OpenAI cannot take as it is gets an OpenAI wire version; any other is sent unchanged.
-    const openAi = versions.filter(schema => openAiSchemaIssues(schema.schema).length > 0)
+    const openAi = versions.filter(schema => openAiSchemaIssues(schema.schema, { frozen: true }).length > 0)
       .map(schema => entry(schema.operation, schema.version + openAiWireSuffix, schema.name + "_openai",
         openAiWireSchema(schema.schema) as JsonSchema, schema.requiresOpenTrackerObjects));
     const strictStory = operation === "story" ? versions.map(schema => entry(operation,
       schema.version + openAiTrackerSuffix, schema.name + "_openai_v2", openAiStorySchema(schema.schema), true)) : [];
-    registry[operation] = [...versions, ...compatible, ...anthropic, ...strictStory, ...openAi];
+    const typed = operation === "cast_discovery" || operation === "continuity_review" ? versions.map(schema =>
+      entry(operation, schema.version + openAiTypedSuffix, schema.name + "_openai_typed",
+        typedOpenAiLiterals(openAiWireSchema(schema.schema)) as JsonSchema)) : [];
+    registry[operation] = [...versions, ...compatible, ...anthropic, ...strictStory, ...typed, ...openAi];
   }
   return deepFreeze(registry);
 }
@@ -422,7 +441,7 @@ export function lmStudioOutputSchemaVersions(operation: ProviderOutputSchemaOper
 }
 
 export function originalProviderSchemaVersion(version: string): string {
-  for (const suffix of [lmStudioGrammarSuffix, anthropicWireSuffix, openAiWireSuffix, openAiTrackerSuffix]) {
+  for (const suffix of [lmStudioGrammarSuffix, anthropicWireSuffix, openAiWireSuffix, openAiTrackerSuffix, openAiTypedSuffix]) {
     if (version.endsWith(suffix)) return version.slice(0, -suffix.length);
   }
   return version;
@@ -477,7 +496,7 @@ export function anthropicSchemaIssues(schema: unknown): readonly string[] {
 
 /** Whether the version is the form of a registered schema that OpenAI's strict structured output accepts. */
 export function isOpenAiWireSchemaVersion(version: string): boolean {
-  return version.endsWith(openAiWireSuffix) || isOpenAiTrackerSchemaVersion(version);
+  return version.endsWith(openAiWireSuffix) || version.endsWith(openAiTypedSuffix) || isOpenAiTrackerSchemaVersion(version);
 }
 
 export function isOpenAiTrackerSchemaVersion(version: string): boolean {
@@ -490,7 +509,8 @@ export function isOpenAiTrackerSchemaVersion(version: string): boolean {
  */
 export function openAiOutputSchemaVersions(operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
   return baseVersionedRegistry[operation].map(schema =>
-    findProviderOutputSchemaV2(operation, schema.version + openAiTrackerSuffix)
+    findProviderOutputSchemaV2(operation, schema.version + openAiTypedSuffix)
+    ?? findProviderOutputSchemaV2(operation, schema.version + openAiTrackerSuffix)
     ?? findProviderOutputSchemaV2(operation, schema.version + openAiWireSuffix) ?? schema);
 }
 
@@ -498,8 +518,11 @@ export function openAiOutputSchemaVersions(operation: ProviderOutputSchemaOperat
  * What OpenAI's strict structured output does not accept in a schema, as short descriptions. An empty list means
  * the schema can be sent. Source: `docs/review/provider-api-sources/openai.md`, section 8.
  */
-export function openAiSchemaIssues(schema: unknown): readonly string[] {
+export function openAiSchemaIssues(schema: unknown, options: { model?: string; frozen?: boolean } = {}): readonly string[] {
   const issues = new Set<string>();
+  const fineTuned = /^ft:/i.test(options.model ?? "");
+  const length = (value: unknown) => typeof value === "string" ? Array.from(value).length : 0;
+  let characters = 0;
   let properties = 0, enumValues = 0, depth = 0;
   const walk = (node: unknown, path: string, level: number): void => {
     if (Array.isArray(node)) { node.forEach((child, index) => walk(child, `${path}[${index}]`, level)); return; }
@@ -511,23 +534,42 @@ export function openAiSchemaIssues(schema: unknown): readonly string[] {
     }
     if (item.type === "object" && item.additionalProperties !== false) issues.add(`an object that is not closed at ${at}`);
     if (typeof item.$ref === "string" && !item.$ref.startsWith("#")) issues.add(`an external $ref at ${at}`);
-    if (Array.isArray(item.enum)) enumValues += item.enum.length;
+    if (!options.frozen && "const" in item && !item.type) issues.add(`missing type for const at ${at}`);
+    if ("format" in item && !OPENAI_FORMATS.has(String(item.format))) issues.add(`unsupported format at ${at}`);
+    if (fineTuned) for (const keyword of FINE_TUNE_LIMITS) {
+      if (keyword in item) issues.add(`fine-tuned models do not support ${keyword} at ${at}`);
+    }
+    characters += length(item.const);
+    if (Array.isArray(item.enum)) {
+      enumValues += item.enum.length;
+      const size = item.enum.reduce((sum, value) => sum + length(value), 0);
+      characters += size;
+      if (item.enum.length > 250 && size > 15_000) issues.add(`${size} enum characters at ${at}, above the limit of 15000`);
+    }
+    if (item.$defs && typeof item.$defs === "object") {
+      for (const [name, definition] of Object.entries(item.$defs)) {
+        characters += length(name);
+        walk(definition, `${path}/$defs/${name}`, level);
+      }
+    }
     const children = item.properties && typeof item.properties === "object" ? item.properties as Record<string, unknown> : null;
     if (children) {
       depth = Math.max(depth, level);
       const required = Array.isArray(item.required) ? item.required : [];
       if (Object.keys(children).some((name) => !required.includes(name))) issues.add(`a property that is not required at ${at}`);
       properties += Object.keys(children).length;
+      for (const name of Object.keys(children)) characters += length(name);
       for (const [name, property] of Object.entries(children)) walk(property, `${path}/${name}`, level + 1);
     }
     for (const [key, child] of Object.entries(item)) {
-      if (key !== "properties" && key !== "enum" && key !== "const" && key !== "default" && key !== "required") walk(child, `${path}/${key}`, level);
+      if (key !== "$defs" && key !== "properties" && key !== "enum" && key !== "const" && key !== "default" && key !== "required") walk(child, `${path}/${key}`, level);
     }
   };
   const root = schema && typeof schema === "object" && !Array.isArray(schema) ? schema as JsonSchema : null;
   if (!root || root.type !== "object" || "anyOf" in root) issues.add("a root that is not an object");
   walk(schema, "", 1);
   // OpenAI's stated limits for one schema.
+  if (characters > 120_000) issues.add(`${characters} string characters, above the limit of 120000`);
   if (properties > 5_000) issues.add(`${properties} object properties, above the limit of 5000`);
   if (depth > 10) issues.add(`${depth} levels of nesting, above the limit of 10`);
   if (enumValues > 1_000) issues.add(`${enumValues} enum values, above the limit of 1000`);

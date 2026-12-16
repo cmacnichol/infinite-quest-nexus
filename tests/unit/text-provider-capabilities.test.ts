@@ -81,10 +81,10 @@ describe("text provider capability declarations", () => {
     }
   });
 
-  it("reads an answer from the reasoning field only for the provider types that name their own server", () => {
+  it("never offers reasoning as an answer source", () => {
     for (const providerType of TEXT_PROVIDER_TYPES) {
       const contracts = textProviderCapabilities(providerType)?.responseContracts;
-      if (contracts) expect(contracts.answerInReasoningField, providerType).toBe(providerType === "lmstudio" || providerType === "openai_compatible");
+      if (contracts) expect(contracts, providerType).not.toHaveProperty("answerInReasoningField");
     }
   });
 
@@ -126,7 +126,7 @@ describe("text provider capability declarations", () => {
       dialects: { standard: "openai_responses", strictSchema: "openai_responses" },
       sampling: { temperature: true, models: "openai_sampling_families" }, promptCache: "automatic",
       // Only a JSON Schema contract is accepted, and only a verification record shows that a model accepts one.
-      responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false, answerInReasoningField: false },
+      responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
       usage: { inputIncludesCachedTokens: true }, chatCompletions: null
     });
   });
@@ -176,7 +176,7 @@ describe("text provider capability declarations", () => {
       dialects: { standard: "anthropic_messages", strictSchema: "anthropic_messages" },
       sampling: { temperature: false }, promptCache: "explicit",
       // A JSON Schema is the only enforced mode, and only a verification record shows that a model accepts one.
-      responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false, answerInReasoningField: false },
+      responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
       usage: { inputIncludesCachedTokens: false }
     });
   });

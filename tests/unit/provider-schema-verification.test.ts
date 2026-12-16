@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
-import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
+import { getProviderOutputSchemaV2, openAiOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 import { resolveResponseContractAdmission } from "../../packages/application/src/providers/response-format.js";
 const now = "2026-09-18T12:00:00.000Z";
 const digest = "a".repeat(64);
@@ -95,7 +95,9 @@ describe("schema verification file", () => {
     expect(() => load(file([{ ...valid, providerType: "anthropic", providerRoutingSlugs: [] }]))).toThrow("TEXT_SCHEMA_VERIFICATION_FILE is invalid.");
   });
   it("loads a version 2 OpenAI record for a schema sent as it is or as a wire version, and rejects a version 1 OpenAI record", () => {
-    for (const [operation, schema] of [["choices", getProviderOutputSchemaV2("choices", "choices-v2")], ["story", getProviderOutputSchemaV2("story", "story-native-v3-openai-wire")]] as const) {
+    for (const [operation, schema] of [["choices", getProviderOutputSchemaV2("choices", "choices-v2")], ["story", openAiOutputSchemaVersions("story")[0]!],
+      ["continuity_review", openAiOutputSchemaVersions("continuity_review")[0]!],
+      ["cast_discovery", openAiOutputSchemaVersions("cast_discovery")[0]!], ["cast_discovery", openAiOutputSchemaVersions("cast_discovery")[1]!]] as const) {
       const record = { ...valid, version: 2, providerType: "openai", model: "gpt-test-model", adapterProtocol: "text-schema-adapter-v2",
         operation, schemaHash: schema.schemaHash, providerRoutingSlugs: [], nativeOpenTrackerObjects: operation === "story" };
       const registry = load(file([record]));

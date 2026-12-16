@@ -26,7 +26,7 @@ import {
 import { main as probeCli } from "../../scripts/probe-structured-output.js";
 import { runAnthropicSmoke } from "../../scripts/lib/anthropic-smoke.js";
 import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
-import { runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
+import { probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
 
 const options = {
@@ -537,7 +537,7 @@ describe("endpoint smoke test", () => {
   const base = { model: MODEL, profileStreaming: true, now: () => new Date("2026-12-13T00:00:00.000Z") };
 
   /** A server that speaks Chat Completions: a model list, and completions whole or streamed. */
-  const chatServer = (options: Readonly<{ rejectJsonObject?: boolean; reasoningField?: boolean; refuseUniqueItems?: boolean; refuseSchema?: (body: Record<string, any>) => boolean; text?: (body: Record<string, any>) => string | undefined }> = {}) => {
+  const chatServer = (options: Readonly<{ rejection?: { status: number; code: string }; rejectJsonObject?: boolean; reasoningField?: boolean; refuseUniqueItems?: boolean; refuseSchema?: (body: Record<string, any>) => boolean; text?: (body: Record<string, any>) => string | undefined }> = {}) => {
     const calls: { url: string; body: Record<string, any> | null }[] = [];
     // A server that answers a schema-bound request in the reasoning field leaves the content empty.
     const completion = (text: string, inReasoning = false) => ({ id: "chatcmpl-1", object: "chat.completion", model: MODEL,
@@ -550,6 +550,9 @@ describe("endpoint smoke test", () => {
       if (String(url).endsWith("/models")) return Response.json({ object: "list", data: [{ id: MODEL, object: "model" }] });
       if (options.rejectJsonObject && body.response_format?.type === "json_object") {
         return Response.json({ error: "'response_format.type' must be 'json_schema' or 'text'" }, { status: 400 });
+      }
+      if (body.response_format?.type === "json_schema" && options.rejection) {
+        return Response.json({ error: { code: options.rejection.code, message: "PRIVATE grammar" } }, { status: options.rejection.status });
       }
       if (body.response_format?.type === "json_schema" && options.refuseSchema?.(body)) {
         return Response.json({ error: { code: "invalid_json_schema" } }, { status: 400 });
@@ -625,15 +628,25 @@ describe("endpoint smoke test", () => {
     expect(storyTurn).toEqual(["json_object", undefined]);
   });
 
-  it("reads a schema-bound answer that a server puts in the reasoning field, whole and streamed", async () => {
+  it.each([[400, "invalid_prompt"], [422, "bad_input"], [400, "insufficient_quota"], [429, "rate_limit_exceeded"] ] as const)(
+    "does not requalify another form on %s %s", async (status, code) => {
+      const { calls, fetcher } = chatServer({ rejection: { status, code } });
+      const transport = smokeTransport(fetcher as typeof fetch);
+      const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "https://server.test/v1", operations: ["story"], transport });
+      await transport.close();
+      expect(calls.filter(call => call.body?.response_format?.type === "json_schema")).toHaveLength(1);
+      expect(result.records).toEqual([]);
+      expect(result.steps.at(-1)?.status).toBe("failed");
+      expect(JSON.stringify(result)).not.toContain("PRIVATE");
+    });
+
+  it("stops on reasoning alone before a streamed turn or alternate schema", async () => {
     const { fetcher } = chatServer({ reasoningField: true });
     const transport = smokeTransport(fetcher as typeof fetch);
     const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234/v1", operations: ["story", "choices"], transport });
     await transport.close();
-    expect(result.steps.slice(6).map(step => [step.name, step.streaming, step.status])).toEqual([
-      ["story-native-v3", false, "passed"], ["story-native-v3", true, "passed"], ["choices-v2", false, "passed"]
-    ]);
-    expect(result.records).toHaveLength(3);
+    expect(result.steps.slice(6).map(step => step.status)).toEqual(["failed", "failed"]);
+    expect(result.records).toEqual([]);
   });
 
   it("falls back to the LM Studio form of a schema when an OpenAI-compatible server refuses a keyword, and the record is admitted unless the model list states parameters without the format", async () => {
@@ -653,12 +666,17 @@ describe("endpoint smoke test", () => {
 
     // The record admits an OpenAI-compatible profile whose model list states no parameters, as a standard list does
     // not. A list that states parameters must name the format.
+    expect(result.records[0]).toMatchObject({ visibleAnswer: true });
     const capabilities = createProviderResponseFormatCapabilities({ records: result.records });
     const eligibility = (supportedParameters: readonly string[] | null, providerType: "openai_compatible" | "openrouter" = "openai_compatible", advertised = true) => capabilities.eligibilityV2({
       advertisement: advertised ? { supportedParameters, discoveredAt: "2026-12-13T00:00:00.000Z" } : null,
       providerType, endpointIdentity: result.records[0]!.endpointIdentity, model: MODEL, routeConfigHash: result.records[0]!.routeConfigHash,
       adapterProtocol: "text-schema-adapter-v2", operation: "continuity_review", schemaHash: form.schemaHash, streaming: false, now: "2026-12-14T00:00:00.000Z"
     });
+    const { visibleAnswer: _visible, ...oldRecord } = result.records[0]!;
+    const input = { ...oldRecord, advertisement: null, now: "2026-12-14T00:00:00.000Z" };
+    expect(createProviderResponseFormatCapabilities({ records: [oldRecord] }).eligibilityV2(input).status).toBe("unknown");
+    expect(capabilities.eligibilityV2({ ...input, endpointIdentity: "0".repeat(64) }).status).toBe("unknown");
     expect(eligibility(["response_format"])).toMatchObject({ status: "verified" });
     expect(eligibility(null)).toMatchObject({ status: "verified", verification: { schemaHash: form.schemaHash } });
     expect(eligibility(null, "openai_compatible", false)).toMatchObject({ status: "verified" });
@@ -725,6 +743,18 @@ describe("endpoint smoke test", () => {
     await transport.close();
     expect(result.steps[0]).toMatchObject({ status: "failed", detail: "1 listed, the named model is not among them" });
     expect(result.steps[1]).toMatchObject({ status: "failed", detail: expect.stringContaining("no JSON returned") });
+  });
+
+  it.each(["lmstudio", "openai_compatible"] as const)("shares the schema-only stopping rule for %s", async providerType => {
+    for (const options of [{ reasoningField: true }, { rejection: { status: 422, code: "invalid_prompt" } }]) {
+      const { calls, fetcher } = chatServer(options);
+      const transport = smokeTransport(fetcher as typeof fetch);
+      const result = await probeEndpointSchemas({ ...base, providerType, baseUrl: "http://server.test:1234", operations: ["story"], transport }, "required");
+      await transport.close();
+      expect(calls).toHaveLength(1);
+      expect(result.steps[0]?.status).toBe("failed");
+      expect(result.records).toEqual([]);
+    }
   });
 
   it("checks an LM Studio server: story turns on the native API without storing them, and schema-bound requests on Chat Completions", async () => {

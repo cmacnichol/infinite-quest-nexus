@@ -356,7 +356,7 @@ describe("generation response-contract production preflight collaborators", () =
       return { version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: profile.endpointIdentity, model: profile.model,
         routeConfigHash: capabilityRouteConfigHash(configuration), adapterProtocol: "text-schema-adapter-v2" as const, operation,
         schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
-        providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects };
+        providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects };
     });
     const capabilities = createProviderResponseFormatCapabilities({ records, now: () => Date.parse("2026-12-15T00:00:00.000Z") });
     const resolve = (supportedParameters: readonly string[] | null) => createQueuedResponsePolicyResolver({

@@ -46,7 +46,7 @@ describe("cast discovery runtime execution", () => {
     const responseFormatCapabilities = createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: [{
       version: 2, providerType, endpointIdentity: "endpoint", model: "frozen-model", routeConfigHash: capabilityRouteConfigHash({}),
       adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", schemaHash: getProviderOutputSchemaV2("cast_discovery").schemaHash,
-      streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true
+      streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: true
     }] });
     const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports, responseFormatCapabilities });
     const c = await claim(); c.value.execution = saved;

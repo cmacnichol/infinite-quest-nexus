@@ -20,7 +20,9 @@ const openAiValidator = new Ajv({ strict: false, strictNumbers: true, ownPropert
 
 /** Shared by Chat Completions and Responses, only after a complete, non-refused answer. */
 export function openAiContractContent(contract: AnyPreparedResponseContract | undefined, content: string): string {
-  if (contract?.version !== 2 || !isOpenAiWireSchemaVersion(contract.schemaVersion)) return content;
+  if (contract?.version !== 2) return content;
+  const native = contract.authority.kind === "model_verified" && contract.authority.providerType === "openai";
+  if (!native && !isOpenAiWireSchemaVersion(contract.schemaVersion)) return content;
   const { operation, schemaVersion } = contract;
   const wire = getProviderOutputSchemaV2(operation, schemaVersion);
   const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(schemaVersion));
@@ -62,8 +64,10 @@ export class PreparedResponseContractError extends Error {
     this.openRouterErrorType = openRouterErrorTypeSchema.safeParse(details.openRouterErrorType).data ?? null;
     Object.assign(this, error && typeof error === "object" ? {
       code: (error as any).code, statusCode: (error as any).statusCode, retryAfterMs: (error as any).retryAfterMs,
-      transport: (error as any).transport, cause: error
+      transport: (error as any).transport, routeFailureReason: (error as any).routeFailureReason,
+      providerRequestId: (error as any).providerRequestId, retryable: (error as any).retryable
     } : {});
+    Object.defineProperty(this, "cause", { value: error, configurable: true });
     this.preparedRequest = preparedRequest;
     this.responseId = details.responseId ?? null;
     this.returnedModel = details.returnedModel ?? null;

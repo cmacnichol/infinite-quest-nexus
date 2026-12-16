@@ -350,15 +350,24 @@ describe("runAuthoringResponse", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it("uses the default delay when retry-after exceeds the bounded policy", async () => {
+  it.each([429, 500])("honors a seven-second retry floor for HTTP %s", async status => {
     const request = vi.fn()
-      .mockRejectedValueOnce(new ProviderHttpError(429, 8_000, "rate limited"))
+      .mockRejectedValueOnce(new ProviderHttpError(status, 7_000, "rate limited"))
       .mockResolvedValueOnce(providerResult('{"value":1}'));
     const delay = vi.fn(async () => undefined);
 
     await runAuthoringResponse({ stage: "world", request, parse: JSON.parse, delay });
 
-    expect(delay).toHaveBeenCalledWith(1_000);
+    expect(delay).toHaveBeenCalledWith(7_000);
+  });
+
+  it.each(["provider_account_limit", "provider_invalid_prompt", "provider_refusal"])("never retries a permanent %s even at HTTP 429", async code => {
+    const request = vi.fn().mockRejectedValue(Object.assign(new ProviderHttpError(429, 7000, "private"), { code, retryable: false }));
+    const delay = vi.fn();
+    await expect(runAuthoringResponse({ stage: "world", request, parse: JSON.parse, delay }))
+      .rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_rejected", retryable: false } });
+    expect(request).toHaveBeenCalledOnce();
+    expect(delay).not.toHaveBeenCalled();
   });
 
   it("neither retries nor repairs a refusal from the Chat Completions adapter", async () => {

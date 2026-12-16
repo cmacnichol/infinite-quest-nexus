@@ -6,6 +6,32 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+const ACCOUNT_LIMITS = new Set([
+  "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded",
+  "project_spend_limit_exceeded", "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded"
+]);
+
+/** A structured rejection takes precedence over an ambiguous status or message. */
+export function permanentProviderRejection(body: unknown) {
+  const error = record(record(body).error ?? body);
+  for (const signal of [error.code, error.type]) {
+    if (typeof signal !== "string") continue;
+    if (ACCOUNT_LIMITS.has(signal)) return {
+      code: "provider_account_limit", routeFailureReason: "authentication", status: 402,
+      message: "Check provider credit and spending limits before retrying."
+    } as const;
+    if (signal === "invalid_prompt") return {
+      code: "provider_invalid_prompt", routeFailureReason: "unknown", status: 400,
+      message: "The provider rejected the prompt. Review the input before retrying."
+    } as const;
+    if (signal === "bio_policy" || signal === "misalignment_policy_violation") return {
+      code: "provider_refusal", routeFailureReason: "refusal", status: 403,
+      message: "The provider refused this request."
+    } as const;
+  }
+  return null;
+}
+
 export function captureOpenRouterErrorType(frame: unknown): OpenRouterErrorType | null {
   const metadata = record(record(record(frame).error).metadata);
   return openRouterErrorTypeSchema.safeParse(metadata.error_type).data ?? null;
@@ -30,11 +56,13 @@ export function captureProviderFailure(input: {
     || (error.metadata !== undefined && (error.metadata === null || typeof error.metadata !== "object" || Array.isArray(error.metadata)));
   const metadata = record(error.metadata);
   const values = [error.code, error.type, metadata.error_type, metadata.reason, metadata.provider_code, metadata.provider_error_code];
-  const upstreamCode = values.find(value => typeof value === "string" && codes.has(value)) as ProviderFailureEvidenceV1["upstreamCode"] | undefined;
+  const rejection = permanentProviderRejection(input.body);
+  const upstreamCode = rejection?.code === "provider_account_limit" ? "insufficient_credits" : values.find(value => typeof value === "string" && codes.has(value)) as ProviderFailureEvidenceV1["upstreamCode"] | undefined;
   const upstreamStatus = status(error.code);
   const effectiveStatus = upstreamStatus ?? status(input.httpStatus);
   let reason: ProviderFailureEvidenceV1["reason"] = "unknown";
-  if (effectiveStatus === 429 || ["rate_limit_exceeded", "in_flight_budget_exhausted", "weight_exceeds_budget"].includes(upstreamCode ?? "")) reason = "rate_limit";
+  if (rejection) reason = rejection.routeFailureReason;
+  else if (effectiveStatus === 429 || ["rate_limit_exceeded", "in_flight_budget_exhausted", "weight_exceeds_budget"].includes(upstreamCode ?? "")) reason = "rate_limit";
   else if ([401, 402, 403].includes(effectiveStatus ?? 0) || ["invalid_api_key", "permission_denied", "insufficient_credits"].includes(upstreamCode ?? "")) reason = "authentication";
   else if (effectiveStatus === 404) reason = "model_unavailable";
   else if ((effectiveStatus ?? 0) >= 500 || ["provider_overloaded", "provider_unavailable"].includes(upstreamCode ?? "")) reason = "provider_unavailable";
@@ -57,7 +85,7 @@ export function captureProviderFailure(input: {
       : /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(retry) ? Date.parse(retry) - input.observedAt.getTime() : NaN;
     if (Number.isSafeInteger(delay) && delay >= 0 && delay <= 86400000) retryAfterMs = delay;
   }
-  const recognized = upstreamCode || upstreamStatus || providerName || limitSource !== "unknown";
+  const recognized = rejection || upstreamCode || upstreamStatus || providerName || limitSource !== "unknown";
   const hasMetadata = Object.keys(error).length > 0;
   const evidence: ProviderFailureEvidenceV1 = {
     version: 1, source: input.source, observedAt: input.observedAt.toISOString(), httpStatus: status(input.httpStatus), upstreamStatus,

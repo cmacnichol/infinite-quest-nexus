@@ -1,3 +1,4 @@
+import { permanentProviderRejection } from "./provider-failure-diagnostics.js";
 import { logger } from "../../logger/src/index.js";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
@@ -44,6 +45,8 @@ export class ProviderTransportError extends Error {
 export class ProviderHttpError extends Error {
   readonly providerFailure?: ProviderFailureEvidenceV1;
   readonly statusCode: number;
+  readonly retryable?: boolean;
+  readonly schemaRejected?: boolean;
   readonly retryAfterMs: number | null;
 
   constructor(statusCode: number, retryAfterMs: number | null, message: string, providerFailure?: ProviderFailureEvidenceV1) {
@@ -53,6 +56,16 @@ export class ProviderHttpError extends Error {
     if (providerFailure) this.providerFailure = providerFailure;
     this.retryAfterMs = retryAfterMs;
   }
+}
+
+export function permanentProviderError(body: unknown, httpStatus?: number): ProviderHttpError | null {
+  const rejection = permanentProviderRejection(body);
+  if (!rejection) return null;
+  const { status, message, code, routeFailureReason } = rejection;
+  return Object.assign(new ProviderHttpError(httpStatus ?? status, null, message), {
+    code, routeFailureReason, retryable: false,
+    ...(code === "provider_refusal" ? { diagnosticCode: code } : {})
+  });
 }
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;

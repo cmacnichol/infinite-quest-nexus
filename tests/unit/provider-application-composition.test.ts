@@ -311,7 +311,7 @@ describe("provider application composition capability cache transactions", () =>
     };
     const fetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: control.inventoryVersion(), name: "Model", context_length: 16_384 }] }), { headers: { "content-type": "application/json" } }));
     const composition = createApiProviderApplicationComposition(control.pool as never, {
-      credentialSecret: "test-secret", transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() }, schemaVerifications: [verification], schemaVerificationDigest: "registry-v1"
+      credentialSecret: "test-secret", transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() }, schemaVerifications: [{ ...verification, visibleAnswer: true }], schemaVerificationDigest: "registry-v1"
     });
 
     expect(composition.responseFormatCapabilities.registryDigest).toBe("registry-v1");

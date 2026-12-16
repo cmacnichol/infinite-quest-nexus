@@ -7,6 +7,17 @@ import { matchesOpenAiModel } from "./openai-model.js";
 import { readSseFrames, type SseFrame } from "./sse-framer.js";
 import type { TextStreamInterpreter } from "./wire.js";
 
+export class OutputCallbackError extends Error {
+  readonly code = "provider_output_callback_failed";
+  constructor(cause: unknown) {
+    super("Recording provider output failed.", { cause });
+  }
+}
+
+export class InvalidResponseStreamError extends Error {
+  constructor() { super("The streamed answer is inconsistent with the provider response."); }
+}
+
 /** Server-sent event reading and the response evidence shared by the text dialects. */
 
 /**
@@ -33,26 +44,33 @@ export async function readSseStream(
   try {
     for await (const frame of readSseFrames(response, undefined, idle)) {
       for (const data of eventDocuments(frame)) {
+        let event;
         try {
-          const event = interpret(data, { accumulated }, frame.event);
-          if (!event) continue;
-          if (event.terminal) terminalSignal = true;
-          if (event.record) {
-            allData.push(event.record);
-            finalData = { ...finalData, ...event.record };
-            if (onStructuredError && isStructuredSseError(event.record)) onStructuredError(event.record);
-          }
+          event = interpret(data, { accumulated }, frame.event);
+        } catch {
+          if (profile.providerType === "openai") throw new InvalidResponseStreamError();
+          if (strictResponseContract) throw new Error("Provider returned malformed SSE data for the prepared response contract.");
+          continue;
+        }
+        if (!event) continue;
+        if (event.terminal) terminalSignal = true;
+        if (event.record) {
+          allData.push(event.record);
+          finalData = { ...finalData, ...event.record };
+        }
+        try {
+          if (onStructuredError && event.record && isStructuredSseError(event.record)) onStructuredError(event.record);
           if (event.delta) {
             accumulated += event.delta;
             await onChunk(event.delta, accumulated);
           }
-        } catch {
-          if (strictResponseContract) throw new Error("Provider returned malformed SSE data for the prepared response contract.");
-          // Legacy streams tolerate malformed or non-json SSE event data.
+        } catch (cause) {
+          throw new OutputCallbackError(cause);
         }
       }
     }
   } catch (error) {
+    if (error instanceof OutputCallbackError || error instanceof InvalidResponseStreamError) throw error;
     const failure = transportFailure(profile, operation, url, idle?.signal.aborted ? idle.signal.reason : error,
       responseStartTimes.get(response) ?? Date.now());
     Object.assign(failure, {
@@ -60,6 +78,7 @@ export async function readSseStream(
       ...(profile.providerType === "openai_compatible"
         ? { returnedModel: observedOpenAiStreamModel(profile, allData.map(item => item.model)) } : {}),
       partialContent: accumulated,
+      observedRefusal: responseRefusal(finalData, allData),
       observedUsage: observedProviderUsage(allData.findLast((item) => item.usage)?.usage ?? finalData.usage),
       observedReportedCost: reportedProviderCost(allData.findLast((item) => item.usage)?.usage ?? finalData.usage)
     });

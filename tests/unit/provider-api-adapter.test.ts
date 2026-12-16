@@ -50,7 +50,7 @@ describe("provider API configuration boundary", () => {
       version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: providerEndpointIdentity(baseUrl), model: "model",
       routeConfigHash: capabilityRouteConfigHash(configuration), adapterProtocol: "text-schema-adapter-v2" as const, operation: "story" as const,
       schemaHash: story.schemaHash, streaming, verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
-      providerRoutingSlugs: [], nativeOpenTrackerObjects: story.requiresOpenTrackerObjects
+      providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: story.requiresOpenTrackerObjects
     }));
     const capabilities = createProviderResponseFormatCapabilities({ records, now: () => Date.parse("2026-12-15T00:00:00.000Z") });
     const value = adapter({ ...capabilities, nativeTextExecutionPlanAdmission: true });

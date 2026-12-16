@@ -21,7 +21,7 @@ const MAX_GENERATION_CALLS = 4;
 const MAX_TRANSPORT_ATTEMPTS_PER_RESPONSE = 2;
 const MAX_REJECTED_RESPONSE_CODE_POINTS = 16_000;
 const RETRY_DELAY_MS = 1_000;
-const MAX_RETRY_AFTER_MS = 5_000;
+const MAX_RETRY_AFTER_MS = 10_000;
 
 export type AuthoringAttempt = {
   repair: boolean;
@@ -113,10 +113,11 @@ function retryDecision(error: unknown): RetryDecision | null {
     return { retry: true, delayMs: RETRY_DELAY_MS, code: error.code === "provider_request_timeout" ? "authoring_provider_timeout" : "authoring_provider_unavailable" };
   }
   if (error instanceof ProviderHttpError) {
+    if (error.retryable === false) return { retry: false, delayMs: 0, code: "authoring_provider_rejected" };
     if (error.statusCode === 408 || error.statusCode === 504) {
       return { retry: true, delayMs: retryDelay(error.retryAfterMs), code: "authoring_provider_timeout" };
     }
-    if ([429, 502, 503].includes(error.statusCode)) {
+    if ([429, 500, 502, 503].includes(error.statusCode)) {
       return { retry: true, delayMs: retryDelay(error.retryAfterMs), code: "authoring_provider_unavailable" };
     }
     if (error.statusCode === 413) return { retry: false, delayMs: 0, code: "authoring_context_exceeded" };
@@ -129,7 +130,7 @@ function retryDecision(error: unknown): RetryDecision | null {
 }
 
 function retryDelay(retryAfterMs: number | null): number {
-  return retryAfterMs !== null && retryAfterMs <= MAX_RETRY_AFTER_MS ? Math.max(0, retryAfterMs) : RETRY_DELAY_MS;
+  return retryAfterMs !== null ? Math.max(0, retryAfterMs) : RETRY_DELAY_MS;
 }
 
 function recognizedOutputIssues(error: unknown): AuthoringIssue[] | null {
@@ -172,7 +173,7 @@ export async function runAuthoringResponse<T>(options: {
       } catch (error) {
         const decision = retryDecision(error);
         if (!decision) throw error;
-        if (options.transportRetryOwner === "prepared_executor" || !decision.retry
+        if (options.transportRetryOwner === "prepared_executor" || !decision.retry || decision.delayMs > MAX_RETRY_AFTER_MS
           || transportAttempts >= MAX_TRANSPORT_ATTEMPTS_PER_RESPONSE || generationCalls >= MAX_GENERATION_CALLS) {
           throw failure(options.stage, decision.code,
             options.transportRetryOwner === "prepared_executor" ? false : decision.retry);

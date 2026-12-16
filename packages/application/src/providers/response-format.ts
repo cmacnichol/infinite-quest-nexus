@@ -11,7 +11,7 @@ import type {
   TextModelSelection,
   TextResponseFormatPolicy
 } from "@infinite-quest/contracts";
-import { textProviderCapabilities } from "@infinite-quest/contracts";
+import { openAiOutputSchemaVersions, openAiSchemaIssues, textProviderCapabilities } from "@infinite-quest/contracts";
 
 /**
  * What a model's advertised parameters rule out before any verification record is consulted. The provider type's
@@ -34,12 +34,18 @@ export type ResponseFormatEligibilityInput = Readonly<{
   nativeOpenTrackerObjects?: boolean;
 }>;
 
+// Earlier Chat probes could accept reasoning alone. Keep probe provenance outside
+// the immutable contract stored on a job, whose registry digest binds the file.
+function verifiedAnswer<T extends SchemaVerification | SchemaVerificationV2>(record: T): boolean {
+  return (record.providerType !== "lmstudio" && record.providerType !== "openai_compatible") || record.visibleAnswer === true;
+}
+
 export function resolveResponseFormatEligibility(input: ResponseFormatEligibilityInput): ResponseFormatEligibility {
   if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
   const blocked = advertisementBlocks(input.providerType, input.advertisement);
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
-  const matches = input.verifications.filter((verification) => verification.providerType === input.providerType
+  const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
     && verification.endpointIdentity === input.endpointIdentity && verification.model === input.model
     && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol
     && verification.operation === input.operation && verification.schemaHash === input.schemaHash
@@ -47,7 +53,8 @@ export function resolveResponseFormatEligibility(input: ResponseFormatEligibilit
   const matching = matches.find((verification) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
   if (!matching) return { status: input.advertisement?.supportedParameters ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
-  return { status: "verified", reason: "verified", verification: matching };
+  const { visibleAnswer: _provenance, ...verification } = matching;
+  return { status: "verified", reason: "verified", verification };
 }
 
 export function selectResponseFormat(policy: TextResponseFormatPolicy | undefined, eligibility: ResponseFormatEligibility): ResponseFormatSelection {
@@ -79,11 +86,17 @@ export type ResponseFormatEligibilityV2Input = Readonly<{
 
 /** Same exact tuple gate as v1, widened only through an explicit v2 record. */
 export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibilityV2Input): ResponseFormatEligibilityV2 {
+  if (input.providerType === "openai") {
+    const candidate = openAiOutputSchemaVersions(input.operation).find(schema => schema.schemaHash === input.schemaHash);
+    if (!candidate || openAiSchemaIssues(candidate.schema, { model: input.model }).length) {
+      return { status: "unsupported", reason: "schema_incompatible", verification: null };
+    }
+  }
   if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
   const blocked = advertisementBlocks(input.providerType, input.advertisement);
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
-  const matches = input.verifications.filter((verification) => verification.providerType === input.providerType
+  const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
     && verification.endpointIdentity === input.endpointIdentity && verification.model === input.model
     && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol
     && verification.operation === input.operation && verification.schemaHash === input.schemaHash
@@ -91,7 +104,8 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
   const matching = matches.find((verification) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
   if (!matching) return { status: input.advertisement?.supportedParameters ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
-  return { status: "verified", reason: "verified", verification: matching };
+  const { visibleAnswer: _provenance, ...verification } = matching;
+  return { status: "verified", reason: "verified", verification };
 }
 
 /** Selection-discriminated admission keeps preset trust separate from model evidence. */

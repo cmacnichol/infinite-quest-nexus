@@ -76,7 +76,11 @@ function parsesAsJsonObject(content: string): boolean {
  * does and refuse a keyword of the registered schema. Strict servers can require closed objects and anyOf.
  */
 function schemaVersions(providerType: EndpointSmokeProviderType, operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
-  if (providerType === "lmstudio") return lmStudioOutputSchemaVersions(operation);
+  if (providerType === "lmstudio") {
+    const preferred = lmStudioOutputSchemaVersions(operation)[0]!;
+    const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(preferred.version));
+    return preferred === original ? [preferred] : [preferred, original];
+  }
   const registered = getProviderOutputSchemaV2(operation);
   const fallback = lmStudioSchemaFormOf(registered);
   const strict = openAiOutputSchemaVersions(operation)[0];
@@ -94,17 +98,26 @@ function schemaVersions(providerType: EndpointSmokeProviderType, operation: Prov
  * cache read, because such a server need not report one: the step reports what the server said.
  */
 export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<EndpointSmokeResult> {
+  return probeEndpoint(input);
+}
+
+/** The standalone LM Studio verifier shares selection, validation and atomic publication with smoke tests. */
+export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "auto" | "required"): Promise<EndpointSmokeResult> {
+  return probeEndpoint(input, policy);
+}
+
+async function probeEndpoint(input: EndpointSmokeInput, schemaOnlyPolicy?: "auto" | "required"): Promise<EndpointSmokeResult> {
   const now = input.now ?? (() => new Date());
   const profile: TextProviderProfile = {
     providerType: input.providerType, baseUrl: input.baseUrl, model: input.model,
     ...(input.apiKey ? { apiKey: input.apiKey } : {}),
-    contextWindowTokens: 32_768, maxOutputTokens: 4_096, temperature: 0,
+    contextWindowTokens: 32_768, maxOutputTokens: schemaOnlyPolicy ? 2_048 : 4_096, temperature: 0,
     requestTimeoutMs: input.requestTimeoutMs ?? 600_000,
     // The bytes a new job is written in.
     dialectRevision: CURRENT_TEXT_DIALECT_REVISION
   };
   const endpointIdentity = providerEndpointIdentity(input.baseUrl);
-  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: "required" });
+  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: schemaOnlyPolicy ?? "required" });
   const steps: EndpointSmokeStep[] = [];
   const records: SchemaVerificationV2[] = [];
   const record = (name: string, streaming: boolean, status: EndpointSmokeStep["status"], detail: string) => {
@@ -119,67 +132,67 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
   const modelDetail = (returned: string | null | undefined) => returned === input.model ? "" : `, returned model ${String(returned)}`;
   const expectsJson = input.providerType === "openai_compatible";
 
-  try {
-    const models = await discoverModels(profile, input.transport);
-    const listed = models.find(model => model.id === input.model || model.instanceId === input.model);
-    record("models", false, outcome(Boolean(listed)), listed
-      ? `${models.length} listed, model ${listed.loaded ? "loaded" : "not loaded"}, context length ${listed.contextLength || "not stated"}`
-      : `${models.length} listed, the named model is not among them`);
-  } catch (error) {
-    record("models", false, "failed", failureDetail(error));
-  }
-
-  // Set when the first story turn fails, by an error or by its checks: no later request can pass.
   let stopped = false;
   const skipped = "not sent, because the first story turn failed";
-
-  for (const streaming of [false, true]) {
-    if (stopped) { record("story turn", streaming, "not_run", skipped); continue; }
+  if (!schemaOnlyPolicy) {
     try {
-      let chunks = 0;
-      const result = await callTextProvider(profile, {
-        systemPrompt: JSON_SYSTEM_PROMPT, input: JSON_INPUT, canonicalBudgeting: true,
-        ...(streaming ? { onChunk: () => { chunks += 1; } } : {})
-      }, input.transport);
-      const json = parsesAsJsonObject(result.content);
-      const ok = result.content.length > 0 && !result.outputLimited && sameModel(result.returnedModel)
-        && (!streaming || chunks > 0) && (!expectsJson || json);
-      record("story turn", streaming, outcome(ok),
-        `${json ? "JSON returned" : "no JSON returned"}, ${usageDetail(result)}${streaming ? `, ${chunks} chunks` : ""}${modelDetail(result.returnedModel)}`);
-      if (!streaming && !ok) stopped = true;
+      const models = await discoverModels(profile, input.transport);
+      const listed = models.find(model => model.id === input.model || model.instanceId === input.model);
+      record("models", false, outcome(Boolean(listed)), listed
+        ? `${models.length} listed, model ${listed.loaded ? "loaded" : "not loaded"}, context length ${listed.contextLength || "not stated"}`
+        : `${models.length} listed, the named model is not among them`);
     } catch (error) {
-      record("story turn", streaming, "failed", failureDetail(error));
-      if (!streaming) stopped = true;
+      record("models", false, "failed", failureDetail(error));
     }
-  }
 
-  if (stopped) record("authoring turn", false, "not_run", skipped);
-  else {
-    try {
-      const result = await callTextProvider(profile, { systemPrompt: JSON_SYSTEM_PROMPT, input: JSON_INPUT }, input.transport);
-      const ok = result.content.length > 0 && !result.outputLimited && sameModel(result.returnedModel);
-      record("authoring turn", false, outcome(ok),
-        `${parsesAsJsonObject(result.content) ? "JSON returned" : "no JSON returned"}, ${usageDetail(result)}${modelDetail(result.returnedModel)}`);
-    } catch (error) {
-      record("authoring turn", false, "failed", failureDetail(error));
+    for (const streaming of [false, true]) {
+      if (stopped) { record("story turn", streaming, "not_run", skipped); continue; }
+      try {
+        let chunks = 0;
+        const result = await callTextProvider(profile, {
+          systemPrompt: JSON_SYSTEM_PROMPT, input: JSON_INPUT, canonicalBudgeting: true,
+          ...(streaming ? { onChunk: () => { chunks += 1; } } : {})
+        }, input.transport);
+        const json = parsesAsJsonObject(result.content);
+        const ok = result.content.length > 0 && !result.outputLimited && sameModel(result.returnedModel)
+          && (!streaming || chunks > 0) && (!expectsJson || json);
+        record("story turn", streaming, outcome(ok),
+          `${json ? "JSON returned" : "no JSON returned"}, ${usageDetail(result)}${streaming ? `, ${chunks} chunks` : ""}${modelDetail(result.returnedModel)}`);
+        if (!streaming && !ok) stopped = true;
+      } catch (error) {
+        record("story turn", streaming, "failed", failureDetail(error));
+        if (!streaming) stopped = true;
+      }
     }
-  }
 
-  let first = false;
-  for (const name of ["repeat 1", "repeat 2"]) {
-    if (stopped) { record(name, false, "not_run", skipped); continue; }
-    if (name === "repeat 2" && !first) { record(name, false, "not_run", "not sent, because the first of the two turns failed"); continue; }
-    try {
-      const result = await callTextProvider(profile, {
-        systemPrompt: REPEATED_PREFIX, input: "How many lanterns does the keeper of waypoint 12 record?", canonicalBudgeting: true
-      }, input.transport);
-      const completed = result.content.length > 0 && !result.outputLimited && sameModel(result.returnedModel);
-      if (name === "repeat 1") first = completed;
-      const cached = result.usage.cachedInputTokens;
-      record(name, false, outcome(completed),
-        `${cached === undefined ? "cached tokens not reported, " : ""}${usageDetail(result)}${modelDetail(result.returnedModel)}`);
-    } catch (error) {
-      record(name, false, "failed", failureDetail(error));
+    if (stopped) record("authoring turn", false, "not_run", skipped);
+    else {
+      try {
+        const result = await callTextProvider(profile, { systemPrompt: JSON_SYSTEM_PROMPT, input: JSON_INPUT }, input.transport);
+        const ok = result.content.length > 0 && !result.outputLimited && sameModel(result.returnedModel);
+        record("authoring turn", false, outcome(ok),
+          `${parsesAsJsonObject(result.content) ? "JSON returned" : "no JSON returned"}, ${usageDetail(result)}${modelDetail(result.returnedModel)}`);
+      } catch (error) {
+        record("authoring turn", false, "failed", failureDetail(error));
+      }
+    }
+
+    let first = false;
+    for (const name of ["repeat 1", "repeat 2"]) {
+      if (stopped) { record(name, false, "not_run", skipped); continue; }
+      if (name === "repeat 2" && !first) { record(name, false, "not_run", "not sent, because the first of the two turns failed"); continue; }
+      try {
+        const result = await callTextProvider(profile, {
+          systemPrompt: REPEATED_PREFIX, input: "How many lanterns does the keeper of waypoint 12 record?", canonicalBudgeting: true
+        }, input.transport);
+        const completed = result.content.length > 0 && !result.outputLimited && sameModel(result.returnedModel);
+        if (name === "repeat 1") first = completed;
+        const cached = result.usage.cachedInputTokens;
+        record(name, false, outcome(completed),
+          `${cached === undefined ? "cached tokens not reported, " : ""}${usageDetail(result)}${modelDetail(result.returnedModel)}`);
+      } catch (error) {
+        record(name, false, "failed", failureDetail(error));
+      }
     }
   }
 
@@ -191,7 +204,7 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
       continue;
     }
     // Admission requires one common schema for every mode, including whole
-    // repairs. A streamed refusal means rechecking the next form in both modes.
+    // repairs. A streamed schema rejection means rechecking the next form in both modes.
     const failures: { version: string; streaming: boolean; detail: string }[] = [];
     for (const schema of versions) {
       const successes: { evidence: SchemaVerificationV2; detail: string }[] = [];
@@ -222,7 +235,7 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
           let validation: ReturnType<typeof validateResponse>;
           try { validation = validateResponse(operation, JSON.parse(result.content), original); } catch { validation = { ok: false, reason: "not_json" }; }
           const reason = result.outputLimited ? "output_limit" : streaming && !chunks ? "missing_stream"
-            : validation.ok ? "" : validation.reason;
+            : result.finishReason !== "stop" ? "unexpected_completion" : validation.ok ? "" : validation.reason;
           detail = `${reason ? `${reason}, ` : ""}${usageDetail(result)}${modelDetail(result.returnedModel)}`;
           if (!reason && sameModel(result.returnedModel)) {
             successes.push({ evidence, detail });
@@ -233,7 +246,8 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
           // A server may reject an unsupported schema as an invalid request.
           // A bad answer, transport error or rate limit cannot qualify another form.
           const cause = error instanceof Error ? error.cause : undefined;
-          retry = cause instanceof ProviderHttpError && (cause.statusCode === 400 || cause.statusCode === 422);
+          retry = cause instanceof ProviderHttpError && cause.schemaRejected === true;
+          if (retry) detail += ", schema rejected";
         }
         failures.push({ version: schema.version, streaming, detail });
         break;
@@ -241,7 +255,7 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
       if (successes.length === modes.length) {
         const history = failures.map(attempt => `; the server did not pass ${attempt.version} (${attempt.detail})`).join("");
         for (const { evidence, detail } of successes) {
-          records.push(evidence);
+          records.push({ ...evidence, visibleAnswer: true });
           record(schema.version, evidence.streaming, "passed", detail + history);
         }
         failures.length = 0;

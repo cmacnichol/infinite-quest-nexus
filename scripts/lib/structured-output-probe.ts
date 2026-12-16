@@ -165,7 +165,9 @@ export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?:
   const response = operation === "story" ? storyWireResponse(schemaVersion)
     // The Anthropic and OpenAI wire form of the reasons map is a list of key and value pairs.
     : pairs && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
-    : responseFor(operation);
+    : operation === "cast_discovery" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === "cast-discovery-v2"
+      ? { ...responseFor("cast_discovery") as object, version: 2 }
+      : responseFor(operation);
   return `Synthetic compatibility case. Produce this complete JSON shape for ${operation}: ${JSON.stringify(response)}`;
 }
 
