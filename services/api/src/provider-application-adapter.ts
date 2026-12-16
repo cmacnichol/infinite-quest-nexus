@@ -72,10 +72,18 @@ type ProviderApiComposition = Readonly<{
 }>;
 
 /** Diagnostic only. Never return another policy's evidence, status or expiry. */
+function capabilityIdentity(
+  profile: ProviderProfileView, model: string, advertisement: ModelParameterAdvertisement | null | undefined, now: string
+) {
+  return {
+    endpointIdentity: providerEndpointIdentity(profile.baseUrl), ...openAiProbeIdentity(profile.providerType, profile.baseUrl),
+    model, advertisement: advertisement ?? null, now, routeConfigHash: capabilityRouteConfigHash(profile.configuration)
+  };
+}
+
 function explainVerificationPolicy(
   profile: ProviderProfileView,
-  model: string,
-  advertisement: ModelParameterAdvertisement | null | undefined,
+  identity: ReturnType<typeof capabilityIdentity>,
   capabilities: NonNullable<ProviderApiComposition["responseFormatCapabilities"]>
 ) {
   const providerType = profile.providerType;
@@ -86,8 +94,7 @@ function explainVerificationPolicy(
   const routeConfigHash = capabilityRouteConfigHash({
     ...profile.configuration, textResponseFormatPolicy: policy === "auto" ? "required" : "auto"
   });
-  const alternate = { providerType, endpointIdentity: providerEndpointIdentity(profile.baseUrl), ...openAiProbeIdentity(providerType, profile.baseUrl), model,
-    advertisement: advertisement ?? null, routeConfigHash, now: capabilities.now?.() ?? new Date().toISOString() } as const;
+  const alternate = { ...identity, providerType, routeConfigHash } as const;
   return (reason: string, operation: ResponseSchemaOperation, streaming: boolean) => {
     if (reason !== "missing_verification") return reason;
     const eligibilityV2 = capabilities.eligibilityV2;
@@ -106,10 +113,9 @@ function explainVerificationPolicy(
 
 function responseFormatCapability(profile: ProviderProfileView, model: string, advertisement: ModelParameterAdvertisement | null | undefined, capabilities: ProviderApiComposition["responseFormatCapabilities"]) {
   if (profile.providerRole !== "text" || !capabilities) return undefined;
-  const explain = explainVerificationPolicy(profile, model, advertisement, capabilities);
+  const identity = capabilityIdentity(profile, model, advertisement, capabilities.now?.() ?? new Date().toISOString());
+  const explain = explainVerificationPolicy(profile, identity, capabilities);
   const supportedProvider = acceptsResponseContractsV1(profile.providerType);
-  const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
-  const probeIdentity = openAiProbeIdentity(profile.providerType, profile.baseUrl);
   // A provider type whose declaration takes a probe as evidence (LM Studio, OpenAI-compatible, Anthropic and OpenAI) is
   // verified against the version 2 schemas, which the smoke and probe scripts record. Anthropic and OpenAI have no
   // version 1 schemas.
@@ -123,9 +129,7 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
     const eligibilityV2 = capabilities.eligibilityV2;
     if (useProbedV2 && probedType && eligibilityV2) {
       const eligible = (schemaHash: string) => eligibilityV2({
-        advertisement: advertisement ?? null, providerType: probedType, endpointIdentity, ...probeIdentity, model,
-        routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v2",
-        operation, schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString()
+        ...identity, providerType: probedType, adapterProtocol: "text-schema-adapter-v2", operation, schemaHash, streaming
       });
       const schema = selectProviderOutputSchemaV2(operation, candidate => eligible(candidate.schemaHash).status === "verified")
         ?? (probedType === "anthropic" ? anthropicOutputSchemaVersions(operation)[0]!
@@ -135,7 +139,10 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
         schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
     }
     const schema = getProviderOutputSchema(operation);
-    const result = supportedProvider ? capabilities.eligibility({ advertisement: advertisement ?? null, providerType: profile.providerType, endpointIdentity, ...probeIdentity, model, routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v1", operation, schemaHash: schema.schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString(), nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects }) : { status: "unknown", reason: "discovery_unavailable", verification: null };
+    const result = supportedProvider ? capabilities.eligibility({
+      ...identity, providerType: profile.providerType, adapterProtocol: "text-schema-adapter-v1",
+      operation, schemaHash: schema.schemaHash, streaming, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
+    }) : { status: "unknown", reason: "discovery_unavailable", verification: null };
     return { operation, streaming, status: result.status, reason: explain(result.reason, operation, streaming), schemaVersion: schema.version, schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
   });
   return { version: 1 as const, model, expectedRegistryDigest: capabilities.registryDigest, advertisedAt: advertisement?.discoveredAt ?? null, operations };
