@@ -1,3 +1,4 @@
+import type { TextExecutionRouteBasis } from "./text-execution-plan.js";
 import { resolveChatCompletions } from "./chat-completions.js";
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
@@ -148,6 +149,18 @@ export function defaultStoryMemoryPolicy(capability: StoryMemoryCapability): Sto
 
 export function storyMemoryPolicyHash(policy: StoryMemoryPolicy): string {
   return sha256Hex(canonicalJson(policy));
+}
+
+/** Keep queue admission and execution fingerprints aligned for current and historical jobs. */
+export function frozenRouteConfiguration(route: TextExecutionRouteBasis | undefined) {
+  const candidate = route?.candidates[0];
+  if (!route || !candidate) return undefined;
+  return {
+    ...(route.openAiResponses ? { openAiResponses: route.openAiResponses } : {}),
+    ...(route.chatCompletions ? { chatCompletions: route.chatCompletions } : {}),
+    parameters: route.parameters,
+    providerPolicy: candidate.providerPolicy
+  };
 }
 
 /**

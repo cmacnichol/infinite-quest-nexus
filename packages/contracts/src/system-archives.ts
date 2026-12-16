@@ -1,4 +1,4 @@
-import { openAiReasoningEffortSchema } from "./openai-reasoning.js";
+import { allowsOpenAiReasoning, openAiReasoningEffortSchema } from "./openai-reasoning.js";
 import { chatCompletionsSchema } from "./chat-completions.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
@@ -927,7 +927,7 @@ const systemPortableProviderV2Schema = systemPortableProviderSchema.safeExtend({
     createdAt: archiveTimestampSchema,
     updatedAt: archiveTimestampSchema
   }).strict().superRefine((authority, context) => {
-    if (authority.configuration.reasoningEffort && (authority.providerType !== "openai" || !["text", "intent"].includes(authority.providerRole))) {
+    if (authority.configuration.reasoningEffort && !allowsOpenAiReasoning(authority.providerType, authority.providerRole)) {
       context.addIssue({ code: "custom", path: ["configuration", "reasoningEffort"], message: "Reasoning effort requires a native OpenAI text or intent profile." });
     }
     if (authority.configuration.chatCompletions && (authority.providerType !== "openai_compatible" || authority.providerRole !== "text")) {

@@ -3,6 +3,12 @@ import { z } from "zod";
 export const openAiReasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export type OpenAiReasoningEffort = z.infer<typeof openAiReasoningEffortSchema>;
 
+/** Partial updates can omit profile identity. Validate the resolved profile again before saving. */
+export function allowsOpenAiReasoning(providerType: string | undefined, providerRole: string | undefined): boolean {
+  return (providerType === undefined || providerType === "openai")
+    && (providerRole === undefined || providerRole === "text" || providerRole === "intent");
+}
+
 const standard = ["low", "medium", "high"] as const;
 const highCapacity = [...standard, "xhigh"] as const;
 const extended = [...highCapacity, "max"] as const;

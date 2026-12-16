@@ -9,7 +9,7 @@ import type {
   SafeProviderConfiguration,
   SafeProviderConfigurationFields
 } from "./types.js";
-import { openAiReasoningEffortSchema, chatCompletionsSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
+import { allowsOpenAiReasoning, openAiReasoningEffortSchema, chatCompletionsSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
 
 function freezeConfiguration(configuration: SafeProviderConfiguration): SafeProviderConfiguration {
   return Object.freeze({ ...configuration }) as SafeProviderConfiguration;
@@ -151,7 +151,7 @@ export function assertModelPrices(configuration: unknown, providerRole?: string)
 
 export function assertProviderConfiguration(configuration: unknown, providerRole?: string, providerType?: string): void {
   if (configuration && typeof configuration === "object" && "reasoningEffort" in configuration
-    && ((providerRole !== undefined && providerRole !== "text" && providerRole !== "intent") || (providerType !== undefined && providerType !== "openai")
+    && (!allowsOpenAiReasoning(providerType, providerRole)
       || !openAiReasoningEffortSchema.safeParse(configuration.reasoningEffort).success)) {
     throw Object.assign(new Error("Reasoning effort requires a native OpenAI text or intent profile and a valid effort."), { statusCode: 400 });
   }

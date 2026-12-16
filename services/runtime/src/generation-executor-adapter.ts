@@ -44,7 +44,7 @@ import {
   PromptTemplateKey
 } from "../../../packages/contracts/src/prompt-library.js";
 import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema, storytellerTrackersInactive } from "../../../packages/contracts/src/campaign-generation-policy.js";
-import { effectiveProviderConfigurationFingerprint, isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
+import { effectiveProviderConfigurationFingerprint, frozenRouteConfiguration, isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
 import { renderPromptTemplate } from "../../../packages/contracts/src/prompt-library.js";
 import {
   storyLengthProfileFromUnknown,
@@ -1444,11 +1444,7 @@ function effectiveProviderConfigurationHash(provider: GenerationTextProvider, jo
     // fingerprint the live provider setting.
     temperature: routeBasis ? routeBasis.parameters.temperature ?? 0 : provider.temperature,
     requestTimeoutMs: routeBasis?.requestTimeoutMs ?? provider.requestTimeoutMs,
-    configuration: frozenCandidate ? {
-      ...(routeBasis!.openAiResponses ? { openAiResponses: routeBasis!.openAiResponses } : {}),
-      ...(routeBasis!.chatCompletions ? { chatCompletions: routeBasis!.chatCompletions } : {}),
-      parameters: routeBasis!.parameters, providerPolicy: frozenCandidate.providerPolicy
-    } : provider.configuration,
+    configuration: frozenRouteConfiguration(routeBasis) ?? provider.configuration,
     effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job),
     inputSafetyPolicy: "estimated_20_percent_plus_1024"
   });

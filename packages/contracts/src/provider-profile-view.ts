@@ -1,4 +1,4 @@
-import { openAiReasoningEffortSchema } from "./openai-reasoning.js";
+import { allowsOpenAiReasoning, openAiReasoningEffortSchema } from "./openai-reasoning.js";
 import { chatCompletionsSchema } from "./chat-completions.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
@@ -52,9 +52,9 @@ export const safeProviderConfigurationSchema = z.object({
   embeddingDimensions: z.number().int().optional(), embeddingMaxRetries: z.number().int().optional(),
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(), textExecutionOverrides: textExecutionOverridesSchema.optional(),
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
-  /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
   reasoningEffort: openAiReasoningEffortSchema.optional(),
   chatCompletions: chatCompletionsSchema.optional(),
+  /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
   promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
   /** Text profiles whose provider type takes entered prices: US dollars per token, by model id. */
   modelPrices: modelPricesSchema.optional()
@@ -86,7 +86,7 @@ export const safeProviderProfileViewSchema = z.object({
   lastHealthCheckAt: apiTimestampSchema.nullable(), lastHealthError: z.null(), hasApiKey: z.boolean(),
   createdAt: apiTimestampSchema, updatedAt: apiTimestampSchema, responseFormatCapability: responseFormatCapabilitySchema.optional()
 }).strict().superRefine((value, context) => {
-  if (value.configuration.reasoningEffort && (value.providerType !== "openai" || !["text", "intent"].includes(value.providerRole))) {
+  if (value.configuration.reasoningEffort && !allowsOpenAiReasoning(value.providerType, value.providerRole)) {
     context.addIssue({ code: "custom", path: ["configuration", "reasoningEffort"], message: "Reasoning effort requires a native OpenAI text or intent profile." });
   }
   if (value.configuration.chatCompletions && (value.providerType !== "openai_compatible" || value.providerRole !== "text")) {
