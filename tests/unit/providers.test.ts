@@ -1496,22 +1496,32 @@ describe("text provider adapters", () => {
       });
   });
 
-  describe("OpenRouter session", () => {
+  describe("Campaign session headers", () => {
     const sessionKey = "a".repeat(64);
     const openRouter: TextProviderProfile = { ...profile, providerType: "openrouter", baseUrl: "https://openrouter.ai/api/v1" };
     async function sent(target: TextProviderProfile, request: Partial<ProviderRequest>) {
-      const calls: { session: string | null; body: string }[] = [];
+      const calls: { session: string | null; manifestSession: string | null; body: string }[] = [];
       const fetcher = async (url: string | URL | Request, init?: RequestInit) => {
         if (init?.method !== "POST" || !/\/chat(\/completions)?$/.test(String(url))) {
           return Response.json({ models: [{ key: target.model, type: "llm", loaded_instances: [{ id: target.model, config: { context_length: 32_768 } }] }] });
         }
-        calls.push({ session: new Headers(init.headers).get("x-session-id"), body: String(init.body) });
+        calls.push({ session: new Headers(init.headers).get("x-session-id"), manifestSession: new Headers(init.headers).get("x-session-key"), body: String(init.body) });
         return Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], output: [{ type: "message", content: "{}" }] });
       };
       const result = await callTextProvider(target, { systemPrompt: "system", input: "input", ...request }, createTestProviderTransport(fetcher as typeof fetch));
       expect(calls).toHaveLength(1);
       return { ...calls[0]!, payloadHash: result.preparedRequest!.payloadHash };
     }
+
+    it("scopes x-session-key to Manifest campaign requests without changing the prepared bytes", async () => {
+      const gateway: TextProviderProfile = { ...openRouter, providerType: "manifest", baseUrl: "https://gateway.test/v1" };
+      const campaign = await sent(gateway, { sessionKey });
+      const standalone = await sent(gateway, {});
+      expect(campaign).toMatchObject({ manifestSession: sessionKey, session: null, body: standalone.body, payloadHash: standalone.payloadHash });
+      expect(standalone.manifestSession).toBeNull();
+      expect((await sent(openRouter, { sessionKey })).manifestSession).toBeNull();
+      expect((await sent({ ...gateway, providerType: "openai_compatible" }, { sessionKey })).manifestSession).toBeNull();
+    });
 
     it("sends x-session-id to OpenRouter", async () => {
       expect((await sent(openRouter, { sessionKey })).session).toBe(sessionKey);
