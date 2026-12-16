@@ -1,3 +1,4 @@
+import { castFactPolicySchema } from "../packages/contracts/src/campaign-cast-discovery.js";
 import { effectiveSchemaPolicy, providerStreamingEnabled } from "../packages/contracts/src/provider-capability-identity.js";
 import { dirname, basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +14,7 @@ import {
 } from "./lib/structured-output-probe.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const valueFlags = new Set(["--model", "--route", "--input-usd-per-token", "--output-usd-per-token", "--price-observed-at", "--context-tokens", "--max-calls", "--max-output-tokens", "--max-input-tokens", "--max-cost-usd", "--accept-max-cost-usd", "--profile-id", "--execution-authorization", "--report"]);
+const valueFlags = new Set(["--cast-policy", "--model", "--route", "--input-usd-per-token", "--output-usd-per-token", "--price-observed-at", "--context-tokens", "--max-calls", "--max-output-tokens", "--max-input-tokens", "--max-cost-usd", "--accept-max-cost-usd", "--profile-id", "--execution-authorization", "--report"]);
 const booleanFlags = new Set(["--execute"]);
 const uuid = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000)$/i;
 
@@ -41,6 +42,7 @@ function probeInput(values: Map<string, string>): ProbeInput {
   const priceObservedAt = values.get("--price-observed-at") ?? "";
   return {
     ...DEFAULT_STRUCTURED_OUTPUT_PROBE,
+    castPolicy: castFactPolicySchema.parse(values.get("--cast-policy") ?? "strict"),
     model: values.get("--model") ?? DEFAULT_STRUCTURED_OUTPUT_PROBE.model,
     route: values.get("--route") ?? "",
     inputUsdPerToken: numeric(values, "--input-usd-per-token", DEFAULT_STRUCTURED_OUTPUT_PROBE.inputUsdPerToken),

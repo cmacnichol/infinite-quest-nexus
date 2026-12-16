@@ -34,10 +34,17 @@ export function castTrackingOffMessage(error: unknown): string | null {
 }
 
 /** Scan failure copy. An Off campaign is named plainly; only a real revision conflict asks for a refresh. */
-export function castScanErrorMessage(error: unknown): { text: string; conflict: boolean } {
+export function castScanErrorMessage(error: unknown, action: "admission" | "update" = "update"): { text: string; conflict: boolean; discardPreview?: boolean } {
   const failure = error as { statusCode?: number; domainCode?: string | null };
   const trackingOff = castTrackingOffMessage(error);
-  if (trackingOff) return { text: trackingOff, conflict: false };
+  if (trackingOff) return { text: trackingOff, conflict: false, ...(action === "admission" ? { discardPreview: true } : {}) };
+  if (action === "admission" && failure?.domainCode === "cast_discovery_disabled") return {
+    text: "New history scans are disabled. Saved progress remains available.", conflict: false, discardPreview: true
+  };
+  if (action === "admission" && failure?.domainCode === "cast_discovery_unavailable") return {
+    discardPreview: true,
+    text: "The tracking provider is unavailable. Verify character tracking for this model and profile, then preview the scan again.", conflict: false
+  };
   if (failure?.statusCode === 409) return { text: "The story or cast changed. Refresh scan before trying again.", conflict: true };
   return { text: `Could not update the scan. ${error instanceof Error ? error.message : "Please try again."}`, conflict: false };
 }
@@ -56,7 +63,7 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
     const value = node("button", label); value.type = "button"; value.disabled = disabled; value.addEventListener("click", action); return value;
   };
   let busy = false;
-  async function run(action: () => Promise<unknown>, refresh = true) {
+  async function run(action: () => Promise<unknown>, preview?: HTMLElement) {
     if (busy || !options.current()) return;
     busy = true;
     const controls = [...root.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input,button")].map(control => ({ control, disabled: control.disabled }));
@@ -64,10 +71,12 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
     let conflict = false;
     try {
       await action();
-      if (options.current()) { feedback.textContent = ""; if (refresh) await options.refresh(); }
+      if (options.current()) { feedback.textContent = ""; if (!preview) await options.refresh(); }
     } catch (error) {
       if (!options.current()) return;
-      const message = castScanErrorMessage(error);
+      const message = castScanErrorMessage(error, preview ? "admission" : "update");
+      // A dropped response can follow a successful Start. Keep its idempotency key for the retry.
+      if (message.discardPreview) preview?.replaceChildren();
       conflict = message.conflict;
       feedback.textContent = message.text;
     } finally {
@@ -149,6 +158,9 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
         preview.replaceChildren(node("h3", "Ready to scan"), node("p", `${result.turnCount} turn${result.turnCount === 1 ? "" : "s"}; ${result.estimatedChunkRequests} estimated request${result.estimatedChunkRequests === 1 ? "" : "s"}; ${result.completedTurns} turns already scanned.`),
           node("p", result.selection.kind === "model" ? `Text model: ${result.selection.modelId}.` : `Text preset: ${result.selection.slug}.`),
           node("p", "Provider usage may incur costs. This estimate excludes retries and is not a price quote."));
+        if (result.factPolicy) preview.append(node("p", result.factPolicy === "sentence_v2"
+          ? "Character tracking uses V2 and can include status observations."
+          : "Character tracking uses strict V1. Status observations are unavailable."));
         const deadline = castScanDeadlineText(result.requestTimeoutMs);
         if (deadline) preview.append(node("p", deadline));
         if (result.manualScanTurns.length) preview.append(node("p", `Turns ${result.manualScanTurns.join(", ")} exceed the automatic scan limit. Review these characters manually.`));
@@ -158,9 +170,9 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
           void run(async () => {
             const started = await options.api.start(options.campaignId, startRequest);
             if (options.current()) await options.refresh(started.id);
-          }, false);
+          }, preview);
         }, options.generationActive()));
-      }, false);
+      }, preview);
     });
     root.append(form, preview);
   }

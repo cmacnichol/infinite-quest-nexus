@@ -66,7 +66,7 @@ export const responseFormatCapabilitySchema = z.object({
   }).strict().optional(),
   advertisedAt: apiTimestampSchema.nullable(), operations: z.array(z.object({
     operation: z.enum(["story", "choices", "continuity_review", "rpg_assessment", "event_trigger_before",
-      "event_trigger_after", "scene_coverage", "event_coverage"]), streaming: z.boolean(),
+      "event_trigger_after", "scene_coverage", "event_coverage", "cast_discovery"]), streaming: z.boolean(),
     status: z.enum(["verified", "unsupported", "unknown"]), reason: z.string().trim().min(1).max(200).nullable(),
     schemaVersion: z.string().trim().min(1).max(500), schemaHash: z.string().regex(/^[a-f0-9]{64}$/u),
     verifiedAt: apiTimestampSchema.nullable(), expiresAt: apiTimestampSchema.nullable()

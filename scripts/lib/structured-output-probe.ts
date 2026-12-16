@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Ajv } from "ajv";
 import {
   getProviderOutputSchemaV2,
@@ -12,7 +13,7 @@ import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-res
 import { authoringStageOutputSchema, authoringWorldOutlineSchema } from "../../packages/contracts/src/authoring.js";
 import { castSuggestionSeedSchema, characterProfileOrganizationResultSchema, playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
 import { sourceFactSchema } from "../../packages/contracts/src/source-authoring.js";
-import { castDiscoveryOutputSchema, castDiscoveryOutputV2Schema } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryOutputSchema, castDiscoveryOutputV2Schema, castFactPolicyOutputSchemaVersion, type CastFactPolicy } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { stableStringify } from "../../packages/domain/src/text.js";
 import { buildContinuityReviewInput, validateContinuityReview } from "../../packages/story-engine/src/continuity-review.js";
 import { activatedEventsFromResponse, parseRpgAssessment } from "../../packages/story-engine/src/mechanics.js";
@@ -26,7 +27,7 @@ import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../servi
 
 export type ProbeInput = Readonly<{
   model: string; route: string; inputUsdPerToken: number; outputUsdPerToken: number; contextTokens: number;
-  maxCalls: number; maxOutputTokens: number; temperature: number; priceObservedAt: string; profileId?: string | null;
+  castPolicy?: CastFactPolicy; maxCalls: number; maxOutputTokens: number; temperature: number; priceObservedAt: string; profileId?: string | null;
 }>;
 
 export const DEFAULT_STRUCTURED_OUTPUT_PROBE: Readonly<Omit<ProbeInput, "profileId">> = Object.freeze({
@@ -53,7 +54,7 @@ type ProbeOperation = ProviderOutputSchemaOperationV2;
 
 export type PreparedProbeRequest = Readonly<{
   scenario: "A"; operation: ProbeOperation; streaming: boolean; model: string; route: string;
-  body: string; payloadHash: string; bodyByteCount: number; schemaHash: string; syntheticResponse: unknown;
+  body: string; payloadHash: string; bodyByteCount: number; schemaVersion: string; schemaHash: string; syntheticResponse: unknown;
   validate(value: unknown): { ok: true } | { ok: false; reason: string };
 }>;
 export type StructuredOutputProbePlan = Readonly<{
@@ -135,10 +136,18 @@ function storyWireResponse(schemaVersion: string = getProviderOutputSchemaV2("st
   return originalProviderSchemaVersion(schemaVersion) === "story-native-v3" ? { narration_paragraphs: [narration], ...rest } : { narration, ...rest };
 }
 
+const castParagraph = { paragraphId: "p1", quote: "Mira is missing." };
+
+function castResponse(version: 1 | 2) {
+  return { version, characters: [{ localKey: "mira", name: "Mira", aliases: [], existingCharacterId: null,
+    identityEvidence: [castParagraph], observations: version === 1 ? [] : [
+      { ...castParagraph, field: "state.status", value: "missing", mode: "fact", speakerCharacterId: null }
+    ] }] };
+}
+
 function responseFor(operation: ProbeOperation): unknown {
   switch (operation) {
-    case "cast_discovery": return { version: 1, characters: [{ localKey: "synthetic", name: "Synthetic traveler", aliases: [], existingCharacterId: null,
-      identityEvidence: [{ paragraphId: "p1", quote: "Synthetic traveler waits." }], observations: [] }] };
+    case "cast_discovery": return castResponse(1);
     case "story": return storyWireResponse();
     case "choices": return { choices: story().choices, custom_action_suggestion: story().custom_action_suggestion };
     case "continuity_review": return { version: "story-continuity-review-v1", verdict: "pass", findings: [] };
@@ -160,14 +169,24 @@ function responseFor(operation: ProbeOperation): unknown {
     case "illustration_prompt_refinement": return { image_prompt: "A synthetic marker under neutral light." };
   }
 }
+/** Tracking always sends a schema, even when Story uses prompt-only JSON. Bind the saved Story policy. */
+export function openAiSmokePolicy(value: string | undefined, operations: readonly string[]): "required" | "legacy" {
+  if (value === undefined || value === "required") return "required";
+  if (value === "legacy" && operations.length === 1 && operations[0] === "cast_discovery") return "legacy";
+  throw new Error("Use required, or legacy for a cast_discovery-only check.");
+}
+
 export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?: string) {
   const pairs = schemaVersion !== undefined && sendsPairs(schemaVersion);
   const response = operation === "story" ? storyWireResponse(schemaVersion)
     // The Anthropic and OpenAI wire form of the reasons map is a list of key and value pairs.
     : pairs && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
     : operation === "cast_discovery" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === "cast-discovery-v2"
-      ? { ...responseFor("cast_discovery") as object, version: 2 }
+      ? castResponse(2)
       : responseFor(operation);
+  if (operation === "cast_discovery") {
+    return `Synthetic narration in paragraph p1 — ${castParagraph.quote} Reproduce the identity and every observation exactly, including punctuation. Return only this JSON: ${JSON.stringify(response)}`;
+  }
   return `Synthetic compatibility case. Produce this complete JSON shape for ${operation}: ${JSON.stringify(response)}`;
 }
 
@@ -218,23 +237,26 @@ export function validateResponse(
       authoringStageOutputSchema.parse({ kind: "source_world", proposal: { world: { title: "Synthetic", genre: "Fantasy", tone: "Measured", premise: "Synthetic", backgroundStory: "Synthetic", firstAction: "Begin", rules: "" } },
         mappings: result.fields.map((field: Record<string, unknown>) => ({ target: "world", path: field.path, value: field.value, supportingFactIds: field.supportingFactIds })), expansionCandidates: [] });
     } else if (operation === "illustration_prompt_refinement") parseRefinedPrompt(JSON.stringify(value));
-    else if (operation === "cast_discovery") ((value as { version?: unknown }).version === 2 ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema).parse(value);
+    else if (operation === "cast_discovery") {
+      const answer = ((value as { version?: unknown }).version === 2 ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema).parse(value);
+      if (!isDeepStrictEqual(answer, castResponse(answer.version))) return { ok: false, reason: "cast_evidence" };
+    }
     else if (operation === "cast_suggestion") (value as { seeds: unknown[] }).seeds.forEach(seed => castSuggestionSeedSchema.parse(seed));
     return { ok: true };
   } catch { return { ok: false, reason: "application_parser" }; }
 }
 
-function verification(operation: ProbeOperation, streaming: boolean, input: ProbeInput, endpointIdentity: string, routeConfigHash: string, verifiedAt: string): SchemaVerificationV2 {
-  const schema = getProviderOutputSchemaV2(operation);
+function verification(operation: ProbeOperation, schemaVersion: string, streaming: boolean, input: ProbeInput, endpointIdentity: string, routeConfigHash: string, verifiedAt: string): SchemaVerificationV2 {
+  const schema = getProviderOutputSchemaV2(operation, schemaVersion);
   return Object.freeze({ version: 2, providerType: "openrouter", endpointIdentity, model: input.model, routeConfigHash,
     adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming, verifiedAt,
     expiresAt: new Date(Date.parse(verifiedAt) + 30 * 86_400_000).toISOString(), providerRoutingSlugs: [input.route],
     nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects });
 }
 
-function contract(operation: ProbeOperation, streaming: boolean, input: ProbeInput, endpointIdentity: string, routeConfigHash: string) {
-  const schema = getProviderOutputSchemaV2(operation);
-  const evidence = verification(operation, streaming, input, endpointIdentity, routeConfigHash, input.priceObservedAt);
+function contract(operation: ProbeOperation, schemaVersion: string, streaming: boolean, input: ProbeInput, endpointIdentity: string, routeConfigHash: string) {
+  const schema = getProviderOutputSchemaV2(operation, schemaVersion);
+  const evidence = verification(operation, schemaVersion, streaming, input, endpointIdentity, routeConfigHash, input.priceObservedAt);
   return {
     version: 2 as const, mode: "json_schema" as const,
     admission: { mode: "json_schema" as const, basis: "model_verified" as const,
@@ -251,9 +273,9 @@ function contract(operation: ProbeOperation, streaming: boolean, input: ProbeInp
 export function providerRequestForPreparedProbe(request: PreparedProbeRequest, routeConfigHash: string) {
   const input = { ...DEFAULT_STRUCTURED_OUTPUT_PROBE, model: request.model, route: request.route, priceObservedAt: "2026-09-20T00:00:00.000Z" };
   return {
-    systemPrompt: "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.", input: syntheticRequestInput(request.operation),
+    systemPrompt: "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.", input: syntheticRequestInput(request.operation, request.schemaVersion),
     ...(request.streaming ? { onChunk: () => undefined } : {}),
-    responseContract: contract(request.operation, request.streaming, input, providerEndpointIdentity(OPENROUTER_BASE_URL), routeConfigHash)
+    responseContract: contract(request.operation, request.schemaVersion, request.streaming, input, providerEndpointIdentity(OPENROUTER_BASE_URL), routeConfigHash)
   };
 }
 
@@ -266,11 +288,14 @@ export function prepareStructuredOutputProbe(input: ProbeInput): StructuredOutpu
   const profile = { providerType: "openrouter" as const, baseUrl: "", model: input.model, contextWindowTokens: input.contextTokens, maxOutputTokens: input.maxOutputTokens, temperature: input.temperature, configuration };
   const tuples = [{ operation: "story" as const, streaming: true }, ...NONSTREAM_OPERATIONS.map((operation) => ({ operation, streaming: false }))];
   const requests = tuples.map(({ operation, streaming }): PreparedProbeRequest => {
-    const prepared = serializeProviderRequest(profile, { systemPrompt: "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.", input: syntheticRequestInput(operation), ...(streaming ? { onChunk: () => undefined } : {}), responseContract: contract(operation, streaming, input, endpointIdentity, routeConfigHash) });
+    const schema = getProviderOutputSchemaV2(operation, operation === "cast_discovery"
+      ? castFactPolicyOutputSchemaVersion[input.castPolicy ?? "strict"] : undefined);
+    const prepared = serializeProviderRequest(profile, { systemPrompt: "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.", input: syntheticRequestInput(operation, schema.version), ...(streaming ? { onChunk: () => undefined } : {}), responseContract: contract(operation, schema.version, streaming, input, endpointIdentity, routeConfigHash) });
     return Object.freeze({ scenario: "A", operation, streaming, model: input.model, route: input.route, body: prepared.body,
       payloadHash: prepared.payloadHash, bodyByteCount: Buffer.byteLength(prepared.body, "utf8"),
-      schemaHash: getProviderOutputSchemaV2(operation).schemaHash, syntheticResponse: responseFor(operation),
-      validate: (value: unknown) => validateResponse(operation, value) });
+      schemaVersion: schema.version, schemaHash: schema.schemaHash,
+      syntheticResponse: operation === "cast_discovery" && input.castPolicy === "sentence_v2" ? castResponse(2) : responseFor(operation),
+      validate: (value: unknown) => validateResponse(operation, value, schema.schema) });
   });
   const largestBodyByteCount = Math.max(...requests.map((request) => request.bodyByteCount));
   const preparedInputTokenEstimate = Math.max(...requests.map((request) => estimateStoryTokens(request.body)));
@@ -285,7 +310,7 @@ export function prepareStructuredOutputProbe(input: ProbeInput): StructuredOutpu
     endpointIdentity, routeConfigHash, largestBodyByteCount, preparedInputTokenEstimate,
     preparedInputTokenEstimateKind: "application_estimate_not_billing_bound", conservativeInputTokenCeiling: input.contextTokens,
     outputTokenCeiling: input.maxOutputTokens, maxInferenceCostUsd, priceObservedAt: input.priceObservedAt,
-    schemas: requests.map((request) => { const schema = getProviderOutputSchemaV2(request.operation); return { operation: request.operation,
+    schemas: requests.map((request) => { const schema = getProviderOutputSchemaV2(request.operation, request.schemaVersion); return { operation: request.operation,
       streaming: request.streaming, schemaName: schema.name, schemaVersion: schema.version, schemaHash: request.schemaHash,
       payloadHash: request.payloadHash, bodyByteCount: request.bodyByteCount }; })
   }) });
@@ -305,8 +330,9 @@ export async function runStructuredOutputProbe(plan: StructuredOutputProbePlan, 
       let content: unknown; try { content = JSON.parse(result.content); } catch { throw new Error("invalid_json"); }
       const validated = request.validate(content); if (!validated.ok) throw new Error(validated.reason);
       const verifiedAt = options.now ?? new Date().toISOString();
-      records.push(verification(request.operation, request.streaming, { ...DEFAULT_STRUCTURED_OUTPUT_PROBE,
-        model: request.model, route: request.route, priceObservedAt: verifiedAt }, plan.endpointIdentity, plan.routeConfigHash, verifiedAt));
+      const record = verification(request.operation, request.schemaVersion, request.streaming, { ...DEFAULT_STRUCTURED_OUTPUT_PROBE,
+        model: request.model, route: request.route, priceObservedAt: verifiedAt }, plan.endpointIdentity, plan.routeConfigHash, verifiedAt);
+      records.push(request.operation === "cast_discovery" ? { ...record, castEvidence: true } : record);
       observations.push({ call: index + 1, operation: request.operation, streaming: request.streaming, status: "qualified", returnedModel, returnedProviderRoute });
     } catch (error) { observations.push({ call: index + 1, operation: request.operation, streaming: request.streaming, status: "failed", returnedModel, returnedProviderRoute }); return { proposedRecords: [], failure: { call: index + 1, reason: safeFailureReason(error) }, observations, currentWorkerInvocationCoverage: CURRENT_WORKER_TUPLES }; }
   }

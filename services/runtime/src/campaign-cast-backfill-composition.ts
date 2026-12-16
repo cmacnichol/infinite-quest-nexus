@@ -1,3 +1,4 @@
+import { resolveInheritedTrackingExecution } from "./cast-tracking-provider.js";
 import { castScopeSchema, castBackfillRequestSchema } from "../../../packages/contracts/src/index.js";
 import { CampaignCastError, type CastBackfillApplication } from "../../../packages/application/src/campaign-cast/index.js";
 import { createCastBackfillRepository } from "../../../packages/database/src/campaign-cast-backfill-repository.js";
@@ -30,10 +31,7 @@ export function createApiCastBackfillApplication(pool: DatabasePool,
         ...(providerProfileId ? { providerProfileId } : {}) }) ?? null;
       if (!execution) {
         if (providerProfileId) throw new Error("Provider unavailable");
-        const resolution = await providers.resolution.resolveDirect({ ownerUserId: scope.ownerUserId, providerRole: "text",
-          ...(campaign.text_provider_profile_id ? { selectedProviderProfileId: campaign.text_provider_profile_id } : {}) });
-        if (resolution.status !== "resolved") throw new Error("Provider unavailable");
-        execution = await providers.execution.text({ ownerUserId: scope.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
+        execution = await resolveInheritedTrackingExecution(providers, scope.ownerUserId, campaign.text_provider_profile_id);
       }
       return await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution });
     } catch { throw new CampaignCastError("cast_discovery_unavailable"); }

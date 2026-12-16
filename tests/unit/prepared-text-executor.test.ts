@@ -218,7 +218,8 @@ describe("frozen contracts in prepared dispatch", () => {
       records: [{ version: 2, providerType, endpointIdentity: execution.endpointIdentity, model,
         routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2", operation,
         schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z",
-        expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true, visibleAnswer: true }]
+        expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true, visibleAnswer: true,
+        ...(operation === "cast_discovery" ? { castEvidence: true as const } : {}) }]
     });
     const attempts = repository(vi.fn());
     const complete = vi.spyOn(attempts, "complete");
