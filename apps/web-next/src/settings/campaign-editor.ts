@@ -1,9 +1,9 @@
-import { campaignEmbeddingConfigSchema, illustrationConfigResponseSchema, illustrationConfigSchema, type CampaignSummary } from "@infinite-quest/contracts";
+import { campaignEmbeddingConfigResponseSchema, campaignEmbeddingConfigSchema, illustrationConfigResponseSchema, illustrationConfigSchema, type CampaignSummary } from "@infinite-quest/contracts";
 import { createCampaignCastApi, createStoryMemoryApi } from "@infinite-quest/client-web";
 import { PLAY_MODE_LOCKED_NOTE } from "@infinite-quest/client-core";
 import { mountCharacterSettings } from "../../../web/src/character-editor/character-settings-view.js";
 import { campaignApi, CampaignEditorApiError, createCampaignSettingsScope, type CampaignSettingsContext } from "../campaign-editor-api";
-import { chronicleEmbeddingConfigPayload, chronicleFields, embeddingProviderOptions, illustrationFields, illustrationPayload, providerOptions, storyBehaviorFields, storyMemorySettingsMarkup, storyMemoryGuidance } from "./campaign-fields";
+import { chronicleEmbeddingConfigPayload, chronicleFields, illustrationFields, illustrationPayload, providerOptions, storyBehaviorFields, storyMemorySettingsMarkup, storyMemoryGuidance } from "./campaign-fields";
 import { createOwnerSettingsApis } from "./owner-settings-api";
 import { safeSettingsReturn } from "./sections";
 
@@ -281,26 +281,22 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
         return "Campaign provider assignments saved.";
       };
     });
-    section("Chronicle",async (container, updateInherited) => {
+    section("Chronicle",async container => {
       const [raw,list] = await Promise.all([campaignApi.get<Record<string,unknown>>(id,"/memory/embedding-config",signal),providers]);
       if (typeof raw.enabled !== "boolean" || typeof raw.retrievalImplementation !== "string") throw new Error("Reload the saved retrieval configuration.");
-      const config = campaignEmbeddingConfigSchema.parse(raw);
-      container.innerHTML = sectionForm("Chronicle",chronicleFields(config,list,campaign.textProviderProfileId),"Save &amp; index");
+      const config = campaignEmbeddingConfigResponseSchema.parse(raw);
+      container.innerHTML = sectionForm("Chronicle",chronicleFields(config,list),"Save &amp; index");
       const provider = container.querySelector<HTMLSelectElement>("[name=providerProfileId]")!;
-      const refreshInventory = modelInventory(container,"embedding",() => provider.value || null);
-      let savedProvider = config.providerProfileId;
-      assignments.addEventListener("textProviderProfileId", () => {
-        if (savedProvider || list.some(item => item.enabled && item.providerRole === "embedding")) return;
-        updateInherited(provider, () => {
-          provider.innerHTML = embeddingProviderOptions(list,null,campaign.textProviderProfileId);
-          refreshInventory();
-        });
-      });
+      const model = container.querySelector<HTMLInputElement>("[name=model]")!;
+      modelInventory(container,"embedding",() => provider.value || null);
+      provider.addEventListener("change", () => { model.value = ""; });
       return async values => {
-        const payload = campaignEmbeddingConfigSchema.parse(chronicleEmbeddingConfigPayload(values));
-        if (payload.enabled && !payload.providerProfileId) throw new Error("Choose an eligible embedding provider.");
-        const saved = await campaignApi.saveSettings<{jobId:string|null}>(id,"chronicle",payload,signal);
-        savedProvider = payload.providerProfileId;
+        if (values.enabled === "true" && !values.providerProfileId) throw new Error("Choose an eligible embedding provider.");
+        if (values.enabled === "true" && !values.model?.trim()) throw new Error("Choose an embedding model.");
+        const result = campaignEmbeddingConfigSchema.safeParse(chronicleEmbeddingConfigPayload(values));
+        if (!result.success) throw new Error(result.error.issues[0]!.message);
+        const saved = await campaignApi.saveSettings<{jobId:string|null}>(id,"chronicle",result.data,signal);
+        container.querySelector("[data-embedding-warning]")?.remove();
         return saved.jobId ? "Semantic Retrieval saved. Indexing queued." : "Semantic Retrieval saved.";
       };
     });

@@ -6157,15 +6157,17 @@ async function loadEmbeddingConfig(selectionRequest = campaignSelectionRequest, 
   elements.embeddingDocumentPrefix.value = embeddingConfig.documentPrefix ?? "";
   elements.embeddingQueryPrefix.value = embeddingConfig.queryPrefix ?? "";
   elements.embeddingBatchSize.value = String(embeddingConfig.batchSize ?? "");
-  elements.reindexEmbeddings.disabled = !embeddingConfig.enabled;
-  elements.discoverEmbeddingModels.disabled = !elements.embeddingProvider.value;
-  elements.embeddingModel.disabled = !elements.embeddingProvider.value;
-  const embeddingProvider = providers.find((provider) => provider.id === elements.embeddingProvider.value);
-  const fallbackLabel = embeddingProvider?.providerRole === "text" ? `text provider ${embeddingProvider.name}` : embeddingProvider?.name;
+  const embeddingProvider = enabledProviders("embedding").find(provider => provider.id === elements.embeddingProvider.value);
+  const usable = embeddingProvider && embeddingConfig.model?.trim() && !embeddingConfig.model.trim().startsWith("@preset/");
+  elements.reindexEmbeddings.disabled = !embeddingConfig.enabled || !usable;
+  elements.discoverEmbeddingModels.disabled = !embeddingProvider;
+  elements.embeddingModel.disabled = !embeddingProvider;
   elements.embeddingStatus.className = "status";
-  elements.embeddingStatus.textContent = embeddingConfig.enabled
-    ? `Semantic Retrieval is enabled with ${fallbackLabel || "the selected provider"} and ${embeddingConfig.model}. Effective task prefixes: document “${embeddingConfig.effectiveDocumentPrefix || "none"}”, query “${embeddingConfig.effectiveQueryPrefix || "none"}”. New accepted memories are indexed by a durable worker job.`
-    : `Semantic Retrieval is off for this campaign. Chronicle local memory remains available when semantic retrieval is off.`;
+  elements.embeddingStatus.textContent = !embeddingConfig.enabled
+    ? "Semantic Retrieval is off for this campaign. Chronicle local memory remains available."
+    : !usable
+      ? "Chronicle is using lexical retrieval. Select an enabled embedding profile and model, then save to start indexing."
+      : `Semantic Retrieval is enabled with ${embeddingProvider.name} and ${embeddingConfig.model}. Effective task prefixes: document “${embeddingConfig.effectiveDocumentPrefix || "none"}”, query “${embeddingConfig.effectiveQueryPrefix || "none"}”. New accepted memories are indexed by a durable worker job.`;
   return embeddingConfig;
 }
 
@@ -6308,54 +6310,25 @@ function populateProviderSelect(select, role, label) {
 }
 
 function populateEmbeddingProviderSelect() {
-  const current = embeddingConfig?.providerProfileId || elements.embeddingProvider.value;
-  const configuredProvider = current ? providers.find((provider) => provider.id === current) : null;
-  const configuredTextProvider = configuredProvider?.providerRole === "text" ? configuredProvider : null;
-  const embeddingProviders = enabledProviders("embedding");
+  const current = embeddingConfig ? embeddingConfig.providerProfileId : elements.embeddingProvider.value;
+  const eligible = enabledProviders("embedding");
+  const unavailable = current && !eligible.some(provider => provider.id === current);
   elements.embeddingProvider.replaceChildren();
-  const showIncompatibleProvider = (eligibleProviders, role) => {
-    const eligiblePlaceholder = new Option("Choose an eligible embedding provider", "", true, true);
-    eligiblePlaceholder.disabled = true;
-    const configuredLabel = configuredTextProvider
-      ? `Configured text provider is no longer eligible · ${configuredTextProvider.name}`
-      : configuredProvider
-        ? `Configured provider is no longer eligible · ${configuredProvider.name}`
-        : "Configured provider is no longer available";
-    const configuredOption = new Option(configuredLabel, current);
-    configuredOption.disabled = true;
-    elements.embeddingProvider.append(eligiblePlaceholder, configuredOption);
-    for (const provider of eligibleProviders) {
-      const prefix = role === "text" ? "Text fallback · " : "";
-      elements.embeddingProvider.append(new Option(`${prefix}${provider.name} · ${providerTypeLabel(provider.providerType)}${provider.isDefault ? " · default" : ""}`, provider.id));
-    }
-    elements.embeddingProvider.value = "";
-  };
-  if (embeddingProviders.length) {
-    if (current && !embeddingProviders.some((provider) => provider.id === current)) {
-      showIncompatibleProvider(embeddingProviders, "embedding");
-      return;
-    }
-    const fallback = defaultProvider("embedding");
-    elements.embeddingProvider.append(new Option(fallback ? `Use default · ${fallback.name}` : "Select an embedding provider", ""));
-    for (const provider of embeddingProviders) {
-      elements.embeddingProvider.append(new Option(`${provider.name} · ${providerTypeLabel(provider.providerType)}${provider.isDefault ? " · default" : ""}`, provider.id));
-    }
-    elements.embeddingProvider.value = embeddingProviders.some((provider) => provider.id === current) ? current : (fallback?.id || "");
-    return;
-  }
-  const textProviders = enabledProviders("text");
-  const selectedTextProvider = textProviders.find((provider) => provider.id === current);
-  if (current && !selectedTextProvider) {
-    showIncompatibleProvider(textProviders, "text");
-    return;
-  }
-  const textFallback = selectedTextProvider || effectiveCampaignProvider("text");
-  if (textFallback) {
-    elements.embeddingProvider.append(new Option(`Text fallback · ${textFallback.name} · ${textFallback.providerType}`, textFallback.id));
-    elements.embeddingProvider.value = textFallback.id;
+  if (unavailable) {
+    const saved = providers.find(provider => provider.id === current);
+    const label = saved ? `Configured provider is no longer eligible · ${saved.name}` : "Configured provider is no longer available";
+    const placeholder = new Option("Choose an eligible embedding provider", "", true, true);
+    const previous = new Option(label, current);
+    placeholder.disabled = true;
+    previous.disabled = true;
+    elements.embeddingProvider.append(placeholder, previous);
   } else {
-    elements.embeddingProvider.append(new Option("No text or embedding provider configured", ""));
+    elements.embeddingProvider.append(new Option(eligible.length ? "Select an embedding provider" : "No embedding provider profiles available", ""));
   }
+  for (const provider of eligible) {
+    elements.embeddingProvider.append(new Option(`${provider.name} · ${providerTypeLabel(provider.providerType)}${provider.isDefault ? " · default" : ""}`, provider.id));
+  }
+  elements.embeddingProvider.value = unavailable ? "" : current || "";
 }
 
 async function loadProviders(preselectId = "", { preserveWorkflowFeedback = false } = {}) {
@@ -6441,7 +6414,7 @@ function renderProviderModelPicker() {
 }
 
 async function openEmbeddingModelPicker(forceRefresh = false) {
-  const provider = providers.find((item) => item.id === elements.embeddingProvider.value);
+  const provider = enabledProviders("embedding").find((item) => item.id === elements.embeddingProvider.value);
   if (!provider) {
     elements.embeddingStatus.className = "status error";
     elements.embeddingStatus.textContent = "Select an embedding provider before choosing its model.";
@@ -6515,11 +6488,11 @@ elements.modelSelect.addEventListener("change", () => {
 });
 
 elements.embeddingProvider.addEventListener("change", () => {
-  const provider = providers.find((item) => item.id === elements.embeddingProvider.value);
+  const provider = enabledProviders("embedding").find((item) => item.id === elements.embeddingProvider.value);
   discoveredEmbeddingModels = [];
   elements.discoverEmbeddingModels.disabled = !provider;
   elements.embeddingModel.disabled = !provider;
-  elements.embeddingModel.value = provider?.defaultModel || "";
+  elements.embeddingModel.value = "";
   elements.embeddingStatus.className = "status";
   elements.embeddingStatus.textContent = provider
     ? `${provider.name} selected. Open the embedding model picker to inspect its endpoint inventory.`
@@ -6528,11 +6501,10 @@ elements.embeddingProvider.addEventListener("change", () => {
 
 elements.campaignTextProvider.addEventListener("change", () => {
   applyStoryProviderContextBudget();
-  if (!enabledProviders("embedding").length) populateEmbeddingProviderSelect();
 });
 
 async function discoverEmbeddingModels() {
-  const provider = providers.find((item) => item.id === elements.embeddingProvider.value);
+  const provider = enabledProviders("embedding").find((item) => item.id === elements.embeddingProvider.value);
   if (!provider) return;
   elements.discoverEmbeddingModels.disabled = true;
   elements.refreshProviderModelDialog.disabled = true;
@@ -6541,15 +6513,8 @@ async function discoverEmbeddingModels() {
   elements.providerModelPickerStatus.className = "status";
   try {
     const { models } = await api(`/api/v1/providers/${provider.id}/models?providerRole=embedding`);
+    if (elements.embeddingProvider.value !== provider.id) return;
     discoveredEmbeddingModels = models || [];
-    const current = elements.embeddingModel.value.trim();
-    const selected = discoveredEmbeddingModels.find((model) => profileModelValue(model) === current || model.id === current)
-      || discoveredEmbeddingModels.find((model) => model.loaded && /embed/i.test(`${model.id} ${model.displayName}`))
-      || discoveredEmbeddingModels.find((model) => /embed/i.test(`${model.id} ${model.displayName}`))
-      || discoveredEmbeddingModels.find((model) => model.loaded)
-      || discoveredEmbeddingModels[0]
-      || null;
-    if (selected && !current) elements.embeddingModel.value = profileModelValue(selected);
     renderProviderModelPicker();
     elements.providerModelPickerStatus.textContent = `${discoveredEmbeddingModels.length} model entr${discoveredEmbeddingModels.length === 1 ? "y" : "ies"} found. Select an embedding-capable model.`;
     elements.providerModelPickerStatus.className = "status success";
@@ -6561,7 +6526,7 @@ async function discoverEmbeddingModels() {
     elements.providerModelPickerStatus.textContent = error.message || String(error);
     elements.providerModelPickerStatus.className = "status error";
   } finally {
-    elements.discoverEmbeddingModels.disabled = false;
+    elements.discoverEmbeddingModels.disabled = !elements.embeddingProvider.value;
     elements.refreshProviderModelDialog.disabled = false;
   }
 }
@@ -6698,6 +6663,12 @@ async function saveEmbeddingConfig(event) {
   try {
     if (elements.embeddingEnabled.checked && !elements.embeddingProvider.value) {
       throw new Error("Choose an eligible embedding provider before enabling Semantic Retrieval.");
+    }
+    if (elements.embeddingEnabled.checked && !elements.embeddingModel.value.trim()) {
+      throw new Error("Choose an embedding model.");
+    }
+    if (elements.embeddingModel.value.trim().startsWith("@preset/")) {
+      throw new Error("A text preset cannot be used as an embedding model.");
     }
     const saved = await writeCampaignSettings(api, campaignId, "chronicle", embeddingConfigPayload({
         enabled: elements.embeddingEnabled.checked,

@@ -292,6 +292,56 @@ test("saves Chronicle retrieval independently and reports the queued indexing jo
   await expect(page.getByRole("link",{name:"Chronicle indexing and context preview"})).toHaveAttribute("href","/app/campaigns/"+a+"/chronicle");
 });
 
+test("keeps old text assignments inactive until an embedding profile and model are explicitly saved", async ({page}) => {
+  await setup(page);
+  const textId = "44444444-4444-4444-8444-444444444442";
+  const embeddingId = "44444444-4444-4444-8444-444444444443";
+  let saved = {...config, enabled:true, providerProfileId:textId, model:"old-text-model"};
+  const inventories: string[] = [];
+  await page.route("**/api/v1/providers",route=>route.fulfill({json:{providers:[
+    {...profileRow,id:textId,name:"Story",providerRole:"text"},
+    {...profileRow,id:embeddingId,name:"Chronicle",providerRole:"embedding"}
+  ]}}));
+  await page.route("**/api/v1/providers/*/models*",route=>{
+    inventories.push(route.request().url());
+    return route.fulfill({json:{models:[{id:"vector-model", displayName:"Vector model"}]}});
+  });
+  await page.route("**/campaigns/"+a+"/memory/embedding-config",route=>{
+    if (route.request().method() === "GET") return route.fulfill({json:saved});
+    saved = route.request().postDataJSON();
+    return route.fulfill({json:{...saved,jobId:b}});
+  });
+  await page.goto(url(a));
+  const provider = page.getByLabel("Embedding provider");
+  const model = page.getByLabel("Embedding model",{exact:true});
+  const inventory = page.getByRole("button",{name:"Load embedding models"});
+  const warning = page.getByText(/Chronicle is using lexical retrieval/);
+  const save = page.getByRole("button",{name:"Save & index"});
+  await expect(warning).toBeVisible();
+  await expect(provider).toHaveValue("");
+  await expect(inventory).toBeDisabled();
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-warning.png`});
+  await provider.selectOption(embeddingId);
+  await expect(model).toHaveValue("");
+  await inventory.click();
+  await expect(page.locator("#campaign-embedding-models option")).toHaveCount(1);
+  expect(inventories).toHaveLength(1);
+  expect(inventories[0]).toContain("/providers/"+embeddingId+"/models");
+  await save.click();
+  await expect(page.getByText("Choose an embedding model.")).toBeVisible();
+  expect(saved.providerProfileId).toBe(textId);
+  await model.fill("vector-model");
+  await save.click();
+  await expect(page.getByText(/Indexing queued/)).toBeVisible();
+  await expect(warning).toBeHidden();
+  expect(saved).toMatchObject({enabled:true,providerProfileId:embeddingId,model:"vector-model"});
+  await page.reload();
+  await expect(provider).toHaveValue(embeddingId);
+  await expect(model).toHaveValue("vector-model");
+  await expect(warning).toBeHidden();
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-saved.png`});
+});
+
 test("returning to A reloads a committed save whose response was delayed during A to B", async ({page}) => {
   await setup(page);
   let length = rows[0]!.storyLengthProfile;
@@ -339,7 +389,9 @@ test("assignment saves refresh inherited provider options, image counts and inve
   const count = page.getByLabel("Images per segment");
   const embedding = page.getByLabel("Embedding provider");
   await expect(inventory).toBeDisabled();
-  await expect(embedding).toHaveValue(txt1);
+  await expect(embedding).toHaveValue("");
+  await expect(embedding.locator("option")).toHaveCount(1);
+  await expect(page.getByRole("button",{name:"Load embedding models"})).toBeDisabled();
   await page.getByLabel("Art style",{exact:true}).fill("Draft ink");
   await page.getByLabel("Query prefix").fill("Draft query");
   await images.selectOption(img1);
@@ -347,7 +399,8 @@ test("assignment saves refresh inherited provider options, image counts and inve
   await save.click();
   await expect(inventory).toBeEnabled();
   await expect(count).toHaveValue("2");
-  await expect(embedding).toHaveValue(txt2);
+  await expect(embedding).toHaveValue("");
+  await expect(embedding.locator("option")).toHaveCount(1);
   await expect(page.getByLabel("Query prefix")).toHaveValue("Draft query");
   await expect(page.getByLabel("Art style",{exact:true})).toHaveValue("Draft ink");
   await inventory.click();

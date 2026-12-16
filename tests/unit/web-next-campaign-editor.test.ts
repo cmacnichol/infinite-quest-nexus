@@ -689,7 +689,7 @@ describe("web-next campaign parity inventory", () => {
     });
   });
 
-  it("offers the effective campaign text provider when no dedicated embedding provider exists", () => {
+  it("keeps the campaign text profile out of the embedding picker", () => {
     const markup = campaignEditorPage.chronicleMarkup;
     expect(typeof markup).toBe("function");
     if (typeof markup !== "function") return;
@@ -697,20 +697,18 @@ describe("web-next campaign parity inventory", () => {
     const html = (markup as (
       metrics: Record<string, unknown>,
       config: Record<string, unknown>,
-      providers: unknown[],
-      campaignTextProviderProfileId: string | null
+      providers: unknown[]
     ) => string)(
       { semanticHealth: {} },
       { enabled: false, providerProfileId: null, retrievalImplementation: "legacy_hybrid", retrievalShadowEnabled: false },
-      [{ id: "text-1", name: "Campaign text", providerType: "openai_compatible", providerRole: "text", enabled: true }],
-      "text-1"
+      [{ id: "text-1", name: "Campaign text", providerType: "openai_compatible", providerRole: "text", enabled: true }]
     );
 
-    expect(html).toContain('<option value="text-1" selected>Text fallback · Campaign text · openai_compatible</option>');
-    expect(html).not.toContain("No embedding provider profiles available");
+    expect(html).not.toContain('value="text-1"');
+    expect(html).toContain("No embedding provider profiles available");
   });
 
-  it("preserves an explicitly configured text fallback and escapes provider option markup", () => {
+  it("warns about an ineligible saved text profile and escapes its name", () => {
     const markup = campaignEditorPage.chronicleMarkup;
     expect(typeof markup).toBe("function");
     if (typeof markup !== "function") return;
@@ -718,19 +716,19 @@ describe("web-next campaign parity inventory", () => {
     const html = (markup as (
       metrics: Record<string, unknown>,
       config: Record<string, unknown>,
-      providers: unknown[],
-      campaignTextProviderProfileId: string | null
+      providers: unknown[]
     ) => string)(
       { semanticHealth: {} },
       { enabled: true, providerProfileId: "text-2", retrievalImplementation: "legacy_hybrid", retrievalShadowEnabled: false },
       [
         { id: "text-1", name: "Campaign text", providerType: "openai_compatible", providerRole: "text", enabled: true },
         { id: "text-2", name: '</option><img src=x onerror="alert(1)">', providerType: "openai_compatible", providerRole: "text", enabled: true }
-      ],
-      "text-1"
+      ]
     );
 
-    expect(html).toContain('<option value="text-2" selected>Text fallback · &lt;/option&gt;&lt;img src=x onerror=&quot;alert(1)&quot;&gt; · openai_compatible</option>');
+    expect(html).toContain("Chronicle is using lexical retrieval");
+    expect(html).not.toContain('<option value="text-2" selected>');
+    expect(html).toContain("&lt;/option&gt;&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
     expect(html).not.toContain('<img src=x onerror="alert(1)">');
   });
 
@@ -742,16 +740,14 @@ describe("web-next campaign parity inventory", () => {
     const html = (markup as (
       metrics: Record<string, unknown>,
       config: Record<string, unknown>,
-      providers: unknown[],
-      campaignTextProviderProfileId: string | null
+      providers: unknown[]
     ) => string)(
       { semanticHealth: {} },
       { enabled: true, providerProfileId: "text-2", retrievalImplementation: "legacy_hybrid", retrievalShadowEnabled: false },
       [
         { id: "text-2", name: "Previously selected text", providerType: "openai_compatible", providerRole: "text", enabled: true },
         { id: "embed-1", name: "Dedicated embeddings", providerType: "openai_compatible", providerRole: "embedding", enabled: true }
-      ],
-      "text-2"
+      ]
     );
 
     expect(html).toContain('<option value="" selected disabled>Choose an eligible embedding provider</option>');
@@ -760,7 +756,7 @@ describe("web-next campaign parity inventory", () => {
     expect(html).not.toContain('<option value="embed-1" selected>');
   });
 
-  it("submits the effective default or sole dedicated embedding provider without inventing an ambiguous choice", () => {
+  it("requires an explicit embedding selection even for a default or sole profile", () => {
     const markup = campaignEditorPage.chronicleMarkup as (
       metrics: Record<string, unknown>,
       config: Record<string, unknown>,
@@ -789,9 +785,10 @@ describe("web-next campaign parity inventory", () => {
       )}</main>`);
       const selectedProvider = document.querySelector<HTMLOptionElement>('select[name="providerProfileId"] option[selected]')?.value ?? "";
 
+      expect(selectedProvider).toBe("");
       expect(payload({
         enabled: "true",
-        providerProfileId: selectedProvider,
+        providerProfileId: value.expectedProviderProfileId,
         model: "embed-model",
         batchSize: "8",
         documentPrefix: "",

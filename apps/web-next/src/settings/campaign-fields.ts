@@ -19,45 +19,17 @@ export function providerOptions(providers: ProviderSummary[], role: string, sele
   const emptyLabel = available.length ? (fallback ? `Use default · ${fallback.name}` : fallbackLabel) : `No ${role} provider profiles available`;
   return option("", emptyChoice ?? emptyLabel, selectedId) + (selectedId && !available.some(provider => provider.id === selectedId) ? option(selectedId,"Saved provider unavailable",selectedId) : "") + available.map((provider) => option(provider.id, `${provider.name} · ${provider.providerType}${provider.enabled === false ? " · unavailable" : provider.isDefault ? " · default" : ""}`, selectedId)).join("");
 }
-export function embeddingProviderOptions(providers: ProviderSummary[], selected: unknown, campaignTextProviderProfileId: unknown): string {
-  const selectedId = String(selected ?? "");
-  const configuredProvider = selectedId ? providers.find((provider) => provider.id === selectedId) : undefined;
-  const configuredTextProvider = configuredProvider?.providerRole === "text" ? configuredProvider : undefined;
-  const incompatibleOptions = (eligible: ProviderSummary[], role: "embedding" | "text"): string => {
-    const label = configuredTextProvider
-      ? `Configured text provider is no longer eligible · ${configuredTextProvider.name}`
-      : configuredProvider
-        ? `Configured provider is no longer eligible · ${configuredProvider.name}`
-        : "Configured provider is no longer available";
-    return disabledOption("", "Choose an eligible embedding provider", true)
-      + disabledOption(selectedId, label)
-      + eligible.map((provider) => option(
-        provider.id,
-        role === "embedding"
-          ? `${provider.name} · ${provider.providerType}${provider.isDefault ? " · default" : ""}`
-          : `Text fallback · ${provider.name} · ${provider.providerType}${provider.isDefault ? " · default" : ""}`,
-        ""
-      )).join("");
-  };
-  const dedicated = providers.filter((provider) => provider.providerRole === "embedding" && provider.enabled !== false);
-  if (dedicated.length) {
-    const selectedDedicated = dedicated.find((provider) => provider.id === selectedId);
-    if (selectedId && !selectedDedicated) return incompatibleOptions(dedicated, "embedding");
-    const effectiveDedicated = selectedDedicated
-      ?? (!selectedId ? dedicated.find((provider) => provider.isDefault) ?? (dedicated.length === 1 ? dedicated[0] : undefined) : undefined);
-    return providerOptions(dedicated, "embedding", effectiveDedicated?.id ?? "", "Select an embedding provider");
+function embeddingProviderOptions(eligible: ProviderSummary[], selectedId: string, unavailable: boolean, saved?: ProviderSummary): string {
+  const choices = eligible.map(provider => option(provider.id,
+    `${provider.name} · ${provider.providerType}${provider.isDefault ? " · default" : ""}`, selectedId)).join("");
+  if (!unavailable) {
+    return option("", eligible.length ? "Select an embedding provider" : "No embedding provider profiles available", selectedId) + choices;
   }
-  const campaignTextId = String(campaignTextProviderProfileId ?? "");
-  const textProviders = providers.filter((provider) => provider.providerRole === "text" && provider.enabled !== false);
-  const selectedTextProvider = textProviders.find((provider) => provider.id === selectedId);
-  if (selectedId && !selectedTextProvider) return incompatibleOptions(textProviders, "text");
-  const textFallback = selectedTextProvider
-    ?? textProviders.find((provider) => provider.id === campaignTextId)
-    ?? textProviders.find((provider) => provider.isDefault)
-    ?? (textProviders.length === 1 ? textProviders[0] : undefined);
-  return textFallback
-    ? option(textFallback.id, `Text fallback · ${textFallback.name} · ${textFallback.providerType}`, textFallback.id)
-    : option("", "No text or embedding provider configured", "");
+  const label = saved
+    ? `Configured ${saved.providerRole === "text" ? "text " : ""}provider is no longer eligible · ${saved.name}`
+    : "Configured provider is no longer available";
+  return disabledOption("", "Choose an eligible embedding provider", true)
+    + disabledOption(selectedId, label) + choices;
 }
 
 const STORY_MEMORY_LEVELS = ["off", "standard", "enhanced", "max"] as const;
@@ -152,15 +124,29 @@ export function chronicleEmbeddingConfigPayload(values: Record<string, string>):
 }
 
 
-export function chronicleFields(config: JsonRecord, providers: ProviderSummary[], campaignTextProviderProfileId: unknown): string {
+export function chronicleFields(config: JsonRecord, providers: ProviderSummary[]): string {
+  const eligible = providers.filter(provider => provider.providerRole === "embedding" && provider.enabled === true);
+  const selectedId = String(config.providerProfileId ?? "");
+  const unavailable = Boolean(selectedId) && !eligible.some(provider => provider.id === selectedId);
+  const options = embeddingProviderOptions(eligible, selectedId, unavailable, providers.find(provider => provider.id === selectedId));
+  const model = String(config.model ?? "").trim();
+  const needsSetup = config.enabled === true && (!selectedId || unavailable || !model || model.startsWith("@preset/"));
+  const warning = needsSetup
+    ? '<p data-embedding-warning role="status">Chronicle is using lexical retrieval. Select an enabled embedding profile and model, then save to start indexing.</p>' : "";
   const enabled = typeof config.enabled === "boolean" ? String(config.enabled) : "";
   const implementation = typeof config.retrievalImplementation === "string" ? config.retrievalImplementation : "";
   const enabledOptions = `${enabled ? "" : '<option value="" selected disabled>Configuration unavailable</option>'}${option("false", "Off", enabled)}${option("true", "On", enabled)}`;
   const implementationOptions = `${implementation ? "" : '<option value="" selected disabled>Configuration unavailable</option>'}${option("legacy_hybrid", "Legacy hybrid", implementation)}${option("chunked_hybrid", "Chunked hybrid", implementation)}`;
-  return `<fieldset class="chronicle-retrieval-settings"><legend>Semantic Retrieval</legend>${field("Semantic Retrieval", `<select name="enabled" required>${enabledOptions}</select>`)}${field("Production implementation", `<select name="retrievalImplementation" required>${implementationOptions}</select>`)}<label class="campaign-field chronicle-toggle"><span>Shadow comparison</span><span><input type="checkbox" name="retrievalShadowEnabled"${config.retrievalShadowEnabled === true ? " checked" : ""}> Compare retrieval implementations</span></label><p>Shadow comparison records safe diagnostics only. It never changes production selection.</p></fieldset><div class="campaign-field-grid three chronicle-provider-grid">${field("Embedding provider", `<select name="providerProfileId">${embeddingProviderOptions(providers,config.providerProfileId,campaignTextProviderProfileId)}</select>`)}${field("Embedding model", `<input name="model" value="${text(config.model ?? "")}">`)}${field("Batch size", `<input type="number" min="1" max="128" name="batchSize" value="${text(config.batchSize ?? "")}">`)}${field("Document prefix", `<input name="documentPrefix" value="${text(config.documentPrefix ?? "")}">`)}${field("Query prefix", `<input name="queryPrefix" value="${text(config.queryPrefix ?? "")}">`)}</div>`;
+  return `<fieldset class="chronicle-retrieval-settings"><legend>Semantic Retrieval</legend>${field("Semantic Retrieval", `<select name="enabled" required>${enabledOptions}</select>`)}${field("Production implementation", `<select name="retrievalImplementation" required>${implementationOptions}</select>`)}<label class="campaign-field chronicle-toggle"><span>Shadow comparison</span><span><input type="checkbox" name="retrievalShadowEnabled"${config.retrievalShadowEnabled === true ? " checked" : ""}> Compare retrieval implementations</span></label><p>Shadow comparison records safe diagnostics only. It never changes production selection.</p>${warning}</fieldset><div class="campaign-field-grid three chronicle-provider-grid">${field("Embedding provider", `<select name="providerProfileId">${options}</select>`)}${field("Embedding model", `<input name="model" value="${text(config.model ?? "")}">`)}${field("Batch size", `<input type="number" min="1" max="128" name="batchSize" value="${text(config.batchSize ?? "")}">`)}${field("Document prefix", `<input name="documentPrefix" value="${text(config.documentPrefix ?? "")}">`)}${field("Query prefix", `<input name="queryPrefix" value="${text(config.queryPrefix ?? "")}">`)}</div>`;
 }
 
-export function chronicleMarkup(metrics: JsonRecord, config: JsonRecord, providers: ProviderSummary[], campaignTextProviderProfileId: unknown = null, operationsOnly = false): string {
+export function canReindexChronicle(config: JsonRecord, health: JsonRecord): boolean {
+  return config.enabled === true && Boolean(config.providerProfileId)
+    && typeof config.model === "string" && Boolean(config.model.trim()) && !config.model.trim().startsWith("@preset/")
+    && health.status !== "provider_unavailable";
+}
+
+export function chronicleMarkup(metrics: JsonRecord, config: JsonRecord, providers: ProviderSummary[], operationsOnly = false): string {
   const health = record(metrics.semanticHealth);
   const healthView = semanticRetrievalHealthView(health);
   const statusAttribute = healthView.status ? ` data-state="${healthView.status}"` : "";
@@ -178,7 +164,7 @@ export function chronicleMarkup(metrics: JsonRecord, config: JsonRecord, provide
     [metrics.memoryCount, "Chronicle memories"],
     [health.indexedMemories ?? metrics.embeddedMemories, "Current embeddings"]
   ].map(([value, label]) => `<div><strong>${text(value ?? "—")}</strong><span>${label}</span></div>`).join("");
-  return `<header class="campaign-section-heading"><h2>Chronicle</h2><p>Manage derived memory and preview the fiction-only context selected for generation.</p></header><div class="campaign-metrics chronicle-metrics">${metricsMarkup}</div><section class="chronicle-health"${statusAttribute} role="status" aria-live="polite" aria-atomic="true"><header><span class="chronicle-health-badge">${healthView.label}</span><div><h3>${healthView.label}</h3><p>${text(health.message ?? "Semantic Retrieval status is unavailable.")}</p></div></header><dl>${healthDetails.map(([label, value]) => `<div><dt>${text(label)}</dt><dd>${text(value)}</dd></div>`).join("")}</dl><p class="chronicle-availability-note">Chronicle local memory remains available when semantic retrieval is off.</p></section><form id="chronicle-form" class="campaign-form chronicle-form">${operationsOnly ? "" : chronicleFields(config,providers,campaignTextProviderProfileId)}<section class="chronicle-preview"><h3>Context preview</h3><div class="campaign-field-grid three">${field("Budget tokens", `<input name="budgetTokens" type="number" min="512" value="32000">`)}${field("Compression", `<select name="compression">${["auto","full","balanced","compact","summary"].map(v=>option(v,v,"auto")).join("")}</select>`)}${field("Retrieval query", `<input name="query" maxlength="4000">`)}</div><pre id="context-preview" tabindex="0">Build a preview to inspect selected memory.</pre></section><div class="campaign-action-ledger chronicle-action-ledger"><button type="button" data-action="rebuild-memory" title="Reconstruct derived Chronicle memories from accepted turns and campaign state, then queue semantic indexing. Use only when memory is stale or inconsistent.">Rebuild memory</button><button type="button" data-action="reindex-embeddings" title="Re-run the legacy memory-vector embedding job using the saved provider and model. This does not save form changes or rebuild chunked vectors."${config.enabled === true ? "" : " disabled"}>Reindex Semantic Retrieval</button><button type="button" data-action="preview-context">Build context preview</button>${operationsOnly ? "" : '<button class="primary-action" type="submit" title="Save these Semantic Retrieval settings and queue the chunked vector index. Use this after changing the provider, model, prefixes, or retrieval implementation.">Save & index</button>'}</div></form>`;
+  return `<header class="campaign-section-heading"><h2>Chronicle</h2><p>Manage derived memory and preview the fiction-only context selected for generation.</p></header><div class="campaign-metrics chronicle-metrics">${metricsMarkup}</div><section class="chronicle-health"${statusAttribute} role="status" aria-live="polite" aria-atomic="true"><header><span class="chronicle-health-badge">${healthView.label}</span><div><h3>${healthView.label}</h3><p>${text(health.message ?? "Semantic Retrieval status is unavailable.")}</p></div></header><dl>${healthDetails.map(([label, value]) => `<div><dt>${text(label)}</dt><dd>${text(value)}</dd></div>`).join("")}</dl><p class="chronicle-availability-note">Chronicle local memory remains available when semantic retrieval is off.</p></section><form id="chronicle-form" class="campaign-form chronicle-form">${operationsOnly ? "" : chronicleFields(config,providers)}<section class="chronicle-preview"><h3>Context preview</h3><div class="campaign-field-grid three">${field("Budget tokens", `<input name="budgetTokens" type="number" min="512" value="32000">`)}${field("Compression", `<select name="compression">${["auto","full","balanced","compact","summary"].map(v=>option(v,v,"auto")).join("")}</select>`)}${field("Retrieval query", `<input name="query" maxlength="4000">`)}</div><pre id="context-preview" tabindex="0">Build a preview to inspect selected memory.</pre></section><div class="campaign-action-ledger chronicle-action-ledger"><button type="button" data-action="rebuild-memory" title="Reconstruct derived Chronicle memories from accepted turns and campaign state, then queue semantic indexing. Use only when memory is stale or inconsistent.">Rebuild memory</button><button type="button" data-action="reindex-embeddings" title="Re-run the legacy memory-vector embedding job using the saved provider and model. This does not save form changes or rebuild chunked vectors."${canReindexChronicle(config, health) ? "" : " disabled"}>Reindex Semantic Retrieval</button><button type="button" data-action="preview-context">Build context preview</button>${operationsOnly ? "" : '<button class="primary-action" type="submit" title="Save these Semantic Retrieval settings and queue the chunked vector index. Use this after changing the provider, model, prefixes, or retrieval implementation.">Save & index</button>'}</div></form>`;
 }
 
 

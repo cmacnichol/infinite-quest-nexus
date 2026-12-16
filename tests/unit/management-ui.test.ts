@@ -1616,6 +1616,21 @@ describe("Nexus management UI contracts", () => {
       { text: "Configured provider is no longer eligible · Disabled original", value: "embed-disabled", disabled: true, selected: false },
       { text: "Enabled default · openai_compatible · default", value: "embed-default", disabled: false, selected: false }
     ]);
+    expect(elements.embeddingStatus.textContent).toContain("Chronicle is using lexical retrieval");
+    expect(elements.reindexEmbeddings.disabled).toBe(true);
+
+    const textOnly = [{ id: "story", name: "Story", providerType: "openai_compatible", providerRole: "text", enabled: true, isDefault: true }];
+    const old = await run(textOnly, elements, TestOption, async () => ({ ...config, providerProfileId: "story" }));
+    expect(old.value).toBe("");
+    expect(old.options.filter(item => item.value && !item.disabled)).toEqual([]);
+    expect(elements.discoverEmbeddingModels.disabled).toBe(true);
+    expect(elements.embeddingStatus.textContent).toContain("Chronicle is using lexical retrieval");
+
+    const fresh = await run([...textOnly, {
+      id: "dedicated", name: "Chronicle", providerType: "openai_compatible", providerRole: "embedding", enabled: true, isDefault: true
+    }], elements, TestOption, async () => ({ ...config, providerProfileId: null }));
+    expect(fresh.value).toBe("");
+    expect(fresh.options.filter(item => item.value).map(item => item.value)).toEqual(["dedicated"]);
   });
 
   it("ignores a cost summary that completes after its captured section request is aborted", async () => {

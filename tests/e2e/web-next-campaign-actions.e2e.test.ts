@@ -124,6 +124,20 @@ test("malformed Game trackers are reported beside the field and nothing is saved
   expect(opened.api.writes).toEqual([]);
 });
 
+test("Chronicle keeps local rebuild available when an old embedding profile is unavailable", async ({page}) => {
+  const {campaign} = await open(page, "chronicle");
+  await page.route(`**${campaign}/memory/embedding-config`, route => route.fulfill({json:{
+    enabled:true, providerProfileId:"44444444-4444-4444-8444-444444444442", model:"old-text-model"
+  }}));
+  await page.route(`**${campaign}/memory/metrics`, route => route.fulfill({json:{semanticHealth:{
+    status:"provider_unavailable", message:"Select an enabled embedding profile and model. Chronicle is using lexical retrieval."
+  }}}));
+  await page.reload();
+  await expect(page.getByText(/Chronicle is using lexical retrieval/)).toBeVisible();
+  await expect(page.locator('button[data-action="reindex-embeddings"]')).toBeDisabled();
+  await expect(page.locator('button[data-action="rebuild-memory"]')).toBeEnabled();
+});
+
 for (const [name, path, label] of [
   ["rebuild-memory", "memory/reindex", "Chronicle rebuild"],
   ["reindex-embeddings", "memory/embeddings/reindex", "Semantic Retrieval reindex"]
@@ -132,7 +146,7 @@ for (const [name, path, label] of [
     let polls = 0;
     let metricReads = 0;
     const opened = await open(page, "chronicle");
-    await page.route(`**${opened.campaign}/memory/embedding-config`, route => route.fulfill({ json: { enabled: true } }));
+    await page.route(`**${opened.campaign}/memory/embedding-config`, route => route.fulfill({ json: { enabled: true, providerProfileId: "44444444-4444-4444-8444-444444444441", model: "vectors" } }));
     await page.reload();
     await expect(page.locator("#campaign-section")).toHaveAttribute("aria-busy", "false");
     await page.route(`**${opened.campaign}/${path}`, route => route.fulfill({ status: 202, json: { jobId } }));
