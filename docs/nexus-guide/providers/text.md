@@ -12,6 +12,14 @@
 
 Schema verification matches the saved streaming setting and response format policy. If the editor reports a policy mismatch, check **Use schema when verified** or **Required** against the policy you tested. To keep the selected policy, [repeat verification with matching settings](../../installation/provider-configuration.md#smoke-tests-for-lm-studio-and-openai-compatible-servers).
 
+## OpenAI-compatible
+
+Choose **Modern** for a new Chat Completions server. It uses the developer role and omits temperature. **Legacy** uses the system role and sends the configured temperature. Older profiles keep these original settings until you change them.
+
+Use **Apply server defaults** only when you know which server is running. The oMLX and LM Studio shortcuts enable usage reporting when streaming. For oMLX the editor selects **Use schema when verified**. For LM Studio's compatible endpoint the editor selects prompt-only **Legacy JSON**. Native LM Studio remains a separate provider.
+
+For other servers, start with **Legacy JSON** and adjust **Override Chat fields** as needed. Match the [Chat settings](../../installation/provider-configuration.md#compatible-chat-settings) when you verify schemas.
+
 ## Anthropic
 
 An **Anthropic** profile sends requests to Anthropic's own Messages API.

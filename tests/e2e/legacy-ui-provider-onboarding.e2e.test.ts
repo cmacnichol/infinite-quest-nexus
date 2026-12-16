@@ -225,6 +225,66 @@ async function openNewProvider(page: Page) {
   await page.getByRole("button", { name: "New provider profile" }).click();
   await expect(page.locator("#providerDialog")).toBeVisible();
 }
+test("compatible Chat presets follow explicit server choices and preserve individual overrides", async ({ page }) => {
+  const api = await installProviderApi(page);
+  await openNewProvider(page);
+  const preset = page.locator("#providerChatPreset");
+  await expect(preset).toBeHidden();
+  await page.locator("#providerName").fill("Local Chat");
+  await page.locator("#providerType").selectOption("openai_compatible");
+  await page.locator("#providerBaseUrl").fill("https://lmstudio.example.test/v1");
+  await selectDiscoveredModel(page, /Synthetic story model/);
+  await expect(preset).toHaveValue("modern");
+  const policy = page.locator("#providerResponseFormatPolicy");
+  await expect(policy).toHaveValue("legacy");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  await expect(page.locator("#providerTemperature")).toBeHidden();
+  await page.locator("#providerChatOverrides > summary").click();
+  const usage = page.locator("#providerChatUsage");
+  const jsonObject = page.locator("#providerChatJsonObject");
+  await expect(usage).not.toBeChecked();
+  await page.locator("#providerChatSetup").selectOption("omlx");
+  await expect(usage).toBeChecked();
+  await expect(policy).toHaveValue("auto");
+  await page.locator("#providerChatSetup").selectOption("lmstudio");
+  await expect(policy).toHaveValue("legacy");
+  await expect(jsonObject).not.toBeChecked();
+  await expect(usage).toBeChecked();
+  await page.locator("#providerChatSettings").scrollIntoViewIfNeeded();
+  await captureEvidence(page.locator("#providerDialog"), { path: "test-results/provider-chat-presets/modern.png" });
+  await preset.selectOption("legacy");
+  await expect(page.locator("#providerTemperature")).toBeVisible();
+  await expect(page.locator("#providerChatToken")).toHaveValue("max_tokens");
+  await expect(page.locator("#providerChatRole")).toHaveValue("system");
+  await captureEvidence(page.locator("#providerDialog"), { path: "test-results/provider-chat-presets/legacy.png" });
+  await page.locator("#providerChatRole").selectOption("developer");
+  await usage.uncheck();
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(requiredItem(api.writes, 0).body.configuration).toMatchObject({
+    textResponseFormatPolicy: "legacy", chatCompletions: { preset: "legacy", instructionRole: "developer", streamUsageOption: false }
+  });
+});
+
+test("an existing compatible profile keeps the original wire until explicitly changed", async ({ page }) => {
+  const profile = providerFixture({ providerType: "openai_compatible", configuration: { textResponseFormatPolicy: "required" } });
+  const api = await installProviderApi(page, { providers: [profile] });
+  await page.goto(`${origin}/nexus/index.html#providers`);
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+  const preset = page.locator("#providerChatPreset");
+  await expect(preset).toHaveValue("legacy");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(requiredItem(api.writes, 0).body.configuration).not.toHaveProperty("chatCompletions");
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+  await preset.selectOption("modern");
+  await expect(page.locator("#providerResponseFormatCapability")).toContainText("unknown until");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("required");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(2);
+  expect(requiredItem(api.writes, 1).body.configuration).toMatchObject({ chatCompletions: { preset: "modern" } });
+});
+
 test("provider editor rejects unsafe gateway roots before discovery or save", async ({ page }) => {
   const api = await installProviderApi(page);
   await openNewProvider(page);

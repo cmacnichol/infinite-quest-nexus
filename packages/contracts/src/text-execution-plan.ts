@@ -1,3 +1,4 @@
+import { chatCompletionsSchema } from "./chat-completions.js";
 import { z } from "zod";
 import { textModelSelectionSchema } from "./provider-selection.js";
 import { sha256Hex } from "./hash.js";
@@ -61,6 +62,7 @@ export const textRouteCandidateSchema = z.object({ modelId: z.string().trim().mi
  * frozen template and bounded dynamic repair input for an invocation.
  */
 const textExecutionRouteShape = {
+  chatCompletions: chatCompletionsSchema.required().optional(),
   version: z.literal(2), selection: textModelSelectionSchema,
   preset: z.object({ slug: z.string().trim().min(1).max(200), versionId: z.string().trim().min(1).max(500), configHash: hashSchema }).strict().nullable(),
   candidates: z.array(textRouteCandidateSchema).min(1).max(32), presetSystemPrompt: z.string().max(200_000),
@@ -164,6 +166,7 @@ export function deriveTextExecutionPlan(routeBasisValue: unknown, operationPromp
     candidates: basis.candidates,
     presetSystemPrompt: basis.presetSystemPrompt,
     parameters: basis.parameters,
+    ...(basis.chatCompletions === undefined ? {} : { chatCompletions: basis.chatCompletions }),
     ...(basis.responseCache === undefined ? {} : { responseCache: basis.responseCache }),
     prompt,
     promptHash: sha256Hex(prompt),

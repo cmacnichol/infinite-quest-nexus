@@ -3,7 +3,7 @@ import type { ProviderRequest, TextProviderProfile } from "./providers.js";
 import { ContextBudgetError, assertOutputFeasible } from "./context-budget.js";
 import { formatNarrationParagraphs } from "./narration-formatting.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
-import { FIRST_TEXT_DIALECT_REVISION, textProviderCapabilities, type TextDialectRevision } from "../../contracts/src/text-provider-capabilities.js";
+import { CURRENT_TEXT_DIALECT_REVISION, FIRST_TEXT_DIALECT_REVISION, textProviderCapabilities, type TextDialectRevision } from "../../contracts/src/text-provider-capabilities.js";
 import { prepareResponseContract } from "./provider-response-format.js";
 import { textWireFor } from "./providers/text/wires.js";
 import {
@@ -89,13 +89,15 @@ export function resolveCacheMarker(
  * bytes change only for work that froze a later one.
  */
 export function resolveDialectRevision(
-  profile: Pick<TextProviderProfile, "dialectRevision">,
+  profile: Pick<TextProviderProfile, "dialectRevision"> & Partial<Pick<TextProviderProfile, "providerType" | "configuration">>,
   request: Pick<ProviderRequest, "dialectRevision">
 ): TextDialectRevision {
   if (profile.dialectRevision !== undefined && request.dialectRevision !== undefined && profile.dialectRevision !== request.dialectRevision) {
     throw new Error("The request and its provider profile state different dialect revisions.");
   }
-  return request.dialectRevision ?? profile.dialectRevision ?? FIRST_TEXT_DIALECT_REVISION;
+  // Direct calls outside generation jobs can opt into current compatible Chat settings.
+  return request.dialectRevision ?? profile.dialectRevision ?? (profile.providerType === "openai_compatible"
+    && profile.configuration?.chatCompletions !== undefined ? CURRENT_TEXT_DIALECT_REVISION : FIRST_TEXT_DIALECT_REVISION);
 }
 
 export type ProviderOutputBudget =

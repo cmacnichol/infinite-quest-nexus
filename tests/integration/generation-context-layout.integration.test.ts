@@ -160,6 +160,23 @@ integration("the frozen context layout", () => {
     expect(await revision((await application().enqueueAppend((await campaign()).scope, request)).id)).toBe(CURRENT_TEXT_DIALECT_REVISION);
   });
 
+  it("freezes compatible Chat options from the profile on append and replace, ignoring browser input", async () => {
+    const update = (configuration: object) => pool.query("UPDATE provider_profiles SET configuration=$2 WHERE id=$1", [providerProfileId, configuration]);
+    try {
+      await update({ chatCompletions: { preset: "modern", streamUsageOption: true } });
+      const replace = await application().enqueueReplacement((await campaign()).scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }));
+      const appendId = await append(await campaign());
+      await update({});
+      for (const id of [appendId, replace.id]) {
+        expect((await options(id)).chatCompletions).toMatchObject({ preset: "modern", streamUsageOption: true, instructionRole: "developer" });
+      }
+      const request = generationRequestSchema.parse(body({ chatCompletions: { preset: "modern" } }));
+      expect(await options((await application().enqueueAppend((await campaign()).scope, request)).id)).not.toHaveProperty("chatCompletions");
+    } finally {
+      await update({});
+    }
+  });
+
   it("append and replace-latest freeze a five-minute cache lifetime from an Anthropic profile, which a client cannot set", async () => {
     const lifetime = async (jobId: string) => (await options(jobId)).promptCacheLifetime;
     const profile = (providerType: string, configuration: object) => pool.query("UPDATE provider_profiles SET provider_type=$2, configuration=$3 WHERE id=$1", [providerProfileId, providerType, JSON.stringify(configuration)]);
@@ -179,6 +196,28 @@ integration("the frozen context layout", () => {
     } finally {
       await profile("openai_compatible", {});
     }
+  });
+
+  it("replays a compatible profile's frozen settings even when the saved preset changes", async () => {
+    const update = (configuration: object) => pool.query("UPDATE provider_profiles SET configuration=$2 WHERE id=$1", [providerProfileId, configuration]);
+    try {
+      await update({ chatCompletions: { preset: "modern" } });
+      const jobId = await append(await campaign());
+      await update({ chatCompletions: { preset: "legacy" } });
+      const { requests, job } = await run(jobId);
+      expect(job).toMatchObject({ status: "completed", error_code: null });
+      expect(requests.length).toBeGreaterThan(0);
+    } finally {
+      await update({});
+    }
+  });
+
+  it("a worker that claims a job with malformed frozen Chat settings refuses it before any provider call", async () => {
+    const jobId = await append(await campaign());
+    await pool.query(`UPDATE generation_jobs SET context_options=context_options||'{"chatCompletions":{"preset":"invalid"}}' WHERE id=$1`, [jobId]);
+    const { requests, job } = await run(jobId);
+    expect(requests).toEqual([]);
+    expect(job).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible" });
   });
 
   it("a worker that claims a job with an unknown cache lifetime refuses it before any provider call", async () => {

@@ -61,10 +61,17 @@ The new Story version appends tracker encoding instructions that override the de
 
 | Revision | Change |
 | --- | --- |
-| 1 | The bytes written before revisions were recorded. Work that freezes no revision, such as world authoring and cast discovery, is written in it. |
+| 1 | The bytes written before revisions were recorded. Direct work without a revision or compatible Chat settings also uses these bytes. |
 | 2 | OpenRouter writes `max_completion_tokens` and no `stream_options.include_usage`; LM Studio native story turns send `store: false`. |
 | 3 | An Anthropic Messages request carries one cache breakpoint at the end of the world's rules and canon, with the profile's lifetime. |
 | 4 | An OpenRouter request to a model the job froze as having a cache-write price carries one cache marker at the same boundary. |
+| 5 | Compatible Chat requests use the configured token field, instruction role, sampling, streamed usage and Legacy JSON format. Other providers keep revision 4 behavior. |
+
+### Compatible Chat presets
+
+An OpenAI-compatible Story profile can explicitly select Modern or Legacy. An absent preset retains Legacy bytes. Revision 5 freezes the resolved fields in the generation context and in direct-model route bases and derived plans. Migration `0163_compatible_chat_settings` accepts only the complete typed snapshot on model routes. It leaves historical rows and hashes intact. Direct calls with an explicit preset use the current dialect unless a revision is already pinned. Revisions 1 through 4 ignore profile changes to these fields.
+
+Schema evidence includes the effective Chat settings. Legacy defaults keep the original identity. A changed wire needs matching probe records. The editor offers setup shortcuts based on the operator's knowledge of the server. Model inventories supply no reliable software identifier, so Nexus never infers software from a model name, address or provider label. See [compatible Chat settings](../installation/provider-configuration.md#compatible-chat-settings).
 
 ## Alternatives considered
 

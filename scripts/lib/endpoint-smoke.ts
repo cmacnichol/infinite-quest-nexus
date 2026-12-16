@@ -1,4 +1,5 @@
 import { castFactPolicyOutputSchemaVersion } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { chatCompletionsSchema, type ChatCompletions } from "../../packages/contracts/src/chat-completions.js";
 import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
 import { callTextProvider, discoverModels, ProviderHttpError, ProviderModelInventoryError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
@@ -46,6 +47,7 @@ export type EndpointSmokeInput = Readonly<{
   operations: readonly ProviderOutputSchemaOperationV2[];
   /** The streaming setting of the profile the records are for. It is part of the route configuration a record binds. */
   profileStreaming: boolean;
+  chatCompletions?: ChatCompletions;
   schemaPolicy?: "required" | "auto" | "legacy";
   /** How long one request may take. A local server may load the model on the first request. */
   requestTimeoutMs?: number;
@@ -91,6 +93,15 @@ function schemaVersions(providerType: EndpointSmokeProviderType, operation: Prov
   return [registered, ...(fallback ? [fallback] : []), ...(strict && strict !== registered ? [strict] : [])];
 }
 
+export function endpointChatSettings(value: string | undefined): ChatCompletions {
+  if (value === undefined) return { preset: "modern" };
+  try {
+    return chatCompletionsSchema.parse(JSON.parse(value));
+  } catch {
+    throw new Error("OPENAI_COMPATIBLE_CHAT_SETTINGS must contain a valid Chat preset and optional overrides as JSON.");
+  }
+}
+
 export function endpointSchemaPolicy(value: string | undefined): "required" | "auto" {
   if (value === undefined || value === "required") return "required";
   if (value === "auto") return "auto";
@@ -118,7 +129,13 @@ export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "a
 
 async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, includeLegacy = false): Promise<EndpointSmokeResult> {
   const now = input.now ?? (() => new Date());
+  if (input.providerType !== "openai_compatible" && input.chatCompletions) throw new Error("Chat settings require an OpenAI-compatible profile.");
+  const configuration = {
+    streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required",
+    ...(input.chatCompletions ? { chatCompletions: chatCompletionsSchema.parse(input.chatCompletions) } : {})
+  };
   const profile: TextProviderProfile = {
+    configuration,
     providerType: input.providerType, model: input.model,
     baseUrl: input.providerType === "openai_compatible" ? openAiApiRoot(input.baseUrl) : input.baseUrl,
     ...(input.apiKey ? { apiKey: input.apiKey } : {}),
@@ -128,7 +145,7 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
     dialectRevision: CURRENT_TEXT_DIALECT_REVISION
   };
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
-  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required" });
+  const routeConfigHash = capabilityRouteConfigHash(configuration);
   const steps: EndpointSmokeStep[] = [];
   const records: (SchemaVerificationV2 | SchemaVerification)[] = [];
   const record = (name: string, streaming: boolean, status: EndpointSmokeStep["status"], detail: string) => {

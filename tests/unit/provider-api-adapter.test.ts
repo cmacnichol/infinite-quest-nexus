@@ -24,6 +24,16 @@ function adapter(responseFormatCapabilities?: object) {
 }
 
 describe("provider API configuration boundary", () => {
+  it("starts a new compatible text server with Modern Chat and Legacy JSON until verified", async () => {
+    const value = adapter();
+    const profile = { ...input, providerType: "openai_compatible" };
+    value.application.createProfile.mockResolvedValue({ profile: { ...profile, id, hasCredential: false, health: { status: "unknown", consecutiveFailures: 0, lastCheckedAt: null }, createdAt: "now", updatedAt: "now" }, configurationProjection: { kind: "same_request_echo", configuration: {} } });
+    await value.adapter.create(owner, profile as never);
+    expect(value.application.createProfile.mock.calls[0]?.[0].configuration).toEqual({
+      textResponseFormatPolicy: "legacy", chatCompletions: { preset: "modern" }
+    });
+  });
+
   it("hides unsafe historical URLs and their capability state until the endpoint is repaired", async () => {
     const value = adapter({ registryDigest: "a".repeat(64), eligibility: vi.fn() });
     value.application.listProfiles.mockResolvedValue([{ ...input, id, providerType: "openai",

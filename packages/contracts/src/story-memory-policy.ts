@@ -1,3 +1,4 @@
+import { resolveChatCompletions } from "./chat-completions.js";
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
 import {
@@ -174,9 +175,13 @@ export function effectiveProviderConfigurationFingerprint(input: Readonly<{
     maxOutputTokens, temperature, requestTimeoutMs, configuration,
     effectiveContextWindowTokens, inputSafetyPolicy
   } = input;
+  // The profile may omit defaults that are fully resolved in the frozen job.
+  const settings = providerType === "openai_compatible" && configuration && typeof configuration === "object"
+    && "chatCompletions" in configuration && configuration.chatCompletions !== undefined
+    ? { ...configuration, chatCompletions: resolveChatCompletions(configuration) } : configuration;
   return sha256Hex(canonicalJson({
     providerId, providerType, endpointIdentity, model, contextWindowTokens,
-    maxOutputTokens, temperature, requestTimeoutMs, configuration,
+    maxOutputTokens, temperature, requestTimeoutMs, configuration: settings,
     effectiveContextWindowTokens, inputSafetyPolicy
   }));
 }

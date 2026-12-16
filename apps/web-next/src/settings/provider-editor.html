@@ -95,6 +95,37 @@
 
         </div>
       </fieldset>
+      <fieldset id="providerChatSettings" class="hidden">
+        <legend>Chat Completions</legend>
+        <div class="fieldset-content">
+          <label>Request preset
+            <select id="providerChatPreset"><option value="modern">Modern</option><option value="legacy">Legacy</option></select>
+          </label>
+          <label>Apply server defaults
+            <select id="providerChatSetup">
+              <option value="">Choose a setup…</option>
+              <option value="unknown">Unknown server</option>
+              <option value="omlx">oMLX</option>
+              <option value="lmstudio">LM Studio (compatible)</option>
+            </select>
+          </label>
+        </div>
+        <p id="providerChatSummary" class="fieldset-note" aria-live="polite"></p>
+        <details id="providerChatOverrides" class="provider-advanced-settings">
+          <summary>Override Chat fields</summary>
+          <div class="fieldset-content">
+            <label>Output token limit
+              <select id="providerChatToken"><option>max_completion_tokens</option><option>max_tokens</option></select>
+            </label>
+            <label>Instruction role
+              <select id="providerChatRole"><option>developer</option><option>system</option></select>
+            </label>
+            <label class="toggle-field"><input id="providerChatSampling" type="checkbox"> Send temperature</label>
+            <label class="toggle-field"><input id="providerChatUsage" type="checkbox"> Request usage when streaming</label>
+            <label class="toggle-field"><input id="providerChatJsonObject" type="checkbox"> Request JSON object for Legacy JSON</label>
+          </div>
+        </details>
+      </fieldset>
       <details id="providerAdvancedSettings" class="provider-advanced-settings">
         <summary>Advanced model and provider settings</summary>
         <div class="provider-advanced-fields">

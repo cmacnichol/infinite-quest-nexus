@@ -1,3 +1,4 @@
+import { chatCompletionsSchema } from "@infinite-quest/contracts";
 import { FIRST_TEXT_DIALECT_REVISION, isTextDialectRevision, type TextDialectRevision } from "@infinite-quest/contracts";
 import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationContextLayoutSchema, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, z, type GenerationContextLayout, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
@@ -109,6 +110,11 @@ export function readFrozenPromptCacheLifetime(contextOptions: unknown): "5m" | n
   if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "promptCacheLifetime")) return null;
   if ((contextOptions as Record<string, unknown>).promptCacheLifetime !== "5m") throw new Error("The frozen prompt cache lifetime is not known to this build.");
   return "5m";
+}
+/** Only the server may freeze a fully resolved set of compatible Chat options. */
+export function readFrozenChatCompletions(contextOptions: unknown) {
+  if (!contextOptions || typeof contextOptions !== "object" || !("chatCompletions" in contextOptions)) return undefined;
+  return chatCompletionsSchema.required().parse(contextOptions.chatCompletions);
 }
 type FrozenPointOfViewMarkers = Readonly<{
   storyMemoryPolicy: StoryMemoryPolicySnapshot | null;

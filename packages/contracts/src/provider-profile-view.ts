@@ -1,3 +1,4 @@
+import { chatCompletionsSchema } from "./chat-completions.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { apiTimestampSchema } from "./http.js";
@@ -51,6 +52,7 @@ export const safeProviderConfigurationSchema = z.object({
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(), textExecutionOverrides: textExecutionOverridesSchema.optional(),
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
   /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
+  chatCompletions: chatCompletionsSchema.optional(),
   promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
   /** Text profiles whose provider type takes entered prices: US dollars per token, by model id. */
   modelPrices: modelPricesSchema.optional()
@@ -82,6 +84,9 @@ export const safeProviderProfileViewSchema = z.object({
   lastHealthCheckAt: apiTimestampSchema.nullable(), lastHealthError: z.null(), hasApiKey: z.boolean(),
   createdAt: apiTimestampSchema, updatedAt: apiTimestampSchema, responseFormatCapability: responseFormatCapabilitySchema.optional()
 }).strict().superRefine((value, context) => {
+  if (value.configuration.chatCompletions && (value.providerType !== "openai_compatible" || value.providerRole !== "text")) {
+    context.addIssue({ code: "custom", path: ["configuration", "chatCompletions"], message: "Chat presets require a compatible text profile." });
+  }
   if (value.providerRole !== "text" && value.configuration.continuityReviewExecutionPolicy != null) {
     context.addIssue({ code: "custom", path: ["configuration", "continuityReviewExecutionPolicy"], message: "Continuity reviewer execution policy is available only on text provider profiles." });
   }
