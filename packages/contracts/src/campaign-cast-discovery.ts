@@ -19,6 +19,11 @@ export type CastFactPolicy = z.infer<typeof castFactPolicySchema>;
 /** The fact policies this build runs. Discovery work frozen under any other one is held for a newer build. */
 export const CAST_RUNNABLE_FACT_POLICIES: readonly CastFactPolicy[] = ["strict", "sentence_v2"];
 /** The response schema each fact policy freezes at admission. */
+/** Use the same policy order for capability displays and persisted scan admission. */
+export function preferredCastVerification<T>(verified: (policy: CastFactPolicy) => T | undefined): T | undefined {
+  return verified("sentence_v2") ?? verified("strict");
+}
+
 export const castFactPolicyOutputSchemaVersion = {
   strict: "cast-discovery-v1", sentence_v2: "cast-discovery-v2"
 } as const satisfies Record<CastFactPolicy, string>;

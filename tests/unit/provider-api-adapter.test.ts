@@ -82,6 +82,14 @@ describe("provider API configuration boundary", () => {
     expect(saved?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({ operation: "cast_discovery", streaming: false, ...expected }));
     expect(changed?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({ operation: "cast_discovery", status: "unknown" }));
     expect(saved?.responseFormatCapability?.requirements?.game).not.toContain("cast_discovery:nonstream");
+    if (providerType !== "openrouter") {
+      const older = adapter(createProviderResponseFormatCapabilities({ records: records.slice(0, 1), now: () => Date.parse("2026-12-15T00:00:00.000Z") }));
+      older.application.listProfiles.mockResolvedValue([profile]);
+      const [v1] = await older.adapter.list(owner);
+      expect(v1?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
+        operation: "cast_discovery", status: "verified", schemaVersion: schemas[0]!.version
+      }));
+    }
   });
 
   it("explains a policy mismatch without granting or borrowing the other profile's evidence", async () => {
