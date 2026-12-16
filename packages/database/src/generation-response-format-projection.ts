@@ -1,7 +1,7 @@
 import { responseInvocationKeyV2Schema } from "@infinite-quest/contracts";
 
 /** Bounded JSONB extraction for saved response-contract status. */
-export function generationResponseFormatProjection(privateColumn: string): string {
+export function generationResponseFormatProjection(privateColumn: string, job?: "expanded_job"): string {
   const text = (path: string) => `${privateColumn} #>> '{${path}}'`;
   const bounded = (path: string, maximum = 256) => `CASE WHEN length(${text(path)}) BETWEEN 1 AND ${maximum} THEN ${text(path)} ELSE NULL END`;
   const boundedExpression = (expression: string, maximum = 256) => `CASE WHEN length(${expression}) BETWEEN 1 AND ${maximum} THEN ${expression} ELSE NULL END`;
@@ -30,9 +30,22 @@ export function generationResponseFormatProjection(privateColumn: string): strin
         'contracts', jsonb_build_object(
           'story:stream', CASE WHEN ${storyStream} IS NULL THEN NULL ELSE ${projectContract(storyStream)} END,
           'story:nonstream', CASE WHEN ${storyNonstream} IS NULL THEN NULL ELSE ${projectContract(storyNonstream)} END)) END`;
-  return `jsonb_build_object(
-    'usageReported', ${booleanExpression(text("primaryResult,manifestUsageReported"))},
-    'manifestRouting', COALESCE(${value("primaryResult,response,manifestRouting")}, ${value("lastFailureDiagnostic,manifestRouting")}),
+  // A repair can have a different serving route and token ledger from the original answer.
+  const attemptId = `${latest} #>> '{response,physicalAttemptId}'`;
+  const attempt = job ? `(SELECT jsonb_build_object('manifestRouting', a.manifest_routing, 'usageReported', a.usage IS NOT NULL)
+    FROM prepared_text_physical_attempts a
+    WHERE a.id = CASE WHEN ${attemptId} ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' THEN (${attemptId})::uuid END
+      AND a.owner_user_id = ${job}.owner_user_id AND a.logical_kind = 'story' AND a.status = 'completed'
+      AND a.logical_reservation->>'generationJobId' = ${job}.id::text
+      AND a.logical_reservation->>'invocationId' = ${latest} ->> 'id')` : "NULL::jsonb";
+  const manifest = `CASE WHEN ${text("queuedResponsePolicy,authority,providerType")} = 'manifest' AND ${latest} IS NOT NULL
+    THEN COALESCE(${attempt}, CASE
+      WHEN ${text("preparedResponseFailures,-1,invocationId")} = ${latest} ->> 'id'
+        THEN jsonb_build_object('manifestRouting', ${value("lastFailureDiagnostic,manifestRouting")})
+      ELSE '{}'::jsonb END)
+    ELSE jsonb_build_object('usageReported', ${booleanExpression(text("primaryResult,manifestUsageReported"))},
+      'manifestRouting', COALESCE(${value("primaryResult,response,manifestRouting")}, ${value("lastFailureDiagnostic,manifestRouting")})) END`;
+  return `(${manifest}) || jsonb_build_object(
     'queuedResponsePolicy', CASE WHEN ${value("queuedResponsePolicy")} IS NULL THEN NULL ELSE jsonb_build_object(
       'version', ${version("queuedResponsePolicy,version")}, 'policy', ${bounded("queuedResponsePolicy,policy", 16)}, 'model', ${bounded("queuedResponsePolicy,model")},
       'admission', jsonb_build_object('mode', ${bounded("queuedResponsePolicy,admission,mode", 32)}, 'basis', ${bounded("queuedResponsePolicy,admission,basis", 32)}),

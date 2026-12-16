@@ -328,6 +328,11 @@ integration("response-contract composed generation workflow", () => {
       const result = await pool.query(`SELECT status,result_turn_id,error_code,provider_response_id,
         recovery_metadata->>'reason' AS recovery_reason,recovery_metadata->'diagnostic'->>'code' AS diagnostic_code
         FROM generation_jobs WHERE id=$1`, [jobId]);
+      if (providerType === "manifest") {
+        const polled = await application.getJob({ ownerUserId, jobId });
+        expect(polled.responseFormat).toMatchObject({ manifestRouting: { model, provider: "gateway", tier: "direct" },
+          usageReported: expect.any(Boolean) });
+      }
       if (afterQueue === "changedUpstream") {
         expect(result.rows[0]).toMatchObject({ result_turn_id: null, status: expect.toBeOneOf(["failed", "recoverable"]) });
         expect(completions).toHaveLength(callsBefore + 1);
