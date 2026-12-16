@@ -20,6 +20,16 @@ Use **Apply server defaults** only when you know which server is running. The oM
 
 For other servers, start with **Legacy JSON** and adjust **Override Chat fields** as needed. Match the [Chat settings](../../installation/provider-configuration.md#compatible-chat-settings) when you verify schemas.
 
+## Manifest
+
+Choose **Manifest** and **Story text**. Check the **Base URL** before entering a key. Saved profiles keep their own URL.
+
+- **Cloud.** New profiles suggest `https://app.manifest.build/v1`.
+- **Self-hosted.** Use `http://<gateway-host>:2099/v1` with a host the Nexus API and worker can reach. [Manifest's Docker setup](https://manifest.build/llm-gateway/docs/self-hosted) binds to loopback by default. Nexus allows `http://localhost:2099/v1` by default, but inside a container `localhost` points to the container itself.
+- **Private network.** For a gateway at `http://10.20.30.40:2099/v1`, add `10.20.30.40` to [`PROVIDER_NETWORK_ALLOWLIST`](../../installation/environment-configuration.md) on both the API and worker, or on the combined service. Use a comma-separated list of trusted hostnames or IP addresses without ports or paths. Recreate the affected containers, then refresh the model list. Use HTTPS outside a trusted local network.
+- **API key.** Enter the [Manifest agent key](https://manifest.build/blog/deprecating-rule-based-routing/) beginning with `mnfst_` for this gateway. Keep upstream provider keys in Manifest.
+- **Default model.** Choose `auto` to let Manifest route each request according to the agent's settings. Choose a named model to request it directly.
+
 ## Anthropic
 
 An **Anthropic** profile sends requests to Anthropic's own Messages API.

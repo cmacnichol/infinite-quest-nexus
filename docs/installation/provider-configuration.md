@@ -7,7 +7,7 @@ Open **Settings → Providers** to manage the current user's provider profiles. 
 | LM Studio native | Story text | Loaded-instance discovery and native chat support |
 | OpenRouter | Story text or illustrations | Uses role-specific APIs and credentials |
 | Sogni AI | Illustrations | Dedicated asynchronous image adapter; hosted API defaults to `https://api.sogni.ai` |
-| Manifest | Story text | Adapter-specific discovery and request behavior |
+| [Manifest](../nexus-guide/providers/text.md#manifest) | Story text | Cloud or self-hosted gateway with automatic routing or a named model |
 | OpenAI | Story text | Responses API with a [project-scoped key](#openai-project-keys) |
 | OpenAI-compatible | Text, embeddings, or images | Capability depends on the selected endpoint |
 
