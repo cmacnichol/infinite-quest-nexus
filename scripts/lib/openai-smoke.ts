@@ -1,3 +1,5 @@
+import { openAiReasoningEffort } from "../../packages/contracts/src/openai-reasoning.js";
+import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
 import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
 import { callTextProvider, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
@@ -14,7 +16,7 @@ import { failureDetail, usageDetail } from "./anthropic-smoke.js";
 import { syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
 
 export type OpenAiSmokeStep = Readonly<{
-  /** `turn` is a plain turn, `cache write` and `cache read` are the repeated turn. Any other name is the schema version that was sent. */
+  /** `turn` is a plain turn, `cache write` and `cache read` share the same prefix. Any other name is the schema version that was sent. */
   name: string;
   streaming: boolean;
   /** `not_run` means no request was sent, because a step it depends on failed. */
@@ -32,8 +34,9 @@ export type OpenAiSmokeInput = Readonly<{
   operations: readonly ProviderOutputSchemaOperationV2[];
   /** The streaming setting of the profile the records are for. It is part of the route configuration a record binds. */
   profileStreaming: boolean;
+  reasoningEffort?: string;
   schemaPolicy?: "required" | "legacy";
-  /** Routes the repeated turn to one prompt cache. A new key for each run keeps an earlier run's cache out of the first turn. */
+  /** Routes both cache checks to one prompt cache. A new key for each run keeps an earlier run's cache out of the first turn. */
   promptCacheKey: string;
   transport: ProviderTransport;
   now?: () => Date;
@@ -46,7 +49,7 @@ const THIRTY_DAYS_MS = 30 * 86_400_000;
 
 /**
  * A prompt start well above the 1,024 tokens OpenAI needs before it caches one
- * (`docs/review/provider-api-sources/openai.md`, prompt caching). The same text is sent in both repeated turns.
+ * (`docs/review/provider-api-sources/openai.md`, prompt caching). Only the final question changes between the two turns.
  */
 const CACHE_PREFIX = [
   "You answer questions about a synthetic gazetteer. Answer in one short sentence.",
@@ -55,24 +58,33 @@ const CACHE_PREFIX = [
 ].join("\n");
 
 /**
- * Sends real requests to an OpenAI account: a plain turn in each delivery mode, a turn sent twice to see the second
+ * Sends real requests to an OpenAI account: a plain turn in each delivery mode, two different actions sharing the same context to see the second
  * read the prompt cache, then one schema-bound request for each operation and delivery mode. A schema-bound request
  * that completes and passes the checks Nexus applies gives a verification record for that model, operation and
  * delivery mode. If the first plain turn fails, nothing else is sent.
  */
 export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmokeResult> {
   const now = input.now ?? (() => new Date());
+  const configuration = {
+    streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required",
+    ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort })
+  };
+  if (input.reasoningEffort !== undefined && !openAiReasoningEffort(input.model, configuration)) {
+    throw new Error("Unsupported reasoning effort for the selected OpenAI model.");
+  }
   const profile: TextProviderProfile = {
+    configuration,
     providerType: "openai", baseUrl: openAiApiRoot(input.baseUrl), model: input.model, apiKey: input.apiKey,
     // The output limit also covers a reasoning model's hidden reasoning, so it is well above what the answers need.
-    contextWindowTokens: 128_000, maxOutputTokens: 8_192, temperature: 0, requestTimeoutMs: 180_000
+    dialectRevision: CURRENT_TEXT_DIALECT_REVISION, contextWindowTokens: 128_000, maxOutputTokens: 8_192, temperature: 0, requestTimeoutMs: 180_000
   };
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
-  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required" });
+  const routeConfigHash = capabilityRouteConfigHash(configuration);
   const steps: OpenAiSmokeStep[] = [];
   const records: SchemaVerificationV2[] = [];
   const record = (name: string, streaming: boolean, status: OpenAiSmokeStep["status"], detail: string) => {
     // A provider's error message can repeat the key it was sent.
+    if (name === "turn") detail += `, output cap ${profile.maxOutputTokens}, timeout ${profile.requestTimeoutMs! / 1000}s${streaming ? " idle" : " total"}`;
     const step = { name, streaming, status, detail: detail.replaceAll(input.apiKey, "[key removed]") };
     steps.push(step);
     input.report?.(step);
@@ -108,17 +120,23 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
     if (name === "cache read" && !written) { record(name, false, "not_run", "not sent, because the first of the two turns failed"); continue; }
     try {
       const result = await callTextProvider(profile, {
-        systemPrompt: CACHE_PREFIX, input: "How many lanterns does the keeper of waypoint 12 record?", promptCacheKey: input.promptCacheKey
+        systemPrompt: "Answer the current question in one short sentence.",
+        input: JSON.stringify({
+          authoritative_context: { worldCanon: CACHE_PREFIX },
+          current_turn_input: `How many lanterns does the keeper of waypoint ${name === "cache write" ? 12 : 13} record?`
+        }),
+        canonicalBudgeting: true, promptCacheKey: input.promptCacheKey
       }, input.transport);
       const completed = result.content.length > 0 && !result.outputLimited && sameModel(result.returnedModel);
       const cached = result.usage.cachedInputTokens ?? 0;
+      const cache = `cache read ${result.usage.cachedInputTokens ?? "unreported"}, cache write ${result.usage.cacheWriteInputTokens ?? "unreported"}`;
       if (name === "cache write") {
         written = completed;
-        record(name, false, outcome(completed), `${usageDetail(result)}${modelDetail(result.returnedModel)}`);
+        record(name, false, outcome(completed), `${usageDetail(result)}, ${cache}${modelDetail(result.returnedModel)}`);
       } else {
         // The repeat passes only when OpenAI reports that it read part of the prompt from the cache.
         record(name, false, outcome(completed && cached > 0),
-          `${cached > 0 ? "" : "no cached tokens reported, "}${usageDetail(result)}${modelDetail(result.returnedModel)}`);
+          `${cached > 0 ? "" : "no cached tokens reported, "}${usageDetail(result)}, ${cache}${modelDetail(result.returnedModel)}`);
       }
     } catch (error) {
       record(name, false, "failed", failureDetail(error));

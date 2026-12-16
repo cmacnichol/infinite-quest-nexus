@@ -407,8 +407,8 @@ describe("OpenAI smoke test", () => {
     fetcher,
     policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 443, servername: url.hostname }; } }
   });
-  const usage = (cached: number) => ({ input_tokens: 12, input_tokens_details: { cached_tokens: cached, cache_write_tokens: 0 },
-    output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 17 });
+  const usage = (cached: number) => ({ input_tokens: cached + 12, input_tokens_details: { cached_tokens: cached, cache_write_tokens: 0 },
+    output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: cached + 17 });
   const response = (text: string, cached = 0) => ({ id: "resp_1", object: "response", model: "gpt-test-model", status: "completed",
     store: false, error: null, incomplete_details: null, usage: usage(cached),
     output: [{ id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }] });
@@ -450,7 +450,7 @@ describe("OpenAI smoke test", () => {
     } finally { await transport.close(); }
   });
 
-  it("sends a plain turn in each delivery mode, a repeated turn and one schema-bound request, and returns a record that the registry admits", async () => {
+  it("sends a plain turn in each delivery mode, two turns sharing a stable prefix and one schema-bound request, and returns a record that the registry admits", async () => {
     const { bodies, fetcher } = account(() => JSON.stringify(choices));
     const transport = smokeTransport(fetcher as typeof fetch);
     const result = await runOpenAiSmoke({ ...base, operations: ["choices"], transport });
@@ -461,16 +461,21 @@ describe("OpenAI smoke test", () => {
       ["turn", false, "passed"], ["turn", true, "passed"], ["cache write", false, "passed"], ["cache read", false, "passed"],
       [schema.version, false, "passed"]
     ]);
-    expect(result.steps[0]?.detail).toBe("stop reason completed, 12 input, 0 cached, 5 output tokens");
-    expect(result.steps[3]?.detail).toBe("stop reason completed, 12 input, 1024 cached, 5 output tokens");
+    expect(result.steps[0]?.detail).toContain("stop reason completed, 12 input, 0 cached, 5 output tokens");
+    expect(result.steps[3]?.detail).toContain("cache read 1024, cache write 0");
+    expect(result.steps[2]?.detail).toContain("cache read 0, cache write 0");
     expect(fetcher.mock.calls.every(call => String(call[0]) === "https://api.openai.com/v1/responses")).toBe(true);
     expect(bodies.map(body => [Boolean(body.stream), body.prompt_cache_key, body.text?.format?.type])).toEqual([
       [false, undefined, undefined], [true, undefined, undefined],
       [false, "a".repeat(64), undefined], [false, "a".repeat(64), undefined], [false, undefined, "json_schema"]
     ]);
-    // Both repeated turns send the same prompt, long enough for OpenAI to cache.
-    expect(bodies[3]).toEqual(bodies[2]);
-    expect(String(bodies[2]!.instructions).length).toBeGreaterThan(16_000);
+    for (const body of bodies) {
+      expect(body).not.toHaveProperty("instructions");
+      expect(body.input[0].role).toBe("developer");
+    }
+    expect(bodies[3]!.input.slice(0, 2)).toEqual(bodies[2]!.input.slice(0, 2));
+    expect(bodies[3]!.input[2].content).not.toBe(bodies[2]!.input[2].content);
+    expect(bodies[2]!.input[1].content.length).toBeGreaterThan(16_000);
     expect(bodies[4]!.text.format).toMatchObject({ strict: true, name: schema.name });
     expect(result.records).toEqual([expect.objectContaining({
       version: 2, providerType: "openai", model: "gpt-test-model", operation: "choices", schemaHash: schema.schemaHash,
@@ -490,7 +495,7 @@ describe("OpenAI smoke test", () => {
   });
 
   it("passes every operation when the provider returns the form it was shown, with the wire version where OpenAI needs one", async () => {
-    const { fetcher } = account(body => { const prompt = String(body.input[0].content); return prompt.slice(prompt.indexOf(": ") + 2); });
+    const { fetcher } = account(body => { const prompt = String(body.input.at(-1).content); return prompt.slice(prompt.indexOf(": ") + 2); });
     const transport = smokeTransport(fetcher as typeof fetch);
     const operations = providerOutputSchemaOperationV2Schema.options;
     const result = await runOpenAiSmoke({ ...base, operations, transport });
@@ -509,7 +514,7 @@ describe("OpenAI smoke test", () => {
 
   it.each(["name", "quote", "paragraphId", "status", "empty"])("blocks incorrect native cast %s while keeping valid V1 evidence", async field => {
     const { fetcher } = account(body => {
-      const prompt = String(body.input[0].content);
+      const prompt = String(body.input.at(-1).content);
       const value = JSON.parse(prompt.slice(prompt.indexOf(": ") + 2));
       if (value.version === 2) {
         const person = value.characters[0];
@@ -527,6 +532,33 @@ describe("OpenAI smoke test", () => {
       expect(result.records[0]?.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "legacy" }));
       expect(result.steps.slice(4).map(step => step.status)).toEqual(["passed", "failed"]);
       expect(result.records).toMatchObject([{ castEvidence: true, schemaHash: openAiOutputSchemaVersions("cast_discovery")[0]!.schemaHash }]);
+    } finally { await transport.close(); }
+  });
+
+  it("binds the chosen reasoning effort and rejects unsupported smoke settings before dispatch", async () => {
+    const bodies: Record<string, any>[] = [];
+    const transport = smokeTransport((async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      return Response.json({ ...response(body.text ? JSON.stringify(choices) : "Done"), model: "o3" });
+    }) as typeof fetch);
+    try {
+      const probe = { ...base, operations: ["choices" as const], reasoningEffort: "medium" as const, transport };
+      await expect(runOpenAiSmoke(probe)).rejects.toThrow(/reasoning effort/i);
+      expect(bodies).toHaveLength(0);
+      const result = await runOpenAiSmoke({ ...probe, model: "o3" });
+      expect(result.records[0]?.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, reasoningEffort: "medium" }));
+      expect(bodies.every(body => body.reasoning?.effort === "medium")).toBe(true);
+      expect(result.steps[0]?.detail).toContain("output cap 8192, timeout 180s");
+    } finally { await transport.close(); }
+  });
+
+  it("distinguishes unreported cache usage from genuine zero", async () => {
+    const transport = smokeTransport((async () => Response.json({ ...response("Done"), usage: { input_tokens: 2000, output_tokens: 4 } })) as typeof fetch);
+    try {
+      const result = await runOpenAiSmoke({ ...base, operations: [], transport });
+      expect(result.steps[2]?.detail).toContain("cache read unreported, cache write unreported");
+      expect(result.steps[3]?.status).toBe("failed");
     } finally { await transport.close(); }
   });
 

@@ -189,7 +189,7 @@ export function acceptsResponseContractsV1(providerType: string): providerType i
  * request that produced it, so a change to those bytes is a new revision, and a job keeps the revision it was
  * prepared with (frozen job input `context_options.dialectRevision`, written by the server only).
  */
-export const TEXT_DIALECT_REVISIONS = [1, 2, 3, 4, 5] as const;
+export const TEXT_DIALECT_REVISIONS = [1, 2, 3, 4, 5, 6] as const;
 export type TextDialectRevision = (typeof TEXT_DIALECT_REVISIONS)[number];
 
 /** The bytes written before revisions were recorded. Applies when both a revision and compatible Chat settings are absent. */
@@ -204,8 +204,9 @@ export const COMPATIBLE_CHAT_DIALECT_REVISION: TextDialectRevision = 5;
  * Revision 3 adds one cache breakpoint to an Anthropic Messages request, with the profile's cache lifetime.
  * Revision 4 adds one cache marker to an OpenRouter request for a model whose listing has a cache-write price.
  * Revision 5 freezes a compatible profile's Chat fields, including instruction role and sampling.
+ * Revision 6 places native Responses instructions and reusable context before the changing turn.
  */
-export const CURRENT_TEXT_DIALECT_REVISION: TextDialectRevision = 5;
+export const CURRENT_TEXT_DIALECT_REVISION: TextDialectRevision = 6;
 
 export function isTextDialectRevision(value: unknown): value is TextDialectRevision {
   return (TEXT_DIALECT_REVISIONS as readonly unknown[]).includes(value);

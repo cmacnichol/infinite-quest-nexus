@@ -1,5 +1,7 @@
+import { openAiReasoningEffort } from "../../../../contracts/src/openai-reasoning.js";
 import { isOpenAiWireSchemaVersion, openAiSchemaIssues, originalProviderSchemaVersion } from "../../../../contracts/src/provider-output-schema.js";
 import { modelAcceptsSampling } from "../../../../contracts/src/text-provider-capabilities.js";
+import { crossTurnInputPrefix } from "../../prompt.js";
 import { headers, openAiRoot } from "../../provider-http.js";
 import { interpretOpenAiResponsesStream } from "./openai-responses-stream.js";
 import type { TextWire, TextWirePayloadInput } from "./wire.js";
@@ -13,16 +15,38 @@ import type { TextWire, TextWirePayloadInput } from "./wire.js";
 
 type InputMessage = Readonly<{ role: "user" | "assistant"; content: string }>;
 
-/** The system prompt is the top-level `instructions`; the turn is a list of input messages. */
-function body(model: string, maxOutputTokens: number, systemPrompt: string, input: readonly InputMessage[],
+/** Pin the supported IDs to this revision. Do not infer support from a gateway alias. */
+const EXPLICIT_CACHE_MODEL = /^gpt-(?:5\.6(?:-sol|-luna)?|6-(?:astra|sol|luna)|6\.1-(?:sol|terra)|6\.2-(?:astra|sol)|6\.3-astra)(?:-\d{4}-\d{2}-\d{2})?$/;
+
+/** Only application instructions have developer authority. World content remains in the user role. */
+function nativeInput(model: string, systemPrompt: string, messages: readonly InputMessage[]) {
+  const instructions = systemPrompt ? [{ role: "developer", content: systemPrompt }] : [];
+  const [turn, ...repair] = messages;
+  const prefix = turn && crossTurnInputPrefix(turn.content);
+  if (!turn || !prefix) return { input: [...instructions, ...messages] };
+  const explicit = EXPLICIT_CACHE_MODEL.test(model);
+  return {
+    input: [...instructions,
+      { role: "user", content: explicit
+        ? [{ type: "input_text", text: prefix, prompt_cache_breakpoint: { mode: "explicit" } }] : prefix },
+      { role: "user", content: turn.content.slice(prefix.length) },
+      ...repair],
+    ...(explicit ? { prompt_cache_options: { mode: "explicit" } } : {})
+  };
+}
+
+function body(revision: TextWirePayloadInput["revision"], profile: TextWirePayloadInput["profile"], systemPrompt: string, input: readonly InputMessage[],
   temperature: number | undefined, streaming: boolean, promptCacheKey: string | undefined,
   format?: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const { model, maxOutputTokens } = profile;
+  const effort = revision >= 6 ? openAiReasoningEffort(model, profile.configuration) : undefined;
   return {
     model,
-    ...(systemPrompt ? { instructions: systemPrompt } : {}),
-    input,
+    ...(revision >= 6 ? nativeInput(model, systemPrompt, input)
+      : { ...(systemPrompt ? { instructions: systemPrompt } : {}), input }),
     ...(format ? { text: { format } } : {}),
     max_output_tokens: maxOutputTokens,
+    ...(effort ? { reasoning: { effort } } : {}),
     // Sent only to the models known to take it; any other model uses its default.
     ...(temperature !== undefined && modelAcceptsSampling("openai", model) ? { temperature } : {}),
     store: false,
@@ -60,16 +84,16 @@ export const openAiResponsesWire: TextWire = Object.freeze({
   dialect: "openai_responses",
   interpretStream: interpretOpenAiResponsesStream,
 
-  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, temperature, streaming, promptCacheKey, responseContract }) {
-    return body(profile.model, profile.maxOutputTokens, systemPrompt, [
+  buildPayload({ revision, profile, systemPrompt, input, recoveryInput, rejectedResponse, temperature, streaming, promptCacheKey, responseContract }) {
+    return body(revision, profile, systemPrompt, [
       { role: "user", content: input },
       ...(recoveryInput && rejectedResponse ? [{ role: "assistant" as const, content: rejectedResponse }] : []),
       ...(recoveryInput ? [{ role: "user" as const, content: recoveryInput }] : [])
     ], temperature, streaming, promptCacheKey, openAiResponseFormat(responseContract, profile.model));
   },
 
-  buildLegacyPayload({ profile, request, rejectedResponse }) {
-    return body(profile.model, profile.maxOutputTokens, request.systemPrompt, [
+  buildLegacyPayload({ revision, profile, request, rejectedResponse }) {
+    return body(revision, profile, request.systemPrompt, [
       { role: "user", content: request.input },
       ...(request.recoveryInput ? [
         { role: "assistant" as const, content: rejectedResponse || "The previous response was incomplete or invalid." },
