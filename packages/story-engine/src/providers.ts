@@ -106,7 +106,7 @@ export type ProviderRequest = {
   preparedRequest?: PreparedProviderRequest;
   /** Caller cancellation/whole-route deadline, composed with the provider timeout. */
   abortSignal?: AbortSignal;
-  /** Opaque conversation key for OpenRouter's provider routing. Header-only: it never enters the hashed body. */
+  /** Opaque provider-specific campaign key for OpenRouter or Manifest. It never enters the hashed body. */
   sessionKey?: string;
   /**
    * Opaque campaign key for OpenAI's `prompt_cache_key` field. On older models it also helps cache routing.

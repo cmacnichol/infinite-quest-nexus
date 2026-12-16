@@ -1,7 +1,8 @@
 import type { Dispatcher } from "undici";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { providerProfileInputSchema } from "../../packages/contracts/src/generation.js";
-import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
+import { parseProviderAllowlist } from "../../packages/database/src/config.js";
+import { createProviderNetworkPolicy, ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
 import { ProviderResponseTooLargeError } from "../../packages/story-engine/src/provider-response.js";
 import {
   MAX_IMAGE_PROVIDER_RESPONSE_BYTES,
@@ -783,6 +784,28 @@ describe("text provider adapters", () => {
     const models = await discoverModels({ ...profile, providerType: "openai_compatible" },
       createTestProviderTransport(fetcher as typeof fetch));
     expect(models.map((model) => model.contextLength)).toEqual([32768, 0, 0, 8192, 4096, 16384, 65536]);
+  });
+
+  it("allows Manifest discovery on loopback and requires explicit approval for a private gateway", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request) => Response.json({ data: [{ id: "vendor/direct-model" }] }));
+    const discover = async (host: string, allowlist?: string) => {
+      const transport = createProviderTransport({
+        policy: createProviderNetworkPolicy({ allowlist: parseProviderAllowlist(allowlist) }),
+        fetcher
+      });
+      try {
+        return await discoverModels({ ...profile, providerType: "manifest", baseUrl: `http://${host}:2099/v1`, model: "auto" }, transport);
+      } finally {
+        await transport.close();
+      }
+    };
+    await expect(discover("10.20.30.40")).rejects.toMatchObject({ code: "PROVIDER_DESTINATION_NOT_ALLOWED" });
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(discover("127.0.0.1")).resolves.toContainEqual(expect.objectContaining({ id: "vendor/direct-model" }));
+    await expect(discover("10.20.30.40", "10.20.30.40")).resolves.toContainEqual(expect.objectContaining({ id: "vendor/direct-model" }));
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      "http://127.0.0.1:2099/v1/models", "http://10.20.30.40:2099/v1/models"
+    ]);
   });
 
   it("uses the advertised loaded context length and instance ID from model inventory", async () => {
@@ -1574,22 +1597,32 @@ describe("text provider adapters", () => {
       });
   });
 
-  describe("OpenRouter session", () => {
+  describe("Campaign session headers", () => {
     const sessionKey = "a".repeat(64);
     const openRouter: TextProviderProfile = { ...profile, providerType: "openrouter", baseUrl: "https://openrouter.ai/api/v1" };
     async function sent(target: TextProviderProfile, request: Partial<ProviderRequest>) {
-      const calls: { session: string | null; body: string }[] = [];
+      const calls: { session: string | null; manifestSession: string | null; body: string }[] = [];
       const fetcher = async (url: string | URL | Request, init?: RequestInit) => {
         if (init?.method !== "POST" || !/\/chat(\/completions)?$/.test(String(url))) {
           return Response.json({ models: [{ key: target.model, type: "llm", loaded_instances: [{ id: target.model, config: { context_length: 32_768 } }] }] });
         }
-        calls.push({ session: new Headers(init.headers).get("x-session-id"), body: String(init.body) });
+        calls.push({ session: new Headers(init.headers).get("x-session-id"), manifestSession: new Headers(init.headers).get("x-session-key"), body: String(init.body) });
         return Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], output: [{ type: "message", content: "{}" }] });
       };
       const result = await callTextProvider(target, { systemPrompt: "system", input: "input", ...request }, createTestProviderTransport(fetcher as typeof fetch));
       expect(calls).toHaveLength(1);
       return { ...calls[0]!, payloadHash: result.preparedRequest!.payloadHash };
     }
+
+    it("scopes x-session-key to Manifest campaign requests without changing the prepared bytes", async () => {
+      const gateway: TextProviderProfile = { ...openRouter, providerType: "manifest", baseUrl: "https://gateway.test/v1" };
+      const campaign = await sent(gateway, { sessionKey });
+      const standalone = await sent(gateway, {});
+      expect(campaign).toMatchObject({ manifestSession: sessionKey, session: null, body: standalone.body, payloadHash: standalone.payloadHash });
+      expect(standalone.manifestSession).toBeNull();
+      expect((await sent(openRouter, { sessionKey })).manifestSession).toBeNull();
+      expect((await sent({ ...gateway, providerType: "openai_compatible" }, { sessionKey })).manifestSession).toBeNull();
+    });
 
     it("sends x-session-id to OpenRouter", async () => {
       expect((await sent(openRouter, { sessionKey })).session).toBe(sessionKey);
