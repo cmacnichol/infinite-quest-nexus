@@ -1,12 +1,12 @@
 # Configure semantic Chronicle retrieval
 
 1. Create an enabled provider profile with the **Chronicle embeddings** role.
-2. Select the campaign and open **Chronicle** in the settings rail.
-3. Select **Enable Semantic Retrieval for this campaign**.
-4. Choose the **Embedding provider** and **Embedding model**.
-5. Under **Advanced retrieval**, optionally set **Document prefix** and **Query prefix**.
-6. Under **Advanced retrieval**, set a bounded **Batch size**.
-7. Under **Advanced retrieval**, review **Production implementation** and **Shadow comparison**. New campaigns created from a world default to **Chunked hybrid** with shadow comparison enabled; existing settings are preserved. For a deliberate staged rollout of an existing legacy campaign, retain **Legacy hybrid** while preparing the index.
+2. Open **Settings → Campaign → Chronicle** for the intended campaign.
+3. Set **Semantic Retrieval** to **On**.
+4. Select the **Embedding provider** and enter or choose the **Embedding model**.
+5. Review the optional **Document prefix** and **Query prefix**.
+6. Check the **Batch size** against the endpoint's limits.
+7. Review **Production implementation** and **Shadow comparison**. New campaigns created from a world default to **Chunked hybrid** with shadow comparison enabled. Existing settings are preserved.
 8. Select **Save & index** to persist the selected configuration. Chunked or shadow-enabled configuration queues `index_memory_chunks_v2`; legacy-only configuration uses legacy embedding work. Until the chunk readiness gate passes, chunked selection uses the complete legacy fallback.
 9. If staging an existing legacy campaign, select **Chunked hybrid** after the index is ready and shadow diagnostics are acceptable. A new campaign already configured for chunked retrieval begins using it when readiness passes; other existing campaigns are not converted.
 
@@ -14,7 +14,9 @@ Production implementation, shadow comparison, prefixes, and batch size are under
 
 **Shadow comparison** controls diagnostics in explicit Chronicle context previews. A preview honors the saved setting and can compare retrieval implementations without replacing the production context. Ordinary turn generation runs only the configured production implementation and its readiness/fallback path, even with Shadow comparison enabled. This does not change saved defaults or the chunk-index jobs queued by **Save & index**.
 
-Leave prefixes blank to use model-aware defaults when available; override them only when the embedding model documents another instruction format. The text profile may appear as **Text fallback**, but its credentials are not copied into an independent embedding profile.
+Leave prefixes blank to use model-aware defaults when available. Override them only when the embedding model documents another instruction format.
+
+If the campaign used a text profile for embeddings, Chronicle now uses lexical retrieval. Select an enabled [embedding profile](../providers/embeddings.md) and model, then save and index. This change preserves existing memory and stored vectors.
 
 ## Understand health
 

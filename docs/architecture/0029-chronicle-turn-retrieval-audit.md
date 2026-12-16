@@ -7,10 +7,12 @@ Accepted
 ## Context
 
 Chronicle retrieval can use legacy or chunked hybrid implementation, semantic or
-lexical execution, a dedicated embedding provider or the explicit text-role
-fallback, and either cached or live query vectors. A completed turn must make
-that observed production path inspectable without turning diagnostics into
-authority or exposing sensitive retrieval inputs and provider details.
+lexical execution, and either cached or live query vectors. Since the
+[explicit selection decision](0028-chunked-chronicle-retrieval.md), only a
+dedicated embedding profile may supply new vectors. Historical audits can
+still report `text_fallback` and must remain readable. A completed turn
+records the observed production path without exposing sensitive retrieval
+inputs or giving diagnostics authority over campaign state.
 
 Accepted `turns.model_metadata` is the only persistence location for this
 provenance. Accepted turns remain immutable: existing, imported, and historical

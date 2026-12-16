@@ -132,12 +132,18 @@ New campaigns created from a published world version now explicitly save
 `chunked_hybrid` and shadow comparison enabled within their creation transaction.
 This supersedes the opt-in rollout policy above only for new world campaigns;
 database/schema defaults, existing campaigns, and import settings are unchanged.
-When embedding auto-enable resolves an eligible provider and the saved config
-uses chunked retrieval or shadow comparison, it also queues the existing durable
-chunk-index job in the same transaction as the legacy embedding job. Without a
-provider, creation retains the retrieval preferences with embeddings disabled
-and defers indexing until configuration enables it. No provider request runs
-inside creation. Readiness checks and complete legacy fallback are unchanged.
+
+### Explicit embedding selection (2026-12-16, #366)
+
+In line with [ADR 0006](0006-campaign-scoped-semantic-chronicle.md), campaign
+creation keeps these retrieval preferences but leaves embeddings disabled.
+Only an explicit campaign configuration with an enabled embedding-role
+profile and model authorizes indexing or semantic retrieval. A default
+profile or a Story text assignment grants no such permission. Existing
+dedicated assignments remain usable. Preserve other saved settings and
+vectors, exclude stale vectors, and use lexical retrieval until the user
+selects an eligible profile and model. Saving an enabled configuration queues
+indexing under the existing readiness and fallback rules.
 
 ### Shadow execution placement (2026-10-03)
 
@@ -499,8 +505,8 @@ rebuild plus retrieval recalibration.
 
 Chronicle retrieval should also gain a typed, privacy-safe per-turn audit that
 separately records the configured and effective retrieval implementations,
-semantic versus lexical use, dedicated-embedding versus text-role-provider
-resolution, provider call versus query-cache use, and any sanitized fallback
+semantic versus lexical use, dedicated embedding resolution (including
+historical text-role fallback in older audits), provider call versus cache use, and any sanitized fallback
 reason. Operational shadow telemetry remains best-effort and retention-bound;
 the accepted-turn audit must be written atomically with the turn and must not
 rewrite existing accepted turns.
