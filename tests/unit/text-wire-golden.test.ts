@@ -210,6 +210,18 @@ function openAiSamplingRequest(legacy: boolean, recovery: boolean) {
 }
 
 describe("text wire golden requests", () => {
+  it.each([false, true])("sends the opaque Manifest campaign header only at dispatch, streaming %s", async streaming => {
+    const target = profile("manifest");
+    const prepared = serializeProviderRequest(target, { ...base, ...(streaming ? { onChunk } : {}) } as never);
+    const seen: Array<{ url: string; headers: unknown; body: unknown }> = [];
+    const transport = capturingTransport(seen);
+    await sendPreparedProviderRequest(target, prepared, transport, undefined, hashA, streaming);
+    await sendPreparedProviderRequest(target, prepared, transport, undefined, undefined, streaming);
+    expect(seen[0]?.headers).toEqual({ ...seen[1]?.headers as object, "x-session-key": hashA });
+    expect(seen[1]?.headers).not.toHaveProperty("x-session-key");
+    expect(seen.map(call => call.body)).toEqual([prepared.body, prepared.body]);
+  });
+
   for (const legacy of [false, true]) {
     for (const recovery of [false, true]) {
       it(`${legacy ? "legacy" : "canonical"} openai: model that takes a temperature${recovery ? ", recovery" : ""}`, async () => {
