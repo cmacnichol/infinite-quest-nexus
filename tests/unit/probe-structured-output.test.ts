@@ -573,6 +573,15 @@ describe("endpoint smoke test", () => {
     return { calls, fetcher };
   };
 
+  it("prints the context limit for a compatible gateway that advertises max_model_len", async () => {
+    const { fetcher } = chatServer();
+    fetcher.mockResolvedValueOnce(Response.json({ data: [{ id: MODEL, max_model_len: 49152 }] }));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: [], transport });
+    await transport.close();
+    expect(result.steps[0]?.detail).toBe("1 listed, model not loaded, context length 49152");
+  });
+
   it("checks an OpenAI-compatible server: models, the turns Nexus sends, a repeated prompt and one schema-bound request", async () => {
     const { calls, fetcher } = chatServer();
     const transport = smokeTransport(fetcher as typeof fetch);
