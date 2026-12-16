@@ -844,6 +844,17 @@ describe("text provider adapters", () => {
     expect(Number.isNaN(Date.parse(model!.responseFormatAdvertisement!.discoveredAt))).toBe(false);
   });
 
+  it("keeps a gateway credential out of Manifest inventory fields", async () => {
+    const apiKey = "mnfst_CANARY";
+    const models = await discoverModels({ ...profile, providerType: "manifest", apiKey },
+      createTestProviderTransport(async () => Response.json({ data: [
+        { id: "vendor/one", name: apiKey, instance_id: apiKey, supported_parameters: ["response_format", apiKey] },
+        { id: "vendor/two", display_name: "private-" + apiKey }, { id: "vendor/" + apiKey }
+      ] })));
+    expect(JSON.stringify(models)).not.toContain(apiKey);
+    expect(models.map(item => item.id)).toEqual(["auto", "vendor/one", "vendor/two"]);
+  });
+
   it("discovers Manifest per-million prices and bounded features, preserving zero and unknown", async () => {
     const fetcher = vi.fn(async (_url: RequestInfo | URL) => Response.json({ data: [
       { id: "auto" },

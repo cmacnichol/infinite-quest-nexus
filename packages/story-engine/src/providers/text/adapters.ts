@@ -72,7 +72,7 @@ async function withListedPrice(profile: TextProviderProfile, result: ProviderRes
   const input = pricePerToken(listed?.inputUsdPerMillion ?? "");
   const output = pricePerToken(listed?.outputUsdPerMillion ?? "");
   const cost = input && output ? enteredPriceCost({ input, output }, usage) : null;
-  return cost ? { ...result, reportedCost: cost, listedPriceCost: true as const } : result;
+  return cost ? { ...result, reportedCost: cost } : result;
 }
 
 /**

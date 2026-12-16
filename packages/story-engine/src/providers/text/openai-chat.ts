@@ -245,7 +245,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       ? reportedProviderCost(allData.findLast(item => reportedProviderCost(item.usage))?.usage)
       : reportedProviderCost(streamUsage);
     // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
-    if (prefix?.failure) throw prefix.failure;
+    if (prefix?.failure) throw Object.assign(prefix.failure, { observedUsage: observedProviderUsage(streamUsage), observedReportedCost: streamCost });
     if (refused) throw Object.assign(refusalError(streamUsage), { observedReportedCost: streamCost });
     const sseError = rejectedFrame ?? allData.find(isStreamFailure);
     if (sseError) {
@@ -317,7 +317,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     ? contentValue.map((part: any) => part?.text || "").join("") : "";
   if (profile.providerType === "manifest") {
     const failure = manifestError(response, data.error ? data : content, "http_error", false);
-    if (failure) throw failure;
+    if (failure) throw Object.assign(failure, { observedUsage: observedProviderUsage(data.usage), observedReportedCost: reportedProviderCost(data.usage) });
   }
   const finishReason = String(choice.finish_reason || "");
   return {

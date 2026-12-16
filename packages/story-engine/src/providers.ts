@@ -139,8 +139,6 @@ export type ProviderResult = {
   /** Only fields actually reported by the provider; used by the physical-attempt ledger. */
   observedUsage?: import("./preset-route-execution.js").PhysicalAttemptUsage;
   reportedCost: ReportedProviderCost | null;
-  /** Computed from the serving model listing and reported usage. */
-  listedPriceCost?: true;
   rawMetadata: Record<string, unknown>;
   /** Private immutable wire evidence for the request that produced this result. */
   preparedRequest?: Readonly<{
