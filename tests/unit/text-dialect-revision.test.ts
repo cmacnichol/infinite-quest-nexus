@@ -295,6 +295,10 @@ describe("compatible Chat revision 5", () => {
   const compatible = { ...profile, providerType: "openai_compatible" as const };
   const modern = { ...compatible, configuration: { chatCompletions: { preset: "modern" } } };
 
+  it("pins unversioned compatible plans with settings to their original wire revision", () => {
+    expect(resolveDialectRevision({ providerType: "openai_compatible", configuration: modern.configuration }, {})).toBe(5);
+  });
+
   it("honors manual overrides on direct calls while keeping the original bytes for older revisions", () => {
     const custom = { ...compatible, configuration: { chatCompletions: { preset: "legacy", tokenLimitField: "max_completion_tokens",
       instructionRole: "developer", sampling: false, streamUsageOption: false, jsonObject: false } } };
