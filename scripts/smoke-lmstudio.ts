@@ -1,7 +1,7 @@
 import { createProviderTransport } from "../packages/story-engine/src/providers.js";
 import { providerOutputSchemaOperationV2Schema } from "../packages/contracts/src/provider-output-schema.js";
 import { createProviderNetworkPolicy } from "../packages/security/src/provider-network-policy.js";
-import { runEndpointSmoke } from "./lib/endpoint-smoke.js";
+import { endpointSchemaPolicy, runEndpointSmoke } from "./lib/endpoint-smoke.js";
 
 const [, , baseUrl, model, ...filter] = process.argv;
 if (!baseUrl || !model) {
@@ -24,6 +24,7 @@ try {
     providerType: "lmstudio", baseUrl, model, operations, transport,
     ...(apiKey ? { apiKey } : {}),
     // A record binds the streaming setting of the profile it is for.
+    schemaPolicy: endpointSchemaPolicy(process.env.LM_STUDIO_SCHEMA_POLICY),
     profileStreaming: process.env.LM_STUDIO_STREAMING !== "false",
     report: step => process.stderr.write(`${label[step.status]} ${step.name} ${step.streaming ? "stream" : "nonstream"}: ${step.detail}\n`)
   });

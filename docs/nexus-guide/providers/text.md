@@ -10,6 +10,8 @@
 8. Enable the profile and optionally make it the role default.
 9. Select **Save provider**.
 
+Schema verification matches the saved streaming setting and response format policy. If the editor reports a policy mismatch, check **Use schema when verified** or **Required** against the policy you tested. To keep the selected policy, [repeat verification with matching settings](../../installation/provider-configuration.md#smoke-tests-for-lm-studio-and-openai-compatible-servers).
+
 ## Anthropic
 
 An **Anthropic** profile sends requests to Anthropic's own Messages API.

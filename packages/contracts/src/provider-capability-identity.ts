@@ -1,7 +1,29 @@
 import { sha256Hex } from "./hash.js";
 
-/** Versioned identity for capability routing using non-secret settings only. */
-export function capabilityRouteConfigHash(configuration: Readonly<Record<string, unknown>>): string {
+type RouteConfiguration = Readonly<Record<string, unknown>>;
+
+/** An explicit choice supersedes the streamingSupport alias on imported profiles. */
+export function providerStreamingEnabled(configuration: RouteConfiguration): boolean {
+  return typeof configuration.streaming === "boolean" ? configuration.streaming : configuration.streamingSupport === true;
+}
+
+/** The default at the new-work boundary. Historical response contracts carry their own policy. */
+export function effectiveSchemaPolicy(configuration: RouteConfiguration): "required" | "auto" | "legacy" {
+  const policy = configuration.textResponseFormatPolicy;
+  return policy === "legacy" || policy === "auto" ? policy : "required";
+}
+
+/** Keep the bytes used by probes with explicit streaming and policy settings. */
+export function capabilityRouteConfigHash(configuration: RouteConfiguration): string {
+  return sha256Hex(JSON.stringify({
+    version: 1,
+    streaming: providerStreamingEnabled(configuration),
+    textResponseFormatPolicy: effectiveSchemaPolicy(configuration)
+  }));
+}
+
+/** Used only to validate unchanged, previously queued profiles, never to admit new work. */
+export function historicalCapabilityRouteConfigHash(configuration: RouteConfiguration): string {
   const normalized = {
     version: 1,
     ...(typeof configuration.streaming === "boolean" ? { streaming: configuration.streaming } : {}),

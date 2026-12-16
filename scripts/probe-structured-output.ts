@@ -1,3 +1,4 @@
+import { effectiveSchemaPolicy, providerStreamingEnabled } from "../packages/contracts/src/provider-capability-identity.js";
 import { dirname, basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { open } from "node:fs/promises";
@@ -114,8 +115,7 @@ export async function main(argv = process.argv.slice(2), dependencies: ProbeCliD
     const providers = createWorkerProviderApplicationComposition(pool, { credentialSecret: runtime.credentialEncryptionKey, transport });
     const provider = await providers.generation.execution.text({ ownerUserId: owner }, guarded.profileId, "text", input.model, input.contextTokens);
     if (provider.providerType !== "openrouter" || provider.model !== input.model || provider.endpointIdentity !== plan.endpointIdentity
-      || provider.configuration.textResponseFormatPolicy !== "required" || provider.configuration.streaming !== true
-      || provider.configuration.streamingSupport !== true) throw new Error("Selected profile does not match the prepared OpenRouter configuration.");
+      || effectiveSchemaPolicy(provider.configuration) !== "required" || !providerStreamingEnabled(provider.configuration)) throw new Error("Selected profile does not match the prepared OpenRouter configuration.");
     const profileHash = (await import("../services/runtime/src/provider-capability-cache.js")).capabilityRouteConfigHash(provider.configuration);
     if (profileHash !== plan.routeConfigHash) throw new Error("Selected profile route configuration changed after preparation.");
     const result = await runStructuredOutputProbe(plan, async (request) => {

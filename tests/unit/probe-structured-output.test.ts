@@ -26,7 +26,9 @@ import {
 import { main as probeCli } from "../../scripts/probe-structured-output.js";
 import { runAnthropicSmoke } from "../../scripts/lib/anthropic-smoke.js";
 import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
-import { probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
+import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
+import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
+import { endpointSchemaPolicy, probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
 
 const options = {
@@ -573,6 +575,45 @@ describe("endpoint smoke test", () => {
     return { calls, fetcher };
   };
 
+  it("defaults both smoke commands to Required and rejects unsupported policies", () => {
+    expect(endpointSchemaPolicy(undefined)).toBe("required");
+    expect(endpointSchemaPolicy("required")).toBe("required");
+    expect(endpointSchemaPolicy("auto")).toBe("auto");
+    expect(() => endpointSchemaPolicy("legacy")).toThrow(/required or auto/);
+  });
+
+  it("keeps independently verified v2 records but drops partial Auto v1 delivery evidence", async () => {
+    const { fetcher } = chatServer({ refuseSchema: body => body.stream && body.response_format.json_schema.name === getProviderOutputSchema("story").name });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: ["story"], transport, schemaPolicy: "auto" });
+    await transport.close();
+    expect(result.records.map(record => record.version)).toEqual([2, 2]);
+    expect(result.steps.at(-1)).toMatchObject({ status: "failed", streaming: true, name: getProviderOutputSchema("story").version });
+  });
+
+  it.each(["lmstudio", "openai_compatible"] as const)("issues usable Auto evidence for %s in both delivery modes", async providerType => {
+    const { fetcher } = chatServer();
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const input = { ...base, providerType, baseUrl: "http://server.test:1234", operations: ["story"] as const, transport };
+    const result = providerType === "lmstudio"
+      ? await probeEndpointSchemas(input, "auto")
+      : await runEndpointSmoke({ ...input, schemaPolicy: "auto" });
+    await transport.close();
+    const capabilities = createProviderResponseFormatCapabilities(result);
+    const routeConfigHash = capabilityRouteConfigHash({ streamingSupport: true, textResponseFormatPolicy: "auto" });
+    const story = getProviderOutputSchema("story");
+    expect(result.records.every(record => record.routeConfigHash === routeConfigHash)).toBe(true);
+    const legacy = result.records.filter(record => record.version === 1);
+    expect(legacy.map(record => record.streaming)).toEqual([false, true]);
+    for (const record of legacy) {
+      expect(record.schemaHash).toBe(story.schemaHash);
+      const args = { ...record, advertisement: null, now: "2026-12-14T00:00:00.000Z" };
+      expect(capabilities.eligibility(args).status).toBe("verified");
+      expect(capabilities.eligibility({ ...args, routeConfigHash: capabilityRouteConfigHash({ streaming: true }) }).status).toBe("unknown");
+    }
+    expect(result.records.filter(record => record.version === 2)).toHaveLength(2);
+  });
+
   it("checks an OpenAI-compatible server: models, the turns Nexus sends, a repeated prompt and one schema-bound request", async () => {
     const { calls, fetcher } = chatServer();
     const transport = smokeTransport(fetcher as typeof fetch);
@@ -674,7 +715,8 @@ describe("endpoint smoke test", () => {
       providerType, endpointIdentity: result.records[0]!.endpointIdentity, model: MODEL, routeConfigHash: result.records[0]!.routeConfigHash,
       adapterProtocol: "text-schema-adapter-v2", operation: "continuity_review", schemaHash: form.schemaHash, streaming: false, now: "2026-12-14T00:00:00.000Z"
     });
-    const { visibleAnswer: _visible, ...oldRecord } = result.records[0]!;
+    if (result.records[0]?.version !== 2) throw new Error("Required must publish V2 evidence.");
+    const { visibleAnswer: _visible, ...oldRecord } = result.records[0];
     const input = { ...oldRecord, advertisement: null, now: "2026-12-14T00:00:00.000Z" };
     expect(createProviderResponseFormatCapabilities({ records: [oldRecord] }).eligibilityV2(input).status).toBe("unknown");
     expect(capabilities.eligibilityV2({ ...input, endpointIdentity: "0".repeat(64) }).status).toBe("unknown");
@@ -702,6 +744,7 @@ describe("endpoint smoke test", () => {
       ? [false, true, false, true, false, true] : [false]);
     const capabilities = createProviderResponseFormatCapabilities(result);
     for (const record of result.records) {
+      if (record.version !== 2) throw new Error("Required must publish V2 evidence.");
       const eligibility = (endpointIdentity: string) => capabilities.eligibilityV2({
         ...record, endpointIdentity, advertisement: null, now: "2026-12-14T00:00:00.000Z"
       });
