@@ -143,6 +143,11 @@ async function executeChronicleClaim(
   let skipped = 0;
   while (true) {
     throwIfLeaseLost(lifecycle);
+    const current = retrieval.config;
+    if (!current.enabled || current.providerProfileId !== config.providerProfileId || current.model !== config.model
+      || current.documentPrefix !== config.documentPrefix || current.queryPrefix !== config.queryPrefix) {
+      throw new Error("Chronicle embedding configuration changed during the claimed job.");
+    }
     const memories = batchMemories(retrieval, fingerprint);
     skipped += retrieval.memories.length - memories.length;
     if (memories.length) {
