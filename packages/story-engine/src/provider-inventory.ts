@@ -87,7 +87,15 @@ function manifestModels(rows: unknown[], apiKey?: string): ModelInventoryItem[] 
     const id = manifestIdentifier.safeParse(row.id).data;
     if (!id || id === "auto" || (apiKey && id.includes(apiKey))) return [];
     const model = row as Record<string, any>;
-    const [item] = inventoryItems([{ ...model, id, loaded_instances: undefined }], true);
+    // Trust only safe display strings. Discovery may echo the submitted bearer credential.
+    const label = (value: unknown) => typeof value === "string" && value.length <= 256
+      && (!apiKey || !value.includes(apiKey)) ? value : undefined;
+    const parameters = modelParameterNames(model.supported_parameters);
+    const [item] = inventoryItems([{
+      id, name: label(model.name) || label(model.display_name), loaded: model.loaded,
+      context_length: inventoryContextLength(model), capabilities: model.capabilities,
+      supported_parameters: parameters?.every(label) ? parameters : undefined
+    }], true);
     if (!item) return [];
     const input = price(model.cost?.input);
     const output = price(model.cost?.output);

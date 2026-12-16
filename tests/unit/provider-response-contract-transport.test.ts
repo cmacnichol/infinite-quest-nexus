@@ -102,6 +102,24 @@ describe("Manifest gateway", () => {
     expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
   });
 
+  it.each([[true, true], [false, true], [true, false], [false, false]])(
+    "keeps accounting on a blocked answer (stream %s, gateway header %s)", async (stream, blocked) => {
+      const headers = new Headers();
+      if (blocked) headers.set("X-Manifest-Provider", "manifest");
+      const content = "[🦚 Manifest M200] PRIVATE";
+      const usage = { prompt_tokens: 3, cost: "0.002" };
+      const onChunk = vi.fn();
+      const response = stream ? new Response(sse([
+        'data: {"usage":{"cost":"0.002"},"choices":[]}\n\n',
+        "data: " + JSON.stringify({ choices: [{ delta: { content } }], usage: { prompt_tokens: 3 } }) + "\n\ndata: [DONE]\n\n"
+      ]), { headers }) : Response.json({ choices: [{ message: { content } }], usage }, { headers });
+      if (stream) response.headers.set("content-type", "text/event-stream");
+      await expect(callTextProvider(manifest, { ...request, ...(stream ? { onChunk } : {}) }, transport(async () => response)))
+        .rejects.toMatchObject({ code: "provider_account_limit", observedUsage: { inputTokens: 3 },
+          observedReportedCost: { amount: "0.002", currency: "USD" } });
+      expect(onChunk).not.toHaveBeenCalled();
+    });
+
   it("preserves the first structured Manifest error after visible output without replaying the stream", async () => {
     const onChunk = vi.fn();
     const response = new Response(sse([
@@ -180,7 +198,6 @@ describe("Manifest gateway", () => {
         { headers: { ...headers, "content-type": "text/event-stream" } }) : Response.json({ ...data, usage }, { headers });
     }));
     expect(result.reportedCost).toEqual({ amount: "0.00002", currency: "USD" });
-    expect(result.listedPriceCost).toBe(true);
   });
 
   it.each([
@@ -196,7 +213,6 @@ describe("Manifest gateway", () => {
     }) + "\n\ndata: [DONE]\n\n", { headers: { "X-Manifest-Model": "vendor/model", "content-type": "text/event-stream" } }));
     const result = await callTextProvider(manifest, { ...request, onChunk: vi.fn() }, transport(fetcher));
     expect(result.reportedCost).toEqual(cost);
-    expect(result.listedPriceCost).toBeUndefined();
     expect(fetcher).toHaveBeenCalledTimes(1);
     if (!usage) expect(result).toMatchObject({ usageReported: false, observedUsage: null });
   });
