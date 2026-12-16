@@ -1,4 +1,4 @@
-import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY, safeProviderProfileViewSchema, type SafeProviderProfileView } from "@infinite-quest/contracts";
+import { lmStudioOutputSchemaVersions, CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY, safeProviderProfileViewSchema, type SafeProviderProfileView } from "@infinite-quest/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { providerReadinessForRole, type ProviderInventoryObservation } from "../../../packages/client-core/src/provider-readiness.js";
 
@@ -30,6 +30,34 @@ describe("provider readiness", () => {
   it("reports ready only from healthy, selected-model inventory and current exact schema evidence", () => {
     expect(assess().state).toBe("ready");
     expect(assess().capability).toBe("verified");
+  });
+
+  it("uses current V2 evidence for the reachable Play Modes and honors refreshed negative evidence", () => {
+    const operation = (name: "story" | "choices" | "rpg_assessment" | "event_trigger_before" | "event_trigger_after" | "scene_coverage" | "event_coverage") => {
+      const schema = lmStudioOutputSchemaVersions(name)[0]!;
+      return { ...storyCapability.operations[0]!, operation: name, schemaVersion: schema.version, schemaHash: schema.schemaHash };
+    };
+    const game = [operation("rpg_assessment"), operation("event_trigger_before"), operation("event_trigger_after"),
+      operation("scene_coverage"), operation("event_coverage")];
+    const candidate = profile({ responseFormatCapability: { ...storyCapability,
+      requirements: { game: ["story:nonstream", "rpg_assessment:nonstream", "event_trigger_before:nonstream",
+        "event_trigger_after:nonstream", "scene_coverage:nonstream", "event_coverage:nonstream"],
+        storyteller: ["story:nonstream", "choices:nonstream"] },
+      operations: [operation("story"), operation("choices"), ...game] } });
+    const evidence = candidate.responseFormatCapability!;
+    expect(assess(candidate)).toMatchObject({ state: "ready", capability: "verified" });
+    const limited = { ...evidence, operations: evidence.operations.slice(0, 2) };
+    expect(assess({ ...candidate, responseFormatCapability: limited })).toMatchObject({ state: "unavailable", capability: "partial" });
+    const refresh = { ...evidence, operations: evidence.operations.map(row => ({
+      ...row, status: "unsupported" as const, reason: "not_advertised", verifiedAt: null, expiresAt: null
+    })) };
+    expect(assess(candidate, [inventory({ responseFormatCapability: refresh })])).toMatchObject({
+      state: "unavailable", capability: "unsupported"
+    });
+    const expired = { ...evidence, operations: evidence.operations.map(row => ({
+      ...row, status: "unknown" as const, reason: "expired", verifiedAt: null, expiresAt: null
+    })) };
+    expect(assess({ ...candidate, responseFormatCapability: expired }).capability).toBe("expired");
   });
 
   it("keeps unconfigured roles independent", () => {

@@ -1,5 +1,5 @@
 import type { SafeProviderProfileView } from "@infinite-quest/contracts";
-import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "@infinite-quest/contracts";
+import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY, findProviderOutputSchemaV2, responseFormatCapabilitySchema } from "@infinite-quest/contracts";
 
 export type ProviderTimestampParser = (value: string) => number;
 
@@ -15,10 +15,11 @@ export interface ProviderInventoryObservation {
   readonly status: ProviderInventoryStatus;
   readonly modelIds: readonly string[];
   readonly checkedAt: string | null;
+  readonly responseFormatCapability?: SafeProviderProfileView["responseFormatCapability"];
 }
 
 export type ProviderReadinessState = "not-configured" | "checking" | "ready" | "unavailable";
-export type ProviderReadinessCapabilityState = "not-applicable" | "unknown" | "advertised" | "expired" | "malformed" | "identity-mismatch" | "unsupported" | "verified";
+export type ProviderReadinessCapabilityState = "not-applicable" | "unknown" | "advertised" | "expired" | "malformed" | "identity-mismatch" | "partial" | "unsupported" | "verified";
 
 export interface ProviderReadinessResult {
   readonly role: ProviderReadinessRole;
@@ -35,34 +36,74 @@ function validTimestamp(value: unknown, parseTimestamp: ProviderTimestampParser)
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
-function capabilityState(profile: SafeProviderProfileView, now: number, parseTimestamp: ProviderTimestampParser): ProviderReadinessCapabilityState {
-  if (profile.providerRole !== "text") return "not-applicable";
-  const capability: unknown = profile.responseFormatCapability;
-  if (capability === undefined || capability === null) return "unknown";
-  if (typeof capability !== "object" || Array.isArray(capability)) return "malformed";
-  const value = capability as Record<string, unknown>;
-  if (value.version !== 1 || typeof value.model !== "string" || !Array.isArray(value.operations) || typeof value.expectedRegistryDigest !== "string" || !value.expectedRegistryDigest.trim()) return "malformed";
-  if (value.model !== profile.defaultModel) return "identity-mismatch";
-  const operations = value.operations.filter((operation): operation is Record<string, unknown> => Boolean(operation) && typeof operation === "object" && !Array.isArray(operation));
-  if (operations.length !== value.operations.length) return "malformed";
-  const story = operations.filter((operation) => operation.operation === "story" && operation.streaming === Boolean(profile.configuration.streaming || profile.configuration.streamingSupport));
-  if (!story.length) return operations.some((operation) => operation.operation === "story") ? "identity-mismatch" : "unknown";
-  const exact = story.find((operation) => operation.schemaVersion === CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY.schemaVersion && operation.schemaHash === CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY.schemaHash);
-  if (!exact) return "identity-mismatch";
-  if (exact.status === "advertised") return "malformed";
-  if (exact.status === "unsupported") return "unsupported";
-  if (exact.status === "unknown") {
-    const advertisedAt = validTimestamp(value.advertisedAt, parseTimestamp);
-    return advertisedAt !== null && advertisedAt <= now ? "advertised" : "unknown";
+type Operation = NonNullable<SafeProviderProfileView["responseFormatCapability"]>["operations"][number];
+type SchemaState = ProviderReadinessCapabilityState;
+type SchemaCoverage = Readonly<{
+  state: SchemaState;
+  game: SchemaState;
+  storyteller: SchemaState;
+  operations: readonly (Operation & { state: SchemaState })[];
+}>;
+
+function operationState(
+  row: Operation, advertisedAt: unknown, now: number, parseTimestamp: ProviderTimestampParser
+): SchemaState {
+  if (row.status === "unsupported") return "unsupported";
+  if (row.reason === "expired") return "expired";
+  if (row.status !== "verified") {
+    const discovered = validTimestamp(advertisedAt, parseTimestamp);
+    return discovered !== null && discovered <= now ? "advertised" : "unknown";
   }
-  if (exact.status !== "verified") return "unknown";
-  const verifiedAt = validTimestamp(exact.verifiedAt, parseTimestamp);
-  const expiresAt = validTimestamp(exact.expiresAt, parseTimestamp);
-  if (verifiedAt === null || expiresAt === null) return "malformed";
-  if (verifiedAt > now || expiresAt <= verifiedAt) return "malformed";
-  if (!Number.isFinite(now)) return "malformed";
-  if (expiresAt <= now) return "expired";
-  return "verified";
+  const schema = findProviderOutputSchemaV2(row.operation, row.schemaVersion);
+  if (schema ? row.schemaHash !== schema.schemaHash : !matchesLegacySchema(row)) return "identity-mismatch";
+  const verifiedAt = validTimestamp(row.verifiedAt, parseTimestamp);
+  const expiresAt = validTimestamp(row.expiresAt, parseTimestamp);
+  if (verifiedAt === null || expiresAt === null || verifiedAt > now || expiresAt <= verifiedAt) return "malformed";
+  return expiresAt <= now ? "expired" : "verified";
+}
+
+function matchesLegacySchema(row: Operation): boolean {
+  const story = CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY;
+  return (row.operation === "story" && row.schemaVersion === story.schemaVersion && row.schemaHash === story.schemaHash)
+    || (row.operation === "choices" && row.schemaVersion === "choices-v1")
+    || (row.operation === "continuity_review" && row.schemaVersion === "continuity-review-v1");
+}
+
+/** Settings has no selected campaign. Assess each possible Play Mode against the server's enqueue requirements. */
+export function assessProviderSchemas(
+  capability: unknown, model: string, streaming: boolean, now: number, parseTimestamp: ProviderTimestampParser
+): SchemaCoverage {
+  const unavailable = (state: SchemaState): SchemaCoverage => ({ state, game: state, storyteller: state, operations: [] });
+  if (capability == null) return unavailable("unknown");
+  const parsed = responseFormatCapabilitySchema.safeParse(capability);
+  if (!parsed.success || !Number.isFinite(now)) return unavailable("malformed");
+  const value = parsed.data;
+  if (value.model !== model) return unavailable("identity-mismatch");
+  const operations = value.operations.map(row => ({
+    ...row, state: operationState(row, value.advertisedAt, now, parseTimestamp)
+  }));
+  const story = operations.filter(row => row.operation === "story");
+  if (!story.some(row => row.streaming === streaming)) return unavailable(story.length ? "identity-mismatch" : "unknown");
+  const byKey = new Map(operations.map(row => [row.operation + (row.streaming ? ":stream" : ":nonstream"), row]));
+  if (byKey.size !== operations.length) return unavailable("malformed");
+  // Pre-existing V1 cards carried only the selected Story row. An older V2 card cannot prove full coverage.
+  if (!value.requirements) {
+    const row = story.find(item => item.streaming === streaming)!;
+    const state = row.state === "verified" && !matchesLegacySchema(row) ? "partial" : row.state;
+    return { state, game: state, storyteller: state, operations };
+  }
+  const forMode = (keys: readonly string[]): SchemaState => {
+    if (!keys.includes("story:nonstream") || keys.includes("story:stream") !== streaming) return "identity-mismatch";
+    const states = keys.map(key => byKey.get(key)?.state ?? "unknown");
+    for (const state of ["malformed", "identity-mismatch", "unsupported", "expired", "unknown", "advertised"] as const) {
+      if (states.includes(state)) return state;
+    }
+    if (streaming && byKey.get("story:stream")?.schemaHash !== byKey.get("story:nonstream")?.schemaHash) return "unknown";
+    return "verified";
+  };
+  const game = forMode(value.requirements.game);
+  const storyteller = forMode(value.requirements.storyteller);
+  return { game, storyteller, state: game === storyteller ? game : "partial", operations };
 }
 
 function matchingInventory(profile: SafeProviderProfileView, inventories: readonly ProviderInventoryObservation[]): ProviderInventoryObservation | undefined {
@@ -104,7 +145,10 @@ export function providerReadinessForRole(
     const checkedAt = validTimestamp(inventory.checkedAt, parseTimestamp);
     inventoryState = checkedAt !== null && checkedAt <= now && inventory.modelIds.includes(profile.defaultModel) ? "available" : "unavailable";
   }
-  const capability = capabilityState(profile, now, parseTimestamp);
+  const capability = role !== "text" ? "not-applicable" : assessProviderSchemas(
+    inventory?.responseFormatCapability ?? profile.responseFormatCapability, profile.defaultModel,
+    Boolean(profile.configuration.streaming || profile.configuration.streamingSupport), now, parseTimestamp
+  ).state;
   const capabilityReady = role !== "text" || capability === "verified";
   const allReady = health === "healthy" && inventoryState === "available" && capabilityReady;
   const hasFailure = health === "unavailable" || inventoryState === "unavailable" || (role === "text" && ["advertised", "expired", "malformed", "identity-mismatch", "unsupported"].includes(capability));

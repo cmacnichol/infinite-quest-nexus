@@ -1,4 +1,4 @@
-import { generationStagePolicy } from "../../../packages/domain/src/campaign-generation-policy.js";
+export { responseContractInvocationClosure, responseContractInvocationClosureV2 } from "../../../packages/domain/src/campaign-generation-policy.js";
 import { acceptsResponseContractsV1 } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import {
   frozenResponseContractsSelectionHash,
@@ -39,38 +39,6 @@ export class ResponseContractPreflightError extends Error {
     this.name = "ResponseContractPreflightError";
     this.code = code;
   }
-}
-
-/** The closure is frozen at enqueue; no later feature flag or policy reload may add an operation. */
-export function responseContractInvocationClosure(input: Readonly<{
-  streamingPrimary: boolean;
-  storyOnly: boolean;
-  continuityReview: "off" | "observe" | "enforce";
-}>): readonly ResponseInvocationKey[] {
-  return [
-    "story:nonstream",
-    ...(input.streamingPrimary ? ["story:stream" as const] : []),
-    ...(input.storyOnly ? ["choices:nonstream" as const] : []),
-    ...(input.continuityReview === "off" ? [] : ["continuity_review:nonstream" as const])
-  ];
-}
-
-/** The v2 Story closure names every schema-producing call before the worker
- * measures, reserves, or dispatches its first provider body.  Repair calls
- * deliberately reuse the Story schema key but retain distinct invocation
- * audit operations. */
-export function responseContractInvocationClosureV2(input: Readonly<{
-  streamingPrimary: boolean;
-  storyOnly: boolean;
-  continuityReview: "off" | "observe" | "enforce";
-}>): readonly ResponseInvocationKeyV2[] {
-  const stages = generationStagePolicy(input.storyOnly ? "story_only" : "legacy");
-  const keys: ResponseInvocationKeyV2[] = [...responseContractInvocationClosure(input)];
-  if (stages.allowRpgAssessment) keys.push("rpg_assessment:nonstream");
-  if (stages.allowEventEvaluation) keys.push("event_trigger_before:nonstream", "event_trigger_after:nonstream");
-  if (stages.allowSceneCoverage) keys.push("scene_coverage:nonstream");
-  if (stages.allowEventEvaluation) keys.push("event_coverage:nonstream");
-  return keys;
 }
 
 function v2OperationForKey(key: ResponseInvocationKeyV2): Readonly<{ operation: Parameters<typeof getProviderOutputSchemaV2>[0]; streaming: boolean }> {

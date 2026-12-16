@@ -25,7 +25,8 @@ import type { ResponseFormatEligibilityV2Input } from "../../../packages/applica
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../../packages/contracts/src/provider-capability-identity.js";
 import type { ModelParameterAdvertisement, ResponseSchemaOperation } from "../../../packages/contracts/src/text-response-format.js";
 import { projectSafePresetDetail, projectSafePresetPage } from "../../../packages/contracts/src/provider-presets.js";
-import { acceptsResponseContractsV1, textProviderCapabilities, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import { acceptsResponseContracts, acceptsResponseContractsV1 } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import { responseContractInvocationClosure, responseContractInvocationClosureV2 } from "../../../packages/domain/src/campaign-generation-policy.js";
 
 type ApiRuntimeProviderAdapter = Readonly<{
   execution: Readonly<{
@@ -74,35 +75,79 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
   if (profile.providerRole !== "text" || !capabilities) return undefined;
   const supportedProvider = acceptsResponseContractsV1(profile.providerType);
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
-  // A provider type whose declaration takes a probe as evidence (LM Studio, OpenAI-compatible, Anthropic and OpenAI) is
-  // verified against the version 2 schemas, which the smoke and probe scripts record. Anthropic and OpenAI have no
-  // version 1 schemas.
-  const probedType = textProviderCapabilities(profile.providerType)?.responseContracts?.modelEvidence === "probe"
-    ? profile.providerType as ResponseContractProviderType : null;
-  const useProbedV2 = probedType !== null && capabilities.nativeTextExecutionPlanAdmission
+  const streamingPrimary = Boolean(profile.configuration.streaming || profile.configuration.streamingSupport);
+  const routeConfigHash = capabilityRouteConfigHash(profile.configuration);
+  const now = capabilities.now?.() ?? new Date().toISOString();
+  const providerType = profile.providerType;
+  const eligibilityV2 = capabilities.eligibilityV2;
+  const useV2 = acceptsResponseContracts(providerType) && capabilities.nativeTextExecutionPlanAdmission && eligibilityV2
     && (profile.configuration.textResponseFormatPolicy === "required" || profile.configuration.textResponseFormatPolicy === undefined);
-  const operations = ([
+  const closure = useV2 ? responseContractInvocationClosureV2 : responseContractInvocationClosure;
+  // Settings has no campaign. Show each Play Mode separately, with continuity review as optional evidence.
+  const requirements = {
+    game: closure({ streamingPrimary, storyOnly: false, continuityReview: "off" }),
+    storyteller: closure({ streamingPrimary, storyOnly: true, continuityReview: "off" })
+  };
+  const identity = { advertisement: advertisement ?? null, endpointIdentity, model, routeConfigHash, now };
+  const operations = useV2 ? [...new Set([...requirements.game, ...requirements.storyteller, "continuity_review:nonstream"])].flatMap(key => {
+    const [operation, mode] = key.split(":") as [ResponseFormatEligibilityV2Input["operation"], string];
+    if (mode === "stream") return [];
+    const eligible = (schemaHash: string, streaming: boolean) => eligibilityV2({
+      ...identity, providerType, adapterProtocol: "text-schema-adapter-v2", operation, schemaHash, streaming
+    });
+    // A streamed Story must have a single schema that also works for whole-response recovery.
+    // Preserve evidence for an unused delivery mode without letting it block an unstreamed profile.
+    const modes = operation === "story" ? [false, true] : [false];
+    const candidates = new Map<string, ReturnType<typeof eligible>[]>();
+    const common = selectProviderOutputSchemaV2(operation, candidate => {
+      const results = modes.map(stream => eligible(candidate.schemaHash, stream));
+      candidates.set(candidate.schemaHash, results);
+      return results.every(result => result.status === "verified" && result.verification);
+    });
+    const fallback = providerType === "anthropic" ? anthropicOutputSchemaVersions(operation)[0]!
+      : providerType === "openai" ? openAiOutputSchemaVersions(operation)[0]! : getProviderOutputSchemaV2(operation);
+    const selected = modes.map((stream, index) => {
+      const find = (test: (result: ReturnType<typeof eligible>) => boolean) =>
+        selectProviderOutputSchemaV2(operation, schema => {
+          const result = candidates.get(schema.schemaHash)?.[index];
+          return !!result && test(result);
+        });
+      return common && (streamingPrimary || operation !== "story") ? common
+        : find(result => result.status === "verified" && !!result.verification)
+          ?? find(result => result.reason === "expired")
+          ?? fallback;
+    });
+    const split = streamingPrimary && !common && selected.length > 1 && selected.every(
+      (schema, index) => candidates.get(schema.schemaHash)?.[index]?.status === "verified");
+    return modes.map((stream, index) => {
+      const schema = selected[index]!;
+      const result = split ? { status: "unknown", reason: "no_common_version", verification: null }
+        : candidates.get(schema.schemaHash)?.[index] ?? eligible(schema.schemaHash, stream);
+      return capabilityOperation(operation, stream, schema, result);
+    });
+  }) : ([
     ["story", true], ["story", false], ["choices", false], ["continuity_review", false]
   ] as const).map(([operation, streaming]) => {
-    const eligibilityV2 = capabilities.eligibilityV2;
-    if (useProbedV2 && probedType && eligibilityV2) {
-      const eligible = (schemaHash: string) => eligibilityV2({
-        advertisement: advertisement ?? null, providerType: probedType, endpointIdentity, model,
-        routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v2",
-        operation, schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString()
-      });
-      const schema = selectProviderOutputSchemaV2(operation, candidate => eligible(candidate.schemaHash).status === "verified")
-        ?? (probedType === "anthropic" ? anthropicOutputSchemaVersions(operation)[0]!
-          : probedType === "openai" ? openAiOutputSchemaVersions(operation)[0]! : getProviderOutputSchemaV2(operation));
-      const result = eligible(schema.schemaHash);
-      return { operation, streaming, status: result.status, reason: result.reason, schemaVersion: schema.version,
-        schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
-    }
     const schema = getProviderOutputSchema(operation);
-    const result = supportedProvider ? capabilities.eligibility({ advertisement: advertisement ?? null, providerType: profile.providerType, endpointIdentity, model, routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v1", operation, schemaHash: schema.schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString(), nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects }) : { status: "unknown", reason: "discovery_unavailable", verification: null };
-    return { operation, streaming, status: result.status, reason: result.reason, schemaVersion: schema.version, schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
+    const result = supportedProvider ? capabilities.eligibility({
+      ...identity, providerType: profile.providerType, adapterProtocol: "text-schema-adapter-v1",
+      operation, schemaHash: schema.schemaHash, streaming, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
+    }) : { status: "unknown", reason: "discovery_unavailable", verification: null };
+    return capabilityOperation(operation, streaming, schema, result);
   });
-  return { version: 1 as const, model, expectedRegistryDigest: capabilities.registryDigest, advertisedAt: advertisement?.discoveredAt ?? null, operations };
+  return { version: 1 as const, model, expectedRegistryDigest: capabilities.registryDigest,
+    advertisedAt: advertisement?.discoveredAt ?? null, requirements, operations };
+}
+
+function capabilityOperation(
+  operation: ResponseFormatEligibilityV2Input["operation"],
+  streaming: boolean,
+  schema: Readonly<{ version: string; schemaHash: string }>,
+  result: ReturnType<NonNullable<ProviderApiComposition["responseFormatCapabilities"]>["eligibility"]>
+) {
+  return { operation, streaming, status: result.status === "advertised" ? "unknown" : result.status,
+    reason: result.reason, schemaVersion: schema.version, schemaHash: schema.schemaHash,
+    verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
 }
 
 function profileResponse(

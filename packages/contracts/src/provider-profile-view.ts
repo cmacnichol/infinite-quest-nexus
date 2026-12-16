@@ -5,6 +5,7 @@ import { textModelSelectionSchema } from "./provider-selection.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 import { continuityReviewExecutionPolicySchema } from "./continuity-review-execution.js";
 import { modelPricesSchema } from "./model-prices.js";
+import { responseInvocationKeyV2Schema } from "./text-response-format.js";
 
 export const CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY = Object.freeze({
   schemaVersion: "story-native-v1",
@@ -36,10 +37,15 @@ export const safeProviderConfigurationSchema = z.object({
   modelPrices: modelPricesSchema.optional()
 }).strict();
 
-const responseFormatCapabilitySchema = z.object({
+export const responseFormatCapabilitySchema = z.object({
   version: z.literal(1), model: z.string().trim().min(1).max(500), expectedRegistryDigest: z.string().trim().min(1).max(500),
+  requirements: z.object({
+    game: z.array(responseInvocationKeyV2Schema).min(1),
+    storyteller: z.array(responseInvocationKeyV2Schema).min(1)
+  }).strict().optional(),
   advertisedAt: apiTimestampSchema.nullable(), operations: z.array(z.object({
-    operation: z.enum(["story", "choices", "continuity_review"]), streaming: z.boolean(),
+    operation: z.enum(["story", "choices", "continuity_review", "rpg_assessment", "event_trigger_before",
+      "event_trigger_after", "scene_coverage", "event_coverage"]), streaming: z.boolean(),
     status: z.enum(["verified", "unsupported", "unknown"]), reason: z.string().trim().min(1).max(200).nullable(),
     schemaVersion: z.string().trim().min(1).max(500), schemaHash: z.string().regex(/^[a-f0-9]{64}$/u),
     verifiedAt: apiTimestampSchema.nullable(), expiresAt: apiTimestampSchema.nullable()

@@ -124,7 +124,7 @@ export type { ReaderPreferences } from "./reader-preferences.js";
 export { filterSortCampaigns, filterSortWorlds } from "./management-collections.js";
 export type { CampaignCollectionOptions, WorldCollectionOptions } from "./management-collections.js";
 export { pricePerMillionTokens, pricePerToken, providerSamplingSettings, takesEnteredPrices } from "./provider-capabilities.js";
-export { providerReadinessForRole } from "./provider-readiness.js";
+export { assessProviderSchemas, providerReadinessForRole } from "./provider-readiness.js";
 export type {
   ProviderInventoryObservation,
   ProviderInventoryStatus,

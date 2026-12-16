@@ -60,6 +60,14 @@ describe("provider API configuration boundary", () => {
       { ...input, id, configuration, health }
     ]);
     const [compatible, openRouter] = await value.adapter.list(owner);
+    expect(compatible?.responseFormatCapability?.requirements).toEqual({
+      game: ["story:nonstream", "rpg_assessment:nonstream", "event_trigger_before:nonstream",
+        "event_trigger_after:nonstream", "scene_coverage:nonstream", "event_coverage:nonstream"],
+      storyteller: ["story:nonstream", "choices:nonstream"]
+    });
+    expect(compatible?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
+      operation: "event_coverage", streaming: false, status: "unknown", reason: "missing_verification"
+    }));
     for (const streaming of [false, true]) {
       expect(compatible?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
         operation: "story", streaming, status: "verified", schemaVersion: story.version, schemaHash: story.schemaHash
@@ -68,6 +76,36 @@ describe("provider API configuration boundary", () => {
     expect(openRouter?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
       operation: "story", streaming: false, status: "unknown", reason: "missing_metadata"
     }));
+  });
+
+  it("projects a common verified Story schema for streaming and recovery, or explains the gap", async () => {
+    const [first, second] = lmStudioOutputSchemaVersions("story");
+    const modelProfile = { ...input, id, providerType: "openai_compatible",
+      configuration: { streaming: true }, health: { status: "healthy", consecutiveFailures: 0, lastCheckedAt: null } };
+    const records = [false, true].map((streaming) => ({
+      version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: providerEndpointIdentity(input.baseUrl),
+      model: "model", routeConfigHash: capabilityRouteConfigHash(modelProfile.configuration),
+      adapterProtocol: "text-schema-adapter-v2" as const, operation: "story" as const,
+      schemaHash: streaming ? first!.schemaHash : second!.schemaHash, streaming,
+      verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
+      providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: true
+    }));
+    const coverage = async (evidence: typeof records, now = "2026-12-15T00:00:00.000Z") => {
+      const capabilities = createProviderResponseFormatCapabilities({ records: evidence, now: () => Date.parse(now) });
+      const value = adapter({ ...capabilities, nativeTextExecutionPlanAdmission: true });
+      value.application.listProfiles.mockResolvedValue([modelProfile]);
+      const [profile] = await value.adapter.list(owner);
+      return profile!.responseFormatCapability!.operations.filter(row => row.operation === "story");
+    };
+    expect(await coverage(records)).toEqual([
+      expect.objectContaining({ status: "unknown", reason: "no_common_version" }),
+      expect.objectContaining({ status: "unknown", reason: "no_common_version" })
+    ]);
+    const complete = [...records, { ...records[1]!, schemaHash: second!.schemaHash }];
+    expect(await coverage(complete)).toEqual([false, true].map(streaming =>
+      expect.objectContaining({ streaming, status: "verified", schemaHash: second!.schemaHash })));
+    expect(await coverage(complete, "2027-01-14T00:00:00.000Z")).toEqual([false, true].map(streaming =>
+      expect.objectContaining({ streaming, status: "unknown", reason: "expired" })));
   });
 
   it.each([
