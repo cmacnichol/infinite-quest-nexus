@@ -138,6 +138,9 @@ describe("accepted-history scan preview", () => {
         await pool.query("UPDATE provider_profiles SET configuration=configuration-'streaming' WHERE id=$1", [profile.id]);
         const scan = await api.start(f.scope, f.request);
         await worker.runNext("scan-provider");
+        // The next scheduler pass credits the published turn to its parent scan.
+        await worker.runNext("scan-provider");
+        expect(await api.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 1, failedTurns: 0 });
         const attempt = (await pool.query(`SELECT a.request_body, a.outcome, j.status, j.diagnostic_code
           FROM campaign_cast_discovery_jobs j LEFT JOIN prepared_text_physical_attempts a
           ON a.logical_kind='cast_discovery' AND a.logical_reservation->>'jobId'=j.id::text
@@ -156,7 +159,10 @@ describe("accepted-history scan preview", () => {
         const repository = createPostgresCampaignCastRepository(pool);
         const person = (await repository.current(f.scope)).characters.find(character => character.name === "Mara")!;
         expect(person.profile).toMatchObject({ [observation.field]: observation.value });
-        expect((await repository.detail(f.scope, person.id)).observations).toContainEqual(expect.objectContaining(observation));
+        expect((await repository.detail(f.scope, person.id)).observations).toMatchObject([{
+          ...observation,
+          evidence: { kind: "turn", turnId: f.turnIds[0], turnNumber: 1, paragraphId: "p1", quote }
+        }]);
         expect((await pool.query("SELECT narration FROM turns WHERE id=$1", [f.turnIds[0]])).rows[0].narration).toBe(quote);
         expect(preview).toHaveProperty("factPolicy", version === 2 ? "sentence_v2" : "strict");
       } finally {

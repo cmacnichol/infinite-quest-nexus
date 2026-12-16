@@ -18,6 +18,8 @@ The [#344 strict schema checks](https://github.com/cmacnichol/infinite-quest-nex
 
 The follow-up used synthetic requests to the first-party Responses API with dialect revision 6 and `store: false`. The findings apply to the tested account, model, configuration and operations only.
 
+The live checks covered [prompt caching (#339)](https://github.com/cmacnichol/infinite-quest-nexus/issues/339), [typed schemas (#344)](https://github.com/cmacnichol/infinite-quest-nexus/issues/344) and [character tracking (#365)](https://github.com/cmacnichol/infinite-quest-nexus/issues/365). Local PostgreSQL fixtures also verify parent scan completion and the exact quote, paragraph and turn for both tracking schemas.
+
 ### Whole and streamed output, strict schemas and implicit caching
 
 At `49fe5800`, the repository's `runOpenAiSmoke` ran with `gpt-4.1-mini`, Required policy and `profileStreaming: true`. All nine requests passed and returned `gpt-4.1-mini-2025-04-14`. The five strict requests passed the application checks and produced five verification records.
