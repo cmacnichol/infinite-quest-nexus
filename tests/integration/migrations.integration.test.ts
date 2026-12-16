@@ -97,6 +97,15 @@ integration("standard database migration runner", () => {
       expect(await migrateDatabase(upgradedPool, currentDirectory)).toContain(migrationName);
       const stored = await upgradedPool.query("SELECT openrouter_error_type,failure_diagnostic FROM prepared_text_physical_attempts WHERE id=$1", [attempt.id]);
       expect(stored.rows).toEqual([{ openrouter_error_type: null, failure_diagnostic: null }]);
+      const routing = await upgradedPool.query("SELECT manifest_routing FROM prepared_text_physical_attempts WHERE id=$1", [attempt.id]);
+      expect(routing.rows).toEqual([{ manifest_routing: null }]);
+      for (const invalid of [{ raw: "private" }, { model: "Bearer secret" }, { fallbackIndex: -1 }, { fallbackExhausted: "yes" }]) {
+        await expect(upgradedPool.query("UPDATE prepared_text_physical_attempts SET manifest_routing=$2 WHERE id=$1", [attempt.id, invalid]))
+          .rejects.toMatchObject({ constraint: "prepared_text_manifest_routing_check" });
+      }
+      await upgradedPool.query("UPDATE prepared_text_physical_attempts SET manifest_routing=$2 WHERE id=$1", [attempt.id, { fallbackExhausted: true }]);
+      const [, downRouting] = (await readFile(join(currentDirectory, "0165_manifest_routing.sql"), "utf8")).split("-- Down Migration");
+      await expect(upgradedPool.query(downRouting!)).rejects.toThrow("Manifest attempt routing evidence is in use");
       await upgradedPool.query("UPDATE prepared_text_physical_attempts SET openrouter_error_type='invalid_request' WHERE id=$1", [attempt.id]);
       await expect(pendingDatabaseMigrations(upgradedPool, previousDirectory)).resolves.toEqual([]);
       await expect(migrateDatabase(upgradedPool, previousDirectory)).resolves.toEqual([]);

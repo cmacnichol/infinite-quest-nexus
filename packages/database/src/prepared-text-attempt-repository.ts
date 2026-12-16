@@ -1,3 +1,4 @@
+import { manifestRoutingSchema } from "../../contracts/src/manifest-routing.js";
 import type {
   LogicalReservation,
   PhysicalAttemptAccountingSummary,
@@ -31,6 +32,7 @@ type AttemptRow = Readonly<{
   response_started_at: Date | string | null;
   failure_diagnostic: unknown;
   openrouter_error_type: unknown;
+  manifest_routing: unknown;
 }>;
 
 type CampaignCostAttribution = Readonly<{
@@ -95,6 +97,7 @@ function accountingSummary(rows: readonly Readonly<{ status: string; usage: unkn
 function record(row: AttemptRow): PhysicalAttemptRecord {
   return {
     id: row.id,
+    ...(row.manifest_routing ? { manifestRouting: manifestRoutingSchema.parse(row.manifest_routing) } : {}),
     status: row.status,
     logicalReservation: row.logical_reservation,
     planProvenance: {
@@ -357,7 +360,7 @@ async function loadAttempt(client: DatabaseClient, attemptId: string): Promise<P
   const result = await client.query<AttemptRow>(
     `SELECT id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,
             requested_preset_config_hash,candidate_ordinal,requested_model,provider_policy,
-            request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type
+            request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type,manifest_routing
        FROM prepared_text_physical_attempts WHERE id=$1`,
     [attemptId]
   );
@@ -388,7 +391,7 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
         const existing = await client.query<AttemptRow>(
           `SELECT id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,
                   requested_preset_config_hash,candidate_ordinal,requested_model,provider_policy,
-                  request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type
+                  request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type,manifest_routing
              FROM prepared_text_physical_attempts
             WHERE logical_kind=$1 AND reservation_key=$2 AND candidate_ordinal=$3 FOR UPDATE`,
           [input.logicalReservation.kind, key, input.candidateOrdinal]
@@ -413,7 +416,7 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
            ) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)
            RETURNING id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,
                      requested_preset_config_hash,candidate_ordinal,requested_model,provider_policy,
-                     request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type`,
+                     request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type,manifest_routing`,
           [input.logicalReservation.ownerUserId, input.logicalReservation.kind, key, JSON.stringify(input.logicalReservation),
             input.planProvenance.planHash, input.planProvenance.preset?.slug ?? null,
             input.planProvenance.preset?.versionId ?? null, input.planProvenance.preset?.configHash ?? null,
@@ -486,7 +489,7 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
               SET status='completed',outcome=$5,failure_reason=$6,provider_response_id=coalesce(provider_response_id,$7),
                   returned_model=coalesce(returned_model,$8),returned_provider_route=coalesce(returned_provider_route,$9),
                   usage=$10::jsonb,reported_cost=$11::jsonb,emitted_output=(emitted_output OR $12),failure_diagnostic=$13::jsonb,
-                  openrouter_error_type=$14,completed_at=clock_timestamp()
+                  openrouter_error_type=$14,manifest_routing=$15::jsonb,completed_at=clock_timestamp()
             WHERE id=$1 AND owner_user_id=$2 AND logical_kind=$3 AND reservation_key=$4 AND status='dispatched'
               AND (provider_response_id IS NULL OR provider_response_id IS NOT DISTINCT FROM $7)
               AND (returned_model IS NULL OR returned_model IS NOT DISTINCT FROM $8)
@@ -496,13 +499,14 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
             completion.failureReason ?? null, completion.providerResponseId, completion.returnedModel,
             completion.returnedProviderRoute, completion.usage === null ? null : JSON.stringify(completion.usage),
             completion.reportedCost === null ? null : JSON.stringify(completion.reportedCost), completion.emittedOutput,
-            failureDiagnostic === null ? null : JSON.stringify(failureDiagnostic), openRouterErrorType]
+            failureDiagnostic === null ? null : JSON.stringify(failureDiagnostic), openRouterErrorType,
+            completion.manifestRouting ? JSON.stringify(manifestRoutingSchema.parse(completion.manifestRouting)) : null]
         );
         if (!updated.rows[0]) return null;
         const attempt = await client.query<AttemptRow>(
           `SELECT id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,
                   requested_preset_config_hash,candidate_ordinal,requested_model,provider_policy,
-                  request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type
+                  request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type,manifest_routing
              FROM prepared_text_physical_attempts WHERE id=$1`,
           [attemptId]
         );

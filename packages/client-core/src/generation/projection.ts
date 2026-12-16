@@ -275,6 +275,20 @@ export function generationResponseFormatPresentation(value: unknown): Generation
     details.push(`Actual served model: ${actual.status === "known" && actual.model !== null ? actual.model : "Unknown"}.`);
     details.push(`Actual provider route: ${actual.status === "known" && actual.providerRoute !== null ? actual.providerRoute : "Unknown"}.`);
   }
+  const routing = format.manifestRouting;
+  if (routing) {
+    if (format.version === 1) {
+      details.push(`Actual served model: ${format.returnedModel ?? "Unknown"}.`);
+      details.push(`Actual provider route: ${format.returnedRoute ?? "Unknown"}.`);
+    }
+    if (routing.tier) details.push(`Manifest tier: ${routing.tier}.`);
+    if (routing.fallbackExhausted) details.push("Manifest exhausted all fallback models.");
+    else if (routing.fallbackIndex !== undefined || routing.fallbackFrom) {
+      const position = routing.fallbackIndex === undefined ? "" : " " + (routing.fallbackIndex + 1);
+      const origin = routing.fallbackFrom ? " from " + routing.fallbackFrom : "";
+      details.push(`Fallback${position}${origin}.`);
+    }
+  }
   if (format.preflightDiagnostic === "unsupported_adapter") {
     details.push("The saved provider adapter does not support response formats. Review the provider settings before starting a new generation.");
   } else if (format.preflight === "unavailable") {

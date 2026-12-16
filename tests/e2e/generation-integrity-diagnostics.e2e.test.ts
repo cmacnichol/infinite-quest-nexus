@@ -181,6 +181,27 @@ for (const [source, message, retryAt, timing] of [
   expect(errors).toEqual([]);
 });
 
+test("shows the model, provider and first fallback for Manifest in Story recovery", async ({ page }) => {
+  const fixture = await installRecoveryApi(page, {
+    legacyDiagnostic: true,
+    responseFormat: {
+      savedPolicy: "legacy", effectiveMode: "legacy", requestedModel: "auto", preflight: "unknown",
+      returnedModel: "vendor/served", returnedRoute: "gateway-provider",
+      manifestRouting: { model: "vendor/served", provider: "gateway-provider", tier: "standard", fallbackFrom: "vendor/primary", fallbackIndex: 0 }
+    }
+  });
+  await page.goto(`${webNextOrigin}/app/story/${fixture.campaignId}`);
+  const recovery = page.locator("[data-story-recovery]");
+  await expect(recovery).toContainText("Actual served model: vendor/served.");
+  await expect(recovery).toContainText("Actual provider route: gateway-provider.");
+  await expect(recovery).toContainText("Manifest tier: standard.");
+  await expect(recovery).toContainText("Fallback 1 from vendor/primary.");
+  await expect(page.locator("[data-page=story-player]")).toHaveAttribute("aria-busy", "false");
+  await captureEvidence(recovery.locator("[data-story-response-format]"), {
+    path: "test-results/manifest-response-integrity/routing.png", animations: "disabled"
+  });
+});
+
 test("web-next Story renders only safe recovery guidance and recovery actions", async ({ page }) => {
   const payloads = await installRecoveryApi(page);
   const errors: string[] = [];

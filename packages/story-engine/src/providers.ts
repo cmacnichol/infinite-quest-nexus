@@ -123,6 +123,7 @@ export type ProviderResult = {
   /** Provider-observed identity, never substituted from the requested model. */
   returnedModel?: string | null;
   returnedProviderRoute?: string | null;
+  manifestRouting?: import("../../contracts/src/manifest-routing.js").ManifestRouting;
   /**
    * `inputTokens` is the whole prompt for every provider type, cached tokens included. `cachedInputTokens` (read from
    * the cache) and `cacheWriteInputTokens` (written to it) are parts of it, absent when the provider did not report

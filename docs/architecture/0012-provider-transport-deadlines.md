@@ -24,3 +24,11 @@ Prepared OpenRouter Chat Completions streams also retain the first structured SS
 - Shorter deadlines can be selected independently for remote or auxiliary providers.
 - Docker logs contain actionable transport causes even when the browser receives only a safe error message.
 - Changing this setting affects subsequent requests only; in-flight requests retain the deadline with which they started.
+
+## Manifest response diagnostics
+
+For Manifest text profiles, the [gateway response headers](https://manifest.build/llm-gateway/docs/reference/headers) identify the model and provider that served a request. Keep the original model selection separate. With `auto`, the profile supplies the context and output limits. A reported fallback may use another model. A custom integration may replace its alias with its provider UUID while preserving the model suffix.
+
+When Manifest answers itself, reject the reply before any content reaches a stream observer or the Story Engine. Classify the bounded assistant message locally. Keep only a safe explanation and validated routing fields. Unrecognized fields and missing headers supply no evidence.
+
+Migration `0165_manifest_routing` adds nullable routing evidence to prepared physical attempts. Migrate before upgrading workers. Leave the column in place on binary rollback. The down migration refuses to discard recorded evidence. Legacy JSON jobs keep the routing details on the saved response or failure diagnostic. Accepted turns retain the serving identity in model metadata. Fallback indexes start at zero in storage and at one in the Story recovery panel.

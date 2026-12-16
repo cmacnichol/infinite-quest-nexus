@@ -194,6 +194,26 @@ integration("provider route configuration redaction", () => {
     }
   });
 
+  it("saves a Manifest auto profile with manual limits and reports the actual test request route", async () => {
+    const created = await app.inject({ method: "POST", url: "/api/v1/providers", payload: {
+      ...baseProviderInput, name: "Manifest " + crypto.randomUUID(), providerType: "manifest", providerRole: "text",
+      defaultModel: "auto", contextWindowTokens: 26214, maxOutputTokens: 3000, configuration: { textResponseFormatPolicy: "legacy" }
+    } });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json()).toMatchObject({ defaultModel: "auto", contextWindowTokens: 26214, maxOutputTokens: 3000 });
+    const originalFetch = transport.fetch;
+    transport.fetch = async () => Response.json({ model: "auto", choices: [{ message: { content: "OK" } }] },
+      { headers: { "X-Manifest-Provider": "vendor", "X-Manifest-Model": "served", "X-Manifest-Tier": "standard" } });
+    try {
+      const generated = await app.inject({ method: "POST", url: "/api/v1/provider-text/generate",
+        payload: { providerProfileId: created.json().id, messages: [{ role: "user", content: "Hello" }] } });
+      expect(generated.statusCode, generated.body).toBe(200);
+      expect(generated.json()).toMatchObject({ model: "served", manifestRouting: { provider: "vendor", model: "served", tier: "standard" } });
+    } finally {
+      transport.fetch = originalFetch;
+    }
+  });
+
   it("keeps generic text generation operationless with native admission off and on", async () => {
     const preset = await app.inject({ method: "POST", url: "/api/v1/providers", payload: {
       ...baseProviderInput, name: `${baseProviderInput.name} GENERIC PRESET ${crypto.randomUUID()}`,
