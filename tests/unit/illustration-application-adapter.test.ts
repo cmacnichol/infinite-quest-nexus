@@ -350,7 +350,8 @@ describe("illustration provider adapters", () => {
     });
     const schemaName = routeKind === "openai" ? body.text.format.name : body.response_format.json_schema.name;
     expect(schemaName).toBe(getProviderOutputSchemaV2("illustration_prompt_refinement").name);
-    expect(routeKind === "openai" ? body.instructions : body.messages[0].content).toBe(
+    if (routeKind === "openai") expect(body.input[0].role).toBe("developer");
+    expect(routeKind === "openai" ? body.input[0].content : body.messages[0].content).toBe(
       routeKind === "preset" ? "Frozen illustration instructions.\n\nReturn one fiction-only image prompt." : "Return one fiction-only image prompt.");
     expect(invocation.preparedRequest.budgetAudit).toMatchObject({ countMode: "estimated", inputLimit: 7168, outputReserveTokens: 1024 });
     expect(invocation.frozenResponseContracts.contracts["illustration_prompt_refinement:nonstream"].admission.basis).toBe(routeKind === "preset" ? "preset_trusted" : "model_verified");
