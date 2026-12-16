@@ -182,6 +182,7 @@ for (const [source, message, retryAt, timing] of [
 });
 
 test("shows the model, provider and first fallback for Manifest in Story recovery", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1440 });
   const fixture = await installRecoveryApi(page, {
     legacyDiagnostic: true,
     responseFormat: {
@@ -197,8 +198,8 @@ test("shows the model, provider and first fallback for Manifest in Story recover
   await expect(recovery).toContainText("Manifest tier: standard.");
   await expect(recovery).toContainText("Fallback 1 from vendor/primary.");
   await expect(page.locator("[data-page=story-player]")).toHaveAttribute("aria-busy", "false");
-  await captureEvidence(recovery.locator("[data-story-response-format]"), {
-    path: "test-results/manifest-response-integrity/routing.png", animations: "disabled"
+  await captureEvidence(page, {
+    path: "test-results/manifest-response-integrity/routing.png", fullPage: true, animations: "disabled"
   });
 });
 

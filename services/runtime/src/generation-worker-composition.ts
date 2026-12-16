@@ -116,7 +116,7 @@ export function createGenerationExecutionCollaborators(
         } catch {
           // The inventory adapter already handles genuine listing restrictions.
           // Invalid credentials, blocked destinations and bad replies stop dispatch.
-          if (profile.providerType === "openai" || profile.providerType === "openai_compatible") {
+          if (profile.providerType === "openai" || profile.providerType === "openai_compatible" || profile.providerType === "manifest") {
             throw new ResponseContractPreflightError("response_contract_unavailable", "The provider model list could not be validated.");
           }
           return null;

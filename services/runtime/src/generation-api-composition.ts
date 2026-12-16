@@ -79,6 +79,8 @@ export function createQueuedResponsePolicyResolver(
       throw new GenerationApplicationError("conflict", { reason: "native_text_execution_unavailable" });
     }
     const configuredPolicy = profile.configuration.textResponseFormatPolicy as "legacy" | "auto" | "required" | undefined;
+    // Manifest profiles saved before named verification had only Legacy JSON.
+    if (profile.providerType === "manifest" && configuredPolicy === undefined) return undefined;
     // Required Model/Preset normalization belongs to the native admission
     // path. Until that gate is enabled, preserve the profile's historical
     // v1/legacy response-format choice rather than making a preset silently

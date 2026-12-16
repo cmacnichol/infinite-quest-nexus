@@ -5,6 +5,7 @@ import { buildStoryMemoryUserPrompt, buildStoryUserPrompt } from "../../packages
 import { checkedStoryRequest } from "../../packages/story-engine/src/providers/text/prepared.js";
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { manifestUpstreamHash } from "../../packages/contracts/src/text-response-format.js";
 import { providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import {
   callTextProvider,
@@ -687,6 +688,45 @@ describe("OpenAI response contracts", () => {
   });
 
   const compatible = { ...openAi, providerType: "openai_compatible" as const, baseUrl: "https://chat.example/v1" };
+  const gateway = { ...compatible, providerType: "manifest" as const, model: "local/author" };
+  function manifestContract(streaming = false) {
+    const contract = schemaContract("choices", "choices-v2", streaming, "manifest");
+    contract.authority.model = contract.admission.verification.model = gateway.model;
+    contract.admission.verification.manifestUpstreamHash = manifestUpstreamHash("custom:fixture", "custom:fixture/author");
+    return contract;
+  }
+  const routed = { "x-manifest-provider": "custom:fixture", "x-manifest-model": "custom:fixture/author", "x-manifest-tier": "direct" };
+
+  it("accepts a verified named Manifest operation only from the observed upstream", async () => {
+    const body = { choices: [{ message: { content: JSON.stringify(choices) }, finish_reason: "stop" }] };
+    const request = { systemPrompt: "s", input: "i", responseContract: manifestContract() };
+    const send = (headers: Record<string, string>) => callTextProvider(gateway, request, transport(answering(body, { headers }) as typeof fetch));
+    expect(JSON.parse((await send(routed)).content)).toEqual(choices);
+    for (const headers of [{}, { ...routed, "x-manifest-provider": "other" }, { ...routed, "x-manifest-model": "other/author" },
+      { ...routed, "x-manifest-fallback-index": "0" }]) {
+      await expect(send(headers)).rejects.toThrow();
+    }
+  });
+
+  it("blocks changed Manifest routes before any streamed output", async () => {
+    const onChunk = vi.fn();
+    const fetcher = async () => new Response('data: {"choices":[{"delta":{"content":"wrong"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      { headers: { ...routed, "x-manifest-provider": "other", "content-type": "text/event-stream" } });
+    await expect(callTextProvider(gateway, { systemPrompt: "s", input: "i", onChunk, responseContract: manifestContract(true) },
+      transport(fetcher as typeof fetch))).rejects.toThrow();
+    expect(onChunk).not.toHaveBeenCalled();
+  });
+
+  it("rejects empty visible Manifest content and explicit schema rejection without retrying as Legacy", async () => {
+    for (const [status, data] of [[200, { choices: [{ message: { content: "", reasoning: "private" }, finish_reason: "stop" }] }],
+      [400, { error: { code: "invalid_json_schema" } }]] as const) {
+      const fetcher = answering(data, { status, headers: routed });
+      await expect(callTextProvider(gateway, { systemPrompt: "s", input: "i", responseContract: manifestContract() },
+        transport(fetcher as typeof fetch))).rejects.toThrow();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+  });
+
   const strictContract = (operation: ProviderOutputSchemaOperationV2, streaming = false) =>
     schemaContract(operation, openAiOutputSchemaVersions(operation)[0]!.version, streaming, compatible.providerType);
 

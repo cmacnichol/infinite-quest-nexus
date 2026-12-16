@@ -11,7 +11,7 @@ import type {
   TextModelSelection,
   TextResponseFormatPolicy
 } from "@infinite-quest/contracts";
-import { modelParameterNames, openAiOutputSchemaVersions, openAiSchemaIssues, textProviderCapabilities } from "@infinite-quest/contracts";
+import { isNamedManifestModel, modelParameterNames, openAiOutputSchemaVersions, openAiSchemaIssues, textProviderCapabilities } from "@infinite-quest/contracts";
 
 /**
  * What a model's advertised parameters rule out before any verification record is consulted. The provider type's
@@ -37,6 +37,8 @@ export type ResponseFormatEligibilityInput = Readonly<{
 // Earlier Chat probes could accept reasoning alone. Keep probe provenance outside
 // the immutable contract stored on a job, whose registry digest binds the file.
 function verifiedAnswer<T extends SchemaVerification | SchemaVerificationV2>(record: T): boolean {
+  if (record.providerType === "manifest") return record.version === 2 && record.visibleAnswer === true
+    && isNamedManifestModel(record.model) && /^[a-f0-9]{64}$/.test(record.manifestUpstreamHash ?? "") && !record.providerRoutingSlugs.length;
   return (record.providerType !== "lmstudio" && record.providerType !== "openai_compatible") || record.visibleAnswer === true;
 }
 

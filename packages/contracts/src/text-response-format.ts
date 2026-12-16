@@ -26,8 +26,23 @@ export type ResponseFormatEligibility = Readonly<{
   verification: SchemaVerification | null;
 }>;
 
+/** The configured model may be an alias. Pin both gateway response headers for the concrete route. */
+export function manifestUpstreamHash(provider: string, model: string): string {
+  return stableJsonHash({ provider, model });
+}
+
+export function isNamedManifestModel(model: string): boolean {
+  return /^[a-z0-9_.:-]+\/[a-z0-9_./:-]+$/i.test(model) && !/(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(model);
+}
+
+export function manifestSchemaPolicyIssue(model: string, policy: unknown): string | undefined {
+  if (policy === "auto") return "Choose Legacy JSON or a verified named Manifest model with Required schemas.";
+  if (policy === "required" && !isNamedManifestModel(model)) return "Manifest automatic routing requires Legacy JSON. Select a named provider/model for Required schemas.";
+  return undefined;
+}
+
 /** Provider types that accept a version 2 response contract. */
-export const responseContractProviderTypeSchema = z.enum(["openrouter", "openai_compatible", "lmstudio", "anthropic", "openai"]) satisfies z.ZodType<ResponseContractProviderType>;
+export const responseContractProviderTypeSchema = z.enum(["openrouter", "openai_compatible", "lmstudio", "anthropic", "openai", "manifest"]) satisfies z.ZodType<ResponseContractProviderType>;
 
 /** New-work admission is intentionally distinct from model verification evidence. */
 export const responseContractAdmissionSchema = z.discriminatedUnion("basis", [
@@ -35,14 +50,18 @@ export const responseContractAdmissionSchema = z.discriminatedUnion("basis", [
     version: z.literal(2), providerType: responseContractProviderTypeSchema, endpointIdentity: z.string().min(1),
     model: z.string().min(1), routeConfigHash: z.string().regex(/^[a-f0-9]{64}$/), adapterProtocol: z.literal("text-schema-adapter-v2"),
     operation: providerOutputSchemaOperationV2Schema, schemaHash: z.string().regex(/^[a-f0-9]{64}$/), streaming: z.boolean(),
+    manifestUpstreamHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     verifiedAt: z.iso.datetime(), expiresAt: z.iso.datetime(), providerRoutingSlugs: z.array(z.string().min(1)).max(64), nativeOpenTrackerObjects: z.boolean()
-  }).strict() }).strict(),
+  }).strict().refine(record => record.providerType === "manifest"
+    ? !!record.manifestUpstreamHash && isNamedManifestModel(record.model) && !record.providerRoutingSlugs.length
+    : record.manifestUpstreamHash === undefined) }).strict(),
   z.object({ mode: z.literal("json_schema"), basis: z.literal("preset_trusted") }).strict()
 ]);
 export type ResponseContractAdmission = Readonly<z.infer<typeof responseContractAdmissionSchema>>;
 
 export type ResponseSchemaOperationV2 = z.infer<typeof providerOutputSchemaOperationV2Schema>;
 export type SchemaVerificationV2 = Readonly<{
+  manifestUpstreamHash?: string | undefined;
   version: 2; providerType: ResponseContractProviderType; endpointIdentity: string; model: string;
   routeConfigHash: string; adapterProtocol: "text-schema-adapter-v2"; operation: ResponseSchemaOperationV2;
   schemaHash: string; streaming: boolean; verifiedAt: string; expiresAt: string;
