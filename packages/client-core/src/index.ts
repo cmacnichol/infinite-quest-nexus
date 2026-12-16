@@ -1,4 +1,4 @@
-export { providerBaseUrlSchema, resolveChatCompletions } from "@infinite-quest/contracts";
+export { openAiOutputDefault, openAiReasoningOptions, providerBaseUrlSchema, resolveChatCompletions } from "@infinite-quest/contracts";
 export type {
   AbortSignalLike,
   Clock,

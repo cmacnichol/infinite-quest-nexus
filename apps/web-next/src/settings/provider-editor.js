@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
+import { openAiOutputDefault, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
@@ -59,6 +59,7 @@ export function mountProviderEditor(root, ports) {
   let inventoryRequest = null;
   let editableContext = null;
   let clampedOutput = null;
+  let outputEdited = false;
   const rangeDefaults = [elements.providerSogniSteps, elements.providerSogniGuidance, elements.providerSogniPreviewCount]
     .map(input => ({input, min: input.min, max: input.max, step: input.step}));
   const destination = () => JSON.stringify([elements.providerType.value, elements.providerRole.value, elements.providerBaseUrl.value.trim()]);
@@ -789,6 +790,7 @@ export function mountProviderEditor(root, ports) {
     clearResponseFormatCapability();
     editingProviderId = "";
     elements.providerForm.reset();
+    outputEdited = false;
     elements.providerName.value = nextAvailableProviderName("Local LM Studio");
     elements.providerType.value = "lmstudio";
     elements.providerRole.value = "text";
@@ -836,13 +838,14 @@ export function mountProviderEditor(root, ports) {
       && profile.providerType === elements.providerType.value
       && profile.baseUrl === elements.providerBaseUrl.value
       && (profile.defaultModel || "") === elements.providerDefaultModel.value
+      && (profile.configuration?.reasoningEffort ?? "") === elements.providerReasoningEffort.value
       && (!compatibleChat() || JSON.stringify(resolveChatCompletions(profile.configuration)) === JSON.stringify(chatSettings()))
       && providerStreamingEnabled(profile.configuration ?? {}) === elements.providerStreaming.checked
       && effectiveSchemaPolicy(profile.configuration ?? {}) === elements.providerResponseFormatPolicy.value;
   }
 
   function responseFormatCapabilityIdentity() {
-    return [editingProviderId, elements.providerRole.value, elements.providerType.value, elements.providerBaseUrl.value.trim(), elements.providerDefaultModel.value.trim(), elements.providerStreaming.checked, elements.providerResponseFormatPolicy.value, compatibleChat() ? JSON.stringify(chatSettings()) : ""].join("\u001f");
+    return [editingProviderId, elements.providerRole.value, elements.providerType.value, elements.providerBaseUrl.value.trim(), elements.providerDefaultModel.value.trim(), elements.providerStreaming.checked, elements.providerResponseFormatPolicy.value, elements.providerReasoningEffort.value, compatibleChat() ? JSON.stringify(chatSettings()) : ""].join("\u001f");
   }
 
   function safeResponseFormatReason(reason) {
@@ -935,9 +938,32 @@ export function mountProviderEditor(root, ports) {
     return `${baseName} ${suffix}`;
   }
 
+  function syncOutputDefault() {
+    if (editingProviderId || outputEdited) return;
+    const context = Number(elements.providerContextTokens.value);
+    if (Number.isSafeInteger(context) && context >= 1024) {
+      elements.providerOutputTokens.value = String(elements.providerType.value === "openai" ? openAiOutputDefault(context) : 4096);
+    }
+  }
+
+  function syncReasoningField(selected = elements.providerReasoningEffort.value) {
+    const native = elements.providerType.value === "openai";
+    const options = native ? openAiReasoningOptions(elements.providerDefaultModel.value.trim()) : [];
+    elements.providerReasoningNote.hidden = !native;
+    if (native) elements.providerOutputTokens.setAttribute("aria-describedby", "providerReasoningNote");
+    else elements.providerOutputTokens.removeAttribute("aria-describedby");
+    elements.providerReasoningField.hidden = !options.length;
+    elements.providerReasoningField.classList.toggle("hidden", !options.length);
+    elements.providerReasoningField.setAttribute("aria-hidden", String(!options.length));
+    const select = elements.providerReasoningEffort;
+    select.replaceChildren(new Option("Model default", ""), ...options.map(value => new Option(value, value)));
+    select.value = options.includes(selected) ? selected : "";
+  }
+
   // A provider type or model that rejects a sampling setting does not offer it. An OpenAI profile sends a
   // temperature only to the models known to take it, so the field follows the chosen model.
   function syncTemperatureField() {
+    syncReasoningField();
     const temperatureField = elements.providerTemperature.closest(".text-model-setting");
     const model = elements.providerType.value === "openai" ? elements.providerDefaultModel.value.trim() : undefined;
     syncChatSummary();
@@ -1045,6 +1071,9 @@ export function mountProviderEditor(root, ports) {
 
   function providerConfigurationFromForm(existingConfig = {}) {
     const configuration = configurationWithStreamingChoice(existingConfig);
+    if (elements.providerType.value === "openai" && elements.providerReasoningEffort.value) {
+      configuration.reasoningEffort = elements.providerReasoningEffort.value;
+    } else delete configuration.reasoningEffort;
     if (compatibleChat()) {
       const settings = chatSettings();
       // Retain the stored representation on unchanged profiles, including legacy profiles with no preset.
@@ -1223,6 +1252,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerContextTokens.value = String(provider.contextWindowTokens);
     elements.providerOutputTokens.value = String(provider.maxOutputTokens);
     elements.providerTemperature.value = String(provider.temperature);
+    syncReasoningField(provider.configuration?.reasoningEffort ?? "");
     setChatSettings(provider.configuration?.chatCompletions);
     elements.providerChatOverrides.open = false;
     elements.providerResponseFormatPolicy.value = effectiveSchemaPolicy(provider.configuration ?? {});
@@ -1646,6 +1676,7 @@ export function mountProviderEditor(root, ports) {
         : "Choose a listed model to apply its advertised context length.";
       elements.providerContextSource.className = contextLength ? "field-note api-supplied" : "field-note manual-entry";
     }
+    if (elements.providerType.value === "openai") syncOutputDefault();
     syncTemperatureField();
   }
   function constrainProviderOutputReserve(contextLength) {
@@ -1691,6 +1722,7 @@ export function mountProviderEditor(root, ports) {
     }
     syncProviderRoleSettings({ applySuggestedDefaults: !editingProviderId });
     syncDestination();
+    syncOutputDefault();
   });
 
   elements.providerSogniSizePreset.addEventListener("change", () => {
@@ -1712,8 +1744,12 @@ export function mountProviderEditor(root, ports) {
     row.querySelector(priced || !current ? '[data-model-price="model"]' : '[data-model-price="input"]').focus();
   }, { signal });
 
-  elements.providerOutputTokens.addEventListener("input", () => { clampedOutput = null; });
-  elements.providerContextTokens.addEventListener("input", () => { editableContext = null; });
+  elements.providerReasoningEffort.addEventListener("change", clearResponseFormatCapability);
+  elements.providerOutputTokens.addEventListener("input", () => { outputEdited = true; clampedOutput = null; });
+  elements.providerContextTokens.addEventListener("input", () => {
+    editableContext = null;
+    if (elements.providerType.value === "openai") syncOutputDefault();
+  });
   elements.providerRole.addEventListener("change", () => {
     if (!editingProviderId && compatibleChat()) applyChatSetup("unknown");
     syncProviderRoleSettings({ applySuggestedDefaults: !editingProviderId });

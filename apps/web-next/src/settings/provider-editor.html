@@ -134,7 +134,12 @@
               <input id="providerContextTokens" type="number" min="1024" max="4000000" value="32768" aria-describedby="providerContextSource">
               <span id="providerContextSource" class="field-note">Choose a listed model to apply its advertised context length.</span>
             </label>
-            <label class="text-model-setting" title="Maximum tokens the provider may generate in one response. This must leave enough context capacity for the prompt.">Maximum output<input id="providerOutputTokens" type="number" min="128" max="262144" value="4096"></label>
+            <label class="text-model-setting" title="Maximum tokens the provider may generate in one response. This must leave enough context capacity for the prompt.">Maximum output<input id="providerOutputTokens" type="number" min="128" max="262144" value="4096">
+              <span class="field-note" id="providerReasoningNote" hidden>For reasoning models, OpenAI recommends at least 25,000 tokens for reasoning and visible output combined. Higher effort may need a longer timeout.</span>
+            </label>
+            <label class="text-model-setting hidden" id="providerReasoningField" hidden>Reasoning effort
+              <select id="providerReasoningEffort"><option value="">Model default</option></select>
+            </label>
             <label class="text-model-setting" title="Controls output randomness: lower values are more deterministic; higher values are more varied.">Temperature<input id="providerTemperature" type="number" min="0" max="2" step="0.05" value="0.8"></label>
             <label id="providerResponseFormatPolicyField" class="text-model-setting" title="Selects the response format for future text jobs. Nexus verifies schema compatibility on the server before dispatch.">Structured output
               <select id="providerResponseFormatPolicy" aria-describedby="providerResponseFormatPolicyNote">
