@@ -1,3 +1,4 @@
+import { runOpenRouterSmoke } from "../../scripts/lib/openrouter-smoke.js";
 import { Ajv } from "ajv";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -1005,5 +1006,161 @@ describe("synthetic responses for the version an OpenAI model is sent first", ()
         expect(validateResponse(operation, decoded, original), schema.version).toEqual({ ok: true });
       }
     }
+  });
+});
+
+describe("OpenRouter smoke test", () => {
+  const target = { model: "vendor/primary", route: "example/fp8", markerModel: "vendor/marked", automaticModel: "vendor/auto-cache", apiKey: "secret-canary" };
+  const smokeTransport = (fetcher: typeof fetch) => createProviderTransport({
+    fetcher,
+    policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 443, servername: url.hostname }; } }
+  });
+
+  it("stops before even looking up cache models if the first turn fails and keeps private text out of diagnostics", async () => {
+    const fetcher = vi.fn(async () => Response.json({ error: { message: target.apiKey } }, { status: 401 }));
+    const transport = smokeTransport(fetcher);
+    const report = vi.fn();
+    const result = await runOpenRouterSmoke({ ...target, transport, report });
+    await transport.close();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result.steps[0]?.status).toBe("failed");
+    expect(result.steps.length).toBeGreaterThan(providerOutputSchemaOperationV2Schema.options.length);
+    expect(result.steps.slice(1).every(step => step.status === "not_run")).toBe(true);
+    expect(result.records).toEqual([]);
+    expect(JSON.stringify([result, report.mock.calls])).not.toContain(target.apiKey);
+  });
+
+  async function run(change?: (body: Record<string, any>, answer: Record<string, any>) => void,
+    settings: { automaticModel?: string; castPolicy?: "sentence_v2" } = {}) {
+    const bodies: Record<string, any>[] = [];
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith("/models")) return Response.json({ data: [
+        { id: target.markerModel, pricing: { input_cache_write_1h: "0.000001" } },
+        { id: target.automaticModel, pricing: { input_cache_write: "0" } }
+      ] });
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      const prompt = String(body.messages[1].content);
+      const content = body.response_format?.type === "json_schema" ? prompt.slice(prompt.indexOf(": ") + 2) : '{"reached":true}';
+      const repeat = bodies.filter(item => item.model === body.model).length > 1;
+      const answer = { id: "gen-1", provider: target.route, model: body.model, content, finish_reason: "stop",
+        usage: { prompt_tokens: 5000, completion_tokens: 12, total_tokens: 5012, cost: 0.000023,
+          prompt_tokens_details: { cached_tokens: repeat ? 4096 : 0, ...(body.model === target.markerModel ? { cache_write_tokens: repeat ? 0 : 4096 } : {}) } } };
+      change?.(body, answer);
+      const { content: text, finish_reason, usage, ...identity } = answer;
+      if (!body.stream) return Response.json({ ...identity, usage, choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason }] });
+      const event = (data: unknown) => `data: ${JSON.stringify(data)}\n\n`;
+      return new Response(event({ id: answer.id, model: body.model, provider: target.route, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] })
+        + event({ ...identity, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })
+        + event({ ...identity, choices: [{ index: 0, delta: {}, finish_reason }] })
+        + event({ ...identity, choices: [], usage }) + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    });
+    const transport = smokeTransport(fetcher);
+    try {
+      const result = await runOpenRouterSmoke({ ...target, ...settings, transport });
+      expect(fetcher.mock.calls[0]?.[0].toString()).toBe("https://openrouter.ai/api/v1/chat/completions");
+      expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer " + target.apiKey);
+      return { ...result, bodies };
+    } finally {
+      await transport.close();
+    }
+  }
+
+  it("sends current whole and streamed requests, reports costs and repeats the same long prompt with inventory-selected markers", async () => {
+    const { steps, bodies } = await run();
+    expect(bodies.every(body => body.max_completion_tokens === 2048 && !("max_tokens" in body) && !("stream_options" in body))).toBe(true);
+    expect(bodies[1]?.stream).toBe(true);
+    for (const step of steps.slice(0, 2)) expect(step.detail).toMatch(/input 5000, output 12.*cost 0.000023 USD/);
+    const marked = bodies.filter(body => body.model === target.markerModel);
+    const automatic = bodies.filter(body => body.model === target.automaticModel);
+    expect(marked).toHaveLength(2);
+    expect(automatic).toHaveLength(2);
+    expect(marked[0]).toEqual(marked[1]);
+    expect(automatic[0]).toEqual(automatic[1]);
+    const blocks = marked[0]?.messages[1].content;
+    expect(blocks[0].text.length).toBeGreaterThan(16_000);
+    expect(blocks[0].cache_control).toEqual({ type: "ephemeral" });
+    expect(JSON.stringify(automatic)).not.toContain("cache_control");
+    expect(automatic[0]?.messages[1].content).toBe(blocks[0].text + blocks[1].text);
+    const details = steps.map(step => step.detail).join("\n");
+    expect(details).toContain("cache read 0, cache write 4096");
+    expect(details).toContain("cache read 4096, cache write 0");
+    expect(details).toContain("cache read 4096, cache write unreported");
+  });
+
+  it("qualifies every operation, including both Story delivery modes, for the pinned route and loads the records", async () => {
+    const { steps, bodies, records } = await run();
+    expect(steps.filter(step => step.status !== "passed")).toEqual([]);
+    const operations = providerOutputSchemaOperationV2Schema.options;
+    expect(records).toHaveLength(operations.length + 1);
+    expect(records.filter(row => !row.streaming).map(row => row.operation)).toEqual(operations);
+    expect(records.filter(row => row.streaming).map(row => row.operation)).toEqual(["story"]);
+    expect(records.find(row => row.operation === "cast_discovery")?.castEvidence).toBe(true);
+    const requests = bodies.filter(body => body.response_format?.type === "json_schema");
+    expect(requests).toHaveLength(records.length);
+    for (const body of requests) {
+      expect(body.provider).toEqual({ only: [target.route], require_parameters: true });
+      expect(body.response_format.json_schema.strict).toBe(true);
+    }
+    const path = join(tmpdir(), "openrouter-smoke-" + crypto.randomUUID() + ".json");
+    try {
+      await writeFile(path, JSON.stringify(records));
+      expect(loadSchemaVerificationFile(path).records).toEqual(records);
+    } finally {
+      await unlink(path);
+    }
+  });
+
+  it("withholds only failed evidence, including wrong routes, model substitutions, incomplete answers and altered cast quotes", async () => {
+    const { records, steps } = await run((body, answer) => {
+      const name = body.response_format?.json_schema?.name ?? "";
+      if (name.includes("cast_discovery")) answer.content = answer.content.replace("Mira is missing.", "A different sentence.");
+      if (name.includes("choices")) answer.provider = target.apiKey;
+      if (name.includes("continuity_review")) answer.model = target.apiKey;
+      if (name.includes("world_outline")) answer.finish_reason = "length";
+      if (name.includes("source_character")) answer.content = target.apiKey;
+    });
+    const failed = ["cast_discovery", "choices", "continuity_review", "world_outline", "source_character"];
+    expect(steps.filter(step => step.status === "failed")).toHaveLength(failed.length);
+    expect(records.some(row => failed.includes(row.operation))).toBe(false);
+    expect(JSON.stringify([steps, records])).not.toContain(target.apiKey);
+  });
+
+  it("refuses unsafe targets before spending or echoing the key into a report or a record", async () => {
+    const fetcher = vi.fn(async () => Response.json({}));
+    const transport = smokeTransport(fetcher);
+    for (const invalid of [{ route: target.apiKey }, { model: "openrouter/auto" }, { model: "@preset/my-preset" },
+      { model: "vendor/" + target.apiKey }, { markerModel: target.automaticModel }, { apiKey: "" }]) {
+      await expect(runOpenRouterSmoke({ ...target, ...invalid, transport })).rejects.toThrow(/^Invalid OpenRouter smoke settings\.$/);
+    }
+    await transport.close();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("stops on a successful HTTP response from the wrong model and distinguishes missing usage from zero", async () => {
+    const { bodies, steps } = await run((_body, answer) => { answer.model = target.apiKey; delete answer.usage; });
+    expect(bodies).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ status: "failed", detail: expect.stringMatching(/input unreported.*cost unreported/) });
+    expect(JSON.stringify(steps)).not.toContain(target.apiKey);
+  });
+
+  it("checks sentence evidence independently of cache misses and skips a mismatched model listing", async () => {
+    const { steps, bodies, records } = await run((body, answer) => {
+      if (body.model === target.markerModel) answer.usage.prompt_tokens_details.cached_tokens = 0;
+    }, { automaticModel: "vendor/absent", castPolicy: "sentence_v2" });
+    expect(steps.filter(step => step.name.includes("cache")).map(step => step.status)).toEqual(["passed", "failed", "failed", "not_run"]);
+    expect(bodies.some(body => body.model === "vendor/absent")).toBe(false);
+    expect(records.find(row => row.operation === "cast_discovery")).toMatchObject({
+      castEvidence: true, schemaHash: getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v2").schemaHash
+    });
+  });
+
+  it.each(["model", "provider"])("rejects a streamed %s change after a matching role frame", async field => {
+    const { steps, records } = await run((body, answer) => {
+      if (body.stream && body.response_format?.type === "json_schema") answer[field] = "other/identity";
+    });
+    expect(steps.filter(step => step.status === "failed")).toMatchObject([{ streaming: true }]);
+    expect(records.some(row => row.streaming)).toBe(false);
+    expect(records.some(row => row.operation === "story" && !row.streaming)).toBe(true);
   });
 });

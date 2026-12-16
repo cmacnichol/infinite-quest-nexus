@@ -242,6 +242,22 @@ services:
 
 A story request to an Anthropic profile marks the end of the world's rules and canon for Anthropic to cache, so the next turn of the campaign reads that part from the cache. **Prompt cache lifetime** in the profile's advanced settings is one hour by default, or five minutes. A one-hour cache costs more to write than a five-minute one and survives a longer pause between turns. Jobs queued by an earlier build send no marker. Usage records the tokens read from and written to the cache.
 
+### Smoke test for OpenRouter
+
+Supply the OpenRouter inference key through `OPENROUTER_API_KEY` in the process environment. Keep the key out of command arguments, files and shell history. A full run sends up to **27 billable requests** to `https://openrouter.ai/api/v1`, each capped at 2,048 completion tokens, plus a model listing. Check prices and account limits first. All prompts are synthetic.
+
+```sh
+pnpm exec tsx scripts/smoke-openrouter.ts MODEL ROUTE MARKER_MODEL AUTOMATIC_MODEL > openrouter-schema-verification.json
+```
+
+Use concrete OpenRouter model IDs in `vendor/model` form. Choose a primary `MODEL` that supports structured outputs and its provider routing slug for `ROUTE`. The command sends a whole turn and a streamed turn with the current Chat dialect (`max_completion_tokens`, no `stream_options`). If the first fails, it skips everything else.
+
+For `MARKER_MODEL`, choose a model with a positive cache-write price in the model list. For `AUTOMATIC_MODEL`, choose a different model that caches automatically and has no positive cache-write price. The command checks these selections against the list and repeats a long prompt on each, marking the world canon only for the first model. Each repeat needs a reported cache read to pass. A miss can occur if the upstream changes or the prompt falls below the model's cache threshold.
+
+The command pins schema checks to `ROUTE` and tests each operation, including Story in both delivery modes. Character tracking tests the strict policy by default. Set `OPENROUTER_CAST_POLICY=sentence_v2` to test sentence evidence instead. A record requires the requested model, a matching provider slug (ignoring case), a completed answer and successful schema and application checks. A provider display name that differs from its routing slug cannot confirm the route.
+
+Standard error shows `ok`, `FAIL` or `skip` for each check, along with reported usage, cache reads and writes and cost when available. Missing counts appear as `unreported`. The command exits nonzero if any check fails or is skipped. Standard output contains only passing verification records for a streaming-enabled **Require verified schema** profile. Review these before adding them to `TEXT_SCHEMA_VERIFICATION_FILE`. The command does not update the running registry.
+
 ### OpenRouter prompt cache markers
 
 Some models on OpenRouter, such as Claude, cache a prompt only when the request marks it. Nexus reads the model listing when a turn is queued: a model whose listing has a cache-write price gets a marker at the end of the world's rules and canon, with the upstream's default lifetime. A model that caches automatically gets no marker, and neither does a preset. If the listing cannot be read, the turn is sent without a marker. Usage records the tokens read from and written to the cache.
