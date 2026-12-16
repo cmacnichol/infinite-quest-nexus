@@ -1,3 +1,4 @@
+import { enteredModelPrice, enteredPriceCost } from "../../../../contracts/src/model-prices.js";
 import { parseProviderRejection, responseFailureEvidence, rejectionSummary } from "../../provider-failure-diagnostics.js";
 import { decodeAnthropicWireOutput, validAnthropicOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
@@ -6,7 +7,7 @@ import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "..
 import { PreparedResponseContractError } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
-import { observedNativeUsage, reportedProviderCost, resultUsage } from "../../provider-usage.js";
+import { observedNativeUsage, reportedProviderCost, reportedTokenCount, resultUsage } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { anthropicMessagesWire } from "./anthropic-messages-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
@@ -16,26 +17,68 @@ import { incompleteStreamError, readSseStream, safeObservedIdentity, safeRespons
 
 const counting = textProviderCapabilities("anthropic")!.usage;
 
+/** Read only actual cache controls. The live profile may have changed since the request was frozen. */
+function sentWriteLifetime(body: string): "5m" | "1h" | null {
+  const payload = JSON.parse(body);
+  const lifetimes = new Set<string>();
+  function inspect(block: { cache_control?: { type?: string; ttl?: string } } | null) {
+    if (block?.cache_control === undefined) return;
+    const control = block.cache_control;
+    if (control?.type !== "ephemeral") lifetimes.add("unknown");
+    else if (control.ttl === undefined || control.ttl === "5m") lifetimes.add("5m");
+    else lifetimes.add(control.ttl === "1h" ? "1h" : "unknown");
+  }
+  inspect(payload);
+  for (const blocks of [payload.system, payload.tools]) if (Array.isArray(blocks)) blocks.forEach(inspect);
+  for (const message of payload.messages ?? []) if (Array.isArray(message.content)) message.content.forEach(inspect);
+  if (lifetimes.size !== 1) return null;
+  return lifetimes.has("5m") ? "5m" : lifetimes.has("1h") ? "1h" : null;
+}
+
+function cacheWrites(source: Record<string, unknown>, body: string) {
+  const split = source.cache_creation;
+  if (split != null) {
+    if (typeof split !== "object" || Array.isArray(split)) return null;
+    const fields = split as Record<string, unknown>;
+    const fiveMinutes = reportedTokenCount(fields.ephemeral_5m_input_tokens);
+    const oneHour = reportedTokenCount(fields.ephemeral_1h_input_tokens);
+    if (fiveMinutes === null || oneHour === null || !Number.isSafeInteger(fiveMinutes + oneHour)
+      || (source.cache_creation_input_tokens != null && source.cache_creation_input_tokens !== fiveMinutes + oneHour)) return null;
+    return { fiveMinutes, oneHour };
+  }
+  const written = reportedTokenCount(source.cache_creation_input_tokens);
+  if (!written) return { fiveMinutes: 0, oneHour: 0 };
+  const lifetime = sentWriteLifetime(body);
+  return lifetime === "5m" ? { fiveMinutes: written, oneHour: 0 }
+    : lifetime === "1h" ? { fiveMinutes: 0, oneHour: written } : null;
+}
+
 /**
  * Anthropic counts input in three parts: tokens read from cache (`cache_read_input_tokens`), tokens written to it
  * (`cache_creation_input_tokens`), and the tokens after the last cache breakpoint. `input_tokens` is only the last
  * part, as the capability declaration says, so the input total is their sum.
  */
-function usageOf(usage: unknown) {
+function usageOf(usage: unknown, profile: TextProviderProfile, prepared: PreparedProviderRequest) {
   const source = usage && typeof usage === "object" ? usage as Record<string, unknown> : {};
-  const cache = { read: source.cache_read_input_tokens, written: source.cache_creation_input_tokens };
-  return { counts: observedNativeUsage(source, cache, counting), reportedCost: reportedProviderCost(usage) };
+  const writes = cacheWrites(source, prepared.body);
+  const written = source.cache_creation_input_tokens ?? (writes && source.cache_creation != null
+    ? writes.fiveMinutes + writes.oneHour : source.cache_creation_input_tokens);
+  const counts = observedNativeUsage(source, { read: source.cache_read_input_tokens, written }, counting);
+  const price = enteredModelPrice("anthropic", profile.configuration, profile.model);
+  const reportedCost = reportedProviderCost(usage) ?? (price && counts.observedUsage && !counts.invalidPricingCounts && writes
+    ? enteredPriceCost(price, counts.observedUsage, writes) : null);
+  return { counts, reportedCost };
 }
 
 /** An error response. Overload and server errors are a provider that is unavailable; `retry-after` is kept. */
-async function failure(response: Response): Promise<Error> {
+async function failure(response: Response, profile: TextProviderProfile, prepared: PreparedProviderRequest): Promise<Error> {
   let text = "";
   const idle = responseIdleLimit(response);
   try { text = await readBoundedResponseText(response, MAX_PROVIDER_JSON_RESPONSE_BYTES, idle?.touch); } catch { /* The status alone is reported. */ }
   finally { idle?.stop(); }
   const { data, providerFailure } = parseProviderRejection(response, text);
   const type = typeof data.error?.type === "string" ? data.error.type : "";
-  const { counts, reportedCost } = usageOf(data.usage);
+  const { counts, reportedCost } = usageOf(data.usage, profile, prepared);
   const message = String(data.error?.message || text || response.statusText).slice(0, 2000);
   const error = providerHttpError(response, rejectionSummary(providerFailure));
   const requestId = safeResponseIdentity(data.request_id) ?? safeResponseIdentity(response.headers.get("request-id"));
@@ -123,7 +166,7 @@ async function sendAnthropicMessages(
   // For a streamed request the profile's request timeout is an idle limit; otherwise it limits the whole request.
   const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
   await reportResponseHeaders(request, response);
-  if (!response.ok) throw await failure(response);
+  if (!response.ok) throw await failure(response, profile, prepared);
   try {
     return await readAnthropicMessage(profile, request, response, prepared);
   } catch (error) {
@@ -144,7 +187,7 @@ async function readAnthropicMessage(
     const records: Record<string, any>[] = [];
     let content = "";
     const evidence = () => {
-      const { counts, reportedCost } = usageOf(streamedMessage(records, content).usage);
+      const { counts, reportedCost } = usageOf(streamedMessage(records, content).usage, profile, prepared);
       const responseId = safeResponseIdentity(records.find((record) => record.type === "message_start")?.message?.id);
       return {
         partialContent: content,
@@ -174,7 +217,7 @@ async function readAnthropicMessage(
     data = await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
   }
   const responseId = safeResponseIdentity(data.id) ?? "";
-  const { counts, reportedCost } = usageOf(data.usage);
+  const { counts, reportedCost } = usageOf(data.usage, profile, prepared);
   // The stop reason says whether the content can be used, so it is read first.
   const stopReason = typeof data.stop_reason === "string" ? data.stop_reason : "";
   const content = (Array.isArray(data.content) ? data.content : [])

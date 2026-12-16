@@ -483,7 +483,7 @@ describe("System Archive contracts", () => {
 
   it("round-trips model prices and compatible Chat settings only on eligible profiles", () => {
     const createdAt = "2026-08-25T12:00:00.123Z";
-    const modelPrices = { "model-a": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" } };
+    const modelPrices = { "model-a": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite5m: "0.00000375", cacheWrite1h: "0.000006" } };
     const provider = (configuration: Record<string, unknown>, providerRole = "text", providerType = "anthropic") => ({
       domain: "providers", formatVersion: 3, sourceId: providerId,
       record: {
@@ -503,8 +503,9 @@ describe("System Archive contracts", () => {
       .toMatchObject({ record: { authority: { configuration: { chatCompletions } } } });
     expect(() => systemRecordEnvelopeSchema.parse(provider({ chatCompletions }))).toThrow();
     expect(() => systemRecordEnvelopeSchema.parse(provider({ chatCompletions }, "image", "openai_compatible"))).toThrow();
-    const parsed = systemRecordEnvelopeSchema.parse(provider({ modelPrices }));
-    expect((parsed.record as { authority: { configuration: unknown } }).authority.configuration).toEqual({ modelPrices });
+    const configuration = { modelPrices, promptCacheLifetime: "5m", retryLimit: 2 };
+    const parsed = systemRecordEnvelopeSchema.parse(provider(configuration));
+    expect((parsed.record as { authority: { configuration: unknown } }).authority.configuration).toEqual(configuration);
     expect(() => systemRecordEnvelopeSchema.parse(provider({}))).not.toThrow();
     expect(() => systemRecordEnvelopeSchema.parse(provider({ modelPrices: { "model-a": { input: "3" } } }))).toThrow();
     expect(() => systemRecordEnvelopeSchema.parse(provider({ modelPrices }, "embedding"))).toThrow();
