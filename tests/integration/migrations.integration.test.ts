@@ -66,6 +66,19 @@ integration("standard database migration runner", () => {
       valid_response_contract_admission_v2($2::jsonb) AS admission`,
     [{ ...authority, providerType: "openai" }, { mode: "json_schema", basis: "model_verified", verification: { ...verification, providerType: "openai" } }]);
     expect(openAi.rows).toEqual([{ authority: true, admission: true }]);
+    const named = { ...verification, providerType: "manifest", model: "gateway/writer", manifestUpstreamHash: hash };
+    const admission = (entry: unknown) => ({ mode: "json_schema", basis: "model_verified", verification: entry });
+    const manifest = await pool.query(`SELECT
+      valid_frozen_contract_authority_v2($1) AS authority,
+      valid_response_contract_admission_v2($2) AS admission,
+      valid_response_contract_admission_v2($3) AS automatic,
+      valid_response_contract_admission_v2($4) AS unbound,
+      valid_response_contract_admission_v2($5) AS unrelated`, [
+      { ...authority, providerType: "manifest", model: named.model }, admission(named),
+      admission({ ...named, model: "auto" }), admission({ ...named, manifestUpstreamHash: undefined }),
+      admission({ ...named, providerType: "openai" })
+    ]);
+    expect(manifest.rows).toEqual([{ authority: true, admission: true, automatic: false, unbound: false, unrelated: false }]);
   });
 
   it("adds nullable OpenRouter attempt evidence and accepts the previous migration inventory", async () => {

@@ -51,6 +51,11 @@ describe("schema verification file", () => {
     const result = capabilities.eligibilityV2(input);
     expect(result).toMatchObject({ status: "verified", verification: { manifestUpstreamHash: record.manifestUpstreamHash } });
     expect(result.verification).not.toHaveProperty("visibleAnswer");
+    expect(capabilities.eligibilityV2({ ...input, endpointIdentity: "implicit", apiRootIdentity: record.endpointIdentity }))
+      .toMatchObject({ status: "verified", verification: { endpointIdentity: "implicit" } });
+    const conflicting = createProviderResponseFormatCapabilities(load(file([record,
+      { ...record, streaming: true, manifestUpstreamHash: digest }])));
+    expect(conflicting.eligibilityV2(input).status).not.toBe("verified");
     for (const change of [{ model: "auto" }, { model: "other/writer" }, { endpointIdentity: "other" }, { streaming: true },
       { operation: "choices" as const }, { schemaHash: "other" }, { routeConfigHash: "other" }, { now: valid.expiresAt }]) {
       expect(capabilities.eligibilityV2({ ...input, ...change }).status).not.toBe("verified");

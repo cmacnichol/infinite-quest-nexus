@@ -17,7 +17,7 @@ export function openAiApiRoot(baseUrl: string): string {
 
 /** Only an implicit /v1 has a probe identity distinct from the configured (and frozen) route. */
 export function openAiProbeIdentity(providerType: string, baseUrl: string): { apiRootIdentity?: string } {
-  if (providerType !== "openai" && providerType !== "openai_compatible") return {};
+  if (providerType !== "openai" && providerType !== "openai_compatible" && providerType !== "manifest") return {};
   const root = openAiApiRoot(baseUrl);
   return root === baseUrl.replace(/\/+$/, "") ? {} : { apiRootIdentity: providerEndpointIdentity(root) };
 }

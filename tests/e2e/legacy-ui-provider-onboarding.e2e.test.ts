@@ -255,6 +255,28 @@ test("offers Manifest auto first and saves the user's explicit limits with Legac
     maxOutputTokens: 3000, configuration: { textResponseFormatPolicy: "legacy" } });
 });
 
+test("a named Manifest profile can require verified schemas without automatic downgrade", async ({ page }) => {
+  const api = await installProviderApi(page, { providers: [] });
+  await page.setViewportSize({ width: 1440, height: 1250 });
+  await openNewProvider(page);
+  await page.locator("#providerName").fill("Named gateway");
+  await page.locator("#providerType").selectOption("manifest");
+  await page.locator("#providerBaseUrl").fill("https://gw.test/v1");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  await page.locator("#providerDefaultModel").click();
+  await page.locator("#providerModelPickerList .provider-model-choice").filter({ hasText: "vendor/a" }).first().click();
+  const policy = page.locator("#providerResponseFormatPolicy");
+  await expect(policy).toBeEnabled();
+  await expect(policy).toHaveValue("legacy");
+  await expect(policy.locator('option[value="auto"]')).toHaveJSProperty("disabled", true);
+  await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("upstream");
+  await policy.selectOption("required");
+  await captureEvidence(page, { path: "test-results/manifest-verified-routes/named-schema.png", fullPage: true });
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(requiredItem(api.writes, 0).body).toMatchObject({ defaultModel: "vendor/a", configuration: { textResponseFormatPolicy: "required" } });
+});
+
 test("native reasoning follows model support and keeps explicit output budgets", async ({ page }) => {
   const api = await installProviderApi(page, { providers: [] });
   await page.setViewportSize({ width: 1440, height: 1440 });

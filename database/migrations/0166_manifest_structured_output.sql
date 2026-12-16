@@ -12,6 +12,8 @@ BEGIN
   RETURN jsonb_object_has_only_keys(value,ARRAY['kind','providerProfileId','providerType','endpointIdentity','model','providerConfigurationHash','routeConfigHash','verificationRegistryHash','routeBasisHash'])
     AND jsonb_object_has_keys(value,ARRAY['kind','providerProfileId','providerType','endpointIdentity','model','providerConfigurationHash','routeConfigHash','verificationRegistryHash'])
     AND valid_uuid_text(value->'providerProfileId') AND value->>'providerType' IN ('openrouter','openai_compatible','lmstudio','anthropic','openai','manifest')
+    AND (value->>'providerType'<>'manifest' OR (value->>'model' ~ '^[a-zA-Z0-9_.:-]+/[a-zA-Z0-9_./:-]+$'
+      AND value->>'model' !~* '(^|[/:@])(auto|default|preset)($|[/:@])'))
     AND valid_bounded_text(value->'endpointIdentity',1,512) AND valid_bounded_text(value->'model',1,512)
     AND valid_hash_text(value->'providerConfigurationHash') AND valid_hash_text(value->'routeConfigHash')
     AND valid_hash_text(value->'verificationRegistryHash') AND (NOT value ? 'routeBasisHash' OR valid_hash_text(value->'routeBasisHash'));

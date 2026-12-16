@@ -242,7 +242,7 @@ integration("response-contract composed generation workflow", () => {
 
   async function assertSchemaTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>,
     policy: "legacy" | "required" = "required", scenario: {
-      afterQueue?: "unauthorized" | "changeProfile" | "negativeAdvertisement";
+      afterQueue?: "unauthorized" | "changeProfile" | "negativeAdvertisement" | "changedUpstream";
       providerType?: "manifest" | "lmstudio" | "openai_compatible" | "openai";
       importedStreaming?: boolean;
       storyteller?: "current" | "historical";
@@ -311,6 +311,8 @@ integration("response-contract composed generation workflow", () => {
         ownedJobIds.push(jobId);
       }
       const callsBefore = completions.length;
+      const turns = async () => (await pool.query("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY id", [imported.campaignId])).rows;
+      const beforeTurns = afterQueue === "changedUpstream" ? await turns() : [];
       if (afterQueue === "unauthorized") listingStatus = 401;
       if (afterQueue === "negativeAdvertisement") {
         advertisedParameters = Array.from({ length: 65 }, (_, index) => `name${index}`);
@@ -326,6 +328,12 @@ integration("response-contract composed generation workflow", () => {
       const result = await pool.query(`SELECT status,result_turn_id,error_code,provider_response_id,
         recovery_metadata->>'reason' AS recovery_reason,recovery_metadata->'diagnostic'->>'code' AS diagnostic_code
         FROM generation_jobs WHERE id=$1`, [jobId]);
+      if (afterQueue === "changedUpstream") {
+        expect(result.rows[0]).toMatchObject({ result_turn_id: null, status: expect.toBeOneOf(["failed", "recoverable"]) });
+        expect(completions).toHaveLength(callsBefore + 1);
+        expect(await turns()).toEqual(beforeTurns);
+        return;
+      }
       if (afterQueue === "unauthorized" || afterQueue === "negativeAdvertisement") {
         expect(result.rows[0]).toMatchObject({ status: "recoverable", result_turn_id: null, provider_response_id: null,
           error_code: "response_contract_unavailable" });
@@ -437,8 +445,19 @@ integration("response-contract composed generation workflow", () => {
           providerRoutingSlugs: [], visibleAnswer: true, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
         }));
       });
-      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
+      const configuredUrl = providerType === "manifest" && !streaming ? baseUrl.slice(0, -3) : baseUrl;
+      await assertSchemaTurn(configuredUrl, model, { records, digest: stableJsonHash(records) }, "required",
         { providerType, storyteller: "current", importedStreaming: streaming });
+      if (providerType === "manifest" && streaming) {
+        const changed = records.map(entry => ({ ...entry, manifestUpstreamHash: stableJsonHash({ provider: "old", model }) }));
+        await assertSchemaTurn(baseUrl, model, { records: changed, digest: stableJsonHash(changed) }, "required",
+          { providerType, storyteller: "current", importedStreaming: true, afterQueue: "changedUpstream" });
+        const before = completions.length;
+        const missing = records.filter(entry => entry.streaming);
+        await expect(assertSchemaTurn(baseUrl, model, { records: missing, digest: stableJsonHash(missing) }, "required",
+          { providerType, storyteller: "current", importedStreaming: true })).rejects.toMatchObject({ kind: "conflict", details: { reason: "required_response_schema_unverified" } });
+        expect(completions).toHaveLength(before);
+      }
     });
   }
 
