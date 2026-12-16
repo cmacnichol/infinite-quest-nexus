@@ -32,7 +32,8 @@ const coerceToString = (val: unknown): string => {
 const title = z.preprocess((v) => (typeof v === "string" ? v : coerceToString(v)), z.string().trim().min(1).max(200));
 const shortText = z.preprocess(coerceToString, z.string().max(2000).default(""));
 const longText = z.preprocess(coerceToString, z.string().max(200_000).default(""));
-const characterId = z.string().trim().min(1).max(200);
+export const MAX_WORLD_CHARACTER_ID_LENGTH = 200;
+const characterId = z.string().trim().min(1).max(MAX_WORLD_CHARACTER_ID_LENGTH);
 
 export const WORLD_CONTENT_SCHEMA_VERSION = 6;
 export const MAX_PLAYABLE_CHARACTERS = 1000;

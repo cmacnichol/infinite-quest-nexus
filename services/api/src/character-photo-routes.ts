@@ -2,10 +2,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { CampaignCastError } from "../../../packages/application/src/campaign-cast/index.js";
 import { CAST_PHOTO_MAXIMUM_BYTES } from "../../../packages/contracts/src/campaign-cast-photos.js";
+import { MAX_WORLD_CHARACTER_ID_LENGTH } from "../../../packages/contracts/src/world-library.js";
 import { sendCastError } from "./campaign-cast-routes.js";
 
 /** A roster id is any short text, not always a UUID. */
-const worldParams = z.object({ worldId: z.uuid(), characterId: z.string().min(1).max(200) });
+const worldParams = z.object({ worldId: z.uuid(), characterId: z.string().min(1).max(MAX_WORLD_CHARACTER_ID_LENGTH) });
 const campaignParams = z.object({ campaignId: z.uuid(), characterId: z.uuid() });
 
 /** Reads one file and one field. The size limit applies while the file arrives, so a large file never fills the memory. */
