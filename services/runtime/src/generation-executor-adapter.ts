@@ -151,6 +151,11 @@ import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
 
+function matchesProfileRevision(provider: GenerationTextProvider, revision: string): boolean {
+  return Boolean(provider.executionRevision)
+    && (provider.executionRevision === revision || provider.historicalExecutionRevision === revision);
+}
+
 type CastAdmissionFailureReason = "invalid_execution_revision" | "provider_unavailable" | "cast_tracking_provider_unavailable" | "unexpected_error";
 
 /**
@@ -171,7 +176,7 @@ export async function castDiscoveryAdmissionExecution(
     ? `@preset/${routeBasis.selection.slug}`
     : job.requested_model;
   const execution = await loadTextExecution(job.owner_user_id, job.provider_profile_id, requestedModel);
-  if (!execution.executionRevision || execution.executionRevision !== routeBasis.profileRevision
+  if (!matchesProfileRevision(execution, routeBasis.profileRevision)
     || (routeBasis.authorityRevision !== undefined && execution.authorityRevision !== routeBasis.authorityRevision)) {
     throw Object.assign(new Error("Cast discovery execution revision is incompatible."), { code: "invalid_execution_revision" });
   }
@@ -2578,7 +2583,7 @@ async function executeLoadedGeneration(
     // the frozen route plan and current credential/endpoint authority above.
     const isV2FrozenDelivery = job.orchestration_private?.frozenResponseContracts?.version === 2;
     const legacyRouteChanged = !routeBasis && storedRouteBasis
-      && (provider.executionRevision !== storedRouteBasis.profileRevision
+      && (!matchesProfileRevision(provider, storedRouteBasis.profileRevision)
         || provider.authorityRevision !== storedRouteBasis.authorityRevision);
     if (!isV2FrozenDelivery && (legacyRouteChanged || (frozenStoryMemoryPolicySnapshot
       && effectiveProviderConfigurationHash(provider, job) !== frozenStoryMemoryPolicySnapshot.providerConfigurationFingerprint))) {

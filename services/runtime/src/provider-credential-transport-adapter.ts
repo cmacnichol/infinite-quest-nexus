@@ -67,6 +67,8 @@ export type RuntimeProviderDescriptor<R extends ProviderRole = ProviderRole> = R
   cacheMarkerModel?: string;
   /** Opaque execution revision; it changes when any route/credential input changes. */
   executionRevision?: string;
+  /** Same profile inputs hashed using the original unexpanded Chat settings. */
+  historicalExecutionRevision?: string;
   /** Opaque authority revision for endpoint, owner-scoped role, enabled row, and credential material only. */
   authorityRevision?: string;
   textSelection?: TextModelSelection;
@@ -230,10 +232,11 @@ export function createRuntimeProviderAdapter(options: Readonly<{
       endpointIdentity: providerEndpointIdentity(row.baseUrl),
       ...openAiProbeIdentity(row.providerType, row.baseUrl),
       // Prices are read from the profile when a call is made (`transportProfile`); they are no part of a job's identity.
-      configuration: Object.freeze({ ...withoutModelPrices(row.configuration) })
-      , executionRevision: row.executionRevision
-      , authorityRevision
-      , ...(row.textSelection === undefined ? {} : { textSelection: row.textSelection })
+      configuration: Object.freeze({ ...withoutModelPrices(row.configuration) }),
+      executionRevision: row.executionRevision,
+      ...(row.historicalExecutionRevision ? { historicalExecutionRevision: row.historicalExecutionRevision } : {}),
+      authorityRevision,
+      ...(row.textSelection === undefined ? {} : { textSelection: row.textSelection })
     });
   }
 

@@ -4,6 +4,7 @@ import { sha256 } from "../../domain/src/index.js";
 import { resolveEffectiveContextWindowTokens } from "../../story-engine/src/context-budget.js";
 import { GenerationApplicationError } from "../../application/src/generation/errors.js";
 import { toSafeProviderConfiguration } from "../../application/src/providers/index.js";
+import { withoutModelPrices } from "../../contracts/src/model-prices.js";
 import type { TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
 import { resolveCharacterTracking, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
@@ -160,7 +161,7 @@ export async function resolveStoryMemoryPolicySnapshot(client: DatabaseClient, s
         ? scope.textExecutionRouteBasis.parameters.temperature ?? 0
         : row.temperature,
       requestTimeoutMs: scope.textExecutionRouteBasis?.requestTimeoutMs ?? row.request_timeout_ms,
-      configuration: frozenRouteConfiguration(scope.textExecutionRouteBasis) ?? toSafeProviderConfiguration(row.configuration),
+      configuration: frozenRouteConfiguration(scope.textExecutionRouteBasis) ?? withoutModelPrices(toSafeProviderConfiguration(row.configuration)),
       effectiveContextWindowTokens,
       inputSafetyPolicy: "estimated_20_percent_plus_1024"
     })
