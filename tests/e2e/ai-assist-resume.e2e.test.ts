@@ -52,6 +52,11 @@ async function fixture(context: BrowserContext, jobs: AuthoringJobView[]) {
     if (request.method() === "GET") return json(job);
     const body = request.postDataJSON();
     if (body.expectedRevision !== job.revision) return json({ error: "conflict" }, 409);
+    if (request.method() === "DELETE" && !command) {
+      commands.push("discard");
+      store.delete(job.id);
+      return route.fulfill({ status: 204 });
+    }
     commands.push(command!); job.revision += 1;
     if (command === "apply") {
       applies.push(body);
@@ -186,7 +191,7 @@ test("character lost-session recovery explicitly restores parent and returns the
 test("character owner list recovers another browser entry, and cancel leaves recovered workspace", async ({ page, context }) => {
   await fixture(context, [characterJob()]);
   await page.goto(`${base}/app/characters/resume`);
-  await page.getByRole("button", { name: /New character · awaiting review · expires/ }).click();
+  await page.getByRole("button", { name: /^New character · awaiting review · expires/ }).click();
   await page.getByRole("button", { name: "Restore parent draft", exact: true }).click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page).toHaveURL(`${base}/app/worlds/new`);
@@ -615,6 +620,47 @@ test("P27-F3 a delayed save response keeps a later observed conflict and explici
   await expect(page.locator('[name="world.title"]')).toHaveValue("Later other review");
 });
 
+test("delete a failed character proposal and remove a selected proposal from recovery", async ({ page, context }, testInfo) => {
+  const failed = characterJob();
+  failed.id = "failed-character";
+  failed.revision = 7;
+  failed.status = "failed";
+  delete failed.result;
+  const server = await fixture(context, [failed, characterJob(), worldJob()]);
+  const errors = health(page);
+  await page.addInitScript(draft => sessionStorage.setItem("iqn:character-workspace:session:local", JSON.stringify({
+    version: 1, key: "local", origin: "world-creation", mode: "create", workflowId: "local-flow", parentRoute: "/app/worlds/new",
+    expectedWorldRevision: null, parentDraft: draft, worldContext: draft, rosterSummaries: [], candidate: null, expiresAt: Date.now() + 60_000
+  })), content());
+  await page.goto(`${base}/app/characters/local`);
+  await page.getByRole("button", { name: "Show saved character proposals" }).click();
+  const remove = page.getByRole("button", { name: /Delete New character · failed/ });
+  await remove.click();
+  await page.getByRole("button", { name: "Keep proposal" }).click();
+  await expect(remove).toBeFocused();
+  expect(server.commands).toEqual([]);
+  await remove.click();
+  await expect(page.getByRole("button", { name: "Keep proposal" })).toBeFocused();
+  await evidence(page, testInfo, "confirm-proposal-deletion", errors);
+  const confirm = page.getByRole("button", { name: "Delete proposal", exact: true });
+  await confirm.click();
+  await expect(page.locator("[data-proposal-status]")).toHaveText("Proposal deleted.");
+  await expect(remove).toHaveCount(0);
+  await expect(page.locator("[data-character-jobs] a")).toBeVisible();
+  expect(server.commands).toEqual(["discard"]);
+  await page.goto(`${base}/app/characters/resume`);
+  await page.getByRole("button", { name: /^New character · awaiting review/ }).click();
+  const restore = page.getByRole("button", { name: "Restore parent draft" });
+  await expect(restore).toBeVisible();
+  await page.getByRole("button", { name: /Delete New character · awaiting review/ }).click();
+  await confirm.click();
+  await expect(page.locator("[data-proposal-status]")).toContainText("No saved character proposals remain");
+  await expect(restore).toBeHidden();
+  expect([...server.store.keys()]).toEqual(["world-job"]);
+  expect(server.commands).toEqual(["discard", "discard"]);
+  expect(errors).toEqual([]);
+});
+
 for (const entry of ["world", "character", "missing-character"] as const) {
   test(`P27-F4 ${entry} owner list reaches a matching proposal after an unrelated retained first page`, async ({ page, context }, testInfo) => {
     const matching = entry === "world" ? worldJob() : characterJob();
@@ -631,7 +677,7 @@ for (const entry of ["world", "character", "missing-character"] as const) {
     if (entry !== "missing-character") await page.getByRole("button", { name: entry === "world" ? "Show saved proposals" : "Show saved character proposals", exact: true }).click();
     const more = page.getByRole("button", { name: entry === "world" ? "Load more world proposals" : "Load more character proposals", exact: true });
     await more.click();
-    const choice = page.getByRole(entry === "character" ? "link" : "button", { name: entry === "world" ? new RegExp(`${matching.id} ·`) : /New character · awaiting review · expires/ });
+    const choice = page.getByRole(entry === "character" ? "link" : "button", { name: entry === "world" ? new RegExp(`${matching.id} ·`) : /^New character · awaiting review · expires/ });
     await expect(choice).toBeVisible(); await expect(more).toBeHidden(); expect(cursors).toEqual([null, "page-two"]);
     await evidence(page, testInfo, `${entry}-second-page`, errors);
     await choice.click();

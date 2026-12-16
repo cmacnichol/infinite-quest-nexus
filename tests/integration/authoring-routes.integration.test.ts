@@ -161,6 +161,26 @@ integration("authoring HTTP commands", () => {
     } finally { await server.close(); }
   });
 
+  it("discards a failed character proposal only at its listed revision and excludes it from subsequent lists", async () => {
+    const server = await app();
+    const url = "/api/v1/authoring/jobs";
+    try {
+      const submitted = await server.inject({ method: "POST", url, payload: boundedCharacterSubmit(crypto.randomUUID(), 0) });
+      expect(submitted.statusCode).toBe(202);
+      const { id, revision } = submitted.json();
+      jobIds.push(id);
+      await pool.query("UPDATE authoring_jobs SET status = 'failed', revision = revision + 1 WHERE id = $1", [id]);
+      const listed = async () => (await server.inject({ method: "GET", url })).json().jobs.find((job: { id: string }) => job.id === id);
+      const discard = (expectedRevision: number) => server.inject({ method: "DELETE", url: `${url}/${id}`, payload: { expectedRevision } });
+      expect((await discard(revision)).statusCode).toBe(409);
+      const failed = await listed();
+      expect(failed).toMatchObject({ status: "failed", kind: "character" });
+      expect((await discard(failed.revision)).statusCode).toBe(204);
+      expect(await listed()).toBeUndefined();
+      expect((await server.inject({ method: "GET", url: `${url}/${id}` })).statusCode).toBe(404);
+    } finally { await server.close(); }
+  });
+
   it("rejects an unknown source boundary before durable admission", async () => {
     const server = await app();
     try {
