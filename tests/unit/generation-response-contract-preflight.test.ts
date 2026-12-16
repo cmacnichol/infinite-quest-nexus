@@ -344,6 +344,41 @@ describe("generation response-contract production preflight collaborators", () =
     expect(eligibilityV2).toHaveBeenCalledWith(expect.objectContaining({ providerType }));
   });
 
+  it("requires only reachable Storyteller operations, including whole repairs and enabled continuity review", async () => {
+    const configuration = { textResponseFormatPolicy: "required" as const, streaming: true };
+    const expected = ["story:nonstream", "story:stream", "choices:nonstream", "continuity_review:nonstream"] as const;
+    const records = expected.map(key => {
+      const [operation, mode] = key.split(":") as ["story" | "choices" | "continuity_review", string];
+      const schema = lmStudioOutputSchemaVersions(operation)[0]!;
+      return { version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: profile.endpointIdentity, model: profile.model,
+        routeConfigHash: capabilityRouteConfigHash(configuration), adapterProtocol: "text-schema-adapter-v2" as const, operation,
+        schemaHash: schema.schemaHash, streaming: mode === "stream", verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
+        providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects };
+    });
+    const resolve = (playMode: "legacy" | "story_only", evidence = records, separateReviewer = false) => createQueuedResponsePolicyResolver({
+      loadQueuedTextProfile: async () => ({ ...profile, providerType: "openai_compatible", configuration, authorityRevision: "authority" }),
+      responseFormatCapabilities: createProviderResponseFormatCapabilities({ records: evidence, now: () => Date.parse("2026-12-15T00:00:00.000Z") })
+    } as never, true)({} as never, {
+      ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
+      operationKind: "append", generationPolicy: { playMode }, storyMemoryPolicy: { policy: { continuityReview: "enforce" } },
+      preparedTextExecution: {
+        providerProfileId: profile.id, selection: { kind: "model", modelId: profile.model }, authorityRevision: "authority",
+        endpointIdentity: profile.endpointIdentity, advertisement: null,
+        ...(separateReviewer ? { continuityReviewExecution: { enabled: true, primary: { responseContracts: {
+          contracts: { "continuity_review:nonstream": { operation: "continuity_review" } }
+        } } } } : {})
+      }
+    } as never);
+    expect(readQueuedResponsePolicyV2(await resolve("story_only")).invocationKeys).toEqual(expected);
+    const missing = { kind: "conflict", details: { reason: "required_response_schema_unverified" } };
+    await expect(resolve("legacy")).rejects.toMatchObject(missing);
+    const writerOnly = records.filter(record => record.operation !== "continuity_review");
+    expect(readQueuedResponsePolicyV2(await resolve("story_only", writerOnly, true)).invocationKeys).toEqual(expected.slice(0, 3));
+    for (const absent of records) {
+      await expect(resolve("story_only", records.filter(record => record !== absent))).rejects.toMatchObject(missing);
+    }
+  });
+
   it("admits an OpenAI-compatible model on its records when the model list states no parameters, and sends the recorded schema form", async () => {
     const configuration = { textResponseFormatPolicy: "required" as const };
     const compatibleProfile = { ...profile, providerType: "openai_compatible", textSelection: { kind: "model" as const, modelId: profile.model },

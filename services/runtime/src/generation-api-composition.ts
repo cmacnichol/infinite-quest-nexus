@@ -84,10 +84,13 @@ export function createQueuedResponsePolicyResolver(
         || preparedTextExecution.endpointIdentity !== (profile.endpointIdentity ?? profile.id)) {
         throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
       }
+      // A dedicated reviewer already froze its own contracts. Only the default review path calls the writer.
+      const reviewer = preparedTextExecution.continuityReviewExecution;
       const invocationKeys = responseContractInvocationClosureV2({
         streamingPrimary: profile.configuration.streaming === true || profile.configuration.streamingSupport === true,
         storyOnly: scope.generationPolicy.playMode === "story_only",
-        continuityReview: scope.storyMemoryPolicy?.policy.continuityReview ?? "off"
+        continuityReview: reviewer?.enabled && reviewer.primary?.responseContracts.contracts["continuity_review:nonstream"]
+          ? "off" : scope.storyMemoryPolicy?.policy.continuityReview ?? "off"
       });
       if (selection.kind === "openrouter_preset") {
         const routeBasis = preparedTextExecution.routeBasis;

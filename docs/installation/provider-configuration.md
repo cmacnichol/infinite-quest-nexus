@@ -84,6 +84,8 @@ identity and use the text profile's server-side credential authority.
 
 ### Operator verification records
 
+For new turns with **Require verified schema** and native execution admission enabled, the writer needs a whole Story response for recovery. Streaming profiles also need a streamed Story response with the same schema hash. Storyteller needs `choices` for choice repair. Game needs `rpg_assessment`, `event_trigger_before`, `event_trigger_after`, `scene_coverage` and `event_coverage`. With continuity review enabled, verify `continuity_review` for the reviewer, which defaults to the writer. Jobs already in the queue keep their original set of operations.
+
 Model discovery is advisory. Its process-local cache expires after 24 hours;
 **Refresh endpoint** requests fresh discovery. Saving or editing a form cannot
 create verified schema support. Unsaved configuration changes leave capability

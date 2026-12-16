@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
+import { readFrozenResponseContractsV2 } from "../../packages/contracts/src/generation-response-contract.js";
 import { generationRequestSchema } from "../../packages/contracts/src/generation.js";
 import { toSafeProviderConfiguration } from "../../packages/application/src/providers/index.js";
 import { lmStudioOutputSchemaVersions, openAiOutputSchemaVersions, openAiSchemaIssues, stableJsonHash } from "../../packages/contracts/src/provider-output-schema.js";
@@ -55,6 +56,7 @@ integration("response-contract composed generation workflow", () => {
   let server: Server;
   let ownerUserId = "";
   let invalidPrimary = false;
+  let advertisedParameters: string[] | undefined;
   const completions: string[] = [];
   const ownedJobIds: string[] = [];
 
@@ -71,7 +73,7 @@ integration("response-contract composed generation workflow", () => {
       }
       if (request.url === "/v1/models" || request.url === "/models") {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ data: [{ id: "workflow-model" }, { id: "workflow-strict" }] }));
+        response.end(JSON.stringify({ data: [{ id: "workflow-model" }, { id: "workflow-strict", supported_parameters: advertisedParameters }] }));
         return;
       }
       let body = "";
@@ -151,6 +153,7 @@ integration("response-contract composed generation workflow", () => {
 
   afterEach(async () => {
     invalidPrimary = false;
+    advertisedParameters = undefined;
     if (ownedJobIds.length) {
       await pool.query("UPDATE generation_jobs SET status='cancelled',lease_owner=NULL,lease_expires_at=NULL WHERE id=ANY($1::uuid[]) AND status IN ('queued','assessing','generating','validating')", [ownedJobIds]);
       ownedJobIds.length = 0;
@@ -208,7 +211,13 @@ integration("response-contract composed generation workflow", () => {
     return result.rows[0];
   }
 
-  async function assertSchemaTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>, policy: "legacy" | "required" = "required", changeProfileAfterQueue = false, providerType: "lmstudio" | "openai_compatible" = "lmstudio") {
+  async function assertSchemaTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>,
+    policy: "legacy" | "required" = "required", scenario: {
+      afterQueue?: "changeProfile" | "negativeAdvertisement";
+      providerType?: "lmstudio" | "openai_compatible";
+      storyteller?: "current" | "historical";
+    } = {}) {
+    const { afterQueue, providerType = "lmstudio", storyteller } = scenario;
     const liveTransport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: [new URL(baseUrl).hostname] }) });
     try {
       const options = { credentialSecret, transport: liveTransport, schemaVerifications: evidence.records,
@@ -232,13 +241,36 @@ integration("response-contract composed generation workflow", () => {
       }));
       const application = createApiGenerationApplication(pool, api.generation, undefined, { installedCapability: "r3", enforceEnabled: true }, true);
       const context = { ownerUserId, campaignId: imported.campaignId };
+      if (storyteller) {
+        await pool.query("UPDATE campaigns SET turn_control_style='flexible_scene' WHERE id=$1 AND owner_user_id=$2", [imported.campaignId, ownerUserId]);
+      }
       const job = await application.enqueueAppend(context, generationRequestSchema.parse({
+        ...(storyteller ? { requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit" } : {}),
         action: "Open the observatory archive and describe a quiet discovery.", providerProfileId: profile.id, idempotencyKey: randomUUID(),
         storyLengthProfileOverride: "brief",
         context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
       }));
       ownedJobIds.push(job.id);
-      if (changeProfileAfterQueue) {
+      let jobId = job.id;
+      const expectedKeys = ["story:nonstream", "story:stream", "choices:nonstream"];
+      if (storyteller === "historical") {
+        // Queue evidence is immutable. Insert a separate pre-upgrade fixture with the old, broader closure.
+        expectedKeys.push("rpg_assessment:nonstream", "event_trigger_before:nonstream", "event_trigger_after:nonstream",
+          "scene_coverage:nonstream", "event_coverage:nonstream");
+        await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE id=$1", [job.id]);
+        const historical = await pool.query(`INSERT INTO generation_jobs
+          SELECT (jsonb_populate_record(j, jsonb_build_object('id', gen_random_uuid(), 'idempotency_key', gen_random_uuid(),
+            'status', 'queued', 'orchestration_private', jsonb_set(orchestration_private,
+            '{queuedResponsePolicy,invocationKeys}', $2::jsonb)))).*
+          FROM generation_jobs j WHERE id=$1 RETURNING id`, [job.id, JSON.stringify(expectedKeys)]);
+        jobId = historical.rows[0].id;
+        ownedJobIds.push(jobId);
+      }
+      const callsBefore = completions.length;
+      if (afterQueue === "negativeAdvertisement") {
+        advertisedParameters = Array.from({ length: 65 }, (_, index) => `name${index}`);
+      }
+      if (afterQueue === "changeProfile") {
         await pool.query("UPDATE provider_profiles SET temperature=0.5 WHERE id=$1 AND owner_user_id=$2", [profile.id, ownerUserId]);
       }
       const workerApplication = createWorkerGenerationApplication(pool, createApiIllustrationApplication(pool, worker.illustration),
@@ -248,16 +280,33 @@ integration("response-contract composed generation workflow", () => {
       await execution?.execution;
       const result = await pool.query(`SELECT status,result_turn_id,error_code,provider_response_id,
         recovery_metadata->>'reason' AS recovery_reason,recovery_metadata->'diagnostic'->>'code' AS diagnostic_code
-        FROM generation_jobs WHERE id=$1`, [job.id]);
-      if (changeProfileAfterQueue) {
+        FROM generation_jobs WHERE id=$1`, [jobId]);
+      if (afterQueue === "negativeAdvertisement") {
+        expect(result.rows[0]).toMatchObject({ status: "recoverable", result_turn_id: null, provider_response_id: null,
+          error_code: "response_contract_unavailable" });
+        expect(completions).toHaveLength(callsBefore);
+        return;
+      }
+      if (afterQueue === "changeProfile") {
         expect(result.rows[0]).toMatchObject({ status: "recoverable", result_turn_id: null, provider_response_id: null,
           error_code: "generation_checkpoint_incompatible" });
         return;
       }
       expect(result.rows[0]).toMatchObject({ status: "completed", result_turn_id: expect.any(String), error_code: null });
+      if (storyteller) {
+        const saved = await pool.query(`SELECT orchestration_private AS evidence,
+          valid_frozen_response_contracts_v2(orchestration_private->'frozenResponseContracts') AS valid
+          FROM generation_jobs WHERE id=$1`, [jobId]);
+        expect(saved.rows[0].valid).toBe(true);
+        const evidence = saved.rows[0].evidence;
+        const frozen = readFrozenResponseContractsV2(evidence.frozenResponseContracts);
+        expect(frozen.queuedPolicy).toEqual(evidence.queuedResponsePolicy);
+        expect(frozen.queuedPolicy.invocationKeys).toEqual(expectedKeys);
+        expect(Object.keys(frozen.contracts).sort()).toEqual([...expectedKeys].sort());
+      }
       if (providerType === "openai_compatible") {
         const saved = await pool.query(`SELECT request_body FROM prepared_text_physical_attempts
-          WHERE logical_reservation->>'generationJobId'=$1`, [job.id]);
+          WHERE logical_reservation->>'generationJobId'=$1`, [jobId]);
         expect(saved.rows).toHaveLength(1);
         const body = saved.rows[0].request_body;
         expect(completions.at(-1)).toBe(body);
@@ -271,7 +320,7 @@ integration("response-contract composed generation workflow", () => {
       }
       const attempts = await pool.query(`SELECT request_body::jsonb->>'stream' AS stream,
         request_body::jsonb->'response_format'->>'type' AS format
-        FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1`, [job.id]);
+        FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1`, [jobId]);
       if (policy === "legacy") {
         expect(result.rows[0].provider_response_id).toEqual(
           model === "workflow-model" ? "native-lmstudio-story" : expect.stringMatching(/S/)
@@ -301,7 +350,9 @@ integration("response-contract composed generation workflow", () => {
       expect(records).toHaveLength(operations.length + 1);
       for (const record of records) expect(record.schemaHash).toBe(openAiOutputSchemaVersions(record.operation)[0]?.schemaHash);
       expect(steps.find(step => step.streaming && step.name.includes("openai-wire"))?.detail).toContain("HTTP 400");
-      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required", false, "openai_compatible");
+      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required", { providerType: "openai_compatible" });
+      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
+        { providerType: "openai_compatible", afterQueue: "negativeAdvertisement" });
     } finally { await transport.close(); }
   }, 60_000);
 
@@ -314,10 +365,11 @@ integration("response-contract composed generation workflow", () => {
   it("rejects a Legacy JSON LM Studio turn after its provider settings change", async () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
-    await assertSchemaTurn(`http://127.0.0.1:${address.port}`, "workflow-model", { records: [], digest: "a".repeat(64) }, "legacy", true);
+    await assertSchemaTurn(`http://127.0.0.1:${address.port}`, "workflow-model", { records: [], digest: "a".repeat(64) }, "legacy", { afterQueue: "changeProfile" });
   });
 
-  it("accepts a verified streamed turn through the LM Studio adapter and commits once", async () => {
+  it.each(["Game", "current", "historical"] as const)("commits a verified streamed LM Studio turn with %s schema coverage", async (mode) => {
+    const storyteller = mode === "Game" ? undefined : mode;
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
     const baseUrl = `http://127.0.0.1:${address.port}`;
@@ -325,6 +377,7 @@ integration("response-contract composed generation workflow", () => {
     const routeConfigHash = capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "required" });
     const records: SchemaVerificationV2[] = (["story", "choices", "continuity_review", "rpg_assessment", "event_trigger_before",
       "event_trigger_after", "scene_coverage", "event_coverage"] as const).flatMap(operation => {
+      if (storyteller === "current" && operation !== "story" && operation !== "choices") return [];
       const schema = lmStudioOutputSchemaVersions(operation)[0]!;
       return (operation === "story" ? [true, false] : [false]).map(streaming => ({
         version: 2, providerType: "lmstudio", endpointIdentity: providerEndpointIdentity(baseUrl), model, routeConfigHash,
@@ -333,7 +386,7 @@ integration("response-contract composed generation workflow", () => {
         providerRoutingSlugs: [], visibleAnswer: true, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
       }));
     });
-    await assertSchemaTurn(baseUrl, model, { records, digest: "a".repeat(64) });
+    await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required", storyteller ? { storyteller } : {});
   });
 
   it.skipIf(!process.env.IQ_LMSTUDIO_SMOKE_URL)("accepts a verified streamed turn through local LM Studio", async () => {
