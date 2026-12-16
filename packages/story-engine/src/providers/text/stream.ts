@@ -1,3 +1,5 @@
+import { rejectionSummary } from "../../provider-failure-diagnostics.js";
+import type { ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import type { classifyResponseFormatFailure } from "../../provider-response-format.js";
 import { ProviderHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
@@ -193,20 +195,11 @@ export function isStreamFailure(item: Record<string, any>): boolean {
     || (Array.isArray(item?.choices) && item.choices.some((choice: any) => choice?.finish_reason === "error"));
 }
 
-/**
- * The failure a stream reported in an event, with the provider's message and code. Its status is the provider's
- * code when that is an HTTP error status, so a rate limit or an outage inside a stream is handled as one sent
- * before it; otherwise it is 502.
- */
-export function streamFailureError(item: Record<string, any>): ProviderHttpError {
-  const source = item?.error && typeof item.error === "object" ? item.error : {};
-  const text = typeof source.message === "string" && source.message.trim() ? source.message.trim()
-    : typeof item?.error === "string" && item.error.trim() ? item.error.trim() : "The provider reported an error.";
-  const code = typeof source.code === "string" || typeof source.code === "number" ? String(source.code).trim()
-    : typeof source.type === "string" ? source.type.trim() : "";
-  const status = Number(source.code);
+/** Keep the HTTP transport status separate from the status inside the stream. */
+export function streamFailureError(item: Record<string, any>, evidence: ProviderFailureEvidenceV1): ProviderHttpError {
+  const status = Number(item?.error?.code);
   return new ProviderHttpError(Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502, null,
-    `Provider stream failed: ${text.slice(0, 2000)}${code ? ` (${code.slice(0, 100)})` : ""}`);
+    rejectionSummary(evidence), evidence);
 }
 
 /** The failure of a stream that closed without its dialect's terminal signal. */

@@ -1,3 +1,4 @@
+import { responseFailureEvidence } from "../../provider-failure-diagnostics.js";
 import { checkedJson } from "../../provider-http.js";
 import { ensureLmStudioModelLoaded } from "../../provider-inventory.js";
 import { serializeLegacyProviderRequest } from "../../provider-request.js";
@@ -23,7 +24,9 @@ export async function callLmStudio(profile: TextProviderProfile, request: Provid
     // LM Studio reports a failure after the response began as an `error` event, and closes every stream with `chat.end`.
     const streamFailure = allData.find(isStreamFailure);
     if (streamFailure || !terminalSignal) {
-      throw Object.assign(streamFailure ? streamFailureError(streamFailure) : incompleteStreamError(), { partialContent: content });
+      const failure = streamFailure ? streamFailureError(streamFailure,
+        responseFailureEvidence(response, streamFailure, "parsed", "sse_error", Boolean(content))) : incompleteStreamError();
+      throw Object.assign(failure, { partialContent: content });
     }
     const stats = allData.findLast((item) => item.stats)?.stats || finalData.stats || {};
     const outputTokens = Number(stats.total_output_tokens || 0);

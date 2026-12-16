@@ -5,7 +5,11 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { buildServer } from "../../services/api/src/server.js";
 import { inertStorageServerOptions as serverOptions, testWorldCampaignApplication } from "../helpers/build-server-options.js";
+import { createRuntimeProviderAdapter } from "../../services/runtime/src/provider-credential-transport-adapter.js";
+import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { createProviderApplicationAdapter } from "../../services/api/src/provider-application-adapter.js";
+import { ProviderHttpError } from "../../packages/story-engine/src/providers.js";
+import { responseFailureEvidence } from "../../packages/story-engine/src/provider-failure-diagnostics.js";
 import { ProviderModelInventoryError } from "../../packages/story-engine/src/providers/text/openai-responses-models.js";
 import type { RuntimeConfig } from "../../packages/database/src/config.js";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
@@ -350,7 +354,11 @@ describe("API server security and CORS headers", () => {
   it("exposes only typed upstream model listing failures", async () => {
     const id = "66666666-6666-4666-8666-666666666666";
     const failure = new ProviderModelInventoryError("model_list_forbidden");
+    const evidence = responseFailureEvidence(new Response(null, { status: 503 }),
+      { error: { type: "overloaded_error", message: "Private prompt" } }, "parsed");
+    const rejected = Object.assign(new ProviderHttpError(503, null, "Private prompt", evidence), { providerRequestId: "private-id" });
     const listModels = vi.fn().mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(rejected)
       .mockRejectedValueOnce(Object.assign(new Error("private"), { name: failure.name, statusCode: 502, expose: true }));
     const providers = createProviderApplicationAdapter({
       application: { listProfiles: vi.fn().mockResolvedValue([{ id, providerRole: "text" }]), listModels },
@@ -362,7 +370,55 @@ describe("API server security and CORS headers", () => {
       const response = await app.inject(options);
       expect(response.statusCode).toBe(502);
       expect(response.json()).toMatchObject({ code: failure.code, message: expect.stringContaining("HTTP 403") });
+      const unavailable = await app.inject(options);
+      expect(unavailable.statusCode).toBe(503);
+      expect(unavailable.json()).toMatchObject({
+        code: "provider_request_rejected", message: expect.stringContaining("temporarily unavailable"),
+        details: { rejection: { reason: "unavailable", type: "overloaded_error" }, httpStatus: 503 }
+      });
+      expect(unavailable.body).not.toMatch(/private|observedAt/i);
       expect((await app.inject(options)).body).not.toContain("private");
+    } finally { await app.close(); }
+  });
+
+  it.each(["saved", "candidate"])("reports safe %s model rejections through runtime inventory", async kind => {
+    const id = "66666666-6666-4666-8666-666666666666";
+    const profile = { name: "Text", providerRole: "text", providerType: "openai_compatible",
+      baseUrl: "https://gateway.example/v1", defaultModel: "story-model" };
+    const row = {
+      id, name: profile.name, provider_type: profile.providerType, provider_role: profile.providerRole,
+      base_url: profile.baseUrl, default_model: profile.defaultModel, context_window_tokens: 16_384,
+      max_output_tokens: 2_048, temperature: 0.5, request_timeout_ms: 60_000, configuration: {},
+      enabled: true, is_default: false, health_status: "unknown", consecutive_failures: 0,
+      created_at: new Date(), updated_at: new Date()
+    };
+    const recordHealth = vi.fn();
+    const fetch = vi.fn(async () => Response.json({ error: {
+      code: "rate_limit_exceeded", message: "Private prompt. Authorization: Bearer private-key"
+    } }, { status: 429, headers: { "x-request-id": "private-id" } }));
+    const runtime = createRuntimeProviderAdapter({
+      database: { query: vi.fn().mockResolvedValue({ rows: [row], rowCount: 1 }) } as never,
+      credentialSecret: "fixture-secret", transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() },
+      health: { recordHealth }, responseFormatCapabilities: createProviderResponseFormatCapabilities()
+    });
+    const providers = createProviderApplicationAdapter({
+      application: { listProfiles: async () => [{ id, ...profile }], listModels: runtime.inventory.listModels },
+      runtime, transaction: vi.fn()
+    } as never);
+    const app = await buildServer(serverOptions({ config: makeConfig(), pool: mockPool, providers }));
+    try {
+      const response = kind === "saved"
+        ? await app.inject({ method: "GET", url: `/api/v1/providers/${id}/models?refresh=true` })
+        : await app.inject({ method: "POST", url: "/api/v1/providers/discover-models", payload: { ...profile, apiKey: "private-key" } });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(response.statusCode).toBe(502);
+      expect(response.json()).toMatchObject({
+        code: "provider_request_rejected", message: expect.stringContaining("rate limit"),
+        details: { rejection: { reason: "rate", code: "rate_limit_exceeded" }, httpStatus: 429 }
+      });
+      expect(response.body).not.toMatch(/private|observedAt|Authorization/i);
+      if (kind === "saved") expect(recordHealth).toHaveBeenCalledWith(expect.objectContaining({ diagnosticCode: "rate_limited" }));
+      else expect(recordHealth).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
 

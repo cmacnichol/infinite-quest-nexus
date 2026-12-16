@@ -1,3 +1,4 @@
+import { projectProviderFailureEvidence, providerRejectionMessage } from "../../packages/contracts/src/provider-failure.js";
 import { callTextProvider, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
   anthropicOutputSchemaVersions,
@@ -46,7 +47,8 @@ export function usageDetail(result: Awaited<ReturnType<typeof callTextProvider>>
 export function failureDetail(error: unknown): string {
   const source = error && typeof error === "object" ? error as Record<string, unknown> : {};
   const cause = source.cause && typeof source.cause === "object" ? source.cause as Record<string, unknown> : {};
-  const status = source.statusCode ?? cause.statusCode;
+  const failure = projectProviderFailureEvidence(source.providerFailure ?? cause.providerFailure);
+  const status = failure?.httpStatus ?? source.statusCode ?? cause.statusCode;
   const code = source.diagnosticCode ?? source.responseFormatDiagnosticCode ?? cause.diagnosticCode ?? source.code;
   const messages = new Map([
     ["provider_schema_unsupported", "provider_schema_unsupported"],
@@ -62,7 +64,11 @@ export function failureDetail(error: unknown): string {
   const message = cause.message === "A completed Anthropic response breaks a limit of the original schema."
     ? "Answer breaks a limit of the original schema" : typeof code === "string" ? messages.get(code) : undefined;
   const http = typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? "HTTP " + status : "";
-  return [http, message ?? "Provider request or response failed"].filter(Boolean).join(", ");
+  const reason = providerRejectionMessage(failure?.rejection);
+  const upstream = failure?.upstreamStatus ? "upstream " + failure.upstreamStatus : null;
+  return [http, failure?.source === "sse_error" ? "stream error" : null, upstream,
+    message ?? (reason ? null : "Provider request or response failed"), reason]
+    .filter(Boolean).join(", ");
 }
 
 /**

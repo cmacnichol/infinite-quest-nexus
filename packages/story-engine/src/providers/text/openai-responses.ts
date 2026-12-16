@@ -1,7 +1,7 @@
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import { stableJsonHash } from "../../../../contracts/src/provider-output-schema.js";
 import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
-import { captureProviderFailure, permanentProviderRejection } from "../../provider-failure-diagnostics.js";
+import { permanentProviderRejection, parseProviderRejection, responseFailureEvidence, rejectionSummary } from "../../provider-failure-diagnostics.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { ProviderHttpError, permanentProviderError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
@@ -44,21 +44,14 @@ async function failure(response: Response): Promise<Error> {
   const idle = responseIdleLimit(response);
   try { text = await readBoundedResponseText(response, MAX_PROVIDER_JSON_RESPONSE_BYTES, idle?.touch); } catch { /* The status alone is reported. */ }
   finally { idle?.stop(); }
-  let data: Record<string, any> = {};
-  try { data = text ? JSON.parse(text) ?? {} : {}; } catch { /* A body that is not JSON is reported as text. */ }
-  const providerFailure = captureProviderFailure({
-    source: "http_error", httpStatus: response.status, headers: response.headers, body: data,
-    bodyStatus: !text ? "absent" : data?.error ? "parsed" : "malformed", observedAt: new Date(),
-    knownProviderNames: [], successfulResponseStarted: false, emittedOutput: false
-  });
+  const { data, providerFailure } = parseProviderRejection(response, text);
   const providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
   const rejection = permanentProviderError(data, response.status);
   if (rejection) return Object.assign(rejection, { providerRequestId, providerFailure });
   const type = typeof data.error?.type === "string" ? data.error.type.slice(0, 100) : "";
   const code = typeof data.error?.code === "string" ? data.error.code.slice(0, 100) : "";
   const message = String(data.error?.message || text || response.statusText).slice(0, 2000);
-  const label = [type, code].filter(Boolean).join(", ");
-  const error = providerHttpError(response, `Provider request failed (${response.status}): ${message}${label ? ` (${label})` : ""}`);
+  const error = providerHttpError(response, rejectionSummary(providerFailure));
   return Object.assign(error, {
     providerRequestId, providerFailure,
     // OpenAI rejects a strict schema it cannot use with a 400 whose code is `invalid_json_schema`.
@@ -78,14 +71,13 @@ function failedResponseStatus(code: string): number {
  * The failure an `error` event reports after the response began. Its `code` and `message` are top-level fields of
  * the event; there is no nested error object.
  */
-function streamFailure(event: Record<string, any>): Error {
+function streamFailure(event: Record<string, any>, response: Response, emittedOutput: boolean): Error {
+  const providerFailure = responseFailureEvidence(response, event, "parsed", "sse_error", emittedOutput);
   const rejection = permanentProviderError(event);
-  if (rejection) return rejection;
+  if (rejection) return Object.assign(rejection, { providerFailure });
   const code = typeof event.code === "string" ? event.code.slice(0, 100) : "";
-  const message = typeof event.message === "string" && event.message.trim()
-    ? event.message.trim().slice(0, 2000) : "The provider reported an error.";
   const status = failedResponseStatus(code);
-  return Object.assign(new ProviderHttpError(status, null, `Provider stream failed: ${message}${code ? ` (${code})` : ""}`),
+  return Object.assign(new ProviderHttpError(status, null, rejectionSummary(providerFailure), providerFailure),
     status === 500 || status === 503 ? { routeFailureReason: "provider_unavailable" } : {});
 }
 
@@ -241,12 +233,8 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
     ?? records.find(record => record.type === "error");
   const closing = terminal()?.response;
   if (reportedError || !terminalSignal || !closing || typeof closing !== "object") {
-    throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), evidence(), {
+    throw Object.assign(reportedError ? streamFailure(reportedError, response, Boolean(content)) : incompleteStreamError(), evidence(), {
       providerRequestId: safeResponseIdentity(response.headers.get("x-request-id")),
-      ...(reportedError ? { providerFailure: captureProviderFailure({
-        source: "sse_error", httpStatus: response.status, headers: response.headers, body: reportedError, bodyStatus: "parsed",
-        observedAt: new Date(), knownProviderNames: [], successfulResponseStarted: true, emittedOutput: Boolean(content)
-      }) } : {})
     });
   }
   // Failed and limited responses can omit partial text. Pass only the selected answer to the whole-response path.
@@ -326,22 +314,18 @@ async function sendOpenAiResponses(
     throw Object.assign(new Error("The provider refused the request."), { ...evidence, code: "provider_refusal", routeFailureReason: "refusal", diagnosticCode: "provider_refusal" });
   }
   if (status === "failed") {
-    const providerFailure = streamed ? captureProviderFailure({
-      source: "sse_error", httpStatus: response.status, headers: response.headers, body: data, bodyStatus: "parsed",
-      observedAt: new Date(), knownProviderNames: [], successfulResponseStarted: true, emittedOutput: Boolean(text)
-    }) : undefined;
+    const providerFailure = responseFailureEvidence(response, data, "parsed", streamed ? "sse_error" : "http_error", Boolean(text));
     const rejection = permanentProviderError(data);
     if (rejection) throw Object.assign(rejection, evidence, { providerFailure });
     const code = typeof data.error?.code === "string" ? data.error.code.slice(0, 100) : "";
-    const message = typeof data.error?.message === "string" && data.error.message.trim()
-      ? data.error.message.trim().slice(0, 2000) : "The provider reported an error.";
     const statusCode = failedResponseStatus(code);
-    throw Object.assign(new ProviderHttpError(statusCode, null, `Provider response failed: ${message}${code ? ` (${code})` : ""}`),
-      evidence, { providerFailure }, statusCode === 500 ? { routeFailureReason: "provider_unavailable" } : {});
+    throw Object.assign(new ProviderHttpError(statusCode, null, rejectionSummary(providerFailure), providerFailure),
+      evidence, statusCode === 500 ? { routeFailureReason: "provider_unavailable" } : {});
   }
   const outputLimited = status === "incomplete" && incompleteReason === "max_output_tokens";
   if (status !== "completed" && !outputLimited) {
-    const detail = status === "incomplete" ? `incomplete: ${incompleteReason || "no reason"}` : status;
+    const reason = ["max_messages", "steered", "reasoning_deadline_exceeded"].includes(incompleteReason) ? incompleteReason : "no reason";
+    const detail = status === "incomplete" ? "incomplete: " + reason : ["queued", "in_progress", "cancelled"].includes(status) ? status : "";
     throw Object.assign(new ProviderHttpError(502, null,
       `Provider stopped before the response completed${detail ? ` (${detail})` : ""}.`), evidence);
   }

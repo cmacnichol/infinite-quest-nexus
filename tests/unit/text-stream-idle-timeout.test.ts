@@ -274,7 +274,9 @@ describe("an error body answered to a streamed request", () => {
     const { error } = await settle(callTextProvider(openRouter, { ...request, onChunk: () => undefined },
       refused([...parts.map((text) => ({ afterMs: 700, text })), { afterMs: 0 }])), 10_000);
     expect(error).toMatchObject({ statusCode: 503 });
-    expect((error as Error).message).toContain("The model is overloaded");
+    expect(error).toMatchObject({ providerFailure: { upstreamStatus: 503, rejection: { reason: "unavailable" } } });
+    expect((error as Error).message).toContain("The provider is temporarily unavailable.");
+    expect((error as Error).message).not.toContain("The model is overloaded");
   });
 
   it("is abandoned as idle when it stops arriving", async () => {

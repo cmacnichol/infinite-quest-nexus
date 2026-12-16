@@ -18,6 +18,10 @@ SELECT j.id AS generation_job_id, j.campaign_id, j.status, j.attempts,
        a.failure_diagnostic->>'httpStatus' AS http_status,
        a.failure_diagnostic->>'upstreamStatus' AS upstream_status,
        a.openrouter_error_type,
+       a.failure_diagnostic->'rejection'->>'reason' AS rejection_reason,
+       a.failure_diagnostic->'rejection'->>'type' AS rejection_type,
+       a.failure_diagnostic->'rejection'->>'code' AS rejection_code,
+       a.failure_diagnostic->'rejection'->>'keyword' AS schema_keyword,
        a.failure_diagnostic->>'limitSource' AS limit_source,
        a.failure_diagnostic->>'upstreamCode' AS upstream_code,
        a.failure_diagnostic->>'retryAfterMs' AS retry_after_ms,
@@ -40,6 +44,12 @@ The query excludes raw request bodies, prompts, provider responses, credentials 
 Keep the physical attempt ID, provider response ID and observed timestamp together. An OpenRouter generation ID can identify a rejected HTTP request even when metadata lookup returns 404; it never proves successful response start. Correlate existing IDs with the provider dashboard or existing request metadata, without pressing Retry or issuing a paid probe. Confirmed platform/upstream source requires recognized explicit evidence. A streaming error retains HTTP 200 separately from its upstream error status.
 
 On prepared OpenRouter Chat Completions streams, `openrouter_error_type` retains the documented type from the first structured error frame, such as `context_length_exceeded` or `invalid_request`. The embedded 400 can coexist with HTTP 200 before any output. A null type leaves the specific cause unknown. For an unresolved failure, use the provider response ID and observed timestamp when escalating to OpenRouter. [OpenRouter error handling](https://openrouter.ai/docs/api_reference/errors-and-debugging#typed-error-codes)
+
+## Understanding provider rejections
+
+The editor's model checks, smoke command failure lines and correlated worker logs use local explanations of up to 180 characters. A server reporting an unimplemented `uniqueItems` constraint can identify that keyword. Unrecognized prose, HTML, authorization headers and echoed input are discarded. A generic status can still be useful when a server does not identify the cause. HTTP 429 alone does not establish that a credit limit was reached.
+
+New private V1 evidence may include `rejection` with a fixed reason and recognized type, code or keyword. Generation activity and job streams omit this object. A provider request ID such as `x-request-id` stays separate from a generated response ID. Neither a safe explanation nor an ID authorizes a retry. No database migration or backfill is required. Older strict validators may decline to retry a new attempt after rollback.
 
 ## Player recovery
 
