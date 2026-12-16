@@ -55,6 +55,7 @@ function isInvalidEmbeddingResponse(error: unknown): boolean {
     || /^Embedding result \d+ contained a non-finite value\.$/.test(error.message)
     || /^Embedding result \d+ exceeded the supported dimensionality\.$/.test(error.message)
     || error.message === "Embedding provider returned invalid result indices."
+    || error.message === "Embedding response dimensions do not match the configured capability."
     || error.message === "Embedding provider returned vectors with inconsistent dimensions.";
 }
 

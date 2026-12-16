@@ -759,13 +759,20 @@ describe("text provider adapters", () => {
     ["missing result", [{ index: 0, embedding: [1] }]],
     ["malformed data", {}],
     ["malformed row", [{ index: 0, embedding: [1] }, null]],
-    ...[[], [null], [true], ["2"], [1, "2"], "2"].map((embedding) =>
+    ...[[], [null], [true], ["2"], [1, "2"], "2"].map((embedding): [string, unknown] =>
       ["invalid vector", [{ index: 0, embedding: [1] }, { index: 1, embedding }]]
     )
   ])("rejects an entire embedding batch with %s", async (_, data) => {
     const transport = createTestProviderTransport(async () => new Response(JSON.stringify({ data })));
     await expect(callEmbeddingProvider({ ...profile, providerType: "openai_compatible" }, ["a", "b"], transport))
       .rejects.toThrow(/Embedding/);
+  });
+
+  it("rejects a complete embedding batch that contradicts configured dimensions", async () => {
+    const transport = createTestProviderTransport(async () => Response.json({ data: [{ index: 0, embedding: [1, 0] }] }));
+    await expect(callEmbeddingProvider({
+      ...profile, providerType: "openai_compatible", configuration: { embeddingDimensions: 3 }
+    }, ["document"], transport)).rejects.toThrow("dimensions do not match");
   });
 
   it("rejects inconsistent embedding dimensions", async () => {

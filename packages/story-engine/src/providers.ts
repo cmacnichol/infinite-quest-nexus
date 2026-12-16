@@ -613,6 +613,10 @@ export async function callEmbeddingProvider(
   }
   const dimensions = embeddings[0]?.length || 0;
   if (embeddings.some((embedding) => embedding.length !== dimensions)) throw new Error("Embedding provider returned vectors with inconsistent dimensions.");
+  const configuredDimensions = profile.configuration?.embeddingDimensions;
+  if (typeof configuredDimensions === "number" && dimensions !== configuredDimensions) {
+    throw new Error("Embedding response dimensions do not match the configured capability.");
+  }
   return {
     embeddings,
     model: String(data.model || profile.model),
