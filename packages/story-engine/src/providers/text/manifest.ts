@@ -56,11 +56,13 @@ export class ManifestBlockError extends Error {
   }
 }
 
-export async function rejectManifestBlock(response: Response): Promise<void> {
+export async function rejectManifestBlock(response: Response, identityFailure?: Error): Promise<void> {
   const provider = response.headers.get("x-manifest-provider");
-  if (provider?.toLowerCase() !== "manifest") return;
+  const blocked = provider?.toLowerCase() === "manifest";
+  if (!blocked && !identityFailure) return;
   const idle = responseIdleLimit(response);
   let reason = "";
+  let gatewayError: unknown;
   let observedUsage: ReturnType<typeof observedProviderUsage> = null;
   let observedReportedCost: ReturnType<typeof reportedProviderCost> = null;
   try {
@@ -68,6 +70,7 @@ export async function rejectManifestBlock(response: Response): Promise<void> {
       const data = JSON.parse(text);
       observedUsage = observedProviderUsage(data?.usage) ?? observedUsage;
       observedReportedCost = reportedProviderCost(data?.usage) ?? observedReportedCost;
+      if (data?.error) gatewayError = data;
       const choice = data?.choices?.[0];
       const content = choice?.delta?.content ?? choice?.message?.content ?? data?.error?.message;
       if (typeof content === "string") reason += content;
@@ -79,12 +82,13 @@ export async function rejectManifestBlock(response: Response): Promise<void> {
       }
     } else collect(await readBoundedResponseText(response, 16_384, idle?.touch));
   } catch {
-    // The header alone is authoritative, even if the reason could not be read.
+    // Never deliver an answer from a blocked or unverified route, even if its error is malformed.
   } finally {
     idle?.stop();
     void response.body?.cancel().catch(() => undefined);
   }
   const source = response.headers.get("content-type")?.includes("event-stream") ? "sse_error" : "http_error";
-  throw Object.assign(manifestError(response, reason, source, false) ?? new ManifestBlockError(provider, reason),
+  throw Object.assign(manifestError(response, gatewayError ?? reason, source, false)
+    ?? (blocked ? new ManifestBlockError(provider, reason) : identityFailure!),
     { observedUsage, observedReportedCost });
 }

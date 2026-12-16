@@ -832,8 +832,8 @@ describe("OpenAI response contracts", () => {
 
   const compatible = { ...openAi, providerType: "openai_compatible" as const, baseUrl: "https://chat.example/v1" };
   const gateway = { ...compatible, providerType: "manifest" as const, model: "local/author" };
-  function manifestContract(streaming = false) {
-    const contract = schemaContract("choices", "choices-v2", streaming, "manifest");
+  function manifestContract(streaming = false, operation: "choices" | "story" = "choices") {
+    const contract = schemaContract(operation, openAiOutputSchemaVersions(operation)[0]!.version, streaming, "manifest");
     contract.authority.model = contract.admission.verification.model = gateway.model;
     contract.admission.verification.manifestUpstreamHash = manifestUpstreamHash("custom:fixture", "custom:fixture/author");
     return contract;
@@ -851,6 +851,18 @@ describe("OpenAI response contracts", () => {
     }
   });
 
+  it.each([true, false])("reports headerless Manifest errors under Required policy (stream %s)", async streaming => {
+    const content = "[🦚 Manifest M302] PRIVATE";
+    const onChunk = vi.fn();
+    const response = streaming ? new Response(sse(["data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\ndata: [DONE]\n\n"]),
+      { headers: { "content-type": "text/event-stream" } }) : Response.json({ choices: [{ message: { content } }] });
+    const err = await callTextProvider(gateway, { systemPrompt: "s", input: "i", responseContract: manifestContract(streaming),
+      ...(streaming ? { onChunk } : {}) }, transport(async () => response)).catch(e => e);
+    expect(err).toMatchObject({ cause: { code: "provider_model_unavailable" }, providerFailure: { rejection: { manifestCode: "M302" } } });
+    expect(onChunk).not.toHaveBeenCalled();
+    expect(JSON.stringify(err)).not.toContain("PRIVATE");
+  });
+
   it("blocks changed Manifest routes before any streamed output", async () => {
     const onChunk = vi.fn();
     const fetcher = async () => new Response('data: {"choices":[{"delta":{"content":"wrong"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
@@ -861,7 +873,8 @@ describe("OpenAI response contracts", () => {
   });
 
   it("rejects empty visible Manifest content and explicit schema rejection without retrying as Legacy", async () => {
-    for (const [status, data] of [[200, { choices: [{ message: { content: "", reasoning: "private" }, finish_reason: "stop" }] }],
+    for (const [status, data] of [[200, { choices: [{ message: { content: [{ type: "reasoning", text: JSON.stringify(choices) }] }, finish_reason: "stop" }] }],
+      [200, { choices: [{ message: { content: "", reasoning: "private" }, finish_reason: "stop" }] }],
       [400, { error: { code: "invalid_json_schema" } }]] as const) {
       const fetcher = answering(data, { status, headers: routed });
       await expect(callTextProvider(gateway, { systemPrompt: "s", input: "i", responseContract: manifestContract() },
@@ -941,28 +954,31 @@ describe("OpenAI response contracts", () => {
     }
   });
 
-  it.each([true, false])("decodes typed tracker values on prepared strict Chat requests (streamed %s), including whole repair", async streaming => {
-    const responseContract = strictContract("story", streaming);
+  it.each([["openai_compatible", true], ["openai_compatible", false], ["manifest", true], ["manifest", false]] as const)(
+    "decodes typed tracker values for %s strict Chat, including whole repair (stream %s)", async (provider, streaming) => {
+    const target = provider === "manifest" ? gateway : compatible;
+    const headers = target === gateway ? routed : {};
+    const responseContract = target === gateway ? manifestContract(streaming, "story") : strictContract("story", streaming);
     const { narration, ...fields } = makeStructuredOutputStory();
     const wire = { ...fields, narration_paragraphs: [narration], tracker_updates: [[{ key: "value",
       value: { pairs: [{ key: "history", value: [null, true, 2, { pairs: [] }] }] } }]] };
     const content = JSON.stringify(wire);
     const request = { systemPrompt: "system", input: "input", responseContract, ...(streaming ? { onChunk: vi.fn() }
       : { recoveryInput: "Repair the draft.", completeRejectedDraft: { content: '{"choices":[]}', complete: true as const } }) };
-    const preparedRequest = serializeProviderRequest(compatible, request);
+    const preparedRequest = serializeProviderRequest(target, request);
     const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       expect(init?.body).toBe(preparedRequest.body);
       const body = JSON.parse(String(init?.body));
       expect(body.response_format.json_schema).toEqual({ name: responseContract.schemaName, schema: responseContract.schema, strict: true });
       if (!streaming) {
         expect(body.messages.slice(-2)).toEqual([{ role: "assistant", content: '{"choices":[]}' }, { role: "user", content: "Repair the draft." }]);
-        return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+        return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] }, { headers });
       }
       return new Response(sse([content.slice(0, -10), content.slice(-10)].map((part, index) =>
         `data: ${JSON.stringify({ choices: [{ delta: { content: part }, finish_reason: index ? "stop" : null }] })}\n\n`).concat("data: [DONE]\n\n")),
-      { headers: { "content-type": "text/event-stream" } });
+      { headers: { ...headers, "content-type": "text/event-stream" } });
     });
-    const result = await callTextProvider(compatible, { ...request, preparedRequest }, transport(fetcher));
+    const result = await callTextProvider(target, { ...request, preparedRequest }, transport(fetcher));
     expect(JSON.parse(result.content)).toEqual({ ...wire, tracker_updates: [{ value: { history: [null, true, 2, {}] } }] });
   });
 

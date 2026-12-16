@@ -29,6 +29,7 @@ Choose **Manifest** and **Story text**. Check the **Base URL** before entering a
 - **Private network.** For a gateway at `http://10.20.30.40:2099/v1`, add `10.20.30.40` to [`PROVIDER_NETWORK_ALLOWLIST`](../../installation/environment-configuration.md) on both the API and worker, or on the combined service. Use a comma-separated list of trusted hostnames or IP addresses without ports or paths. Recreate the affected containers, then refresh the model list. Use HTTPS outside a trusted local network.
 - **API key.** Enter the [Manifest agent key](https://manifest.build/blog/deprecating-rule-based-routing/) beginning with `mnfst_` for this gateway. Keep upstream provider keys in Manifest.
 - **Default model.** Choose `auto` to let Manifest route each request according to the agent's settings. Choose a named model to request it directly.
+- **Structured output.** Automatic routing uses Legacy JSON. For a named model, [verify the route and each operation](../../installation/provider-configuration.md#verified-structured-output-for-manifest) before requiring schemas. Required stays selected when you switch between named models. A missing verification or fallback stops generation.
 
 ## Anthropic
 

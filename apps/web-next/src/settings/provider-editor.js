@@ -1457,8 +1457,8 @@ export function mountProviderEditor(root, ports) {
   function chooseProviderModel(value) {
     elements.providerDefaultModel.value = value;
     if (providerSelectionEditor && providerSelectionEditor.mode === "model") {
-      const policy = elements.providerType.value === "manifest" && (value === "auto" || value !== providerSelectionEditor.modelDraft.modelId) ? "legacy"
-        : compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
+      const policy = elements.providerType.value === "manifest" && value === "auto" ? "legacy"
+        : elements.providerType.value === "manifest" || compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
         ? providerSelectionEditor.modelDraft.responseFormatPolicy
         : "required";
       setProviderSelectionState({ type: "modelDraftChanged", modelId: value, responseFormatPolicy: policy });

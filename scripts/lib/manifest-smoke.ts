@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
 import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
-import { manifestIdentifier, manifestModelMatches } from "../../packages/contracts/src/manifest-routing.js";
+import { directManifestRoute, manifestIdentifier, manifestModelMatches } from "../../packages/contracts/src/manifest-routing.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import { isNamedManifestModel, manifestUpstreamHash, type SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import {
@@ -139,7 +139,7 @@ export async function runManifestSmoke(input: Input) {
       const value = jsonObject(result.content);
       if (value?.marker !== marker || Object.keys(value).length !== 1) return "schema not honoured";
       const route = result.manifestRouting;
-      if (!route?.provider || !route.model || route.fallbackFrom || route.fallbackIndex !== undefined || route.fallbackExhausted) {
+      if (!directManifestRoute(route)) {
         return "no direct upstream identity";
       }
       return;

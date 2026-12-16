@@ -182,7 +182,8 @@ async function installProviderApi(page: Page, options: { providers?: Provider[];
       if (options.failFirstInventory && inventoryCalls === 1) return send({ code: "provider_unavailable", message: "Synthetic model inventory unavailable." }, 503);
       if (body.providerType === "manifest") return send({ models: [
         { id: "auto", displayName: "Automatic routing", loaded: false, instanceId: "auto", contextLength: 0 },
-        { id: "vendor/a", displayName: "A named model", loaded: true, instanceId: "vendor/a", contextLength: 65536 }
+        { id: "vendor/a", displayName: "A named model", loaded: true, instanceId: "vendor/a", contextLength: 65536 },
+        { id: "vendor/b", displayName: "Another named model", loaded: true, instanceId: "vendor/b", contextLength: 65536 }
       ] });
       const image = body.providerRole === "image";
       return send({ models: [{ id: image ? "vendor/synthetic-image" : "vendor/discovered-story", displayName: image ? "Synthetic image model" : "Synthetic story model", loaded: true, instanceId: image ? "vendor/synthetic-image" : "vendor/discovered-story", contextLength: 65536 }] });
@@ -271,10 +272,13 @@ test("a named Manifest profile can require verified schemas without automatic do
   await expect(policy.locator('option[value="auto"]')).toHaveJSProperty("disabled", true);
   await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("upstream");
   await policy.selectOption("required");
+  await page.locator("#providerDefaultModel").click();
+  await page.locator("#providerModelPickerList .provider-model-choice").filter({ hasText: "vendor/b" }).first().click();
+  await expect(policy).toHaveValue("required");
   await captureEvidence(page, { path: "test-results/manifest-verified-routes/named-schema.png", fullPage: true });
   await page.locator("#saveProvider").click();
   await expect.poll(() => api.writes.length).toBe(1);
-  expect(requiredItem(api.writes, 0).body).toMatchObject({ defaultModel: "vendor/a", configuration: { textResponseFormatPolicy: "required" } });
+  expect(requiredItem(api.writes, 0).body).toMatchObject({ defaultModel: "vendor/b", configuration: { textResponseFormatPolicy: "required" } });
 });
 
 test("native reasoning follows model support and keeps explicit output budgets", async ({ page }) => {

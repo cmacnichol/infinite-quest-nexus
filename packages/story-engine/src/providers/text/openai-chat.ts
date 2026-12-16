@@ -1,5 +1,6 @@
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
+import { directManifestRoute } from "../../../../contracts/src/manifest-routing.js";
 import { manifestUpstreamHash, preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
 import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { captureOpenRouterErrorType, captureProviderFailure, permanentProviderRejection, rejectionSummary } from "../../provider-failure-diagnostics.js";
@@ -152,18 +153,16 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal, request.sessionKey, Boolean(request.onChunk));
     if (profile.providerType === "manifest") {
       routing = manifestHeaders(response.headers, profile.apiKey);
-      if (response.ok) await rejectManifestBlock(response);
-      const contract = request.responseContract;
-      if (response.ok && contract?.version === 2) {
-        const verification = contract.admission.basis === "model_verified" ? contract.admission.verification : undefined;
-        if (!routing?.provider || !routing.model || routing.fallbackFrom || routing.fallbackIndex !== undefined
-          || routing.fallbackExhausted || verification?.manifestUpstreamHash !== manifestUpstreamHash(routing.provider, routing.model)) {
-          responseIdleLimit(response)?.stop();
-          void response.body?.cancel().catch(() => undefined);
-          throw Object.assign(new Error("Manifest returned an unverified upstream for this schema."), {
-            code: "provider_schema_unsupported", routeFailureReason: "invalid_identity", retryable: false, manifestRouting: routing
-          });
-        }
+      if (response.ok) {
+        const contract = request.responseContract;
+        const verification = contract?.version === 2 && contract.admission.basis === "model_verified"
+          ? contract.admission.verification : undefined;
+        const mismatch = contract?.version === 2 && (!directManifestRoute(routing)
+          || verification?.manifestUpstreamHash !== manifestUpstreamHash(routing.provider, routing.model));
+        // A gateway rejection may have no routing headers. Check only for bounded errors before rejecting the identity.
+        await rejectManifestBlock(response, mismatch ? Object.assign(new Error("Manifest returned an unverified upstream for this schema."), {
+          code: "provider_schema_unsupported", routeFailureReason: "invalid_identity", retryable: false, manifestRouting: routing
+        }) : undefined);
       }
     }
     await reportResponseHeaders(request, response);
@@ -330,7 +329,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const choice = data.choices?.[0] || {};
   const contentValue = choice.message?.content;
   const content = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
-    ? contentValue.map((part: any) => part?.text || "").join("") : "";
+    ? contentValue.map((part: any) => {
+      if (profile.providerType === "manifest" && (part?.type !== "text" || typeof part.text !== "string")) return "";
+      return part?.text || "";
+    }).join("") : "";
   if (profile.providerType === "manifest") {
     const failure = manifestError(response, data.error ? data : content, "http_error", false);
     if (failure) throw Object.assign(failure, { observedUsage: observedProviderUsage(data.usage), observedReportedCost: reportedProviderCost(data.usage) });
