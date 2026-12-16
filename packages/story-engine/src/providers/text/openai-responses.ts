@@ -48,15 +48,22 @@ async function failure(response: Response): Promise<Error> {
     knownProviderNames: [], successfulResponseStarted: false, emittedOutput: false
   });
   const providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
+  const { counts, reportedCost } = usageOf(data.usage);
+  const responseId = safeResponseIdentity(data.id);
+  const evidence = {
+    providerRequestId, providerFailure, returnedModel: safeObservedIdentity(data.model),
+    ...(responseId ? { responseId, providerResponseId: responseId } : {}),
+    ...(reportedCost ? { observedReportedCost: reportedCost } : {}), ...counts
+  };
   const rejection = permanentProviderError(data, response.status);
-  if (rejection) return Object.assign(rejection, { providerRequestId, providerFailure });
+  if (rejection) return Object.assign(rejection, evidence);
   const type = typeof data.error?.type === "string" ? data.error.type.slice(0, 100) : "";
   const code = typeof data.error?.code === "string" ? data.error.code.slice(0, 100) : "";
   const message = String(data.error?.message || text || response.statusText).slice(0, 2000);
   const label = [type, code].filter(Boolean).join(", ");
   const error = providerHttpError(response, `Provider request failed (${response.status}): ${message}${label ? ` (${label})` : ""}`);
   return Object.assign(error, {
-    providerRequestId, providerFailure,
+    ...evidence,
     // OpenAI rejects a strict schema it cannot use with a 400 whose code is `invalid_json_schema`.
     ...(response.status === 400 && (code === "invalid_json_schema" || /json_schema|text\.format/i.test(message))
       ? { responseFormatDiagnosticCode: "provider_schema_unsupported" } : {}),

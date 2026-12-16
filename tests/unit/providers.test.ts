@@ -1931,6 +1931,15 @@ describe("Anthropic Messages", () => {
       expect((await callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ usage: {} })))).reportedCost).toBeNull();
     });
 
+    it.each([0, 0.1234])("prefers the Anthropic gateway's explicit charge %s on success and failure", async cost => {
+      const profile = priced({ "claude-test-model": price });
+      const charge = { amount: String(cost), currency: "USD" };
+      const usage = { input_tokens: 10, output_tokens: 5, cost };
+      expect((await callTextProvider(profile, request, answer(message({ usage })))).reportedCost).toEqual(charge);
+      await expect(callTextProvider(profile, request, answer(message({ usage: { cost }, stop_reason: "refusal" }))))
+        .rejects.toMatchObject({ observedReportedCost: charge });
+    });
+
     it("keeps partial Anthropic counts without billing cache reads as a complete input", async () => {
       const profile = priced({ "claude-test-model": price });
       const usage = { output_tokens: 5, cache_read_input_tokens: 2 };
@@ -2057,6 +2066,22 @@ describe("OpenAI Responses", () => {
     ...fields
   });
   const answer = (body: unknown, init?: ResponseInit) => createTestProviderTransport((async () => Response.json(body, init)) as typeof fetch);
+
+  it.each([
+    ["invalid_request_error", undefined, { input_tokens: 100, cost: 0.01 }, { inputTokens: 100 }, "0.01"],
+    ["invalid_prompt", "other-model", { output_tokens: 0, cost: 0 }, { outputTokens: 0 }, "0"],
+    ["invalid_prompt", openAi.model, { input_tokens: 100, output_tokens: 2 }, { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, "0.104"],
+    ["invalid_request_error", "other-model", { input_tokens: 100, output_tokens: 2 }, { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, null],
+    ["invalid_prompt", undefined, { input_tokens: 100, output_tokens: 2 }, { inputTokens: 100, outputTokens: 2, totalTokens: 102 }, null]
+  ] as const)("keeps HTTP 400 usage for %s with model %s and usage %j", async (code, model, usage, observed, amount) => {
+    const priced = { ...openAi, configuration: { modelPrices: { [openAi.model]: { input: "0.001", output: "0.002" } } } };
+    const transport = answer({ error: { code }, model, usage }, { status: 400, headers: { "x-request-id": "req_01" } });
+    const error = await callTextProvider(priced, request, transport)
+      .then(() => { throw new Error("Accepted an HTTP error"); }, cause => cause);
+    expect(error).toMatchObject({ statusCode: 400, providerRequestId: "req_01", observedUsage: observed });
+    if (code === "invalid_prompt") expect(error).toMatchObject({ code: "provider_invalid_prompt", retryable: false });
+    expect(error.observedReportedCost ?? null).toEqual(amount === null ? null : { amount, currency: "USD" });
+  });
 
   it("keeps partial input usage without turning missing output into free output or losing the turn", async () => {
     const priced = { ...openAi, configuration: { modelPrices: { [openAi.model]: { input: "0.001", output: "0.002" } } } };

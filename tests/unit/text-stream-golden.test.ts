@@ -500,6 +500,15 @@ describe("a repeat Anthropic turn at dialect revision 3", () => {
   const turn = (usage: Record<string, unknown>) => messageStart({ ...usage, output_tokens: 1 }) + textBlockStart() + textDelta("The door opens.")
     + blockStop() + messageDelta("end_turn", { output_tokens: 15 }) + messageStop;
 
+  it("preserves explicit gateway charges from completed and interrupted Messages streams", async () => {
+    const request = { systemPrompt: "System", input: "Input", onChunk: () => undefined };
+    const charge = { amount: "0.01", currency: "USD" };
+    const usage = { input_tokens: 10, cost: 0.01 };
+    expect((await callTextProvider(anthropic, request, answering(turn(usage)))).reportedCost).toEqual(charge);
+    await expect(callTextProvider(anthropic, request, answering(messageStart(usage) + textBlockStart())))
+      .rejects.toMatchObject({ observedReportedCost: charge });
+  });
+
   it("writes the cache on the first turn and reads it on the next", async () => {
     const bodies: Array<{ system: unknown; messages: Array<{ content: Array<{ text: string; cache_control?: unknown }> }> }> = [];
     const streams = [
