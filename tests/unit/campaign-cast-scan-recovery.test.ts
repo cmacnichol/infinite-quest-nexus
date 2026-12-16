@@ -23,6 +23,9 @@ for (const message of [castScanErrorMessage]) describe("cast scan error copy", (
     expect(message(Object.assign(new Error("Conflict"), { statusCode: 409, domainCode: "campaign_tracking_off" })))
       .toEqual({ text: "Character tracking is Off for this campaign.", conflict: false });
   });
+  it("directs an ineligible scan to tracking verification", () => {
+    expect(message({ statusCode: 503, domainCode: "cast_discovery_unavailable" })).toMatchObject({ conflict: false, text: expect.stringContaining("Verify character tracking") });
+  });
   it("keeps the conflict and generic copy", () => {
     expect(message(Object.assign(new Error("Changed"), { statusCode: 409, domainCode: "cast_revision_conflict" })))
       .toEqual({ text: "The story or cast changed. Refresh scan before trying again.", conflict: true });

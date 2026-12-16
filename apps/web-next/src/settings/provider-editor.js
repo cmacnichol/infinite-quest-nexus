@@ -814,7 +814,7 @@ export function mountProviderEditor(root, ports) {
   const operationLabels = {
     story: "Story", choices: "Choices", continuity_review: "Continuity review", rpg_assessment: "RPG assessment",
     event_trigger_before: "Before triggers", event_trigger_after: "After triggers",
-    scene_coverage: "Scene coverage", event_coverage: "Event coverage"
+    scene_coverage: "Scene coverage", event_coverage: "Event coverage", cast_discovery: "Character tracking"
   };
 
   function modeSummary(coverage) {

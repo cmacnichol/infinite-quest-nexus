@@ -47,6 +47,8 @@ In character review, **Skip for now** only moves past an item for the current re
 
 **Tracking provider** chooses which of your text providers reads the story for characters. **Story provider** uses the one that writes the story. Another provider is used for new turns and for scans of earlier turns; your story is still written by the story provider. If the chosen provider is turned off, the list shows it as unavailable and new turns are not tracked until you turn it on or choose another one. Some installations do not show this setting.
 
+OpenAI, OpenAI-compatible and OpenRouter text profiles can track characters. If the model needs verification, ask your operator to run the character tracking check for that profile. **Preview scan** checks the current model before you start. A V2 preview includes support for character status. A strict V1 preview means tracking can still run, but it will skip status. A tracking failure leaves your accepted story intact.
+
 You can change these settings while a story turn is being written, because they apply only to later turns. Answering a group, undoing a match, and removing a Learned alias are blocked until the turn ends, and the screen says so. Answers need character editing to be turned on for the installation. Without it, **Characters** opens only the Starting Character's page.
 
 **Sources and edit history** lists each fact the story gave for a character. **Retract fact** stops using one, and **Restore fact** brings it back. Both show the value before and after, and ask you to confirm. If a fact preview or confirmation says the story or character changed, choose **Reload character** to refresh the current character, then review the fact again.

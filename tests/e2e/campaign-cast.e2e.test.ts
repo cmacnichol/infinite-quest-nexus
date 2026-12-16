@@ -53,7 +53,7 @@ for (const width of [1280, 390]) test(`legacy previews and controls an explicit 
   await page.route("**/cast/scans**", async route => {
     const path = new URL(route.request().url()).pathname;
     const send = (value: unknown) => route.fulfill({ contentType: "application/json", body: JSON.stringify(value) });
-    if (path.endsWith("/preview")) return send({ fromTurn: 1, throughTurn: 1, boundary, turnCount: 1, estimatedChunkRequests: 1,
+    if (path.endsWith("/preview")) return send({ fromTurn: 1, throughTurn: 1, boundary, turnCount: 1, factPolicy: "sentence_v2", estimatedChunkRequests: 1,
       completedChunkReceipts: 0, completedTurns: 0, manualScanTurns: [], providerProfileId: versionId, selection: { kind: "model", modelId: "fixture-model" } });
     if (route.request().method() === "GET") return send({ scan, capabilities: { castBackfill: true } });
     if (path.endsWith("/scans")) {
@@ -72,6 +72,7 @@ for (const width of [1280, 390]) test(`legacy previews and controls an explicit 
   await dialog.getByRole("button", { name: "Preview scan", exact: true }).click();
   await expect(dialog).toContainText("fixture-model");
   await expect(dialog).toContainText("1 estimated request");
+  await expect(dialog).toContainText("Character tracking uses V2 and can include status observations.");
   expect(starts).toEqual([]);
   if (screenshotRoot) await captureEvidence(page, { path: `${screenshotRoot}/scan-preview-${width}.png`, fullPage: true });
   await dialog.getByRole("button", { name: "Start scan", exact: true }).click();
@@ -406,7 +407,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
     }
     if (path === "/api/v1/session") return send(route, { user: { id: worldId, displayName: "Fixture owner", settings: { autoSubmitTurnChoices: true, continuousReading: false, defaultTurnControlStyle: "flexible_action" } }, authentication: "deferred" });
     if (path === "/api/v1/meta") return send(route, { application: { name: "Nexus", version: "test", commit: null, builtAt: null }, capabilities: { castEditing: enabled, systemArchive: false } });
-    if (path === "/api/v1/providers") return send(route, { providers: [{ id: versionId, name: "Fixture text", providerType: "openai_compatible", providerRole: "text", enabled: true, isDefault: true }] });
+    if (path === "/api/v1/providers") return send(route, { providers: [{ id: versionId, name: "Fixture OpenAI", providerType: "openai", providerRole: "text", enabled: true, isDefault: true }] });
     if (path === "/api/v1/campaigns") return send(route, { campaigns: [campaign] });
     if (path === `/api/v1/campaigns/${campaignId}` && request.method() === "PATCH") {
       const input = request.postDataJSON(); campaignWrites.push(input);
@@ -657,19 +658,20 @@ test("the Tracking provider in campaign settings saves, is kept when the campaig
   await page.locator("#campaignTabStory").click();
   const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
   const picker = section.getByRole("combobox", { name: "Tracking provider", exact: true });
-  await expect(picker.locator("option")).toHaveText(["Story provider", "Fixture text"]);
+  await expect(picker.locator("option")).toHaveText(["Story provider", "Fixture OpenAI"]);
   await expect(picker.locator("option:checked")).toHaveText("Story provider");
   expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await picker.selectOption({ label: "Fixture text" });
+  await picker.selectOption({ label: "Fixture OpenAI" });
   await expect(section.getByRole("status").filter({ hasText: "Tracking provider saved. It applies to turns from now on." })).toBeVisible();
   expect(api.campaignWrites).toHaveLength(1);
   expect(api.campaignWrites[0]).toEqual({ characterTrackingProviderProfileId: api.campaign.characterTrackingProviderProfileId });
   expect(api.campaign.characterTrackingProviderProfileId).toMatch(/^[0-9a-f-]{36}$/u);
+  await expect(section).toContainText("Verify character tracking for this model and profile before scanning.");
   await captureEvidence(section, { path: info.outputPath("nexus-tracking-provider.png") });
   await page.reload();
   await openNexusCampaign(page);
   await page.locator("#campaignTabStory").click();
-  await expect(picker.locator("option:checked")).toHaveText("Fixture text");
+  await expect(picker.locator("option:checked")).toHaveText("Fixture OpenAI");
   await picker.selectOption("");
   await expect.poll(() => api.campaignWrites.length).toBe(2);
   expect(api.campaignWrites[1]).toEqual({ characterTrackingProviderProfileId: null });
@@ -971,10 +973,12 @@ for (const surface of ["legacy", "next"] as const) test(`starting another scan f
   } }));
   const old = { id: candidateId, fromTurn: 1, throughTurn: 1, completeTurns: 0, failedTurns: 1, firstFailedTurn: 1, pendingReviewCount: 0, status: "failed" };
   const next = { ...old, id: versionId, failedTurns: 0, firstFailedTurn: null, status: "queued" };
-  let latest = old.id;
+  let latest = old.id, previews = 0;
   await page.route("**/cast/scans**", route => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/preview")) return route.fulfill({ json: { fromTurn: 1, throughTurn: 1, boundary, turnCount: 1,
+    if (path.endsWith("/preview") && ++previews === 2) return route.fulfill({ status: 503,
+      json: { code: "cast_discovery_unavailable", error: "CampaignCastError", message: "Unavailable", correlationId: "fixture", details: {} } });
+    if (path.endsWith("/preview")) return route.fulfill({ json: { fromTurn: 1, throughTurn: 1, boundary, turnCount: 1, factPolicy: "strict",
       estimatedChunkRequests: 1, completedChunkReceipts: 0, completedTurns: 0, manualScanTurns: [],
       providerProfileId: versionId, selection: { kind: "model", modelId: "fixture" } } });
     if (path.endsWith("/scans")) {
@@ -993,6 +997,11 @@ for (const surface of ["legacy", "next"] as const) test(`starting another scan f
   await openTrackingTools(dialog);
   await button("Open tracking recovery").click();
   await button("Cancel scan").click();
+  await button("Preview scan").click();
+  await expect(dialog).toContainText("Character tracking uses strict V1. Status observations are unavailable.");
+  await button("Preview scan").click();
+  await expect(dialog).toContainText("Verify character tracking");
+  await expect(button("Start scan")).toHaveCount(0);
   await button("Preview scan").click();
   await button("Start scan").click();
   await expect(dialog.getByRole("heading", { name: "Scan queued" })).toBeVisible();
