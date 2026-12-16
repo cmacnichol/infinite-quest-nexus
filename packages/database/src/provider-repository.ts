@@ -25,6 +25,7 @@ import {
 } from "../../application/src/providers/index.js";
 import { withoutModelPrices } from "../../contracts/src/model-prices.js";
 import { resolveChatCompletions } from "../../contracts/src/chat-completions.js";
+import { matchesProfileRevision } from "../../contracts/src/provider-capability-identity.js";
 import type { EncryptedCredential } from "../../story-engine/src/credentials.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { sha256, stableStringify } from "../../domain/src/index.js";
@@ -538,14 +539,30 @@ export type PrivateProviderCredentialRow = Readonly<{
   executionRevision: string;
   /** Pre-normalization hash of this same row, for jobs queued with the original Chat representation. */
   historicalExecutionRevision?: string;
+  /** Opaque endpoint and credential identity. It excludes mutable sampling and pricing settings. */
+  authorityRevision: string;
   encryptedCredential: EncryptedCredential | null;
 }>;
+
+export async function providerAuthorityRevision(
+  database: DatabaseClient, ownerUserId: string, providerProfileId: string
+): Promise<string | undefined> {
+  return (await loadPrivateProviderCredentialRow(database, ownerUserId, providerProfileId))?.authorityRevision;
+}
 
 /** Compare execution inputs without exposing private credential data to preview callers. */
 export async function providerExecutionRevision(
   database: DatabaseClient, ownerUserId: string, providerProfileId: string
 ): Promise<string | undefined> {
   return (await loadPrivateProviderCredentialRow(database, ownerUserId, providerProfileId))?.executionRevision;
+}
+
+/** Preview may reuse a pre-normalization route without reading credential material. */
+export async function matchesSavedProviderRevision(
+  database: DatabaseClient, ownerUserId: string, providerProfileId: string, revision: string
+): Promise<boolean> {
+  const row = await loadPrivateProviderCredentialRow(database, ownerUserId, providerProfileId);
+  return row !== null && matchesProfileRevision(row, revision);
 }
 
 export async function loadPrivateProviderCredentialRow(
@@ -595,6 +612,10 @@ export async function loadPrivateProviderCredentialRow(
     ...(textSelection === undefined ? {} : { textSelection }),
     executionRevision,
     ...(executionRevision === historicalExecutionRevision ? {} : { historicalExecutionRevision }),
+    // Preserve the original transport descriptor's hash exactly for existing frozen routes.
+    authorityRevision: sha256(JSON.stringify({
+      providerProfileId: row.id, providerRole: row.provider_role, baseUrl: row.base_url, credential: encryptedCredential
+    })),
     encryptedCredential
   };
 }

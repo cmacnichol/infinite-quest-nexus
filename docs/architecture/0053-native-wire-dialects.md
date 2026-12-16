@@ -109,6 +109,12 @@ For new work, the explicit `streaming` boolean wins over the historical `streami
 
 Existing jobs retain their frozen invocation keys and bytes. An unchanged profile may match its historical route hash when resuming a queued job. New work always uses the effective settings and needs matching verification records.
 
+### Story provider identity
+
+Queue admission, Story Memory and the worker share the same calculation for request settings. Manual prices affect cost accounting only. Direct compatible routes compare resolved Chat settings, so spelling out defaults preserves the execution revision. The worker and Cast preview also recognize the previous hash of the same unchanged profile. Discovery compares implicit and explicit Legacy defaults without rewriting the queued evidence.
+
+New Story Memory jobs without a saved route store an opaque provider authority revision alongside the request fingerprint. The worker checks that revision before dispatch so a credential rotation cannot silently change the job. Historical snapshots without the field retain their original checks. An ordinary retry preserves the frozen response policy. After a response contract identity mismatch, the player must explicitly discard the job and submit a new turn.
+
 ## Consequences
 
 - A user who sets a temperature gets no effect on an Anthropic profile, so the setting is absent there.

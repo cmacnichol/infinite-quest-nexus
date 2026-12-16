@@ -14,7 +14,7 @@ import type { GenerationExecutionPayload } from "../../../packages/database/src/
 import { castContextExplanationSchema, type CastContextPreviewRequest } from "../../../packages/contracts/src/memory.js";
 import { withTransaction, type DatabasePool } from "../../../packages/database/src/pool.js";
 import type { RuntimeConfig } from "../../../packages/database/src/config.js";
-import { providerExecutionRevision } from "../../../packages/database/src/provider-repository.js";
+import { matchesSavedProviderRevision } from "../../../packages/database/src/provider-repository.js";
 import { resolveStoryMemoryPolicySnapshot } from "../../../packages/database/src/story-memory-policy-repository.js";
 import { resolveGenerationAuthoritySnapshot } from "../../../packages/database/src/generation-authority.js";
 import { loadPostgresChronicleGenerationAuthorityContext } from "../../../packages/database/src/chronicle-generation-context.js";
@@ -84,12 +84,12 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
     let reviewer: ReturnType<typeof continuityReviewExecutionSnapshotSchema.parse>["primary"] | undefined;
     if (cached?.basis && cached.contracts) {
       // Health writes advance updated_at. Only a change to execution inputs invalidates the route.
-      const revision = await providerExecutionRevision(client, ownerUserId, providerRow.id);
       try {
         const basis = readTextExecutionRouteBasis(cached.basis), contracts = readFrozenResponseContractsV2(cached.contracts);
         const selectionMatches = basis.selection.kind === "model" ? basis.selection.modelId === selectedModel
           : providerRow.text_selection?.kind === "openrouter_preset" && basis.selection.slug === providerRow.text_selection.slug;
-        if (basis.profileRevision === revision && basis.credentialReference === providerRow.id && contracts.queuedPolicy.providerProfileId === providerRow.id && selectionMatches) {
+        if (basis.credentialReference === providerRow.id && contracts.queuedPolicy.providerProfileId === providerRow.id && selectionMatches
+          && await matchesSavedProviderRevision(client, ownerUserId, providerRow.id, basis.profileRevision)) {
           frozenJob = { orchestration_private: { textExecutionRouteBasis: basis, frozenResponseContracts: contracts } };
           if (cached.reviewer) reviewer = continuityReviewExecutionSnapshotSchema.parse(cached.reviewer).primary;
         }

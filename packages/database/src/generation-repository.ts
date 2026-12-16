@@ -2,6 +2,7 @@ import { openAiReasoningEffortSchema } from "../../contracts/src/openai-reasonin
 import { resolveChatCompletions } from "../../contracts/src/chat-completions.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../contracts/src/text-provider-capabilities.js";
 import { captureCancelledIllustrationActivity, captureGenerationActivity } from "./generation-activity.js";
+import { providerAuthorityRevision } from "./provider-repository.js";
 import type {
   GenerationContextLayout,
   GenerationRequest,
@@ -504,7 +505,14 @@ export function createPostgresGenerationCommandRepository(
     turn: Readonly<{ requestedCharacterId?: string | undefined; replacedTurnNumber?: number; baseTurnNumber: number }>
   ): Promise<{ storyMemoryPolicy: StoryMemoryPolicySnapshot | null; pointOfViewCharacterId: string | null }> => {
     const resolvePolicy = dependencies.resolveStoryMemoryPolicySnapshot;
-    const storyMemoryPolicy = resolvePolicy ? await resolvePolicy(client, scope) : null;
+    let storyMemoryPolicy = resolvePolicy ? await resolvePolicy(client, scope) : null;
+    // The route normally binds credentials. A route-less Story Memory job needs
+    // that evidence too, independently of its price-free request fingerprint.
+    if (storyMemoryPolicy && !scope.textExecutionRouteBasis) {
+      const revision = await providerAuthorityRevision(client, scope.ownerUserId, scope.providerProfileId);
+      if (!revision) throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
+      storyMemoryPolicy = { ...storyMemoryPolicy, providerAuthorityRevision: revision };
+    }
     let pointOfViewCharacterId: string | null;
     try {
       pointOfViewCharacterId = await resolveJobPointOfView(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, {

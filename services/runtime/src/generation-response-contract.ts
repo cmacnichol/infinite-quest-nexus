@@ -21,31 +21,8 @@ import { getProviderOutputSchemaV2, originalProviderSchemaVersion, selectProvide
 import type { ResponseInvocationKeyV2, ResponseFormatEligibilityV2 } from "../../../packages/contracts/src/text-response-format.js";
 import type { TextModelSelection } from "../../../packages/contracts/src/provider-selection.js";
 import { resolveResponseContractAdmission } from "../../../packages/application/src/providers/response-format.js";
-import { STORY_PRESET_ROUTE_PROTOCOL_V2, type TextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
-import { effectiveProviderConfigurationFingerprint, frozenRouteConfiguration } from "../../../packages/contracts/src/story-memory-policy.js";
-import { resolveEffectiveContextWindowTokens } from "../../../packages/story-engine/src/context-budget.js";
-import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
-
-/** Queue and worker must fingerprint the same request settings, including for Auto on a direct model. */
-export function generationProviderFingerprint(
-  provider: RuntimeTextExecution, route?: TextExecutionRouteBasis, requestedWindow?: unknown
-): string {
-  const candidate = route?.candidates[0];
-  const window = route?.candidates.length
-    ? Math.min(...route.candidates.map(item => item.contextWindowTokens)) : provider.contextWindowTokens;
-  return effectiveProviderConfigurationFingerprint({
-    providerId: provider.id, providerType: provider.providerType, model: candidate?.modelId ?? provider.model,
-    endpointIdentity: route?.endpointReference ?? provider.endpointIdentity ?? "",
-    contextWindowTokens: candidate?.contextWindowTokens ?? provider.contextWindowTokens,
-    maxOutputTokens: candidate?.maxOutputTokens ?? provider.maxOutputTokens,
-    // An omitted temperature on a saved route must stay independent of later profile defaults.
-    temperature: route ? route.parameters.temperature ?? 0 : provider.temperature,
-    requestTimeoutMs: route?.requestTimeoutMs ?? provider.requestTimeoutMs,
-    configuration: frozenRouteConfiguration(route) ?? provider.configuration,
-    effectiveContextWindowTokens: resolveEffectiveContextWindowTokens(window, requestedWindow),
-    inputSafetyPolicy: "estimated_20_percent_plus_1024"
-  });
-}
+import { STORY_PRESET_ROUTE_PROTOCOL_V2 } from "../../../packages/contracts/src/text-execution-plan.js";
+export { generationProviderFingerprint } from "../../../packages/story-engine/src/generation-provider-fingerprint.js";
 
 export type ResponseContractRuntimeProfile = Readonly<{
   id: string;

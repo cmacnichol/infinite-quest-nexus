@@ -14,6 +14,7 @@ import { memoryGeneration } from "../helpers/memory-applications.js";
 import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "../../packages/database/src/campaign-cast-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
+import { providerAuthorityRevision } from "../../packages/database/src/provider-repository.js";
 import { loadPostgresChronicleGenerationAuthorityContext } from "../../packages/database/src/chronicle-generation-context.js";
 import { sha256, stableStringify } from "../../packages/domain/src/index.js";
 import { loadRuntimeConfig } from "../../packages/database/src/config.js";
@@ -389,6 +390,7 @@ integration("submitting a turn with a point of view", () => {
           createProvisionalSet: async (_pool: unknown, _scope: unknown, input: { visualReference: string }) => { streamed.push(input.visualReference); return null; }, createProvisionalSegment: async () => false,
           promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined, enqueueAcceptedTurnIllustrationSegments: async () => null },
         loadTextExecution: async () => ({ id: providerProfileId, name: "Point of view", providerRole: "text", providerType: "openai_compatible", model: "pov-test", contextWindowTokens: 32_768,
+          authorityRevision: await withTransaction(pool, client => providerAuthorityRevision(client, ownerUserId, providerProfileId)),
           maxOutputTokens: 4_096, temperature: 0, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration(profile.configuration), endpointIdentity: sha256(profile.base_url),
           execute: async (request: { input?: string; onChunk?: (delta: string, accumulated: string) => Promise<void> }) => {
             requests.push(String(request.input));

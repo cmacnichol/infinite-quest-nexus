@@ -144,17 +144,12 @@ import { preparedResponseContractSchema, preparedResponseContractV2Schema, type 
 import { presetPromptInjectedRemotely, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
 import { deriveTextExecutionPlan } from "./provider-preset-resolution.js";
 import { prepareFrozenContinuityReviewRequest } from "./continuity-review-execution.js";
-import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
+import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, matchesProfileRevision, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
-
-function matchesProfileRevision(provider: GenerationTextProvider, revision: string): boolean {
-  return Boolean(provider.executionRevision)
-    && (provider.executionRevision === revision || provider.historicalExecutionRevision === revision);
-}
 
 type CastAdmissionFailureReason = "invalid_execution_revision" | "provider_unavailable" | "cast_tracking_provider_unavailable" | "unexpected_error";
 
@@ -2585,7 +2580,9 @@ async function executeLoadedGeneration(
     const legacyRouteChanged = !routeBasis && storedRouteBasis
       && (!matchesProfileRevision(provider, storedRouteBasis.profileRevision)
         || provider.authorityRevision !== storedRouteBasis.authorityRevision);
-    if (!isV2FrozenDelivery && (legacyRouteChanged || (frozenStoryMemoryPolicySnapshot
+    const memoryAuthority = frozenStoryMemoryPolicySnapshot?.providerAuthorityRevision;
+    const memoryAuthorityChanged = !storedRouteBasis && memoryAuthority !== undefined && memoryAuthority !== provider.authorityRevision;
+    if (!isV2FrozenDelivery && (legacyRouteChanged || memoryAuthorityChanged || (frozenStoryMemoryPolicySnapshot
       && effectiveProviderConfigurationHash(provider, job) !== frozenStoryMemoryPolicySnapshot.providerConfigurationFingerprint))) {
       assertActiveGenerationUpdate(await repository.markRecoverable({ ...scope, providerResponseId: null, providerFinishReason: null,
         errorCode: "generation_checkpoint_incompatible", errorMessage: "The provider configuration changed after this job was queued.",

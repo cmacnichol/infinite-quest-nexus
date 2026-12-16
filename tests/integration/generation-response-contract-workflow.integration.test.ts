@@ -19,6 +19,7 @@ import { storyImportRequestSchema } from "../../packages/contracts/src/imports.j
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createPromptRepository } from "../../packages/database/src/prompt-repository.js";
+import { matchesSavedProviderRevision } from "../../packages/database/src/provider-repository.js";
 import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
 import { createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
 import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
@@ -316,14 +317,14 @@ integration("response-contract composed generation workflow", () => {
     expect(body[expanded.tokenLimitField]).toBe(4096);
   });
 
-  it.each(["price and streaming", "Chat override", "credential"])("blocks a real %s change before Story dispatch", async edit => {
+  it.each(["price and streaming", "Chat override", "credential", "credential without a route"])("blocks a real %s change before Story dispatch", async edit => {
     const chat = { preset: "modern", streamUsageOption: true };
-    const priced = edit === "price and streaming";
+    const priced = edit === "price and streaming" || edit === "credential without a route";
     const configuration = { textResponseFormatPolicy: "legacy", ...(priced ? { modelPrices: prices } : { chatCompletions: chat }) };
     const { job, campaignId, profile, save } = await queueStoryMemory(priced ? "openai" : "openai_compatible", configuration, !priced);
     const before = await authoritySnapshot(campaignId);
     const callsBefore = completions.length;
-    if (priced) await save({ ...configuration, streaming: true, modelPrices: {} });
+    if (edit === "price and streaming") await save({ ...configuration, streaming: true, modelPrices: {} });
     else if (edit === "Chat override") await save({ ...configuration, chatCompletions: { ...chat, instructionRole: "system" } });
     else await apiProviderGraph(pool, credentialSecret).runtime.storeCredential(ownerUserId, profile.id, "rotated-test-key");
     await runGenerationJob(pool, `memory-edits-${randomUUID()}`, 30, credentialSecret);
@@ -331,6 +332,18 @@ integration("response-contract composed generation workflow", () => {
     expect(result.rows[0]).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible", result_turn_id: null });
     expect(completions).toHaveLength(callsBefore);
     expect(await authoritySnapshot(campaignId)).toEqual(before);
+  });
+
+  it.each([true, false])("accepts equivalent implicit and explicit Legacy defaults during Auto discovery, initially implicit=%s", async implicit => {
+    const settings = (omit: boolean) => ({ textResponseFormatPolicy: "auto", ...(omit ? {} : { chatCompletions: { preset: "legacy" } }) });
+    const { job, save } = await queueStoryMemory("openai_compatible", settings(implicit), true);
+    await save(settings(!implicit));
+    const before = completions.length;
+    await runGenerationJob(pool, randomUUID(), 30, credentialSecret);
+    const result = await pool.query("SELECT status,error_code,result_turn_id FROM generation_jobs WHERE id=$1", [job.id]);
+    expect(result.rows[0]).toMatchObject({ status: "completed", error_code: null, result_turn_id: expect.any(String) });
+    expect(completions).toHaveLength(before + 1);
+    expect(JSON.parse(completions[before]!)).toMatchObject({ max_tokens: 4096 });
   });
 
   it.each([undefined, { preset: "modern", streamUsageOption: true }])(
@@ -347,6 +360,9 @@ integration("response-contract composed generation workflow", () => {
         configuration: profile.configuration, enabled: true, encryptedCredential: null
       })) };
       basis.routeBasisHash = textExecutionRouteBasisHash(basis);
+      const matchesPreview = () => withTransaction(pool, client =>
+        matchesSavedProviderRevision(client, ownerUserId, profile.id, basis.profileRevision));
+      expect(await matchesPreview()).toBe(true);
       const historical = await pool.query(`INSERT INTO generation_jobs
         SELECT (jsonb_populate_record(j, jsonb_build_object('id', gen_random_uuid(), 'idempotency_key', gen_random_uuid(),
           'status', 'queued', 'orchestration_private', jsonb_set(orchestration_private, '{textExecutionRouteBasis}', $2::jsonb)))).*
@@ -356,6 +372,8 @@ integration("response-contract composed generation workflow", () => {
       await runGenerationJob(pool, `historical-chat-${randomUUID()}`, 30, credentialSecret);
       const result = await pool.query("SELECT status,error_code,result_turn_id FROM generation_jobs WHERE id=$1", [historicalId]);
       expect(result.rows[0]).toMatchObject({ status: "completed", error_code: null, result_turn_id: expect.any(String) });
+      await apiProviderGraph(pool, credentialSecret).runtime.storeCredential(ownerUserId, profile.id, "rotated-test-key");
+      expect(await matchesPreview()).toBe(false);
     }
   );
 

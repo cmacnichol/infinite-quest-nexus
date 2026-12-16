@@ -15,6 +15,9 @@ describe("frozen cast generation protocol", () => {
     const castSnapshot = { ...oldSnapshot, castContext: true, contextProtocol: "current-continuity-v4", promptProtocol: "story-v17-campaign-cast" };
     expect(storyMemoryPolicySnapshotSchema.parse(castSnapshot)).toEqual(castSnapshot);
     expect(storyMemoryPolicySnapshotSchema.parse(oldSnapshot)).toEqual(oldSnapshot);
+    const bound = { ...oldSnapshot, providerAuthorityRevision: "b".repeat(64) };
+    expect(storyMemoryPolicySnapshotSchema.parse(bound)).toEqual(bound);
+    expect(storyMemoryPolicySnapshotSchema.safeParse({ ...oldSnapshot, providerAuthorityRevision: "invalid" }).success).toBe(false);
     for (const invalid of [{ ...oldSnapshot, castContext: true }, { ...castSnapshot, castContext: undefined },
       { ...castSnapshot, promptProtocol: oldSnapshot.promptProtocol }, { ...castSnapshot, contextProtocol: oldSnapshot.contextProtocol }]) {
       expect(storyMemoryPolicySnapshotSchema.safeParse(invalid).success).toBe(false);

@@ -3,6 +3,15 @@ import { sha256Hex } from "./hash.js";
 
 type RouteConfiguration = Readonly<Record<string, unknown>>;
 
+/** Older jobs hashed the exact Chat representation stored with the profile. */
+export function matchesProfileRevision(provider: Readonly<{
+  executionRevision?: string;
+  historicalExecutionRevision?: string;
+}>, revision: string): boolean {
+  return Boolean(provider.executionRevision)
+    && (provider.executionRevision === revision || provider.historicalExecutionRevision === revision);
+}
+
 /** An explicit choice supersedes the streamingSupport alias on imported profiles. */
 export function providerStreamingEnabled(configuration: RouteConfiguration): boolean {
   return typeof configuration.streaming === "boolean" ? configuration.streaming : configuration.streamingSupport === true;
