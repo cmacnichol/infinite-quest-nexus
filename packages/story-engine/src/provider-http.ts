@@ -1,4 +1,4 @@
-import { permanentProviderRejection } from "./provider-failure-diagnostics.js";
+import { permanentProviderRejection, parseProviderRejection, rejectionSummary } from "./provider-failure-diagnostics.js";
 import { logger } from "../../logger/src/index.js";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
@@ -361,15 +361,14 @@ export async function checkedJson(
   } finally {
     idle?.stop();
   }
-  let data: Record<string, any> = {};
-  let malformed = false;
-  try { data = text ? JSON.parse(text) as Record<string, any> : {}; } catch { malformed = true; }
   if (!response.ok) {
-    const message = String(data?.error?.message || data?.error || text || response.statusText).slice(0, 2000);
-    const failure = providerHttpError(response, `Provider request failed (${response.status}): ${message}`);
+    const { data, providerFailure } = parseProviderRejection(response, text);
+    const failure = Object.assign(providerHttpError(response, rejectionSummary(providerFailure)), { providerFailure });
     if (data?.error?.code === "invalid_api_key" || data?.error?.type === "authentication_error") failure.authenticationRejected = true;
     throw failure;
   }
-  if (requireJson && malformed) throw new Error("Provider returned malformed JSON for the prepared response contract.");
-  return data;
+  try { return text ? JSON.parse(text) as Record<string, any> : {}; } catch {
+    if (requireJson) throw new Error("Provider returned malformed JSON for the prepared response contract.");
+    return {};
+  }
 }

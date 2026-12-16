@@ -305,10 +305,10 @@ async function run(profile: TextProviderProfile, stream: string) {
 }
 
 describe("a Chat Completions stream that fails after it began", () => {
-  it("fails with the provider's message and code when a chunk carries an error object", async () => {
+  it("reports the upstream status without copying an error chunk's message", async () => {
     const { error, shown } = await run(openRouter, OPENROUTER_ERROR);
     expect(error).toMatchObject({ name: "ProviderHttpError", statusCode: 502,
-      message: "Provider stream failed: Provider disconnected unexpectedly (502)" });
+      message: "Provider stream failed, HTTP 200, upstream 502. The provider is temporarily unavailable." });
     // The narration already shown stays with the failure, as it does for a broken connection.
     expect(shown).toBe("The door opens");
     expect(error).toMatchObject({ partialContent: "The door opens", responseId: "gen-1", returnedModel: "vendor/model-a",
@@ -317,17 +317,17 @@ describe("a Chat Completions stream that fails after it began", () => {
 
   it("keeps the status of a rate limit sent inside the stream", async () => {
     const { error } = await run(openRouter, OPENROUTER_RATE_LIMIT);
-    expect(error).toMatchObject({ statusCode: 429, message: "Provider stream failed: Rate limit exceeded: free-models-per-min (429)" });
+    expect(error).toMatchObject({ statusCode: 429, message: "Provider stream failed, HTTP 200, upstream 429. The provider rate limit was reached." });
   });
 
   it("reports a named code, and treats it as an upstream failure", async () => {
     const { error } = await run(openRouter, OPENROUTER_NAMED_CODE);
-    expect(error).toMatchObject({ statusCode: 502, message: "Provider stream failed: Upstream idle timeout (server_error)" });
+    expect(error).toMatchObject({ statusCode: 502, message: "Provider stream failed, HTTP 200. The provider is temporarily unavailable. (server_error)" });
   });
 
   it("fails when a choice finishes with the reason \"error\" and no error object", async () => {
     const { error } = await run(compatible, FINISH_ERROR_ONLY);
-    expect(error).toMatchObject({ statusCode: 502, message: "Provider stream failed: The provider reported an error.", partialContent: "The door " });
+    expect(error).toMatchObject({ statusCode: 502, message: "Provider stream failed, HTTP 200.", partialContent: "The door " });
   });
 
   it("treats a stream that closes without a finish reason or [DONE] as incomplete", async () => {
@@ -377,7 +377,7 @@ describe("an LM Studio native stream that fails after it began", () => {
   it("fails on an error event, though chat.end still follows it", async () => {
     const { error, shown } = await run(lmStudio, LMSTUDIO_ERROR);
     expect(error).toMatchObject({ name: "ProviderHttpError", statusCode: 502,
-      message: "Provider stream failed: \"model\" is required (missing_required_parameter)", partialContent: "The door opens" });
+      message: "Provider stream failed, HTTP 200. The provider rejected a request parameter. (invalid_request, missing_required_parameter)", partialContent: "The door opens" });
     expect(shown).toBe("The door opens");
   });
 
@@ -424,7 +424,7 @@ describe("an Anthropic Messages stream", () => {
     const result = await run(anthropic, MESSAGES_STREAMS["overload error event"]!);
     expect(result.value).toBeUndefined();
     expect(result.error).toMatchObject({
-      statusCode: 529, routeFailureReason: "provider_unavailable", message: "Provider stream failed: Overloaded (overloaded_error)",
+      statusCode: 529, routeFailureReason: "provider_unavailable", message: "Provider stream failed, HTTP 200. The provider is temporarily unavailable. (overloaded_error)",
       partialContent: "The door opens", providerResponseId: "msg_01", observedUsage: { inputTokens: 25, outputTokens: 1, totalTokens: 26 }
     });
     expect(result.shown).toBe("The door opens");
@@ -432,7 +432,7 @@ describe("an Anthropic Messages stream", () => {
 
   it("reports a rate limit inside a stream as a rate limit", async () => {
     const result = await run(anthropic, MESSAGES_OPENING + messages("error", { error: { type: "rate_limit_error", message: "Too many requests." } }));
-    expect(result.error).toMatchObject({ statusCode: 429, message: "Provider stream failed: Too many requests. (rate_limit_error)" });
+    expect(result.error).toMatchObject({ statusCode: 429, message: "Provider stream failed, HTTP 200. The provider rate limit was reached. (rate_limit_error)" });
     expect(result.error).not.toHaveProperty("routeFailureReason");
   });
 
@@ -612,7 +612,7 @@ describe("an OpenAI Responses stream", () => {
     const result = await run(openAi, RESPONSES_STREAMS["failed"]!);
     expect(result.value).toBeUndefined();
     expect(result.error).toMatchObject({ statusCode: 500, routeFailureReason: "provider_unavailable", partialContent: "The door opens",
-      providerResponseId: "resp_123", message: "Provider response failed: The model failed to generate a response. (server_error)" });
+      providerResponseId: "resp_123", message: "Provider stream failed, HTTP 200. The provider is temporarily unavailable. (server_error)" });
     expect(result.shown).toBe("The door opens");
   });
 
@@ -621,14 +621,14 @@ describe("an OpenAI Responses stream", () => {
     for (const stream of [RESPONSES_STREAMS["error event and the stream ends"]!, RESPONSES_STREAMS["error event and the stream ends"]! + failed]) {
       const result = await run(openAi, stream);
       expect(result.error).toMatchObject({ name: "ProviderHttpError", statusCode: 502, partialContent: "The door opens",
-        responseId: "resp_123", message: "Provider stream failed: Something went wrong (ERR_SOMETHING)" });
+        responseId: "resp_123", message: "Provider stream failed, HTTP 200." });
       expect(result.shown).toBe("The door opens");
     }
   });
 
   it("reports a rate limit inside a stream as a rate limit", async () => {
     const result = await run(openAi, RESPONSES_OPENING + responses("error", { code: "rate_limit_exceeded", message: "Too many requests.", param: null }));
-    expect(result.error).toMatchObject({ statusCode: 429, message: "Provider stream failed: Too many requests. (rate_limit_exceeded)" });
+    expect(result.error).toMatchObject({ statusCode: 429, message: "Provider stream failed, HTTP 200. The provider rate limit was reached. (rate_limit_exceeded)" });
     expect(result.error).not.toHaveProperty("routeFailureReason");
   });
 

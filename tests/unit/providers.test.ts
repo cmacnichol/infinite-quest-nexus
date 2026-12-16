@@ -1105,7 +1105,8 @@ describe("text provider adapters", () => {
     }
 
     expect(thrownError).toBeInstanceOf(Error);
-    expect((thrownError as Error).message).toContain("Internal Server Error - Invalid JSON [");
+    expect((thrownError as Error).message).toContain("HTTP 500");
+    expect((thrownError as Error).message).not.toContain("Invalid JSON");
     expect((thrownError as any).statusCode).toBe(500);
   });
 
@@ -1947,6 +1948,11 @@ describe("Anthropic Messages", () => {
       });
   });
 
+  it("does not repeat an unrecognized Anthropic termination reason", async () => {
+    await expect(callTextProvider(anthropic, request, answer(message({ stop_reason: "private prompt" }))))
+      .rejects.toMatchObject({ statusCode: 502, message: "Provider stopped before the response completed." });
+  });
+
   it.each(["pause_turn", "tool_use", ""])("fails a response that stopped with '%s' before it completed", async (stop_reason) => {
     await expect(callTextProvider(anthropic, request, answer(message({ stop_reason }))))
       .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("stopped before the response completed") });
@@ -1958,8 +1964,8 @@ describe("Anthropic Messages", () => {
       { status: 429, headers: { "retry-after": "7" } })).catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(ProviderHttpError);
     expect(thrown).toMatchObject({
-      statusCode: 429, retryAfterMs: 7_000, providerResponseId: "req_02",
-      message: "Provider request failed (429): Too many requests. (rate_limit_error)"
+      statusCode: 429, retryAfterMs: 7_000, providerRequestId: "req_02",
+      message: "Provider request failed, HTTP 429. The provider rate limit was reached. (rate_limit_error)"
     });
     expect(thrown).not.toHaveProperty("routeFailureReason");
   });
@@ -1968,19 +1974,26 @@ describe("Anthropic Messages", () => {
     "reports status %i as a provider that is unavailable", async (status, type) => {
       await expect(callTextProvider(anthropic, request, answer(
         { type: "error", error: { type, message: "Try again." } }, { status, headers: { "retry-after": "3", "request-id": "req_03" } })))
-        .rejects.toMatchObject({ statusCode: status, retryAfterMs: 3_000, routeFailureReason: "provider_unavailable", providerResponseId: "req_03" });
+        .rejects.toMatchObject({ statusCode: status, retryAfterMs: 3_000, routeFailureReason: "provider_unavailable", providerRequestId: "req_03" });
     });
 
   it.each([[401, "authentication_error"], [404, "not_found_error"], [400, "invalid_request_error"]])(
-    "reports status %i with the provider's message", async (status, type) => {
+    "reports status %i with a recognized provider reason", async (status, type) => {
       await expect(callTextProvider(anthropic, request, answer({ type: "error", error: { type, message: "Rejected." } }, { status })))
-        .rejects.toMatchObject({ statusCode: status, retryAfterMs: null, message: `Provider request failed (${status}): Rejected. (${type})` });
+        .rejects.toMatchObject({ statusCode: status, retryAfterMs: null, message: expect.stringContaining(`(${type})`), providerFailure: { httpStatus: status } });
     });
+
+  it("keeps the Anthropic request ID when the response body fails before a message ID is available", async () => {
+    const transport = createTestProviderTransport(async () => new Response("{", { headers: { "request-id": "req_broken" } }));
+    const failure = await callTextProvider(anthropic, request, transport).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ providerRequestId: "req_broken" });
+    expect(failure).not.toHaveProperty("providerResponseId");
+  });
 
   it("reports an error body that is not JSON", async () => {
     const transport = createTestProviderTransport((async () => new Response("upstream gateway failure", { status: 502 })) as typeof fetch);
     await expect(callTextProvider(anthropic, request, transport))
-      .rejects.toMatchObject({ statusCode: 502, message: "Provider request failed (502): upstream gateway failure" });
+      .rejects.toMatchObject({ statusCode: 502, message: "Provider request failed, HTTP 502. The provider is temporarily unavailable." });
   });
 
   it("lists every page of the provider's models with their context windows", async () => {
@@ -2147,6 +2160,12 @@ describe("OpenAI Responses", () => {
       .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("stopped before the response completed (incomplete:") });
   });
 
+  it.each([{ status: "private prompt" }, { status: "incomplete", incomplete_details: { reason: "private prompt" } }])(
+    "keeps unrecognized OpenAI termination metadata out of the failure", async fields => {
+      await expect(callTextProvider(openAi, request, answer(reply(fields))))
+        .rejects.toMatchObject({ statusCode: 502, message: expect.not.stringContaining("private prompt") });
+    });
+
   it.each(["in_progress", "queued", "cancelled", ""])("fails a response with status '%s'", async (status) => {
     await expect(callTextProvider(openAi, request, answer(reply({ status }))))
       .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("stopped before the response completed") });
@@ -2158,7 +2177,7 @@ describe("OpenAI Responses", () => {
         status: "failed", output: [], usage: null, error: { code, message: "The model failed to generate a response." }
       }))).catch((error: unknown) => error);
       expect(thrown).toBeInstanceOf(ProviderHttpError);
-      expect(thrown).toMatchObject({ statusCode, message: code === "invalid_prompt" ? expect.stringMatching(/prompt/) : `Provider response failed: The model failed to generate a response. (${code})`, providerResponseId: "resp_01" });
+      expect(thrown).toMatchObject({ statusCode, message: code === "invalid_prompt" ? expect.stringMatching(/prompt/) : expect.stringContaining(`(${code})`), providerResponseId: "resp_01" });
       expect((thrown as { routeFailureReason?: string }).routeFailureReason).toBe(routeFailureReason);
       expect(thrown).not.toHaveProperty("observedUsage");
     });
@@ -2170,7 +2189,7 @@ describe("OpenAI Responses", () => {
     expect(thrown).toBeInstanceOf(ProviderHttpError);
     expect(thrown).toMatchObject({
       statusCode: 429, retryAfterMs: 7_000, providerRequestId: "req_02",
-      message: "Provider request failed (429): Your request rate increased too quickly. (rate_limit_error, slow_down)"
+      message: "Provider request failed, HTTP 429. The provider rate limit was reached. (rate_limit_error, slow_down)"
     });
     expect(thrown).not.toHaveProperty("routeFailureReason");
   });
@@ -2183,17 +2202,17 @@ describe("OpenAI Responses", () => {
     });
 
   it.each([[401, "invalid_request_error", "invalid_api_key"], [404, "invalid_request_error", "model_not_found"], [400, "invalid_request_error", null]])(
-    "reports status %i with the provider's message", async (status, type, code) => {
+    "reports status %i with a recognized provider reason", async (status, type, code) => {
       const thrown = await callTextProvider(openAi, request, answer({ error: { message: "Rejected.", type, param: null, code } }, { status }))
         .catch((error: unknown) => error);
-      expect(thrown).toMatchObject({ statusCode: status, retryAfterMs: null, message: `Provider request failed (${status}): Rejected. (${[type, code].filter(Boolean).join(", ")})` });
+      expect(thrown).toMatchObject({ statusCode: status, retryAfterMs: null, message: expect.stringContaining(`(${[type, code].filter(Boolean).join(", ")})`), providerFailure: { httpStatus: status } });
       expect(thrown).not.toHaveProperty("routeFailureReason");
     });
 
   it("reports an error body that is not JSON", async () => {
     const transport = createTestProviderTransport((async () => new Response("upstream gateway failure", { status: 502 })) as typeof fetch);
     await expect(callTextProvider(openAi, request, transport))
-      .rejects.toMatchObject({ statusCode: 502, message: "Provider request failed (502): upstream gateway failure" });
+      .rejects.toMatchObject({ statusCode: 502, message: "Provider request failed, HTTP 502. The provider is temporarily unavailable." });
   });
 
   it("refuses a version 1 response contract", async () => {

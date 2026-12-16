@@ -1,7 +1,7 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
 import { resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
-import { providerBaseUrlSchema } from "@infinite-quest/client-core";
+import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
 
 export function mountProviderEditor(root, ports) {
@@ -309,6 +309,11 @@ export function mountProviderEditor(root, ports) {
 
   function inventoryFailure(error) {
     switch (error?.domainCode) {
+      case "provider_request_rejected": {
+        const message = providerRejectionMessage(error.details?.rejection);
+        const status = error.details?.httpStatus;
+        return message && Number.isInteger(status) && status >= 400 && status <= 599 ? "HTTP " + status + ". " + message : "";
+      }
       case "model_list_forbidden": return "Access to the model list is forbidden (HTTP 403).";
       case "model_list_not_found": return "The model list endpoint was not found (HTTP 404).";
       case "invalid_model_list": return "The provider returned an invalid model list.";

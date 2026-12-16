@@ -2,7 +2,7 @@ import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../..
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
 import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
-import { captureOpenRouterErrorType, captureProviderFailure, permanentProviderRejection } from "../../provider-failure-diagnostics.js";
+import { captureOpenRouterErrorType, captureProviderFailure, permanentProviderRejection, rejectionSummary } from "../../provider-failure-diagnostics.js";
 import { checkedJson, permanentProviderError, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
 import { PreparedResponseContractError, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
@@ -160,16 +160,14 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       prepared = withoutFormat();
       response = await send(prepared);
     } else {
-      providerFailure = capture("http_error", parsed, bodyStatus);
+      providerFailure = capture("http_error", bodyStatus === "malformed" ? text : parsed, bodyStatus);
       evidence = { ...responseContractEvidence(response, parsed), diagnosticCode: classifyResponseFormatFailure(response.status, parsed) };
       if (request.responseContract) {
-        const error = providerHttpError(response, `Provider request failed (${response.status}).`);
+        const error = providerHttpError(response, rejectionSummary(providerFailure));
         Object.assign(error, { providerFailure, schemaRejected: schemaRejected(response.status, parsed), responseFormatDiagnosticCode: evidence.diagnosticCode, ...evidence });
         throw error;
       }
-      const data = parsed as Record<string, any>;
-      const message = String(data.error?.message || data.error || text || response.statusText).slice(0, 2000);
-      const failure = providerHttpError(response, `Provider request failed (${response.status}): ${message}`);
+      const failure = providerHttpError(response, rejectionSummary(providerFailure));
       Object.assign(failure, { providerFailure });
       throw failure;
     }
@@ -216,7 +214,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
         observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       const error = request.responseContract
         ? new Error("Provider returned an SSE error event for the prepared response contract.")
-        : streamFailureError(sseError);
+        : streamFailureError(sseError, providerFailure);
       Object.assign(error, {
         ...evidence, providerFailure,
         ...(request.responseContract ? { responseFormatDiagnosticCode: classifyResponseFormatFailure(200, sseError) } : {}),

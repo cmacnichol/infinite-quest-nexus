@@ -1,5 +1,5 @@
 import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
-import { projectProviderFailureEvidence } from "../../../packages/contracts/src/provider-failure.js";
+import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
 import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
@@ -5361,6 +5361,7 @@ async function executeLoadedGeneration(
         providerFailureHttpStatus: failureDiagnostic.providerFailure.httpStatus,
         providerFailureUpstreamStatus: failureDiagnostic.providerFailure.upstreamStatus,
         providerFailureReason: failureDiagnostic.providerFailure.reason,
+        providerFailureExplanation: providerRejectionMessage(failureDiagnostic.providerFailure.rejection),
         providerFailureLimitSource: failureDiagnostic.providerFailure.limitSource,
         providerFailureUpstreamCode: failureDiagnostic.providerFailure.upstreamCode,
         providerFailureRetryAfterMs: failureDiagnostic.providerFailure.retryAfterMs,

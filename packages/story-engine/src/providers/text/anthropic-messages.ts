@@ -1,3 +1,4 @@
+import { parseProviderRejection, responseFailureEvidence, rejectionSummary } from "../../provider-failure-diagnostics.js";
 import { decodeAnthropicWireOutput, validAnthropicOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { ProviderHttpError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
@@ -35,14 +36,13 @@ async function failure(response: Response): Promise<Error> {
   const idle = responseIdleLimit(response);
   try { text = await readBoundedResponseText(response, MAX_PROVIDER_JSON_RESPONSE_BYTES, idle?.touch); } catch { /* The status alone is reported. */ }
   finally { idle?.stop(); }
-  let data: Record<string, any> = {};
-  try { data = text ? JSON.parse(text) as Record<string, any> : {}; } catch { /* A body that is not JSON is reported as text. */ }
+  const { data, providerFailure } = parseProviderRejection(response, text);
   const type = typeof data.error?.type === "string" ? data.error.type : "";
   const message = String(data.error?.message || text || response.statusText).slice(0, 2000);
-  const error = providerHttpError(response, `Provider request failed (${response.status}): ${message}${type ? ` (${type})` : ""}`);
+  const error = providerHttpError(response, rejectionSummary(providerFailure));
   const requestId = safeResponseIdentity(data.request_id) ?? safeResponseIdentity(response.headers.get("request-id"));
   return Object.assign(error, {
-    ...(requestId ? { providerResponseId: requestId } : {}),
+    providerFailure, providerRequestId: requestId,
     // Anthropic rejects a schema it cannot use with an invalid-request error that names the schema.
     ...(response.status === 400 && /schema|output_config|grammar|compil/i.test(message) ? { responseFormatDiagnosticCode: "provider_schema_unsupported" } : {}),
     ...(response.status === 529 || response.status === 500 || response.status === 504 || type === "overloaded_error"
@@ -57,12 +57,11 @@ const STREAM_ERROR_STATUS: Readonly<Record<string, number>> = {
 };
 
 /** The failure an `error` event reports after the response began. */
-function streamFailure(event: Record<string, any>): Error {
+function streamFailure(event: Record<string, any>, response: Response, emittedOutput: boolean): Error {
   const type = typeof event.error?.type === "string" ? event.error.type.slice(0, 100) : "";
-  const message = typeof event.error?.message === "string" && event.error.message.trim()
-    ? event.error.message.trim().slice(0, 2000) : "The provider reported an error.";
-  const status = STREAM_ERROR_STATUS[type] ?? 502;
-  return Object.assign(new ProviderHttpError(status, null, `Provider stream failed: ${message}${type ? ` (${type})` : ""}`),
+  const status = Object.hasOwn(STREAM_ERROR_STATUS, type) ? STREAM_ERROR_STATUS[type]! : 502;
+  const providerFailure = responseFailureEvidence(response, event, "parsed", "sse_error", emittedOutput);
+  return Object.assign(new ProviderHttpError(status, null, rejectionSummary(providerFailure), providerFailure),
     status === 529 || status === 500 || status === 504 ? { routeFailureReason: "provider_unavailable" } : {});
 }
 
@@ -110,7 +109,7 @@ export async function callAnthropicMessages(profile: TextProviderProfile, reques
     // A contract failure carries the prepared request and what the provider reported, for durable recovery.
     const source = error && typeof error === "object" ? error as Record<string, any> : {};
     throw new PreparedResponseContractError(error, prepared, {
-      responseId: safeResponseIdentity(source.responseId) ?? safeResponseIdentity(source.providerResponseId),
+      responseId: safeResponseIdentity(source.responseId),
       returnedModel: safeObservedIdentity(source.returnedModel),
       partialContent: typeof source.partialContent === "string" ? source.partialContent : "",
       diagnosticCode: source.responseFormatDiagnosticCode ?? source.diagnosticCode ?? null,
@@ -122,11 +121,24 @@ export async function callAnthropicMessages(profile: TextProviderProfile, reques
 async function sendAnthropicMessages(
   profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport, prepared: PreparedProviderRequest
 ): Promise<ProviderResult> {
-  const url = anthropicMessagesWire.endpoint(profile);
   // For a streamed request the profile's request timeout is an idle limit; otherwise it limits the whole request.
   const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
   await reportResponseHeaders(request, response);
   if (!response.ok) throw await failure(response);
+  try {
+    return await readAnthropicMessage(profile, request, response, prepared);
+  } catch (error) {
+    // The request ID is available even when decoding fails before the message starts.
+    const providerRequestId = safeResponseIdentity(response.headers.get("request-id"));
+    if (providerRequestId && error instanceof Error) Object.assign(error, { providerRequestId });
+    throw error;
+  }
+}
+
+async function readAnthropicMessage(
+  profile: TextProviderProfile, request: ProviderRequest, response: Response, prepared: PreparedProviderRequest
+): Promise<ProviderResult> {
+  const url = anthropicMessagesWire.endpoint(profile);
   let data: Record<string, any>;
   if (request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
     // The events are also kept here, so a stream that breaks while it is read still reports its id and usage.
@@ -157,7 +169,7 @@ async function sendAnthropicMessages(
     data = streamedMessage(records, content);
     const reportedError = records.find((record) => record.type === "error");
     if (reportedError || !terminalSignal) {
-      throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), evidence());
+      throw Object.assign(reportedError ? streamFailure(reportedError, response, Boolean(content)) : incompleteStreamError(), evidence());
     }
   } else {
     data = await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
@@ -174,8 +186,8 @@ async function sendAnthropicMessages(
     throw Object.assign(new Error("The provider refused the request."), { ...evidence, routeFailureReason: "refusal", diagnosticCode: "provider_refusal" });
   }
   if (stopReason !== "end_turn" && stopReason !== "stop_sequence" && stopReason !== "max_tokens" && stopReason !== "model_context_window_exceeded") {
-    throw Object.assign(new ProviderHttpError(502, null,
-      `Provider stopped before the response completed${stopReason ? ` (${stopReason.slice(0, 100)})` : ""}.`), evidence);
+    const detail = stopReason === "pause_turn" || stopReason === "tool_use" ? " (" + stopReason + ")" : "";
+    throw Object.assign(new ProviderHttpError(502, null, "Provider stopped before the response completed" + detail + "."), evidence);
   }
   const returned = safeObservedIdentity(data.model);
   const outputLimited = stopReason === "max_tokens" || stopReason === "model_context_window_exceeded";

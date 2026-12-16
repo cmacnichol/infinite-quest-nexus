@@ -13,7 +13,7 @@ import type {
   ProviderRuntimeLeasePort
 } from "../../../packages/application/src/providers/index.js";
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
-import { modelAdvisories, normalizeTextSelection, withoutModelPrices, type TextModelSelection } from "@infinite-quest/contracts";
+import { modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type TextModelSelection } from "@infinite-quest/contracts";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
   loadPrivateProviderCredentialRow,
@@ -31,6 +31,7 @@ import {
   discoverOpenRouterPresets,
   encryptCredential,
   pollImageProvider,
+  ProviderHttpError,
   ProviderModelInventoryError,
   submitImageProvider,
   type EmbeddingResult,
@@ -130,6 +131,18 @@ export type RuntimeProviderAdapter = Readonly<{
   resolveCandidatePresetWithCredential(candidate: ProviderCandidate, slug: string, credential: string | null, signal?: AbortSignal): Promise<ProviderPresetDetail>;
   presetSaveAuthoritySnapshot(ownerUserId: string, providerProfileId: string, lock: boolean): Promise<Readonly<{ candidate: ProviderCandidate; hasCredential: boolean; readSavedCredential(): string | null; revision: string }> | null>;
 }>;
+
+function inventoryFailure(error: unknown, role: ProviderRole): Error {
+  if (error instanceof ProviderModelInventoryError) return error;
+  const message = "Provider model inventory is unavailable.";
+  // Keep the gateway status and generic message for other callers. Only editor checks
+  // project the validated rejection and original HTTP status from this fresh error.
+  if ((role === "text" || role === "intent") && error instanceof ProviderHttpError) {
+    const evidence = projectProviderFailureEvidence(error.providerFailure);
+    if (evidence?.rejection) return new ProviderHttpError(502, null, message, evidence);
+  }
+  return Object.assign(new Error(message), { statusCode: 502 });
+}
 
 function diagnostic(error: unknown): ProviderHealthDiagnosticCode {
   if (error instanceof ProviderModelInventoryError) return "invalid_response";
@@ -328,8 +341,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           outcome: "failed",
           diagnosticCode: diagnostic(error)
         });
-        if (error instanceof ProviderModelInventoryError) throw error;
-        throw Object.assign(new Error("Provider model inventory is unavailable."), { statusCode: 502 });
+        throw inventoryFailure(error, request.providerRole);
       }
     },
     discoverCandidateModels: (candidate) => discoverCandidateModels(candidate, null),
@@ -400,8 +412,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
         }))
       };
     } catch (error) {
-      if (error instanceof ProviderModelInventoryError) throw error;
-      throw Object.assign(new Error("Provider model inventory is unavailable."), { statusCode: 502 });
+      throw inventoryFailure(error, candidate.providerRole);
     }
   }
 
