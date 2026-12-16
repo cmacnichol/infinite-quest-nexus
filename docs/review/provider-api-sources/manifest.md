@@ -71,7 +71,7 @@ Pages 1–3 describe case-insensitive routing headers. Requests rejected before 
 | `response_format` passthrough | The gateway may translate or repair requests (pages 1, 7). | Preservation of JSON mode, strict JSON Schema or any specific schema keyword across providers. |
 | `cache_control` passthrough | Session affinity can help caching (page 2). | Preservation of caller-supplied breakpoints, scope or TTL. |
 
-For Nexus, verify schema behavior per concrete route, operation and delivery mode under [0053-native-wire-dialects.md](../../architecture/0053-native-wire-dialects.md). Keep catalog prices and dashboard estimates out of the charge ledger under [0011-provider-reported-campaign-costs.md](../../architecture/0011-provider-reported-campaign-costs.md).
+For Nexus, verify schema behavior per concrete route, operation and delivery mode under [0053-native-wire-dialects.md](../../architecture/0053-native-wire-dialects.md). Keep dashboard estimates separate from recorded charges. See the pricing rules in [0011-provider-reported-campaign-costs.md](../../architecture/0011-provider-reported-campaign-costs.md).
 
 ## 4. Retries, streaming and Autofix
 
