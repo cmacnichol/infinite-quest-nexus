@@ -32,6 +32,7 @@ export type OpenAiSmokeInput = Readonly<{
   operations: readonly ProviderOutputSchemaOperationV2[];
   /** The streaming setting of the profile the records are for. It is part of the route configuration a record binds. */
   profileStreaming: boolean;
+  schemaPolicy?: "required" | "legacy";
   /** Routes the repeated turn to one prompt cache. A new key for each run keeps an earlier run's cache out of the first turn. */
   promptCacheKey: string;
   transport: ProviderTransport;
@@ -67,7 +68,7 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
     contextWindowTokens: 128_000, maxOutputTokens: 8_192, temperature: 0, requestTimeoutMs: 180_000
   };
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
-  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: "required" });
+  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required" });
   const steps: OpenAiSmokeStep[] = [];
   const records: SchemaVerificationV2[] = [];
   const record = (name: string, streaming: boolean, status: OpenAiSmokeStep["status"], detail: string) => {

@@ -1,3 +1,4 @@
+import { openAiSmokePolicy } from "./lib/structured-output-probe.js";
 import { providerBaseUrlSchema } from "../packages/contracts/src/provider-endpoint.js";
 import { createProviderTransport } from "../packages/story-engine/src/providers.js";
 import { providerOutputSchemaOperationV2Schema } from "../packages/contracts/src/provider-output-schema.js";
@@ -13,6 +14,8 @@ const url = new URL(providerBaseUrlSchema.parse(baseUrl));
 const operations = filter.length === 1 && filter[0] === "none" ? []
   : filter.length ? filter.map(operation => providerOutputSchemaOperationV2Schema.parse(operation))
   : providerOutputSchemaOperationV2Schema.options;
+const policy = process.env.OPENAI_COMPATIBLE_SCHEMA_POLICY;
+const schemaPolicy = policy === "legacy" ? openAiSmokePolicy(policy, operations) : endpointSchemaPolicy(policy);
 const apiKey = process.env.OPENAI_COMPATIBLE_API_KEY;
 // The person names the server, so its address is allowed even when it is a private one.
 const transport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: [url.hostname] }) });
@@ -22,7 +25,7 @@ try {
     providerType: "openai_compatible", baseUrl, model, operations, transport,
     ...(apiKey ? { apiKey } : {}),
     // A record binds the streaming setting of the profile it is for.
-    schemaPolicy: endpointSchemaPolicy(process.env.OPENAI_COMPATIBLE_SCHEMA_POLICY),
+    schemaPolicy,
     profileStreaming: process.env.OPENAI_COMPATIBLE_STREAMING !== "false",
     report: step => process.stderr.write(`${label[step.status]} ${step.name} ${step.streaming ? "stream" : "nonstream"}: ${step.detail}\n`)
   });

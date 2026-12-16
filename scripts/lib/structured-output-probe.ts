@@ -169,6 +169,13 @@ function responseFor(operation: ProbeOperation): unknown {
     case "illustration_prompt_refinement": return { image_prompt: "A synthetic marker under neutral light." };
   }
 }
+/** Tracking always sends a schema, even when Story uses prompt-only JSON. Bind the saved Story policy. */
+export function openAiSmokePolicy(value: string | undefined, operations: readonly string[]): "required" | "legacy" {
+  if (value === undefined || value === "required") return "required";
+  if (value === "legacy" && operations.length === 1 && operations[0] === "cast_discovery") return "legacy";
+  throw new Error("Use required, or legacy for a cast_discovery-only check.");
+}
+
 export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?: string) {
   const pairs = schemaVersion !== undefined && sendsPairs(schemaVersion);
   const response = operation === "story" ? storyWireResponse(schemaVersion)

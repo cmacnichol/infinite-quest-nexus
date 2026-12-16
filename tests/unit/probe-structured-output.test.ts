@@ -29,6 +29,7 @@ import { runAnthropicSmoke } from "../../scripts/lib/anthropic-smoke.js";
 import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
 import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
+import { openAiSmokePolicy } from "../../scripts/lib/structured-output-probe.js";
 import { endpointSchemaPolicy, probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
 
@@ -522,7 +523,8 @@ describe("OpenAI smoke test", () => {
     });
     const transport = smokeTransport(fetcher as typeof fetch);
     try {
-      const result = await runOpenAiSmoke({ ...base, operations: ["cast_discovery"], transport });
+      const result = await runOpenAiSmoke({ ...base, operations: ["cast_discovery"], schemaPolicy: "legacy", transport });
+      expect(result.records[0]?.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "legacy" }));
       expect(result.steps.slice(4).map(step => step.status)).toEqual(["passed", "failed"]);
       expect(result.records).toMatchObject([{ castEvidence: true, schemaHash: openAiOutputSchemaVersions("cast_discovery")[0]!.schemaHash }]);
     } finally { await transport.close(); }
@@ -639,7 +641,8 @@ describe("endpoint smoke test", () => {
     } });
     const transport = smokeTransport(fetcher as typeof fetch);
     try {
-      const result = await probeEndpointSchemas({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: ["cast_discovery"], transport }, "required");
+      const result = await probeEndpointSchemas({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: ["cast_discovery"], transport }, "legacy");
+      for (const record of result.records) expect(record.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "legacy" }));
       expect(observed).toEqual([1, 2]);
       expect(result.records.map(record => record.schemaHash)).toEqual(supported.map(version =>
         getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + version).schemaHash));
@@ -648,6 +651,9 @@ describe("endpoint smoke test", () => {
   });
 
   it("defaults both smoke commands to Required and rejects unsupported policies", () => {
+    expect(openAiSmokePolicy("legacy", ["cast_discovery"])).toBe("legacy");
+    expect(() => openAiSmokePolicy("legacy", ["story", "cast_discovery"])).toThrow(/cast_discovery/);
+    expect(() => openAiSmokePolicy("auto", ["cast_discovery"])).toThrow(/required/);
     expect(endpointSchemaPolicy(undefined)).toBe("required");
     expect(endpointSchemaPolicy("required")).toBe("required");
     expect(endpointSchemaPolicy("auto")).toBe("auto");

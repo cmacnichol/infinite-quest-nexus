@@ -46,7 +46,7 @@ export type EndpointSmokeInput = Readonly<{
   operations: readonly ProviderOutputSchemaOperationV2[];
   /** The streaming setting of the profile the records are for. It is part of the route configuration a record binds. */
   profileStreaming: boolean;
-  schemaPolicy?: "required" | "auto";
+  schemaPolicy?: "required" | "auto" | "legacy";
   /** How long one request may take. A local server may load the model on the first request. */
   requestTimeoutMs?: number;
   transport: ProviderTransport;
@@ -112,7 +112,7 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
 }
 
 /** The standalone LM Studio verifier shares selection, validation and atomic publication with smoke tests. */
-export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "auto" | "required", includeLegacy = false): Promise<EndpointSmokeResult> {
+export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "auto" | "required" | "legacy", includeLegacy = false): Promise<EndpointSmokeResult> {
   return probeEndpoint({ ...input, schemaPolicy: policy }, true, includeLegacy);
 }
 
