@@ -1,3 +1,4 @@
+import { manifestSchemaPolicyIssue } from "../../../packages/contracts/src/text-response-format.js";
 import type {
   PromptCatalogKey,
   ProviderProfileInput,
@@ -125,7 +126,8 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
   const providerType = profile.providerType;
   const eligibilityV2 = capabilities.eligibilityV2;
   const useV2 = acceptsResponseContracts(providerType) && capabilities.nativeTextExecutionPlanAdmission && eligibilityV2
-    && effectiveSchemaPolicy(profile.configuration) === "required";
+    && (providerType === "manifest" ? profile.configuration.textResponseFormatPolicy === "required"
+      : effectiveSchemaPolicy(profile.configuration) === "required");
   const closure = useV2 ? responseContractInvocationClosureV2 : responseContractInvocationClosure;
   // Settings has no campaign. Show each Play Mode separately, with continuity review as optional evidence.
   const requirements = {
@@ -342,6 +344,11 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
       }
       assertProviderConfiguration(input.configuration, current.providerRole, current.providerType);
       const nextSelection = updatedSelection(current, input);
+      if (current.providerType === "manifest" && current.providerRole === "text") {
+        const issue = manifestSchemaPolicyIssue(nextSelection?.kind === "model" ? nextSelection.modelId : current.defaultModel,
+          (input.configuration ?? current.configuration).textResponseFormatPolicy);
+        if (issue) throw Object.assign(new Error(issue), { statusCode: 400 });
+      }
       const selectionChanged = nextSelection && current.textSelection
         ? selectionCompatibilityId(nextSelection) !== selectionCompatibilityId(current.textSelection)
         : false;

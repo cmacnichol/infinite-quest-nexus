@@ -35,6 +35,12 @@ export function isNamedManifestModel(model: string): boolean {
   return /^[a-z0-9_.:-]+\/[a-z0-9_./:-]+$/i.test(model) && !/(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(model);
 }
 
+export function manifestSchemaPolicyIssue(model: string, policy: unknown): string | undefined {
+  if (policy === "auto") return "Choose Legacy JSON or a verified named Manifest model with Required schemas.";
+  if (policy === "required" && !isNamedManifestModel(model)) return "Manifest automatic routing requires Legacy JSON. Select a named provider/model for Required schemas.";
+  return undefined;
+}
+
 /** Provider types that accept a version 2 response contract. */
 export const responseContractProviderTypeSchema = z.enum(["openrouter", "openai_compatible", "lmstudio", "anthropic", "openai", "manifest"]) satisfies z.ZodType<ResponseContractProviderType>;
 

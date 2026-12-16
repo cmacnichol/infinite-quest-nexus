@@ -78,6 +78,16 @@ describe("generation contracts", () => {
   });
 
   describe("providerProfileInputSchema", () => {
+    it("defaults Manifest to Legacy JSON and requires an explicit named model for strict schemas", () => {
+      const profile = { name: "Gateway", providerType: "manifest", baseUrl: "https://gateway.test/v1", defaultModel: "auto" };
+      const configuration = { textResponseFormatPolicy: "required" };
+      expect(providerProfileInputSchema.parse(profile).configuration.textResponseFormatPolicy).toBe("legacy");
+      expect(providerProfileInputSchema.safeParse({ ...profile, configuration }).success).toBe(false);
+      expect(providerProfileInputSchema.safeParse({ ...profile, defaultModel: "upstream/writer", configuration }).success).toBe(true);
+      expect(providerProfileInputSchema.safeParse({ ...profile, defaultModel: "upstream/writer",
+        configuration: { textResponseFormatPolicy: "auto" } }).success).toBe(false);
+    });
+
     it("accepts valid input with minimum required fields and applies defaults", () => {
       const input = {
         name: "My Provider",
