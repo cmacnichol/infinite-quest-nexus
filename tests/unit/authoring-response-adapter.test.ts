@@ -3,6 +3,7 @@ import { z } from "zod";
 import { logger } from "../../packages/logger/src/index.js";
 import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
 import {
+  callTextProvider,
   ProviderHttpError,
   ProviderTransportError,
   type ProviderResult
@@ -368,6 +369,25 @@ describe("runAuthoringResponse", () => {
       .rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_rejected", retryable: false } });
     expect(request).toHaveBeenCalledOnce();
     expect(delay).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["content_filter", "authoring_provider_rejected", 1],
+    [502, "authoring_provider_unavailable", 2]
+  ] as const)("distinguishes Chat SSE %s from other failures before authoring retries", async (code, expected, calls) => {
+    const fetch = vi.fn(async () => new Response("data: " + JSON.stringify({ error: { code } }) + "\n\ndata: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } }));
+    const request = () => callTextProvider({
+      providerType: "openai_compatible", model: "test", baseUrl: "https://provider.example/v1",
+      contextWindowTokens: 16_000, maxOutputTokens: 4_096, temperature: 0
+    }, { input: "i", systemPrompt: "s", onChunk: vi.fn() }, {
+      fetch, validateSdkEndpoint: async () => undefined, close: async () => undefined
+    });
+    const delay = vi.fn();
+    await expect(runAuthoringResponse({ stage: "world", request, parse: JSON.parse, delay }))
+      .rejects.toMatchObject({ authoringFailure: { code: expected } });
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    expect(delay).toHaveBeenCalledTimes(calls - 1);
   });
 
   it("neither retries nor repairs a refusal from the Chat Completions adapter", async () => {

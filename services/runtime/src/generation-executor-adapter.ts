@@ -5360,7 +5360,9 @@ async function executeLoadedGeneration(
     try {
       failed = await repository.markFailed({
         ...scope,
-        errorCode: responseContractDiagnostic ?? PUBLIC_GENERATION_FAILURE_CODE,
+        // Direct Legacy JSON calls carry a refusal without a prepared response contract.
+        errorCode: responseContractDiagnostic ?? (failureDiagnostic.code === "provider_refusal"
+          ? failureDiagnostic.code : PUBLIC_GENERATION_FAILURE_CODE),
         errorMessage: PUBLIC_GENERATION_FAILURE_MESSAGE,
         recoveryMetadata: transportError ? { transportError } : {},
         lastFailureDiagnostic: failureDiagnostic

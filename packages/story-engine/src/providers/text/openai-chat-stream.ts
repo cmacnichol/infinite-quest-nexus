@@ -6,9 +6,10 @@ function hasFinishReason(record: Record<string, any>): boolean {
 }
 
 /** Chat Completions: unnamed events, one chunk object each, closed by a `[DONE]` line. */
-export const interpretOpenAiChatStream: TextStreamInterpreter = (data) => {
+export const interpretOpenAiChatStream: TextStreamInterpreter = (data, _state, eventName) => {
   if (data === "[DONE]") return { terminal: true };
   const record = JSON.parse(data);
+  if (eventName === "error" && record?.error == null) return { record: { type: "error", error: record } };
   let delta = "";
   if (record.choices?.[0]?.delta?.content !== undefined) {
     delta = String(record.choices[0].delta.content || "");

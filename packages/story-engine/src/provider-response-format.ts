@@ -8,6 +8,7 @@ import {
 } from "../../contracts/src/text-response-format.js";
 import { Ajv } from "ajv";
 import { decodeOpenAiWireOutput, getProviderOutputSchemaV2, isOpenAiWireSchemaVersion, originalProviderSchemaVersion } from "../../contracts/src/provider-output-schema.js";
+import { permanentProviderRejection } from "./provider-failure-diagnostics.js";
 import { getProviderOutputSchema } from "./provider-output-schema.js";
 import type { PhysicalAttemptUsage } from "./preset-route-execution.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
@@ -111,7 +112,7 @@ export function classifyResponseFormatFailure(status: number, value: unknown): R
   const type = typeof (error as any).type === "string" ? (error as any).type.toLowerCase() : "";
   const param = typeof (error as any).param === "string" ? (error as any).param.toLowerCase() : "";
   const signal = `${code} ${type} ${param}`;
-  if (/refusal|content_filter/.test(signal)) return "provider_refusal";
+  if (permanentProviderRejection(value)?.code === "provider_refusal") return "provider_refusal";
   if (/route|provider.*unavailable|no_endpoint/.test(signal) || (status === 404 && /provider|route/.test(signal))) return "provider_route_unavailable";
   if (/schema|response_format|structured/.test(signal)) return /invalid|malformed/.test(signal) ? "provider_schema_invalid" : "provider_schema_unsupported";
   return null;

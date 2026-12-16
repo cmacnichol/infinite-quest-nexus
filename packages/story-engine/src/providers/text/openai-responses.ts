@@ -12,7 +12,7 @@ import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../pr
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { openAiResponseFormat, openAiResponsesWire } from "./openai-responses-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
-import { InvalidResponseStreamError, incompleteStreamError, observedOpenAiStreamModel, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
+import { InvalidResponseStreamError, OutputCallbackError, incompleteStreamError, observedOpenAiStreamModel, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
 
 /** OpenAI's Responses API (`POST /v1/responses`), stateless, streamed or whole. */
 
@@ -103,6 +103,39 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
   let refused = false;
   let rejected = false;
   const parts = new Map<string, { itemId: string; text: string }>();
+  // A message can be labelled as late as the terminal response. Hold ambiguous deltas until the
+  // phase of every message is known, preserving callback boundaries and wire order.
+  const phases = new Map<string, string>();
+  const itemIds = new Map<number, string>();
+  const seenIds = new Set<string>();
+  const pending: { itemId: string; delta: string }[] = [];
+  const observeMessage = (outputIndex: number, itemId: string, phase?: unknown) => {
+    const knownId = itemIds.get(outputIndex);
+    if (knownId ? knownId !== itemId : seenIds.has(itemId)) throw new InvalidResponseStreamError();
+    itemIds.set(outputIndex, itemId);
+    seenIds.add(itemId);
+    if (phase == null) return;
+    if (typeof phase !== "string" || (phases.has(itemId) && phases.get(itemId) !== phase)) throw new InvalidResponseStreamError();
+    phases.set(itemId, phase);
+  };
+  const checkCancellation = () => {
+    if (!request.abortSignal?.aborted) return;
+    const reason = request.abortSignal.reason;
+    if (reason instanceof Error && Object.isExtensible(reason)) Object.assign(reason, evidence());
+    throw reason;
+  };
+  const flush = async () => {
+    for (const { itemId, delta } of pending) {
+      if (phases.size && phases.get(itemId) !== "final_answer") continue;
+      content += delta;
+      // Keep partial evidence without publishing buffered output after a terminal rejection.
+      if (refused || rejected) continue;
+      checkCancellation();
+      try { await request.onChunk!(delta, content); }
+      catch (cause) { throw Object.assign(new OutputCallbackError(cause), evidence()); }
+      checkCancellation();
+    }
+  };
   const refusalError = () => Object.assign(new Error("The provider refused the request."), {
     ...evidence(), code: "provider_refusal", routeFailureReason: "refusal", diagnosticCode: "provider_refusal"
   });
@@ -124,55 +157,11 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
       ...(reported ? { observedUsage: usage } : {})
     };
   };
-  let terminalSignal = false;
-  try {
-    ({ terminalSignal } = await readSseStream(response, async (delta, accumulated) => {
-      content = accumulated;
-      await request.onChunk!(delta, accumulated);
-    }, (document, state, eventName) => {
-      const event = openAiResponsesWire.interpretStream(document, state, eventName);
-      if (event?.refused) refused = true;
-      if (event?.record?.type === "error" && permanentProviderRejection(event.record)) rejected = true;
-      if ((rejected || refused) && event?.answerPart) return null;
-      if (event?.answerPart && event.delta) {
-        if (terminal()) throw new InvalidResponseStreamError();
-        const { itemId, outputIndex, contentIndex } = event.answerPart;
-        const key = outputIndex + "/" + contentIndex;
-        const part = parts.get(key) ?? { itemId, text: "" };
-        if (part.itemId !== itemId) throw new InvalidResponseStreamError();
-        part.text += event.delta;
-        parts.set(key, part);
-      }
-      if (event?.terminal) {
-        if (terminal() || event.record?.response?.status !== event.record?.type.slice(9)) throw new InvalidResponseStreamError();
-        const closing = event.record?.response;
-        if (closing.status === "failed" && permanentProviderRejection(closing)) rejected = true;
-        if (outputParts(closing.output).refusal || closing.incomplete_details?.reason === "content_filter") refused = true;
-      }
-      if (event?.observedModel !== undefined) models.push(event.observedModel);
-      if (event?.record) records.push(event.record);
-      return event;
-    }, profile, "story generation", url, true, undefined,
-    () => (refused || rejected) && !request.abortSignal?.aborted));
-  } catch (error) {
-    throw error && typeof error === "object" ? Object.assign(error, evidence()) : error;
-  }
-  if (refused && !request.abortSignal?.aborted) throw refusalError();
-  const reportedError = records.find(record => record.type === "error" && permanentProviderRejection(record))
-    ?? records.find(record => record.type === "error");
-  const closing = terminal()?.response;
-  if (reportedError || !terminalSignal || !closing || typeof closing !== "object") {
-    throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), evidence(), {
-      providerRequestId: safeResponseIdentity(response.headers.get("x-request-id")),
-      ...(reportedError ? { providerFailure: captureProviderFailure({
-        source: "sse_error", httpStatus: response.status, headers: response.headers, body: reportedError, bodyStatus: "parsed",
-        observedAt: new Date(), knownProviderNames: [], successfulResponseStarted: true, emittedOutput: Boolean(content)
-      }) } : {})
-    });
-  }
-  if (closing.status === "completed") {
+  const validateCompleted = (closing: Record<string, any>) => {
     const invalid = () => Object.assign(new InvalidResponseStreamError(), evidence());
-    if (!Array.isArray(closing.output) || outputParts(closing.output).text !== content) throw invalid();
+    const selected = pending.filter(({ itemId }) => !phases.size || phases.get(itemId) === "final_answer").map(({ delta }) => delta);
+    const completeText = content + selected.join("");
+    if (!Array.isArray(closing.output) || outputParts(closing.output, phases).text !== completeText) throw invalid();
     for (const [outputIndex, item] of closing.output.entries()) {
       if (item?.type !== "message") continue;
       if (!Array.isArray(item.content)) throw invalid();
@@ -185,23 +174,100 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
       }
     }
     if (parts.size) throw invalid();
-    return { ...closing, model: servedModel() };
+    pending.length = 0;
+    return selected;
+  };
+  let terminalSignal = false;
+  try {
+    ({ terminalSignal } = await readSseStream(response, async (delta, accumulated) => {
+      request.abortSignal?.throwIfAborted();
+      content = accumulated;
+      await request.onChunk!(delta, accumulated);
+      request.abortSignal?.throwIfAborted();
+    }, (document, state, eventName) => {
+      const event = openAiResponsesWire.interpretStream(document, state, eventName);
+      if (event?.responseMessage && terminal()) throw new InvalidResponseStreamError();
+      if (event?.refused) refused = true;
+      if (event?.responseMessage) {
+        const { outputIndex, itemId, phase } = event.responseMessage;
+        observeMessage(outputIndex, itemId, phase);
+      }
+      if (event?.record?.type === "error" && permanentProviderRejection(event.record)) rejected = true;
+      if ((rejected || refused) && event?.answerPart) return null;
+      if (event?.answerPart && event.delta) {
+        if (terminal()) throw new InvalidResponseStreamError();
+        const { itemId, outputIndex, contentIndex } = event.answerPart;
+        observeMessage(outputIndex, itemId);
+        const key = outputIndex + "/" + contentIndex;
+        const part = parts.get(key) ?? { itemId, text: "" };
+        part.text += event.delta;
+        parts.set(key, part);
+        const phase = phases.get(itemId);
+        if (phase !== "final_answer" || pending.length) {
+          if (phase === undefined || phase === "final_answer") pending.push({ itemId, delta: event.delta });
+          return null;
+        }
+      }
+      if (event?.terminal) {
+        if (terminal() || event.record?.response?.status !== event.record?.type.slice(9)) throw new InvalidResponseStreamError();
+        const closing = event.record?.response;
+        if (closing.status === "failed" && permanentProviderRejection(closing)) rejected = true;
+        if (outputParts(closing.output).refusal || closing.incomplete_details?.reason === "content_filter") refused = true;
+        if (Array.isArray(closing.output)) {
+          for (const [index, item] of closing.output.entries()) {
+            if (item?.type !== "message" || item.phase == null) continue;
+            if (typeof item.id !== "string" || !item.id) throw new InvalidResponseStreamError();
+            observeMessage(index, item.id, item.phase);
+          }
+        }
+      }
+      if (event?.observedModel !== undefined) models.push(event.observedModel);
+      if (event?.record) records.push(event.record);
+      if (event?.terminal && event.record?.response.status === "completed" && !refused && !rejected) {
+        return { ...event, deferredDeltas: validateCompleted(event.record.response) };
+      }
+      return event;
+    }, profile, "story generation", url, true, undefined,
+    () => (refused || rejected) && !request.abortSignal?.aborted));
+  } catch (error) {
+    if (error instanceof OutputCallbackError && error.cause === request.abortSignal?.reason) checkCancellation();
+    if (!request.abortSignal?.aborted && !(error instanceof InvalidResponseStreamError)) await flush();
+    throw error && typeof error === "object" ? Object.assign(error, evidence()) : error;
   }
-  // Failed and limited responses can omit the partial text from their terminal output.
-  return { ...closing, model: servedModel(), output: [{ type: "message", content: [{ type: "output_text", text: content }] }] };
+  checkCancellation();
+  await flush();
+  if (refused) throw refusalError();
+  const reportedError = records.find(record => record.type === "error" && permanentProviderRejection(record))
+    ?? records.find(record => record.type === "error");
+  const closing = terminal()?.response;
+  if (reportedError || !terminalSignal || !closing || typeof closing !== "object") {
+    throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), evidence(), {
+      providerRequestId: safeResponseIdentity(response.headers.get("x-request-id")),
+      ...(reportedError ? { providerFailure: captureProviderFailure({
+        source: "sse_error", httpStatus: response.status, headers: response.headers, body: reportedError, bodyStatus: "parsed",
+        observedAt: new Date(), knownProviderNames: [], successfulResponseStarted: true, emittedOutput: Boolean(content)
+      }) } : {})
+    });
+  }
+  // Failed and limited responses can omit partial text. Pass only the selected answer to the whole-response path.
+  return { ...closing, model: servedModel(), output: [{ type: "message", phase: phases.size ? "final_answer" : null,
+    content: [{ type: "output_text", text: content }] }] };
 }
 
 /** The text and refusal parts of the response's message items. Reasoning and other items are not content. */
-function outputParts(output: unknown): { text: string; refusal: boolean } {
+function outputParts(output: unknown, phases?: ReadonlyMap<string, string>) {
   let text = "", refusal = false;
-  for (const item of Array.isArray(output) ? output : []) {
-    if (item?.type !== "message" || !Array.isArray(item.content)) continue;
+  const messages = (Array.isArray(output) ? output : []).filter(item => item?.type === "message");
+  const phased = Boolean(phases?.size) || messages.some(item => item.phase != null);
+  for (const item of messages) {
+    if (!Array.isArray(item.content)) continue;
+    const selected = !phased || (item.phase ?? phases?.get(item.id)) === "final_answer";
     for (const part of item.content) {
-      if (part?.type === "output_text" && typeof part.text === "string") text += part.text;
+      if (part?.type === "output_text" && typeof part.text === "string" && selected) text += part.text;
       else if (part?.type === "refusal" && typeof part.refusal === "string" && part.refusal.trim()) refusal = true;
     }
   }
-  return { text, refusal };
+  return { text, refusal, phased };
 }
 
 export async function callOpenAiResponses(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
@@ -250,7 +316,7 @@ async function sendOpenAiResponses(
     : await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
   const responseId = safeResponseIdentity(data.id) ?? "";
   const { reported, reasoningTokens, usage } = usageOf(data.usage);
-  const { text, refusal } = outputParts(data.output);
+  const { text, refusal, phased } = outputParts(data.output);
   const status = typeof data.status === "string" ? data.status.slice(0, 100) : "";
   const incompleteReason = typeof data.incomplete_details?.reason === "string" ? data.incomplete_details.reason.slice(0, 100) : "";
   const returnedModel = safeObservedIdentity(data.model);
@@ -283,6 +349,7 @@ async function sendOpenAiResponses(
   let content = text.trim();
   // A response cut at the output limit is not complete JSON, so it is not decoded.
   if (!outputLimited) {
+    if (phased && !content) throw Object.assign(new Error("The provider returned no final answer."), { ...evidence, code: "empty_output" });
     try { content = openAiContractContent(request.responseContract, content); } catch (error) { throw Object.assign(error as Error, evidence); }
   }
   return {

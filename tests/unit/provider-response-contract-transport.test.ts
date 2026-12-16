@@ -242,6 +242,57 @@ describe("prepared response-contract transport", () => {
     expect(error.message).not.toContain("private error detail");
   });
 
+  it.each([
+    { code: "content_filter" },
+    { type: "content_policy_violation" },
+    { code: 403, metadata: { error_type: "refusal" } },
+    { code: 403, metadata: { error_type: "content_policy_violation" } }
+  ])("stops a Chat stream at a structured policy decision %j with or without a schema", async decision => {
+    for (const schema of [false, true]) for (const partial of ["", "part"]) {
+      const frames = [
+        ...(partial ? [{ choices: [{ delta: { content: partial } }] }] : []),
+        { error: { ...decision, message: "PRIVATE" }, choices: [{ finish_reason: "error" }] },
+        { choices: [{ delta: { content: "PRIVATE" } }] }
+      ].map(frame => "data: " + JSON.stringify(frame) + "\n\n");
+      const response = new Response(sse(frames, new Error("disconnected")), { headers: { "content-type": "text/event-stream" } });
+      const onChunk = vi.fn();
+      const { error, fetcher } = await failure("json_schema", response, {
+        onChunk, responseContract: schema ? contract("json_schema", true) : undefined
+      });
+      expect(fetcher).toHaveBeenCalledOnce();
+      expect(onChunk.mock.calls).toEqual(partial ? [[partial, partial]] : []);
+      expect(error).toMatchObject({
+        code: "provider_refusal", diagnosticCode: "provider_refusal", routeFailureReason: "refusal", retryable: false,
+        partialContent: partial, providerFailure: { source: "sse_error", httpStatus: 200, emittedOutput: !!partial, reason: "refusal" }
+      });
+      expect(error.message).not.toContain("PRIVATE");
+    }
+  });
+
+  it.each([
+    [402, "payment_required", "authentication"],
+    [403, "permission_denied", "authentication"],
+    [502, "provider_unavailable", "provider_unavailable"]
+  ] as const)("keeps non-policy SSE failure %s distinct from a refusal", async (code, errorType, reason) => {
+    for (const schema of [false, true]) {
+      const frame = { error: { code, message: "content_filter", param: "refusal", metadata: { error_type: errorType } } };
+      const response = new Response("data: " + JSON.stringify(frame) + "\n\n", { headers: { "content-type": "text/event-stream" } });
+      const { error } = await failure("json_schema", response, {
+        onChunk: vi.fn(), responseContract: schema ? contract("json_schema", true) : undefined
+      });
+      expect(error.providerFailure).toMatchObject({ reason, upstreamStatus: code });
+      expect(error.diagnosticCode).not.toBe("provider_refusal");
+      if (!schema) expect(error.statusCode).toBe(code);
+    }
+  });
+
+  it("recognizes a policy decision carried by a named Chat error event", async () => {
+    const response = new Response('event: error\ndata: {"code":"content_filter"}\n\ndata: [DONE]\n\n',
+      { headers: { "content-type": "text/event-stream" } });
+    const { error } = await failure("json_schema", response, { onChunk: vi.fn(), responseContract: undefined });
+    expect(error).toMatchObject({ code: "provider_refusal", retryable: false });
+  });
+
   it("keeps the conflicting Chat model when the connection drops after an initial echo", async () => {
     const frames = [profile.model, "sibling"].map(model => "data: " + JSON.stringify({
       id: "stream-id", model, choices: [{ delta: { content: "part" } }]
@@ -685,6 +736,19 @@ describe("OpenAI response contracts", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  it("selects only final messages once a Responses message has a phase", async () => {
+    const message = (value: string, phase?: string | null) => ({ type: "message", phase, content: [text(value)] });
+    const run = (output: unknown[]) => callTextProvider(openAi, { systemPrompt: "s", input: "i" },
+      transport(answering(response([], { output })) as typeof fetch));
+    const commentary = message("PRIVATE", "commentary");
+    await expect(run([message("before"), commentary, message("A", "final_answer"), message("B", "final_answer")]))
+      .resolves.toMatchObject({ content: "AB" });
+    await expect(run([message("A"), message("B", null)])).resolves.toMatchObject({ content: "AB" });
+    await expect(run([commentary])).rejects.toMatchObject({ code: "empty_output", partialContent: "" });
+    await expect(run([{ ...commentary, content: [{ type: "refusal", refusal: "PRIVATE" }] }, message("A", "final_answer")]))
+      .rejects.toMatchObject({ code: "provider_refusal", partialContent: "A" });
+  });
+
   it.each([null, "  "])("keeps visible output for an empty refusal field (%s)", async (refusal) => {
     const fetcher = answering(response([{ type: "refusal", refusal }, { type: "output_text", text: "Visible" }]));
     await expect(callTextProvider(openAi, { systemPrompt: "s", input: "i" }, transport(fetcher as typeof fetch)))
@@ -706,16 +770,147 @@ describe("OpenAI response contracts", () => {
     pull(controller) { if (broken) controller.error(new Error("disconnect")); else controller.close(); }
   }), { headers: { "content-type": "text/event-stream" } }));
 
+  it.each(["added", "done", "terminal"])("limits callbacks and strict decoding to final answers with phases at %s", async when => {
+    const answer = JSON.stringify(choices);
+    const output = [
+      { id: "msg_01", type: "message", content: [text("PRIVATE")] },
+      { id: "msg_02", type: "message", phase: "commentary", content: [text("PRIVATE")] },
+      { id: "msg_03", type: "message", phase: "final_answer", content: [text(answer)] }
+    ];
+    const body = output.map((item, output_index) => {
+      const part = frame({ type: "response.output_text.delta", item_id: item.id, output_index, content_index: 0, delta: item.content[0]!.text });
+      if (when === "terminal") return part;
+      const event = frame({ type: "response.output_item." + when, output_index, item });
+      return when === "added" ? event + part : part + event;
+    }).join("");
+    const onChunk = vi.fn();
+    const run = (items: unknown[]) => callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk,
+      responseContract: schemaContract("choices", "choices-v2", true)
+    }, transport(streamed(body + frame({ type: "response.completed", response: response([], { output: items }) })) as typeof fetch));
+    await expect(run(output)).resolves.toMatchObject({ content: answer });
+    expect(onChunk.mock.calls).toEqual([[answer, answer]]);
+    onChunk.mockClear();
+    await expect(run([output[0], output[1], { ...output[2], content: [text("changed")] }])).rejects.toBeDefined();
+    await expect(run([{ ...output[0], content: [text("changed")] }, ...output.slice(1)])).rejects.toBeDefined();
+    expect(onChunk).not.toHaveBeenCalled();
+  });
+
+  it("keeps commentary out of failure evidence, partial output and observers", async () => {
+    const item = { id: "msg_01", type: "message", phase: "commentary", content: [text("PRIVATE")] };
+    const prefix = frame({ type: "response.output_item.added", output_index: 0, item }) + delta("PRIVATE");
+    const onChunk = vi.fn();
+    const run = (end: string) => callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk },
+      transport(streamed(prefix + end, !end) as typeof fetch));
+    const terminal = (status: string, fields: Record<string, unknown> = {}) =>
+      frame({ type: "response." + status, response: response([], { output: [item], status, ...fields }) });
+    await expect(run(terminal("completed"))).rejects.toMatchObject({ code: "empty_output", partialContent: "" });
+    await expect(run(terminal("failed", { error: { code: "server_error" } }))).rejects.toMatchObject({ statusCode: 500, partialContent: "" });
+    await expect(run(terminal("incomplete", { incomplete_details: { reason: "max_output_tokens" } })))
+      .resolves.toMatchObject({ outputLimited: true, content: "" });
+    await expect(run(frame({ type: "response.refusal.delta", delta: "PRIVATE" })))
+      .rejects.toMatchObject({ code: "provider_refusal", partialContent: "" });
+    await expect(run("")).rejects.toMatchObject({ partialContent: "" });
+    expect(onChunk).not.toHaveBeenCalled();
+  });
+
+  it("delivers an identified final answer before the terminal response", async () => {
+    const item = { id: "msg_01", type: "message", phase: "final_answer", content: [text("{}")] };
+    const encoder = new TextEncoder();
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = stream.writable.getWriter();
+    const onChunk = vi.fn();
+    const result = callTextProvider(openAi, { systemPrompt: "s", input: "i", onChunk }, transport(async () =>
+      new Response(stream.readable, { headers: { "content-type": "text/event-stream" } })));
+    await writer.write(encoder.encode(frame({ type: "response.output_item.added", output_index: 0, item }) + delta("{}")));
+    await writer.write(encoder.encode(": heartbeat\n\n"));
+    const shownBeforeTerminal = onChunk.mock.calls.slice();
+    await writer.write(encoder.encode(frame({ type: "response.completed", response: response([], { output: [item] }) })));
+    await writer.close();
+    await expect(result).resolves.toMatchObject({ content: "{}" });
+    expect(shownBeforeTerminal).toEqual([["{}", "{}"]]);
+  });
+
+  it("publishes verified unphased deltas at completion without waiting for the connection to close", async () => {
+    const encoder = new TextEncoder();
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = stream.writable.getWriter();
+    const onChunk = vi.fn();
+    const result = callTextProvider(openAi, { systemPrompt: "s", input: "i", onChunk }, transport(async () =>
+      new Response(stream.readable, { headers: { "content-type": "text/event-stream" } })));
+    await writer.write(encoder.encode(delta("{") + delta("}")));
+    await writer.write(encoder.encode(": heartbeat\n\n"));
+    expect(onChunk).not.toHaveBeenCalled();
+    await writer.write(encoder.encode(frame({ type: "response.completed", response: response([text("{}")]) })));
+    await writer.write(encoder.encode(": heartbeat\n\n"));
+    const shownBeforeClose = onChunk.mock.calls.slice();
+    await writer.close();
+    await expect(result).resolves.toMatchObject({ content: "{}" });
+    expect(shownBeforeClose).toEqual([["{", "{"], ["}", "{}"]]);
+    expect(onChunk.mock.calls).toEqual(shownBeforeClose);
+  });
+
+  it.each(["added", "done"])("rejects a message %s event after the completed response", async suffix => {
+    const body = delta("{") + delta("}") + frame({ type: "response.completed", response: response([text("{}")]) })
+      + frame({ type: "response.output_item." + suffix, output_index: 0,
+        item: { id: "msg_01", type: "message", phase: "commentary", content: [text("{}")] } });
+    await expect(callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk: vi.fn() },
+      transport(streamed(body) as typeof fetch))).rejects.toMatchObject({
+      message: "The streamed answer is inconsistent with the provider response.", responseId: "resp_01"
+    });
+  });
+
+  it("rejects ambiguous message identity before publishing deferred deltas", async () => {
+    const first = { id: "msg_01", type: "message", content: [text("PRIVATE")] };
+    const last = { ...first, phase: "final_answer", content: [text("{}")] };
+    const onChunk = vi.fn();
+    const body = delta("PRIVATE") + frame({ type: "response.output_text.delta", output_index: 1,
+      content_index: 0, item_id: last.id, delta: "{}" })
+      + frame({ type: "response.completed", response: response([], { output: [first, last] }) });
+    await expect(callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk },
+      transport(streamed(body) as typeof fetch))).rejects.toMatchObject({ partialContent: "" });
+    expect(onChunk).not.toHaveBeenCalled();
+  });
+
+  it("does not publish pending deltas after a refusal or account rejection", async () => {
+    const onChunk = vi.fn(() => { throw new Error("callback must not run"); });
+    for (const [event, code] of [
+      [{ type: "response.refusal.done", refusal: "PRIVATE" }, "provider_refusal"],
+      [{ type: "error", code: "insufficient_quota" }, "provider_account_limit"]
+    ] as const) {
+      await expect(callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk },
+        transport(streamed(delta("part") + frame(event)) as typeof fetch))).rejects.toMatchObject({ code, partialContent: "part" });
+    }
+    expect(onChunk).not.toHaveBeenCalled();
+  });
+
+  it("checks cancellation between deferred callbacks", async () => {
+    const abort = new AbortController();
+    const reason = new Error("cancel");
+    const onChunk = vi.fn(async () => { await Promise.resolve(); abort.abort(reason); });
+    const body = delta("{") + delta("}") + frame({ type: "response.completed", response: response([text("{}")]) });
+    const priced = { ...openAi, configuration: { modelPrices: { [openAi.model]: { input: "0.01", output: "0.02" } } } };
+    await expect(callTextProvider(priced, { input: "i", systemPrompt: "s", onChunk, abortSignal: abort.signal },
+      transport(streamed(body) as typeof fetch))).rejects.toBe(reason);
+    expect(reason).toMatchObject({
+      responseId: "resp_01", returnedModel: openAi.model, observedUsage: { inputTokens: 20, outputTokens: 9 },
+      observedReportedCost: { amount: "0.38", currency: "USD" }
+    });
+    expect(onChunk.mock.calls).toEqual([["{", "{"]]);
+  });
+
   it.each([false, true])("matches terminal text to each streamed part (schema %s)", async strict => {
     const answer = JSON.stringify(choices);
     const end = frame({ type: "response.completed", response: response([text(answer.slice(0, 6)), text(answer.slice(6))]) });
     const parts = delta(answer.slice(0, 6)) + delta(answer.slice(6), 1);
-    const run = (body: string) => callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk: vi.fn(),
+    const onChunk = vi.fn();
+    const run = (body: string) => callTextProvider(openAi, { input: "i", systemPrompt: "s", onChunk,
       ...(strict ? { responseContract: schemaContract("choices", "choices-v2", true) } : {}) }, transport(streamed(body) as typeof fetch));
     await expect(run(parts + end)).resolves.toMatchObject({ content: answer });
     for (const bad of ["", delta(answer), parts.replace("Go north.", "Go south."), parts.replace("msg_01", "msg_02"),
       parts.replace('"output_index":0', '"output_index":1'), "data: {oops\n\n" + parts]) {
+      onChunk.mockClear();
       await expect(run(bad + end)).rejects.toBeDefined();
+      expect(onChunk).not.toHaveBeenCalled();
     }
   });
 

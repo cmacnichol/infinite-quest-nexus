@@ -28,6 +28,9 @@ import { createProvider } from "../helpers/provider-application-fixtures.js";
 import { importLegacyStory, syncPlayerCampaignConfig } from "../helpers/memory-aware-services.js";
 import { apiMemoryApplication } from "../helpers/memory-applications.js";
 import { installIntegrationProviderTransport, currentIntegrationProviderTransport } from "./provider-transport-test-helper.js";
+import { buildServer } from "../../services/api/src/server.js";
+import { inertStorageServerOptions } from "../helpers/build-server-options.js";
+import { bootstrap } from "../helpers/instance-settings-runtime.js";
 import { logger } from "../../packages/logger/src/index.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -47,7 +50,7 @@ const partialJson = `{\"narration\":\"Mira reaches the observatory.\",\"scratchp
 const successfulRpgAssessment = JSON.stringify({ stat_id: "insight", difficulty_modifier: 0, rationale: "The archive must be studied carefully.", favorable_outcome: "Mira recognizes the lantern's old signal.", setback_outcome: "Dust obscures the archive's first clue." });
 
 type FixtureProvider = "openrouter" | "openai_compatible" | "openai" | "anthropic";
-type Scenario = "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
+type Scenario = "explicit_refusal" | "filtered" | "filtered_stream" | "policy_stream" | "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
 const successfulStory = JSON.stringify({ narration: "Mira reaches the observatory.", choices: ["Wait.", "Listen.", "Enter.", "Leave."], custom_action_suggestion: "Study the lantern.", scratchpad: "private fixture", tracker_updates: [], image_prompt: "", continuity_summary: "Mira reaches the observatory.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] });
 const duplicateChoiceStory = JSON.stringify({ ...JSON.parse(successfulStory), choices: ["Wait.", "Wait.", "Enter.", "Leave."] });
 const successfulChoiceRepair = JSON.stringify({ choices: ["Search the archive.", "Follow the lantern.", "Call for the archivist.", "Leave a marker."], custom_action_suggestion: "Study the constellation chart." });
@@ -63,6 +66,7 @@ integration("response-contract provider failures", () => {
   let plainModelList = false;
   let scenario: Scenario = "schema_rejection";
   let failedResponseCode = "";
+  let routerError: { status: number; type: string };
   let continuityReviewCalls = 0;
   let presetMetadataAvailable = true;
   let sceneCoverageResults: boolean[] = [];
@@ -160,6 +164,18 @@ integration("response-contract provider failures", () => {
               content: [{ type: "output_text", text, annotations: [] }] }],
             usage: { input_tokens: 12, output_tokens: 5, total_tokens: 17 }
           };
+          if (scenario === "explicit_refusal" || scenario === "filtered" || scenario === "filtered_stream") {
+            const refusal = { ...result, output: [{ ...result.output[0], content: [{ type: "refusal", refusal: canary }] }] };
+            const filtered = { ...result, status: "incomplete", incomplete_details: { reason: "content_filter" }, output: [] };
+            if (requestBody.stream) {
+              response.writeHead(200, { "content-type": "text/event-stream" });
+              response.end("data: " + JSON.stringify({ type: "response.incomplete", response: filtered }) + "\n\n");
+            } else {
+              response.writeHead(200, { "content-type": "application/json" });
+              response.end(JSON.stringify(scenario === "explicit_refusal" ? refusal : filtered));
+            }
+            return;
+          }
           if (requestBody.stream) {
             const event = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
             response.writeHead(200, { "content-type": "text/event-stream" });
@@ -189,6 +205,21 @@ integration("response-contract provider failures", () => {
           return;
         }
         requestBodies.push(body);
+        if (scenario === "explicit_refusal" || scenario === "filtered") {
+          const choice = scenario === "explicit_refusal"
+            ? { message: { refusal: canary }, finish_reason: "stop" }
+            : { message: { content: canary }, finish_reason: "content_filter" };
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify({ model, choices: [choice] }));
+          return;
+        }
+        if (scenario === "filtered_stream" || scenario === "policy_stream") {
+          const frame = scenario === "filtered_stream" ? { model, choices: [{ delta: {}, finish_reason: "content_filter" }] }
+            : { model, error: { code: "content_filter", message: canary } };
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.end("data: " + JSON.stringify(frame) + "\n\ndata: [DONE]\n\n");
+          return;
+        }
         if (scenario === "refused_stream") {
           response.writeHead(200, { "content-type": "text/event-stream" });
           response.end("data: " + JSON.stringify({ model, choices: [{ delta: { content: successfulStory } }] }) + "\n\n"
@@ -212,7 +243,7 @@ integration("response-contract provider failures", () => {
           response.writeHead(200, { "content-type": "text/event-stream", "x-generation-id": responseId });
           response.end(`data: ${JSON.stringify({
             id: responseId,
-            error: { code: 400, message: canary, metadata: { error_type: "context_length_exceeded", raw: canary } },
+            error: { code: routerError.status, message: canary, metadata: { error_type: routerError.type, raw: canary } },
             choices: [{ delta: { content: "" }, finish_reason: "error" }]
           })}\n\n`);
           return;
@@ -505,6 +536,28 @@ integration("response-contract provider failures", () => {
     return { ...prepared, job };
   }
 
+  async function publicFailure(jobId: string) {
+    const api = await buildServer(inertStorageServerOptions({
+      pool, config: { ...bootstrap(), role: "api", databaseUrl: databaseUrl!, credentialEncryptionKey: credentialSecret }
+    }));
+    try {
+      const url = "/api/v1/generation-jobs/" + jobId;
+      const get = await api.inject({ url });
+      const stream = await api.inject({ url: url + "/stream" });
+      const reload = await api.inject({ url });
+      expect([get.statusCode, stream.statusCode, reload.statusCode]).toEqual([200, 200, 200]);
+      expect(get.body + stream.body + reload.body).not.toContain(canary);
+      const job = generationJobSnapshotSchema.parse(get.json());
+      expect(stream.headers["content-type"]).toContain("text/event-stream");
+      const snapshot = generationStreamSnapshotSchema.parse(JSON.parse(stream.body.slice(6)));
+      expect(snapshot).toMatchObject({ status: "failed", failureDiagnostic: job.failureDiagnostic });
+      expect(reload.json()).toEqual(get.json());
+      return job;
+    } finally {
+      await api.close();
+    }
+  }
+
   async function authority(campaignId: string) {
     return (await pool.query(`SELECT (SELECT count(*)::int FROM turns WHERE campaign_id=$1 AND accepted_at IS NOT NULL) AS accepted,
       (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM turns t WHERE campaign_id=$1 AND accepted_at IS NOT NULL) AS ledger,
@@ -784,13 +837,27 @@ integration("response-contract provider failures", () => {
     ["quota", "openai_compatible", "required", "provider_account_limit"],
     ["reasoning", "openai_compatible", "required", "empty_output"],
     ["mismatch", "openai", "required", "generation_failed"],
+    ["explicit_refusal", "openai", "legacy", "provider_refusal"],
+    ["explicit_refusal", "openai", "required", "provider_refusal"],
+    ["explicit_refusal", "openai_compatible", "legacy", "provider_refusal"],
+    ["explicit_refusal", "openai_compatible", "required", "provider_refusal"],
+    ["filtered", "openai", "legacy", "provider_refusal"],
+    ["filtered", "openai", "required", "provider_refusal"],
+    ["filtered", "openai_compatible", "legacy", "provider_refusal"],
+    ["filtered", "openai_compatible", "required", "provider_refusal"],
+    ["filtered_stream", "openai", "legacy", "provider_refusal"],
+    ["filtered_stream", "openai", "required", "provider_refusal"],
+    ["filtered_stream", "openai_compatible", "legacy", "provider_refusal"],
+    ["filtered_stream", "openai_compatible", "required", "provider_refusal"],
+    ["policy_stream", "openai_compatible", "legacy", "provider_refusal"],
+    ["policy_stream", "openai_compatible", "required", "provider_refusal"],
     ["refused_stream", "openai", "required", "provider_refusal"],
     ["refused_stream", "openai_compatible", "required", "provider_refusal"],
     ["refused_stream", "openai", "legacy", "provider_refusal"],
     ["refused_stream", "openai_compatible", "legacy", "provider_refusal"]
   ] as const)("stops %s on %s with %s after one dispatch and reload", async (failureScenario, providerType, policy, code) => {
     scenario = failureScenario;
-    const streaming = scenario === "mismatch" || scenario === "refused_stream";
+    const streaming = scenario === "mismatch" || scenario.endsWith("_stream");
     const value = await fixture(policy, streaming, true, "model", { providerType, unverified: policy === "legacy" });
     const before = await authority(value.campaignId);
     await executeOnce(value);
@@ -805,11 +872,16 @@ integration("response-contract provider failures", () => {
     expect(job.status).toBe("failed");
     const publicJob = await value.application.getJob({ ownerUserId, jobId: value.job.id });
     expect(publicJob).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: { code } });
-    if (scenario === "refused_stream") expect(publicJob.partialNarration).toBeNull();
+    if (code === "provider_refusal") {
+      expect(job.error_code).toBe(code);
+      if (policy === "legacy") expect(job.orchestration_private.frozenResponseContracts).toBeUndefined();
+      expect(publicJob.partialNarration).toBeNull();
+      expect(await publicFailure(value.job.id)).toMatchObject({ status: "failed", failureDiagnostic: { code } });
+    }
     expect(JSON.stringify(publicJob)).not.toContain(canary);
     if (policy === "required") {
       expect(attempts.rows).toEqual([{ outcome: "failed", failure_reason: scenario === "quota" ? "authentication"
-        : scenario === "refused_stream" ? "refusal" : "unknown" }]);
+        : code === "provider_refusal" ? "refusal" : "unknown" }]);
     }
   }, 60_000);
 
@@ -1427,7 +1499,13 @@ integration("response-contract provider failures", () => {
     expect(JSON.stringify(generationJobSnapshotSchema.parse(await value.application.getJob({ ownerUserId, jobId: value.job.id })))).not.toContain(canary);
   }, 60_000);
 
-  it("retains a typed OpenRouter 400 after HTTP 200 on the failed physical attempt", async () => {
+  it.each([
+    ["context_length_exceeded", 400, "unknown"],
+    ["payment_required", 402, "authentication"],
+    ["content_policy_violation", 403, "refusal"],
+    ["refusal", 403, "refusal"]
+  ] as const)("retains a typed OpenRouter %s after HTTP 200 on one failed physical attempt", async (type, status, reason) => {
+    routerError = { type, status };
     scenario = "route_typed_stream_error";
     const value = await fixture("required", true, true, "fallback", { useOpenRouterOrigin: true });
     const before = await authority(value.campaignId);
@@ -1441,22 +1519,24 @@ integration("response-contract provider failures", () => {
       );
       expect(attempts.rows).toEqual([expect.objectContaining({
         provider_response_id: "gen-typed-rejection", outcome: "failed", emitted_output: false, response_started_at: expect.any(Date),
-        openrouter_error_type: "context_length_exceeded", failure_diagnostic: expect.objectContaining({
-          source: "sse_error", httpStatus: 200, upstreamStatus: 400, reason: "unknown", successfulResponseStarted: true, emittedOutput: false
+        openrouter_error_type: type, failure_diagnostic: expect.objectContaining({
+          source: "sse_error", httpStatus: 200, upstreamStatus: status, reason, successfulResponseStarted: true, emittedOutput: false
         })
       })]);
       expect(errors).toHaveBeenCalledWith(expect.objectContaining({
         event: "turn_generation_failure_observed", generationJobId: value.job.id, physicalAttemptId: attempts.rows[0]!.id,
-        providerResponseId: "gen-typed-rejection", providerFailureOpenRouterErrorType: "context_length_exceeded",
-        providerFailureHttpStatus: 200, providerFailureUpstreamStatus: 400
+        providerResponseId: "gen-typed-rejection", providerFailureOpenRouterErrorType: type,
+        providerFailureHttpStatus: 200, providerFailureUpstreamStatus: status
       }));
       expect(requestBodies).toHaveLength(1);
       expect(await authority(value.campaignId)).toEqual(before);
-      const publicJob = generationJobSnapshotSchema.parse(await value.application.getJob({ ownerUserId, jobId: value.job.id }));
+      const publicJob = await publicFailure(value.job.id);
       expect(publicJob).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: {
-        providerFailure: { httpStatus: 200, upstreamStatus: 400, reason: "unknown" }
+        ...(reason === "refusal" ? { code: "provider_refusal" } : {}),
+        providerFailure: { httpStatus: 200, upstreamStatus: status, reason }
       } });
-      expect(JSON.stringify(publicJob)).not.toContain("context_length_exceeded");
+      expect(JSON.stringify(publicJob)).not.toContain("error_type");
+      if (type !== "refusal") expect(JSON.stringify(publicJob)).not.toContain(type);
       expect(JSON.stringify([attempts.rows, errors.mock.calls, publicJob])).not.toContain(canary);
     } finally {
       errors.mockRestore();
@@ -1909,6 +1989,9 @@ integration("response-contract provider failures", () => {
     try {
       const value = await fixture("legacy");
       await executeOnce(value);
+      expect(await value.application.getJob({ ownerUserId, jobId: value.job.id })).toMatchObject({
+        status: "failed", failureDiagnostic: { code: "generation_failed" }
+      });
       const terminal = errorSpy.mock.calls.map(([event]) => event).find((event) => {
         if (!event || typeof event !== "object") return false;
         const record = event as Record<string, unknown>;

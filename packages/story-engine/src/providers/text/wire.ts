@@ -56,6 +56,9 @@ export type TextWireLegacyPayloadInput = Readonly<{
 
 /** A progress event can identify a model without the reader retaining its full payload. */
 export type TextStreamEvent = Readonly<{
+  /** A terminal event can confirm previously ambiguous deltas. Deliver each in its original order. */
+  deferredDeltas?: readonly string[];
+  responseMessage?: Readonly<{ itemId: string; outputIndex: number; phase: unknown }>;
   answerPart?: Readonly<{ outputIndex: number; contentIndex: number; itemId: string }>;
   refused?: boolean;
   record?: Record<string, any>; observedModel?: unknown; delta?: string; terminal?: boolean;

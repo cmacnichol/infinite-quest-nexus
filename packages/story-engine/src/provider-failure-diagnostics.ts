@@ -11,6 +11,8 @@ const ACCOUNT_LIMITS = new Set([
   "project_spend_limit_exceeded", "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded"
 ]);
 
+const POLICY_DECISIONS = new Set(["bio_policy", "misalignment_policy_violation", "content_filter", "content_policy_violation", "refusal"]);
+
 /** A structured rejection takes precedence over an ambiguous status or message. */
 export function permanentProviderRejection(body: unknown) {
   const error = record(record(body).error ?? body);
@@ -24,11 +26,13 @@ export function permanentProviderRejection(body: unknown) {
       code: "provider_invalid_prompt", routeFailureReason: "unknown", status: 400,
       message: "The provider rejected the prompt. Review the input before retrying."
     } as const;
-    if (signal === "bio_policy" || signal === "misalignment_policy_violation") return {
-      code: "provider_refusal", routeFailureReason: "refusal", status: 403,
-      message: "The provider refused this request."
-    } as const;
   }
+  // OpenRouter identifies moderation and refusals in metadata even when the numeric code is ambiguous.
+  const signals = [error.code, error.type, record(error.metadata).error_type];
+  if (signals.some(signal => typeof signal === "string" && POLICY_DECISIONS.has(signal))) return {
+    code: "provider_refusal", routeFailureReason: "refusal", status: 403,
+    message: "The provider refused this request."
+  } as const;
   return null;
 }
 
