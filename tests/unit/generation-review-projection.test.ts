@@ -9,7 +9,107 @@ import { generationReviewPresentation } from "../../packages/client-core/src/gen
 
 const reviewId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
+function contradiction(path: string, quote = "PRIVATE_OUTPUT") {
+  return {
+    kind: "contradiction", category: "character_attribute", severity: "contradiction",
+    basis: { kind: "source", evidenceId: "a".repeat(64), quote: "PRIVATE_SOURCE" },
+    output: { path, start: 0, end: quote.length, quote }, explanation: "PRIVATE_RATIONALE"
+  };
+}
+
+function projectConflict(...findings: unknown[]) {
+  return projectGenerationReviewDetail({
+    review: {
+      version: 1, reviewId, revision: 1, state: "pending", stage: "continuity", candidateScope: "final",
+      reasons: ["narrative_conflict"], canKeep: true, canRetry: true
+    },
+    candidate: { narration: "Mara enters the sealed archive.", choices: ["Wait."] },
+    continuityReview: { version: "story-continuity-review-v1", verdict: "conflict", findings }
+  });
+}
+
 describe("generation review public projection", () => {
+  test.each([
+    ["/continuity_summary", "the proposed continuity summary"],
+    ["/canonical_facts/2", "a proposed fact"],
+    ["/canonical_fact_updates/0/content", "a proposed fact update"],
+    ["/superseded_facts/1", "a proposed fact replacement"],
+    ["/open_threads/10", "a proposed open thread"],
+    ["/choices/3", "a proposed choice"],
+    ["/custom_action_suggestion", "the suggested action"],
+    ["/image_prompt", "the proposed illustration prompt"],
+    ["/tracker_updates/2/value", "a proposed tracker change"]
+  ])("describes a conflict in %s without quoting private fields", (path, label) => {
+    const detail = projectConflict(contradiction(path));
+    expect(detail.findings).toEqual([{ code: "narrative_conflict", message: `Possible character-detail contradiction in ${label}.` }]);
+    expect(projectGenerationReviewDetailResponse(detail)).toEqual(detail);
+    expect(JSON.stringify(detail)).not.toMatch(/PRIVATE_|a{64}|\/canonical|\/continuity/);
+  });
+
+  test.each([
+    "Possible PRIVATE_CATEGORY contradiction in a proposed fact.",
+    "Possible character-detail contradiction in /canonical_facts/2.",
+    "Possible character-detail contradiction in a proposed fact. PRIVATE_OUTPUT",
+    "Possible character-detail contradiction in “PRIVATE_OUTPUT”."
+  ])("rejects a forged continuity finding at the API boundary (%s)", message => {
+    const detail = projectConflict(contradiction("/canonical_facts/0"));
+    const response = projectGenerationReviewDetailResponse({ ...detail, findings: [{ code: "narrative_conflict", message }] });
+    expect(response.findings).toEqual([{ code: "narrative_conflict", message: "The candidate may conflict with established story continuity." }]);
+  });
+
+  test("prioritizes an exact narration quote and keeps distinct safe labels for private conflicts", () => {
+    const detail = projectConflict(
+      contradiction("/continuity_summary"),
+      contradiction("/canonical_facts/1"),
+      contradiction("/narration", "PRIVATE_WRONG_QUOTE"),
+      contradiction("/narration", "Mara"),
+      contradiction("/canonical_facts/2")
+    );
+    expect(detail.findings.map(finding => finding.message)).toEqual([
+      "Possible character-detail contradiction in “Mara”.",
+      "Possible character-detail contradiction in the proposed continuity summary.",
+      "Possible character-detail contradiction in a proposed fact."
+    ]);
+    expect(projectGenerationReviewDetailResponse(detail)).toEqual(detail);
+    expect(JSON.stringify(detail)).not.toMatch(/PRIVATE_|a{64}|\/canonical|\/continuity/);
+  });
+
+  test("reserves room for other review reasons when the conflict list fills the detail", () => {
+    const narration = "Mara enters the sealed archive.";
+    const detail = projectGenerationReviewDetail({
+      review: {
+        version: 1, reviewId, revision: 1, state: "pending", stage: "continuity", candidateScope: "final",
+        reasons: ["narrative_conflict", "scene_beats_missing"], canKeep: true, canRetry: true
+      },
+      candidate: { narration, choices: [] },
+      continuityReview: {
+        version: "story-continuity-review-v1", verdict: "conflict",
+        findings: Array.from({ length: 20 }, (_, index) => contradiction("/narration", narration.slice(0, index + 1)))
+      }
+    });
+    expect(detail.findings).toHaveLength(20);
+    expect(detail.findings.at(-1)?.code).toBe("scene_beats_missing");
+    expect(detail.omittedFindingCount).toBe(1);
+    expect(projectGenerationReviewDetailResponse(detail)).toEqual(detail);
+  });
+
+  test.each([
+    contradiction("/unknown/PRIVATE_FIELD"),
+    contradiction("/canonical_facts/02"),
+    contradiction("/canonical_facts/100"),
+    contradiction("/choices/4"),
+    contradiction("/tracker_updates/2/PRIVATE_TRACKER"),
+    contradiction("/scratchpad"),
+    contradiction("/canonical_fact_updates/2/supersedes_fact_ids/0"),
+    contradiction("/narration"),
+    { ...contradiction("/continuity_summary"), category: "PRIVATE_UNRECOGNIZED" },
+    { ...contradiction("/canonical_facts/0"), basis: null }
+  ])("retains the generic warning for an invalid or unknown conflict %#", finding => {
+    const detail = projectConflict(finding);
+    expect(detail.findings).toEqual([{ code: "narrative_conflict", message: "The candidate may conflict with established story continuity." }]);
+    expect(projectGenerationReviewDetailResponse(detail)).toEqual(detail);
+  });
+
   test.each([
     ["output_limit", "continuity_review_fallback"],
     ["invalid_output", "continuity_review_primary"],

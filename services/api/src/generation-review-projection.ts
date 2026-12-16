@@ -1,5 +1,6 @@
 import {
   generationReviewDetailSchema,
+  isPublicContinuityMessage,
   projectGenerationReviewTechnicalDiagnosticProjection,
   projectContinuityReviewTechnicalDiagnostic,
   projectGenerationReviewSummary,
@@ -25,12 +26,9 @@ const reasonMessages: Record<GenerationReviewReasonCode, string> = {
   candidate_invalid: "The candidate is not valid for acceptance."
 };
 
-const continuityDetailPattern = /^Possible (world-rule|character-detail|relationship|chronology|location|object-state|open-thread|story-direction|replacement-state) contradiction in “(.{1,1000})”\.$/u;
-
 function safeFindingMessage(code: GenerationReviewReasonCode, message: string, narration: string | null): string {
   if (code !== "narrative_conflict" || !narration) return reasonMessages[code];
-  const match = continuityDetailPattern.exec(message);
-  return match && narration.includes(match[2]!) ? message : reasonMessages[code];
+  return isPublicContinuityMessage(message, narration) ? message : reasonMessages[code];
 }
 
 function record(value: unknown): Record<string, unknown> | null {
