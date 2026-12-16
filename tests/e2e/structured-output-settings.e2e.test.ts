@@ -128,6 +128,71 @@ test("Nexus defaults absent policy to Required while saving explicit compatibili
   expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
 });
 
+test("only an explicit model choice switches sampling, limits and verification together", async ({ page }) => {
+  const api = await installProviderApi(page);
+  const profile = requiredAt(api.providers, 0, "native provider");
+  Object.assign(profile, {
+    providerType: "openai", defaultModel: "gpt-4o",
+    configuration: { textResponseFormatPolicy: "legacy" },
+    responseFormatCapability: { ...capability("verified"), model: "gpt-4o" }
+  });
+  await page.route("**/api/v1/providers/*/models?*", route => route.fulfill({ json: { models: [
+    { id: "o3", displayName: "Smaller reasoning model", loaded: true, contextLength: 4096 },
+    { id: "gpt-4o", instanceId: "different-instance", displayName: "Loaded alias", loaded: true, contextLength: 16384 }
+  ] } }));
+  await page.setViewportSize({ width: 1440, height: 1440 });
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  await openTextAProviderEditor(page);
+  const model = page.locator("#providerDefaultModel");
+  const context = page.locator("#providerContextTokens");
+  const output = page.locator("#providerOutputTokens");
+  const temperature = page.locator("#providerTemperature");
+  const policy = page.locator("#providerResponseFormatPolicy");
+  const evidence = page.locator("#providerResponseFormatCapability");
+  const originalEvidence = await evidence.innerText();
+  await model.click();
+  await expect(page.getByRole("button", { name: /Loaded alias/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(model).toHaveValue("gpt-4o");
+  await expect(temperature).toBeVisible();
+  await expect(context).toHaveValue("32768");
+  await expect(policy).toHaveValue("legacy");
+  await expect(evidence).toHaveText(originalEvidence);
+  await model.click();
+  await page.getByRole("button", { name: /Smaller reasoning model/ }).click();
+  await expect(model).toHaveValue("o3");
+  await expect(temperature).toBeHidden();
+  await expect(context).toHaveValue("4096");
+  await expect(output).toHaveValue("3583");
+  await expect(policy).toHaveValue("required");
+  await expect(evidence).toContainText(/unknown/i);
+  await captureEvidence(page, { path: "test-results/provider-model-persistence/native-selected.png", animations: "disabled" });
+
+  await model.click();
+  await page.locator("#providerCustomModel").fill("gpt-4.1-custom");
+  await page.locator("#applyCustomProviderModel").click();
+  await expect(model).toHaveValue("gpt-4.1-custom");
+  await expect(temperature).toBeVisible();
+  await expect(context).toBeEditable();
+  await expect(context).toHaveValue("32768");
+  await expect(output).toHaveValue("4096");
+  await expect(evidence).toContainText(/unknown/i);
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(api.writes[0]).toMatchObject({
+    defaultModel: "gpt-4.1-custom", contextWindowTokens: 32768, maxOutputTokens: 4096,
+    configuration: { textResponseFormatPolicy: "required" }
+  });
+  await page.reload();
+  await openTextAProviderEditor(page);
+  await expect(model).toHaveValue("gpt-4.1-custom");
+  await expect(temperature).toBeVisible();
+  await expect(context).toHaveValue("32768");
+  // A stale summary for the previous saved model cannot verify this custom ID.
+  await expect(evidence).toContainText(/unknown/i);
+  expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
+});
+
 test("Nexus fences saved-profile and cached-picker capability evidence after relevant edits", async ({ page }) => {
   const api = await installProviderApi(page);
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);

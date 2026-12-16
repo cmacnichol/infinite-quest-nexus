@@ -1,12 +1,14 @@
 import { z } from "zod";
 
+export const MAX_PROVIDER_MODEL_ID_LENGTH = 500;
+
 const presetSlugSchema = z.string().regex(
   /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/,
   "OpenRouter preset slugs must contain lowercase letters, numbers, periods, underscores, or hyphens."
 ).max(200);
 
 export const textModelSelectionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("model"), modelId: z.string().trim().max(500) }).strict(),
+  z.object({ kind: z.literal("model"), modelId: z.string().trim().max(MAX_PROVIDER_MODEL_ID_LENGTH) }).strict(),
   z.object({ kind: z.literal("openrouter_preset"), slug: presetSlugSchema }).strict()
 ]);
 
