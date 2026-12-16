@@ -341,13 +341,18 @@ test("compatible Chat presets follow explicit server choices and preserve indivi
   const preset = page.locator("#providerChatPreset");
   await expect(preset).toBeHidden();
   await page.locator("#providerName").fill("Local Chat");
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("25000");
   await page.locator("#providerType").selectOption("openai_compatible");
+  await expect(page.locator("#providerContextTokens")).toHaveValue("40960");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  await page.locator("#providerContextTokens").fill("16384");
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("4096");
   await page.locator("#providerBaseUrl").fill("https://lmstudio.example.test/v1");
   await selectDiscoveredModel(page, /Synthetic story model/);
   await expect(preset).toHaveValue("modern");
   const policy = page.locator("#providerResponseFormatPolicy");
   await expect(policy).toHaveValue("legacy");
-  await page.locator("#providerAdvancedSettings > summary").click();
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("25000");
   await expect(page.locator("#providerTemperature")).toBeHidden();
   await page.locator("#providerChatOverrides > summary").click();
   const usage = page.locator("#providerChatUsage");
@@ -356,6 +361,11 @@ test("compatible Chat presets follow explicit server choices and preserve indivi
   await page.locator("#providerChatSetup").selectOption("omlx");
   await expect(usage).toBeChecked();
   await expect(policy).toHaveValue("auto");
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("25000");
+  await page.locator("#providerChatOverrides > summary").click();
+  await page.locator("#providerOutputTokens").scrollIntoViewIfNeeded();
+  await captureEvidence(page.locator("#providerDialog"), { path: "test-results/provider-chat-presets/omlx-default.png" });
+  await page.locator("#providerChatOverrides > summary").click();
   await page.locator("#providerChatSetup").selectOption("lmstudio");
   await expect(policy).toHaveValue("legacy");
   await expect(jsonObject).not.toBeChecked();
@@ -371,6 +381,7 @@ test("compatible Chat presets follow explicit server choices and preserve indivi
   await usage.uncheck();
   await page.locator("#saveProvider").click();
   await expect.poll(() => api.writes.length).toBe(1);
+  expect(requiredItem(api.writes, 0).body.maxOutputTokens).toBe(25_000);
   expect(requiredItem(api.writes, 0).body.configuration).toMatchObject({
     textResponseFormatPolicy: "legacy", chatCompletions: { preset: "legacy", instructionRole: "developer", streamUsageOption: false }
   });
@@ -386,6 +397,7 @@ test("an existing compatible profile keeps the original wire until explicitly ch
   await page.locator("#saveProvider").click();
   await expect.poll(() => api.writes.length).toBe(1);
   expect(requiredItem(api.writes, 0).body.configuration).not.toHaveProperty("chatCompletions");
+  expect(requiredItem(api.writes, 0).body.maxOutputTokens).toBe(4096);
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
   await preset.selectOption("modern");
   await expect(page.locator("#providerResponseFormatCapability")).toContainText("unknown until");
@@ -438,6 +450,8 @@ test("provider profiles keep endpoint credentials scoped to their selected role"
   await page.locator("#providerName").fill("Image role synthetic");
   await page.locator("#providerType").selectOption("openai_compatible");
   await page.locator("#providerRole").selectOption("image");
+  await expect(page.locator("#providerContextTokens")).toHaveValue("32768");
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("4096");
   await page.locator("#providerBaseUrl").fill("https://image-role.example.test/v1");
   await page.locator("#providerApiKey").fill("synthetic-image-secret");
 
@@ -497,6 +511,63 @@ test("refreshing a saved model never substitutes another model or rewrites its l
   await expectDraft();
 });
 
+async function delayNextDiscovery(page: Page) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/providers/discover-models", async route => {
+    await gate;
+    await route.fallback();
+  }, { times: 1 });
+  return release;
+}
+
+test("delayed discovery and retry keep focus in the custom model ID", async ({ page }) => {
+  await installProviderApi(page, { providers: [], failFirstInventory: true });
+  await openNewProvider(page);
+  await page.locator("#providerType").selectOption("openai");
+  const filter = page.locator("#providerModelFilter");
+  const custom = page.locator("#providerCustomModel");
+  const selected = page.locator("#providerDefaultModel");
+  const refresh = page.locator("#refreshProviderModelDialog");
+  for (const [trigger, draft, status] of [
+    [selected, "vendor/", "unavailable"],
+    [refresh, "vendor/custom", "1 model entry found"]
+  ] as const) {
+    const release = await delayNextDiscovery(page);
+    await trigger.click();
+    await expect(refresh).toBeDisabled();
+    if (trigger === selected) {
+      await expect(filter).toBeFocused();
+      await filter.fill("story");
+    }
+    await custom.fill(draft);
+    release();
+    await expect(page.locator("#providerModelPickerStatus")).toContainText(status);
+    await expect(custom).toBeFocused();
+    await expect(custom).toHaveValue(draft);
+    await expect(filter).toHaveValue("story");
+  }
+  await page.keyboard.type("-model");
+  await captureEvidence(page.locator("#providerModelDialog"), { path: "test-results/provider-focus-418/custom-id.png" });
+  await page.locator("#applyCustomProviderModel").click();
+  await expect(selected).toHaveValue("vendor/custom-model");
+});
+
+test("delayed discovery cannot take focus after the picker closes", async ({ page }) => {
+  await installProviderApi(page, { providers: [] });
+  await openNewProvider(page);
+  const release = await delayNextDiscovery(page);
+  await page.locator("#providerDefaultModel").click();
+  await expect(page.locator("#refreshProviderModelDialog")).toBeDisabled();
+  await page.locator("#closeProviderModelDialog").click();
+  const name = page.locator("#providerName");
+  await name.fill("Local Story");
+  release();
+  await expect(page.locator("#providerModelPickerStatus")).toContainText("1 model entry found");
+  await expect(page.locator("#providerModelDialog")).toBeHidden();
+  await expect(name).toBeFocused();
+});
+
 test("explicit model inventory retry preserves the unsaved provider draft", async ({ page }) => {
   const api = await installProviderApi(page, { failFirstInventory: true });
   await openNewProvider(page);
@@ -506,7 +577,8 @@ test("explicit model inventory retry preserves the unsaved provider draft", asyn
   await page.locator("#providerBaseUrl").fill("https://draft.example.test/v1");
   await page.locator("#providerApiKey").fill("synthetic-retry-secret");
   await page.locator("#providerAdvancedSettings").locator(":scope > summary").click();
-  await page.locator("#providerContextTokens").fill("49152");
+  await page.locator("#providerContextTokens").fill("100000");
+  await page.locator("#providerOutputTokens").fill("70000");
 
   await page.locator("#providerDefaultModel").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("unavailable");
@@ -514,11 +586,10 @@ test("explicit model inventory retry preserves the unsaved provider draft", asyn
   await expect(page.locator("#providerRole")).toHaveValue("text");
   await expect(page.locator("#providerBaseUrl")).toHaveValue("https://draft.example.test/v1");
   await expect(page.locator("#providerApiKey")).toHaveValue("synthetic-retry-secret");
-  await expect(page.locator("#providerContextTokens")).toHaveValue("49152");
+  await expect(page.locator("#providerContextTokens")).toHaveValue("100000");
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("70000");
   await expect(page.locator("#providerModelPickerStatus")).not.toContainText("synthetic-retry-secret");
   expect(api.writes).toHaveLength(0);
-  await page.locator("#providerContextTokens").evaluate((input: HTMLInputElement) => { input.value = "100000"; });
-  await page.locator("#providerOutputTokens").evaluate((input: HTMLInputElement) => { input.value = "70000"; });
 
   await page.locator("#refreshProviderModelDialog").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("1 model entry found");

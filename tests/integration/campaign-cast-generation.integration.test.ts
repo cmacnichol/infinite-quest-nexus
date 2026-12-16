@@ -1,4 +1,4 @@
-import { providerExecutionRevision } from "../../packages/database/src/provider-repository.js";
+import { providerAuthorityRevision, providerExecutionRevision } from "../../packages/database/src/provider-repository.js";
 import { resolveGenerationResponseContractsV2 } from "../../services/runtime/src/generation-response-contract.js";
 import { createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
 import { randomUUID } from "node:crypto";
@@ -256,6 +256,7 @@ integration("campaign cast composed generation", () => {
         promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined,
         enqueueAcceptedTurnIllustrationSegments: async () => null } as GenerationExecutionCollaborators["illustration"],
       loadTextExecution: async () => ({ id: providerProfileId, name: "Cast synthetic", providerRole: "text", providerType: "openai_compatible",
+        authorityRevision: (await withTransaction(pool, client => providerAuthorityRevision(client, ownerUserId, providerProfileId)))!,
         model: "cast-test", endpointIdentity: sha256("http://127.0.0.1:9911"), contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, requestTimeoutMs: 5000, configuration: { textResponseFormatPolicy: "auto" },
         execute: async (request: { input?: string }) => {
           requests.push({ operation, input: String(request.input), previousResponseId: (request as { previousResponseId?: string }).previousResponseId });

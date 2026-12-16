@@ -74,7 +74,9 @@ The [OpenAI prompt caching guide](https://developers.openai.com/api/docs/guides/
 
 For recognized native models that support explicit breaks, the request marks only that stable text block and uses explicit mode. This avoids writing the changing action to the cache. Older and unknown IDs, and requests without a stable split, retain implicit caching. Campaign keys stay opaque. Cache hits and savings require measured usage.
 
-The [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) accepts model-specific reasoning options. An unset or unsupported effort sends no field. No summaries are requested. New native profiles start with a configurable context estimate of 40,960 and reserve up to 25,000 output tokens. The previous estimate of 32,768 left too little room for even an empty Story Memory turn with the strict schema. For an explicitly smaller context, the suggested output gives priority to 8,192–12,288 tokens of input and respects the profile minimum of 128 output tokens. The final serialized request still has to pass budget validation. Existing limits and compatible endpoints keep their settings.
+The [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) accepts model-specific reasoning options. An unset or unsupported effort sends no field. No summaries are requested.
+
+All new Story text profiles share the native OpenAI starting budget of 40,960 estimated context tokens and up to 25,000 output tokens. The previous estimate of 32,768 left too little room for even an empty Story Memory turn with the strict schema. For a smaller context, the suggested output gives priority to 8,192–12,288 tokens of input and respects the profile minimum of 128 output tokens. The final serialized request still has to pass budget validation. Existing profiles keep their saved limits. Each adapter retains its own request format.
 
 Migration `0164_openai_responses_settings` allows new native direct routes to freeze `openAiResponses` with dialect revision 6 and optional effort. Retain revision 1–5 serializers and drain newer jobs before rolling back the validator.
 
@@ -108,6 +110,14 @@ For [#385](https://github.com/cmacnichol/infinite-quest-nexus/issues/385), v2 ev
 For new work, the explicit `streaming` boolean wins over the historical `streamingSupport` alias. Both absent means whole delivery. Schema verification keeps the effective policy in the route hash because automatic and Required requests can use different schema versions. A missing policy hashes as Required. A cast preview selects the same delivery mode, dialect and campaign cache key as a new turn.
 
 Existing jobs retain their frozen invocation keys and bytes. An unchanged profile may match its historical route hash when resuming a queued job. New work always uses the effective settings and needs matching verification records.
+
+### Story provider identity
+
+Queue admission, Story Memory and the worker share the same calculation for request settings. Manual prices affect cost accounting only. Direct compatible routes compare resolved Chat settings, so spelling out defaults preserves the execution revision. The worker and Cast preview also recognize the previous hash of the same unchanged profile. Discovery compares implicit and explicit Legacy defaults without rewriting the queued evidence.
+
+New Story Memory jobs without a saved route store an opaque provider authority revision alongside the request fingerprint. The worker checks that revision before dispatch so a credential rotation cannot silently change the job. Historical snapshots without the field retain their original checks. An ordinary retry preserves the frozen response policy. After a response contract identity mismatch, the player must explicitly discard the job and submit a new turn.
+
+Deploy the worker and API together, or update all workers first. Older workers reject the new `providerAuthorityRevision` field on Story Memory snapshots. Before rolling back workers, stop new submissions and let jobs carrying that field finish on the updated workers.
 
 ## Consequences
 

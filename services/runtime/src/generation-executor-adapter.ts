@@ -45,7 +45,7 @@ import {
   PromptTemplateKey
 } from "../../../packages/contracts/src/prompt-library.js";
 import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema, storytellerTrackersInactive } from "../../../packages/contracts/src/campaign-generation-policy.js";
-import { effectiveProviderConfigurationFingerprint, frozenRouteConfiguration, isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
+import { isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
 import { renderPromptTemplate } from "../../../packages/contracts/src/prompt-library.js";
 import {
   storyLengthProfileFromUnknown,
@@ -138,13 +138,13 @@ import {
 import { CampaignTrackerUpdateError } from "../../../packages/domain/src/campaign-trackers.js";
 import { logger } from "../../../packages/logger/src/index.js";
 import { providerPromptProtocolVersion } from "./provider-application-composition.js";
-import type { ResponseContractRuntimeProfile } from "./generation-response-contract.js";
+import { generationProviderFingerprint, type ResponseContractRuntimeProfile } from "./generation-response-contract.js";
 import { assertDirectResponseContractRouteBasisAuthority, bindFrozenResponseContractInvocationV2, queuedResponsePolicyHash, queuedResponsePolicyVersionedHash, responseContractInvocationLedgerLimitV2, responseContractOperationV2Schema, sceneCoverageReplayResultHash, type FrozenResponseContracts, type FrozenResponseContractsV2, type FrozenResponseContractsVersioned, type QueuedResponsePolicyVersioned, type ResponseContractOperation, type ResponseContractOperationV2 } from "../../../packages/contracts/src/generation-response-contract.js";
 import { preparedResponseContractSchema, preparedResponseContractV2Schema, type PreparedResponseContract, type ResponseInvocationKey, type ResponseInvocationKeyV2 } from "../../../packages/contracts/src/text-response-format.js";
 import { presetPromptInjectedRemotely, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
 import { deriveTextExecutionPlan } from "./provider-preset-resolution.js";
 import { prepareFrozenContinuityReviewRequest } from "./continuity-review-execution.js";
-import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
+import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, matchesProfileRevision, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
@@ -171,7 +171,7 @@ export async function castDiscoveryAdmissionExecution(
     ? `@preset/${routeBasis.selection.slug}`
     : job.requested_model;
   const execution = await loadTextExecution(job.owner_user_id, job.provider_profile_id, requestedModel);
-  if (!execution.executionRevision || execution.executionRevision !== routeBasis.profileRevision
+  if (!matchesProfileRevision(execution, routeBasis.profileRevision)
     || (routeBasis.authorityRevision !== undefined && execution.authorityRevision !== routeBasis.authorityRevision)) {
     throw Object.assign(new Error("Cast discovery execution revision is incompatible."), { code: "invalid_execution_revision" });
   }
@@ -817,7 +817,7 @@ function recoverableIntegrityDiagnostic(error: unknown): Readonly<{
       ? "The prepared provider request exceeds the durable evidence limit. Reduce included context or shorten the input before retrying."
       : "Generation context could not be safely prepared.",
     recoveryMetadata: {
-      retryable: true,
+      retryable: errorCode !== "response_contract_identity_mismatch",
       ...(scope ? { budgetScope: scope } : {}),
       ...(diagnostic ? { diagnostic } : {})
     }
@@ -1441,22 +1441,7 @@ function requirePreparedTextExecutor(collaborators: GenerationExecutionCollabora
 }
 
 function effectiveProviderConfigurationHash(provider: GenerationTextProvider, job: GenerationExecutionPayload): string {
-  const routeBasis = job.orchestration_private?.textExecutionRouteBasis;
-  const frozenCandidate = routeBasis?.candidates[0];
-  return effectiveProviderConfigurationFingerprint({
-    providerId: provider.id, providerType: provider.providerType, model: frozenCandidate?.modelId ?? provider.model,
-    endpointIdentity: routeBasis?.endpointReference ?? provider.endpointIdentity ?? "",
-    contextWindowTokens: frozenCandidate?.contextWindowTokens ?? provider.contextWindowTokens,
-    maxOutputTokens: frozenCandidate?.maxOutputTokens ?? provider.maxOutputTokens,
-    // A frozen route must preserve an intentional omitted temperature rather
-    // than reading a later profile default. Historical no-basis jobs still
-    // fingerprint the live provider setting.
-    temperature: routeBasis ? routeBasis.parameters.temperature ?? 0 : provider.temperature,
-    requestTimeoutMs: routeBasis?.requestTimeoutMs ?? provider.requestTimeoutMs,
-    configuration: frozenRouteConfiguration(routeBasis) ?? provider.configuration,
-    effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job),
-    inputSafetyPolicy: "estimated_20_percent_plus_1024"
-  });
+  return generationProviderFingerprint(provider, job.orchestration_private?.textExecutionRouteBasis, job.context_options.modelContextWindowTokens);
 }
 
 function responseContractProfile(provider: GenerationTextProvider, job: GenerationExecutionPayload): ResponseContractRuntimeProfile {
@@ -2593,9 +2578,11 @@ async function executeLoadedGeneration(
     // the frozen route plan and current credential/endpoint authority above.
     const isV2FrozenDelivery = job.orchestration_private?.frozenResponseContracts?.version === 2;
     const legacyRouteChanged = !routeBasis && storedRouteBasis
-      && (provider.executionRevision !== storedRouteBasis.profileRevision
+      && (!matchesProfileRevision(provider, storedRouteBasis.profileRevision)
         || provider.authorityRevision !== storedRouteBasis.authorityRevision);
-    if (!isV2FrozenDelivery && (legacyRouteChanged || (frozenStoryMemoryPolicySnapshot
+    const memoryAuthority = frozenStoryMemoryPolicySnapshot?.providerAuthorityRevision;
+    const memoryAuthorityChanged = !storedRouteBasis && memoryAuthority !== undefined && memoryAuthority !== provider.authorityRevision;
+    if (!isV2FrozenDelivery && (legacyRouteChanged || memoryAuthorityChanged || (frozenStoryMemoryPolicySnapshot
       && effectiveProviderConfigurationHash(provider, job) !== frozenStoryMemoryPolicySnapshot.providerConfigurationFingerprint))) {
       assertActiveGenerationUpdate(await repository.markRecoverable({ ...scope, providerResponseId: null, providerFinishReason: null,
         errorCode: "generation_checkpoint_incompatible", errorMessage: "The provider configuration changed after this job was queued.",

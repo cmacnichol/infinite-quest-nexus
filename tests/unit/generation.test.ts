@@ -101,21 +101,29 @@ describe("generation contracts", () => {
       expect(parsed.providerType).toBe("openai_compatible");
       expect(parsed.providerRole).toBe("text"); // Default
       expect(parsed.enabled).toBe(true); // Default
-      expect(parsed.contextWindowTokens).toBe(32768); // Default
+      expect(parsed.contextWindowTokens).toBe(40_960);
+      expect(parsed.maxOutputTokens).toBe(25_000);
     });
 
-    it("reserves room for reasoning on new native profiles while keeping overrides and compatible profiles intact", () => {
-      const profile = { name: "Native", providerType: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5" };
-      expect(providerProfileInputSchema.parse(profile).maxOutputTokens).toBe(25_000);
-      expect(providerProfileInputSchema.parse(profile).contextWindowTokens).toBe(40_960);
-      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 32_768 }).maxOutputTokens).toBe(20_480);
-      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 16_384 }).maxOutputTokens).toBe(4096);
-      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 8192 }).maxOutputTokens).toBe(128);
-      // Leave room for the minimum prompt and the estimated input safety allowance.
-      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 2048 }).maxOutputTokens).toBeLessThanOrEqual(409);
-      expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 1024 }).maxOutputTokens).toBe(128);
-      expect(providerProfileInputSchema.parse({ ...profile, maxOutputTokens: 1200 }).maxOutputTokens).toBe(1200);
-      expect(providerProfileInputSchema.parse({ ...profile, providerType: "openai_compatible" }).maxOutputTokens).toBe(4096);
+    it.each(["openai", "openai_compatible", "lmstudio", "openrouter", "anthropic", "manifest"])(
+      "defaults new %s Story profiles to 25,000 output tokens subject to context and explicit overrides", providerType => {
+        const profile = { name: "Story", providerType, baseUrl: "https://provider.example/v1", defaultModel: "vendor/model" };
+        expect(providerProfileInputSchema.parse(profile).maxOutputTokens).toBe(25_000);
+        expect(providerProfileInputSchema.parse(profile).contextWindowTokens).toBe(40_960);
+        expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 32_768 }).maxOutputTokens).toBe(20_480);
+        expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 16_384 }).maxOutputTokens).toBe(4096);
+        expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 8192 }).maxOutputTokens).toBe(128);
+        // Leave room for the minimum prompt and the estimated input safety allowance.
+        expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 2048 }).maxOutputTokens).toBeLessThanOrEqual(409);
+        expect(providerProfileInputSchema.parse({ ...profile, contextWindowTokens: 1024 }).maxOutputTokens).toBe(128);
+        expect(providerProfileInputSchema.parse({ ...profile, maxOutputTokens: 1200 }).maxOutputTokens).toBe(1200);
+      }
+    );
+
+    it.each(["image", "embedding"])("keeps independent %s defaults", providerRole => {
+      expect(providerProfileInputSchema.parse({
+        name: "Auxiliary", providerType: "openai_compatible", providerRole, baseUrl: "https://provider.example/v1"
+      })).toMatchObject({ contextWindowTokens: 32_768, maxOutputTokens: 4096 });
     });
 
     it("rejects text providers where maxOutputTokens is too close to contextWindowTokens", () => {

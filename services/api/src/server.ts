@@ -59,6 +59,7 @@ import {
   campaignCreateSchema,
   campaignUpdateSchema,
   campaignWorldMigrationSchema,
+  MAX_WORLD_CHARACTER_ID_LENGTH,
   playableCharacterGenerationRequestSchema,
   characterProfileOrganizationRequestSchema,
   castSuggestionPreviewRequestSchema,
@@ -743,6 +744,8 @@ export async function buildServer({
   };
   const app = Fastify({
     logger: createLoggerOptions(config.logLevel),
+    // Source-derived roster IDs can exceed Fastify's default before photo routes validate them.
+    routerOptions: { maxParamLength: MAX_WORLD_CHARACTER_ID_LENGTH },
     bodyLimit: config.security.apiDefaultBodyLimitBytes,
     trustProxy: config.security.trustProxyHops > 0
       ? (_address, hop) => hop < config.security.trustProxyHops

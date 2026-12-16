@@ -33,6 +33,17 @@ describe("generation response-format public projection", () => {
       .toMatchObject({ preflight: "unavailable", preflightDiagnostic: "unsupported_adapter" });
   });
 
+  test.each([
+    { version: 1, policy: "auto", mode: "json_object" },
+    { version: 2, policy: "required", mode: "json_schema" }
+  ])("keeps identity mismatch visible after selecting a v$version contract", ({ version, policy, mode }) => {
+    expect(projectGenerationResponseFormat({
+      queuedResponsePolicy: { version, policy },
+      frozenResponseContracts: { version, contracts: { "story:nonstream": { mode } } },
+      errorCode: "response_contract_identity_mismatch"
+    })).toMatchObject({ savedPolicy: policy, effectiveMode: mode, preflight: "identity_mismatch" });
+  });
+
   test("keeps malformed or future durable markers unknown rather than relabeling them as legacy or selected", () => {
     expect(projectGenerationResponseFormat({ queuedResponsePolicy: { version: 3, policy: "future" } }))
       .toMatchObject({ savedPolicy: "unknown", effectiveMode: "unknown", preflight: "unknown" });

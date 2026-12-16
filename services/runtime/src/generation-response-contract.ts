@@ -22,6 +22,7 @@ import type { ResponseInvocationKeyV2, ResponseFormatEligibilityV2 } from "../..
 import type { TextModelSelection } from "../../../packages/contracts/src/provider-selection.js";
 import { resolveResponseContractAdmission } from "../../../packages/application/src/providers/response-format.js";
 import { STORY_PRESET_ROUTE_PROTOCOL_V2 } from "../../../packages/contracts/src/text-execution-plan.js";
+export { generationProviderFingerprint } from "../../../packages/story-engine/src/generation-provider-fingerprint.js";
 
 export type ResponseContractRuntimeProfile = Readonly<{
   id: string;

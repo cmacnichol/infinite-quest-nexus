@@ -86,6 +86,27 @@ describe("provider PostgreSQL adapter boundaries", () => {
 
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+  test.each(["modern", "legacy"])("compares the effective %s Chat settings in queued profile revisions", async preset => {
+    const row = inventoryRow("openai_compatible");
+    const revision = async (chatCompletions?: Record<string, unknown>) => {
+      const configuration = chatCompletions ? { streaming: true, chatCompletions } : { streaming: true };
+      const adapter = createRuntimeProviderAdapter({
+        database: { query: vi.fn().mockResolvedValue({ rows: [{ ...row, configuration }], rowCount: 1 }) } as never,
+        credentialSecret: "credential-encryption-secret", transport: { fetch: vi.fn(), validateSdkEndpoint: vi.fn(), close: vi.fn() },
+        health: { recordHealth: vi.fn() }
+      });
+      return (await adapter.execution.text({ ownerUserId: "owner" }, row.id, "text", row.default_model)).executionRevision;
+    };
+    const modern = preset === "modern";
+    const expanded = { preset, streamUsageOption: true, jsonObject: true, sampling: !modern,
+      instructionRole: modern ? "developer" : "system", tokenLimitField: modern ? "max_completion_tokens" : "max_tokens" };
+    const shorthand = await revision({ preset, streamUsageOption: true });
+    expect(shorthand).toBe(await revision(expanded));
+    expect(shorthand).not.toBe(await revision({ ...expanded, sampling: modern }));
+    expect(shorthand).not.toBe(await revision({ ...expanded, streamUsageOption: false }));
+    if (!modern) expect(shorthand).toBe(await revision());
+  });
+
   test("costs a call at entered prices without making prices part of the execution identity", async () => {
     // Test prices in US dollars per token.
     const modelPrices = { "story-model": { input: "0.000003", output: "0.000015" } };

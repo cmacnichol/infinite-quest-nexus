@@ -10,6 +10,7 @@ import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../pac
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/archive-io.js";
 import { buildServer } from "../../services/api/src/server.js";
+import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
 import { createApiWorldCampaignApplication } from "../helpers/runtime-application-fixtures.js";
 import { inertStorageServerOptions, serverOptions } from "../helpers/build-server-options.js";
 import { storeStartingProfile } from "../helpers/starting-profile.js";
@@ -352,7 +353,8 @@ integration("world campaign Fastify production application cutover", () => {
       ...(secureFilesystemSupported
         ? serverOptions({ config, pool })
         : inertStorageServerOptions({ config, pool })),
-      worldCampaign
+      worldCampaign,
+      cast: createApiCampaignCastApplication(pool, config)
     });
   });
 
@@ -363,6 +365,29 @@ integration("world campaign Fastify production application cutover", () => {
   afterAll(async () => {
     await app?.close();
     await pool?.end();
+  });
+
+  it("loads photo history for encoded source character IDs through the roster length limit", async () => {
+    const title = `Photo routes ${crypto.randomUUID()}`;
+    const content = worldContent(title);
+    const sourceId = `source-character:source-fact:${crypto.randomUUID()}:${"a".repeat(64)}`;
+    const maxId = sourceId.padEnd(200, "b");
+    content.playableCharacters = [sourceId, maxId].map((id, index) => ({
+      ...content.playableCharacters[0]!, id, name: `Explorer ${index}`
+    }));
+    const created = await worldCampaign.createWorld(ownerScope(), { title, content });
+    trackWorld(created.id, title);
+    const history = (id: string) => app.inject({
+      method: "GET",
+      url: `/api/v1/worlds/${created.id}/characters/${encodeURIComponent(id)}/photos`
+    });
+
+    for (const id of [sourceId, maxId]) {
+      const response = await history(id);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().photos).toEqual([]);
+    }
+    expect((await history(maxId + "x")).statusCode).toBe(414);
   });
 
   it("serves dashboard data from the production PostgreSQL application under server authority", async () => {

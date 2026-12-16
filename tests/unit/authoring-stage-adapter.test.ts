@@ -980,6 +980,18 @@ describe("executeAuthoringStage", () => {
     expect(calls).toBe(0);
   });
 
+  it("stops compatible JSON character retries when the provider switches to a required schema", async () => {
+    const provider = { ...descriptor, providerType: "openai_compatible", configuration: { textResponseFormatPolicy: "auto" } };
+    const pinned = createAuthoringExecutionSnapshot(provider, snapshot.prompts, { ...snapshot.protocols, characterResponse: "compatible-json-v1" }, sha256);
+    const execute = vi.fn();
+    const dispatch = createRuntimeAuthoringStageDispatcher({
+      execution: { text: async () => ({ ...provider, configuration: { textResponseFormatPolicy: "required" }, execute }) } as never,
+      sha256
+    });
+    await expect(dispatch(runtimeStage({ snapshot: pinned }))).rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_unavailable" } });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it.each(["world", "character"])("rejects an incompatible pinned %s prompt protocol before provider calls", async (protocol) => {
     let calls = 0;
     const dispatch = createRuntimeAuthoringStageDispatcher({

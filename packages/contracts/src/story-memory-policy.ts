@@ -242,7 +242,9 @@ export const storyMemoryPolicySnapshotSchema = z.object({
     z.literal(STORY_MEMORY_PROMPT_PROTOCOL_VERSION), z.literal(CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION), z.literal(CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION), z.literal(CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION),
     z.literal(POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION), z.literal(STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)
   ]),
-  providerConfigurationFingerprint: z.string().regex(/^[a-f0-9]{64}$/)
+  providerConfigurationFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  /** Present on new jobs without a frozen route. Existing snapshots retain their original evidence. */
+  providerAuthorityRevision: z.string().regex(/^[a-f0-9]{64}$/).optional()
 }).strict().superRefine((value, context) => {
   const cast = value.castContext === true;
   const oldCast = value.contextProtocol === CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION || value.contextProtocol === HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION;

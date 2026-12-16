@@ -1,7 +1,7 @@
 import { mountSectionRefine } from "../../web/src/character-editor/section-refine";
 import { sectionRefineRequest, type RefineSection } from "../../../packages/client-core/src/characters/section-refine";
 import { applyRosterPlacement, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, type RosterPlacement } from "@infinite-quest/client-core";
-import { authoringJobLabel } from "./authoring-job-label";
+import { mountCharacterProposalList } from "./character-proposal-list";
 import { createNexusApiClient, createNoopSessionPort } from "@infinite-quest/client-web";
 import { renderOrganizePanel } from "./character-organize-panel";
 import { WORLD_EDITOR_FIELDS } from "../../../packages/client-core/src/characters/profile-fields";
@@ -216,30 +216,6 @@ export function mountCharacterWorkspacePage(
   let fallbackInertStates: Array<{ element: HTMLElement; value: string | null }> = [];
   const authoringApi = dependencies.authoringJobsApi;
   const durableController = new AbortController();
-  let characterListCursor: string | undefined;
-  let characterListBusy = false;
-  const listedCharacterIds = new Set<string>();
-  async function listCharacterProposals(reset: boolean): Promise<void> {
-    if (!authoringApi || disposed || characterListBusy || (!reset && !characterListCursor)) return;
-    characterListBusy = true;
-    const more = required<HTMLButtonElement>(resumePanel, '[data-action="more-character-jobs"]');
-    const show = required<HTMLButtonElement>(resumePanel, '[data-action="list-character-jobs"]');
-    const list = required<HTMLElement>(resumePanel, "[data-character-jobs]");
-    more.disabled = true; show.disabled = true;
-    try {
-      const cursor = reset ? undefined : characterListCursor;
-      const page = await authoringApi.listAuthoringJobs(cursor, durableController.signal);
-      if (disposed) return;
-      if (reset) { list.replaceChildren(); listedCharacterIds.clear(); }
-      for (const job of page.jobs.filter(job => job.kind === "character" && !listedCharacterIds.has(job.id))) {
-        listedCharacterIds.add(job.id);
-        const item = document.createElement("li"); const link = document.createElement("a"); link.href = `/app/characters/resume?authoringJob=${encodeURIComponent(job.id)}`; link.textContent = authoringJobLabel(job); link.title = job.id; item.append(link); list.append(item);
-      }
-      characterListCursor = page.nextCursor === cursor ? undefined : page.nextCursor;
-      more.hidden = !characterListCursor;
-    } catch { if (!disposed) durableStatus("Saved character proposals could not be loaded. Try again."); }
-    finally { characterListBusy = false; if (!disposed) { more.disabled = false; show.disabled = false; } }
-  }
 
   let durableSession: AuthoringJobSession | null = null;
   let capability: Promise<boolean> | null = null;
@@ -251,6 +227,36 @@ export function mountCharacterWorkspacePage(
   resumePanel.hidden = true;
   resumePanel.innerHTML = '<h2>Resume AI Assist</h2><p data-authoring-status role="status"></p><button type="button" data-action="list-character-jobs">Show saved character proposals</button><ol data-character-jobs></ol><button type="button" data-action="more-character-jobs" hidden>Load more character proposals</button><div data-character-job-controls></div><div data-character-comparison></div>';
   required<HTMLElement>(root, ".character-command-row").after(resumePanel);
+  if (authoringApi) {
+    const listStatus = document.createElement("p");
+    listStatus.dataset.proposalStatus = "";
+    listStatus.setAttribute("role", "status");
+    required<HTMLElement>(resumePanel, "[data-character-jobs]").after(listStatus);
+    mountCharacterProposalList(resumePanel, authoringApi, durableController.signal, {
+      closesEditor: id => dependencies.recoveredJob?.id === id,
+      removed(id) {
+        if (durableSession?.state().jobId !== id) return;
+        detachProposal();
+        if (dependencies.recoveredJob?.id === id) {
+          clearDirty();
+          navigate("/app/characters/resume");
+        }
+      }
+    });
+  }
+
+  function detachProposal() {
+    durableSession?.dispose();
+    durableSession = null;
+    required<HTMLElement>(resumePanel, "[data-character-job-controls]").replaceChildren();
+    required<HTMLElement>(resumePanel, "[data-character-comparison]").replaceChildren();
+    durableStatus("");
+    if (pageView.location?.href) {
+      const url = new URL(pageView.location.href);
+      url.searchParams.delete("authoringJob");
+      pageView.history.replaceState(null, "", url.pathname + url.search);
+    }
+  }
 
   function durableCapability(): Promise<boolean> {
     if (!authoringApi) return Promise.resolve(false);
@@ -517,13 +523,7 @@ export function mountCharacterWorkspacePage(
       stopGeneration();
       restoreGenerationActions();
       if (fields.campaignUse === "supporting" && durableSession) {
-        durableSession.dispose();
-        durableSession = null;
-        if (pageView.location?.href) {
-          const url = new URL(pageView.location.href);
-          url.searchParams.delete("authoringJob");
-          pageView.history.replaceState(null, "", `${url.pathname}${url.search}`);
-        }
+        detachProposal();
         durableStatus("Saved proposals remain available. Supporting generation uses a local preview.");
       }
       const previousUse = state.candidate.campaignUse;
@@ -1004,8 +1004,6 @@ export function mountCharacterWorkspacePage(
     if (editStage) { state = { ...state, stage: editStage }; render(); return; }
     const action = target.dataset.action;
     if (action === "review-character") { state = { ...state, stage: "review", furthestStageIndex: STAGES.length - 1 }; render(); return; }
-    if (action === "list-character-jobs") void listCharacterProposals(true);
-    if (action === "more-character-jobs") void listCharacterProposals(false);
     if (action === "review-character-job") reviewDurable();
     if (action === "retry-character-job" && target.dataset.stageId) void durableSession?.retry(target.dataset.stageId).catch(() => durableStatus("The retry could not be confirmed. Reload the proposal before trying again."));
     if (action === "cancel-character-job") void durableSession?.cancel().catch(() => durableStatus("Cancellation could not be confirmed. Reload the proposal."));
@@ -1129,47 +1127,38 @@ function mountCharacterRecovery(root: HTMLElement, sessionKey: string, resumeJob
   let disposed = false;
   let child: MountedPage | null = null;
   let selected: AuthoringJobView | null = null;
-  const shell = mountAppShell(root, '<main id="main-content" class="authoring-actions" data-page="character-workspace-recovery"><h1>Resume AI Assist</h1><p data-recovery-status role="status">Loading saved character proposals…</p><ol data-recovery-list></ol><button type="button" data-action="more-character-jobs" hidden>Load more character proposals</button><button type="button" data-action="restore-authoring-parent" hidden>Restore parent draft</button><a href="/app/worlds/new">Return to world creation</a></main>', "world-library");
+  const shell = mountAppShell(root, '<main id="main-content" class="authoring-actions" data-page="character-workspace-recovery"><h1>Resume AI Assist</h1><p data-recovery-status role="status">Loading saved character proposals…</p><button type="button" data-action="list-character-jobs" hidden>Refresh character proposals</button><ol data-recovery-list></ol><p data-proposal-status role="status"></p><button type="button" data-action="more-character-jobs" hidden>Load more character proposals</button><button type="button" data-action="restore-authoring-parent" hidden>Restore parent draft</button><a href="/app/worlds/new">Return to world creation</a></main>', "world-library");
   const status = required<HTMLElement>(root, "[data-recovery-status]");
   const restore = required<HTMLButtonElement>(root, '[data-action="restore-authoring-parent"]');
+  let selectionId: string | null = null;
   async function load(id: string): Promise<void> {
+    selectionId = id;
+    selected = null;
+    restore.hidden = true;
     const job = await api.loadAuthoringJob(id, controller.signal);
-    if (disposed) return;
+    if (disposed || selectionId !== id) return;
     if (job.kind !== "character" || !job.request || ["expired", "applied", "cancelled", "failed"].includes(job.status)) { status.textContent = "This character proposal is unavailable or expired."; return; }
     selected = job;
     status.textContent = `Saved character proposal for ${job.request.content.world.title}. Restore its parent draft to review the character. No world data will be saved.`;
     restore.hidden = false;
   }
-  const more = required<HTMLButtonElement>(root, '[data-action="more-character-jobs"]');
-  let nextCursor: string | undefined;
-  let listBusy = false;
-  const listedIds = new Set<string>();
-  async function listProposals(): Promise<void> {
-    if (disposed || listBusy) return;
-    listBusy = true; more.disabled = true;
-    try {
-      const cursor = nextCursor;
-      const page = await api.listAuthoringJobs(cursor, controller.signal);
-      if (disposed) return;
-      const list = required<HTMLElement>(root, "[data-recovery-list]");
-      for (const job of page.jobs.filter(job => job.kind === "character" && !listedIds.has(job.id))) {
-        listedIds.add(job.id);
-        const button = document.createElement("button"); button.textContent = authoringJobLabel(job); button.title = job.id;
-        button.addEventListener("click", () => { void load(job.id).catch(failed); });
-        const item = document.createElement("li"); item.append(button); list.append(item);
-      }
-      nextCursor = page.nextCursor === cursor ? undefined : page.nextCursor;
-      more.hidden = !nextCursor;
-      status.textContent = listedIds.size ? "Choose a saved character proposal to restore its parent draft." : nextCursor ? "No character proposals on this page. Load more to continue." : "No saved character proposals were found.";
-    } finally { listBusy = false; if (!disposed) more.disabled = false; }
-  }
-  function loadMore(): void { if (nextCursor) void listProposals().catch(failed); }
-  more.addEventListener("click", loadMore);
+  const listProposals = mountCharacterProposalList(root, api, controller.signal, {
+    select: id => { void load(id).catch(failed); },
+    removed(id) {
+      if (selectionId !== id) return;
+      selectionId = null;
+      selected = null;
+      restore.hidden = true;
+      status.textContent = "";
+    }
+  });
   async function initialize(): Promise<void> {
     const capabilities = await api.loadAuthoringCapabilities(controller.signal);
     if (disposed) return;
     if (!capabilities.enabled || !capabilities.supportedKinds.includes("character")) { status.textContent = "This character workspace is unavailable or expired. Return to the world and start again."; return; }
     if (resumeJobId) { await load(resumeJobId); return; }
+    status.textContent = "";
+    required<HTMLButtonElement>(root, '[data-action="list-character-jobs"]').hidden = false;
     await listProposals();
   }
   function failed(): void { if (!disposed) status.textContent = "Saved proposals could not be loaded. Refresh to try again."; }
@@ -1182,10 +1171,11 @@ function mountCharacterRecovery(root: HTMLElement, sessionKey: string, resumeJob
     const original = selectedId ? request.content.playableCharacters.find(character => character.id === selectedId) : null;
     if (selectedId && !original) { status.textContent = "The selected character is missing from the saved parent draft."; return; }
     const recoveredSession: CharacterWorkspaceSession = { version: 1, key: sessionKey, workflowId: job.id, origin: target.kind === "new_world" ? "world-creation" : "world-editor", mode: selectedId ? "edit" : "create", parentRoute: target.kind === "new_world" ? "/app/worlds/new" : `/app/worlds/${encodeURIComponent(target.worldId)}?tab=characters`, expectedWorldRevision: target.kind === "new_world" ? null : target.expectedRevision, parentDraft: request.content, worldContext: request.content, rosterSummaries: request.content.playableCharacters.map(({ id, name }) => ({ id, name })), candidate: original ?? null, expiresAt: new Date(job.expiresAt).getTime() };
+    controller.abort();
     shell.dispose();
     child = mountCharacterWorkspacePage(root, sessionKey, { ...dependencies, recoveredSession, recoveredJob: job });
   }
   restore.addEventListener("click", restoreParent);
   void initialize().catch(failed);
-  return { dispose() { disposed = true; controller.abort(); more.removeEventListener("click", loadMore); restore.removeEventListener("click", restoreParent); child?.dispose(); shell.dispose(); } };
+  return { dispose() { disposed = true; controller.abort(); restore.removeEventListener("click", restoreParent); child?.dispose(); shell.dispose(); } };
 }

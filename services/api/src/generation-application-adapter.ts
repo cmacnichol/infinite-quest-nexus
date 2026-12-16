@@ -3,6 +3,7 @@ import type {
   GenerationRetryLatestRequest
 } from "../../../packages/contracts/src/generation.js";
 import type { GenerationResult } from "../../../packages/contracts/src/client-api.js";
+import { schemaAdmissionMessage } from "../../../packages/contracts/src/text-response-format.js";
 import type { GenerationReviewDecisionRequest, GenerationReviewDetail } from "../../../packages/contracts/src/generation-review.js";
 import {
   GenerationApplicationError,
@@ -51,7 +52,11 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       return generationHttpError(`The strict ${details.operation} schema uses constraints that fine-tuned OpenAI models do not support. Choose a model that supports this operation.`, 409,
         { code: "required_response_schema_incompatible", operation: details.operation });
     case "required_response_schema_unverified":
-      return generationHttpError("The selected model has no current verification for a required response schema and delivery mode. Load current records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose Legacy JSON under Structured output in Provider Profiles.", 409, { code: "required_response_schema_unverified" });
+    case "required_response_schema_unsupported":
+    case "required_response_schema_inventory_unavailable": {
+      const failure = { code: details.reason, operation: details.operation };
+      return generationHttpError(schemaAdmissionMessage(failure) ?? "The required response schema is unavailable.", 409, failure);
+    }
     case "native_text_execution_unavailable":
       return generationHttpError("This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", 409, { code: "native_text_execution_unavailable" });
     case "action_only_mode":
@@ -100,6 +105,8 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       return generationHttpError("This generation is waiting for a review decision. Refresh the story page and use Retry in the review panel.", 409, { code: "generation_review_required" });
     case "retry_protocol_incompatible":
       return generationHttpError("This generation uses an incompatible prompt protocol. Discard it and enqueue a new generation.", 409);
+    case "response_contract_identity_mismatch":
+      return generationHttpError("The saved provider settings no longer match this job. Discard this generation and submit the turn again.", 409, { code: details.reason });
     case "story_memory_capability_unavailable":
       return generationHttpError("Story Memory capability is unavailable. Update the campaign enrollment or operator capability before enqueuing.", 409);
     case "story_memory_enforce_disabled":

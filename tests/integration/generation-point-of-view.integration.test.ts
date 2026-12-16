@@ -14,6 +14,7 @@ import { memoryGeneration } from "../helpers/memory-applications.js";
 import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "../../packages/database/src/campaign-cast-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
+import { providerAuthorityRevision } from "../../packages/database/src/provider-repository.js";
 import { loadPostgresChronicleGenerationAuthorityContext } from "../../packages/database/src/chronicle-generation-context.js";
 import { sha256, stableStringify } from "../../packages/domain/src/index.js";
 import { loadRuntimeConfig } from "../../packages/database/src/config.js";
@@ -141,6 +142,8 @@ integration("submitting a turn with a point of view", () => {
       before.context_options.contextLayout = "stable-prefix-v1";
       // Every new job records the dialect revision its requests are written in.
       before.context_options.dialectRevision = CURRENT_TEXT_DIALECT_REVISION;
+      // This fixed profile has no credential. New jobs bind its original endpoint and credential authority.
+      before.context_options.storyMemoryPolicy.providerAuthorityRevision = "83330e2e9a32c4cd86e58cc49212eb6dcdb4ff31f11d52d10a3d174e12ba9e39";
       Object.assign(before.context_options.storyMemoryPolicy, { promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" });
       // A stored profile starts at revision 1. The recorded release kept it on the campaign, at 0.
       before.generation_base_identity.characterProfileRevision = 1;
@@ -389,6 +392,7 @@ integration("submitting a turn with a point of view", () => {
           createProvisionalSet: async (_pool: unknown, _scope: unknown, input: { visualReference: string }) => { streamed.push(input.visualReference); return null; }, createProvisionalSegment: async () => false,
           promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined, enqueueAcceptedTurnIllustrationSegments: async () => null },
         loadTextExecution: async () => ({ id: providerProfileId, name: "Point of view", providerRole: "text", providerType: "openai_compatible", model: "pov-test", contextWindowTokens: 32_768,
+          authorityRevision: await withTransaction(pool, client => providerAuthorityRevision(client, ownerUserId, providerProfileId)),
           maxOutputTokens: 4_096, temperature: 0, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration(profile.configuration), endpointIdentity: sha256(profile.base_url),
           execute: async (request: { input?: string; onChunk?: (delta: string, accumulated: string) => Promise<void> }) => {
             requests.push(String(request.input));

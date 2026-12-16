@@ -10,6 +10,7 @@ import {
   type StoryTurnInputMode
 } from "@infinite-quest/client-core";
 import { createStoryMemoryApi, type RetainedAppendPrompt } from "@infinite-quest/client-web";
+import { schemaAdmissionMessage } from "@infinite-quest/contracts";
 import type {
   AcceptedTurnCorrectionView,
   CampaignRuntimeStateResponse,
@@ -255,9 +256,10 @@ export function mountStoryPlayerPage(
         retainAppendDraft(campaign.id, campaign.activeTurnNumber + 1, run.jobId, submission.action, submission.requestedInputMode);
       }
     },
-    onError() {
+    onError(error) {
       if (disposed) return;
-      ui.setMessage("Story generation could not be completed. Your accepted turns are unchanged.");
+      const guidance = error instanceof NexusApiError && error.statusCode === 409 ? schemaAdmissionMessage(error.details) : null;
+      ui.setMessage(guidance ?? "Story generation could not be completed. Your accepted turns are unchanged.");
       void pointOfView.refresh();
     }
   });
@@ -589,6 +591,7 @@ export function mountStoryPlayerPage(
     return generation.review?.summary.state !== "pending";
   };
   const submitPreparedTurn = async (submission: PreparedStoryTurnSubmission) => {
+    ui.setMessage(null);
     submittedDraft = submission.action;
     const pinnedReplacementTurnId = replacementTurnId;
     const pointOfViewCharacterId = pointOfView.submissionId();
@@ -596,7 +599,7 @@ export function mountStoryPlayerPage(
       ? await generation.submitAppend({ ...submission, ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {}) })
       : await tools.retryLatest(pinnedReplacementTurnId, submission);
     if (!accepted) {
-      if (!disposed) ui.setMessage("Story generation could not be started. Your accepted turns are unchanged.");
+      if (!disposed && !ui.get().message) ui.setMessage("Story generation could not be started. Your accepted turns are unchanged.");
       return;
     }
     replacementTurnId = null;

@@ -16,9 +16,11 @@ import { getProviderOutputSchema } from "../../../packages/story-engine/src/prov
 import { sha256, stableStringify } from "../../../packages/domain/src/text.js";
 import { modelParameterNames, type ModelParameterAdvertisement } from "../../../packages/contracts/src/text-response-format.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
+import { resolveChatCompletions } from "../../../packages/contracts/src/chat-completions.js";
 import {
   assertQueuedResponseContractProfile,
   assertResponseContractAdapter,
+  generationProviderFingerprint,
   ResponseContractPreflightError,
   resolveGenerationResponseContracts,
   resolveGenerationResponseContractsV2
@@ -172,10 +174,14 @@ export function createGenerationExecutionCollaborators(
       // boundary and fail closed if the captured execution snapshot became
       // stale; never adopt the newer profile for this leased job.
       const current = await providers.execution.text({ ownerUserId }, profile.id, "text", profile.model);
-      if (current.id !== profile.id || current.providerType !== profile.providerType || current.model !== profile.model
-        || current.endpointIdentity !== profile.endpointIdentity || current.contextWindowTokens !== profile.contextWindowTokens
-        || current.maxOutputTokens !== profile.maxOutputTokens || current.temperature !== profile.temperature
-        || current.requestTimeoutMs !== profile.requestTimeoutMs || stableStringify(current.configuration) !== stableStringify(profile.configuration)) {
+      // Normalize omitted Legacy defaults only for this live comparison. The
+      // queued fingerprint above must retain its original representation.
+      const discoveryFingerprint = (execution: typeof profile) => generationProviderFingerprint(
+        execution.providerType === "openai_compatible"
+          ? { ...execution, configuration: { ...execution.configuration, chatCompletions: resolveChatCompletions(execution.configuration) } }
+          : execution
+      );
+      if (current.authorityRevision !== profile.authorityRevision || discoveryFingerprint(current) !== discoveryFingerprint(profile)) {
         throw new ResponseContractPreflightError("response_contract_identity_mismatch", "The provider profile changed during response-contract discovery.");
       }
       const verificationEvidence: unknown[] = [];

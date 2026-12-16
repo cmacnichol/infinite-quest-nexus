@@ -9,6 +9,7 @@ import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } 
 import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
+import { providerAuthorityRevision } from "../../packages/database/src/provider-repository.js";
 import { buildCanonicalChronicleFacts } from "../../packages/domain/src/chronicle-memory-helpers.js";
 import { sha256 } from "../../packages/domain/src/index.js";
 import { serializeProviderRequest, type ProviderRequest } from "../../packages/story-engine/src/index.js";
@@ -107,6 +108,7 @@ integration("the frozen context layout", () => {
       illustration: { loadStreamingIllustrationConfig: async () => illustrations, createProvisionalSet: async () => null, createProvisionalSegment: async () => false,
         promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined, enqueueAcceptedTurnIllustrationSegments: async () => null },
       loadTextExecution: async () => ({ ...provider, providerType: profile.provider_type, model: profile.default_model, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration(profile.configuration), endpointIdentity: sha256(profile.base_url),
+        authorityRevision: await withTransaction(pool, client => providerAuthorityRevision(client, ownerUserId, providerProfileId)),
         execute: async (request: ProviderRequest, policy?: { frozenReasoningEffort?: string | null }) => {
           efforts.push(policy?.frozenReasoningEffort);
           requests.push(request);

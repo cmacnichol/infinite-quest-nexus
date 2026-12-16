@@ -133,6 +133,25 @@ async function gotoStory(page: Page, surface: Surface, fixture: Fixture) {
 }
 
 for (const surface of ["legacy", "web-next"] as const) {
+  test(`${surface} explains missing schema verification before a Story job starts`, async ({ page }) => {
+    const api = await installFixture(page);
+    const ui = selectors(surface);
+    const code = "required_response_schema_unverified";
+    await page.route("**/campaigns/*/generations", route => route.fulfill({
+      status: 409, json: {
+        error: "Conflict", code, details: { code, operation: "continuity_review" }, correlationId: "fixture-verification",
+        message: "The selected model lacks current schema verification for continuity review in the required delivery mode. Load matching records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose a verified model."
+      }
+    }));
+    await gotoStory(page, surface, api);
+    await page.locator(ui.draft).fill("Follow the blue lantern.");
+    await page.locator(ui.submit).click();
+    await expect(page.getByText(/schema verification for continuity review/).first()).toBeVisible();
+    await expect(page.locator(ui.draft)).toHaveValue("Follow the blue lantern.");
+    await page.getByText(/schema verification for continuity review/).first().scrollIntoViewIfNeeded();
+    await captureEvidence(page, { path: `test-results/openrouter-414/${surface}.png` });
+  });
+
   test(`${surface} restores an entered failed append prompt and preserves the selected mode for one explicit resubmission`, async ({ page }) => {
     const api = await installFixture(page); const ui = selectors(surface);
     await page.setViewportSize({ width: 1440, height: 1000 });

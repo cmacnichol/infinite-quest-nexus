@@ -60,6 +60,26 @@ export const responseContractAdmissionSchema = z.discriminatedUnion("basis", [
 export type ResponseContractAdmission = Readonly<z.infer<typeof responseContractAdmissionSchema>>;
 
 export type ResponseSchemaOperationV2 = z.infer<typeof providerOutputSchemaOperationV2Schema>;
+
+const schemaAdmissionFailure = z.object({
+  code: z.enum(["required_response_schema_unverified", "required_response_schema_unsupported", "required_response_schema_inventory_unavailable"]),
+  operation: providerOutputSchemaOperationV2Schema.optional()
+});
+
+/** Only known operations and static guidance can appear in the Story player. */
+export function schemaAdmissionMessage(details: unknown): string | null {
+  const result = schemaAdmissionFailure.safeParse(details);
+  if (!result.success) return null;
+  const operation = result.data.operation?.replaceAll("_", " ") ?? "this operation";
+  switch (result.data.code) {
+    case "required_response_schema_unverified":
+      return `The selected model lacks current schema verification for ${operation} in the required delivery mode. Load matching records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose a verified model.`;
+    case "required_response_schema_unsupported":
+      return `The selected OpenRouter model does not advertise the structured output support required for ${operation}. Choose a verified model that supports structured output.`;
+    case "required_response_schema_inventory_unavailable":
+      return `OpenRouter model support for ${operation} could not be confirmed. Refresh the endpoint and select a listed model with verified structured output.`;
+  }
+}
 export type SchemaVerificationV2 = Readonly<{
   manifestUpstreamHash?: string | undefined;
   version: 2; providerType: ResponseContractProviderType; endpointIdentity: string; model: string;

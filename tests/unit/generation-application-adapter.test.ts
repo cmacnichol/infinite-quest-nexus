@@ -65,7 +65,15 @@ const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> 
     expectedMessage: "The strict story schema uses constraints that fine-tuned OpenAI models do not support. Choose a model that supports this operation.",
     expectedDetails: { code: "required_response_schema_incompatible", operation: "story" }
   },
-  required_response_schema_unverified: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The selected model has no current verification for a required response schema and delivery mode. Load current records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose Legacy JSON under Structured output in Provider Profiles.", expectedDetails: { code: "required_response_schema_unverified" } },
+  required_response_schema_unverified: { kind: "conflict", details: { operation: "continuity_review" }, expectedStatusCode: 409,
+    expectedMessage: "The selected model lacks current schema verification for continuity review in the required delivery mode. Load matching records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose a verified model.",
+    expectedDetails: { code: "required_response_schema_unverified", operation: "continuity_review" } },
+  required_response_schema_unsupported: { kind: "conflict", details: { operation: "story" }, expectedStatusCode: 409,
+    expectedMessage: "The selected OpenRouter model does not advertise the structured output support required for story. Choose a verified model that supports structured output.",
+    expectedDetails: { code: "required_response_schema_unsupported", operation: "story" } },
+  required_response_schema_inventory_unavailable: { kind: "conflict", details: { operation: "choices" }, expectedStatusCode: 409,
+    expectedMessage: "OpenRouter model support for choices could not be confirmed. Refresh the endpoint and select a listed model with verified structured output.",
+    expectedDetails: { code: "required_response_schema_inventory_unavailable", operation: "choices" } },
   native_text_execution_unavailable: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", expectedDetails: { code: "native_text_execution_unavailable" } },
   action_only_mode: { kind: "invalid_state", details: {}, expectedStatusCode: 400, expectedMessage: "This campaign accepts player actions only." },
   story_only_scene_required: { kind: "invalid_state", details: {}, expectedStatusCode: 400, expectedMessage: "This Story Direction campaign accepts scene input only." },
@@ -89,6 +97,11 @@ const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> 
   active_illustration: { kind: "active_job", details: {}, expectedStatusCode: 409, expectedMessage: "Wait for the latest turn illustration to finish before retrying the turn." },
   result_not_completed: { kind: "invalid_state", details: { generationStatus: "failed" }, expectedStatusCode: 409, expectedMessage: "Generation could not be completed." },
   retry_protocol_incompatible: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This generation uses an incompatible prompt protocol. Discard it and enqueue a new generation." },
+  response_contract_identity_mismatch: {
+    kind: "conflict", details: {}, expectedStatusCode: 409,
+    expectedMessage: "The saved provider settings no longer match this job. Discard this generation and submit the turn again.",
+    expectedDetails: { code: "response_contract_identity_mismatch" }
+  },
   story_memory_capability_unavailable: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "Story Memory capability is unavailable. Update the campaign enrollment or operator capability before enqueuing." },
   story_memory_enforce_disabled: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "Story Memory enforce mode is disabled. Update the campaign enrollment or operator configuration before enqueuing." },
   review_decision_required: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This generation is waiting for a review decision. Refresh the story page and use Retry in the review panel.", expectedDetails: { code: "generation_review_required" } },

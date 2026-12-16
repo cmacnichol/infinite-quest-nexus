@@ -3925,6 +3925,38 @@ footer p:first-child {
   max-width: 100%;
   white-space: normal;
 }
+[data-character-jobs], [data-recovery-list] {
+  padding: 0;
+  list-style: none;
+}
+:is([data-character-jobs], [data-recovery-list]) li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding-block: .5rem;
+  border-bottom: 1px solid var(--rule-strong);
+}
+:is([data-character-jobs], [data-recovery-list]) li > :first-child {
+  flex: 1 1 14rem;
+  text-align: left;
+}
+.authoring-actions .proposal-delete {
+  color: var(--status-error);
+  border-color: currentColor;
+}
+.authoring-actions .proposal-delete:hover {
+  color: var(--surface-entry);
+  background: var(--status-error);
+  border-color: var(--status-error);
+}
+.proposal-confirm {
+  flex-basis: 100%;
+  padding: .75rem;
+  background: var(--surface-muted);
+}
+.proposal-confirm p { margin: 0 0 .5rem; }
+[data-proposal-status]:empty { margin: 0; }
 [data-authoring-comparison],
 [data-character-comparison] {
   display: grid;

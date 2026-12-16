@@ -1,4 +1,5 @@
 import { authoringJobLabel } from "../../apps/web-next/src/authoring-job-label.js";
+import { AuthoringJobsApiError } from "../../apps/web-next/src/authoring-jobs-api.js";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import type { PlayableCharacter } from "../../packages/contracts/src/world-library.js";
@@ -901,6 +902,39 @@ it.each([false, true])("P27-F4 character list reaches page two with an unrelated
   expect(root.textContent).not.toContain("other-world"); mounted.dispose();
 });
 
+
+it.each([false, true])("deletes only the confirmed character proposal after a revision check (missing session %s)", async missing => {
+  const { root, document } = fixture();
+  const job = { id: "old", kind: "character", status: "failed", revision: 4, target: { kind: "new_world" }, expiresAt: "2030-01-02T12:00:00Z" };
+  const jobs = [job, ...["cancelled", "applied", "expired"].map(status => ({ ...job, id: status, status })), { ...job, id: "world", kind: "world_concept" }];
+  const discard = vi.fn().mockRejectedValueOnce(new AuthoringJobsApiError("conflict", 409)).mockResolvedValueOnce(undefined);
+  const mounted = mountCharacterWorkspacePage(root, "local", {
+    sessionStore: store(missing ? null : session()),
+    authoringJobsApi: {
+      loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }),
+      listAuthoringJobs: async () => ({ jobs }), discardAuthoringJob: discard
+    } as never
+  });
+  if (!missing) click(document, '[data-action="list-character-jobs"]');
+  await vi.waitFor(() => expect(root.querySelectorAll(".proposal-delete")).toHaveLength(2));
+  const confirm = () => { click(document, "li .proposal-delete"); click(document, ".proposal-confirm .proposal-delete"); };
+  click(document, "li .proposal-delete");
+  click(document, ".proposal-confirm button");
+  expect(discard).not.toHaveBeenCalled();
+  confirm();
+  await vi.waitFor(() => expect(root.textContent).toContain("Refresh the list before deleting"));
+  expect(discard).toHaveBeenCalledWith("old", { expectedRevision: 4 }, expect.any(AbortSignal));
+  expect(root.textContent).toContain("· failed ·");
+  job.revision = 5;
+  click(document, '[data-action="list-character-jobs"]');
+  await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>(".proposal-delete")!.disabled).toBe(false));
+  confirm();
+  await vi.waitFor(() => expect(root.textContent).toContain("Proposal deleted."));
+  expect(discard).toHaveBeenLastCalledWith("old", { expectedRevision: 5 }, expect.any(AbortSignal));
+  expect(root.textContent).not.toContain("· failed ·");
+  expect(root.textContent).toContain("· cancelled ·");
+  mounted.dispose();
+});
 
 it("organizes the current unsaved candidate and invalidates stale results on edit", async () => {
   const { document, window, root } = fixture();

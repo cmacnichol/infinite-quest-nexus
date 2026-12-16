@@ -86,6 +86,14 @@ function manifestObservations(source: Record<string, unknown>) {
   };
 }
 
+function preflightStatus(source: Record<string, unknown>, selected: boolean): GenerationResponseFormatProjection["preflight"] {
+  // A previous selection does not make a later identity mismatch retryable.
+  if (source.errorCode === "response_contract_identity_mismatch") return "identity_mismatch";
+  if (selected) return "selected";
+  if (source.errorCode === "response_contract_unavailable" || source.errorCode === "response_contract_unsupported_adapter") return "unavailable";
+  return source.frozenResponseContracts === undefined ? "pending" : "unknown";
+}
+
 function projectV2(source: Record<string, unknown>, queued: Record<string, unknown>): GenerationResponseFormatProjection {
   const observations = manifestObservations(source);
   const base = {
@@ -132,18 +140,14 @@ function projectV2(source: Record<string, unknown>, queued: Record<string, unkno
   const actualServedIdentity = model === null && providerRoute === null
     ? { status: "unknown" as const, model: null, providerRoute: null }
     : { status: "known" as const, model, providerRoute };
-  const errorCode = source.errorCode;
-  const hasFrozenMarker = frozen !== null || source.frozenResponseContracts !== undefined;
-  const preflight = mode ? "selected"
-    : errorCode === "response_contract_unavailable" || errorCode === "response_contract_unsupported_adapter" ? "unavailable"
-      : errorCode === "response_contract_identity_mismatch" ? "identity_mismatch" : hasFrozenMarker ? "unknown" : "pending";
+  const preflight = preflightStatus(source, mode !== null);
   return generationResponseFormatProjectionV2Schema.parse({
     ...base,
     effectiveMode: mode ?? (preflight === "unavailable" ? "unavailable" : "unknown"),
     schemaVersion: nullableIdentifier(request?.schemaVersion ?? contract?.schemaVersion),
     schemaHash: nullableDigest(request?.schemaHash ?? contract?.schemaHash),
     operation, streaming, requestedSelection, assurance, actualServedIdentity, preflight,
-    preflightDiagnostic: errorCode === "response_contract_unsupported_adapter" ? "unsupported_adapter" : null,
+    preflightDiagnostic: source.errorCode === "response_contract_unsupported_adapter" ? "unsupported_adapter" : null,
     diagnosticCode: diagnosticCode(response?.diagnosticCode)
   });
 }
@@ -183,11 +187,7 @@ export function projectGenerationResponseFormat(value: unknown): GenerationRespo
   const [invocationOperation, delivery] = invocationKey?.split(":") ?? [];
   const entryOperation = operationV1(contract?.operation ?? invocationOperation);
   const streaming = typeof contract?.streaming === "boolean" ? contract.streaming : delivery === "stream" ? true : delivery === "nonstream" ? false : null;
-  const errorCode = source.errorCode;
-  const hasFrozenMarker = frozen !== null || source.frozenResponseContracts !== undefined;
-  const preflight = mode ? "selected"
-    : errorCode === "response_contract_unavailable" || errorCode === "response_contract_unsupported_adapter" ? "unavailable"
-      : errorCode === "response_contract_identity_mismatch" ? "identity_mismatch" : hasFrozenMarker ? "unknown" : "pending";
+  const preflight = preflightStatus(source, mode !== null);
   return generationResponseFormatProjectionSchema.parse({
     ...base,
     effectiveMode: mode ?? (preflight === "unavailable" ? "unavailable" : "unknown"),
@@ -195,7 +195,7 @@ export function projectGenerationResponseFormat(value: unknown): GenerationRespo
     operation: entryOperation, streaming,
     requestedModel: nullableIdentifier(request?.requestedModel ?? queued?.model),
     returnedModel: nullableIdentifier(response?.returnedModel), returnedRoute: nullableIdentifier(response?.returnedProviderRoute),
-    preflight, preflightDiagnostic: errorCode === "response_contract_unsupported_adapter" ? "unsupported_adapter" : null,
+    preflight, preflightDiagnostic: source.errorCode === "response_contract_unsupported_adapter" ? "unsupported_adapter" : null,
     diagnosticCode: diagnosticCode(response?.diagnosticCode)
   });
 }

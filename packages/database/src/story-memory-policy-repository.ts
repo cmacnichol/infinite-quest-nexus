@@ -1,7 +1,7 @@
-import { defaultStoryMemoryPolicy, effectiveProviderConfigurationFingerprint, frozenRouteConfiguration, resolveStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySchema, type StoryMemoryCapability, type StoryMemoryLevel, type StoryMemoryPolicySnapshot, type StoryMemorySettings } from "../../contracts/src/story-memory-policy.js";
+import { defaultStoryMemoryPolicy, resolveStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySchema, type StoryMemoryCapability, type StoryMemoryLevel, type StoryMemoryPolicySnapshot, type StoryMemorySettings } from "../../contracts/src/story-memory-policy.js";
 import { STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, STORY_MEMORY_CONTEXT_POLICY_VERSION, STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../contracts/src/story-prompt.js";
-import { sha256 } from "../../domain/src/index.js";
-import { resolveEffectiveContextWindowTokens } from "../../story-engine/src/context-budget.js";
+import { providerEndpointIdentity } from "../../contracts/src/provider-capability-identity.js";
+import { generationProviderFingerprint } from "../../story-engine/src/generation-provider-fingerprint.js";
 import { GenerationApplicationError } from "../../application/src/generation/errors.js";
 import { toSafeProviderConfiguration } from "../../application/src/providers/index.js";
 import type { TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
@@ -129,11 +129,6 @@ export async function resolveStoryMemoryPolicySnapshot(client: DatabaseClient, s
     throw new GenerationApplicationError("conflict", { reason: "story_memory_enforce_disabled" });
   }
   const policy = storyMemoryPolicySchema.parse({ ...defaultStoryMemoryPolicy(row.capability), continuityReview: row.review_mode });
-  const frozenCandidate = scope.textExecutionRouteBasis?.candidates[0];
-  const effectiveContextWindowTokens = resolveEffectiveContextWindowTokens(
-    frozenCandidate?.contextWindowTokens ?? row.context_window_tokens,
-    scope.modelContextWindowTokens
-  );
   // A legacy (null) campaign keeps today's rule exactly; a chosen level narrows cast context (R1d Ruling 3).
   const castContext = config.castContextEnabled === true && (row.character_tracking === null || resolveCharacterTracking({
     castEditingEnabled: config.castEditingEnabled === true, castDiscoveryEnabled: config.castDiscoveryEnabled === true,
@@ -148,21 +143,11 @@ export async function resolveStoryMemoryPolicySnapshot(client: DatabaseClient, s
         : config.historyCoverageEnabled === false ? CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION : HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION,
       promptProtocol: config.castEditingEnabled === true ? STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION : CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION }
       : { contextProtocol: STORY_MEMORY_CONTEXT_POLICY_VERSION, promptProtocol: STORY_MEMORY_PROMPT_PROTOCOL_VERSION }),
-    providerConfigurationFingerprint: effectiveProviderConfigurationFingerprint({
-      providerId: scope.providerProfileId, providerType: row.provider_type,
-      endpointIdentity: scope.textExecutionRouteBasis?.endpointReference ?? sha256(row.base_url.replace(/\/+$/, "")),
-      model: frozenCandidate?.modelId ?? (scope.requestedModel.trim() || row.model.trim()), contextWindowTokens: frozenCandidate?.contextWindowTokens ?? row.context_window_tokens,
-      maxOutputTokens: frozenCandidate?.maxOutputTokens ?? row.max_output_tokens,
-      // A captured route keeps an intentional omission stable. Historical
-      // no-basis jobs instead fingerprint the profile setting that they will
-      // execute with.
-      temperature: scope.textExecutionRouteBasis
-        ? scope.textExecutionRouteBasis.parameters.temperature ?? 0
-        : row.temperature,
-      requestTimeoutMs: scope.textExecutionRouteBasis?.requestTimeoutMs ?? row.request_timeout_ms,
-      configuration: frozenRouteConfiguration(scope.textExecutionRouteBasis) ?? toSafeProviderConfiguration(row.configuration),
-      effectiveContextWindowTokens,
-      inputSafetyPolicy: "estimated_20_percent_plus_1024"
-    })
+    providerConfigurationFingerprint: generationProviderFingerprint({
+      id: scope.providerProfileId, providerType: row.provider_type, endpointIdentity: providerEndpointIdentity(row.base_url),
+      model: scope.requestedModel.trim() || row.model.trim(), contextWindowTokens: row.context_window_tokens,
+      maxOutputTokens: row.max_output_tokens, temperature: row.temperature, requestTimeoutMs: row.request_timeout_ms,
+      configuration: toSafeProviderConfiguration(row.configuration)
+    }, scope.textExecutionRouteBasis, scope.modelContextWindowTokens)
   };
 }

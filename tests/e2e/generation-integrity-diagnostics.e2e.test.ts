@@ -52,7 +52,7 @@ function recoveryFixture() {
           requestedModel: "fixture-story-model",
           returnedModel: null,
           returnedRoute: null,
-          preflight: "identity_mismatch",
+          preflight: "unknown",
           preflightDiagnostic: null,
           diagnosticCode: null
         },
@@ -248,7 +248,6 @@ test("web-next Story renders only safe recovery guidance and recovery actions", 
   await expect(recovery).toContainText("Continuity review is uncertain; it was not a full-history pass.");
   await expect(recovery).toContainText("Saved response format: Required");
   await expect(recovery).toContainText("Effective mode: Unavailable for the saved story operation.");
-  await expect(recovery).toContainText("saved provider identity no longer matches this job");
   await expect(recovery).toContainText("Historical jobs keep their saved response-format selection.");
   await expect(recovery.getByRole("button", { name: "Retry generation", exact: true })).toBeVisible();
   await expect(recovery.getByRole("button", { name: "Discard generation job", exact: true })).toBeVisible();
@@ -284,7 +283,6 @@ test("legacy Story renders safe recovery guidance without private diagnostic dat
   await expect(recovery).toContainText("Continuity review is uncertain; it was not a full-history pass.");
   await expect(recovery).toContainText("Saved response format: Required");
   await expect(recovery).toContainText("Effective mode: Unavailable for the saved story operation.");
-  await expect(recovery).toContainText("saved provider identity no longer matches this job");
   await expect(recovery).toContainText("Historical jobs keep their saved response-format selection.");
   await expect(recovery.getByRole("button", { name: "Keep this turn", exact: true })).toBeHidden();
   await expect(recovery.getByRole("button", { name: "Resume monitoring", exact: true })).toBeVisible();
@@ -432,6 +430,31 @@ for (const surface of ["legacy", "web-next"] as const) {
       await expect(recovery).toBeHidden();
     });
   }
+  test(`${surface} saved provider identity mismatch requires a new submission after reload`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    const payloads = await installRecoveryApi(page, {
+      legacyDiagnostic: true, responseFormat: { savedPolicy: "auto", preflight: "identity_mismatch", effectiveMode: "unknown" }
+    });
+    if (surface === "legacy") {
+      const html = (await readFile("apps/web/public/story.html", "utf8")).replace("/nexus/legacy-client.js", "/nexus/src/legacy-client-entry.ts");
+      await page.route(`**/story/${payloads.campaignId}`, route => route.fulfill({ contentType: "text/html", body: html }));
+    }
+    await page.goto(surface === "legacy" ? `${legacyOrigin}/story/${payloads.campaignId}` : `${webNextOrigin}/app/story/${payloads.campaignId}`);
+    const recovery = page.locator(surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]");
+    await expect(recovery).toContainText("saved provider identity no longer matches this job");
+    await expect(recovery.getByRole("button", { name: /^Retry generation/ })).toBeHidden();
+    await page.reload();
+    await expect(recovery).toContainText("Discard this generation and submit the turn again.");
+    await expect(recovery).not.toContainText("Try again when the text provider is ready.");
+    await expect(recovery.getByRole("button", { name: /^Retry generation/ })).toBeHidden();
+    await expect(recovery.getByRole("button", { name: "Resume monitoring" })).toBeHidden();
+    await recovery.getByRole("button", { name: "Discard generation job", exact: true }).scrollIntoViewIfNeeded();
+    await captureEvidence(page, { path: `test-results/review-assets/structured-output/identity-mismatch-${surface}.png` });
+    expect(payloads.requests.filter(request => request.startsWith("POST "))).toEqual([]);
+    await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await expect(recovery).toBeHidden();
+    expect(payloads.requests.filter(request => request.startsWith("POST "))).toEqual([`POST /api/v1/generation-jobs/${generationId}/discard`]);
+  });
   test(`${surface} incompatible saved protocol exposes discard and never retry`, async ({ page }) => {
     const payloads = await installRecoveryApi(page, { incompatible: true });
     if (surface === "legacy") {

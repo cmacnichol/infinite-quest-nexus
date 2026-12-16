@@ -50,6 +50,7 @@ import { runAuthoringResponse } from "./authoring-response-adapter.js";
 import type { AuthoringWorldOutline } from "../../../packages/application/src/authoring/types.js";
 import {
   prepareDirectAuthoringTextExecution,
+  useCompatibleCharacterJson,
   type PreparedDirectAuthoringTextExecution
 } from "./authoring-text-execution-preparation.js";
 
@@ -1138,7 +1139,9 @@ async function generatePlayableCharacterCandidate(
     promptTemplate.replaceAll("{{protocol}}", CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION),
   ).systemPrompt).content;
   const supportingPrompt = request.campaignUse === "supporting" ? SUPPORTING_CHARACTER_PROMPT : undefined;
-  const preparedExecution = await prepareDirectAuthoringTextExecution({
+  const compatibleJson = useCompatibleCharacterJson(provider, supportingPrompt ? "supporting_character" : "standalone_character",
+    providers.authoringTextPlans?.responseFormatCapabilities);
+  const preparedExecution = compatibleJson ? null : await prepareDirectAuthoringTextExecution({
     ownerUserId,
     execution: provider,
     ...(providers.authoringTextPlans === undefined ? {} : { options: providers.authoringTextPlans }),

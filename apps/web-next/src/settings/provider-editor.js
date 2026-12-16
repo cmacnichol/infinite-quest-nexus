@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { OPENAI_DEFAULT_CONTEXT_TOKENS, openAiOutputDefault, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
+import { providerTokenDefaults, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
@@ -61,7 +61,8 @@ export function mountProviderEditor(root, ports) {
   let clampedOutput = null;
   let outputEdited = false;
   let contextEdited = false;
-  const defaultContext = () => elements.providerType.value === "openai" ? String(OPENAI_DEFAULT_CONTEXT_TOKENS) : "32768";
+  const tokenDefaults = (context) => providerTokenDefaults(elements.providerType.value, elements.providerRole.value, context);
+  const defaultContext = () => String(tokenDefaults().contextWindowTokens);
   const rangeDefaults = [elements.providerSogniSteps, elements.providerSogniGuidance, elements.providerSogniPreviewCount]
     .map(input => ({input, min: input.min, max: input.max, step: input.step}));
   const destination = () => JSON.stringify([elements.providerType.value, elements.providerRole.value, elements.providerBaseUrl.value.trim()]);
@@ -822,7 +823,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerRole.value = "text";
     elements.providerBaseUrl.value = DEFAULT_LM_STUDIO_BASE_URL;
     elements.providerContextTokens.value = defaultContext();
-    elements.providerOutputTokens.value = "4096";
+    syncOutputDefault();
     elements.providerTemperature.value = "0.8";
     setChatSettings({ preset: "modern" });
     elements.providerChatOverrides.open = false;
@@ -964,11 +965,18 @@ export function mountProviderEditor(root, ports) {
     return `${baseName} ${suffix}`;
   }
 
+  function syncNewProfileDefaults() {
+    if (!editingProviderId && !contextEdited && !elements.providerContextTokens.readOnly) {
+      elements.providerContextTokens.value = defaultContext();
+    }
+    syncOutputDefault();
+  }
+
   function syncOutputDefault() {
     if (editingProviderId || outputEdited) return;
     const context = Number(elements.providerContextTokens.value);
     if (Number.isSafeInteger(context) && context >= 1024) {
-      elements.providerOutputTokens.value = String(elements.providerType.value === "openai" ? openAiOutputDefault(context) : 4096);
+      elements.providerOutputTokens.value = String(tokenDefaults(context).maxOutputTokens);
     }
   }
 
@@ -1678,8 +1686,8 @@ export function mountProviderEditor(root, ports) {
     }
     openManagedModal(elements.providerModelDialog);
     renderProviderModelPicker();
-    if (forceRefresh || !discoveredProfileModels.length) await refreshProviderModelsFromForm();
     elements.providerModelFilter.focus();
+    if (forceRefresh || !discoveredProfileModels.length) await refreshProviderModelsFromForm();
   }
   function applyCustomProviderModel() {
     const value = elements.providerCustomModel.value.trim();
@@ -1710,7 +1718,7 @@ export function mountProviderEditor(root, ports) {
         : "Choose a listed model to apply its advertised context length.";
       elements.providerContextSource.className = contextLength ? "field-note api-supplied" : "field-note manual-entry";
     }
-    if (elements.providerType.value === "openai") syncOutputDefault();
+    syncOutputDefault();
     syncTemperatureField();
   }
   function constrainProviderOutputReserve(contextLength) {
@@ -1759,10 +1767,7 @@ export function mountProviderEditor(root, ports) {
     }
     syncProviderRoleSettings({ applySuggestedDefaults: !editingProviderId });
     syncDestination();
-    if (!editingProviderId && !contextEdited && !elements.providerContextTokens.readOnly) {
-      elements.providerContextTokens.value = defaultContext();
-    }
-    syncOutputDefault();
+    syncNewProfileDefaults();
   });
 
   elements.providerSogniSizePreset.addEventListener("change", () => {
@@ -1789,12 +1794,13 @@ export function mountProviderEditor(root, ports) {
   elements.providerContextTokens.addEventListener("input", () => {
     contextEdited = true;
     editableContext = null;
-    if (elements.providerType.value === "openai") syncOutputDefault();
+    syncOutputDefault();
   });
   elements.providerRole.addEventListener("change", () => {
     if (!editingProviderId && compatibleChat()) applyChatSetup("unknown");
     syncProviderRoleSettings({ applySuggestedDefaults: !editingProviderId });
     syncDestination();
+    syncNewProfileDefaults();
   });
   for (const event of ["input", "change"]) {
     elements.providerBaseUrl.addEventListener(event, syncDestination);

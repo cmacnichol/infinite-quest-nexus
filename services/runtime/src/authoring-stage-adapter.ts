@@ -85,7 +85,12 @@ export function createAuthoringExecutionSnapshot(
       maxOutputTokens: execution.maxOutputTokens,
       requestTimeoutMs: execution.requestTimeoutMs,
       temperature: execution.temperature,
-      configuration: textConfiguration
+      configuration: textConfiguration,
+      ...(protocols.characterResponse === "compatible-json-v1" ? {
+        providerType: execution.providerType,
+        chatCompletions: execution.configuration.chatCompletions,
+        textResponseFormatPolicy: execution.configuration.textResponseFormatPolicy
+      } : {})
     })),
     contextWindowTokens: execution.contextWindowTokens,
     maxOutputTokens: execution.maxOutputTokens,

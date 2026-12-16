@@ -2,10 +2,15 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { loadRuntimeConfig } from "../../packages/database/src/config.js";
+import { buildServer } from "../../services/api/src/server.js";
+import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { readFrozenResponseContractsV2 } from "../../packages/contracts/src/generation-response-contract.js";
 import { generationRequestSchema } from "../../packages/contracts/src/generation.js";
+import { textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
+import { sha256, stableStringify } from "../../packages/domain/src/text.js";
 import { toSafeProviderConfiguration } from "../../packages/application/src/providers/index.js";
 import { lmStudioOutputSchemaVersions, openAiOutputSchemaVersions, openAiSchemaIssues, stableJsonHash } from "../../packages/contracts/src/provider-output-schema.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
@@ -14,6 +19,7 @@ import { storyImportRequestSchema } from "../../packages/contracts/src/imports.j
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createPromptRepository } from "../../packages/database/src/prompt-repository.js";
+import { matchesSavedProviderRevision } from "../../packages/database/src/provider-repository.js";
 import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
 import { createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
 import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
@@ -116,8 +122,10 @@ integration("response-contract composed generation workflow", () => {
         if (request.url?.endsWith("/responses")) {
           completions.push(body);
           const { narration, ...fields } = JSON.parse(storyResponse());
-          const text = JSON.stringify({ narration_paragraphs: [narration], ...fields });
-          const result = { id: "resp_synthetic", status: "completed", model: payload.model,
+          const text = payload.text?.format?.type === "json_schema"
+            ? JSON.stringify({ narration_paragraphs: [narration], ...fields }) : storyResponse();
+          const result = { id: `resp_${randomUUID()}`, status: "completed", model: payload.model,
+            usage: { input_tokens: 100, output_tokens: 2 },
             output: [{ type: "message", id: "msg_story", content: [{ type: "output_text", text }] }] };
           response.writeHead(200, { "content-type": payload.stream ? "text/event-stream" : "application/json" });
           response.end(payload.stream ? [
@@ -155,7 +163,8 @@ integration("response-contract composed generation workflow", () => {
         }
         if (payload.stream === true) {
           const { narration, ...fields } = JSON.parse(storyResponse());
-          const content = JSON.stringify({ narration_paragraphs: [narration], ...fields });
+          const content = payload.response_format?.type === "json_object"
+            ? storyResponse() : JSON.stringify({ narration_paragraphs: [narration], ...fields });
           response.writeHead(200, { "content-type": "text/event-stream" });
           response.end(`data: ${JSON.stringify({ id: randomUUID(), model: "workflow-model", choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
           return;
@@ -189,7 +198,7 @@ integration("response-contract composed generation workflow", () => {
     }
   });
 
-  async function provider(policy: "auto" | "required" | "legacy") {
+  async function provider(policy: "auto" | "required" | "legacy", withChatPreset = false) {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("workflow provider did not bind");
     return createProvider(pool, {
@@ -202,7 +211,7 @@ integration("response-contract composed generation workflow", () => {
       maxOutputTokens: 4_096,
       temperature: 0,
       enabled: true,
-      configuration: { textResponseFormatPolicy: policy }
+      configuration: { textResponseFormatPolicy: policy, ...(withChatPreset ? { streaming: true, chatCompletions: { preset: "modern" } } : {}) }
     }, credentialSecret);
   }
 
@@ -214,13 +223,14 @@ integration("response-contract composed generation workflow", () => {
     return imported;
   }
 
-  async function enqueue(policy: "auto" | "required" | "legacy") {
-    const [profile, imported] = await Promise.all([provider(policy), campaign()]);
+  async function enqueue(policy: "auto" | "required" | "legacy", { nativeAdmission = false, modern = false } = {}) {
+    const [profile, imported] = await Promise.all([provider(policy, modern), campaign()]);
     const application = createApiGenerationApplication(
       pool,
       apiProviderGraph(pool, credentialSecret).generation,
       undefined,
-      { installedCapability: "r3", enforceEnabled: true }
+      { installedCapability: "r3", enforceEnabled: true },
+      nativeAdmission
     );
     const job = await application.enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, generationRequestSchema.parse({
       action: "Open the observatory archive.", providerProfileId: profile.id, idempotencyKey: randomUUID(),
@@ -239,6 +249,133 @@ integration("response-contract composed generation workflow", () => {
       COALESCE((SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id) FROM chronicle_chunk_jobs j WHERE j.campaign_id=$1), '[]'::jsonb) AS chronicle_chunk_jobs`, [campaignId]);
     return result.rows[0];
   }
+
+  async function queueStoryMemory(providerType: "openai" | "openai_compatible", configuration: Record<string, unknown>, nativeAdmission: boolean) {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("workflow provider did not bind");
+    const profile = await createProvider(pool, {
+      name: `Memory identity ${randomUUID()}`, providerType, providerRole: "text",
+      baseUrl: `http://127.0.0.1:${address.port}/v1`, defaultModel: providerType === "openai" ? "gpt-5.4" : "workflow-model",
+      contextWindowTokens: 32_768, maxOutputTokens: 4096, temperature: 0, enabled: true, configuration
+    }, credentialSecret);
+    const { campaignId } = await campaign();
+    const scope = { ownerUserId, campaignId };
+    const memory = { installedCapability: "r3", enforceEnabled: true } as const;
+    await saveStoryMemoryEnrollment(pool, scope, { capability: "r1", reviewMode: "off" }, memory);
+    const api = apiProviderGraph(pool, credentialSecret);
+    const generation = createApiGenerationApplication(pool, api.generation, undefined, memory, nativeAdmission);
+    const job = await generation.enqueueAppend(scope, generationRequestSchema.parse({
+      action: "Open the observatory archive.", providerProfileId: profile.id, idempotencyKey: randomUUID(),
+      context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+    }));
+    ownedJobIds.push(job.id);
+    const save = (settings: Record<string, unknown>) => api.application.updateProfile({
+      ownerUserId, providerProfileId: profile.id, changes: { configuration: toSafeProviderConfiguration(settings) }
+    });
+    return { job, campaignId, profile, save };
+  }
+
+  const prices = { "gpt-5.4": { input: "0.003", output: "0.002" } };
+  it.each([false, true].flatMap(route => [
+    { route, pricing: "absent", settings: {}, amount: null },
+    { route, pricing: "empty", settings: { modelPrices: {} }, amount: null },
+    { route, pricing: "populated", settings: { modelPrices: prices }, amount: 0.304 },
+    { route, pricing: "edited", settings: { modelPrices: prices }, amount: 0.104 }
+  ]))("accepts one Story Memory turn with $pricing prices and route=$route", async ({ route, pricing, settings, amount }) => {
+    const configuration = { textResponseFormatPolicy: "legacy", ...settings };
+    const { job, campaignId, save } = await queueStoryMemory("openai", configuration, route);
+    const before = await authoritySnapshot(campaignId);
+    if (pricing === "edited") await save({ ...configuration, modelPrices: { "gpt-5.4": { input: "0.001", output: "0.002" } } });
+    await runGenerationJob(pool, `memory-prices-${randomUUID()}`, 30, credentialSecret);
+    const result = await pool.query(`SELECT status,error_code,result_turn_id,
+      orchestration_private ? 'textExecutionRouteBasis' AS route FROM generation_jobs WHERE id=$1`, [job.id]);
+    expect(result.rows[0]).toMatchObject({ status: "completed", error_code: null, result_turn_id: expect.any(String), route });
+    expect((await authoritySnapshot(campaignId)).turns).toHaveLength(before.turns.length + 1);
+    if (pricing === "edited") await save(configuration);
+    const costs = await pool.query("SELECT amount::float8 AS amount FROM provider_cost_events WHERE generation_job_id=$1", [job.id]);
+    expect(costs.rows).toEqual(amount === null ? [] : [{ amount }]);
+  });
+
+  it.each(["modern", "legacy"].flatMap(preset => [
+    { preset, expand: true, policy: "auto" }, { preset, expand: false, policy: "legacy" }
+  ]))("accepts an equivalent $preset Chat resave with expand=$expand and $policy policy", async ({ preset, expand, policy }) => {
+    const modern = preset === "modern";
+    const shorthand = { preset, streamUsageOption: true };
+    const expanded = { ...shorthand, jsonObject: true, sampling: !modern,
+      instructionRole: modern ? "developer" : "system", tokenLimitField: modern ? "max_completion_tokens" : "max_tokens" };
+    const { job, save } = await queueStoryMemory("openai_compatible", {
+      textResponseFormatPolicy: policy, chatCompletions: expand ? shorthand : expanded
+    }, true);
+    await save({ textResponseFormatPolicy: policy, chatCompletions: expand ? expanded : shorthand });
+    const callsBefore = completions.length;
+    await runGenerationJob(pool, `memory-chat-${randomUUID()}`, 30, credentialSecret);
+    const result = await pool.query("SELECT status,error_code,result_turn_id FROM generation_jobs WHERE id=$1", [job.id]);
+    expect(result.rows[0]).toMatchObject({ status: "completed", error_code: null, result_turn_id: expect.any(String) });
+    expect(completions).toHaveLength(callsBefore + 1);
+    const body = JSON.parse(completions[callsBefore]!);
+    expect(body.messages[0].role).toBe(expanded.instructionRole);
+    expect(body[expanded.tokenLimitField]).toBe(4096);
+  });
+
+  it.each(["price and streaming", "Chat override", "credential", "credential without a route"])("blocks a real %s change before Story dispatch", async edit => {
+    const chat = { preset: "modern", streamUsageOption: true };
+    const priced = edit === "price and streaming" || edit === "credential without a route";
+    const configuration = { textResponseFormatPolicy: "legacy", ...(priced ? { modelPrices: prices } : { chatCompletions: chat }) };
+    const { job, campaignId, profile, save } = await queueStoryMemory(priced ? "openai" : "openai_compatible", configuration, !priced);
+    const before = await authoritySnapshot(campaignId);
+    const callsBefore = completions.length;
+    if (edit === "price and streaming") await save({ ...configuration, streaming: true, modelPrices: {} });
+    else if (edit === "Chat override") await save({ ...configuration, chatCompletions: { ...chat, instructionRole: "system" } });
+    else await apiProviderGraph(pool, credentialSecret).runtime.storeCredential(ownerUserId, profile.id, "rotated-test-key");
+    await runGenerationJob(pool, `memory-edits-${randomUUID()}`, 30, credentialSecret);
+    const result = await pool.query("SELECT status,error_code,result_turn_id FROM generation_jobs WHERE id=$1", [job.id]);
+    expect(result.rows[0]).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible", result_turn_id: null });
+    expect(completions).toHaveLength(callsBefore);
+    expect(await authoritySnapshot(campaignId)).toEqual(before);
+  });
+
+  it.each([true, false])("accepts equivalent implicit and explicit Legacy defaults during Auto discovery, initially implicit=%s", async implicit => {
+    const settings = (omit: boolean) => ({ textResponseFormatPolicy: "auto", ...(omit ? {} : { chatCompletions: { preset: "legacy" } }) });
+    const { job, save } = await queueStoryMemory("openai_compatible", settings(implicit), true);
+    await save(settings(!implicit));
+    const before = completions.length;
+    await runGenerationJob(pool, randomUUID(), 30, credentialSecret);
+    const result = await pool.query("SELECT status,error_code,result_turn_id FROM generation_jobs WHERE id=$1", [job.id]);
+    expect(result.rows[0]).toMatchObject({ status: "completed", error_code: null, result_turn_id: expect.any(String) });
+    expect(completions).toHaveLength(before + 1);
+    expect(JSON.parse(completions[before]!)).toMatchObject({ max_tokens: 4096 });
+  });
+
+  it.each([undefined, { preset: "modern", streamUsageOption: true }])(
+    "claims a pre-normalization direct route with unchanged Chat settings %j", async chatCompletions => {
+      const configuration = { textResponseFormatPolicy: "legacy", ...(chatCompletions ? { chatCompletions } : {}) };
+      const { job, profile } = await queueStoryMemory("openai_compatible", configuration, true);
+      // Recreate the historical raw-settings hash in a separate fixture. Queued evidence is immutable.
+      const original = await pool.query(`UPDATE generation_jobs SET status='cancelled' WHERE id=$1
+        RETURNING orchestration_private->'textExecutionRouteBasis' AS basis`, [job.id]);
+      const basis = { ...original.rows[0].basis, profileRevision: sha256(stableStringify({
+        id: profile.id, providerType: profile.providerType, providerRole: profile.providerRole, baseUrl: profile.baseUrl,
+        defaultModel: profile.defaultModel, textSelection: profile.textSelection, contextWindowTokens: profile.contextWindowTokens,
+        maxOutputTokens: profile.maxOutputTokens, temperature: profile.temperature, requestTimeoutMs: profile.requestTimeoutMs,
+        configuration: profile.configuration, enabled: true, encryptedCredential: null
+      })) };
+      basis.routeBasisHash = textExecutionRouteBasisHash(basis);
+      const matchesPreview = () => withTransaction(pool, client =>
+        matchesSavedProviderRevision(client, ownerUserId, profile.id, basis.profileRevision));
+      expect(await matchesPreview()).toBe(true);
+      const historical = await pool.query(`INSERT INTO generation_jobs
+        SELECT (jsonb_populate_record(j, jsonb_build_object('id', gen_random_uuid(), 'idempotency_key', gen_random_uuid(),
+          'status', 'queued', 'orchestration_private', jsonb_set(orchestration_private, '{textExecutionRouteBasis}', $2::jsonb)))).*
+        FROM generation_jobs j WHERE id=$1 RETURNING id`, [job.id, JSON.stringify(basis)]);
+      const historicalId = historical.rows[0].id;
+      ownedJobIds.push(historicalId);
+      await runGenerationJob(pool, `historical-chat-${randomUUID()}`, 30, credentialSecret);
+      const result = await pool.query("SELECT status,error_code,result_turn_id FROM generation_jobs WHERE id=$1", [historicalId]);
+      expect(result.rows[0]).toMatchObject({ status: "completed", error_code: null, result_turn_id: expect.any(String) });
+      await apiProviderGraph(pool, credentialSecret).runtime.storeCredential(ownerUserId, profile.id, "rotated-test-key");
+      expect(await matchesPreview()).toBe(false);
+    }
+  );
 
   async function assertSchemaTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>,
     policy: "legacy" | "required" = "required", scenario: {
@@ -545,24 +682,93 @@ integration("response-contract composed generation workflow", () => {
     await assertSchemaTurn(process.env.IQ_LMSTUDIO_SMOKE_URL!, model, { records: [], digest: "a".repeat(64) }, "legacy");
   }, 270_000);
 
-  it("freezes an auto contract before the one composed primary dispatch and retains its completed durable invocation", async () => {
-    const fixture = await enqueue("auto");
+  it.each([
+    { nativeAdmission: false, modern: false },
+    { nativeAdmission: true, modern: false },
+    { nativeAdmission: false, modern: true },
+    { nativeAdmission: true, modern: true }
+  ])("commits one auto contract invocation with native admission $nativeAdmission and streaming Modern Chat $modern", async ({ nativeAdmission, modern }) => {
+    const fixture = await enqueue("auto", { nativeAdmission, modern });
     const callsBefore = completions.length;
 
     await expect(runGenerationJob(pool, `response-contract-auto-${randomUUID()}`, 30, credentialSecret)).resolves.toBe(true);
 
-    const row = await pool.query<{ status: string; orchestrationPrivate: Record<string, any>; attempts: number; resultTurnId: string | null }>(
-      "SELECT status,attempts,result_turn_id AS \"resultTurnId\",orchestration_private AS \"orchestrationPrivate\" FROM generation_jobs WHERE id=$1", [fixture.job.id]
+    const row = await pool.query<{ status: string; error_code: string | null; orchestrationPrivate: Record<string, any>; attempts: number; resultTurnId: string | null }>(
+      "SELECT status,error_code,attempts,result_turn_id AS \"resultTurnId\",orchestration_private AS \"orchestrationPrivate\" FROM generation_jobs WHERE id=$1", [fixture.job.id]
     );
-    expect(row.rows[0]).toMatchObject({ status: "completed", resultTurnId: expect.any(String) });
+    expect(row.rows[0]).toMatchObject({ status: "completed", error_code: null, resultTurnId: expect.any(String) });
+    if (nativeAdmission) expect(row.rows[0]!.orchestrationPrivate.textExecutionRouteBasis).toMatchObject({
+      selection: { kind: "model", modelId: "workflow-model" },
+      ...(modern ? { chatCompletions: { preset: "modern", instructionRole: "developer" } } : {})
+    });
     expect(completions).toHaveLength(callsBefore + 1);
-    expect(row.rows[0]!.orchestrationPrivate.queuedResponsePolicy).toMatchObject({ policy: "auto", invocationKeys: ["story:nonstream"] });
-    expect(row.rows[0]!.orchestrationPrivate.frozenResponseContracts).toMatchObject({ contracts: { "story:nonstream": { mode: "json_object", operation: "story", streaming: false } } });
+    const invocationKey = modern ? "story:stream" : "story:nonstream";
+    expect(row.rows[0]!.orchestrationPrivate.queuedResponsePolicy).toMatchObject({
+      policy: "auto", invocationKeys: modern ? ["story:nonstream", "story:stream"] : ["story:nonstream"]
+    });
+    expect(row.rows[0]!.orchestrationPrivate.frozenResponseContracts).toMatchObject({
+      contracts: { [invocationKey]: { mode: "json_object", operation: "story", streaming: modern } }
+    });
     expect(row.rows[0]!.orchestrationPrivate.responseContractInvocations).toEqual([
-      expect.objectContaining({ invocationKey: "story:nonstream", operation: "story_generation", status: "completed", requestPayloadHash: expect.any(String) })
+      expect.objectContaining({ invocationKey, operation: "story_generation", status: "completed", requestPayloadHash: expect.any(String) })
     ]);
     expect(await runGenerationJob(pool, `response-contract-auto-idempotent-${randomUUID()}`, 30, credentialSecret)).toBe(false);
     expect(completions).toHaveLength(callsBefore + 1);
+  }, 60_000);
+
+  it("requires an explicit fresh submission after a saved Auto provider identity mismatch", async () => {
+    const { job, application, campaignId } = await enqueue("auto", { nativeAdmission: true });
+    // The queued policy is immutable. Insert a separate historical job with a stale fingerprint.
+    await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE id=$1", [job.id]);
+    const historical = await pool.query(`INSERT INTO generation_jobs
+      SELECT (jsonb_populate_record(j, jsonb_build_object('id', gen_random_uuid(), 'idempotency_key', gen_random_uuid(),
+        'status', 'queued', 'orchestration_private', jsonb_set(orchestration_private,
+        '{queuedResponsePolicy,providerConfigurationHash}', to_jsonb(repeat('a',64)))))).*
+      FROM generation_jobs j WHERE id=$1 RETURNING id,provider_profile_id`, [job.id]);
+    const { id, provider_profile_id: providerProfileId } = historical.rows[0];
+    ownedJobIds.push(id);
+    const before = await authoritySnapshot(campaignId);
+    const calls = completions.length;
+    const readFailure = async () => (await pool.query(`SELECT status, attempts, error_code, recovery_metadata,
+        orchestration_private, (SELECT count(*)::int FROM generation_attempts WHERE generation_job_id=$1) AS dispatches
+      FROM generation_jobs WHERE id=$1`, [id])).rows[0];
+    expect(await runGenerationJob(pool, randomUUID(), 30, credentialSecret)).toBe(true);
+    const failed = await readFailure();
+    expect(failed).toMatchObject({ status: "recoverable", attempts: 1, dispatches: 0,
+      error_code: "response_contract_identity_mismatch", recovery_metadata: { retryable: false },
+      orchestration_private: { queuedResponsePolicy: { version: 1, providerConfigurationHash: "a".repeat(64) } } });
+
+    // A retry request from an older client can target a job saved by a worker that offered Retry.
+    await pool.query("UPDATE generation_jobs SET recovery_metadata=jsonb_set(recovery_metadata,'{retryable}','true') WHERE id=$1", [id]);
+    const beforeRetry = await readFailure();
+    const listingsBeforeRetry = listings;
+    vi.stubEnv("DATABASE_URL", databaseUrl!);
+    vi.stubEnv("APP_ROLE", "api");
+    let config;
+    try { config = loadRuntimeConfig(); } finally { vi.unstubAllEnvs(); }
+    const api = await buildServer(inertStorageServerOptions({ pool, config: { ...config, credentialEncryptionKey: credentialSecret }, generation: application }));
+    try {
+      const url = `/api/v1/generation-jobs/${id}`;
+      const retry = await api.inject({ method: "POST", url: `${url}/retry` });
+      expect(retry.statusCode).toBe(409);
+      expect(retry.json()).toMatchObject({ message: expect.stringMatching(/discard.*submit/i), details: { code: "response_contract_identity_mismatch" } });
+      const reload = await api.inject({ method: "GET", url });
+      expect(reload.json()).toMatchObject({ status: "recoverable", responseFormat: { preflight: "identity_mismatch" } });
+      expect(await runGenerationJob(pool, randomUUID(), 30, credentialSecret)).toBe(false);
+      expect(await readFailure()).toEqual(beforeRetry);
+      expect(listings).toBe(listingsBeforeRetry);
+      expect(completions).toHaveLength(calls);
+      expect(await authoritySnapshot(campaignId)).toEqual(before);
+      expect((await api.inject({ method: "POST", url: `${url}/discard` })).statusCode).toBe(200);
+    } finally { await api.close(); }
+    const fresh = await application.enqueueAppend({ ownerUserId, campaignId }, generationRequestSchema.parse({
+      action: "Open the observatory archive.", providerProfileId, idempotencyKey: randomUUID(),
+      context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+    }));
+    ownedJobIds.push(fresh.id);
+    expect(await runGenerationJob(pool, randomUUID(), 30, credentialSecret)).toBe(true);
+    expect(await application.getJob({ ownerUserId, jobId: fresh.id })).toMatchObject({ status: "completed" });
+    expect(completions).toHaveLength(calls + 1);
   }, 60_000);
 
   it("rejects required selection before dispatch and leaves accepted and derived authority unchanged", async () => {

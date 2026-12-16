@@ -188,9 +188,14 @@ function recovery(document: Document, state: StoryPlayerViewState): HTMLElement 
     if (decisions.childElementCount) section.append(decisions);
   }
   const failed = generation.result.state === "failed" || generation.origin === "hydrated_recovery";
+  const responseFormat = generationResponseFormatPresentation(
+    generation.snapshot?.responseFormat ?? generation.hydratedGeneration?.responseFormat
+  );
+  const formatRecovery = failed && reviewView === null ? responseFormat?.recovery : undefined;
   if (reviewView === null) {
     section.append(element(document, "h2", undefined, failed ? "Story generation needs attention" : "Story generation in progress"));
-    section.append(element(document, "p", undefined, failed ? "Try again when the text provider is ready." : "The accepted story remains unchanged until completion."));
+    section.append(element(document, "p", undefined, formatRecovery?.message ??
+      (failed ? "Try again when the text provider is ready." : "The accepted story remains unchanged until completion.")));
   }
   const failureDiagnostic = generation.snapshot?.failureDiagnostic ?? generation.hydratedGeneration?.failureDiagnostic;
   if (failed && failureDiagnostic && reviewView === null) {
@@ -207,7 +212,7 @@ function recovery(document: Document, state: StoryPlayerViewState): HTMLElement 
     }
   }
   const diagnostic = generation.snapshot?.diagnostic ?? generation.hydratedGeneration?.diagnostic;
-  if (diagnostic && reviewView === null) {
+  if (diagnostic && reviewView === null && !formatRecovery) {
     const presentation = generationDiagnosticPresentation(diagnostic);
     section.append(element(document, "p", "story-recovery-diagnostic", presentation.message));
     if (presentation.details.length) {
@@ -217,9 +222,6 @@ function recovery(document: Document, state: StoryPlayerViewState): HTMLElement 
       section.append(details);
     }
   }
-  const responseFormat = generationResponseFormatPresentation(
-    generation.snapshot?.responseFormat ?? generation.hydratedGeneration?.responseFormat
-  );
   if (responseFormat !== null) {
     const format = element(document, "section", "story-response-format");
     format.dataset.storyResponseFormat = "";
@@ -231,13 +233,13 @@ function recovery(document: Document, state: StoryPlayerViewState): HTMLElement 
     section.append(format);
   }
   const actions = element(document, "div", "story-generation-actions");
-  if (generation.monitoring === "detached" && reviewView === null) {
+  if (generation.monitoring === "detached" && reviewView === null && !formatRecovery) {
     const resume = element(document, "button", undefined, "Resume monitoring");
     resume.type = "button";
     resume.dataset.action = "resume-generation";
     actions.append(resume);
   }
-  const retryable = diagnostic ? generationDiagnosticPresentation(diagnostic).retryable : true;
+  const retryable = formatRecovery?.retryable ?? (diagnostic ? generationDiagnosticPresentation(diagnostic).retryable : true);
   if (reviewView === null && (generation.result.state === "unavailable" || (failed && retryable))) {
     const retry = element(document, "button", undefined, generation.result.state === "unavailable" ? "Load accepted result" : "Retry generation");
     retry.type = "button";

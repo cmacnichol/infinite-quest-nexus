@@ -177,9 +177,11 @@ export const generationReviewTransportSchema = z.union([
   z.object({ version: z.number().int().safe().gt(2) }).passthrough().transform(({ version }) => ({ version }))
 ]);
 
+const MAX_FINDING_MESSAGE_LENGTH = 500;
+const MAX_REVIEW_FINDINGS = 20;
 export const generationReviewFindingSchema = z.strictObject({
   code: generationReviewReasonCodeSchema,
-  message: z.string().trim().min(1).max(500)
+  message: z.string().trim().min(1).max(MAX_FINDING_MESSAGE_LENGTH)
 });
 
 export const generationValidationIssueFieldSchema = z.enum(["superseded_facts", "canonical_fact_updates", "canonical_facts"]);
@@ -191,7 +193,7 @@ export const generationValidationIssueSchema = z.strictObject({
 
 const generationReviewDetailFields = {
   narration: z.string().max(200_000).nullable(), choices: z.array(z.string().max(20_000)).max(100),
-  findings: z.array(generationReviewFindingSchema).max(20), retryDescription: z.string().trim().min(1).max(500),
+  findings: z.array(generationReviewFindingSchema).max(MAX_REVIEW_FINDINGS), retryDescription: z.string().trim().min(1).max(500),
   retryFailure: z.string().trim().min(1).max(500).nullable(), omittedFindingCount: z.number().int().min(0),
   validationIssues: z.array(generationValidationIssueSchema).max(8).optional()
 };
@@ -249,7 +251,7 @@ const fictionPreviewSchema = z.strictObject({
 const generationReviewDetailProjectionInputSchema = z.object({
   review: z.union([generationReviewV1SummarySchema.passthrough(), generationReviewV2SummarySchema.passthrough()]),
   candidate: fictionPreviewSchema.nullable().optional(),
-  continuityReview: continuityReviewSchema.nullable().optional(),
+  continuityReview: continuityReviewSchema.nullable().optional().catch(null),
   omittedFindingCount: z.number().int().min(0).optional(),
   continuityReviewCheckpoint: z.unknown().optional(),
   validationIssues: z.array(generationValidationIssueSchema).max(8).optional()
@@ -261,18 +263,55 @@ const continuityCategoryLabels = {
   replacement_state: "replacement-state"
 } as const;
 
-function specificContinuityFinding(
+// The story engine already validated citations against the private draft. Only
+// these field labels can leave the server, never the pointer, index or quote.
+const continuityFields = [
+  [/^\/continuity_summary$/u, "the proposed continuity summary"],
+  [/^\/canonical_facts\/(?:0|[1-9]\d?)$/u, "a proposed fact"],
+  [/^\/canonical_fact_updates\/(?:0|[1-9]\d?)\/content$/u, "a proposed fact update"],
+  [/^\/superseded_facts\/(?:0|[1-9]\d?)$/u, "a proposed fact replacement"],
+  [/^\/open_threads\/(?:0|[1-9]\d?|[1-4]\d\d)$/u, "a proposed open thread"],
+  [/^\/choices\/[0-3]$/u, "a proposed choice"],
+  [/^\/custom_action_suggestion$/u, "the suggested action"],
+  [/^\/image_prompt$/u, "the proposed illustration prompt"],
+  [/^\/tracker_updates\/(?:0|[1-9]\d?|1\d\d)\/(?:name|value)$/u, "a proposed Game Tracker change"]
+] as const;
+
+function continuityMessage(category: string, location: string): string {
+  return `Possible ${category} contradiction in ${location}.`;
+}
+
+const publicFieldMessages = new Set(Object.values(continuityCategoryLabels).flatMap(category =>
+  continuityFields.map(([, label]) => continuityMessage(category, label))
+));
+
+/** Revalidate projected messages before sending a detail to the browser. */
+export function isPublicContinuityMessage(message: string, narration: string): boolean {
+  if (publicFieldMessages.has(message)) return true;
+  const match = /^Possible ([a-z-]+) contradiction in “(.+)”\.$/su.exec(message);
+  return !!match && Object.values(continuityCategoryLabels).some(label => label === match[1]) && narration.includes(match[2]!);
+}
+
+function continuityMessages(
   narration: string | undefined,
   review: z.infer<typeof continuityReviewSchema> | null | undefined
-): GenerationReviewFinding | null {
-  if (!narration || !review || review.verdict !== "conflict") return null;
-  const finding = review.findings.find((candidate) => candidate.kind === "contradiction");
-  if (!finding || finding.kind !== "contradiction" || finding.output.path !== "/narration"
-    || narration.slice(finding.output.start, finding.output.end) !== finding.output.quote) return null;
-  return {
-    code: "narrative_conflict",
-    message: `Possible ${continuityCategoryLabels[finding.category]} contradiction in “${finding.output.quote}”.`
-  };
+): string[] {
+  if (!narration || review?.verdict !== "conflict") return [];
+  const quotations = new Set<string>();
+  const fields = new Set<string>();
+  for (const finding of review.findings) {
+    if (finding.kind !== "contradiction") continue;
+    const category = continuityCategoryLabels[finding.category];
+    const { path, start, end, quote } = finding.output;
+    if (path === "/narration" && narration.slice(start, end) === quote) {
+      const message = continuityMessage(category, `“${quote}”`);
+      if (message.length <= MAX_FINDING_MESSAGE_LENGTH && isPublicContinuityMessage(message, narration)) quotations.add(message);
+    } else {
+      const field = continuityFields.find(([pattern]) => pattern.test(path));
+      if (field) fields.add(continuityMessage(category, field[1]));
+    }
+  }
+  return [...quotations, ...fields];
 }
 
 /**
@@ -282,19 +321,24 @@ function specificContinuityFinding(
  */
 export function projectGenerationReviewDetail(value: unknown): GenerationReviewDetail {
   const input = generationReviewDetailProjectionInputSchema.parse(value);
-  const specific = input.review.reasons.includes("narrative_conflict")
-    ? specificContinuityFinding(input.candidate?.narration, input.continuityReview)
-    : null;
+  const reasons = [...new Set(input.review.reasons)];
+  const messages = reasons.includes("narrative_conflict")
+    ? continuityMessages(input.candidate?.narration, input.continuityReview) : [];
+  // Reserve one slot for every other reason before expanding continuity details.
+  const visible = messages.slice(0, MAX_REVIEW_FINDINGS - reasons.length + 1);
+  const findings = reasons.flatMap(code => code === "narrative_conflict" && visible.length
+    ? visible.map(message => ({ code, message }))
+    : [{ code, message: reviewReasonMessages[code] }]);
   return generationReviewDetailSchema.parse({
     ...projectGenerationReviewSummary(input.review),
     narration: input.candidate?.narration ?? null,
     choices: input.candidate?.choices ?? [],
-    findings: input.review.reasons.map((code) => specific?.code === code ? specific : ({ code, message: reviewReasonMessages[code] })),
+    findings,
     retryDescription: "Retry this generation stage.",
     // Retry execution errors are private orchestration diagnostics.  The public
     // surface records only that the one authorized replacement was unavailable.
     retryFailure: input.review.retryFailure ? "The authorized retry did not produce an acceptable replacement." : null,
-    omittedFindingCount: input.omittedFindingCount ?? 0,
+    omittedFindingCount: (input.omittedFindingCount ?? 0) + messages.length - visible.length,
     ...(projectContinuityReviewTechnicalDiagnostic(input.continuityReviewCheckpoint)
       ? { technicalDiagnostic: projectContinuityReviewTechnicalDiagnostic(input.continuityReviewCheckpoint)! } : {}),
     ...(input.validationIssues ? { validationIssues: input.validationIssues } : {})

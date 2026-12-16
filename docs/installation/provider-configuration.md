@@ -20,6 +20,8 @@ Create separate profiles for **Story text**, **Chronicle embeddings**, and
 Direction jobs do not use a classifier. Never reuse an endpoint or key across
 roles merely because the provider brand is the same.
 
+New [Story text profiles](../nexus-guide/providers/text.md) suggest up to 25,000 output tokens and use a 40,960-token context estimate until a model or operator supplies the context window. Check both limits against the model before saving. Existing profiles keep their settings.
+
 ## OpenAI project keys
 
 Native **OpenAI** profiles support **project-scoped API keys only**. Legacy user keys and multi-organization routing are unsupported. Nexus uses [bearer authentication](https://developers.openai.com/api/reference/overview#authentication) without `OpenAI-Organization` or `OpenAI-Project` overrides and offers no custom header controls.

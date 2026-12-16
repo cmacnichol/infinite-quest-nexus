@@ -3,8 +3,10 @@ import { readFile } from "node:fs/promises";
 import {
   campaignSyncStatusSchema,
   generationJobSnapshotSchema,
-  generationReviewDetailSchema
+  generationReviewDetailSchema,
+  projectGenerationReviewDetail
 } from "../../packages/contracts/src/index.js";
+import { projectGenerationReviewDetailResponse } from "../../services/api/src/generation-review-projection.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 import { phoneNightly } from "../helpers/test-scope.js";
@@ -391,6 +393,33 @@ for (const surface of ["legacy", "web-next"] as const) {
       await captureEvidence(page, { path: testInfo.outputPath("retry-completed.png"), fullPage: true });
     });
   }
+  test(`${surface} explains private continuity conflicts with safe field labels`, async ({ page }) => {
+    const api = await installReviewApi(page);
+    const detail = projectGenerationReviewDetailResponse(projectGenerationReviewDetail({
+      review: api.snapshot.review,
+      candidate: { narration: "The lighthouse bell answered across the harbor.", choices: ["Follow the bell", "Wait at the quay"] },
+      continuityReview: {
+        version: "story-continuity-review-v1", verdict: "conflict",
+        findings: ["/continuity_summary", "/canonical_facts/2"].map(path => ({
+          kind: "contradiction", category: "character_attribute", severity: "contradiction",
+          basis: { kind: "source", evidenceId: "a".repeat(64), quote: "PRIVATE_SOURCE" },
+          output: { path, start: 0, end: 14, quote: "PRIVATE_OUTPUT" }, explanation: "PRIVATE_EXPLANATION"
+        }))
+      }
+    }));
+    await page.route(`**/generation-jobs/${jobId}/review`, route => route.fulfill({ json: detail }));
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    await openReview(page, surface, api.fixture.campaignId);
+    const recovery = recoveryFor(page, surface);
+    await expect(recovery).toContainText("Possible character-detail contradiction in the proposed continuity summary.");
+    await expect(recovery).toContainText("Possible character-detail contradiction in a proposed fact.");
+    await expect(recovery).not.toContainText(/PRIVATE_|a{64}|\/continuity_summary|\/canonical_facts/);
+    await expect(recovery.getByRole("button", { name: "Keep this turn", exact: true })).toBeEnabled();
+    await expect(recovery.getByRole("button", { name: "Continue with retry", exact: true })).toBeEnabled();
+    expect(api.writePaths).toEqual([]);
+    await captureEvidence(recovery, { path: `test-results/continuity-419/${surface}.png` });
+  });
+
   test(`${surface} restores the paused candidate while an automatic continuity fallback is still running`, async ({ page }) => {
     const api = await installReviewApi(page, true, false, false, { technicalDiagnostic: {
       version: 1, category: "output_limit", phase: "continuity_review_fallback", attemptCount: 2, maxAttempts: 2, state: "retrying"
