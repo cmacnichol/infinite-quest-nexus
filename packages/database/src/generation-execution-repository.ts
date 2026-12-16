@@ -106,6 +106,7 @@ import {
   readFrozenContextLayout,
   readFrozenDialectRevision,
   readFrozenCacheMarkerModel,
+  readFrozenChatCompletions,
   readFrozenPromptCacheLifetime,
   readFrozenGenerationPointOfView,
   readGenerationBaseIdentity
@@ -2116,6 +2117,7 @@ export function createPostgresGenerationExecutionRepository(
           readFrozenDialectRevision(frozenContextOptions);
           readFrozenCacheMarkerModel(frozenContextOptions);
           readFrozenPromptCacheLifetime(frozenContextOptions);
+          readFrozenChatCompletions(frozenContextOptions);
           assertGenerationPointOfViewMarkers(markers);
           assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
         }

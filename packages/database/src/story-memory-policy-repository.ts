@@ -161,6 +161,7 @@ export async function resolveStoryMemoryPolicySnapshot(client: DatabaseClient, s
         : row.temperature,
       requestTimeoutMs: scope.textExecutionRouteBasis?.requestTimeoutMs ?? row.request_timeout_ms,
       configuration: frozenCandidate ? {
+        ...(scope.textExecutionRouteBasis!.chatCompletions ? { chatCompletions: scope.textExecutionRouteBasis!.chatCompletions } : {}),
         parameters: scope.textExecutionRouteBasis!.parameters,
         providerPolicy: frozenCandidate.providerPolicy
       } : toSafeProviderConfiguration(row.configuration),

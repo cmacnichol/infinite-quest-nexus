@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
+import { resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
@@ -607,6 +607,8 @@ export function mountProviderEditor(root, ports) {
         ? "Nexus sends Anthropic a verified schema in the form Anthropic accepts and checks the remaining limits itself. Anthropic has no JSON-object mode, so a schema is either required or not used."
         : elements.providerType.value === "openai"
         ? "Nexus sends OpenAI a verified schema as strict structured output, in the form OpenAI accepts, and checks the remaining limits itself. Nexus does not use OpenAI's JSON-object mode, so a schema is either required or not used."
+        : compatibleChat()
+        ? "Use Legacy JSON until the server and model are verified. Changing the Chat fields can require fresh verification."
         : providerSelectionEditor.modelDraft.responseFormatPolicy === "required"
         ? "Required is the default for new Model work and blocks before dispatch when exact current schema evidence is unavailable."
         : `${providerSelectionEditor.modelDraft.responseFormatPolicy === "legacy" ? "Legacy JSON" : "Automatic schema"} is an explicit historical compatibility override for this Model draft. New selections default to Required.`;
@@ -633,6 +635,49 @@ export function mountProviderEditor(root, ports) {
     }
     renderProviderPresetDetail();
     renderProviderOverrides();
+  }
+
+  function compatibleChat() {
+    return elements.providerType.value === "openai_compatible" && elements.providerRole.value === "text";
+  }
+
+  function chatSettings() {
+    return {
+      preset: elements.providerChatPreset.value,
+      tokenLimitField: elements.providerChatToken.value,
+      instructionRole: elements.providerChatRole.value,
+      sampling: elements.providerChatSampling.checked,
+      streamUsageOption: elements.providerChatUsage.checked,
+      jsonObject: elements.providerChatJsonObject.checked
+    };
+  }
+
+  function setChatSettings(chatCompletions) {
+    const settings = resolveChatCompletions({ chatCompletions });
+    elements.providerChatPreset.value = settings.preset;
+    elements.providerChatToken.value = settings.tokenLimitField;
+    elements.providerChatRole.value = settings.instructionRole;
+    elements.providerChatSampling.checked = settings.sampling;
+    elements.providerChatUsage.checked = settings.streamUsageOption;
+    elements.providerChatJsonObject.checked = settings.jsonObject;
+    elements.providerChatSetup.value = "";
+  }
+
+  function applyChatSetup(server) {
+    // Only the operator can identify a compatible server. A model ID or URL is insufficient.
+    const knownServer = server === "omlx" || server === "lmstudio";
+    setChatSettings({ preset: "modern", streamUsageOption: knownServer, jsonObject: server !== "lmstudio" });
+    const responseFormatPolicy = server === "omlx" ? "auto" : "legacy";
+    elements.providerResponseFormatPolicy.value = responseFormatPolicy;
+    setProviderSelectionState({ type: "modelDraftChanged", modelId: elements.providerDefaultModel.value.trim(), responseFormatPolicy });
+  }
+
+  function syncChatSummary() {
+    if (!compatibleChat()) return;
+    const fields = chatSettings();
+    const format = elements.providerResponseFormatPolicy.selectedOptions[0]?.textContent;
+    elements.providerChatSummary.textContent = [fields.tokenLimitField, fields.instructionRole,
+      fields.sampling ? "Send temperature" : "No temperature", fields.streamUsageOption ? "Stream usage" : "No streamed usage", format].join(" · ");
   }
 
   function configurationWithStreamingChoice(existing) {
@@ -751,6 +796,8 @@ export function mountProviderEditor(root, ports) {
     elements.providerContextTokens.value = "32768";
     elements.providerOutputTokens.value = "4096";
     elements.providerTemperature.value = "0.8";
+    setChatSettings({ preset: "modern" });
+    elements.providerChatOverrides.open = false;
     elements.providerResponseFormatPolicy.value = "required";
     elements.providerRequestTimeoutMinutes.value = "5";
     elements.providerTrackingConcurrency.value = "";
@@ -789,12 +836,13 @@ export function mountProviderEditor(root, ports) {
       && profile.providerType === elements.providerType.value
       && profile.baseUrl === elements.providerBaseUrl.value
       && (profile.defaultModel || "") === elements.providerDefaultModel.value
+      && (!compatibleChat() || JSON.stringify(resolveChatCompletions(profile.configuration)) === JSON.stringify(chatSettings()))
       && providerStreamingEnabled(profile.configuration ?? {}) === elements.providerStreaming.checked
       && effectiveSchemaPolicy(profile.configuration ?? {}) === elements.providerResponseFormatPolicy.value;
   }
 
   function responseFormatCapabilityIdentity() {
-    return [editingProviderId, elements.providerRole.value, elements.providerType.value, elements.providerBaseUrl.value.trim(), elements.providerDefaultModel.value.trim(), elements.providerStreaming.checked, elements.providerResponseFormatPolicy.value].join("\u001f");
+    return [editingProviderId, elements.providerRole.value, elements.providerType.value, elements.providerBaseUrl.value.trim(), elements.providerDefaultModel.value.trim(), elements.providerStreaming.checked, elements.providerResponseFormatPolicy.value, compatibleChat() ? JSON.stringify(chatSettings()) : ""].join("\u001f");
   }
 
   function safeResponseFormatReason(reason) {
@@ -892,7 +940,8 @@ export function mountProviderEditor(root, ports) {
   function syncTemperatureField() {
     const temperatureField = elements.providerTemperature.closest(".text-model-setting");
     const model = elements.providerType.value === "openai" ? elements.providerDefaultModel.value.trim() : undefined;
-    const temperatureHidden = elements.providerRole.value === "image" || !providerSamplingSettings(elements.providerType.value, model).temperature;
+    syncChatSummary();
+    const temperatureHidden = elements.providerRole.value === "image" || (compatibleChat() && !elements.providerChatSampling.checked) || !providerSamplingSettings(elements.providerType.value, model).temperature;
     temperatureField.classList.toggle("hidden", temperatureHidden);
     temperatureField.hidden = temperatureHidden;
     temperatureField.setAttribute("aria-hidden", String(temperatureHidden));
@@ -942,6 +991,7 @@ export function mountProviderEditor(root, ports) {
       field.setAttribute("aria-hidden", String(illustration));
     }
     syncTemperatureField();
+    elements.providerChatSettings.classList.toggle("hidden", !compatibleChat());
     if (illustration) clearResponseFormatCapability();
     elements.providerSogniSettings.classList.toggle("hidden", !sogni);
     elements.providerSogniSettings.setAttribute("aria-hidden", String(!sogni));
@@ -995,6 +1045,15 @@ export function mountProviderEditor(root, ports) {
 
   function providerConfigurationFromForm(existingConfig = {}) {
     const configuration = configurationWithStreamingChoice(existingConfig);
+    if (compatibleChat()) {
+      const settings = chatSettings();
+      // Retain the stored representation on unchanged profiles, including legacy profiles with no preset.
+      if (!editingProviderId || JSON.stringify(settings) !== JSON.stringify(resolveChatCompletions(existingConfig))) {
+        const defaults = resolveChatCompletions({ chatCompletions: { preset: settings.preset } });
+        configuration.chatCompletions = Object.fromEntries(Object.entries(settings)
+          .filter(([key, value]) => key === "preset" || value !== defaults[key]));
+      }
+    }
     // Empty, or a profile that is not a text profile: character tracking shares the installation limit.
     const trackingConcurrency = Number(elements.providerTrackingConcurrency.value);
     if (elements.providerRole.value === "text" && elements.providerTrackingConcurrency.value.trim() !== ""
@@ -1020,7 +1079,7 @@ export function mountProviderEditor(root, ports) {
       return configuration;
     }
     const hasExplicitResponseFormatPolicy = Object.prototype.hasOwnProperty.call(existingConfig, "textResponseFormatPolicy");
-    if (elements.providerRole.value === "text" && (elements.providerResponseFormatPolicy.value !== "required" || hasExplicitResponseFormatPolicy)) {
+    if (elements.providerRole.value === "text" && (elements.providerResponseFormatPolicy.value !== "required" || hasExplicitResponseFormatPolicy || (compatibleChat() && !editingProviderId))) {
       configuration.textResponseFormatPolicy = elements.providerResponseFormatPolicy.value;
     } else {
       delete configuration.textResponseFormatPolicy;
@@ -1164,6 +1223,8 @@ export function mountProviderEditor(root, ports) {
     elements.providerContextTokens.value = String(provider.contextWindowTokens);
     elements.providerOutputTokens.value = String(provider.maxOutputTokens);
     elements.providerTemperature.value = String(provider.temperature);
+    setChatSettings(provider.configuration?.chatCompletions);
+    elements.providerChatOverrides.open = false;
     elements.providerResponseFormatPolicy.value = effectiveSchemaPolicy(provider.configuration ?? {});
     elements.providerRequestTimeoutMinutes.value = String(Number(provider.requestTimeoutMs || 300000) / 60000);
     elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";
@@ -1341,7 +1402,7 @@ export function mountProviderEditor(root, ports) {
   function chooseProviderModel(value) {
     elements.providerDefaultModel.value = value;
     if (providerSelectionEditor && providerSelectionEditor.mode === "model") {
-      const policy = value === providerSelectionEditor.modelDraft.modelId
+      const policy = compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
         ? providerSelectionEditor.modelDraft.responseFormatPolicy
         : "required";
       setProviderSelectionState({ type: "modelDraftChanged", modelId: value, responseFormatPolicy: policy });
@@ -1601,7 +1662,17 @@ export function mountProviderEditor(root, ports) {
       elements.providerOutputTokens.value = clampedOutput.effective;
     }
   }
+  elements.providerChatSettings.addEventListener("change", (event) => {
+    if (event.target === elements.providerChatPreset) setChatSettings({ preset: event.target.value });
+    if (event.target === elements.providerChatSetup && event.target.value) applyChatSetup(event.target.value);
+    syncTemperatureField();
+    clearResponseFormatCapability();
+  });
   elements.providerType.addEventListener("change", () => {
+    if (!editingProviderId && compatibleChat()) applyChatSetup("unknown");
+    else if (!editingProviderId && providerSelectionEditor?.mode === "model") {
+      setProviderSelectionState({ type: "modelDraftChanged", modelId: "", responseFormatPolicy: "required" });
+    }
     clearResponseFormatCapability();
     const defaults = {
       lmstudio: DEFAULT_LM_STUDIO_BASE_URL,
@@ -1644,6 +1715,7 @@ export function mountProviderEditor(root, ports) {
   elements.providerOutputTokens.addEventListener("input", () => { clampedOutput = null; });
   elements.providerContextTokens.addEventListener("input", () => { editableContext = null; });
   elements.providerRole.addEventListener("change", () => {
+    if (!editingProviderId && compatibleChat()) applyChatSetup("unknown");
     syncProviderRoleSettings({ applySuggestedDefaults: !editingProviderId });
     syncDestination();
   });
@@ -1654,6 +1726,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerResponseFormatPolicy.addEventListener(event, clearResponseFormatCapability);
   }
   elements.providerResponseFormatPolicy.addEventListener("change", () => {
+    syncChatSummary();
     if (providerSelectionEditor?.mode === "model") {
       setProviderSelectionState({ type: "modelDraftChanged", modelId: elements.providerDefaultModel.value.trim(), responseFormatPolicy: elements.providerResponseFormatPolicy.value });
     }

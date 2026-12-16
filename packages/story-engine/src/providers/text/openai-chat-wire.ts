@@ -1,5 +1,6 @@
+import { resolveChatCompletions } from "../../../../contracts/src/chat-completions.js";
 import {
-  FIRST_TEXT_DIALECT_REVISION, textProviderCapabilities, type TextDialectRevision, type TextProviderCapabilities
+  COMPATIBLE_CHAT_DIALECT_REVISION, FIRST_TEXT_DIALECT_REVISION, textProviderCapabilities, type TextDialectRevision, type TextProviderCapabilities
 } from "../../../../contracts/src/text-provider-capabilities.js";
 import { headers, lmStudioRoot, openAiRoot } from "../../provider-http.js";
 import { crossTurnInputPrefix } from "../../prompt.js";
@@ -12,9 +13,11 @@ type ChatCompletionsFields = NonNullable<TextProviderCapabilities["chatCompletio
 const FIRST_REVISION_FIELDS: ChatCompletionsFields = { tokenLimitField: "max_tokens", streamUsageOption: true };
 
 /** The token-limit field and the stream usage option a request of this type and revision writes. */
-function chatCompletionsFields(providerType: string, revision: TextDialectRevision): ChatCompletionsFields {
-  if (revision === FIRST_TEXT_DIALECT_REVISION) return FIRST_REVISION_FIELDS;
-  return textProviderCapabilities(providerType)?.chatCompletions ?? FIRST_REVISION_FIELDS;
+function chatCompletionsFields(profile: { providerType: string; configuration?: Record<string, unknown> }, revision: TextDialectRevision) {
+  if (profile.providerType === "openai_compatible" && revision >= COMPATIBLE_CHAT_DIALECT_REVISION) return resolveChatCompletions(profile.configuration);
+  const fields = revision === FIRST_TEXT_DIALECT_REVISION ? FIRST_REVISION_FIELDS
+    : textProviderCapabilities(profile.providerType)?.chatCompletions ?? FIRST_REVISION_FIELDS;
+  return { ...fields, instructionRole: "system", sampling: true, jsonObject: true };
 }
 
 function streamFields(fields: ChatCompletionsFields): Record<string, unknown> {
@@ -62,18 +65,18 @@ export const openAiChatWire: TextWire = Object.freeze({
 
   buildPayload({ revision, cacheMarker, profile, systemPrompt, input, recoveryInput, rejectedResponse, streaming, temperature, responseContract, responseFormat, frozenParameters, boundPreset }) {
     const isRecovery = Boolean(recoveryInput);
-    const fields = chatCompletionsFields(profile.providerType, revision);
+    const fields = chatCompletionsFields(profile, revision);
     return {
       model: profile.model,
       messages: marked([
-        { role: "system", content: systemPrompt },
+        { role: fields.instructionRole, content: systemPrompt },
         { role: "user", content: input },
         ...(isRecovery && rejectedResponse
           ? [{ role: "assistant", content: rejectedResponse }]
           : []),
         ...(isRecovery ? [{ role: "user", content: recoveryInput! }] : [])
       ], profile.providerType, revision, cacheMarker && !boundPreset),
-      ...(temperature === undefined ? {} : { temperature }),
+      ...(!fields.sampling || temperature === undefined ? {} : { temperature }),
       [fields.tokenLimitField]: profile.maxOutputTokens,
       ...frozenParameters,
       ...(responseContract?.mode === "json_schema" ? {
@@ -84,26 +87,26 @@ export const openAiChatWire: TextWire = Object.freeze({
         ...(profile.providerType === "openrouter" && responseContract.version === 2 && responseContract.admission.basis === "preset_trusted"
           && boundPreset && !boundPreset.remoteRouting
           ? { provider: { ...boundPreset.candidate.providerPolicy, require_parameters: true } } : {})
-      } : responseContract?.mode === "json_object" ? { response_format: { type: "json_object" } } : responseFormat === false ? {} : { response_format: { type: "json_object" } }),
+      } : responseContract?.mode === "json_object" ? { response_format: { type: "json_object" } } : !fields.jsonObject || responseFormat === false ? {} : { response_format: { type: "json_object" } }),
       ...(streaming ? streamFields(fields) : {})
     };
   },
 
   buildLegacyPayload({ revision, cacheMarker, profile, request, rejectedResponse, responseFormat }) {
-    const fields = chatCompletionsFields(profile.providerType, revision);
+    const fields = chatCompletionsFields(profile, revision);
     return {
       model: profile.model,
       messages: marked([
-        { role: "system", content: request.systemPrompt },
+        { role: fields.instructionRole, content: request.systemPrompt },
         { role: "user", content: request.input },
         ...(request.recoveryInput ? [
           { role: "assistant", content: rejectedResponse || "The previous response was incomplete or invalid." },
           { role: "user", content: request.recoveryInput }
         ] : [])
       ], profile.providerType, revision, cacheMarker),
-      temperature: request.recoveryInput ? 0.2 : profile.temperature,
+      ...(fields.sampling ? { temperature: request.recoveryInput ? 0.2 : profile.temperature } : {}),
       [fields.tokenLimitField]: profile.maxOutputTokens,
-      ...(responseFormat === false ? {} : { response_format: { type: "json_object" } }),
+      ...(!fields.jsonObject || responseFormat === false ? {} : { response_format: { type: "json_object" } }),
       ...(request.onChunk ? streamFields(fields) : {})
     };
   },

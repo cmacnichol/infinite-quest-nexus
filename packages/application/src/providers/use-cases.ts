@@ -9,7 +9,7 @@ import type {
   SafeProviderConfiguration,
   SafeProviderConfigurationFields
 } from "./types.js";
-import { continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
+import { chatCompletionsSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
 
 function freezeConfiguration(configuration: SafeProviderConfiguration): SafeProviderConfiguration {
   return Object.freeze({ ...configuration }) as SafeProviderConfiguration;
@@ -68,6 +68,7 @@ function isSafeConfigurationEntry(key: string, value: unknown): boolean {
   if (key === "tokenType") return value === "auto" || value === "sogni" || value === "spark";
   if (key === "contentFilter") return value === "enabled" || value === "disabled";
   if (key === "textResponseFormatPolicy") return value === "legacy" || value === "auto" || value === "required";
+  if (key === "chatCompletions") return chatCompletionsSchema.safeParse(value).success;
   if (key === "promptCacheLifetime") return value === "5m" || value === "1h";
   if (key === "textExecutionOverrides") return textExecutionOverridesSchema.safeParse(value).success;
   if (key === "continuityReviewExecutionPolicy") return value === null || continuityReviewExecutionPolicySchema.safeParse(value).success;
@@ -147,7 +148,12 @@ export function assertModelPrices(configuration: unknown, providerRole?: string)
   }
 }
 
-export function assertProviderConfiguration(configuration: unknown, providerRole?: string): void {
+export function assertProviderConfiguration(configuration: unknown, providerRole?: string, providerType?: string): void {
+  if (configuration && typeof configuration === "object" && "chatCompletions" in configuration
+    && ((providerRole !== undefined && providerRole !== "text") || (providerType !== undefined && providerType !== "openai_compatible")
+      || !chatCompletionsSchema.safeParse(configuration.chatCompletions).success)) {
+    throw Object.assign(new Error("Chat presets require a compatible text profile and valid Chat settings."), { statusCode: 400 });
+  }
   assertResponseFormatPolicy(configuration);
   assertPromptCacheLifetime(configuration);
   assertModelPrices(configuration, providerRole);
@@ -174,7 +180,7 @@ export function createProviderApplication(
   return {
     listProfiles: (scope) => dependencies.profiles.listProfiles(scope),
     createProfile: async (command) => {
-      assertProviderConfiguration(command.configuration, command.providerRole);
+      assertProviderConfiguration(command.configuration, command.providerRole, command.providerType);
       return ({ profile: await dependencies.profiles.createProfile(command),
       configurationProjection: {
         kind: "same_request_echo",
@@ -197,7 +203,7 @@ export function createProviderApplication(
     deleteProfile: (command) => dependencies.profiles.deleteProfile(command),
     setDefaultProfile: (command) => dependencies.profiles.setDefaultProfile(command),
     listModels: (request) => dependencies.inventory.listModels(request),
-    discoverCandidateModels: (candidate) => { assertProviderConfiguration(candidate.configuration, candidate.providerRole); return dependencies.inventory.discoverCandidateModels(candidate); },
+    discoverCandidateModels: (candidate) => { assertProviderConfiguration(candidate.configuration, candidate.providerRole, candidate.providerType); return dependencies.inventory.discoverCandidateModels(candidate); },
     listPresets: (request) => dependencies.inventory.listPresets(request),
     getPreset: (request) => dependencies.inventory.getPreset(request),
     discoverCandidatePresets: (candidate, request) => dependencies.inventory.discoverCandidatePresets(candidate, request),

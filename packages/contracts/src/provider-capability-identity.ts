@@ -1,3 +1,4 @@
+import { resolveChatCompletions } from "./chat-completions.js";
 import { sha256Hex } from "./hash.js";
 
 type RouteConfiguration = Readonly<Record<string, unknown>>;
@@ -15,10 +16,15 @@ export function effectiveSchemaPolicy(configuration: RouteConfiguration): "requi
 
 /** Keep the bytes used by probes with explicit streaming and policy settings. */
 export function capabilityRouteConfigHash(configuration: RouteConfiguration): string {
+  const settings = configuration.chatCompletions === undefined ? undefined : resolveChatCompletions(configuration);
+  const legacy = resolveChatCompletions();
+  const unchanged = !settings || (settings.tokenLimitField === legacy.tokenLimitField && settings.instructionRole === legacy.instructionRole
+    && settings.sampling && settings.streamUsageOption && settings.jsonObject);
   return sha256Hex(JSON.stringify({
     version: 1,
     streaming: providerStreamingEnabled(configuration),
-    textResponseFormatPolicy: effectiveSchemaPolicy(configuration)
+    textResponseFormatPolicy: effectiveSchemaPolicy(configuration),
+    ...(unchanged ? {} : { chatCompletions: settings })
   }));
 }
 

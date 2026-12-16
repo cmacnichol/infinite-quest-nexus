@@ -9,7 +9,7 @@ import {
   publicTextExecutionPlanSummary,
   textExecutionPlanSchema as applicationTextExecutionPlanSchema
 } from "../../packages/application/src/providers/text-execution-plan.js";
-import { readTextExecutionPlan, textExecutionPlanSchema as contractsTextExecutionPlanSchema } from "../../packages/contracts/src/text-execution-plan.js";
+import { readTextExecutionPlan, textExecutionRouteBasisSchema, textExecutionPlanSchema as contractsTextExecutionPlanSchema } from "../../packages/contracts/src/text-execution-plan.js";
 
 const profile = {
   ownerUserId: "00000000-0000-4000-8000-000000000001",
@@ -64,6 +64,20 @@ function input(overrides: Record<string, unknown> = {}) {
   };
 }
 
+it("derives compatible Chat plans from a complete immutable preset snapshot", async () => {
+  const configuration = { chatCompletions: { preset: "modern", streamUsageOption: true }, unrelated: "private" };
+  const basis = await resolveTextExecutionRouteBasis({
+    profile: { ...profile, providerType: "openai_compatible", selection: { kind: "model", modelId: "openai/gpt-4.1" }, configuration },
+    ports: input().ports
+  });
+  configuration.chatCompletions.preset = "legacy";
+  expect(basis).not.toHaveProperty("configuration");
+  const plan = deriveTextExecutionPlan(JSON.parse(JSON.stringify(basis)), "Write.");
+  expect(plan.chatCompletions).toEqual({ preset: "modern", instructionRole: "developer", sampling: false,
+    tokenLimitField: "max_completion_tokens", streamUsageOption: true, jsonObject: true });
+  expect(readTextExecutionPlan(plan)).toEqual(plan);
+});
+
 describe("preset execution-plan resolution", () => {
   it("keeps one preset-reference route when OpenRouter owns Story routing", async () => {
     const request = input();
@@ -75,6 +89,10 @@ describe("preset execution-plan resolution", () => {
       contextWindowTokens: 16_000, maxOutputTokens: 1_000 }]);
     expect(deriveTextExecutionPlan(basis, "Write the turn.").candidates).toEqual(basis.candidates);
     expect(basis.preset?.versionId).toBe("preset-version-4");
+    const chatCompletions = { preset: "modern", tokenLimitField: "max_completion_tokens",
+      instructionRole: "developer", sampling: false, streamUsageOption: true, jsonObject: true };
+    expect(textExecutionRouteBasisSchema.safeParse({ ...basis, chatCompletions }).success).toBe(false);
+    expect(contractsTextExecutionPlanSchema.safeParse({ ...deriveTextExecutionPlan(basis, "Write."), chatCompletions }).success).toBe(false);
   });
 
   it.each([true, false])("freezes preset cache settings separately from generation parameters: %s", async (enabled) => {
