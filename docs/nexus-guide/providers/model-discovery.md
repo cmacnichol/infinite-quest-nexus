@@ -13,4 +13,8 @@ For Sogni illustration profiles, Nexus queries Sogni's media catalog at `/api/v1
 
 For OpenRouter illustration profiles, Nexus uses the dedicated image-model inventory and excludes entries that explicitly advertise a non-image output modality. Endpoint pricing is shown as image pricing with its reported billing unit and remains distinct from text-model input/output token pricing.
 
+Refreshing the list or closing the picker keeps your model ID, context window, maximum output and structured output policy. This also applies when the list is empty or omits a custom ID. The model field on a new profile stays blank until you choose a model or enter a custom ID.
+
+For text profiles, choosing a listed model applies its advertised context window and limits the maximum output to leave room for input. If you switch to a custom ID without a listed context window, check the restored editable limits. Changing the model resets the structured output policy to **Require verified schema**. Check verification for the new selection before saving.
+
 After choosing a model, save the provider and explicitly select it on the applicable campaign configuration.

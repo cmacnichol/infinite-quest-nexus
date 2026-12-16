@@ -101,7 +101,7 @@
           <div class="provider-advanced-model-fields">
             <label class="text-model-setting" title="Maximum combined prompt and response capacity. Selecting a discovered model applies the endpoint-advertised value automatically.">Context window
               <input id="providerContextTokens" type="number" min="1024" max="4000000" value="32768" aria-describedby="providerContextSource">
-              <span id="providerContextSource" class="field-note">Editable until model discovery supplies a context length.</span>
+              <span id="providerContextSource" class="field-note">Choose a listed model to apply its advertised context length.</span>
             </label>
             <label class="text-model-setting" title="Maximum tokens the provider may generate in one response. This must leave enough context capacity for the prompt.">Maximum output<input id="providerOutputTokens" type="number" min="128" max="262144" value="4096"></label>
             <label class="text-model-setting" title="Controls output randomness: lower values are more deterministic; higher values are more varied.">Temperature<input id="providerTemperature" type="number" min="0" max="2" step="0.05" value="0.8"></label>
