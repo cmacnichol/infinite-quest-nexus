@@ -1346,6 +1346,14 @@ describe("text provider adapters", () => {
     const call = (reported: unknown) => callTextProvider(openAiProfile, request, createTestProviderTransport(
       (async () => Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: reported })) as typeof fetch));
 
+    it.each(["openai_compatible", "openrouter"] as const)("retains partial usage and charges from %s HTTP errors", async providerType => {
+      const body = { error: { type: "invalid_request_error" }, usage: { prompt_tokens: 100, cost: 0.01 } };
+      const transport = createTestProviderTransport(async () => Response.json(body, { status: 400 }));
+      await expect(callTextProvider({ ...openAiProfile, providerType }, request, transport)).rejects.toMatchObject({
+        statusCode: 400, observedUsage: { inputTokens: 100 }, observedReportedCost: { amount: "0.01", currency: "USD" }
+      });
+    });
+
     it.each(["100", null, false, -1, 3.2, 1e17, {}])("does not coerce invalid Chat counts (%j) or drop independent cost", async invalid => {
       const partial = { prompt_tokens: invalid, completion_tokens: 0, total_tokens: invalid, cost: "0.0625" };
       const frames = [{ choices: [{ delta: { content: "{}" }, finish_reason: "stop" }] }, { choices: [], usage: partial }]
@@ -1938,6 +1946,14 @@ describe("Anthropic Messages", () => {
       expect((await callTextProvider(profile, request, answer(message({ usage })))).reportedCost).toEqual(charge);
       await expect(callTextProvider(profile, request, answer(message({ usage: { cost }, stop_reason: "refusal" }))))
         .rejects.toMatchObject({ observedReportedCost: charge });
+    });
+
+    it("keeps partial usage and a gateway charge on an Anthropic HTTP rejection", async () => {
+      const profile = priced({ "claude-test-model": price });
+      const body = { error: { type: "invalid_request_error" }, usage: { input_tokens: 100, cost: 0.01 } };
+      await expect(callTextProvider(profile, request, answer(body, { status: 400 }))).rejects.toMatchObject({
+        statusCode: 400, observedUsage: { inputTokens: 100 }, observedReportedCost: { amount: "0.01", currency: "USD" }
+      });
     });
 
     it("keeps partial Anthropic counts without billing cache reads as a complete input", async () => {

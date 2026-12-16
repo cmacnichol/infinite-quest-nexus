@@ -101,6 +101,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     return content;
   };
   let response: Response | undefined;
+  let rejectedUsage: unknown;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
   let providerFailure: ProviderFailureEvidenceV1 | undefined;
@@ -148,6 +149,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     }
     let bodyStatus: "parsed" | "absent" | "malformed" = text ? "parsed" : "absent";
     const parsed = text ? (() => { try { return JSON.parse(text) ?? {}; } catch { bodyStatus = "malformed"; return {}; } })() : {};
+    rejectedUsage = parsed.usage;
     const rejection = permanentProviderError(parsed, response.status);
     if (rejection) throw Object.assign(rejection, {
       ...responseContractEvidence(response, parsed), diagnosticCode: rejection.code === "provider_refusal" ? "provider_refusal" : null,
@@ -156,6 +158,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     });
     if (!retry && preference && rejectsJsonObject(response.status, bodyStatus === "malformed" ? text : parsed)
       && JSON.parse(prepared.body).response_format?.type === "json_object") {
+      rejectedUsage = undefined;
       preference.remember();
       prepared = withoutFormat();
       response = await send(prepared);
@@ -275,6 +278,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   };
   } catch (error) {
     const source = error as Record<string, any>;
+    if (rejectedUsage) {
+      source.observedUsage = observedProviderUsage(rejectedUsage);
+      source.observedReportedCost = reportedProviderCost(rejectedUsage);
+    }
     if (response) source.providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
     providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode || source.diagnosticCode
       || source.code === "empty_output" || error instanceof OutputCallbackError ? undefined : capture("transport_error", null, "absent"));

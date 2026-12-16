@@ -35,6 +35,7 @@ async function failure(response: Response): Promise<Error> {
   let data: Record<string, any> = {};
   try { data = text ? JSON.parse(text) as Record<string, any> : {}; } catch { /* A body that is not JSON is reported as text. */ }
   const type = typeof data.error?.type === "string" ? data.error.type : "";
+  const { counts, reportedCost } = usageOf(data.usage);
   const message = String(data.error?.message || text || response.statusText).slice(0, 2000);
   const error = providerHttpError(response, `Provider request failed (${response.status}): ${message}${type ? ` (${type})` : ""}`);
   const requestId = safeResponseIdentity(data.request_id) ?? safeResponseIdentity(response.headers.get("request-id"));
@@ -42,6 +43,7 @@ async function failure(response: Response): Promise<Error> {
     ...(requestId ? { providerResponseId: requestId } : {}),
     // Anthropic rejects a schema it cannot use with an invalid-request error that names the schema.
     ...(response.status === 400 && /schema|output_config|grammar|compil/i.test(message) ? { responseFormatDiagnosticCode: "provider_schema_unsupported" } : {}),
+    ...(reportedCost ? { observedReportedCost: reportedCost } : {}), ...counts,
     ...(response.status === 529 || response.status === 500 || response.status === 504 || type === "overloaded_error"
       ? { routeFailureReason: "provider_unavailable" } : {})
   });
