@@ -10,6 +10,7 @@ import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBo
 import type { ProviderTransport } from "../../provider-transport.js";
 import { limitReason, observedProviderUsage, reportedProviderCost, resultUsage } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
+import { ManifestBlockError, manifestHeaders, rejectManifestBlock } from "./manifest.js";
 import { openAiChatWire } from "./openai-chat-wire.js";
 import { jsonObjectPreference, rejectsJsonObject } from "./json-object-support.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
@@ -101,6 +102,16 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     return content;
   };
   let response: Response | undefined;
+  let routing: ProviderResult["manifestRouting"];
+  function served(model: string | null, provider: string | null) {
+    if (!routing) return {};
+    const returnedModel = routing.model ?? model;
+    const returnedProviderRoute = routing.provider ?? provider;
+    return {
+      manifestRouting: routing, returnedModel, returnedProviderRoute, modelInstanceId: returnedModel ?? "",
+      rawMetadata: { model: returnedModel ?? "", provider: returnedProviderRoute ?? "" }
+    };
+  }
   let rejectedUsage: unknown;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
@@ -123,6 +134,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       observedUsage: observedProviderUsage(usage), observedReportedCost: reportedProviderCost(usage) });
   const send = async (preparedRequest: PreparedProviderRequest) => {
     const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal, request.sessionKey, Boolean(request.onChunk));
+    if (profile.providerType === "manifest") {
+      routing = manifestHeaders(response.headers, profile.apiKey);
+      await rejectManifestBlock(response);
+    }
     await reportResponseHeaders(request, response);
     evidence = responseContractEvidence(response);
     return response;
@@ -264,6 +279,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       ...resultUsage({ observedUsage: observedProviderUsage(streamUsage) }),
       reportedCost: reportedProviderCost(streamUsage),
       rawMetadata: { model: modelInstanceId, provider: finalData.provider || "" },
+      ...served(evidence.returnedModel, evidence.returnedProviderRoute),
       preparedRequest: { body: prepared.body, payloadHash: prepared.payloadHash }
     };
   }
@@ -286,17 +302,19 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     ...resultUsage({ observedUsage: observedProviderUsage(data.usage) }),
     reportedCost: reportedProviderCost(data.usage),
     rawMetadata: { model: data.model || "", provider: data.provider || "" },
+    ...served(evidence.returnedModel, evidence.returnedProviderRoute),
     preparedRequest: { body: prepared.body, payloadHash: prepared.payloadHash }
   };
   } catch (error) {
     const source = error as Record<string, any>;
+    if (routing) Object.assign(source, served(source.returnedModel ?? evidence.returnedModel, source.returnedProviderRoute ?? evidence.returnedProviderRoute));
     if (rejectedUsage) {
       source.observedUsage = observedProviderUsage(rejectedUsage);
       source.observedReportedCost = reportedProviderCost(rejectedUsage);
     }
     if (response) source.providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
     providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode || source.diagnosticCode
-      || source.code === "empty_output" || error instanceof OutputCallbackError ? undefined : capture("transport_error", null, "absent"));
+      || error instanceof ManifestBlockError || source.code === "empty_output" || error instanceof OutputCallbackError ? undefined : capture("transport_error", null, "absent"));
     if (!request.responseContract) {
       Object.assign(error as object, { providerFailure });
       throw error;

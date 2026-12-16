@@ -1,0 +1,58 @@
+import { manifestIdentifier, manifestRoutingSchema, type ManifestRouting } from "../../../../contracts/src/manifest-routing.js";
+import { readSseFrames } from "./sse-framer.js";
+import { responseIdleLimit } from "../../provider-http.js";
+import { readBoundedResponseText } from "../../provider-response.js";
+
+export function manifestHeaders(headers: Headers, apiKey?: string): ManifestRouting | undefined {
+  const route: ManifestRouting = {};
+  for (const [field, header] of [["model", "model"], ["provider", "provider"], ["tier", "tier"], ["fallbackFrom", "fallback-from"]] as const) {
+    const value = manifestIdentifier.safeParse(headers.get("x-manifest-" + header)).data;
+    if (value && (!apiKey || !value.includes(apiKey)) && (field !== "tier" || /^[a-z][a-z0-9_-]{0,63}$/i.test(value))) route[field] = value;
+  }
+  const index = headers.get("x-manifest-fallback-index");
+  if (index && /^\d{1,4}$/.test(index)) route.fallbackIndex = Number(index);
+  const exhausted = headers.get("x-manifest-fallback-exhausted");
+  if (exhausted === "true" || exhausted === "false") route.fallbackExhausted = exhausted === "true";
+  return manifestRoutingSchema.safeParse(route).data;
+}
+
+/** Only a finite local explanation can leave this boundary, even for a malformed gateway reply. */
+export class ManifestBlockError extends Error {
+  readonly retryable = false;
+  readonly code: "provider_account_limit" | "provider_refusal";
+  readonly routeFailureReason: "authentication" | "refusal";
+
+  constructor(readonly returnedProviderRoute: string, reason: string) {
+    const limit = /spend(?:ing)?|budget|quota|credit|cost limit/i.test(reason.slice(0, 1024));
+    super(limit ? "Manifest blocked the request because a spending limit was reached." : "Manifest blocked the request before sending it to a model.");
+    this.code = limit ? "provider_account_limit" : "provider_refusal";
+    this.routeFailureReason = limit ? "authentication" : "refusal";
+  }
+}
+
+export async function rejectManifestBlock(response: Response): Promise<void> {
+  const provider = response.headers.get("x-manifest-provider");
+  if (provider?.toLowerCase() !== "manifest") return;
+  const idle = responseIdleLimit(response);
+  let reason = "";
+  try {
+    const collect = (text: string) => {
+      const data = JSON.parse(text);
+      const choice = data?.choices?.[0];
+      const content = choice?.delta?.content ?? choice?.message?.content ?? data?.error?.message;
+      if (typeof content === "string") reason += content;
+    };
+    if (response.headers.get("content-type")?.includes("event-stream")) {
+      for await (const frame of readSseFrames(response, 16_384, idle)) {
+        if (frame.data === "[DONE]") break;
+        collect(frame.data);
+      }
+    } else collect(await readBoundedResponseText(response, 16_384, idle?.touch));
+  } catch {
+    // The header alone is authoritative, even if the reason could not be read.
+  } finally {
+    idle?.stop();
+    void response.body?.cancel().catch(() => undefined);
+  }
+  throw new ManifestBlockError(provider, reason);
+}
