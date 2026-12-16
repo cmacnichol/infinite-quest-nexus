@@ -1,6 +1,7 @@
 import type { ModelParameterAdvertisement, ResolvedPreset, TextModelSelection } from "@infinite-quest/contracts";
 import {
   deriveTextExecutionPlan as deriveTextExecutionPlanFromContracts,
+  resolveChatCompletions,
   textExecutionPlanSchema,
   textExecutionRouteBasisSchema,
   textGenerationParametersSchema,
@@ -30,6 +31,7 @@ export type TextExecutionPlanProfile = Readonly<{
   ownerUserId: string;
   providerProfileId: string;
   profileRevision: string;
+  configuration?: Readonly<Record<string, unknown>>;
   authorityRevision?: string;
   providerType: string;
   selection: TextModelSelection;
@@ -254,6 +256,8 @@ function createRouteBasis(inputs: ResolvedPlanInputs): TextExecutionRouteBasis {
     endpointReference: inputs.profile.endpointReference,
     credentialReference: inputs.profile.credentialReference,
     profileRevision: inputs.profile.profileRevision,
+    ...(inputs.profile.providerType === "openai_compatible" && inputs.profile.configuration?.chatCompletions !== undefined
+      ? { chatCompletions: resolveChatCompletions(inputs.profile.configuration) } : {}),
     ...(inputs.profile.authorityRevision === undefined ? {} : { authorityRevision: inputs.profile.authorityRevision }),
     requestTimeoutMs: inputs.profile.requestTimeoutMs ?? 300_000,
     protocolVersion: inputs.profile.protocolVersion,

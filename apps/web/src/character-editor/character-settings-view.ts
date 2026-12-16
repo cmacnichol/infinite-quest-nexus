@@ -11,7 +11,7 @@ export type CharacterSettingsOptions = {
   /** The host's cached campaign. `refresh` reads it again, so it has to follow the host's own changes. */
   current: Pick<Settings, "characterTracking" | "characterMatching"> & Partial<Pick<Settings, "autoFleshOutNewCharacters" | "autoPhotoNewCharacters">>
     /** Null: the story provider tracks characters. Absent from an older server: the Tracking provider is then not drawn. */
-    & { characterTrackingProviderProfileId?: string | null };
+    & { characterTrackingProviderProfileId?: string | null; textProviderProfileId?: string | null };
   /** The host's provider profiles. Absent on a host that has none: the Tracking provider is then not drawn. */
   providers?(): readonly TrackingProviderChoice[];
   api: Pick<CampaignCastApi, "workspaceStatus" | "nonCharacterRules">;
@@ -109,7 +109,8 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     const shown = options.providers !== undefined && options.current.characterTrackingProviderProfileId !== undefined;
     if (!shown) { if (providerField.parentNode) providerField.remove(); return; }
     if (!providerField.parentNode) host.insertBefore(providerField, matching);
-    const view = trackingProviderView(options.providers!(), (providerChosen ?? providerSaved) || null), drawn = JSON.stringify(view);
+    const view = trackingProviderView(options.providers!(), (providerChosen ?? providerSaved) || null, options.current.textProviderProfileId,
+      expiresAt => Date.parse(expiresAt) > Date.now()), drawn = JSON.stringify(view);
     // Unchanged options stay, so a list the user has open is not drawn again.
     if (drawn !== drawnProviders || providerSelect.value !== view.value) providerSelect.replaceChildren(...view.options.map(choice => {
       const option = node("option", choice.label); option.value = choice.value; option.disabled = choice.disabled;

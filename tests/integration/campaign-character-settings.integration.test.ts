@@ -61,10 +61,10 @@ integration("campaign character settings", () => {
   const trackingProvider = async (campaignId: string) => (await pool.query<{ id: string | null }>(
     "SELECT character_tracking_provider_profile_id AS id FROM campaigns WHERE id=$1", [campaignId])).rows[0]!.id;
   const profileIds: string[] = [];
-  const profile = async (role = "text", enabled = true) => {
+  const profile = async (role = "text", enabled = true, type = "openai_compatible") => {
     const id = (await pool.query<{ id: string }>(
-      `INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model,enabled) VALUES ($1,$2,'openai_compatible',$3,'http://fixture.invalid','fixture-model',$4) RETURNING id`,
-      [ownerUserId, `Tracking ${randomUUID()}`, role, enabled])).rows[0]!.id;
+      `INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model,enabled) VALUES ($1,$2,$5,$3,'http://fixture.invalid','fixture-model',$4) RETURNING id`,
+      [ownerUserId, `Tracking ${randomUUID()}`, role, enabled, type])).rows[0]!.id;
     profileIds.push(id); return id;
   };
   // Other tests in this file resolve the owner's enabled text providers; leave none of these usable.
@@ -73,8 +73,8 @@ integration("campaign character settings", () => {
     if (ids.length) await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=ANY($1::uuid[])", [ids]);
   });
   describe("tracking provider", () => {
-    it("stores and clears the tracking provider, and the campaign list reads it", async () => {
-      const { scope } = await fixture(), id = await profile();
+    it.each(["openai", "openai_compatible", "openrouter"])("stores and clears a %s tracking provider, and the campaign list reads it", async type => {
+      const { scope } = await fixture(), id = await profile("text", true, type);
       expect(await trackingProvider(scope.campaignId)).toBeNull();
       expect((await listCampaigns(pool)).find(candidate => candidate.id === scope.campaignId)).toMatchObject({ characterTrackingProviderProfileId: null });
       await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: id });
@@ -85,9 +85,9 @@ integration("campaign character settings", () => {
       await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: null });
       expect(await trackingProvider(scope.campaignId)).toBeNull();
     });
-    it("refuses a profile that is not an enabled text profile of this owner", async () => {
+    it("refuses unsupported tracking types, disabled profiles and non-text profiles", async () => {
       const { scope } = await fixture();
-      for (const id of [await profile("image"), await profile("text", false), randomUUID()]) {
+      for (const id of [await profile("image"), await profile("text", false), await profile("text", true, "lmstudio"), randomUUID()]) {
         await expect(updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: id })).rejects.toThrow();
         expect(await trackingProvider(scope.campaignId)).toBeNull();
       }

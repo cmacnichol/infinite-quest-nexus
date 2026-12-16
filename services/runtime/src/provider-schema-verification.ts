@@ -14,7 +14,7 @@ const SHA256_HEX = /^[a-f0-9]{64}$/;
 const ROUTING_SLUG = /^[a-z0-9][a-z0-9._:/-]*$/i;
 const ALLOWED_RECORD_KEYS = new Set([
   "version", "providerType", "endpointIdentity", "model", "routeConfigHash", "adapterProtocol", "operation", "schemaHash",
-  "streaming", "verifiedAt", "expiresAt", "providerRoutingSlugs", "nativeOpenTrackerObjects"
+  "castEvidence", "streaming", "verifiedAt", "expiresAt", "providerRoutingSlugs", "nativeOpenTrackerObjects"
 ]);
 export type SchemaVerificationRecord = SchemaVerification | SchemaVerificationV2;
 export type SchemaVerificationFile = Readonly<{ records: readonly SchemaVerificationRecord[]; digest: string }>;
@@ -55,6 +55,7 @@ function record(value: unknown, now: number): SchemaVerificationRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
   const item = value as Record<string, unknown>;
   if (Object.keys(item).some(key => key !== "visibleAnswer" && !ALLOWED_RECORD_KEYS.has(key))
+    || ("castEvidence" in item && (item.castEvidence !== true || item.operation !== "cast_discovery" || item.streaming !== false))
     || ("visibleAnswer" in item && item.visibleAnswer !== true)) return invalid();
   const v1Operation = item.operation === "story" || item.operation === "choices" || item.operation === "continuity_review";
   const v2Operation = providerOutputSchemaOperationV2Schema.safeParse(item.operation).success;
@@ -70,6 +71,7 @@ function record(value: unknown, now: number): SchemaVerificationRecord {
   if (expiresAt <= verifiedAt || expiresAt - verifiedAt > MAX_DURATION_MS || verifiedAt > now) return invalid();
   return Object.freeze({
     version: item.version,
+    ...(item.castEvidence === true ? { castEvidence: true } : {}),
     ...(item.visibleAnswer === true ? { visibleAnswer: true } : {}),
     providerType: item.providerType,
     endpointIdentity: item.endpointIdentity,

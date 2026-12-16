@@ -68,7 +68,7 @@ export function prepareFrozenContinuityReviewRequest(
     maxOutputTokens: route.effectiveOutputTokens,
     temperature: route.routeBasis.parameters.temperature ?? 0,
     requestTimeoutMs: route.routeBasis.requestTimeoutMs,
-    configuration: {},
+    configuration: route.routeBasis.chatCompletions ? { chatCompletions: route.routeBasis.chatCompletions } : {},
     ...(dialectRevision === undefined ? {} : { dialectRevision })
   };
   const checked = {

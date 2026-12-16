@@ -677,7 +677,14 @@ A campaign can track characters with a different text provider profile than the 
 
 A new turn, **Retry character tracking** and a scan without a named profile start at step 2. The chosen profile is frozen in the job or scan, so a later change applies to turns from then on.
 
-**Which profiles can track characters.** The profile has the text role, is enabled, belongs to the campaign's owner, and its type is OpenRouter or OpenAI-compatible. The PATCH refuses a profile that is not an enabled text profile of the owner. The picker lists only profiles of the two types.
+**Which profiles can track characters.** Choose an enabled OpenAI, OpenAI-compatible or OpenRouter text profile owned by the campaign owner. Both the picker and the campaign update API use this list. **Story provider** uses the campaign's Story assignment or, when it has none, the owner's default text profile.
+
+**Verify the model before scanning.** Use the [endpoint checks](structured-output.md) with synthetic narration when configuring a direct model. The checks validate the two character schemas separately, including identity, exact quotations, paragraph references and observations. V2 also checks status. Native OpenAI requires a new check if earlier records lack the `castEvidence` marker. Existing OpenRouter and compatible verification records retain their previous eligibility.
+
+- Match the endpoint, model, streaming setting and schema policy to the profile. Install the resulting records in `TEXT_SCHEMA_VERIFICATION_FILE` for the API and worker and reload them. Repeat when those settings change or verification expires.
+- Check **Character tracking** under the provider's operation details. It is independent of Game and Storyteller coverage. OpenRouter also needs current model metadata. A saved profile alone may lack it.
+- Choose **Preview scan** to check the current profile. Preview shows the selected fact policy. V2 can include status, and strict V1 remains available when only the older schema is verified. Start checks eligibility again. Neither check generates a paid sample. Normal scan requests can incur charges.
+- A successful endpoint check establishes eligibility for the tested schema. Confirm end-to-end operation with a scan and inspect the saved characters. Existing scans keep their frozen profile and policy.
 
 **A provider that is set but cannot be used is never replaced.** The user chose where story text is sent, so the server does not fall back to the story provider.
 

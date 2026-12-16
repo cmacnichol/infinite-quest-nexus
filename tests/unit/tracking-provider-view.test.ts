@@ -18,6 +18,16 @@ describe("Tracking provider select", () => {
   it("treats a profile without a role as a text profile", () => {
     expect(trackingProviderView([{ id: "g", name: "Older", providerType: "openrouter" }], null).options.map(option => option.value)).toEqual(["", "g"]);
   });
+  it("keeps native profiles selectable and warns about missing or expired verification, including inheritance", () => {
+    const native = { id: "native", name: "Native", providerType: "openai", defaultModel: "model" };
+    expect(trackingProviderView([native], native.id).options).toContainEqual({ value: native.id, label: native.name, disabled: false });
+    expect(trackingProviderView([native], native.id).warning).toContain("Verify character tracking");
+    const expired = { ...native, responseFormatCapability: { model: "model",
+      operations: [{ operation: "cast_discovery", streaming: false, status: "unknown", reason: "expired" }] } };
+    expect(trackingProviderView([expired], null, native.id).warning).toContain("expired");
+    expect(trackingProviderView([{ ...expired, isDefault: true }], null).warning).toContain("expired");
+    expect(trackingProviderView([native, ...providers], "a", native.id).warning).toBeNull();
+  });
   it("selects the saved provider", () => expect(trackingProviderView(providers, "b")).toMatchObject({ value: "b", warning: null }));
   it.each([["e", "Off (unavailable)"], ["c", "LM Studio (unavailable)"], ["d", "Pictures (unavailable)"], ["zz", "Unknown provider (unavailable)"]])(
     "keeps the saved provider %s in the list when it cannot be used", (id, label) => {

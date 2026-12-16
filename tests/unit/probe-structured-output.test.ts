@@ -17,6 +17,7 @@ import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-
 import {
   DEFAULT_STRUCTURED_OUTPUT_PROBE,
   prepareStructuredOutputProbe,
+  providerRequestForPreparedProbe,
   runStructuredOutputProbe,
   syntheticRequestInput,
   validateExecutionPriceObservation,
@@ -28,7 +29,8 @@ import { runAnthropicSmoke } from "../../scripts/lib/anthropic-smoke.js";
 import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
 import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
-import { endpointSchemaPolicy, probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
+import { openAiSmokePolicy } from "../../scripts/lib/structured-output-probe.js";
+import { endpointChatSettings, endpointSchemaPolicy, probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
 
 const options = {
@@ -68,6 +70,21 @@ it("prepares the complete v2 operation and stream catalog without loading live r
   });
   expect(JSON.stringify(plan.safePlan)).not.toContain("Synthetic lantern");
   expect(JSON.stringify(plan.safePlan)).not.toContain("secret");
+});
+
+it.each([["strict", 1], ["sentence_v2", 2]] as const)("pins the OpenRouter %s cast schema within the authorized batch", async (castPolicy, version) => {
+  const plan = prepareStructuredOutputProbe({ ...options, castPolicy });
+  const request = plan.requests.find(item => item.operation === "cast_discovery")!;
+  const schema = getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + version);
+  expect(plan.requests).toHaveLength(options.maxCalls);
+  expect(request.schemaHash).toBe(schema.schemaHash);
+  expect(request.syntheticResponse).toMatchObject({ version });
+  expect(providerRequestForPreparedProbe(request, plan.routeConfigHash).responseContract.schemaHash).toBe(schema.schemaHash);
+  const result = await runStructuredOutputProbe(plan, async row => ({
+    content: JSON.stringify(row.syntheticResponse), finishReason: "stop", returnedModel: row.model,
+    returnedProviderRoute: row.route, preparedRequest: { body: row.body, payloadHash: row.payloadHash }
+  }));
+  expect(result.proposedRecords.find(row => row.operation === "cast_discovery")).toMatchObject({ schemaHash: schema.schemaHash, castEvidence: true });
 });
 
 it("rejects invalid execution ceilings and non-canonical target metadata before dispatch", () => {
@@ -482,11 +499,35 @@ describe("OpenAI smoke test", () => {
     const schemaSteps = result.steps.slice(4);
     expect(schemaSteps.filter(step => step.status !== "passed")).toEqual([]);
     expect(schemaSteps.map(step => [step.name, step.streaming])).toEqual(operations.flatMap(operation => {
+      if (operation === "cast_discovery") return openAiOutputSchemaVersions(operation).map(schema => [schema.version, false]);
       const version = openAiOutputSchemaVersions(operation)[0]!.version;
       return operation === "story" ? [[version, false], [version, true]] : [[version, false]];
     }));
     expect(schemaSteps.map(step => step.name).filter(name => isOpenAiWireSchemaVersion(name)).length).toBeGreaterThanOrEqual(5);
     expect(result.records).toHaveLength(schemaSteps.length);
+  });
+
+  it.each(["name", "quote", "paragraphId", "status", "empty"])("blocks incorrect native cast %s while keeping valid V1 evidence", async field => {
+    const { fetcher } = account(body => {
+      const prompt = String(body.input[0].content);
+      const value = JSON.parse(prompt.slice(prompt.indexOf(": ") + 2));
+      if (value.version === 2) {
+        const person = value.characters[0];
+        if (field === "empty") person.observations = [];
+        if (field === "status") person.observations[0].value = "dead";
+        if (field === "paragraphId") person.observations[0].paragraphId = "p2";
+        if (field === "quote") person.observations[0].quote = "Mira is missing";
+        if (field === "name") person.name = "Other";
+      }
+      return JSON.stringify(value);
+    });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const result = await runOpenAiSmoke({ ...base, operations: ["cast_discovery"], schemaPolicy: "legacy", transport });
+      expect(result.records[0]?.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "legacy" }));
+      expect(result.steps.slice(4).map(step => step.status)).toEqual(["passed", "failed"]);
+      expect(result.records).toMatchObject([{ castEvidence: true, schemaHash: openAiOutputSchemaVersions("cast_discovery")[0]!.schemaHash }]);
+    } finally { await transport.close(); }
   });
 
   it("fails the repeated turn when OpenAI reports no cached tokens", async () => {
@@ -546,6 +587,16 @@ describe("OpenAI smoke test", () => {
 });
 
 describe("endpoint smoke test", () => {
+  it("defaults to Modern and accepts only validated profile settings without echoing malformed values", () => {
+    expect(endpointChatSettings(undefined)).toEqual({ preset: "modern" });
+    const settings = { preset: "legacy", tokenLimitField: "max_completion_tokens", instructionRole: "developer",
+      sampling: false, streamUsageOption: true, jsonObject: false };
+    expect(endpointChatSettings(JSON.stringify(settings))).toEqual(settings);
+    for (const value of ["canary", '{"preset":"legacy","apiKey":"canary"}', '{"preset":"unsupported"}']) {
+      expect(() => endpointChatSettings(value)).toThrow(/^OPENAI_COMPATIBLE_CHAT_SETTINGS (?!.*canary)/);
+    }
+  });
+
   const smokeTransport = (fetcher: typeof fetch) => createProviderTransport({
     fetcher,
     policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 1234, servername: url.hostname }; } }
@@ -591,7 +642,29 @@ describe("endpoint smoke test", () => {
     return { calls, fetcher };
   };
 
+  it.each([[[1, 2]], [[1]], [[2]], [[]]] as [number[]][])("qualifies cast versions independently using exact evidence %#", async (supported) => {
+    const observed: number[] = [];
+    const { fetcher } = chatServer({ text(body) {
+      const answer = JSON.parse(shown(body.messages.at(-1).content));
+      observed.push(answer.version);
+      if (!supported.includes(answer.version)) answer.characters[0].identityEvidence[0].quote = "Mira is missing";
+      return JSON.stringify(answer);
+    } });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const result = await probeEndpointSchemas({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: ["cast_discovery"], transport }, "legacy");
+      for (const record of result.records) expect(record.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "legacy" }));
+      expect(observed).toEqual([1, 2]);
+      expect(result.records.map(record => record.schemaHash)).toEqual(supported.map(version =>
+        getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + version).schemaHash));
+      for (const record of result.records) expect(record).toMatchObject({ castEvidence: true, visibleAnswer: true });
+    } finally { await transport.close(); }
+  });
+
   it("defaults both smoke commands to Required and rejects unsupported policies", () => {
+    expect(openAiSmokePolicy("legacy", ["cast_discovery"])).toBe("legacy");
+    expect(() => openAiSmokePolicy("legacy", ["story", "cast_discovery"])).toThrow(/cast_discovery/);
+    expect(() => openAiSmokePolicy("auto", ["cast_discovery"])).toThrow(/required/);
     expect(endpointSchemaPolicy(undefined)).toBe("required");
     expect(endpointSchemaPolicy("required")).toBe("required");
     expect(endpointSchemaPolicy("auto")).toBe("auto");
@@ -716,6 +789,28 @@ describe("endpoint smoke test", () => {
     expect(result.steps[1]?.detail).not.toContain("Invalid token");
     expect(JSON.stringify(result)).not.toContain("test-key");
     expect(result.records).toEqual([]);
+  });
+
+  it("uses the selected Chat fields on every probe and binds the record to the same settings", async () => {
+    const { calls, fetcher } = chatServer();
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const chatCompletions = { preset: "modern" as const, streamUsageOption: true, jsonObject: false };
+    try {
+      const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234/v1",
+        operations: ["choices"], chatCompletions, transport });
+      expect(result.records).toHaveLength(1);
+      expect(result.records[0]!.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, chatCompletions }));
+      expect(result.records[0]!.routeConfigHash).not.toBe(capabilityRouteConfigHash({ streaming: true }));
+      for (const { body } of calls.slice(1)) {
+        expect(body!.messages[0].role).toBe("developer");
+        expect(body!.max_completion_tokens).toBe(4096);
+        expect(body).not.toHaveProperty("max_tokens");
+        expect(body).not.toHaveProperty("temperature");
+        if (body!.stream) expect(body!.stream_options).toEqual({ include_usage: true });
+        expect(body!.response_format?.type).not.toBe("json_object");
+      }
+      expect(calls.at(-1)!.body!.response_format.type).toBe("json_schema");
+    } finally { await transport.close(); }
   });
 
   it("passes a server that refuses the JSON-object format, because the adapter sends the turn again without it", async () => {

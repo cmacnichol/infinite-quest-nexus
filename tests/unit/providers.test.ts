@@ -138,6 +138,70 @@ describe("text provider adapters", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])("remembers explicit JSON-object refusals only for the matching Chat settings (canonical %s)", async canonicalBudgeting => {
+    const sent: string[] = [];
+    const transport = createTestProviderTransport(async (_url, init) => {
+      sent.push(String(init?.body));
+      if (sent.length === 1) return Response.json({ error: "'response_format.type' must be 'json_schema' or 'text'" }, { status: 400 });
+      return Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
+    });
+    const target = { ...profile, providerType: "openai_compatible" as const, configuration: { chatCompletions: { preset: "modern" } } };
+    const request = { systemPrompt: "Return JSON.", input: "First", canonicalBudgeting };
+    await callTextProvider(target, request, transport);
+    const second = await callTextProvider({ ...target, dialectRevision: 5 }, { ...request, input: "Second" }, transport);
+    expect(sent).toHaveLength(3);
+    expect(sent.map(body => JSON.parse(body).response_format?.type)).toEqual(["json_object", undefined, undefined]);
+    expect(second.preparedRequest?.body).toBe(sent[2]);
+    for (const changed of [{ baseUrl: "https://another.test/v1" }, { model: "other" }, { apiKey: "other" }, { dialectRevision: 1 as const },
+      { configuration: { streaming: true } }]) {
+      await callTextProvider({ ...target, ...changed }, request, transport);
+      expect(JSON.parse(sent.at(-1)!).response_format?.type).toBe("json_object");
+    }
+    await callTextProvider(target, { ...request, responseFormatFallback: "forbid" }, transport);
+    expect(JSON.parse(sent.at(-1)!).response_format?.type).toBe("json_object");
+  });
+
+  it.each([
+    [400, { message: "Messages must contain the word JSON to use response_format of type json_object" }],
+    [400, { message: "Invalid grammar for structured output" }],
+    [422, { message: "Invalid input for response_format" }],
+    [400, { message: "response_format unsupported", code: "insufficient_quota" }],
+    [400, { message: "response_format unsupported", type: "authentication_error" }],
+    [400, { message: "response_format unsupported", code: "content_filter" }],
+    [403, { message: "response_format unsupported" }],
+    [429, { message: "response_format unsupported" }],
+    [503, { message: "response_format unsupported" }]
+  ] as const)("does not retry or learn from an unrelated %s error %j", async (status, error) => {
+    const sent: string[] = [];
+    const transport = createTestProviderTransport(async (_url, init) => {
+      sent.push(String(init?.body));
+      return sent.length === 1 ? Response.json({ error }, { status })
+        : Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
+    });
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const request = { systemPrompt: "Respond.", input: "Question." };
+    await expect(callTextProvider(target, request, transport)).rejects.toThrow();
+    expect(sent).toHaveLength(1);
+    await callTextProvider(target, request, transport);
+    expect(JSON.parse(sent[1]!).response_format?.type).toBe("json_object");
+  });
+
+  it("never retries a frozen Chat request or uses it to learn a JSON-object rejection", async () => {
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const request = { systemPrompt: "Return JSON.", input: "Test" };
+    const preparedRequest = serializeLegacyProviderRequest(target, request);
+    const sent: string[] = [];
+    const transport = createTestProviderTransport(async (_url, init) => {
+      sent.push(String(init?.body));
+      return sent.length === 1 ? Response.json({ error: "response_format unsupported" }, { status: 400 })
+        : Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
+    });
+    await expect(callTextProvider(target, { ...request, preparedRequest }, transport)).rejects.toThrow();
+    expect(sent).toEqual([preparedRequest.body]);
+    await callTextProvider(target, request, transport);
+    expect(sent).toEqual([preparedRequest.body, preparedRequest.body]);
+  });
+
   it("keeps the default compatible response-format fallback for non-authoring callers", async () => {
     const sentBodies: string[] = [];
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {

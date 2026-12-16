@@ -1,3 +1,5 @@
+import { castFactPolicyOutputSchemaVersion } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { chatCompletionsSchema, type ChatCompletions } from "../../packages/contracts/src/chat-completions.js";
 import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
 import { callTextProvider, discoverModels, ProviderHttpError, ProviderModelInventoryError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
@@ -45,7 +47,8 @@ export type EndpointSmokeInput = Readonly<{
   operations: readonly ProviderOutputSchemaOperationV2[];
   /** The streaming setting of the profile the records are for. It is part of the route configuration a record binds. */
   profileStreaming: boolean;
-  schemaPolicy?: "required" | "auto";
+  chatCompletions?: ChatCompletions;
+  schemaPolicy?: "required" | "auto" | "legacy";
   /** How long one request may take. A local server may load the model on the first request. */
   requestTimeoutMs?: number;
   transport: ProviderTransport;
@@ -78,16 +81,25 @@ function parsesAsJsonObject(content: string): boolean {
  * the registered schema, then its LM Studio form when it has one, because such a server may run the engine LM Studio
  * does and refuse a keyword of the registered schema. Strict servers can require closed objects and anyOf.
  */
-function schemaVersions(providerType: EndpointSmokeProviderType, operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
+function schemaVersions(providerType: EndpointSmokeProviderType, operation: ProviderOutputSchemaOperationV2, version?: string): readonly ProviderOutputSchemaV2[] {
   if (providerType === "lmstudio") {
-    const preferred = lmStudioOutputSchemaVersions(operation)[0]!;
+    const preferred = lmStudioOutputSchemaVersions(operation).find(schema => !version || originalProviderSchemaVersion(schema.version) === version)!;
     const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(preferred.version));
     return preferred === original ? [preferred] : [preferred, original];
   }
-  const registered = getProviderOutputSchemaV2(operation);
+  const registered = getProviderOutputSchemaV2(operation, version);
   const fallback = lmStudioSchemaFormOf(registered);
-  const strict = openAiOutputSchemaVersions(operation)[0];
+  const strict = openAiOutputSchemaVersions(operation).find(schema => !version || originalProviderSchemaVersion(schema.version) === version);
   return [registered, ...(fallback ? [fallback] : []), ...(strict && strict !== registered ? [strict] : [])];
+}
+
+export function endpointChatSettings(value: string | undefined): ChatCompletions {
+  if (value === undefined) return { preset: "modern" };
+  try {
+    return chatCompletionsSchema.parse(JSON.parse(value));
+  } catch {
+    throw new Error("OPENAI_COMPATIBLE_CHAT_SETTINGS must contain a valid Chat preset and optional overrides as JSON.");
+  }
 }
 
 export function endpointSchemaPolicy(value: string | undefined): "required" | "auto" {
@@ -111,13 +123,19 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
 }
 
 /** The standalone LM Studio verifier shares selection, validation and atomic publication with smoke tests. */
-export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "auto" | "required", includeLegacy = false): Promise<EndpointSmokeResult> {
+export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "auto" | "required" | "legacy", includeLegacy = false): Promise<EndpointSmokeResult> {
   return probeEndpoint({ ...input, schemaPolicy: policy }, true, includeLegacy);
 }
 
 async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, includeLegacy = false): Promise<EndpointSmokeResult> {
   const now = input.now ?? (() => new Date());
+  if (input.providerType !== "openai_compatible" && input.chatCompletions) throw new Error("Chat settings require an OpenAI-compatible profile.");
+  const configuration = {
+    streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required",
+    ...(input.chatCompletions ? { chatCompletions: chatCompletionsSchema.parse(input.chatCompletions) } : {})
+  };
   const profile: TextProviderProfile = {
+    configuration,
     providerType: input.providerType, model: input.model,
     baseUrl: input.providerType === "openai_compatible" ? openAiApiRoot(input.baseUrl) : input.baseUrl,
     ...(input.apiKey ? { apiKey: input.apiKey } : {}),
@@ -127,7 +145,7 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
     dialectRevision: CURRENT_TEXT_DIALECT_REVISION
   };
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
-  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required" });
+  const routeConfigHash = capabilityRouteConfigHash(configuration);
   const steps: EndpointSmokeStep[] = [];
   const records: (SchemaVerificationV2 | SchemaVerification)[] = [];
   const record = (name: string, streaming: boolean, status: EndpointSmokeStep["status"], detail: string) => {
@@ -243,8 +261,12 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
     }
   }
 
-  for (const operation of input.operations) {
-    const versions = schemaVersions(input.providerType, operation);
+  // Each cast policy qualifies independently. Only a rejection of a wire form permits a fallback within that policy.
+  const checks = input.operations.flatMap(operation => (operation === "cast_discovery"
+    ? Object.values(castFactPolicyOutputSchemaVersion) : [undefined]).map(version => ({
+      operation, versions: schemaVersions(input.providerType, operation, version)
+    })));
+  for (const { operation, versions } of checks) {
     const modes = operation === "story" && input.profileStreaming ? [false, true] : [false];
     if (stopped) {
       for (const streaming of modes) record(versions[0]?.version ?? operation, streaming, "not_run", skipped);
@@ -302,7 +324,7 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
       if (successes.length === modes.length) {
         const history = failures.map(attempt => `; the server did not pass ${attempt.version} (${attempt.detail})`).join("");
         for (const { evidence, detail } of successes) {
-          records.push({ ...evidence, visibleAnswer: true });
+          records.push({ ...evidence, visibleAnswer: true, ...(operation === "cast_discovery" ? { castEvidence: true as const } : {}) });
           record(schema.version, evidence.streaming, "passed", detail + history);
         }
         if ((input.schemaPolicy === "auto" || includeLegacy)

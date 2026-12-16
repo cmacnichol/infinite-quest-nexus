@@ -1,4 +1,4 @@
-export { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/contracts";
+export { providerBaseUrlSchema, providerRejectionMessage, resolveChatCompletions } from "@infinite-quest/contracts";
 export type {
   AbortSignalLike,
   Clock,

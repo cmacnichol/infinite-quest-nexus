@@ -38,6 +38,9 @@ export function castScanErrorMessage(error: unknown): { text: string; conflict: 
   const failure = error as { statusCode?: number; domainCode?: string | null };
   const trackingOff = castTrackingOffMessage(error);
   if (trackingOff) return { text: trackingOff, conflict: false };
+  if (failure?.domainCode === "cast_discovery_unavailable") return {
+    text: "The tracking provider is unavailable. Verify character tracking for this model and profile, then preview the scan again.", conflict: false
+  };
   if (failure?.statusCode === 409) return { text: "The story or cast changed. Refresh scan before trying again.", conflict: true };
   return { text: `Could not update the scan. ${error instanceof Error ? error.message : "Please try again."}`, conflict: false };
 }
@@ -144,11 +147,15 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
       request ??= { fromTurn: Number(from.value), throughTurn: Number(through.value), expectedBoundary: options.authority.boundary, idempotencyKey: crypto.randomUUID() };
       const submitted = request;
       void run(async () => {
+        preview.replaceChildren();
         const result = await options.api.preview(options.campaignId, submitted);
         if (!options.current() || request !== submitted) return;
         preview.replaceChildren(node("h3", "Ready to scan"), node("p", `${result.turnCount} turn${result.turnCount === 1 ? "" : "s"}; ${result.estimatedChunkRequests} estimated request${result.estimatedChunkRequests === 1 ? "" : "s"}; ${result.completedTurns} turns already scanned.`),
           node("p", result.selection.kind === "model" ? `Text model: ${result.selection.modelId}.` : `Text preset: ${result.selection.slug}.`),
           node("p", "Provider usage may incur costs. This estimate excludes retries and is not a price quote."));
+        if (result.factPolicy) preview.append(node("p", result.factPolicy === "sentence_v2"
+          ? "Character tracking uses V2 and can include status observations."
+          : "Character tracking uses strict V1. Status observations are unavailable."));
         const deadline = castScanDeadlineText(result.requestTimeoutMs);
         if (deadline) preview.append(node("p", deadline));
         if (result.manualScanTurns.length) preview.append(node("p", `Turns ${result.manualScanTurns.join(", ")} exceed the automatic scan limit. Review these characters manually.`));
@@ -156,6 +163,7 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
           if (!request || options.generationActive()) return;
           const startRequest = request;
           void run(async () => {
+            preview.replaceChildren();
             const started = await options.api.start(options.campaignId, startRequest);
             if (options.current()) await options.refresh(started.id);
           }, false);

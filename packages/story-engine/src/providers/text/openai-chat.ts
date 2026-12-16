@@ -11,6 +11,7 @@ import type { ProviderTransport } from "../../provider-transport.js";
 import { limitReason, observedProviderUsage, reportedCacheTokens, reportedProviderCost } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { openAiChatWire } from "./openai-chat-wire.js";
+import { jsonObjectPreference, rejectsJsonObject } from "./json-object-support.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
 import {
   incompleteStreamError,
@@ -64,9 +65,12 @@ function schemaRejected(status: number, body: Record<string, any>): boolean {
 /** OpenAI Chat Completions (`/v1/chat/completions`), as spoken by OpenRouter, Manifest and compatible servers. */
 
 export async function callOpenAiCompatible(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
-  let prepared = suppliedPreparedRequest(request) ?? (request.responseContract
-    ? checkedStoryRequest(profile, request)
-    : request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  const preference = jsonObjectPreference(profile, request, transport);
+  const withoutFormat = () => request.canonicalBudgeting
+    ? checkedStoryRequest(profile, request, false)
+    : serializeLegacyProviderRequest(profile, request, { responseFormat: false });
+  let prepared = suppliedPreparedRequest(request) ?? (preference?.omit ? withoutFormat()
+    : request.responseContract || request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
   assertStrictChatBinding(profile, request);
   if (profile.providerType === "lmstudio" && !prepared.lmStudioChatCompletions) {
     throw new Error("The prepared request does not select LM Studio Chat Completions.");
@@ -150,10 +154,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       providerFailure: capture("http_error", parsed, bodyStatus),
       providerRequestId: safeResponseIdentity(response.headers.get("x-request-id"))
     });
-    if (!retry && [400, 422].includes(response.status) && !request.responseContract && request.responseFormatFallback !== "forbid" && /response_format|json.?mode|structured.?output|grammar/i.test(text)) {
-      prepared = request.canonicalBudgeting
-        ? checkedStoryRequest(profile, request, false)
-        : serializeLegacyProviderRequest(profile, request, { responseFormat: false });
+    if (!retry && preference && rejectsJsonObject(response.status, bodyStatus === "malformed" ? text : parsed)
+      && JSON.parse(prepared.body).response_format?.type === "json_object") {
+      preference.remember();
+      prepared = withoutFormat();
       response = await send(prepared);
     } else {
       providerFailure = capture("http_error", bodyStatus === "malformed" ? text : parsed, bodyStatus);

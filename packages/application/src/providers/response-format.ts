@@ -110,6 +110,7 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
+    && (input.providerType !== "openai" || input.operation !== "cast_discovery" || verification.castEvidence === true)
     && matchesEndpoint(input, verification.endpointIdentity)
     && verification.model === input.model
     && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol
@@ -118,7 +119,7 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
   const matching = matches.find((verification) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
   if (!matching) return { status: advertised ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
-  const { visibleAnswer: _provenance, ...verification } = matching;
+  const { visibleAnswer: _provenance, castEvidence: _castEvidence, ...verification } = matching;
   // Keep the job bound to its configured endpoint hash, including on historical jobs.
   return { status: "verified", reason: "verified", verification: { ...verification, endpointIdentity: input.endpointIdentity } };
 }

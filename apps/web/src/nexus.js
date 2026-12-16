@@ -221,6 +221,7 @@ function showCampaignCharacterSettings(campaign) {
       get autoFleshOutNewCharacters() { return selectedCampaign?.autoFleshOutNewCharacters ?? null; },
       get autoPhotoNewCharacters() { return selectedCampaign?.autoPhotoNewCharacters ?? null; },
       // Undefined from an older server, which hides the Tracking provider.
+      get textProviderProfileId() { return selectedCampaign?.textProviderProfileId; },
       get characterTrackingProviderProfileId() { return selectedCampaign?.characterTrackingProviderProfileId; }
     },
     providers: () => providers,

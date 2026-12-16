@@ -108,10 +108,15 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await page.setViewportSize({width,height:900});
     const {writes} = await setup(page);
     const local = "33333333-3333-4333-8333-333333333333", retired = "44444444-4444-4444-8444-444444444444";
-    const row: Record<string, unknown> = {...rows[0]!, characterTrackingProviderProfileId:null};
+    const inherited = "66666666-6666-4666-8666-666666666666";
+    const row: Record<string, unknown> = {...rows[0]!, characterTrackingProviderProfileId:null, textProviderProfileId:inherited};
     await page.route("**/api/v1/campaigns", route => route.fulfill({json:{campaigns:[row,rows[1]]}}));
     await page.route("**/api/v1/providers", route => route.fulfill({json:{providers:[
       {...profileRow,id:local,name:"Local model",providerRole:"text",isDefault:false},
+      {...profileRow,id:inherited,name:"OpenAI",providerType:"openai",providerRole:"text",isDefault:false, responseFormatCapability:{
+        version:1,model:"fixture",expectedRegistryDigest:"a".repeat(64),advertisedAt:null,
+        operations:[{operation:"cast_discovery",streaming:false,status:"unknown",reason:"expired",
+          schemaVersion:"cast-discovery-v1",schemaHash:"b".repeat(64),verifiedAt:null,expiresAt:null}] }},
       {...profileRow,id:retired,name:"Retired text",providerRole:"text",isDefault:false,enabled:false},
       {...profileRow,id:"55555555-5555-4555-8555-555555555555",name:"House image",providerRole:"image"}]}}));
     await page.route("**/campaigns/"+a+"/cast/workspace-status", route => route.fulfill({json:{revision:0,boundary:{turnNumber:0,timelineRevision:0},
@@ -120,11 +125,14 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await page.route("**/campaigns/"+a+"/cast/non-character-rules", route => route.fulfill({json:{rules:[]}}));
     await page.goto(url(a)+"#characters");
     const section = page.locator("section#characters"), picker = section.getByRole("combobox",{name:"Tracking provider",exact:true});
-    await expect(picker.locator("option")).toHaveText(["Story provider","Local model"]);
+    await expect(picker.locator("option")).toHaveText(["Story provider","Local model","OpenAI"]);
+    await expect(section).toContainText("Tracking verification expired.");
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-tracking-provider-expired-${size}.png`});
     await expect(picker.locator("option:checked")).toHaveText("Story provider");
     await expect(section).toContainText("Tracks characters in new turns and in scans of earlier turns. Story provider uses the same provider as the story.");
     expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await picker.selectOption(local);
+    await expect(section).not.toContainText("Tracking verification expired.");
     await expect(section.getByRole("status").filter({hasText:"Tracking provider saved. It applies to turns from now on."})).toBeVisible();
     expect(writes).toEqual([{path:"/campaigns/"+a,body:{characterTrackingProviderProfileId:local}}]);
     await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-tracking-provider-${size}.png`});

@@ -1,3 +1,4 @@
+import { resolveInheritedTrackingExecution } from "./cast-tracking-provider.js";
 import { createCampaignCastApplication, CampaignCastError } from "../../../packages/application/src/campaign-cast/index.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
 import { createPostgresCampaignCastRepository } from "../../../packages/database/src/campaign-cast-repository.js";
@@ -40,10 +41,8 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
         let provider = await providers.resolveCastTrackingExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }) ?? null;
         if (!provider) {
           const campaign = (await pool.query("SELECT text_provider_profile_id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
-          const resolution = await providers.resolution.resolveDirect({ ownerUserId: scope.ownerUserId, providerRole: "text",
-            ...(campaign?.text_provider_profile_id ? { selectedProviderProfileId: campaign.text_provider_profile_id } : {}) });
-          if (resolution.status !== "resolved") throw new CampaignCastError("cast_discovery_unavailable");
-          provider = await providers.execution.text({ ownerUserId: scope.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
+          if (!campaign) throw new CampaignCastError("cast_not_found");
+          provider = await resolveInheritedTrackingExecution(providers, scope.ownerUserId, campaign.text_provider_profile_id);
         }
         execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider });
       } catch { throw new CampaignCastError("cast_discovery_unavailable"); }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createProviderApplicationAdapter } from "../../services/api/src/provider-application-adapter.js";
 import { providerEndpointIdentity } from "../../services/runtime/src/provider-capability-cache.js";
-import { lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
+import { getProviderOutputSchemaV2, openAiOutputSchemaVersions, lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 
@@ -24,6 +24,16 @@ function adapter(responseFormatCapabilities?: object) {
 }
 
 describe("provider API configuration boundary", () => {
+  it("starts a new compatible text server with Modern Chat and Legacy JSON until verified", async () => {
+    const value = adapter();
+    const profile = { ...input, providerType: "openai_compatible" };
+    value.application.createProfile.mockResolvedValue({ profile: { ...profile, id, hasCredential: false, health: { status: "unknown", consecutiveFailures: 0, lastCheckedAt: null }, createdAt: "now", updatedAt: "now" }, configurationProjection: { kind: "same_request_echo", configuration: {} } });
+    await value.adapter.create(owner, profile as never);
+    expect(value.application.createProfile.mock.calls[0]?.[0].configuration).toEqual({
+      textResponseFormatPolicy: "legacy", chatCompletions: { preset: "modern" }
+    });
+  });
+
   it("hides unsafe historical URLs and their capability state until the endpoint is repaired", async () => {
     const value = adapter({ registryDigest: "a".repeat(64), eligibility: vi.fn() });
     value.application.listProfiles.mockResolvedValue([{ ...input, id, providerType: "openai",
@@ -52,6 +62,26 @@ describe("provider API configuration boundary", () => {
     expect(profile?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
       operation: "story", streaming: true, status: "verified", schemaHash: story.schemaHash, schemaVersion: story.version
     }));
+  });
+
+  it.each(["openai", "openai_compatible", "openrouter"] as const)("reports independent %s tracking coverage without extending Story requirements", async providerType => {
+    const schemas = providerType === "openai" ? openAiOutputSchemaVersions("cast_discovery")
+      : [getProviderOutputSchemaV2("cast_discovery"), getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v2")];
+    const records = schemas.map(schema => ({
+      version: 2 as const, providerType, endpointIdentity: providerEndpointIdentity(input.baseUrl), model: input.defaultModel,
+      routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2" as const, operation: "cast_discovery" as const,
+      schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
+      providerRoutingSlugs: providerType === "openrouter" ? ["fixture"] : [], visibleAnswer: true as const, castEvidence: true as const, nativeOpenTrackerObjects: false
+    }));
+    const value = adapter(createProviderResponseFormatCapabilities({ records, now: () => Date.parse("2026-12-15T00:00:00.000Z") }));
+    const profile = { ...input, id, providerType, health: { status: "healthy", consecutiveFailures: 0, lastCheckedAt: null } };
+    value.application.listProfiles.mockResolvedValue([profile, { ...profile, defaultModel: "different" }]);
+    const [saved, changed] = await value.adapter.list(owner);
+    const expected = providerType === "openrouter" ? { status: "unknown", reason: "missing_metadata" }
+      : { status: "verified", schemaVersion: schemas[1]!.version };
+    expect(saved?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({ operation: "cast_discovery", streaming: false, ...expected }));
+    expect(changed?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({ operation: "cast_discovery", status: "unknown" }));
+    expect(saved?.responseFormatCapability?.requirements?.game).not.toContain("cast_discovery:nonstream");
   });
 
   it("explains a policy mismatch without granting or borrowing the other profile's evidence", async () => {

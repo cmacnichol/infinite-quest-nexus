@@ -11,7 +11,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenCacheMarkerModel, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView, readFrozenPromptCacheLifetime } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenCacheMarkerModel, readFrozenChatCompletions, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView, readFrozenPromptCacheLifetime } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -1444,7 +1444,10 @@ function effectiveProviderConfigurationHash(provider: GenerationTextProvider, jo
     // fingerprint the live provider setting.
     temperature: routeBasis ? routeBasis.parameters.temperature ?? 0 : provider.temperature,
     requestTimeoutMs: routeBasis?.requestTimeoutMs ?? provider.requestTimeoutMs,
-    configuration: frozenCandidate ? { parameters: routeBasis!.parameters, providerPolicy: frozenCandidate.providerPolicy } : provider.configuration,
+    configuration: frozenCandidate ? {
+      ...(routeBasis!.chatCompletions ? { chatCompletions: routeBasis!.chatCompletions } : {}),
+      parameters: routeBasis!.parameters, providerPolicy: frozenCandidate.providerPolicy
+    } : provider.configuration,
     effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job),
     inputSafetyPolicy: "estimated_20_percent_plus_1024"
   });
@@ -2236,6 +2239,7 @@ async function executeLoadedGeneration(
   let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
   let cacheMarkerModel: string | null = null;
   let promptCacheLifetime: "5m" | null = null;
+  let frozenChat: ReturnType<typeof readFrozenChatCompletions>;
   try {
     frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
     // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
@@ -2244,6 +2248,7 @@ async function executeLoadedGeneration(
     if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
     if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
     if (!needsNewerBinary) cacheMarkerModel = readFrozenCacheMarkerModel(job.context_options);
+    if (!needsNewerBinary && dialectRevision >= 5) frozenChat = readFrozenChatCompletions(job.context_options);
     if (!needsNewerBinary) promptCacheLifetime = readFrozenPromptCacheLifetime(job.context_options);
     if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
     if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
@@ -2522,8 +2527,17 @@ async function executeLoadedGeneration(
       });
     }
     const loadedProvider = await phase("provider_loading", async () => {
-      if (!routeBasis) return collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id,
-        storedRouteBasis?.candidates[0]?.modelId ?? job.requested_model);
+      if (!routeBasis) {
+        const live = await collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id,
+          storedRouteBasis?.candidates[0]?.modelId ?? job.requested_model);
+        if (live.providerType !== "openai_compatible" || (!frozenChat && !live.configuration.chatCompletions)) return live;
+        const { chatCompletions: _liveSettings, ...otherSettings } = live.configuration;
+        const configuration = frozenChat ? { ...otherSettings, chatCompletions: frozenChat } : otherSettings;
+        return {
+          ...live, configuration,
+          execute: (request, policy) => live.execute(request, { ...policy, frozenChatCompletions: frozenChat ?? null })
+        } satisfies GenerationTextProvider;
+      }
       requirePreparedTextExecutor(collaborators);
       const limits = frozenRouteLimits(job)!;
       const queued = job.orchestration_private?.queuedResponsePolicy as QueuedResponsePolicyVersioned | undefined;
@@ -2544,8 +2558,9 @@ async function executeLoadedGeneration(
         requestTimeoutMs: routeBasis.requestTimeoutMs,
         endpointIdentity: routeBasis.endpointReference,
         ...(typeof authority === "object" ? { apiRootIdentity: authority.apiRootIdentity } : {}),
-        // The route basis holds no profile configuration; the cache lifetime the profile had chosen is frozen on the job.
-        configuration: promptCacheLifetime && providerType === "anthropic" ? { promptCacheLifetime } : {},
+        configuration: providerType === "openai_compatible" && routeBasis.chatCompletions
+          ? { chatCompletions: routeBasis.chatCompletions }
+          : promptCacheLifetime && providerType === "anthropic" ? { promptCacheLifetime } : {},
         execute: async () => { throw new Error("Frozen Story routes must use the prepared text executor."); }
       } satisfies GenerationTextProvider;
     });

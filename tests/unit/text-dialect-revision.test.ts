@@ -27,13 +27,13 @@ const onChunk = () => undefined;
 const body = (prepared: { body: string }) => JSON.parse(prepared.body) as Record<string, unknown>;
 
 describe("frozen dialect revision", () => {
-  it("names the fourth revision as current, and the first as the one a job without the marker has", () => {
-    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2, 3, 4]);
+  it("names the fifth revision as current, and the first as the one a job without the marker has", () => {
+    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2, 3, 4, 5]);
     expect(FIRST_TEXT_DIALECT_REVISION).toBe(1);
-    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(4);
+    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(5);
     expect(CURRENT_TEXT_DIALECT_REVISION).toBe(TEXT_DIALECT_REVISIONS.at(-1));
-    for (const value of [1, 2, 3, 4]) expect(isTextDialectRevision(value)).toBe(true);
-    for (const value of [0, 5, "1", "4", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
+    for (const value of [1, 2, 3, 4, 5]) expect(isTextDialectRevision(value)).toBe(true);
+    for (const value of [0, 6, "1", "4", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
   });
 
   it("reads a job from an earlier build as the first revision", () => {
@@ -53,7 +53,7 @@ describe("frozen dialect revision", () => {
   });
 
   it("refuses a revision this build does not know", () => {
-    for (const dialectRevision of [5, 0, "1", null, undefined, { version: 1 }]) {
+    for (const dialectRevision of [6, 0, "1", null, undefined, { version: 1 }]) {
       expect(() => readFrozenDialectRevision({ dialectRevision })).toThrow(/not known to this build/);
     }
   });
@@ -288,5 +288,39 @@ describe("what revision 4 changes", () => {
   it("keeps the cache marker model when a dispatched request is made canonical", () => {
     expect(canonicalRequest({ ...request, cacheMarkerModel: "vendor/model-a" } as ProviderRequest).cacheMarkerModel).toBe("vendor/model-a");
     expect(canonicalRequest(request as ProviderRequest)).not.toHaveProperty("cacheMarkerModel");
+  });
+});
+
+describe("compatible Chat revision 5", () => {
+  const compatible = { ...profile, providerType: "openai_compatible" as const };
+  const modern = { ...compatible, configuration: { chatCompletions: { preset: "modern" } } };
+
+  it("honors manual overrides on direct calls while keeping the original bytes for older revisions", () => {
+    const custom = { ...compatible, configuration: { chatCompletions: { preset: "legacy", tokenLimitField: "max_completion_tokens",
+      instructionRole: "developer", sampling: false, streamUsageOption: false, jsonObject: false } } };
+    for (const serialize of [serializeProviderRequest, serializeLegacyProviderRequest]) {
+      const stream = { ...request, onChunk };
+      expect(body(serialize(custom, stream))).toEqual({
+        model: profile.model, messages: [{ role: "developer", content: request.systemPrompt }, { role: "user", content: request.input }],
+        max_completion_tokens: 4096, stream: true
+      });
+      for (const dialectRevision of [1, 2, 3, 4] as const) {
+        expect(serialize(custom, { ...stream, dialectRevision })).toEqual(serialize(compatible, { ...stream, dialectRevision }));
+      }
+      expect(serialize({ ...compatible, configuration: { chatCompletions: { preset: "legacy" } } }, stream)).toEqual(serialize(compatible, stream));
+    }
+  });
+
+  it("uses the same Modern fields for streamed canonical and legacy JSON, preserving old job bytes", () => {
+    for (const serialize of [serializeProviderRequest, serializeLegacyProviderRequest]) {
+      const stream = { ...request, onChunk, dialectRevision: CURRENT_TEXT_DIALECT_REVISION };
+      expect(body(serialize(modern, stream))).toEqual({
+        model: profile.model, messages: [{ role: "developer", content: request.systemPrompt }, { role: "user", content: request.input }],
+        max_completion_tokens: 4096, response_format: { type: "json_object" }, stream: true
+      });
+      const legacy = serialize(compatible, { ...stream, dialectRevision: FOURTH });
+      expect(serialize(compatible, stream)).toEqual(legacy);
+      expect(serialize(modern, { ...stream, dialectRevision: FOURTH })).toEqual(legacy);
+    }
   });
 });

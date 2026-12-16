@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { getProviderOutputSchemaV2, openAiOutputSchemaVersions, openAiSchemaIssues, stableJsonHash } from "../../packages/contracts/src/provider-output-schema.js";
+import { prepareCastDiscoveryExecution } from "../../services/runtime/src/campaign-cast-discovery-adapter.js";
+import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { resolveResponseContractAdmission } from "../../packages/application/src/providers/response-format.js";
 const now = "2026-09-18T12:00:00.000Z";
 const digest = "a".repeat(64);
@@ -41,6 +43,43 @@ function rawFile(value: string) {
 function load(path: string | undefined) { return loadSchemaVerificationFile(path, { now: () => Date.parse(now) }); }
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 describe("schema verification file", () => {
+  it("loads native cast evidence only for a nonstream tracking check and requires the semantic probe", () => {
+    const record = { ...valid, version: 2, providerType: "openai", providerRoutingSlugs: [], model: "gpt-4o",
+      adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", schemaHash: openAiOutputSchemaVersions("cast_discovery")[1]!.schemaHash } as const;
+    const eligible = (entry: unknown) => createProviderResponseFormatCapabilities(load(file([entry])))
+      .eligibilityV2({ ...record, advertisement: null, now });
+    expect(eligible(record)).toMatchObject({ reason: "missing_verification" });
+    const proven = { ...record, castEvidence: true };
+    expect(eligible(proven).status).toBe("verified");
+    expect(eligible(proven).verification).not.toHaveProperty("castEvidence");
+    for (const invalid of [{ ...proven, castEvidence: false }, { ...proven, streaming: true }, { ...proven, operation: "story" }]) {
+      expect(() => load(file([invalid]))).toThrow("invalid");
+    }
+  });
+  it.each([
+    { versions: [0], policy: "strict", selected: 0 }, { versions: [1], policy: "sentence_v2", selected: 1 },
+    { versions: [0, 1], policy: "sentence_v2", selected: 1 }, { versions: [], policy: null, selected: null }
+  ])("prepares the strongest verified native tracking policy for $versions", async ({ versions, policy, selected }) => {
+    const schemas = openAiOutputSchemaVersions("cast_discovery"), model = "gpt-4o";
+    const registry = load(file(versions.map(index => ({ ...valid, version: 2, providerType: "openai", providerRoutingSlugs: [],
+      routeConfigHash: capabilityRouteConfigHash({}), model, adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery",
+      schemaHash: schemas[index]!.schemaHash, castEvidence: true }))));
+    const id = "11111111-1111-4111-8111-111111111111";
+    const prepare = () => prepareCastDiscoveryExecution({ ownerUserId: id,
+      execution: { id, name: "Fixture", providerRole: "text", providerType: "openai", model,
+        contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0.2, requestTimeoutMs: 120000, configuration: {},
+        executionRevision: "revision", authorityRevision: "authority", endpointIdentity: digest,
+        textSelection: { kind: "model", modelId: model }, async execute() { throw new Error("Unexpected paid call"); } },
+      ports: { async resolvePreset() { throw new Error("Unexpected preset"); }, async discoverModels() { return [{ id: model }]; } },
+      responseFormatCapabilities: createProviderResponseFormatCapabilities({ ...registry, now: () => Date.parse(now) }) });
+    if (selected === null) {
+      await expect(prepare()).rejects.toThrow();
+      return;
+    }
+    const admission = (await prepare()).admission!;
+    expect(admission.factPolicy ?? "strict").toBe(policy);
+    expect(admission.frozenResponseContracts.contracts["cast_discovery:nonstream"]?.schemaVersion).toBe(schemas[selected]!.version);
+  });
   it("loads immutable exact records and a digest derived from file bytes", () => {
     const result = load(file([valid]));
     expect(result.records).toEqual([valid]);
@@ -129,7 +168,8 @@ describe("schema verification file", () => {
       ["continuity_review", openAiOutputSchemaVersions("continuity_review")[0]!],
       ["cast_discovery", openAiOutputSchemaVersions("cast_discovery")[0]!], ["cast_discovery", openAiOutputSchemaVersions("cast_discovery")[1]!]] as const) {
       const record = { ...valid, version: 2, providerType: "openai", model: "gpt-test-model", adapterProtocol: "text-schema-adapter-v2",
-        operation, schemaHash: schema.schemaHash, providerRoutingSlugs: [], nativeOpenTrackerObjects: operation === "story" };
+        operation, schemaHash: schema.schemaHash, providerRoutingSlugs: [], nativeOpenTrackerObjects: operation === "story",
+        ...(operation === "cast_discovery" ? { castEvidence: true } : {}) };
       const registry = load(file([record]));
       expect(registry.records).toEqual([record]);
       const capabilities = createProviderResponseFormatCapabilities(registry);

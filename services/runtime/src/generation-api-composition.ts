@@ -322,7 +322,7 @@ function createQueuedTextExecutionPreparation(
         : reviewerPolicy
         ? await resolveContinuityReviewExecution({
           profile: {
-            ownerUserId: scope.ownerUserId, providerProfileId, profileRevision: defaultProfile.executionRevision!,
+            ownerUserId: scope.ownerUserId, providerProfileId, profileRevision: defaultProfile.executionRevision!, configuration: defaultProfile.configuration,
             authorityRevision: defaultProfile.authorityRevision!, providerType: defaultProfile.providerType,
             selection: defaultProfile.textSelection ?? normalizeTextSelection({ providerType: defaultProfile.providerType, providerRole: "text", defaultModel: defaultProfile.model }),
             contextWindowTokens: defaultProfile.contextWindowTokens, maxOutputTokens: defaultProfile.maxOutputTokens,
@@ -421,7 +421,7 @@ function createQueuedTextExecutionPreparation(
         // participate in capability admission.
         const routeBasis = await resolveTextExecutionRouteBasis({
           profile: {
-            ownerUserId: scope.ownerUserId, providerProfileId, profileRevision: profile.executionRevision,
+            ownerUserId: scope.ownerUserId, providerProfileId, profileRevision: profile.executionRevision, configuration: profile.configuration,
             authorityRevision: profile.authorityRevision, providerType: profile.providerType, selection,
             contextWindowTokens: profile.contextWindowTokens, maxOutputTokens: profile.maxOutputTokens,
             endpointReference: profile.endpointIdentity ?? profile.id, credentialReference: profile.id,
@@ -451,7 +451,7 @@ function createQueuedTextExecutionPreparation(
       }
       const routeBasis = await resolveTextExecutionRouteBasis({
         profile: {
-          ownerUserId: scope.ownerUserId, providerProfileId, profileRevision: profile.executionRevision,
+          ownerUserId: scope.ownerUserId, providerProfileId, profileRevision: profile.executionRevision, configuration: profile.configuration,
           authorityRevision: profile.authorityRevision,
           providerType: profile.providerType, selection, contextWindowTokens: profile.contextWindowTokens,
           maxOutputTokens: profile.maxOutputTokens, endpointReference: profile.endpointIdentity ?? profile.id,

@@ -17,12 +17,13 @@ import {
   type ProviderRole,
   type PromptScope
 } from "../../../packages/application/src/providers/index.js";
+import { TRACKING_PROVIDER_TYPES } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { normalizeTextSelection, selectionCompatibilityId } from "../../../packages/contracts/src/provider-selection.js";
 import { modelAdvisories } from "../../../packages/contracts/src/provider-profile-view.js";
 import { openAiProbeIdentity, providerBaseUrlSchema } from "../../../packages/contracts/src/provider-endpoint.js";
 import type { ProviderRequest, ProviderResult } from "../../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
-import { anthropicOutputSchemaVersions, getProviderOutputSchemaV2, openAiOutputSchemaVersions, selectProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
+import { originalProviderSchemaVersion, providerOutputSchemaVersionsV2, anthropicOutputSchemaVersions, getProviderOutputSchemaV2, openAiOutputSchemaVersions, selectProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import type { ResponseFormatEligibilityV2Input } from "../../../packages/application/src/providers/response-format.js";
 import { capabilityRouteConfigHash, effectiveSchemaPolicy, providerEndpointIdentity, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import type { ModelParameterAdvertisement, ResponseSchemaOperation } from "../../../packages/contracts/src/text-response-format.js";
@@ -176,6 +177,20 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
     }) : { status: "unknown", reason: "discovery_unavailable", verification: null };
     return capabilityOperation(operation, streaming, schema, { ...result, reason: explain(result.reason, operation, streaming) });
   });
+  // Tracking always uses a nonstream V2 response contract, independently of the Story policy.
+  // Prefer sentence_v2 just as scan preparation does. OpenRouter presets resolve only at admission.
+  if (eligibilityV2 && acceptsResponseContracts(providerType) && TRACKING_PROVIDER_TYPES.includes(providerType)
+    && profile.textSelection?.kind !== "openrouter_preset") {
+    const operation = "cast_discovery";
+    const candidates = (providerType === "openai" ? openAiOutputSchemaVersions(operation) : providerOutputSchemaVersionsV2(operation))
+      .map(schema => ({ schema, result: eligibilityV2({
+        ...identity, providerType, adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming: false
+      }) }));
+    const verified = candidates.filter(row => row.result.status === "verified" && row.result.verification);
+    const { schema, result } = verified.find(row => originalProviderSchemaVersion(row.schema.version) === "cast-discovery-v2")
+      ?? verified[0] ?? candidates.find(row => row.result.reason === "expired") ?? candidates[0]!;
+    operations.push(capabilityOperation(operation, false, schema, { ...result, reason: explain(result.reason, operation, false) }));
+  }
   return { version: 1 as const, model, expectedRegistryDigest: capabilities.registryDigest,
     advertisedAt: advertisement?.supportedParameters?.some(name => name === "response_format" || name === "structured_outputs")
       ? advertisement.discoveredAt : null, requirements,
@@ -271,7 +286,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     },
 
     async create(ownerUserId: string, input: ProviderProfileInput) {
-      assertProviderConfiguration(input.configuration, input.providerRole);
+      assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
       const textSelection = input.providerRole === "text" || input.providerRole === "intent"
         ? normalizeTextSelection(input)
@@ -293,7 +308,9 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
           maxOutputTokens: input.maxOutputTokens,
           temperature: input.temperature,
           requestTimeoutMs: input.requestTimeoutMs,
-          configuration: toSafeProviderConfiguration(input.configuration),
+          configuration: toSafeProviderConfiguration(input.providerType === "openai_compatible" && input.providerRole === "text"
+            ? { textResponseFormatPolicy: "legacy", chatCompletions: { preset: "modern" }, ...input.configuration }
+            : input.configuration),
           enabled: input.enabled,
           isDefault: input.isDefault
         });
@@ -321,6 +338,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
       if (authority?.hasCredential && input.baseUrl !== undefined && input.baseUrl !== authority.candidate.baseUrl && !input.apiKey?.trim()) {
         throw Object.assign(new Error("A new API key is required when changing the endpoint of a credentialed provider."), {statusCode: 400});
       }
+      assertProviderConfiguration(input.configuration, current.providerRole, current.providerType);
       const nextSelection = updatedSelection(current, input);
       const selectionChanged = nextSelection && current.textSelection
         ? selectionCompatibilityId(nextSelection) !== selectionCompatibilityId(current.textSelection)
@@ -430,7 +448,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     },
 
     async discoverModels(ownerUserId: string, input: ProviderProfileInput) {
-      assertProviderConfiguration(input.configuration, input.providerRole);
+      assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
       const textSelection = input.providerRole === "text" || input.providerRole === "intent"
         ? normalizeTextSelection(input)
@@ -464,7 +482,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     },
 
     async discoverPresets(ownerUserId: string, input: ProviderProfileInput, offset: number, limit: number, signal?: AbortSignal) {
-      assertProviderConfiguration(input.configuration, input.providerRole);
+      assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
       const textSelection = input.providerRole === "text" || input.providerRole === "intent" ? normalizeTextSelection(input) : undefined;
       const candidate: ProviderCandidate = { ownerUserId, name: input.name, providerType: input.providerType, providerRole: input.providerRole, baseUrl: input.baseUrl, defaultModel: textSelection ? selectionCompatibilityId(textSelection) : input.defaultModel, ...(textSelection ? { textSelection } : {}), contextWindowTokens: input.contextWindowTokens, maxOutputTokens: input.maxOutputTokens, temperature: input.temperature, requestTimeoutMs: input.requestTimeoutMs, configuration: toSafeProviderConfiguration(input.configuration), enabled: input.enabled, isDefault: input.isDefault };
@@ -472,7 +490,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     },
 
     async resolvePreset(ownerUserId: string, input: ProviderProfileInput, slug: string, signal?: AbortSignal) {
-      assertProviderConfiguration(input.configuration, input.providerRole);
+      assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
       const textSelection = input.providerRole === "text" || input.providerRole === "intent" ? normalizeTextSelection(input) : undefined;
       const candidate: ProviderCandidate = { ownerUserId, name: input.name, providerType: input.providerType, providerRole: input.providerRole, baseUrl: input.baseUrl, defaultModel: textSelection ? selectionCompatibilityId(textSelection) : input.defaultModel, ...(textSelection ? { textSelection } : {}), contextWindowTokens: input.contextWindowTokens, maxOutputTokens: input.maxOutputTokens, temperature: input.temperature, requestTimeoutMs: input.requestTimeoutMs, configuration: toSafeProviderConfiguration(input.configuration), enabled: input.enabled, isDefault: input.isDefault };

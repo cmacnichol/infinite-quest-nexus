@@ -1,3 +1,4 @@
+import { openAiSmokePolicy } from "./lib/structured-output-probe.js";
 import { providerBaseUrlSchema } from "../packages/contracts/src/provider-endpoint.js";
 import { randomBytes } from "node:crypto";
 import { createProviderTransport } from "../packages/story-engine/src/providers.js";
@@ -17,11 +18,12 @@ if (url.protocol !== "https:") {
 }
 const operations = filter.length ? filter.map(operation => providerOutputSchemaOperationV2Schema.parse(operation))
   : providerOutputSchemaOperationV2Schema.options;
+const schemaPolicy = openAiSmokePolicy(process.env.OPENAI_SCHEMA_POLICY, operations);
 const transport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: [url.hostname] }) });
 const label = { passed: "ok  ", failed: "FAIL", not_run: "skip" } as const;
 try {
   const result = await runOpenAiSmoke({
-    baseUrl, model, apiKey, operations, transport,
+    baseUrl, model, apiKey, operations, transport, schemaPolicy,
     // A record binds the streaming setting of the profile it is for.
     profileStreaming: process.env.OPENAI_STREAMING !== "false",
     // The same 64 hexadecimal characters Nexus sends for a campaign, new for each run.

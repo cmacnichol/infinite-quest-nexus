@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+/** Direct tracking additionally needs current evidence for its exact cast schema. */
+export const TRACKING_PROVIDER_TYPES: readonly string[] = Object.freeze(["openrouter", "openai_compatible", "openai"]);
+
 /** Campaign Character tracking setting. A campaign with no value (null) follows the installation flags, as before. */
 export const characterTrackingSettingSchema = z.enum(["off", "track", "track_and_use"]);
 export type CharacterTrackingSetting = z.infer<typeof characterTrackingSettingSchema>;
