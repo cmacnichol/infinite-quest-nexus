@@ -787,6 +787,7 @@ integration("response-contract provider failures", () => {
   }, 60_000);
 
   it.each([
+    { providerType: "openrouter", native: true },
     { providerType: "openai", native: false },
     { providerType: "anthropic", native: false },
     { providerType: "anthropic", native: true },

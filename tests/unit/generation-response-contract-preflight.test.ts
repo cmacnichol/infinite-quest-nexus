@@ -149,7 +149,12 @@ describe("generation response-contract production preflight collaborators", () =
     expect(policy.admission.basis === "model_verified" && policy.admission.verification.operation).toBe("story");
   });
 
-  it("rejects enqueue when no registered story schema version verifies", async () => {
+  it.each([
+    { parameters: ["response_format", "structured_outputs"], authority: "authority", reason: "required_response_schema_unverified" },
+    { parameters: ["response_format"], authority: "authority", reason: "required_response_schema_unsupported" },
+    { parameters: null, authority: "authority", reason: "required_response_schema_inventory_unavailable" },
+    { parameters: ["response_format", "structured_outputs"], authority: "rotated", reason: "provider_profile_changed_refresh_required" }
+  ])("diagnoses direct OpenRouter admission with implicit Required as $reason", async ({ parameters, authority, reason }) => {
     const apiProviders = {
       loadQueuedTextProfile: vi.fn(async () => ({
         ...profile,
@@ -158,22 +163,7 @@ describe("generation response-contract production preflight collaborators", () =
         authorityRevision: "authority",
         configuration: {}
       })),
-      responseFormatCapabilities: {
-        registryDigest,
-        now: () => "2026-09-19T00:00:00.000Z",
-        eligibilityV2: vi.fn((input) => input.operation === "story"
-          ? { status: "unsupported", reason: "schema_incompatible", verification: null }
-          : {
-            status: "verified",
-            verification: {
-              version: 2, providerType: "openrouter", endpointIdentity: profile.endpointIdentity,
-              model: profile.model, routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2",
-              operation: input.operation, schemaHash: input.schemaHash, streaming: input.streaming,
-              verifiedAt: "2026-09-18T00:00:00.000Z", expiresAt: "2026-09-20T00:00:00.000Z",
-              providerRoutingSlugs: [], nativeOpenTrackerObjects: true
-            }
-          })
-      }
+      responseFormatCapabilities: createProviderResponseFormatCapabilities()
     } as never;
 
     await expect(createQueuedResponsePolicyResolver(apiProviders, true)({} as never, {
@@ -181,10 +171,10 @@ describe("generation response-contract production preflight collaborators", () =
       operationKind: "append", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null,
       preparedTextExecution: {
         providerProfileId: profile.id, selection: { kind: "model", modelId: profile.model },
-        executionRevision: "execution", authorityRevision: "authority", endpointIdentity: profile.endpointIdentity,
-        advertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: "2026-09-19T00:00:00.000Z" }
+        executionRevision: "execution", authorityRevision: authority, endpointIdentity: profile.endpointIdentity,
+        advertisement: parameters && { supportedParameters: parameters, discoveredAt: "2026-09-19T00:00:00.000Z" }
       }
-    } as never)).rejects.toMatchObject({ kind: "conflict", details: { reason: "provider_profile_changed_refresh_required" } });
+    } as never)).rejects.toMatchObject({ kind: "conflict", details: authority === "authority" ? { reason, operation: "story" } : { reason } });
   });
 
   it("checks only current owner-scoped authority for a resumed frozen route", async () => {
@@ -364,26 +354,27 @@ describe("generation response-contract production preflight collaborators", () =
     });
   });
 
-  it("requires only reachable Storyteller operations, including whole repairs and enabled continuity review", async () => {
+  it.each(["openrouter", "openai_compatible"] as const)("requires only reachable Storyteller operations for %s, including whole repairs and enabled continuity review", async providerType => {
     const configuration = { textResponseFormatPolicy: "required" as const, streaming: true };
     const expected = ["story:nonstream", "story:stream", "choices:nonstream", "continuity_review:nonstream"] as const;
     const records = expected.map(key => {
       const [operation, mode] = key.split(":") as ["story" | "choices" | "continuity_review", string];
       const schema = lmStudioOutputSchemaVersions(operation)[0]!;
-      return { version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: profile.endpointIdentity, model: profile.model,
+      return { version: 2 as const, providerType, endpointIdentity: profile.endpointIdentity, model: profile.model,
         routeConfigHash: capabilityRouteConfigHash(configuration), adapterProtocol: "text-schema-adapter-v2" as const, operation,
         schemaHash: schema.schemaHash, streaming: mode === "stream", verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
-        providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects };
+        providerRoutingSlugs: providerType === "openrouter" ? ["verified-route"] : [], visibleAnswer: true as const, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects };
     });
     const resolve = (playMode: "legacy" | "story_only", evidence = records, separateReviewer = false) => createQueuedResponsePolicyResolver({
-      loadQueuedTextProfile: async () => ({ ...profile, providerType: "openai_compatible", configuration, authorityRevision: "authority" }),
+      loadQueuedTextProfile: async () => ({ ...profile, providerType, configuration, authorityRevision: "authority" }),
       responseFormatCapabilities: createProviderResponseFormatCapabilities({ records: evidence, now: () => Date.parse("2026-12-15T00:00:00.000Z") })
     } as never, true)({} as never, {
       ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
       operationKind: "append", generationPolicy: { playMode }, storyMemoryPolicy: { policy: { continuityReview: "enforce" } },
       preparedTextExecution: {
         providerProfileId: profile.id, selection: { kind: "model", modelId: profile.model }, authorityRevision: "authority",
-        endpointIdentity: profile.endpointIdentity, advertisement: null,
+        endpointIdentity: profile.endpointIdentity, advertisement: providerType === "openrouter"
+          ? { supportedParameters: ["response_format", "structured_outputs"] } : null,
         ...(separateReviewer ? { continuityReviewExecution: { enabled: true, primary: { responseContracts: {
           contracts: { "continuity_review:nonstream": { operation: "continuity_review" } }
         } } } } : {})
@@ -395,8 +386,12 @@ describe("generation response-contract production preflight collaborators", () =
     const writerOnly = records.filter(record => record.operation !== "continuity_review");
     expect(readQueuedResponsePolicyV2(await resolve("story_only", writerOnly, true)).invocationKeys).toEqual(expected.slice(0, 3));
     for (const absent of records) {
-      await expect(resolve("story_only", records.filter(record => record !== absent))).rejects.toMatchObject(missing);
+      await expect(resolve("story_only", records.filter(record => record !== absent))).rejects.toMatchObject({
+        ...missing, details: { ...missing.details, operation: absent.operation }
+      });
     }
+    await expect(resolve("story_only", records.map(record => ({ ...record, expiresAt: "2026-12-14T12:00:00.000Z" }))))
+      .rejects.toMatchObject({ details: { reason: "required_response_schema_unverified", operation: "story" } });
   });
 
   it("admits an OpenAI-compatible model on its records when the model list states no parameters, and sends the recorded schema form", async () => {

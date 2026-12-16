@@ -13,6 +13,8 @@ export type GenerationApplicationErrorReason =
   | "provider_profile_changed_refresh_required"
   | "response_schema_v2_required"
   | "required_response_schema_unverified"
+  | "required_response_schema_unsupported"
+  | "required_response_schema_inventory_unavailable"
   | "required_response_schema_incompatible"
   | "native_text_execution_unavailable"
   | "action_only_mode"
