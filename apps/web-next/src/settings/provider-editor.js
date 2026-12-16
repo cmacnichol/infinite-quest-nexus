@@ -1011,8 +1011,7 @@ export function mountProviderEditor(root, ports) {
     for (const option of elements.providerRole.options) {
       if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;
     }
-    // Anthropic and OpenAI profiles take a verified JSON Schema only. Anthropic has no JSON-object mode for an unverified
-    // schema to fall back to, and Nexus does not use OpenAI's.
+    // These providers support explicit policy choices only. Manifest automatic routing always uses Legacy JSON.
     const schemaOnly = textOnly || elements.providerType.value === "manifest";
     for (const option of elements.providerResponseFormatPolicy.options) {
       if (option.value === "auto") option.disabled = schemaOnly;

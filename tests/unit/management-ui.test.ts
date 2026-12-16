@@ -59,8 +59,8 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toContain('elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";');
     expect(providerScript).toContain('elements.providerPromptCacheLifetime.value = "1h";');
   });
-  it("does not offer the automatic schema policy for Anthropic or OpenAI, in the control or in the Model draft", () => {
-    expect(providerScript).toContain('const schemaOnly = textOnly;');
+  it("does not offer the automatic schema policy for Anthropic, OpenAI or Manifest, in the control or in the Model draft", () => {
+    expect(providerScript).toContain('const schemaOnly = textOnly || elements.providerType.value === "manifest";');
     expect(providerScript).toContain('if (option.value === "auto") option.disabled = schemaOnly;');
     expect(providerScript).toContain('if (schemaOnly && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";');
     expect(providerScript).toContain('if (schemaOnly && providerSelectionEditor?.mode === "model"');
