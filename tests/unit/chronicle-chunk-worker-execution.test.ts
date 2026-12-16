@@ -72,6 +72,7 @@ function parentPage() {
 
 function dependencies(overrides: Readonly<Record<string, unknown>> = {}) {
   const parents = {
+    canEmbed: vi.fn().mockResolvedValue(true),
     loadForClaim: vi.fn().mockResolvedValue(parentPage())
   } satisfies ChronicleChunkParentPort;
   const batches = {
@@ -380,6 +381,24 @@ describe("Chronicle chunk worker execution", () => {
       expect(thrown).toHaveProperty("providerExecutionContext.commitStage", "cost_recording");
       expect(thrown).toHaveProperty("providerExecutionContext.reportedCostNotation", "scientific");
     }
+  });
+
+  it.each(["next batch", "retry"])("stops before the %s when embedding access is revoked", async (mode) => {
+    const values = dependencies();
+    const page = parentPage();
+    page.config.batchSize = 1;
+    values.parents.loadForClaim.mockResolvedValue(page);
+    values.provider.embed.mockImplementationOnce(async () => {
+      values.parents.canEmbed.mockResolvedValue(false);
+      if (mode === "retry") throw new Error("temporary provider failure");
+      return { embeddings: [[0.1, 0.2]], responseId: "first", usage: {}, reportedCost: null };
+    });
+
+    await expect(createChronicleChunkWorkerExecution(values).execute(claim))
+      .rejects.toThrow(/no longer authorized/);
+    expect(values.parents.canEmbed).toHaveBeenLastCalledWith(claim, values.provider.id, values.provider.model);
+    expect(values.provider.embed).toHaveBeenCalledTimes(1);
+    expect(values.batches.commitParentBatch).not.toHaveBeenCalled();
   });
 
   it("accounts for every billed retry without persisting malformed vectors", async () => {

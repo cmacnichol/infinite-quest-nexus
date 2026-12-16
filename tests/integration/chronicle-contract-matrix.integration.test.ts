@@ -990,6 +990,13 @@ integration("PostgreSQL Chronicle contract matrix", () => {
     const enabledClaim = await state.claimNext({ workerId: "semantic-mode-worker", leaseSeconds: 30 });
     if (!enabledClaim) throw new Error("replacement chunk job was not claimed after enable");
     expect(enabledClaim.workVersion).toBe(2);
+    await expect(parents.canEmbed(enabledClaim, providerId, input.model)).resolves.toBe(true);
+    await expect(parents.canEmbed(enabledClaim, providerId, "different-model")).resolves.toBe(false);
+    await expect(parents.canEmbed({ ...enabledClaim, leaseToken: crypto.randomUUID() }, providerId, input.model))
+      .resolves.toBe(false);
+    await pool.query("UPDATE campaign_memory_configs SET embedding_enabled=false WHERE campaign_id=$1", [fixture.campaignId]);
+    await expect(parents.canEmbed(enabledClaim, providerId, input.model)).resolves.toBe(false);
+    await pool.query("UPDATE campaign_memory_configs SET embedding_enabled=true WHERE campaign_id=$1", [fixture.campaignId]);
     await expect(parents.loadForClaim(enabledClaim, {
       batchLimit: 1,
       cursor: null

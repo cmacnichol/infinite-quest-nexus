@@ -420,6 +420,22 @@ export function createPostgresChronicleChunkJobStatePort(pool: DatabasePool): Ch
 
 export function createPostgresChronicleChunkParentPort(pool: DatabasePool): ChronicleChunkParentPort {
   return {
+    async canEmbed(scope, providerProfileId, model) {
+      const result = await pool.query(
+        `SELECT 1 FROM chronicle_chunk_jobs j
+           JOIN campaigns c ON c.id=j.campaign_id AND c.owner_user_id=j.owner_user_id
+           JOIN campaign_memory_configs config ON config.campaign_id=c.id AND config.owner_user_id=c.owner_user_id
+          WHERE j.id=$1 AND j.owner_user_id=$2 AND j.campaign_id=$3 AND c.world_version_id=$4
+            AND j.job_type='index_memory_chunks_v2' AND j.status='running'
+            AND j.lease_owner=$5 AND j.work_version=$6 AND j.lease_token=$7
+            AND j.lease_expires_at>=clock_timestamp()
+            AND config.embedding_enabled AND config.embedding_provider_profile_id=$8
+            AND config.embedding_model=$9 AND (${eligibleEmbeddingProfileSql("config")})`,
+        [scope.jobId, scope.ownerUserId, scope.campaignId, scope.worldVersionId,
+          scope.workerId, scope.workVersion, scope.leaseToken, providerProfileId, model]
+      );
+      return result.rows.length === 1;
+    },
     async loadForClaim(scope, request) {
       if (!Number.isSafeInteger(request.batchLimit) || request.batchLimit < 1 || request.batchLimit > 128) {
         throw invalid("Chronicle chunk parent batchLimit must be between 1 and 128.");

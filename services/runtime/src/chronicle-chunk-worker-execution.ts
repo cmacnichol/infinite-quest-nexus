@@ -254,6 +254,10 @@ async function embedWithRetry(
   }));
   for (let attempt = 0; ; attempt += 1) {
     throwIfLeaseLost(lifecycle);
+    if (!await dependencies.parents.canEmbed(claim, provider.id, provider.model)) {
+      throw new Error("Chronicle chunk embedding is no longer authorized for this claim.");
+    }
+    throwIfLeaseLost(lifecycle);
     let result: ChronicleTransactionEmbeddingResult | undefined;
     try {
       result = await dependencies.embeddings.embed(provider, documents);
