@@ -1,5 +1,7 @@
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
-import { enteredModelPrice, enteredPriceCost, type ModelPrice } from "../../../../contracts/src/model-prices.js";
+import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
+import { discoverModels } from "../../provider-inventory.js";
+import { enteredModelPrice, enteredPriceCost, pricePerToken, type ModelPrice } from "../../../../contracts/src/model-prices.js";
 import { effectiveRequestOutputTokens } from "../../provider-request.js";
 import { defaultProviderTransport, type ProviderTransport } from "../../provider-transport.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
@@ -38,6 +40,10 @@ export async function callTextProvider(
   transport: ProviderTransport = defaultProviderTransport()
 ): Promise<ProviderResult> {
   profile = { ...profile, maxOutputTokens: effectiveRequestOutputTokens(profile.maxOutputTokens, request) };
+  if (!request.skipPriceLookup && textProviderCapabilities(profile.providerType)?.prices === "listed") {
+    const result = await textProviderAdapterFor(profile, request).execute(profile, request, transport);
+    return withListedPrice(profile, result, transport, request.abortSignal);
+  }
   const price = enteredModelPrice(profile.providerType, profile.configuration, profile.model);
   if (!price) return textProviderAdapterFor(profile, request).execute(profile, request, transport);
   const priceApplies = (returned: unknown) => profile.providerType !== "openai"
@@ -50,6 +56,23 @@ export async function callTextProvider(
     if (!priceApplies((error as { returnedModel?: unknown } | null)?.returnedModel)) throw error;
     throw withEnteredPriceCost(error, price);
   }
+}
+
+/** Only the gateway's serving ID can identify a listing, including after a fallback or a model rename. */
+async function withListedPrice(profile: TextProviderProfile, result: ProviderResult, transport: ProviderTransport, signal?: AbortSignal) {
+  const model = result.manifestRouting?.model;
+  const usage = result.observedUsage;
+  if (result.reportedCost || !model || model === "auto" || result.invalidPricingCounts
+    || usage?.inputTokens === undefined || usage.outputTokens === undefined || signal?.aborted) return result;
+  // Keep discovery on this call's endpoint and credential. A missing catalog must not fail a completed generation.
+  const inventory = await discoverModels({ ...profile, requestTimeoutMs: Math.min(profile.requestTimeoutMs ?? 3000, 3000) },
+    transport, signal).catch(() => []);
+  const matches = inventory.filter(item => item.id === model);
+  const listed = matches.length === 1 ? matches[0]?.manifest : undefined;
+  const input = pricePerToken(listed?.inputUsdPerMillion ?? "");
+  const output = pricePerToken(listed?.outputUsdPerMillion ?? "");
+  const cost = input && output ? enteredPriceCost({ input, output }, usage) : null;
+  return cost ? { ...result, reportedCost: cost, listedPriceCost: true as const } : result;
 }
 
 /**

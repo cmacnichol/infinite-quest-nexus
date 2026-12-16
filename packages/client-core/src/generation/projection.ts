@@ -275,6 +275,7 @@ export function generationResponseFormatPresentation(value: unknown): Generation
     details.push(`Actual served model: ${actual.status === "known" && actual.model !== null ? actual.model : "Unknown"}.`);
     details.push(`Actual provider route: ${actual.status === "known" && actual.providerRoute !== null ? actual.providerRoute : "Unknown"}.`);
   }
+  if (format.usageReported === false) details.push("Token usage was not reported.");
   const routing = format.manifestRouting;
   if (routing) {
     if (format.version === 1) {

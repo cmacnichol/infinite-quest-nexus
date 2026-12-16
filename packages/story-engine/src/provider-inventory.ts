@@ -1,3 +1,7 @@
+import { modelAdvisories } from "../../contracts/src/provider-profile-view.js";
+import { manifestIdentifier } from "../../contracts/src/manifest-routing.js";
+import { pricePerToken } from "../../contracts/src/model-prices.js";
+import { providerCostAmount } from "./provider-usage.js";
 import { modelParameterNames } from "../../contracts/src/text-response-format.js";
 import { checkedJson, headers, lmStudioRoot, openAiRoot, providerFetch } from "./provider-http.js";
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
@@ -73,9 +77,36 @@ export function hasCacheWritePrice(model: any): boolean {
   });
 }
 
+function manifestModels(rows: unknown[], apiKey?: string): ModelInventoryItem[] {
+  const price = (value: unknown) => {
+    const amount = typeof value === "number" ? providerCostAmount(value) : null;
+    return amount && pricePerToken(amount) !== null ? amount : undefined;
+  };
+  return rows.flatMap(row => {
+    if (!row || typeof row !== "object" || !("id" in row)) return [];
+    const id = manifestIdentifier.safeParse(row.id).data;
+    if (!id || id === "auto" || (apiKey && id.includes(apiKey))) return [];
+    const model = row as Record<string, any>;
+    const [item] = inventoryItems([{ ...model, id, loaded_instances: undefined }], true);
+    if (!item) return [];
+    const input = price(model.cost?.input);
+    const output = price(model.cost?.output);
+    const features = model.capabilities?.features;
+    const manifest = {
+      ...(input ? { inputUsdPerMillion: input } : {}),
+      ...(output ? { outputUsdPerMillion: output } : {}),
+      ...(Array.isArray(features) ? { features: (["stream", "tools"] as const).filter(key => features.includes(key)) } : {}),
+      ...(Array.isArray(model.capabilities?.input_modalities) ? { inputModalities: model.capabilities.input_modalities } : {}),
+      ...(Array.isArray(model.capabilities?.output_modalities) ? { outputModalities: model.capabilities.output_modalities } : {})
+    };
+    return [{ ...item, ...modelAdvisories({ manifest }) }];
+  });
+}
+
 export async function discoverModels(
   profile: TextProviderProfile,
-  transport: ProviderTransport = defaultProviderTransport()
+  transport: ProviderTransport = defaultProviderTransport(),
+  signal?: AbortSignal
 ): Promise<ModelInventoryItem[]> {
   const dialect = textWireDialect(profile.providerType, false);
   if (dialect === "anthropic_messages") return discoverAnthropicModels(profile, transport);
@@ -83,16 +114,16 @@ export async function discoverModels(
   if (profile.providerType === "openai_compatible") return inventoryItems(await openAiModelRows(profile, transport), true);
   const url = profile.providerType === "lmstudio"
     ? `${lmStudioRoot(profile.baseUrl)}/api/v1/models`
-    : `${openAiRoot(profile.baseUrl)}/models`;
-  const data = await checkedJson(await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport), profile, "model discovery", url);
+    : `${openAiRoot(profile.baseUrl)}/models${profile.providerType === "manifest" ? "?cost=true&capabilities=true" : ""}`;
+  const data = await checkedJson(await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport, signal), profile, "model discovery", url);
   const rows = inventoryRows(data);
-  const items = inventoryItems(rows, true);
   if (profile.providerType === "manifest") {
     return [
       { id: "auto", displayName: "Automatic routing", loaded: false, instanceId: "auto", contextLength: 0 },
-      ...items.filter(item => item.id !== "auto")
+      ...manifestModels(rows, profile.apiKey)
     ];
   }
+  const items = inventoryItems(rows, true);
   if (profile.providerType !== "openrouter") return items;
   const byId = new Map(rows.map((row: any) => [String(row.id || row.key || ""), row]));
   return items.map((item) => {
