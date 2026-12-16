@@ -631,6 +631,40 @@ export async function callEmbeddingProvider(
   return { ...billing, embeddings, model: String(data.model || profile.model) };
 }
 
+// Keep compatible servers that expose older GPT Image IDs on the GPT Image wire, too.
+const FIXED_SIZE_GPT_IMAGE_MODELS = new Set([
+  "gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5", "gpt-image-1.5-2025-12-16", "chatgpt-image-latest"
+]);
+const CUSTOM_SIZE_GPT_IMAGE_MODELS = new Set([
+  "gpt-image-2", "gpt-image-2-2026-04-21",
+  "gpt-image-2.5-sunburst", "gpt-image-2.5-sunburst-2026-09-08", "gpt-image-2.5-flare", "gpt-image-2.5-flare-2026-09-08",
+  "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"
+]);
+
+function validCustomImageSize(size: string): boolean {
+  const dimensions = /^([1-9]\d{2,3})x([1-9]\d{2,3})$/.exec(size);
+  if (!dimensions) return false;
+  const width = Number(dimensions[1]), height = Number(dimensions[2]);
+  const pixels = width * height;
+  return width % 16 === 0 && height % 16 === 0 && Math.max(width, height) <= 3840
+    && Math.max(width, height) <= 3 * Math.min(width, height) && pixels >= 655_360 && pixels <= 8_294_400;
+}
+
+function imageRequestOptions(profile: TextProviderProfile, request: ImageProviderRequest) {
+  if (profile.providerType === "openrouter") return { aspect_ratio: request.aspectRatio };
+  const customSize = CUSTOM_SIZE_GPT_IMAGE_MODELS.has(profile.model);
+  if (profile.providerType !== "openai_compatible" || (!customSize && !FIXED_SIZE_GPT_IMAGE_MODELS.has(profile.model))) {
+    return { response_format: "b64_json" };
+  }
+  const validSize = customSize ? validCustomImageSize(request.size)
+    : ["1024x1024", "1536x1024", "1024x1536"].includes(request.size);
+  if (!validSize) throw new Error("Unsupported GPT Image size for the selected model.");
+  if (!["auto", "low", "medium", "high"].includes(request.quality)) throw new Error("Unsupported GPT Image quality.");
+  if (!["png", "jpeg", "webp"].includes(request.outputFormat)) throw new Error("Unsupported GPT Image raster format.");
+  // GPT Image always returns base64 and refuses the legacy response_format option.
+  return {};
+}
+
 export async function callImageProvider(
   profile: TextProviderProfile,
   request: ImageProviderRequest,
@@ -649,7 +683,7 @@ export async function callImageProvider(
     size: request.size,
     quality: request.quality,
     output_format: request.outputFormat,
-    ...(profile.providerType === "openrouter" ? { aspect_ratio: request.aspectRatio } : { response_format: "b64_json" })
+    ...imageRequestOptions(profile, request)
   };
   const data = await checkedJson(await providerFetch(profile, "image generation", url, {
     method: "POST",

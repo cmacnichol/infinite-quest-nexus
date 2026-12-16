@@ -890,18 +890,26 @@ describe("text provider adapters", () => {
       .rejects.toThrow("inconsistent dimensions");
   });
 
-  it("uses an independent OpenAI-compatible image endpoint and requires persisted base64 output", async () => {
-    const imageProfile = { ...profile, providerType: "openai_compatible" as const, baseUrl: "http://images.test" };
+  it.each([
+    ["loaded-instance-id", true], ["custom-gpt-image-1", true], ["gpt-image-1", false], ["gpt-image-1-mini", false],
+    ["gpt-image-1.5", false], ["gpt-image-2", false], ["gpt-image-2-2026-04-21", false],
+    ["gpt-image-2.5-flare-2026-09-08", false], ["gpt-image-2.6-sunburst", false], ["chatgpt-image-latest", false]
+  ] as const)("uses the supported base64 request for image model %s", async (model, legacy) => {
+    const imageProfile = { ...profile, model, providerType: "openai_compatible" as const, baseUrl: "http://images.test" };
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       expect(String(url)).toBe("http://images.test/v1/images/generations");
-      expect(JSON.parse(String(init?.body))).toEqual({
-        model: "loaded-instance-id",
+      const payload = JSON.parse(String(init?.body));
+      if (legacy ? payload.response_format !== "b64_json" : "response_format" in payload) {
+        return Response.json({ error: "Unsupported image response format" }, { status: 400 });
+      }
+      expect(payload).toEqual({
+        model,
         prompt: "Synthetic fictional panorama.",
         n: 1,
         size: "1024x1024",
         quality: "high",
         output_format: "png",
-        response_format: "b64_json"
+        ...(legacy ? { response_format: "b64_json" } : {})
       });
       return new Response(JSON.stringify({ id: "image-1", data: [{ b64_json: "aW1hZ2U=" }], usage: { cost: 0.04 } }), { status: 200 });
     });
@@ -914,6 +922,63 @@ describe("text provider adapters", () => {
     }, createTestProviderTransport(fetcher as typeof fetch));
     expect(result).toMatchObject({ base64: "aW1hZ2U=", mimeType: "image/png", responseId: "image-1" });
     expect(result.reportedCost).toEqual({ amount: "0.04", currency: "USD" });
+  });
+
+  it.each([
+    ["gpt-image-1", "1536x864", "high", "png"],
+    ["gpt-image-1.5", "1024x1024", "hd", "png"],
+    ["gpt-image-2", "1024x1024", "high", "svg"],
+    ["gpt-image-2", "1023x1024", "medium", "jpeg"],
+    ["gpt-image-2", "512x512", "low", "webp"],
+    ["gpt-image-2", "3840x1024", "auto", "png"],
+    ["gpt-image-2.5-flare", "4096x1536", "low", "png"],
+    ["gpt-image-2.6-sunburst", "3072x3072", "high", "webp"]
+  ])("rejects invalid GPT Image options before dispatch (%s, %s, %s, %s)", async (model, size, quality, outputFormat) => {
+    const fetcher = vi.fn(async () => Response.json({ data: [{ b64_json: "aW1hZ2U=" }] }));
+    const transport = createTestProviderTransport(fetcher as typeof fetch);
+    await expect(callImageProvider({ ...profile, providerType: "openai_compatible", model }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size, quality, outputFormat
+    } as Parameters<typeof callImageProvider>[1], transport)).rejects.toThrow(/GPT Image/);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["gpt-image-1-mini", "1536x1024"], ["gpt-image-2", "1024x640"], ["gpt-image-2.5-sunburst", "1536x864"],
+    ["gpt-image-2.6-flare", "3840x2160"]
+  ])("sends a supported GPT Image size unchanged (%s, %s)", async (model, size) => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({ size, quality: "medium", output_format: "webp" });
+      expect(body).not.toHaveProperty("response_format");
+      return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
+    });
+    await callImageProvider({ ...profile, providerType: "openai_compatible", model }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size, quality: "medium", outputFormat: "webp"
+    }, createTestProviderTransport(fetcher as typeof fetch));
+  });
+
+  it.each([
+    [{ url: "https://images.test/temporary" }, /temporary URL/],
+    [{ b64_json: "PHN2Zy8+", media_type: "image/svg+xml" }, /unsupported media type/]
+  ] as const)("rejects non-raster or hosted GPT Image results without fetching them %#", async (image, reason) => {
+    const fetcher = vi.fn(async () => Response.json({ data: [image] }));
+    await expect(callImageProvider({ ...profile, providerType: "openai_compatible", model: "gpt-image-2" }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "1024x1024", quality: "medium", outputFormat: "png"
+    }, createTestProviderTransport(fetcher as typeof fetch))).rejects.toThrow(reason);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps OpenRouter image requests independent of compatible model IDs", async () => {
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe("https://openrouter.test/api/v1/images");
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({ aspect_ratio: "1:1", size: "512x512" });
+      expect(body).not.toHaveProperty("response_format");
+      return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
+    });
+    await callImageProvider({ ...profile, providerType: "openrouter", baseUrl: "https://openrouter.test/api/v1", model: "gpt-image-1" }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "512x512", quality: "medium", outputFormat: "png"
+    }, createTestProviderTransport(fetcher as typeof fetch));
   });
 
   it("sends exclusions as a trailing avoid clause to endpoints without a negative-prompt field", async () => {
