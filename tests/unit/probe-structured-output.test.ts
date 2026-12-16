@@ -28,7 +28,7 @@ import { runAnthropicSmoke } from "../../scripts/lib/anthropic-smoke.js";
 import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
 import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
-import { endpointSchemaPolicy, probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
+import { endpointChatSettings, endpointSchemaPolicy, probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
 
 const options = {
@@ -545,6 +545,16 @@ describe("OpenAI smoke test", () => {
 });
 
 describe("endpoint smoke test", () => {
+  it("defaults to Modern and accepts only validated profile settings without echoing malformed values", () => {
+    expect(endpointChatSettings(undefined)).toEqual({ preset: "modern" });
+    const settings = { preset: "legacy", tokenLimitField: "max_completion_tokens", instructionRole: "developer",
+      sampling: false, streamUsageOption: true, jsonObject: false };
+    expect(endpointChatSettings(JSON.stringify(settings))).toEqual(settings);
+    for (const value of ["canary", '{"preset":"legacy","apiKey":"canary"}', '{"preset":"unsupported"}']) {
+      expect(() => endpointChatSettings(value)).toThrow(/^OPENAI_COMPATIBLE_CHAT_SETTINGS (?!.*canary)/);
+    }
+  });
+
   const smokeTransport = (fetcher: typeof fetch) => createProviderTransport({
     fetcher,
     policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 1234, servername: url.hostname }; } }
@@ -713,6 +723,28 @@ describe("endpoint smoke test", () => {
     expect(result.steps[1]?.detail).not.toContain("Invalid token");
     expect(JSON.stringify(result)).not.toContain("test-key");
     expect(result.records).toEqual([]);
+  });
+
+  it("uses the selected Chat fields on every probe and binds the record to the same settings", async () => {
+    const { calls, fetcher } = chatServer();
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const chatCompletions = { preset: "modern" as const, streamUsageOption: true, jsonObject: false };
+    try {
+      const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234/v1",
+        operations: ["choices"], chatCompletions, transport });
+      expect(result.records).toHaveLength(1);
+      expect(result.records[0]!.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, chatCompletions }));
+      expect(result.records[0]!.routeConfigHash).not.toBe(capabilityRouteConfigHash({ streaming: true }));
+      for (const { body } of calls.slice(1)) {
+        expect(body!.messages[0].role).toBe("developer");
+        expect(body!.max_completion_tokens).toBe(4096);
+        expect(body).not.toHaveProperty("max_tokens");
+        expect(body).not.toHaveProperty("temperature");
+        if (body!.stream) expect(body!.stream_options).toEqual({ include_usage: true });
+        expect(body!.response_format?.type).not.toBe("json_object");
+      }
+      expect(calls.at(-1)!.body!.response_format.type).toBe("json_schema");
+    } finally { await transport.close(); }
   });
 
   it("passes a server that refuses the JSON-object format, because the adapter sends the turn again without it", async () => {

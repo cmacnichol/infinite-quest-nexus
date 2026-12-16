@@ -17,3 +17,13 @@ Before any separately authorized execution, resolve the target preset with the i
 `--execute` is blocked unless an operator supplies the exact canonical model and full configured route, a UUID text profile ID, timestamped price/context evidence, exactly 18 calls and 2,048 output tokens, an input ceiling of at least 163,840, a cost ceiling at least the freshly prepared bound, the exact accepted bound, and a nonempty execution-authorization reference. The selected profile must match the prepared OpenRouter endpoint, model, route policy, Required policy, and streaming support before the first request. The CLI closes its transport and database pool in all cases.
 
 Execution reserves a private exclusive-create report outside the repository before loading runtime credentials. Successful observations yield proposed v2 verification records only; the CLI does not install a verification file, update a profile, inspect campaign data, or query provider inventory. It stops at the first incomplete output, refusal, timeout, identity mismatch, prepared-wire mismatch, or schema/application-parser failure. An operator must review candidate-level results and install a complete record separately.
+
+## Match the compatible Chat profile
+
+`scripts/smoke-openai-compatible.ts` defaults to Modern. Set `OPENAI_COMPATIBLE_CHAT_SETTINGS` to the profile's JSON settings before running the smoke test. Use `{"preset":"legacy"}` for an existing profile with no preset. For example, this PowerShell setting enables streaming usage and disables the JSON-object hint.
+
+```powershell
+$env:OPENAI_COMPATIBLE_CHAT_SETTINGS = '{"preset":"modern","streamUsageOption":true,"jsonObject":false}'
+```
+
+Copy any `tokenLimitField`, `instructionRole` and `sampling` overrides too. Match `OPENAI_COMPATIBLE_STREAMING` and `OPENAI_COMPATIBLE_SCHEMA_POLICY` to the profile. Regenerate evidence when the effective settings change. Disabling the JSON-object hint leaves schema-bound requests strict. Keep credentials out of the settings object.
