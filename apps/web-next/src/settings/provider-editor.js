@@ -1,6 +1,7 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
 import { createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
+import { providerBaseUrlSchema } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
 
 export function mountProviderEditor(root, ports) {
@@ -104,7 +105,20 @@ export function mountProviderEditor(root, ports) {
     }
     if (providerSelectionEditor) setProviderSelectionState({type:"authorityChanged", ...providerSelectionAuthority(providers.find(p => p.id === editingProviderId))});
   }
+  function clearBaseUrlWarning() {
+    elements.providerBaseUrl.removeAttribute("aria-invalid");
+    elements.providerBaseUrlWarning.hidden = true;
+  }
+  function validProviderDestination() {
+    if (providerBaseUrlSchema.safeParse(elements.providerBaseUrl.value).success) return true;
+    elements.providerBaseUrl.setAttribute("aria-invalid", "true");
+    elements.providerBaseUrlWarning.textContent = "Use HTTP or HTTPS without credentials, a query or a fragment.";
+    elements.providerBaseUrlWarning.hidden = false;
+    elements.providerBaseUrl.focus();
+    return false;
+  }
   function syncDestination() {
+    clearBaseUrlWarning();
     const next = destination();
     if (next === formDestination) return;
     formDestination = next;
@@ -605,6 +619,7 @@ export function mountProviderEditor(root, ports) {
 
   async function loadProviderPresets({ offset = 0, refresh = false } = {}) {
     syncDestination();
+    if (!validProviderDestination()) return;
     if (!providerSelectionEditor || providerSelectionEditor.mode !== "preset") return;
     providerPresetListController?.abort();
     const controller = new AbortController();
@@ -626,6 +641,7 @@ export function mountProviderEditor(root, ports) {
 
   async function loadProviderPresetDetail(slug) {
     syncDestination();
+    if (!validProviderDestination()) return;
     if (!providerSelectionEditor || providerSelectionEditor.mode !== "preset" || !slug) return;
     providerPresetDetailController?.abort();
     const controller = new AbortController();
@@ -665,6 +681,7 @@ export function mountProviderEditor(root, ports) {
   }
 
   function resetProviderForm() {
+    clearBaseUrlWarning();
     invalidateInventory(true);
     clearResponseFormatCapability();
     editingProviderId = "";
@@ -1035,6 +1052,7 @@ export function mountProviderEditor(root, ports) {
   }
 
   function beginProviderEdit(provider) {
+    clearBaseUrlWarning();
     invalidateInventory(true);
     const returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     clearResponseFormatCapability();
@@ -1078,6 +1096,7 @@ export function mountProviderEditor(root, ports) {
     event.preventDefault();
     if (providerSaveBusy) return;
     syncDestination();
+    if (!validProviderDestination()) return;
     const savedProfile = providers.find(item => item.id === editingProviderId);
     if (savedProfile?.hasApiKey && !sameSavedDestination(savedProfile) && !suppliedCredential()) {
       providerMessage("Enter a new API key for the changed endpoint, or restore the saved endpoint.", "error");
@@ -1142,6 +1161,7 @@ export function mountProviderEditor(root, ports) {
   }
   async function refreshProviderModelsFromForm() {
     syncDestination();
+    if (!validProviderDestination()) return;
     inventoryRequest?.abort();
     const request = new AbortController();
     inventoryRequest = request;
@@ -1354,6 +1374,7 @@ export function mountProviderEditor(root, ports) {
   }
   async function openProviderModelPicker(forceRefresh = false) {
     syncDestination();
+    if (!validProviderDestination()) return;
 
     const role = elements.providerRole.value;
     elements.providerModelDialogTitle.textContent = role === "image" ? "Choose image model" : role === "embedding" ? "Choose embedding model" : "Choose default model";
