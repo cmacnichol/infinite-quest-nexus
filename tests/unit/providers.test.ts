@@ -804,7 +804,7 @@ describe("text provider adapters", () => {
     await expect(discover("127.0.0.1")).resolves.toContainEqual(expect.objectContaining({ id: "vendor/direct-model" }));
     await expect(discover("10.20.30.40", "10.20.30.40")).resolves.toContainEqual(expect.objectContaining({ id: "vendor/direct-model" }));
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
-      "http://127.0.0.1:2099/v1/models", "http://10.20.30.40:2099/v1/models"
+      "http://127.0.0.1:2099/v1/models?cost=true&capabilities=true", "http://10.20.30.40:2099/v1/models?cost=true&capabilities=true"
     ]);
   });
 
@@ -842,6 +842,39 @@ describe("text provider adapters", () => {
     const [model] = await discoverModels(profile, createTestProviderTransport(fetcher as typeof fetch));
     expect(model?.responseFormatAdvertisement).toMatchObject({ supportedParameters: expected, discoveredAt: expect.any(String) });
     expect(Number.isNaN(Date.parse(model!.responseFormatAdvertisement!.discoveredAt))).toBe(false);
+  });
+
+  it("keeps a gateway credential out of Manifest inventory fields", async () => {
+    const apiKey = "mnfst_CANARY";
+    const models = await discoverModels({ ...profile, providerType: "manifest", apiKey },
+      createTestProviderTransport(async () => Response.json({ data: [
+        { id: "vendor/one", name: apiKey, instance_id: apiKey, supported_parameters: ["response_format", apiKey] },
+        { id: "vendor/two", display_name: "private-" + apiKey }, { id: "vendor/" + apiKey }
+      ] })));
+    expect(JSON.stringify(models)).not.toContain(apiKey);
+    expect(models.map(item => item.id)).toEqual(["auto", "vendor/one", "vendor/two"]);
+  });
+
+  it("discovers Manifest per-million prices and bounded features, preserving zero and unknown", async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL) => Response.json({ data: [
+      { id: "auto" },
+      { id: "vendor/one", cost: { input: 0.1, output: 0.4 }, capabilities: {
+        features: ["stream", "tools", "private canary"], input_modalities: ["text"], output_modalities: ["text"]
+      } },
+      { id: "vendor/two-subscription", cost: { input: 0, output: null } },
+      { id: "vendor/three", cost: { input: -1, output: "invalid" } }
+    ] }));
+    const models = await discoverModels({ ...profile, providerType: "manifest", baseUrl: "https://gateway.test/v1" },
+      createTestProviderTransport(fetcher as typeof fetch));
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe("https://gateway.test/v1/models?cost=true&capabilities=true");
+    expect(models.map(model => [model.id, model.manifest])).toEqual([
+      ["auto", undefined],
+      ["vendor/one", { inputUsdPerMillion: "0.1", outputUsdPerMillion: "0.4", features: ["stream", "tools"],
+        inputModalities: ["text"], outputModalities: ["text"] }],
+      ["vendor/two-subscription", { inputUsdPerMillion: "0" }],
+      ["vendor/three", undefined]
+    ]);
+    expect(JSON.stringify(models)).not.toContain("private canary");
   });
 
   it("marks an OpenRouter model whose listing has a cache-write price, and no model that caches automatically", async () => {

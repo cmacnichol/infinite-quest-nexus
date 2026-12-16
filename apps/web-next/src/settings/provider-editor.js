@@ -204,6 +204,17 @@ export function mountProviderEditor(root, ports) {
     }).format(amount);
   }
   function modelPricingLabel(model) {
+    if (elements.providerType.value === "manifest" && elements.providerRole.value === "text") {
+      if (model.id === "auto") return "Price depends on the serving model";
+      const listed = model.manifest;
+      const rate = (amount, direction) => {
+        if (amount == null) return direction + " price unknown";
+        const [whole, fraction = ""] = String(amount).split(".");
+        return "$" + whole + "." + fraction.padEnd(2, "0") + " / 1M " + direction;
+      };
+      return [rate(listed?.inputUsdPerMillion, "input"), rate(listed?.outputUsdPerMillion, "output"),
+        listed?.features?.join(", ")].filter(Boolean).join(" · ");
+    }
     const pricing = model?.pricing;
     if (!pricing || !Array.isArray(pricing.entries) || !pricing.entries.length) return "";
     if (pricing.category === "image") {

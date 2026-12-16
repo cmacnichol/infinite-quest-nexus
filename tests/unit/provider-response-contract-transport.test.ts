@@ -101,16 +101,36 @@ describe("Manifest gateway", () => {
     expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
   });
 
+  it.each([[true, true], [false, true], [true, false], [false, false]])(
+    "keeps accounting on a blocked answer (stream %s, gateway header %s)", async (stream, blocked) => {
+      const headers = new Headers();
+      if (blocked) headers.set("X-Manifest-Provider", "manifest");
+      const content = "[🦚 Manifest M200] PRIVATE";
+      const usage = { prompt_tokens: 3, cost: "0.002" };
+      const onChunk = vi.fn();
+      const response = stream ? new Response(sse([
+        'data: {"usage":{"cost":"0.002"},"choices":[]}\n\n',
+        "data: " + JSON.stringify({ choices: [{ delta: { content } }], usage: { prompt_tokens: 3 } }) + "\n\ndata: [DONE]\n\n"
+      ]), { headers }) : Response.json({ choices: [{ message: { content } }], usage }, { headers });
+      if (stream) response.headers.set("content-type", "text/event-stream");
+      await expect(callTextProvider(manifest, { ...request, ...(stream ? { onChunk } : {}) }, transport(async () => response)))
+        .rejects.toMatchObject({ code: "provider_account_limit", observedUsage: { inputTokens: 3 },
+          observedReportedCost: { amount: "0.002", currency: "USD" } });
+      expect(onChunk).not.toHaveBeenCalled();
+    });
+
   it("preserves the first structured Manifest error after visible output without replaying the stream", async () => {
     const onChunk = vi.fn();
     const response = new Response(sse([
-      'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"cost":"0.0002"}}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1}}\n\n',
       'data: {"error":{"code":"manifest_auth","message":"[🦚 Manifest M005] PRIVATE"}}\n\n',
       'data: {"choices":[{"delta":{"content":"PRIVATE"}}]}\n\ndata: [DONE]\n\n'
     ]), { headers: { "content-type": "text/event-stream" } });
     const error = await callTextProvider(manifest, { ...request, onChunk }, transport(async () => response)).catch(e => e);
     expect(onChunk).toHaveBeenCalledExactlyOnceWith("partial", "partial");
     expect(error).toMatchObject({ code: "provider_authentication_failed", retryable: false,
+      observedReportedCost: { amount: "0.0002", currency: "USD" }, observedUsage: { inputTokens: 2, outputTokens: 1 },
       providerFailure: { source: "sse_error", httpStatus: 200, emittedOutput: true, rejection: { manifestCode: "M005" } } });
     expect(JSON.stringify(error) + error.message).not.toContain("PRIVATE");
   });
@@ -162,6 +182,77 @@ describe("Manifest gateway", () => {
       manifestRouting: { tier: "simple", fallbackFrom: "original", fallbackIndex: 0, fallbackExhausted: false },
       rawMetadata: { model: "vendor/served-v2", provider: "openrouter" }
     });
+  });
+
+  it.each([false, true])("prices the exact Manifest fallback route from its own inventory (stream %s)", async stream => {
+    const headers = { "X-Manifest-Model": "vendor/served", "X-Manifest-Provider": "vendor", "X-Manifest-Fallback-From": "vendor/primary" };
+    const usage = { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110 };
+    const data = { model: "vendor/primary", choices: [{ [stream ? "delta" : "message"]: { content: "answer" }, finish_reason: "stop" }] };
+    const result = await callTextProvider(manifest, { ...request, ...(stream ? { onChunk: vi.fn() } : {}) }, transport(async url => {
+      if (String(url).endsWith("/models?cost=true&capabilities=true")) return Response.json({ data: [
+        { id: "vendor/primary", cost: { input: 5, output: 10 } },
+        { id: "vendor/served", cost: { input: 0.1, output: 0.4 } }
+      ] });
+      return stream ? new Response("data: " + JSON.stringify(data) + "\n\ndata: " + JSON.stringify({ choices: [], usage }) + "\n\ndata: [DONE]\n\n",
+        { headers: { ...headers, "content-type": "text/event-stream" } }) : Response.json({ ...data, usage }, { headers });
+    }));
+    expect(result.reportedCost).toEqual({ amount: "0.00002", currency: "USD" });
+  });
+
+  it.each([
+    { name: "explicit charge", usage: { prompt_tokens: 1, completion_tokens: 2, cost: "0.005", currency: "EUR" }, cost: { amount: "0.005", currency: "EUR" } },
+    { name: "explicit zero", usage: { cost: 0 }, cost: { amount: "0", currency: "USD" } },
+    { name: "no usage", usage: undefined, cost: null },
+    { name: "partial usage", usage: { completion_tokens: 1 }, cost: null },
+    { name: "contradictory total", usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 9 }, cost: null },
+    { name: "malformed cache", usage: { prompt_tokens: 1, completion_tokens: 2, prompt_tokens_details: { cached_tokens: -1 } }, cost: null }
+  ])("skips Manifest price discovery for $name in a stream", async ({ usage, cost }) => {
+    const fetcher = vi.fn(async () => new Response("data: " + JSON.stringify({
+      choices: [{ delta: { content: "answer" }, finish_reason: "stop" }], usage
+    }) + "\n\ndata: [DONE]\n\n", { headers: { "X-Manifest-Model": "vendor/model", "content-type": "text/event-stream" } }));
+    const result = await callTextProvider(manifest, { ...request, onChunk: vi.fn() }, transport(fetcher));
+    expect(result.reportedCost).toEqual(cost);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    if (!usage) expect(result).toMatchObject({ usageReported: false, observedUsage: null });
+  });
+
+  it.each([
+    { name: "zero", served: "vendor/model", rows: [{ id: "vendor/model", cost: { input: 0, output: 0 } }], amount: "0" },
+    { name: "missing header", served: undefined, rows: [{ id: "vendor/model", cost: { input: 1, output: 2 } }] },
+    { name: "custom alias", served: "custom:11111111-1111-4111-8111-111111111111/model", rows: [{ id: "vendor/model", cost: { input: 1, output: 2 } }] },
+    { name: "one rate", served: "vendor/model", rows: [{ id: "vendor/model", cost: { input: 1 } }] },
+    { name: "ambiguous ID", served: "vendor/model", rows: [{ id: "vendor/model" }, { id: "vendor/model", cost: { input: 1, output: 2 } }] },
+    { name: "inventory unavailable", served: "vendor/model", rows: null }
+  ])("keeps the Manifest answer and never guesses a charge for $name", async ({ served, rows, amount }) => {
+    const manual = { ...manifest, model: "vendor/model", configuration: { modelPrices: { "vendor/model": { input: "1", output: "2" } } } };
+    const result = await callTextProvider(manual, request, transport(async url => {
+      if (String(url).includes("/models?")) return rows ? Response.json({ data: rows }) : new Response(null, { status: 503 });
+      return Response.json({ model: "vendor/model", usage: { prompt_tokens: 1, completion_tokens: 2 },
+        choices: [{ message: { content: "answer" }, finish_reason: "stop" }] },
+      { headers: served ? { "X-Manifest-Model": served } : {} });
+    }));
+    expect(result.content).toBe("answer");
+    expect(result.reportedCost).toEqual(amount ? { amount, currency: "USD" } : null);
+  });
+
+  it("retains a Manifest stream charge before a separate final usage frame", async () => {
+    const fetcher = vi.fn(async () => new Response(sse([
+      'data: {"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":{"cost":0.001}}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":80,"completion_tokens":30}}\n\n',
+      'data: [DONE]\n\n'
+    ]), { headers: { "X-Manifest-Model": "vendor/model", "content-type": "text/event-stream" } }));
+    const result = await callTextProvider(manifest, { ...request, onChunk: vi.fn() }, transport(fetcher));
+    expect(result.reportedCost).toEqual({ amount: "0.001", currency: "USD" });
+    expect(result.observedUsage).toEqual({ inputTokens: 80, outputTokens: 30 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows a Manifest wire probe to observe usage without a second request", async () => {
+    const fetcher = vi.fn(async () => Response.json({ usage: { prompt_tokens: 80, completion_tokens: 30 },
+      choices: [{ message: { content: "answer" }, finish_reason: "stop" }] }, { headers: { "X-Manifest-Model": "vendor/model" } }));
+    const result = await callTextProvider(manifest, { ...request, skipPriceLookup: true }, transport(fetcher));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ reportedCost: null, observedUsage: { inputTokens: 80, outputTokens: 30 } });
   });
 
   it("ignores gateway headers from other provider types and discards malformed Manifest fields", async () => {

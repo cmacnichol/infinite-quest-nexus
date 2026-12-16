@@ -10,12 +10,27 @@ import { continuityReviewExecutionPolicySchema } from "./continuity-review-execu
 import { modelPricesSchema } from "./model-prices.js";
 import { responseInvocationKeyV2Schema } from "./text-response-format.js";
 
-export type ModelAdvisories = Readonly<{ shutdownDate?: string; textOutputUnsupported?: true }>;
+const listedPrice = z.string().regex(/^\d{1,12}(?:\.\d{1,12})?$/);
+const modalities = z.array(z.enum(["text", "image", "audio", "video", "file", "embedding", "embeddings"])).max(16);
+const manifestListing = z.object({
+  inputUsdPerMillion: listedPrice.optional(),
+  outputUsdPerMillion: listedPrice.optional(),
+  features: z.array(z.enum(["stream", "tools"])).max(2).optional(),
+  inputModalities: modalities.optional().catch(undefined),
+  outputModalities: modalities.optional().catch(undefined)
+});
+export type ModelAdvisories = Readonly<{
+  shutdownDate?: string;
+  textOutputUnsupported?: true;
+  manifest?: z.infer<typeof manifestListing>;
+}>;
 const shutdownDateSchema = z.iso.date();
 
 /** Only public advisory fields can cross the inventory, cache and profile boundaries. */
 export function modelAdvisories(model: ModelAdvisories): ModelAdvisories {
+  const manifest = model.manifest && manifestListing.safeParse(model.manifest).data;
   return {
+    ...(manifest && Object.keys(manifest).length ? { manifest } : {}),
     ...(typeof model.shutdownDate === "string" && model.shutdownDate.length === 10 && shutdownDateSchema.safeParse(model.shutdownDate).success
       ? { shutdownDate: model.shutdownDate } : {}),
     ...(model.textOutputUnsupported === true ? { textOutputUnsupported: true } : {})

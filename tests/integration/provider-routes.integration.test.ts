@@ -194,6 +194,32 @@ integration("provider route configuration redaction", () => {
     }
   });
 
+  it("returns the same bounded Manifest prices to draft and saved model pickers", async () => {
+    const payload = { ...baseProviderInput, name: baseProviderInput.name + " Manifest " + crypto.randomUUID(),
+      providerType: "manifest", providerRole: "text", defaultModel: "auto", configuration: { textResponseFormatPolicy: "legacy" } };
+    const originalFetch = transport.fetch;
+    transport.fetch = async (_profile, _operation, url) => {
+      expect(url).toMatch(/\/models\?cost=true&capabilities=true$/);
+      return Response.json({ data: [{ id: "vendor/served", cost: { input: 0.1, output: 0.4 },
+        capabilities: { features: ["stream", "private canary"] } }] });
+    };
+    try {
+      const created = await app.inject({ method: "POST", url: "/api/v1/providers", payload });
+      expect(created.statusCode, created.body).toBe(201);
+      for (const inventory of [
+        await app.inject({ method: "POST", url: "/api/v1/providers/discover-models", payload }),
+        await app.inject({ method: "GET", url: "/api/v1/providers/" + created.json().id + "/models" })
+      ]) {
+        expect(inventory.statusCode, inventory.body).toBe(200);
+        expect(inventory.json().models).toMatchObject([{ id: "auto" }, { id: "vendor/served",
+          manifest: { inputUsdPerMillion: "0.1", outputUsdPerMillion: "0.4", features: ["stream"] } }]);
+        expect(inventory.body).not.toContain("private canary");
+      }
+    } finally {
+      transport.fetch = originalFetch;
+    }
+  });
+
   it("saves a Manifest auto profile with manual limits and reports the actual test request route", async () => {
     const created = await app.inject({ method: "POST", url: "/api/v1/providers", payload: {
       ...baseProviderInput, name: "Manifest " + crypto.randomUUID(), providerType: "manifest", providerRole: "text",

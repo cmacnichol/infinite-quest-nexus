@@ -87,6 +87,11 @@ integration("response-contract provider failures", () => {
     );
     const transport = installIntegrationProviderTransport();
     server = createServer((request, response) => {
+      if (request.url === "/v1/models?cost=true&capabilities=true") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ data: [{ id: "auto" }, { id: "served", cost: { input: 0.1, output: 0.4 } }] }));
+        return;
+      }
       if (request.url === "/v1/models?limit=1000") {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ data: [{ id: model, display_name: model }], has_more: false, last_id: model }));
@@ -223,7 +228,7 @@ integration("response-contract provider failures", () => {
             ...(block ? {} : { "x-manifest-fallback-from": model, "x-manifest-fallback-index": "0" })
           });
           const content = block ? "[🦚 Manifest M200] Spending limit reached " + canary : successfulStory;
-          const data = JSON.stringify({ model: "auto", choices: [{ [stream ? "delta" : "message"]: { content }, finish_reason: "stop" }] });
+          const data = JSON.stringify({ model: "auto", usage: responseUsage, choices: [{ [stream ? "delta" : "message"]: { content }, finish_reason: "stop" }] });
           response.end(stream ? "data: " + data + "\n\ndata: [DONE]\n\n" : data);
           return;
         }
@@ -960,6 +965,22 @@ integration("response-contract provider failures", () => {
     expect(JSON.stringify((await pool.query("SELECT * FROM generation_jobs WHERE id=$1", [value.job.id])).rows)).not.toContain(canary);
   }, 60_000);
 
+  it.each([false, true])("links one Manifest catalog charge to the job and accepted turn (stream %s)", async streaming => {
+    scenario = "manifest_success";
+    responseUsage = { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110 };
+    const value = await fixture("legacy", streaming, true, "model", { providerType: "manifest", unverified: true });
+    await executeOnce(value);
+    const job = await value.application.getJob({ ownerUserId, jobId: value.job.id });
+    expect(job).toMatchObject({ status: "completed", responseFormat: { usageReported: true } });
+    const charges = await pool.query(
+      `SELECT c.requested_model,c.resolved_model,c.amount::float8 AS amount,c.currency,c.usage_metadata,
+              c.turn_id=j.result_turn_id AS accepted
+         FROM provider_cost_events c JOIN generation_jobs j ON c.generation_job_id=j.id
+        WHERE j.id=$1 AND c.campaign_id=$2 AND c.operation='story_generation'`, [value.job.id, value.campaignId]);
+    expect(charges.rows).toEqual([{ requested_model: "auto", resolved_model: "served", amount: 0.00002,
+      currency: "USD", usage_metadata: { inputTokens: 80, outputTokens: 30, totalTokens: 110 }, accepted: true }]);
+  }, 60_000);
+
   it("keeps a Manifest 429 without routing headers on the failed job and leaves the turn unchanged", async () => {
     scenario = "manifest_rate";
     const value = await fixture("legacy", false, true, "model", { providerType: "manifest", unverified: true });
@@ -982,9 +1003,10 @@ integration("response-contract provider failures", () => {
     const manifestRouting = { provider: "vendor", model: "served", tier: "standard", fallbackFrom: model, fallbackIndex: 0 };
     expect(JSON.parse(requestBodies[0]!)).toMatchObject({ model: "auto", max_tokens: 4096 });
     expect(job).toMatchObject({ status: "completed",
-      responseFormat: { returnedModel: "served", returnedRoute: "vendor", manifestRouting } });
+      responseFormat: { returnedModel: "served", returnedRoute: "vendor", manifestRouting, usageReported: false } });
+    expect((await pool.query("SELECT id FROM provider_cost_events WHERE generation_job_id=$1", [value.job.id])).rows).toEqual([]);
     expect(await value.application.getResult(scope)).toMatchObject({
-      modelMetadata: { model: "auto", modelInstanceId: "served", manifestRouting }
+      modelMetadata: { model: "auto", modelInstanceId: "served", manifestRouting, usageReported: false }
     });
   }, 60_000);
 

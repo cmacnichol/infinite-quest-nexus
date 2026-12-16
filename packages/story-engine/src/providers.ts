@@ -88,6 +88,8 @@ export type ProviderRequest = {
   previousResponseId?: string;
   recoveryInput?: string;
   rejectedResponse?: string;
+  /** Wire probes use only the response and must not issue an extra inventory request. */
+  skipPriceLookup?: boolean;
   /** Metadata-only observer; does not enable streaming or change the request body. */
   onResponseHeaders?: (headers: { statusCode: number; providerResponseId?: string }) => void | Promise<void>;
   onChunk?: (delta: string, accumulated: string) => void | Promise<void>;

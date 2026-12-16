@@ -3,6 +3,7 @@ import { manifestCodeSchema } from "../../../../contracts/src/provider-failure.j
 import type { TextStreamEvent } from "./wire.js";
 import { readSseFrames } from "./sse-framer.js";
 import { manifestError, responseIdleLimit } from "../../provider-http.js";
+import { observedProviderUsage, reportedProviderCost } from "../../provider-usage.js";
 import { readBoundedResponseText } from "../../provider-response.js";
 
 export function manifestHeaders(headers: Headers, apiKey?: string): ManifestRouting | undefined {
@@ -18,7 +19,7 @@ export function manifestHeaders(headers: Headers, apiKey?: string): ManifestRout
   return manifestRoutingSchema.safeParse(route).data;
 }
 
-const markers = manifestCodeSchema.options.filter(code => code.startsWith("M")).map(code => "[🦚 Manifest " + code + "]");
+const MANIFEST_MARKERS = manifestCodeSchema.options.filter(code => code.startsWith("M")).map(code => "[🦚 Manifest " + code + "]");
 
 /** Hold only an ambiguous prefix. The error text must never reach partial narration or the chunk callback. */
 export function manifestStreamPrefix(response: Response) {
@@ -32,7 +33,7 @@ export function manifestStreamPrefix(response: Response) {
         pending.push(event.delta);
         prefix += prefix ? event.delta : event.delta.trimStart();
       }
-      if (!event.terminal && markers.some(marker => marker.startsWith(prefix) && marker !== prefix)) {
+      if (!event.terminal && MANIFEST_MARKERS.some(marker => marker.startsWith(prefix) && marker !== prefix)) {
         return { ...event, delta: "" };
       }
       failure = manifestError(response, prefix, "sse_error", false);
@@ -60,9 +61,13 @@ export async function rejectManifestBlock(response: Response): Promise<void> {
   if (provider?.toLowerCase() !== "manifest") return;
   const idle = responseIdleLimit(response);
   let reason = "";
+  let observedUsage: ReturnType<typeof observedProviderUsage> = null;
+  let observedReportedCost: ReturnType<typeof reportedProviderCost> = null;
   try {
     const collect = (text: string) => {
       const data = JSON.parse(text);
+      observedUsage = observedProviderUsage(data?.usage) ?? observedUsage;
+      observedReportedCost = reportedProviderCost(data?.usage) ?? observedReportedCost;
       const choice = data?.choices?.[0];
       const content = choice?.delta?.content ?? choice?.message?.content ?? data?.error?.message;
       if (typeof content === "string") reason += content;
@@ -80,5 +85,6 @@ export async function rejectManifestBlock(response: Response): Promise<void> {
     void response.body?.cancel().catch(() => undefined);
   }
   const source = response.headers.get("content-type")?.includes("event-stream") ? "sse_error" : "http_error";
-  throw manifestError(response, reason, source, false) ?? new ManifestBlockError(provider, reason);
+  throw Object.assign(manifestError(response, reason, source, false) ?? new ManifestBlockError(provider, reason),
+    { observedUsage, observedReportedCost });
 }

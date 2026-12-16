@@ -265,6 +265,28 @@ test(`${mode} hydrates only the active account and filters cross-tab theme chang
   await expect(html).toHaveAttribute("data-theme","dark");
 });
 
+test(`${mode} Manifest model prices distinguish listed zero from unknown`, async ({ page }) => {
+  await api(page);
+  await page.route("**/api/v1/providers/discover-models", route => route.fulfill({ json: { models: [
+    { id: "auto", displayName: "auto" },
+    { id: "vendor/model", displayName: "vendor/model", manifest: { inputUsdPerMillion: "0.1", outputUsdPerMillion: "0.4", features: ["stream", "tools"] } },
+    { id: "vendor/partial", displayName: "vendor/partial", manifest: { inputUsdPerMillion: "0" } }
+  ] } }));
+  await page.goto(base + "/app/settings?section=providers");
+  await page.locator("#newProviderButton").click();
+  await page.locator("#providerType").selectOption("manifest");
+  await page.locator("#providerBaseUrl").fill("https://gateway.invalid/v1");
+  await page.locator("#providerDefaultModel").click();
+  const model = page.getByRole("button", { name: /vendor\/model/ });
+  await expect(model).toContainText("$0.10 / 1M input · $0.40 / 1M output");
+  await expect(model).toContainText("stream, tools");
+  await expect(page.getByRole("button", { name: /vendor\/partial/ })).toContainText("$0.00 / 1M input · output price unknown");
+  await expect(page.locator("#providerModelPickerList").getByRole("button", { name: /auto/ })).not.toContainText("$");
+  await captureEvidence(page, { path: folder + "/manifest-pricing.png" });
+  await model.click();
+  await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/model");
+});
+
 test(`${mode} changing provider destinations clears credentials and previously discovered models`, async ({page}) => {
   await api(page);
   const discoveries: Record<string, unknown>[] = [];

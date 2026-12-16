@@ -3632,6 +3632,8 @@ async function executeLoadedGeneration(
         return persistOrchestration(repository, scope, job, {
           primaryResult: {
             version: 1, requestBody: preparedPrimary.body, requestPayloadHash: preparedPrimary.payloadHash,
+            ...(provider.providerType === "manifest" && typeof result.usageReported === "boolean"
+              ? { manifestUsageReported: result.usageReported } : {}),
             response: result, sentFactIds: sentCanonicalFactIds(preparedPrimary.body),
             rawOutputReference: `generation-primary:${job.id}:${job.attempts}`,
             ...(interruptedOutput ? { interruptedOutput } : {}),

@@ -379,13 +379,15 @@ describe("provider API configuration boundary", () => {
 
   it("keeps bounded text advisories on saved and candidate inventory without treating them as schema evidence", async () => {
     const value = adapter();
-    const models = [{ id: "custom", name: "Custom", shutdownDate: "2027-01-01", textOutputUnsupported: true },
+    const listing = { inputUsdPerMillion: "0", outputUsdPerMillion: "2.5", features: ["stream"] };
+    const models = [{ id: "custom", name: "Custom", manifest: { ...listing, extra: "private" }, shutdownDate: "2027-01-01", textOutputUnsupported: true },
       { id: "another", name: "Another", shutdownDate: "invalid" }];
     value.application.listProfiles.mockResolvedValue([{ ...input, id }]);
     value.application.listModels.mockResolvedValue({ models });
     value.runtime.discoverCandidateModelsWithCredential.mockResolvedValue({ models });
     for (const rows of [await value.adapter.models(owner, id, "text"), await value.adapter.discoverModels(owner, input as never)]) {
       expect(rows[0]).toMatchObject({ id: "custom", shutdownDate: "2027-01-01", textOutputUnsupported: true });
+      expect(rows[0]?.manifest).toEqual(listing);
       expect(rows[0]).not.toHaveProperty("responseFormatCapability", expect.anything());
       expect(rows[1]).not.toHaveProperty("shutdownDate");
     }

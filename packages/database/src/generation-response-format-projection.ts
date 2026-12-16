@@ -31,6 +31,7 @@ export function generationResponseFormatProjection(privateColumn: string): strin
           'story:stream', CASE WHEN ${storyStream} IS NULL THEN NULL ELSE ${projectContract(storyStream)} END,
           'story:nonstream', CASE WHEN ${storyNonstream} IS NULL THEN NULL ELSE ${projectContract(storyNonstream)} END)) END`;
   return `jsonb_build_object(
+    'usageReported', ${booleanExpression(text("primaryResult,manifestUsageReported"))},
     'manifestRouting', COALESCE(${value("primaryResult,response,manifestRouting")}, ${value("lastFailureDiagnostic,manifestRouting")}),
     'queuedResponsePolicy', CASE WHEN ${value("queuedResponsePolicy")} IS NULL THEN NULL ELSE jsonb_build_object(
       'version', ${version("queuedResponsePolicy,version")}, 'policy', ${bounded("queuedResponsePolicy,policy", 16)}, 'model', ${bounded("queuedResponsePolicy,model")},
