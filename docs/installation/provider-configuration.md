@@ -33,6 +33,21 @@ its key if credentialed. Rotate any credential previously embedded in the URL.
 Refresh the models and rerun the appropriate smoke command before use. Repair
 invalid profiles at the source before exporting a System Archive.
 
+## Compatible Chat settings
+
+For **OpenAI-compatible → Story text**, new profiles start with **Modern** and **Legacy JSON**. Existing profiles without a Chat preset keep their original request and response settings. Native OpenAI, native LM Studio, OpenRouter, Manifest, image and embedding routes keep their own behavior.
+
+| Request preset | Token limit | Instruction role | Temperature | Usage when streaming |
+| --- | --- | --- | --- | --- |
+| Modern | `max_completion_tokens` | `developer` | Omitted | Off |
+| Legacy | `max_tokens` | `system` | Configured value | On |
+
+**Apply server defaults** is an explicit choice. Use **Unknown server** when unsure. For a tested oMLX setup choose **oMLX** to request streamed usage and use schemas when verified. For a tested LM Studio compatible endpoint choose **LM Studio (compatible)** to request streamed usage and prompt-only Legacy JSON. Both use Modern. The server name and model name alone cannot establish support. Check each deployment and model before requiring schemas. These settings never turn on Story streaming by themselves.
+
+**Override Chat fields** changes individual fields. Turn off **Request JSON object for Legacy JSON** for servers that need a prompt-only JSON request. Changing these fields can invalidate schema verification. For the API, use `configuration.chatCompletions` with a required `preset` of `modern` or `legacy`. Optional overrides are `tokenLimitField`, `instructionRole`, and the booleans `sampling`, `streamUsageOption` and `jsonObject`.
+
+Apply migration `0163_compatible_chat_settings` before enabling these profiles. Drain revision 5 jobs before rolling back the worker. Retain the migration while saved plans contain Chat settings.
+
 ## Structured output policy for Story text
 
 The **Structured output** control appears only on Story text profiles. It changes
@@ -198,9 +213,11 @@ pnpm exec tsx scripts/smoke-openai-compatible.ts http://host.docker.internal:123
 
 The first tests a profile of type **LM Studio**; the second tests a profile of type **OpenAI-compatible** against any server that speaks Chat Completions, such as LM Studio's own compatible endpoint. Pass operation names after the model to limit the schema-bound requests, or `none` to send none. Set `LM_STUDIO_API_KEY` or `OPENAI_COMPATIBLE_API_KEY` if the server needs a key; it is never written to the output. Set `LM_STUDIO_STREAMING=false` or `OPENAI_COMPATIBLE_STREAMING=false` when the profile has streaming turned off, because a record binds that setting.
 
+The compatible smoke command defaults to Modern. Set `OPENAI_COMPATIBLE_CHAT_SETTINGS` to the same JSON object as the saved Chat settings. Use `{"preset":"legacy"}` for an unchanged older profile, `{"preset":"modern","streamUsageOption":true}` for the oMLX shortcut, or `{"preset":"modern","streamUsageOption":true,"jsonObject":false}` for the LM Studio shortcut. Use matching settings when collecting evidence before switching from Legacy JSON to a schema policy.
+
 Both smoke commands default to streaming enabled and **Required**. For **Use schema when verified**, set `LM_STUDIO_SCHEMA_POLICY=auto` or `OPENAI_COMPATIBLE_SCHEMA_POLICY=auto`. Automatic mode sends additional v1 schema requests for each selected story, choices and continuity review operation after its v2 checks pass. Keep both sets of passing records. Automatic story generation can use v1 while other operations use v2.
 
-For new work, a missing response format policy defaults to Required. A saved `streaming` choice takes precedence over the older `streamingSupport` flag. If neither exists, delivery is non-streamed. Verification distinguishes both the effective policy and the streaming choice. Changing either requires matching evidence. Records made with explicit `streaming` and policy alone stay valid. Repeat verification for records made with missing settings or with the older flag, including previous OpenRouter probes that wrote both flags. Let queued jobs finish with their original registry before replacing `TEXT_SCHEMA_VERIFICATION_FILE` with the reviewed records and restarting affected services.
+Creating a compatible Story profile through the API without a policy saves Legacy JSON. A missing policy on a stored profile still resolves to Required. A saved `streaming` choice takes precedence over the older `streamingSupport` flag. If neither exists, delivery is non-streamed. Verification distinguishes both the effective policy and the streaming choice. Changing either requires matching evidence. Records made with explicit `streaming` and policy alone stay valid. Repeat verification for records made with missing settings or with the older flag, including previous OpenRouter probes that wrote both flags. Let queued jobs finish with their original registry before replacing `TEXT_SCHEMA_VERIFICATION_FILE` with the reviewed records and restarting affected services.
 
 Progress is written to the error stream, one line for each check: `ok`, `FAIL` with the reason, or `skip` when the request was not sent. If the first story turn fails, nothing else is sent. When a server refuses one form of a schema and passes another, the line names both. The command exits with a failure unless every check passed. The repeated prompt reports the cached tokens the server states; a server that states none still passes. The output holds records only for operations whose required delivery modes passed with the same schema hash.
 
