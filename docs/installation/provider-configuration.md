@@ -8,6 +8,7 @@ Open **Settings → Providers** to manage the current user's provider profiles. 
 | OpenRouter | Story text or illustrations | Uses role-specific APIs and credentials |
 | Sogni AI | Illustrations | Dedicated asynchronous image adapter; hosted API defaults to `https://api.sogni.ai` |
 | Manifest | Story text | Adapter-specific discovery and request behavior |
+| OpenAI | Story text | Responses API with a [project-scoped key](#openai-project-keys) |
 | OpenAI-compatible | Text, embeddings, or images | Capability depends on the selected endpoint |
 
 Turn cost comes from the provider. OpenRouter, and an OpenAI-compatible or Manifest endpoint that does the same, reports the cost of each response, and Nexus records it. Anthropic and OpenAI report none and list no prices, so an Anthropic or OpenAI profile takes prices you enter for each model; see [Model prices](../nexus-guide/providers/text.md#model-prices). LM Studio has no cost.
@@ -16,6 +17,16 @@ Create separate profiles for **Story text**, **Chronicle embeddings**, and
 **Illustrations**. The Turn intent classification role is retired; new Story
 Direction jobs do not use a classifier. Never reuse an endpoint or key across
 roles merely because the provider brand is the same.
+
+## OpenAI project keys
+
+Native **OpenAI** profiles support **project-scoped API keys only**. Legacy user keys and multi-organization routing are unsupported. Nexus uses [bearer authentication](https://developers.openai.com/api/reference/overview#authentication) without `OpenAI-Organization` or `OpenAI-Project` overrides and offers no custom header controls.
+
+1. In the intended OpenAI organization, [select the project and create a key](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform) under **API Keys**. Check the project's model access, limits and billing. [OpenAI permissions](https://developers.openai.com/api/docs/guides/rbac) distinguish listing models from making requests to `/v1/responses`. A successful listing alone cannot confirm generation access.
+2. In the [OpenAI Story text profile](../nexus-guide/providers/text.md#openai), confirm the **Base URL** before entering the key. Use `https://api.openai.com/v1` for direct access. Model discovery and generation send the profile's key only to the configured origin. A custom gateway receives that key. Keep credentials separate for other providers, embeddings and illustrations.
+3. Use the same key, endpoint and model for the [native smoke test and schema verification](#verified-structured-output-for-openai) as for execution. The smoke command reads its own environment and cannot compare its key with the encrypted profile key.
+
+Verification records identify the route and schema. They contain no key or project identity. After a key, project or permissions change, use **Refresh endpoint** and repeat verification under the new scope before relying on those records. If listing is restricted, follow the [direct model checks](#operator-verification-records).
 
 ## OpenAI and compatible gateway URLs
 
@@ -297,7 +308,7 @@ Nexus checks a schema before it sends the request. A schema that is not an Anthr
 
 Use a text profile of type **OpenAI** and select a concrete model. Follow the [structured output setup](#choosing-structured-output-for-openai-and-anthropic) above. Nexus sends the schema in the request's `text.format` field with `strict: true`.
 
-OpenAI's strict structured output keeps string lengths and patterns, number ranges and array sizes, but requires every object to list its keys and close them, and does not list `oneOf` or `uniqueItems` among the keywords it supports. Most schemas meet these rules and are sent as they are. Story uses `-openai-wire-v2` and the two event trigger checks use `-openai-wire`. Both cast discovery versions and continuity review use `-openai-typed-v1` with explicit literal types. Verify the exact new hash before using any of these three forms. The standard probe selects cast V1. A V2 operation needs separate evidence. Existing frozen bindings retain their original bytes.
+OpenAI's strict structured output keeps string lengths and patterns, number ranges and array sizes, but requires every object to list its keys and close them, and does not list `oneOf` or `uniqueItems` among the keywords it supports. Most schemas meet these rules and are sent as they are. Story uses `-openai-wire-v2` and the two event trigger checks use `-openai-wire`. Both cast discovery versions and continuity review use `-openai-typed-v1` with explicit literal types. Verify the exact new hash before using any of these three forms. The native smoke test probes both cast discovery versions separately when you include that operation. Existing frozen bindings retain their original bytes.
 
 For fine-tuned models (`ft:`), Nexus checks each operation for [unsupported constraints](https://developers.openai.com/api/docs/guides/structured-outputs) before dispatch. These include string lengths, `pattern`, `format`, `minimum`, `maximum`, `multipleOf`, `patternProperties`, `minItems` and `maxItems`. The probe names the affected operation and keyword. All currently registered OpenAI schemas use at least one of these constraints. For example, Story requires exactly four choices. If no registered version works, Nexus names the operation and keeps **Require verified schema** in force. It does not strip constraints. Any eligible version still needs independent evidence for that exact model. A base model's record cannot qualify its fine-tune.
 
@@ -309,7 +320,9 @@ If the provider rejects the prompt, review the input before retrying. A policy r
 
 A verification record for OpenAI has `"providerType": "openai"`, `"version": 2`, `"adapterProtocol": "text-schema-adapter-v2"`, an empty `providerRoutingSlugs` list and the schema hash of the version OpenAI is sent: the OpenAI wire version where there is one, otherwise the schema itself. The profile editor shows that hash for each operation. There is no version 1 record for OpenAI.
 
-The smoke test sends real requests to an OpenAI account and writes the records. It sends a plain turn, streamed and not streamed, then two different questions with a common context to measure prompt cache reuse, and then one schema-bound request for each operation. Each request is billed to the account. Set the API key in the environment as `OPENAI_API_KEY` so that it is not stored in the shell history, and run:
+The smoke test sends billable requests. It runs a plain turn in each delivery mode, asks two questions with a shared prefix to check prompt caching, then tests the selected schemas. Story runs in both delivery modes.
+
+Supply the [profile's project-scoped key](#openai-project-keys) as `OPENAI_API_KEY` in the smoke command's environment. Keep it out of command arguments, shell history and verification files. Check `OPENAI_BASE_URL` before running the command. Leave it unset for direct access to `https://api.openai.com/v1`.
 
 ```sh
 pnpm exec tsx scripts/smoke-openai.ts MODEL_ID > openai-schema-verification.json
@@ -317,7 +330,7 @@ pnpm exec tsx scripts/smoke-openai.ts MODEL_ID > openai-schema-verification.json
 
 Match `OPENAI_REASONING_EFFORT` to the saved native profile. Leave it unset for the model default. Unsupported settings fail before dispatch. The smoke command uses an 8,192-token output cap and a 180-second timeout (idle for streams, total otherwise). These checks use synthetic data. They do not change saved limits. The [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching) describes how prefix reuse works. The two cache checks report read and write counts separately and distinguish an omitted count from zero.
 
-Pass operation names after the model to limit the schema-bound requests. Progress is written to the error stream, one line for each check: `ok` with the status and token counts, `FAIL` with a sanitized reason and the HTTP status when available, or `skip` when the request was not sent. If the first plain turn fails, nothing else is sent. The second cache check requires a reported read. A single miss does not establish that the model lacks caching. The command exits with a failure unless every check passed. The key is never written to the output or the progress lines. The output file holds a record for each schema-bound request that completed and passed the checks Nexus applies. Set `OPENAI_STREAMING=false` when the profile has streaming turned off, because a record binds that setting, and `OPENAI_BASE_URL` for a custom base URL. Review the file before mounting it as `TEXT_SCHEMA_VERIFICATION_FILE`.
+Pass operation names after the model to limit the schema-bound requests. Progress is written to the error stream, one line for each check: `ok` with the status and token counts, `FAIL` with a sanitized reason and the HTTP status when available, or `skip` when the request was not sent. If the first plain turn fails, nothing else is sent. The second cache check requires a reported read. A single miss does not establish that the model lacks caching. The command exits with a failure unless every check passed. The key is never written to the output or the progress lines. The output file holds a record for each schema-bound request that completed and passed the checks Nexus applies. Set `OPENAI_STREAMING=false` when the profile has streaming turned off, because a record binds that setting. For a custom gateway, set `OPENAI_BASE_URL` to the profile's HTTPS base URL. Review the file before mounting it as `TEXT_SCHEMA_VERIFICATION_FILE`.
 
 Nexus checks a schema before it sends the request. A schema that OpenAI would reject, such as an Anthropic wire version, stops the request with a message that names the problem. If OpenAI itself rejects a schema (`invalid_json_schema`), the job reports an unsupported schema.
 

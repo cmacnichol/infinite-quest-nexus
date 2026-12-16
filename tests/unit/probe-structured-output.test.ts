@@ -465,7 +465,14 @@ describe("OpenAI smoke test", () => {
     expect(result.steps[0]?.detail).toContain("stop reason completed, 12 input, 0 cached, 5 output tokens");
     expect(result.steps[3]?.detail).toContain("cache read 1024, cache write 0");
     expect(result.steps[2]?.detail).toContain("cache read 0, cache write 0");
-    expect(fetcher.mock.calls.every(call => String(call[0]) === "https://api.openai.com/v1/responses")).toBe(true);
+    for (const [url, init] of fetcher.mock.calls) {
+      expect(String(url)).toBe("https://api.openai.com/v1/responses");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe("Bearer " + base.apiKey);
+      expect(headers.has("OpenAI-Organization")).toBe(false);
+      expect(headers.has("OpenAI-Project")).toBe(false);
+    }
+    expect(JSON.stringify(result)).not.toContain(base.apiKey);
     expect(bodies.map(body => [Boolean(body.stream), body.prompt_cache_key, body.text?.format?.type])).toEqual([
       [false, undefined, undefined], [true, undefined, undefined],
       [false, "a".repeat(64), undefined], [false, "a".repeat(64), undefined], [false, undefined, "json_schema"]
