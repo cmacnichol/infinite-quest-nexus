@@ -16,6 +16,7 @@ import { createApiGenerationApplication as composeApiGeneration } from "../../se
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { importLegacyStoryWithMemoryOff as importLegacyStory } from "../helpers/memory-aware-services.js";
 import { runGenerationJob } from "../helpers/generation-worker-harness.js";
+import { LEXICAL_NO_PROVIDER_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
 import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -240,10 +241,10 @@ integration("prompt-memory remediation composed workflow", () => {
     const persistedResult = persistedEvidence.rows[0]!.primary_result;
     expect(persistedResult.sentFactIds).toContain(oldFactId);
     expect(JSON.parse(persistedResult.requestBody!)).toEqual(writerRequest);
-    expect(persistedResult.chronicleRetrieval).toMatchObject({ effectiveMode: "lexical_only", fallbackCode: "semantic_retrieval_unavailable" });
+    expect(persistedResult.chronicleRetrieval).toMatchObject(LEXICAL_NO_PROVIDER_AUDIT);
     expect(persistedResult.contextDiagnostics?.layers?.history?.version).toBe("history-coverage-diagnostics-v1");
     // The fact, the turn that recorded it, and the summary all share words with the direction.
-    expect(persistedResult.contextDiagnostics?.layers?.history?.candidates).toMatchObject({ selectedCount: 3, fallbackReason: "semantic_retrieval_unavailable" });
+    expect(persistedResult.contextDiagnostics?.layers?.history?.candidates).toMatchObject({ selectedCount: 3, fallbackReason: "semantic_not_configured" });
     expect(persistedEvidence.rows[0]?.manifest.entries?.some((entry) => entry.canonicalFactId === oldFactId
       && entry.source?.kind === "canonical_fact")).toBe(true);
     expect(factPaths).toHaveLength(1);
