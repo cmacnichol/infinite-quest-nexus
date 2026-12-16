@@ -1,4 +1,4 @@
-import { field, option, record, text, storyMemoryGuidance, storyMemorySettingsMarkup, chronicleMarkup, illustrationsMarkup, type JsonRecord } from "./settings/campaign-fields";
+import { canReindexChronicle, field, option, record, text, storyMemoryGuidance, storyMemorySettingsMarkup, chronicleMarkup, illustrationsMarkup, type JsonRecord } from "./settings/campaign-fields";
 export { chronicleEmbeddingConfigPayload, chronicleMarkup, illustrationsMarkup, semanticRetrievalHealthView } from "./settings/campaign-fields";
 import { mountAppShell } from "./app-shell-lifecycle";
 import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE, buildCurrentStateUpdate, campaignHidesGameData, createCampaignContinuityDraft, formatChronicleRetrievalAudit, hasCampaignContinuityChanges } from "@infinite-quest/client-core";
@@ -165,6 +165,7 @@ function parseJsonField(form: HTMLFormElement, name: string, label: string): unk
 
 export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute): MountedPage {
   let shell = mountAppShell(root, route.campaignId ? `<main id="main-content"><p class="campaign-loading">Loading campaign…</p></main>` : campaignListMarkup(), "campaigns"); const controller = new AbortController(); const storyMemoryApi = createStoryMemoryApi(); let disposed = false; let campaign: CampaignSummary | null = null; let storyMemorySettings: StoryMemorySettings | null = null; let storyMemoryUnavailable = false; let transferPreview: JsonRecord | null = null; let chronicleConfig: JsonRecord = {}; let chronicleOperationActive = false; let stateBase: CampaignRuntimeStateResponse | null = null; let continuityEditor: CampaignContinuityEditor | null = null; let stateGenerationLocked = false; let stateConflictLocked = false; let stateReloadInFlight = false; let stateSaveInFlight = false; let stateSessionId = 0;
+  let reindexAvailable = false;
   const setStateFormBusy = (form: HTMLFormElement, busy: boolean) => {
     form.setAttribute("aria-busy", String(busy));
     form.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement | HTMLInputElement | HTMLSelectElement>("button, textarea, input, select")
@@ -218,17 +219,18 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
   async function runChronicleOperation<T>(target: HTMLElement, operation: () => Promise<T>): Promise<T> {
     if (chronicleOperationActive) throw new Error("Chronicle indexing is already being monitored.");
     chronicleOperationActive = true;
-    setChronicleOperationBusy(target, true, chronicleConfig.enabled === true);
+    setChronicleOperationBusy(target, true, reindexAvailable);
     try { return await operation(); }
     finally {
       chronicleOperationActive = false;
-      setChronicleOperationBusy(target, false, chronicleConfig.enabled === true);
+      setChronicleOperationBusy(target, false, reindexAvailable);
     }
   }
   async function showList(): Promise<void> { const campaigns=await loadCampaigns(controller.signal); const target=root.querySelector<HTMLElement>("#campaign-index")!; const search=root.querySelector<HTMLInputElement>("#campaign-search")!; const render=()=>{const q=search.value.trim().toLowerCase();const shown=campaigns.filter(c=>[c.title,c.worldTitle,c.selectedCharacterName].some(v=>String(v??"").toLowerCase().includes(q)));target.innerHTML=shown.length?shown.map(c=>`<a href="${campaignEditorPath(c.id)}"><div><h2>${text(c.title)}</h2><p>${text(c.worldTitle)} v${c.worldVersionNumber}${c.selectedCharacterName?` · ${text(c.selectedCharacterName)}`:""}</p></div><span>${c.activeTurnNumber} turns · ${text(c.status)}</span></a>`).join(""):`<p class="campaign-empty">No campaigns match this search.</p>`;};search.addEventListener("input",render);render(); }
   async function refreshChronicleMetrics(target: HTMLElement, job?: JsonRecord): Promise<void> {
     if (!campaign) return;
     const metrics = record(await campaignApi.get<JsonRecord>(campaign.id,"/memory/metrics",controller.signal));
+    reindexAvailable = canReindexChronicle(chronicleConfig, record(metrics.semanticHealth));
     if (job) {
       const health = record(metrics.semanticHealth);
       metrics.semanticHealth = {
@@ -238,7 +240,7 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
         progress: job.progress
       };
     }
-    refreshChronicleStatusProjection(target, chronicleMarkup(metrics,chronicleConfig,[],null,true));
+    refreshChronicleStatusProjection(target, chronicleMarkup(metrics,chronicleConfig,[],true));
   }
   async function monitorAndRefreshChronicle(jobId: unknown, label: string): Promise<void> {
     if (!campaign || typeof jobId !== "string" || !jobId) throw new Error(`${label} did not return a job identifier.`);
@@ -273,7 +275,8 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
       const [metrics, config] = await Promise.all([campaignApi.get<JsonRecord>(campaign.id,"/memory/metrics",controller.signal), campaignApi.get<JsonRecord>(campaign.id,"/memory/embedding-config",controller.signal)]);
       if (disposed) return;
       chronicleConfig = config;
-      target.innerHTML = chronicleMarkup(metrics, config, [], null, true);
+      reindexAvailable = canReindexChronicle(config, record(metrics.semanticHealth));
+      target.innerHTML = chronicleMarkup(metrics, config, [], true);
     }
     else if (route.section === "illustrations") target.innerHTML = illustrationsMarkup({},[],true);
     else if(route.section==="world-transfer") { const [world,response]=await Promise.all([campaignApi.general(`/api/v1/worlds/${encodeURIComponent(campaign.worldId)}`,controller.signal),campaignApi.general("/api/v1/worlds",controller.signal)]);const worlds=record(response).worlds;const targets=(Array.isArray(worlds)?worlds:[]).map(record).filter((candidate)=>candidate.id!==campaign!.worldId&&typeof candidate.latestVersionId==="string").map((candidate)=>({id:String(candidate.latestVersionId),label:`${String(candidate.title)} · Version ${String(candidate.latestVersionNumber)}`}));target.innerHTML=worldTransferMarkup(campaign,record(world),targets); }

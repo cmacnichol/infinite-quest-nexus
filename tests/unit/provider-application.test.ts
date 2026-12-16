@@ -100,9 +100,9 @@ function dependencies(): ProviderApplicationDependencies {
       resolveEmbedding: vi.fn(async () => ({
         status: "resolved" as const,
         requestedRole: "embedding" as const,
-        resolvedRole: "text" as const,
-        source: "text_fallback" as const,
-        providerProfileId: textProfile.id,
+        resolvedRole: "embedding" as const,
+        source: "dedicated_embedding" as const,
+        providerProfileId: "embedding-profile",
         providerType: textProfile.providerType,
         model: "embedding-model"
       }))
@@ -373,10 +373,11 @@ describe("provider application contracts", () => {
     expect(toSafeProviderConfiguration({ embeddingMaxRetries: 6 })).toEqual({});
   });
 
-  it("models embedding text fallback explicitly while direct roles cannot cross roles", async () => {
+  it("requires an explicit embedding selection and keeps direct roles isolated", async () => {
     const application = createProviderApplication(dependencies());
     const image = await application.resolveDirect({ ...owner, providerRole: "image" });
-    const embedding = await application.resolveEmbedding({ ...owner });
+    await expect(application.resolveEmbedding({ ...owner })).resolves.toMatchObject({ status: "unconfigured" });
+    const embedding = await application.resolveEmbedding({ ...owner, selectedProviderProfileId: "embedding-profile", model: "embedding-model" });
 
     expect(image).toMatchObject({
       status: "resolved",
@@ -386,8 +387,8 @@ describe("provider application contracts", () => {
     expect(embedding).toMatchObject({
       status: "resolved",
       requestedRole: "embedding",
-      resolvedRole: "text",
-      source: "text_fallback"
+      resolvedRole: "embedding",
+      source: "dedicated_embedding"
     });
   });
 });
@@ -441,16 +442,9 @@ const imageResolution: DirectProviderResolution<"image"> = {
 };
 void imageResolution;
 
-const embeddingFallback: EmbeddingProviderResolution = {
-  status: "resolved",
-  requestedRole: "embedding",
-  resolvedRole: "text",
-  source: "text_fallback",
-  providerProfileId: textProfile.id,
-  providerType: "lmstudio",
-  model: "embedding-model"
-};
-void embeddingFallback;
+// @ts-expect-error Embedding resolution cannot return a text profile.
+const invalidEmbedding: EmbeddingProviderResolution = { status: "resolved", requestedRole: "embedding", resolvedRole: "text", source: "text_fallback" };
+void invalidEmbedding;
 
 // @ts-expect-error Image resolution is role-pinned and cannot use a text profile.
 const invalidImageFallback: DirectProviderResolution<"image"> = { ...imageResolution, resolvedRole: "text" };

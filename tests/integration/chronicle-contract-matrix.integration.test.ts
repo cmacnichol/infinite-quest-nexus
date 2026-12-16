@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { apiMemoryApplication } from "../helpers/memory-applications.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   createPostgresChronicleConfigurationRepository,
@@ -795,7 +796,52 @@ integration("PostgreSQL Chronicle contract matrix", () => {
     )).rejects.toMatchObject({ code: "23503" });
   });
 
-  it("excludes image providers, prefers dedicated embeddings, and projects failed jobs safely", async () => {
+  it("preserves legacy text-profile vectors without using them or scheduling new work", async () => {
+    const fixture = { ...await campaignFixture("legacy selection"), ownerUserId };
+    const text = await providerFixture("story", "text");
+    const memory = apiMemoryApplication(pool);
+    const input = { enabled: true, providerProfileId: text, model: "story-model", batchSize: 16 };
+    await expect(memory.setEmbeddingConfig(fixture, input)).rejects.toMatchObject({ statusCode: 400 });
+    await configureEmbedding(fixture.campaignId, text, "story-model");
+    await pool.query(
+      `INSERT INTO chronicle_memories
+         (owner_user_id,campaign_id,world_version_id,memory_kind,content,token_estimate,
+          embedding,embedding_provider_profile_id,embedding_model,embedding_dimensions,
+          embedding_content_hash,embedding_updated_at,embedding_provider_fingerprint)
+       VALUES ($1,$2,$3,'campaign_summary','An amber lantern.',3,'[1,0]',$4,'story-model',2,$5,now(),$6)`,
+      [ownerUserId, fixture.campaignId, fixture.worldVersionId, text,
+        chronicleContentHash("An amber lantern."), embeddingFingerprint(text, "story-model")]
+    );
+    const dedicated = await providerFixture("independent", "embedding");
+    await expect(memory.getEmbeddingConfig(fixture)).resolves.toMatchObject(input);
+    await expect(memory.getMetrics(fixture)).resolves.toMatchObject({
+      semanticHealth: { status: "provider_unavailable", indexedMemories: 0, message: expect.stringMatching(/lexical/i) }
+    });
+    await expect(memory.enqueueEmbeddingReindex(fixture)).resolves.toBeNull();
+    await withTransaction(pool, async (client) => {
+      expect(await memory.generation.enqueueEmbeddingReindex(client, fixture)).toBeNull();
+      expect(await memory.generation.enqueueChunkIndex(client, fixture)).toBeNull();
+    });
+    for (const implementation of ["legacy_hybrid", "chunked_hybrid"]) {
+      await pool.query("UPDATE campaign_memory_configs SET retrieval_implementation=$1 WHERE campaign_id=$2",
+        [implementation, fixture.campaignId]);
+      const preview = await memory.previewContext(fixture, { budgetTokens: 4096, compression: "auto", query: "amber lantern", recentTurns: 1 });
+      expect(preview).toMatchObject({
+        retrieval: { mode: "lexical_fallback", semanticAvailable: false },
+        chronicleRetrieval: { effectiveMode: "lexical_only", providerCallOutcome: "not_attempted", queryEmbeddingRequests: 0 }
+      });
+      expect(JSON.stringify(preview)).toContain("An amber lantern.");
+    }
+    await expect(memory.setEmbeddingConfig(fixture, { ...input, providerProfileId: dedicated, model: " " }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    await expect(memory.setEmbeddingConfig(fixture, { ...input, providerProfileId: dedicated, model: "embed-v2" }))
+      .resolves.toMatchObject({ providerProfileId: dedicated, model: "embed-v2" });
+    await expect(memory.getMetrics(fixture)).resolves.toMatchObject({ semanticHealth: { indexedMemories: 0 } });
+    const stored = await pool.query("SELECT embedding::text FROM chronicle_memories WHERE campaign_id=$1", [fixture.campaignId]);
+    expect(stored.rows).toEqual([{ embedding: "[1,0]" }]);
+  });
+
+  it("excludes image and text profiles and projects failed jobs safely", async () => {
     const fixture = await campaignFixture("provider boundary");
     const imageProviderId = await providerFixture("image only", "image");
     const textProviderId = await providerFixture("text fallback", "text");
@@ -944,6 +990,13 @@ integration("PostgreSQL Chronicle contract matrix", () => {
     const enabledClaim = await state.claimNext({ workerId: "semantic-mode-worker", leaseSeconds: 30 });
     if (!enabledClaim) throw new Error("replacement chunk job was not claimed after enable");
     expect(enabledClaim.workVersion).toBe(2);
+    await expect(parents.canEmbed(enabledClaim, providerId, input.model)).resolves.toBe(true);
+    await expect(parents.canEmbed(enabledClaim, providerId, "different-model")).resolves.toBe(false);
+    await expect(parents.canEmbed({ ...enabledClaim, leaseToken: crypto.randomUUID() }, providerId, input.model))
+      .resolves.toBe(false);
+    await pool.query("UPDATE campaign_memory_configs SET embedding_enabled=false WHERE campaign_id=$1", [fixture.campaignId]);
+    await expect(parents.canEmbed(enabledClaim, providerId, input.model)).resolves.toBe(false);
+    await pool.query("UPDATE campaign_memory_configs SET embedding_enabled=true WHERE campaign_id=$1", [fixture.campaignId]);
     await expect(parents.loadForClaim(enabledClaim, {
       batchLimit: 1,
       cursor: null

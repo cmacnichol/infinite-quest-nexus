@@ -302,8 +302,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
         .find((candidate) => candidate.id === providerProfileId);
       if (!profile) throw Object.assign(new Error("Provider profile not found."), { statusCode: 404 });
       const providerRole = requestedRole ?? profile.providerRole;
-      const usesTextEmbeddingFallback = profile.providerRole === "text" && providerRole === "embedding";
-      if (profile.providerRole !== providerRole && !usesTextEmbeddingFallback) {
+      if (profile.providerRole !== providerRole) {
         throw Object.assign(new Error("Provider profile role does not support the requested model inventory."), { statusCode: 400 });
       }
       const inventory = await composition.application.listModels({

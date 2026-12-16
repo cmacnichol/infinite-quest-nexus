@@ -21,9 +21,9 @@ export function createChroniclePlatformBindings(
           ownerUserId,
           selectedProviderProfileId: providerProfileId,
           model,
-          allowTextFallback: true,
         });
-        if (resolution.status !== "resolved" || resolution.providerProfileId !== providerProfileId) {
+        if (resolution.status !== "resolved" || resolution.resolvedRole !== "embedding"
+          || resolution.providerProfileId !== providerProfileId || resolution.model !== model) {
           throw new Error("The configured Chronicle embedding provider is unavailable.");
         }
         const execution = await providers.execution.embedding(
@@ -45,7 +45,6 @@ export function createChroniclePlatformBindings(
           ownerUserId,
           ...(selectedProviderProfileId === undefined ? {} : { selectedProviderProfileId }),
           ...(model === undefined ? {} : { model }),
-          allowTextFallback: true,
         });
         if (resolution.status === "unconfigured") {
           return {

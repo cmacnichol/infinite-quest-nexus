@@ -239,7 +239,7 @@ describe("provider API configuration boundary", () => {
     expect(readSavedCredential).toHaveBeenCalledOnce();
   });
 
-  it("does not expose text response-format metadata through image inventory or a text embedding fallback", async () => {
+  it("does not expose text response-format metadata through image or embedding inventory", async () => {
     const value = adapter();
     const metadata = { supportedParameters: ["response_format"], discoveredAt: "2026-09-18T00:00:00.000Z" };
     const profile = { ...input, id, hasCredential: false, health: { status: "unknown", consecutiveFailures: 0, lastCheckedAt: null }, createdAt: "now", updatedAt: "now" };
@@ -250,6 +250,8 @@ describe("provider API configuration boundary", () => {
     expect(image[0]).not.toHaveProperty("responseFormatRegistryDigest");
 
     value.application.listProfiles.mockResolvedValue([profile]);
+    await expect(value.adapter.models(owner, id, "embedding")).rejects.toMatchObject({ statusCode: 400 });
+    value.application.listProfiles.mockResolvedValue([{ ...profile, providerRole: "embedding" }]);
     const embedding = await value.adapter.models(owner, id, "embedding");
     expect(embedding[0]).not.toHaveProperty("responseFormatAdvertisement");
     expect(embedding[0]).not.toHaveProperty("responseFormatRegistryDigest");

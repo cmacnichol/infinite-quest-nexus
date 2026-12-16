@@ -1302,18 +1302,13 @@ integration("durable Story Engine integration", () => {
       configuredImplementation: "legacy_hybrid",
       effectiveImplementation: "legacy_hybrid",
       effectiveMode: "lexical_only",
-      fallbackCode: "semantic_retrieval_unavailable",
-      provider: {
-        resolutionSource: "text_fallback",
-        resolvedRole: "text",
-        providerType: "openai_compatible",
-        model: "deterministic-mock"
-      },
-      queryVectorPath: "provider_only",
-      providerCallOutcome: "failed",
-      queryEmbeddingRequests: 1,
+      fallbackCode: "semantic_not_configured",
+      provider: { resolutionSource: "none", resolvedRole: null, providerType: null, model: null },
+      queryVectorPath: "none",
+      providerCallOutcome: "not_attempted",
+      queryEmbeddingRequests: 0,
       queryCacheHits: 0,
-      queryCacheMisses: 1
+      queryCacheMisses: 0
     };
     const before = await pool.query<{
       id: string;

@@ -1,5 +1,6 @@
 import { normalizeStoryEvidenceSource, selectVerifiedNarrativeExcerpt, verifyStoryEvidenceSpan, type StorySourceSpan } from "../../domain/src/story-evidence-spans.js";
 import { createHash } from "node:crypto";
+import { EmbeddingBatchError } from "../../domain/src/chronicle-embedding-capabilities.js";
 import type { ChronicleContextPreview, MemoryGenerationTransactionPort } from "../../application/src/memory/index.js";
 import type { GenerationHistoryReservation, GenerationOptionalFactFrontier } from "../../application/src/memory/types.js";
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
@@ -880,11 +881,47 @@ function parseVector(value: unknown): readonly number[] | null {
   return parsed;
 }
 
+async function embedQueryBatch(
+  client: DatabaseClient,
+  scope: ChronicleRetrievalScope,
+  embeddings: ChronicleGenerationTransactionDependencies["embeddings"],
+  provider: ChronicleTransactionEmbeddingExecution,
+  documents: readonly string[],
+  expectedDimensions: number | null,
+  costIds: string[]
+): Promise<readonly (readonly number[])[]> {
+  // Account for the call independently of whether its result can enter the index.
+  const result = await embeddings.embed(provider, documents).catch((error: unknown) => {
+    if (!(error instanceof EmbeddingBatchError)) throw error;
+    return error;
+  });
+  const { responseId, usage, reportedCost } = result instanceof EmbeddingBatchError ? result.billing : result;
+  const costId = await embeddings.recordCost(client, provider, {
+    ownerUserId: scope.ownerUserId,
+    campaignId: scope.campaignId,
+    ...(scope.costAttribution?.generationJobId ? { generationJobId: scope.costAttribution.generationJobId } : {}),
+    operation: scope.costAttribution?.operation ?? "context_preview_embedding"
+  }, { responseId, usage, reportedCost });
+  if (costId) costIds.push(costId);
+  if (result instanceof EmbeddingBatchError) throw result;
+  return validateQueryBatch(result.embeddings, documents.length, expectedDimensions);
+}
+
+function validateQueryBatch(
+  vectors: readonly (readonly number[])[],
+  count: number,
+  expectedDimensions: number | null
+): readonly (readonly number[])[] {
+  if (vectors.length !== count) throw new Error("Embedding provider returned an incomplete Chronicle query batch.");
+  const dimensions = expectedDimensions ?? vectors[0]?.length ?? null;
+  return Array.from(vectors, (vector) => requireUsableQueryVector(vector, dimensions));
+}
+
 function requireUsableQueryVector(
   vector: readonly number[] | null | undefined,
   expectedDimensions: number | null
 ): readonly number[] {
-  if (!vector?.length || !vector.every(Number.isFinite)) {
+  if (!Array.isArray(vector) || !vector.length || vector.length > 16_000 || !vector.every(Number.isFinite)) {
     throw new Error("Embedding provider returned an invalid Chronicle query vector.");
   }
   if (expectedDimensions !== null && vector.length !== expectedDimensions) {
@@ -1037,13 +1074,14 @@ async function applyContextSemanticRelevance(
   });
   auditTrace = auditTraceFromResolution(resolution);
   if (resolution.status === "unconfigured") return {
-    retrieval: { mode: "lexical", semanticAvailable: false, fallbackReason: "provider_unavailable" },
+    retrieval: { mode: "lexical_fallback", semanticAvailable: false, fallbackReason: "provider_unavailable" },
     providerFingerprint: null,
     costIds: [],
     auditTrace
   };
   const providerProfileId = resolution.providerProfileId;
   const providerScope = { ownerUserId: scope.ownerUserId, providerProfileId, model: config.embedding_model };
+  const costIds: string[] = [];
   try {
     const provider = await dependencies.embeddings.load(client, providerScope);
     const prefixes = modelAwareEmbeddingPrefixes(
@@ -1085,20 +1123,10 @@ async function applyContextSemanticRelevance(
       if (vector) queryCacheHits += 1;
       else { queryCacheMisses += 1; missed.push(index); }
     }
-    let costId: string | null = null;
     if (missed.length) {
       embeddingRequests = 1;
-      const result = await dependencies.embeddings.embed(provider, missed.map((index) => `${prefixes.queryPrefix}${queries[index]!.query}`));
-      costId = await dependencies.embeddings.recordCost(client, provider, {
-        ownerUserId: scope.ownerUserId,
-        campaignId: scope.campaignId,
-        ...(scope.costAttribution?.generationJobId
-          ? { generationJobId: scope.costAttribution.generationJobId }
-          : {}),
-        operation: scope.costAttribution?.operation ?? "context_preview_embedding"
-      }, result);
-      if (result.embeddings.length !== missed.length) throw new Error("Incomplete Chronicle query embedding batch.");
-      const validVectors = result.embeddings.map((value) => requireUsableQueryVector(value, expectedDimensions));
+      const validVectors = await embedQueryBatch(client, scope, dependencies.embeddings, provider,
+        missed.map((index) => `${prefixes.queryPrefix}${queries[index]!.query}`), expectedDimensions, costIds);
       auditTrace = { ...auditTrace, providerCallOutcome: "succeeded", queryEmbeddingRequests: embeddingRequests };
       for (let index = 0; index < missed.length; index += 1) {
         const position = missed[index]!;
@@ -1149,7 +1177,7 @@ async function applyContextSemanticRelevance(
           queryCacheMisses
         },
         providerFingerprint: fingerprint,
-        costIds: costId ? [costId] : [],
+        costIds,
         auditTrace: {
           ...auditTrace,
           queryEmbeddingRequests: embeddingRequests,
@@ -1204,7 +1232,7 @@ async function applyContextSemanticRelevance(
         queryCacheMisses
       },
       providerFingerprint: fingerprint,
-      costIds: costId ? [costId] : [],
+      costIds,
       auditTrace: {
         ...auditTrace,
         queryEmbeddingRequests: embeddingRequests,
@@ -1250,7 +1278,7 @@ async function applyContextSemanticRelevance(
         queryCacheMisses
       },
       providerFingerprint: null,
-      costIds: [],
+      costIds,
       auditTrace: {
         ...auditTrace,
         queryEmbeddingRequests: embeddingRequests,
@@ -2011,25 +2039,11 @@ async function applyChunkedRankFusion(
         }
         if (missedIndexes.length > 0) {
           embeddingRequests = 1;
-          const result = await dependencies.embeddings.embed(
-            provider,
-            missedIndexes.map((index) => `${prefixes.queryPrefix}${variants[index]!.query}`)
-          );
-          const costId = await dependencies.embeddings.recordCost(client, provider, {
-            ownerUserId: scope.ownerUserId,
-            campaignId: scope.campaignId,
-            ...(scope.costAttribution?.generationJobId
-              ? { generationJobId: scope.costAttribution.generationJobId }
-              : {}),
-            operation: scope.costAttribution?.operation ?? "context_preview_embedding"
-          }, result);
-          if (costId) costIds.push(costId);
-          if (result.embeddings.length !== missedIndexes.length) {
-            throw new Error("Embedding provider returned an incomplete Chronicle query batch.");
-          }
+          const validVectors = await embedQueryBatch(client, scope, dependencies.embeddings, provider,
+            missedIndexes.map((index) => `${prefixes.queryPrefix}${variants[index]!.query}`), expectedDimensions, costIds);
           for (let resultIndex = 0; resultIndex < missedIndexes.length; resultIndex += 1) {
             const variantIndex = missedIndexes[resultIndex]!;
-            const vector = requireUsableQueryVector(result.embeddings[resultIndex], expectedDimensions);
+            const vector = validVectors[resultIndex]!;
             queryVectors[variantIndex] = vector;
             await cache.putQueryEmbedding(scope, cacheKeys[variantIndex]!, vector);
           }

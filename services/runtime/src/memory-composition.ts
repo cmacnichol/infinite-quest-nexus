@@ -74,6 +74,8 @@ export function createWorkerMemoryApplication(
           load: (scope) => bindings.embeddings.load(pool, scope),
           embed: (provider, documents) => bindings.embeddings.embed(provider, documents),
           fingerprint: (provider, prefixes) => bindings.embeddings.fingerprint(provider, prefixes),
+          recordCost: ({ ownerUserId, campaignId }, provider, billing) =>
+            bindings.embeddings.recordCost(pool, provider, { ownerUserId, campaignId, operation: "memory_embedding" }, billing),
           recordHealth: (scope, healthy, diagnostic) =>
             bindings.embeddings.recordHealth(pool, scope, healthy, diagnostic)
         }

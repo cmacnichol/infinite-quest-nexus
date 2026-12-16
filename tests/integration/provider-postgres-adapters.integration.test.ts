@@ -157,7 +157,7 @@ integration("provider PostgreSQL adapters", () => {
       expect(await repository.resolution.resolveEmbedding({
         ownerUserId: first.ownerUserId,
         selectedProviderProfileId: created.embedding.id,
-        allowTextFallback: false
+        model: "embedding-model"
       })).toEqual({
         status: "resolved",
         requestedRole: "embedding",
@@ -169,49 +169,25 @@ integration("provider PostgreSQL adapters", () => {
       });
     });
 
-    const fallbackOwner = await fixture("fallback");
-    const fallbackText = await inTransaction((client) =>
-      createPostgresProviderRepositories(client).profiles.createProfile(profileCommand(fallbackOwner.ownerUserId, `Fallback ${crypto.randomUUID()}`))
-    );
     await inTransaction(async (client) => {
       const resolution = createPostgresProviderRepositories(client).resolution;
-      expect(await resolution.resolveEmbedding({ ownerUserId: fallbackOwner.ownerUserId })).toEqual({
-        status: "unconfigured",
-        requestedRole: "embedding",
-        source: "none",
-        resolvedRole: null
-      });
-      expect(await resolution.resolveEmbedding({ ownerUserId: fallbackOwner.ownerUserId, allowTextFallback: true })).toEqual({
-        status: "resolved",
-        requestedRole: "embedding",
-        source: "text_fallback",
-        resolvedRole: "text",
-        providerProfileId: fallbackText.id,
-        providerType: "openai_compatible",
-        model: "text-model"
-      });
-      expect(await resolution.resolveEmbedding({
-        ownerUserId: fallbackOwner.ownerUserId,
-        selectedProviderProfileId: fallbackText.id,
-        allowTextFallback: true,
-      })).toEqual({
-        status: "resolved",
-        requestedRole: "embedding",
-        source: "text_fallback",
-        resolvedRole: "text",
-        providerProfileId: fallbackText.id,
-        providerType: "openai_compatible",
-        model: "text-model"
-      });
+      for (const request of [
+        { model: "embed-v1" },
+        { selectedProviderProfileId: created.embedding.id },
+        { selectedProviderProfileId: created.embedding.id, model: " " },
+        { selectedProviderProfileId: created.embedding.id, model: "@preset/story" },
+        { selectedProviderProfileId: created.text.id, model: "embed-v1" }
+      ]) {
+        await expect(resolution.resolveEmbedding({ ownerUserId: first.ownerUserId, ...request }))
+          .resolves.toEqual({ status: "unconfigured", requestedRole: "embedding", source: "none", resolvedRole: null });
+      }
       await expect(resolution.resolveEmbedding({
-        ownerUserId: fallbackOwner.ownerUserId,
-        selectedProviderProfileId: fallbackText.id,
-        allowTextFallback: false,
-      })).rejects.toMatchObject({ statusCode: 400 });
+        ownerUserId: second.ownerUserId, selectedProviderProfileId: created.embedding.id, model: "embed-v1"
+      })).resolves.toMatchObject({ status: "unconfigured" });
     });
   });
 
-  it("keeps text presets out of implicit embedding fallback while rejecting explicit selection", async () => {
+  it("keeps text presets ineligible and never auto-selects the default embedding profile", async () => {
     const nativeOwner = await fixture("native-preset-embedding-fallback");
     const nativePreset = await inTransaction((client) =>
       createPostgresProviderRepositories(client).profiles.createProfile({
@@ -231,7 +207,7 @@ integration("provider PostgreSQL adapters", () => {
       const resolution = createPostgresProviderRepositories(client).resolution;
       await expect(resolution.resolveEmbedding({
         ownerUserId: nativeOwner.ownerUserId,
-        allowTextFallback: true
+        model: "embedding-model"
       })).resolves.toEqual({
         status: "unconfigured",
         requestedRole: "embedding",
@@ -241,8 +217,8 @@ integration("provider PostgreSQL adapters", () => {
       await expect(resolution.resolveEmbedding({
         ownerUserId: nativeOwner.ownerUserId,
         selectedProviderProfileId: nativePreset.id,
-        allowTextFallback: true
-      })).rejects.toMatchObject({ statusCode: 400, message: expect.stringMatching(/preset/i) });
+        model: "embedding-model"
+      })).resolves.toMatchObject({ status: "unconfigured" });
     });
     await expect(createPostgresChronicleConfigurationRepository(pool).setEmbeddingConfig({
       ownerUserId: nativeOwner.ownerUserId,
@@ -252,7 +228,7 @@ integration("provider PostgreSQL adapters", () => {
       providerProfileId: nativePreset.id,
       model: "stale/concrete-model",
       batchSize: 16
-    })).rejects.toMatchObject({ statusCode: 400, message: expect.stringMatching(/preset/i) });
+    })).rejects.toMatchObject({ statusCode: 400 });
 
     const dedicated = await inTransaction((client) =>
       createPostgresProviderRepositories(client).profiles.createProfile({
@@ -263,13 +239,8 @@ integration("provider PostgreSQL adapters", () => {
     await inTransaction(async (client) => {
       await expect(createPostgresProviderRepositories(client).resolution.resolveEmbedding({
         ownerUserId: nativeOwner.ownerUserId,
-        allowTextFallback: true
-      })).resolves.toMatchObject({
-        status: "resolved",
-        source: "dedicated_embedding",
-        providerProfileId: dedicated.id,
         model: "embedding-model"
-      });
+      })).resolves.toMatchObject({ status: "unconfigured" });
     });
 
     const configuration = createPostgresChronicleConfigurationRepository(pool);
@@ -331,7 +302,7 @@ integration("provider PostgreSQL adapters", () => {
       const resolution = createPostgresProviderRepositories(client).resolution;
       await expect(resolution.resolveEmbedding({
         ownerUserId: legacyOwner.ownerUserId,
-        allowTextFallback: true
+        model: "embedding-model"
       })).resolves.toEqual({
         status: "unconfigured",
         requestedRole: "embedding",
@@ -341,8 +312,8 @@ integration("provider PostgreSQL adapters", () => {
       await expect(resolution.resolveEmbedding({
         ownerUserId: legacyOwner.ownerUserId,
         selectedProviderProfileId: legacyPreset.id,
-        allowTextFallback: true
-      })).rejects.toMatchObject({ statusCode: 400, message: expect.stringMatching(/preset/i) });
+        model: "embedding-model"
+      })).resolves.toMatchObject({ status: "unconfigured" });
     });
   });
 
@@ -425,8 +396,7 @@ integration("provider PostgreSQL adapters", () => {
           ? await repositories.resolution.resolveEmbedding({
               ownerUserId: first.ownerUserId,
               selectedProviderProfileId: profile.id,
-              model: expected.selectedModel,
-              allowTextFallback: false
+              model: expected.selectedModel
             })
           : await repositories.resolution.resolveDirect({
               ownerUserId: first.ownerUserId,
@@ -540,6 +510,40 @@ integration("provider PostgreSQL adapters", () => {
     })));
     const publicState = JSON.stringify({ profiles, transportCalls: transportCalls.map(({ role, url }) => ({ role, url })) });
     for (const role of roles) expect(publicState).not.toContain(expectedByRole[role].credential);
+  });
+
+  it("dispatches only the embedding credential and campaign model even on a shared service", async () => {
+    const { ownerUserId } = await fixture("shared endpoint");
+    await inTransaction(async (client) => {
+      const repositories = createPostgresProviderRepositories(client);
+      const text = await repositories.profiles.createProfile(profileCommand(ownerUserId, "Story"));
+      const embedding = await repositories.profiles.createProfile(profileCommand(ownerUserId, "Chronicle", "embedding"));
+      const secret = "synthetic-encryption-key";
+      for (const profile of [text, embedding]) {
+        await writeEncryptedProviderCredential(client, ownerUserId, profile.id, encryptCredential(`${profile.providerRole}-only`, secret));
+      }
+      let calls = 0;
+      const runtime = createRuntimeProviderAdapter({
+        database: client, credentialSecret: secret, health: repositories.health,
+        transport: {
+          async fetch(profile, operation, url, init) {
+            calls++;
+            expect(operation).toBe("embedding generation");
+            expect(url).toBe("http://127.0.0.1:1234/v1/embeddings");
+            expect(profile.apiKey).toBe("embedding-only");
+            expect(JSON.parse(String(init?.body))).toEqual({ model: "campaign-embed", input: ["A lantern shines."] });
+            return Response.json({ data: [{ index: 0, embedding: [1, 0] }] });
+          },
+          async validateSdkEndpoint() {},
+          async close() {}
+        }
+      });
+      await expect(runtime.execution.embedding({ ownerUserId }, text.id, "embedding", "campaign-embed"))
+        .rejects.toMatchObject({ statusCode: 404 });
+      const execution = await runtime.execution.embedding({ ownerUserId }, embedding.id, "embedding", "campaign-embed");
+      await expect(execution.embed(["A lantern shines."])).resolves.toMatchObject({ embeddings: [[1, 0]] });
+      expect(calls).toBe(1);
+    });
   });
 
   it("serializes concurrent default changes and leaves exactly one enabled role default", async () => {
@@ -819,8 +823,8 @@ integration("provider PostgreSQL adapters", () => {
     await expect(inTransaction((client) => createPostgresProviderRepositories(client).resolution.resolveEmbedding({
       ownerUserId: scoped.ownerUserId,
       selectedProviderProfileId: preset.id,
-      allowTextFallback: true
-    }))).rejects.toMatchObject({ statusCode: 400, message: expect.stringMatching(/preset/i) });
+      model: "embedding-model"
+    }))).resolves.toMatchObject({ status: "unconfigured" });
 
     const legacy = await inTransaction(async (client) => {
       const profile = await createPostgresProviderRepositories(client).profiles.createProfile({

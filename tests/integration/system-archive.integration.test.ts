@@ -3773,11 +3773,20 @@ integration("deterministic owner-wide System Archive export", () => {
         WHERE campaign_id=$1 AND status IN ('queued','running') ORDER BY job_type`,
       [campaignId],
     )).resolves.toMatchObject({ rows: [{ job_type: "embed_campaign" }] });
-    await expect(pool.query<{ count: string }>(
+    const activeChunkJobs = () => pool.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM chronicle_chunk_jobs
         WHERE campaign_id=$1 AND status IN ('queued','running')`,
       [campaignId],
-    )).resolves.toMatchObject({ rows: [{ count: "1" }] });
+    );
+    await expect(activeChunkJobs()).resolves.toMatchObject({ rows: [{ count: "0" }] });
+    await expect(pool.query(
+      `UPDATE provider_profiles SET enabled=true
+        WHERE id=$1 AND owner_user_id=$2 AND provider_role='embedding' AND NOT enabled`,
+      [embeddingProviderId, owner.ownerUserId],
+    )).resolves.toMatchObject({ rowCount: 1 });
+    await imports.enqueueDerivedRebuilds(owner, { campaignIds: [campaignId], assetIds: [] });
+    await imports.enqueueDerivedRebuilds(owner, { campaignIds: [campaignId], assetIds: [] });
+    await expect(activeChunkJobs()).resolves.toMatchObject({ rows: [{ count: "1" }] });
   });
 
   it("round-trips non-default v2 authority exactly and executes non-destructive Chronicle rebuilds", async () => {

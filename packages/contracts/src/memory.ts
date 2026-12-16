@@ -10,7 +10,6 @@ export const currentContinuitySchema = campaignRuntimeStateContentSchema.pick({
 });
 export type CurrentContinuity = z.infer<typeof currentContinuitySchema>;
 
-export const DEFAULT_EMBEDDING_MODEL = "text-embedding-nomic-embed-text-v1.5";
 export const MAX_MEMORY_CONTEXT_BUDGET_TOKENS = 1_000_000;
 
 export const compressionLevelSchema = z.enum(["auto", "full", "balanced", "compact", "summary"]);
@@ -307,16 +306,24 @@ export const memoryContextQuerySchema = z.object({
   recentTurns: z.coerce.number().int().min(1).max(100).default(8)
 });
 
-export const campaignEmbeddingConfigSchema = z.object({
+export const campaignEmbeddingConfigResponseSchema = z.object({
   enabled: z.boolean().default(false),
   providerProfileId: z.uuid().nullable().default(null),
-  model: z.string().trim().max(500).default(DEFAULT_EMBEDDING_MODEL),
+  model: z.string().trim().max(500).default(""),
   batchSize: z.coerce.number().int().min(1).max(128).default(16),
   documentPrefix: z.string().max(200).nullable().default(null),
   queryPrefix: z.string().max(200).nullable().default(null),
   retrievalImplementation: retrievalImplementationSchema.default("legacy_hybrid"),
   retrievalShadowEnabled: z.boolean().default(false)
-}).superRefine((value, context) => {
+});
+
+export const campaignEmbeddingConfigSchema = campaignEmbeddingConfigResponseSchema.superRefine((value, context) => {
+  if (value.enabled && !value.providerProfileId) {
+    context.addIssue({ code: "custom", path: ["providerProfileId"], message: "Select an enabled embedding profile." });
+  }
+  if (value.model.startsWith("@preset/")) {
+    context.addIssue({ code: "custom", path: ["model"], message: "A text preset cannot be used as an embedding model." });
+  }
   if (value.enabled && !value.model) {
     context.addIssue({ code: "custom", path: ["model"], message: "An embedding model is required when semantic memory is enabled." });
   }

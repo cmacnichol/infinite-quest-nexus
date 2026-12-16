@@ -38,6 +38,7 @@ describe("provider PostgreSQL adapter boundaries", () => {
 
     await adapter.inventory.listModels({ ownerUserId: "owner", providerProfileId: row.id, providerRole: "text" });
     await adapter.inventory.listModels({ ownerUserId: "owner", providerProfileId: row.id, providerRole: "text" });
+    row.provider_role = "embedding";
     await adapter.inventory.listModels({ ownerUserId: "owner", providerProfileId: row.id, providerRole: "embedding" });
 
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -254,7 +255,7 @@ describe("provider PostgreSQL adapter boundaries", () => {
     expect(JSON.stringify(database.query.mock.calls)).not.toContain(plaintext);
   });
 
-  test("discovers embedding models through an OpenRouter text fallback profile", async () => {
+  test("requires an independently configured embedding profile for OpenRouter inventory and execution", async () => {
     const row = {
       id: "00000000-0000-4000-8000-000000000013",
       name: "OpenRouter text fallback",
@@ -301,11 +302,15 @@ describe("provider PostgreSQL adapter boundaries", () => {
       health
     });
 
-    const inventory = await adapter.inventory.listModels({
-      ownerUserId: "00000000-0000-4000-8000-000000000012",
-      providerProfileId: row.id,
-      providerRole: "embedding"
-    });
+    const scope = { ownerUserId: "00000000-0000-4000-8000-000000000012" };
+    await expect(adapter.inventory.listModels({ ...scope, providerProfileId: row.id, providerRole: "embedding" }))
+      .rejects.toMatchObject({ statusCode: 404 });
+    await expect(adapter.execution.embedding(scope, row.id, "embedding", "embed-model")).rejects.toMatchObject({ statusCode: 404 });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(health.recordHealth).not.toHaveBeenCalled();
+
+    row.provider_role = "embedding";
+    const inventory = await adapter.inventory.listModels({ ...scope, providerProfileId: row.id, providerRole: "embedding" });
 
     expect(inventory).toEqual({
       providerProfileId: row.id,

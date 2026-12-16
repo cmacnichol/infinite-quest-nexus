@@ -152,7 +152,9 @@ describe("provider application composition capability cache transactions", () =>
       database: { query: vi.fn(async () => ({ rows: [{ ...profile("model"), provider_role: role }], rowCount: 1 })) } as never,
       credentialSecret: "test-secret", health: { recordHealth: vi.fn() },
       transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() } });
-    const embedding = await adapter.execution.embedding({ ownerUserId }, providerProfileId, "embedding");
+    await expect(adapter.execution.embedding({ ownerUserId }, providerProfileId, "embedding", " ")).rejects.toMatchObject({ statusCode: 400 });
+    await expect(adapter.execution.embedding({ ownerUserId }, providerProfileId, "embedding", "@preset/story")).rejects.toMatchObject({ statusCode: 400 });
+    const embedding = await adapter.execution.embedding({ ownerUserId }, providerProfileId, "embedding", "embed-model");
     expect((await embedding.embed(["A traveller arrives."])).embeddings).toHaveLength(1);
     role = "image";
     const image = await adapter.execution.image({ ownerUserId }, providerProfileId);

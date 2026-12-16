@@ -339,56 +339,18 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
     expect(result.candidates).toEqual([]);
     expect(result.chronicleRetrieval).toBeUndefined();
   });
-  it("auto-enables semantic memory and queues embedding work on the exact caller client", async () => {
-    let callerClient: DatabaseClient;
-    const queries: string[] = [];
+  it("preserves existing profile and model settings in the caller transaction", async () => {
     const client = databaseClient((sql) => {
-      queries.push(sql);
-      if (sql.includes("FROM campaigns")) {
-        return { rows: [{ world_version_id: scope.worldVersionId }] };
-      }
-      if (sql.includes("SELECT default_model FROM provider_profiles")) {
-        return { rows: [{ default_model: "embed-v1" }] };
-      }
-      if (sql.includes("INSERT INTO campaign_memory_configs")) {
-        return { rows: [{
-          embedding_enabled: true,
-          embedding_provider_profile_id: "embedding-profile",
-          embedding_model: "embed-v1",
-          embedding_batch_size: 16,
-          embedding_document_prefix: null,
-          embedding_query_prefix: null
-        }] };
-      }
-      if (sql.includes("INSERT INTO chronicle_jobs")) {
-        return { rows: [{ id: "embedding-job-1" }] };
-      }
+      if (sql.includes("FROM campaigns")) return { rows: [{ world_version_id: scope.worldVersionId }] };
+      if (sql.includes("FROM campaign_memory_configs")) return { rows: [{
+        embedding_enabled: true, embedding_provider_profile_id: "embedding-profile", embedding_model: "embed-v1"
+      }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
-    callerClient = client;
-    const transaction = createPostgresChronicleGenerationTransactionPort({
-      embeddings: embeddingPort({
-        resolve: async (database, requestedScope) => {
-          expect(database).toBe(callerClient);
-          expect(requestedScope).toEqual({
-            ownerUserId: scope.ownerUserId,
-            campaignId: scope.campaignId,
-            selectedProviderProfileId: null
-          });
-          return { status: "resolved", resolutionSource: "dedicated_embedding", resolvedRole: "embedding", providerProfileId: "embedding-profile", providerType: "openrouter", model: "embed-v1" };
-        }
-      })
-    });
-
+    const transaction = createPostgresChronicleGenerationTransactionPort({ embeddings: embeddingPort() });
     await expect(transaction.autoEnableCampaignEmbedding(client, scope)).resolves.toMatchObject({
-      enabled: true,
-      providerProfileId: "embedding-profile",
-      model: "embed-v1",
-      effectiveDocumentPrefix: "",
-      effectiveQueryPrefix: ""
+      enabled: true, providerProfileId: "embedding-profile", model: "embed-v1"
     });
-    expect(queries.some((sql) => sql.includes("INSERT INTO campaign_memory_configs"))).toBe(true);
-    expect(queries.some((sql) => sql.includes("INSERT INTO chronicle_jobs"))).toBe(true);
   });
 
   it("enqueues embedding reindex work directly when the caller transaction has an eligible config", async () => {
@@ -406,6 +368,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
           embedding_query_prefix: null
         }] };
       }
+      if (sql.includes("FROM provider_profiles")) return { rows: [{ id: "embedding-profile" }] };
       if (sql.includes("INSERT INTO chronicle_jobs")) {
         return { rows: [{ id: "embedding-job-2" }] };
       }
@@ -1618,156 +1581,26 @@ describe("PostgreSQL Chronicle embedding configuration policy", () => {
     queryPrefix: null
   } as const;
 
-  it("rejects an image provider before persisting embedding configuration", async () => {
-    let persisted = false;
+  it.each(["image-profile", "text-profile", null])("rejects an ineligible selection %s before saving", async (providerProfileId) => {
     const pool = databasePool((sql) => {
-      if (sql.includes("SELECT world_version_id FROM campaigns")) {
-        return { rows: [{ world_version_id: scope.worldVersionId }] };
-      }
-      if (sql.includes("FROM campaign_memory_configs")) return { rows: [] };
-      if (sql.includes("provider_role = 'embedding'")) return { rows: [] };
-      if (sql.includes("SELECT provider_role,default_model,text_selection FROM provider_profiles")) {
-        return { rows: [{ provider_role: "image", default_model: "image-model", text_selection: null }] };
-      }
-      if (sql.includes("INSERT INTO campaign_memory_configs")) {
-        persisted = true;
-        return { rows: [{
-          embedding_enabled: true,
-          embedding_provider_profile_id: "image-profile",
-          embedding_model: "embed-v1",
-          embedding_batch_size: 16,
-          embedding_document_prefix: null,
-          embedding_query_prefix: null
-        }] };
-      }
+      if (sql.includes("FROM campaigns")) return { rows: [{ world_version_id: scope.worldVersionId }] };
+      if (sql.includes("FROM campaign_memory_configs") || sql.includes("FROM provider_profiles")) return { rows: [] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
-    const configuration = createPostgresChronicleConfigurationRepository(pool);
-
-    await expect(configuration.setEmbeddingConfig(scope, {
-      ...input,
-      providerProfileId: "image-profile"
+    await expect(createPostgresChronicleConfigurationRepository(pool).setEmbeddingConfig(scope, {
+      ...input, providerProfileId
     })).rejects.toMatchObject({ statusCode: 400 });
-    expect(persisted).toBe(false);
   });
 
-  it("rejects a text provider while a dedicated embedding provider is enabled", async () => {
-    let persisted = false;
+  it("skips reindexing a stored text profile", async () => {
     const pool = databasePool((sql) => {
-      if (sql.includes("SELECT world_version_id FROM campaigns")) {
-        return { rows: [{ world_version_id: scope.worldVersionId }] };
-      }
-      if (sql.includes("FROM campaign_memory_configs")) return { rows: [] };
-      if (sql.includes("provider_role = 'embedding'")) {
-        return { rows: [{ id: "embedding-profile", is_default: true }] };
-      }
-      if (sql.includes("SELECT provider_role,default_model,text_selection FROM provider_profiles")) {
-        return { rows: [{ provider_role: "text", default_model: "text-model", text_selection: null }] };
-      }
-      if (sql.includes("INSERT INTO campaign_memory_configs")) {
-        persisted = true;
-        return { rows: [] };
-      }
+      if (sql.includes("FROM campaigns")) return { rows: [{ world_version_id: scope.worldVersionId }] };
+      if (sql.includes("FROM campaign_memory_configs")) return { rows: [{
+        embedding_enabled: true, embedding_provider_profile_id: "text-profile", embedding_model: "embed-v1"
+      }] };
+      if (sql.includes("FROM provider_profiles")) return { rows: [] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
-    const configuration = createPostgresChronicleConfigurationRepository(pool);
-
-    await expect(configuration.setEmbeddingConfig(scope, {
-      ...input,
-      providerProfileId: "text-profile"
-    })).rejects.toMatchObject({ statusCode: 400 });
-    expect(persisted).toBe(false);
-  });
-
-  it("persists the enabled dedicated default when the provider is omitted", async () => {
-    let persistedProviderId: unknown;
-    const pool = databasePool((sql, values) => {
-      if (sql.includes("SELECT world_version_id FROM campaigns")) {
-        return { rows: [{ world_version_id: scope.worldVersionId }] };
-      }
-      if (sql.includes("provider_role = 'embedding'")) {
-        return { rows: [{ id: "embedding-default", is_default: true }] };
-      }
-      if (sql.includes("FROM campaign_memory_configs")) {
-        return { rows: [{
-          embedding_enabled: false,
-          embedding_provider_profile_id: null,
-          embedding_model: null,
-          embedding_batch_size: 16,
-          embedding_document_prefix: null,
-          embedding_query_prefix: null,
-          retrieval_implementation: "legacy_hybrid",
-          retrieval_shadow_enabled: false
-        }] };
-      }
-      if (sql.includes("INSERT INTO campaign_memory_configs")) {
-        persistedProviderId = values[3];
-        return { rows: [{
-          embedding_enabled: true,
-          embedding_provider_profile_id: values[3],
-          embedding_model: "embed-v1",
-          embedding_batch_size: 16,
-          embedding_document_prefix: null,
-          embedding_query_prefix: null
-        }] };
-      }
-      if (sql.includes("UPDATE chronicle_memory_chunks")) return { rows: [], rowCount: 0 };
-      if (sql.includes("JOIN campaign_memory_configs config")) {
-        return { rows: [{
-          world_version_id: scope.worldVersionId,
-          embedding_enabled: true,
-          embedding_provider_profile_id: "embedding-default",
-          embedding_model: "embed-v1",
-          embedding_batch_size: 16,
-          embedding_document_prefix: null,
-          embedding_query_prefix: null,
-          retrieval_implementation: "legacy_hybrid",
-          retrieval_shadow_enabled: false
-        }] };
-      }
-      if (sql.includes("INSERT INTO chronicle_chunk_jobs")) return { rows: [{ id: "chunk-job-1" }] };
-      throw new Error(`Unexpected SQL: ${sql}`);
-    });
-    const configuration = createPostgresChronicleConfigurationRepository(pool);
-
-    await expect(configuration.setEmbeddingConfig(scope, {
-      ...input,
-      providerProfileId: null
-    })).resolves.toMatchObject({ providerProfileId: "embedding-default" });
-    expect(persistedProviderId).toBe("embedding-default");
-  });
-
-  it("rejects a stored text fallback before enqueue when a dedicated provider is enabled", async () => {
-    let enqueued = false;
-    const pool = databaseClient((sql) => {
-      if (sql.includes("SELECT world_version_id FROM campaigns")) {
-        return { rows: [{ world_version_id: scope.worldVersionId }] };
-      }
-      if (sql.includes("FROM campaign_memory_configs")) {
-        return { rows: [{
-          embedding_enabled: true,
-          embedding_provider_profile_id: "text-profile",
-          embedding_model: "embed-v1",
-          embedding_batch_size: 16,
-          embedding_document_prefix: null,
-          embedding_query_prefix: null
-        }] };
-      }
-      if (sql.includes("provider_role = 'embedding'")) {
-        return { rows: [{ id: "embedding-profile", is_default: true }] };
-      }
-      if (sql.includes("SELECT provider_role,default_model,text_selection FROM provider_profiles")) {
-        return { rows: [{ provider_role: "text", default_model: "text-model", text_selection: null }] };
-      }
-      if (sql.includes("INSERT INTO chronicle_jobs")) {
-        enqueued = true;
-        return { rows: [{ id: "job-1" }] };
-      }
-      throw new Error(`Unexpected SQL: ${sql}`);
-    }) as unknown as DatabasePool;
-    const jobs = createPostgresChronicleJobRepository(pool);
-
-    await expect(jobs.enqueueEmbeddingReindex(scope)).rejects.toMatchObject({ statusCode: 400 });
-    expect(enqueued).toBe(false);
+    await expect(createPostgresChronicleJobRepository(pool).enqueueEmbeddingReindex(scope)).resolves.toBeNull();
   });
 });

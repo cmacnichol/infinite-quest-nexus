@@ -9,7 +9,7 @@
 
 Enabling **Shadow comparison** calculates lexical, legacy-hybrid, and proposed chunked results for diagnostics while legacy or chunked production selection continues independently. Shadow comparison never changes production selection. It is enabled by default for new campaigns created from a world; existing campaign settings are unchanged.
 
-Campaign creation automatically queues chunk indexing alongside legacy embedding work when an eligible embedding provider is available. Indexing runs asynchronously, and a new campaign with no accepted memories continues to use the safe fallback until its index is ready. Without a provider, the retrieval defaults are still saved, but Semantic Retrieval remains off and indexing is deferred. Configure an embedding provider and use **Save & index** to enable it later.
+New campaigns start with Semantic Retrieval off. Even if an embedding profile is available, choose the profile and model explicitly and use **Save & index** to queue indexing. The campaign continues to use lexical retrieval while it lacks an eligible configuration.
 
 Chunked retrieval is eligible at 100% terminal coverage: every current parent has a terminal current-protocol chunk, every current chunk is terminal, at least one current chunk is embedded, and the latest chunk job is completed or absent. A fully sanitized-skipped index uses the complete legacy path with the existing `chunk_index_not_ready` fallback. Available ranks are combined by weighted reciprocal-rank fusion only after the readiness gate, followed by deterministic duplicate and diversity controls. There is no reranking stage or separate reranker provider.
 
@@ -24,7 +24,7 @@ comparison telemetry.
 | --- | --- |
 | `chronicleRetrieval: null` | Unknown historical/imported provenance; do not infer. |
 | `effectiveMode: semantic_hybrid`, `resolutionSource: dedicated_embedding` | Dedicated embedding provider contributed semantic ranking. |
-| `effectiveMode: semantic_hybrid`, `resolutionSource: text_fallback` | Text-role provider was explicitly used through the embedding interface. |
+| `effectiveMode: semantic_hybrid`, `resolutionSource: text_fallback` | Historical turn that used the former text-role fallback. New requests require an embedding profile. |
 | configured chunked + effective legacy | Complete legacy fallback supplied the accepted prompt context. |
 | `effectiveMode: lexical_only` | No semantic rank contributed; inspect sanitized `fallbackCode`. |
 | cache-only | Semantic rank used cached query vectors; no live embedding call occurred. |

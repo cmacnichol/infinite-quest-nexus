@@ -1,20 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { buildTurnFictionMemory, compressTurnMemory, formatLegacySummary } from "../../packages/story-engine/src/chronicle.js";
-import { campaignEmbeddingConfigSchema, DEFAULT_EMBEDDING_MODEL, MAX_MEMORY_CONTEXT_BUDGET_TOKENS, memoryContextQuerySchema } from "../../packages/contracts/src/memory.js";
+import { campaignEmbeddingConfigSchema, campaignEmbeddingConfigResponseSchema, MAX_MEMORY_CONTEXT_BUDGET_TOKENS, memoryContextQuerySchema } from "../../packages/contracts/src/memory.js";
 
 describe("Chronicle memory construction", () => {
-  it("defaults campaign embeddings to the standard Nomic model", () => {
-    const config = campaignEmbeddingConfigSchema.parse({ enabled: false });
-    expect(config.model).toBe(DEFAULT_EMBEDDING_MODEL);
-    expect(config.model).toBe("text-embedding-nomic-embed-text-v1.5");
-  });
-
-  it("allows the API to resolve an enabled campaign's provider fallback", () => {
-    const config = campaignEmbeddingConfigSchema.parse({ enabled: true });
-    expect(config.providerProfileId).toBeNull();
-    expect(config.model).toBe(DEFAULT_EMBEDDING_MODEL);
-    expect(config.documentPrefix).toBeNull();
-    expect(config.queryPrefix).toBeNull();
+  it("requires an explicit profile and model for new semantic retrieval settings", () => {
+    expect(campaignEmbeddingConfigSchema.parse({})).toMatchObject({ enabled: false, providerProfileId: null, model: "" });
+    const profile = { enabled: true, providerProfileId: crypto.randomUUID() };
+    for (const input of [{ enabled: true, model: "embed" }, profile, { ...profile, model: " " }, { ...profile, model: "@preset/story" }]) {
+      expect(campaignEmbeddingConfigSchema.safeParse(input).success).toBe(false);
+      expect(campaignEmbeddingConfigResponseSchema.safeParse(input).success).toBe(true);
+    }
+    expect(campaignEmbeddingConfigSchema.parse({ ...profile, model: " embed " })).toMatchObject({ ...profile, model: "embed" });
   });
 
   it("clamps oversized provider-derived context budgets at the API boundary", () => {

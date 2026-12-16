@@ -117,6 +117,8 @@ export interface ChronicleChunkJobStatePort {
 
 /** Parent reads stay bounded and ordered by (ordinal,id) inside the claimed scope. */
 export interface ChronicleChunkParentPort {
+  /** Fence each outgoing batch and retry against the live claim and campaign selection. */
+  canEmbed(scope: ChronicleChunkLeaseScope, providerProfileId: string, model: string): Promise<boolean>;
   loadForClaim(
     scope: ChronicleChunkLeaseScope,
     request: ChronicleWorkerRetrievalRequest,

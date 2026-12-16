@@ -26,7 +26,8 @@ import {
   defaultProviderTransport,
   type ProviderTransport
 } from "./provider-transport.js";
-import { reportedProviderCost } from "./provider-usage.js";
+import { reportedProviderCost, reportedTokenCount } from "./provider-usage.js";
+import { EmbeddingBatchError } from "../../domain/src/chronicle-embedding-capabilities.js";
 import {
   cancelSogniGeneration,
   pollSogniGeneration,
@@ -290,6 +291,7 @@ const PROVIDER_RESPONSE_FAILURE_REASONS: readonly Readonly<{
 ];
 
 const CHRONICLE_EXECUTION_FAILURE_REASONS = new Map<string, string>([
+  ["Embedding provider returned invalid result indices.", "embedding_result_indices_invalid"],
   ["Embedding provider context window cannot provide a positive input capacity.", "embedding_input_capacity_invalid"],
   ["Chronicle chunk parent total changed during resumed work.", "chunk_parent_total_changed_on_resume"],
   ["Chronicle chunk indexing is no longer enabled for this campaign.", "chunk_indexing_disabled"],
@@ -595,24 +597,37 @@ export async function callEmbeddingProvider(
     body: JSON.stringify({ model: profile.model, input: inputs })
   }, transport);
   const data = await checkedJson(response, profile, "embedding generation", url);
-  const rows = Array.isArray(data.data) ? [...data.data].sort((left: any, right: any) => Number(left?.index || 0) - Number(right?.index || 0)) : [];
-  if (rows.length !== inputs.length) throw new Error(`Embedding provider returned ${rows.length} vectors for ${inputs.length} inputs.`);
-  const embeddings = rows.map((row: any, index: number) => {
-    if (!Array.isArray(row?.embedding) || !row.embedding.length) throw new Error(`Embedding result ${index} did not contain a vector.`);
-    const vector = row.embedding.map(Number);
-    if (vector.some((value: number) => !Number.isFinite(value))) throw new Error(`Embedding result ${index} contained a non-finite value.`);
-    if (vector.length > 16_000) throw new Error(`Embedding result ${index} exceeded the supported dimensionality.`);
-    return vector;
-  });
-  const dimensions = embeddings[0]?.length || 0;
-  if (embeddings.some((embedding) => embedding.length !== dimensions)) throw new Error("Embedding provider returned vectors with inconsistent dimensions.");
-  return {
-    embeddings,
-    model: String(data.model || profile.model),
-    responseId: String(data.id || ""),
-    usage: { inputTokens: Number(data.usage?.prompt_tokens || 0), totalTokens: Number(data.usage?.total_tokens || 0) },
-    reportedCost: reportedProviderCost(data.usage)
+  const billing = {
+    responseId: typeof data?.id === "string" ? data.id : "",
+    usage: {
+      inputTokens: reportedTokenCount(data?.usage?.prompt_tokens) ?? 0,
+      totalTokens: reportedTokenCount(data?.usage?.total_tokens) ?? 0
+    },
+    reportedCost: reportedProviderCost(data?.usage)
   };
+  const rejected = (message: string) => new EmbeddingBatchError(message, billing);
+  // All supported embedding endpoints use indexed results. Never guess positional association.
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  if (rows.length !== inputs.length) throw rejected(`Embedding provider returned ${rows.length} vectors for ${inputs.length} inputs.`);
+  const embeddings: number[][] = new Array(inputs.length);
+  for (const row of rows) {
+    const index = row?.index;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= inputs.length || embeddings[index] !== undefined) {
+      throw rejected("Embedding provider returned invalid result indices.");
+    }
+    const vector = row.embedding;
+    if (!Array.isArray(vector) || !vector.length) throw rejected(`Embedding result ${index} did not contain a vector.`);
+    if (vector.length > 16_000) throw rejected(`Embedding result ${index} exceeded the supported dimensionality.`);
+    if (!vector.every(Number.isFinite)) throw rejected(`Embedding result ${index} contained a non-finite value.`);
+    embeddings[index] = vector;
+  }
+  const dimensions = embeddings[0]?.length || 0;
+  if (embeddings.some((embedding) => embedding.length !== dimensions)) throw rejected("Embedding provider returned vectors with inconsistent dimensions.");
+  const configuredDimensions = profile.configuration?.embeddingDimensions;
+  if (typeof configuredDimensions === "number" && dimensions !== configuredDimensions) {
+    throw rejected("Embedding response dimensions do not match the configured capability.");
+  }
+  return { ...billing, embeddings, model: String(data.model || profile.model) };
 }
 
 export async function callImageProvider(

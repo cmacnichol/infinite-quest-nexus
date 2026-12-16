@@ -14,6 +14,7 @@ import { runGenerationJob } from "../helpers/generation-worker-harness.js";
 import { runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/archive-io.js";
 import type { RuntimeConfig } from "../../packages/database/src/config.js";
+import { LEXICAL_NO_PROVIDER_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
 import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 import {
   campaignListResponseSchema,
@@ -31,24 +32,6 @@ const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
 const secureGeneratedStagingIt = supportsSecureGeneratedArchiveStaging() ? it : it.skip;
 const credentialSecret = "integration-test-credential-secret";
-const lexicalTextFallbackAudit = {
-  auditVersion: "chronicle-retrieval-audit-v1",
-  configuredImplementation: "legacy_hybrid",
-  effectiveImplementation: "legacy_hybrid",
-  effectiveMode: "lexical_only",
-  fallbackCode: "semantic_retrieval_unavailable",
-  provider: {
-    resolutionSource: "text_fallback",
-    resolvedRole: "text",
-    providerType: "openai_compatible",
-    model: "deterministic-mock"
-  },
-  queryVectorPath: "provider_only",
-  providerCallOutcome: "failed",
-  queryEmbeddingRequests: 1,
-  queryCacheHits: 0,
-  queryCacheMisses: 1
-} as const;
 
 function makeConfig(databaseUrl: string): RuntimeConfig {
   return {
@@ -313,7 +296,7 @@ integration("gameplay: complete Story Engine & Story Player API integration", ()
       id: job.id,
       campaignId,
       status: "completed",
-      chronicleRetrieval: lexicalTextFallbackAudit
+      chronicleRetrieval: LEXICAL_NO_PROVIDER_AUDIT
     });
 
     // 6. Verify that the turn list now contains the generated turn with structured choices and trackers
@@ -330,7 +313,7 @@ integration("gameplay: complete Story Engine & Story Player API integration", ()
     expect(latestTurn).toMatchObject({
       inputMode: "action",
       inputModeSource: "explicit",
-      chronicleRetrieval: lexicalTextFallbackAudit
+      chronicleRetrieval: LEXICAL_NO_PROVIDER_AUDIT
     });
 
     const campaignList = await app.inject({ method: "GET", url: "/api/v1/campaigns" });
@@ -370,7 +353,7 @@ integration("gameplay: complete Story Engine & Story Player API integration", ()
       id: appendJob.id,
       campaignId,
       status: "completed",
-      chronicleRetrieval: lexicalTextFallbackAudit
+      chronicleRetrieval: LEXICAL_NO_PROVIDER_AUDIT
     });
 
     const replacement = await app.inject({

@@ -459,7 +459,7 @@
           </header>
           <form hidden inert id="embeddingForm" class="retired-campaign-settings embedding-controls">
             <label class="toggle-field"><input id="embeddingEnabled" type="checkbox"> Enable Semantic Retrieval for this campaign</label>
-            <label title="Selects the endpoint used to create Chronicle vectors. If no embedding profile is enabled, this automatically uses the campaign's effective text provider.">Embedding provider<select id="embeddingProvider"><option value="">Choose an eligible embedding provider</option></select></label>
+            <label title="Selects the endpoint used to create Chronicle vectors. Choose a separate embedding profile and model. Without them, Chronicle uses lexical retrieval.">Embedding provider<select id="embeddingProvider"><option value="">Choose an eligible embedding provider</option></select></label>
             <label class="model-discovery-field" title="Names the embedding model sent to the selected endpoint. Refresh to load the selected provider's model inventory."><span class="field-label-row"><span>Embedding model</span><button id="discoverEmbeddingModels" class="mini-icon-button" type="button" aria-label="Refresh embedding models from endpoint" title="Refresh active and inactive models from the selected embedding endpoint">↻</button></span><input id="embeddingModel" maxlength="500" readonly role="button" aria-haspopup="dialog" aria-controls="providerModelDialog" placeholder="Click to choose an embedding model"></label>
             <details id="advancedRetrievalSettings" class="field-help">
               <summary>Advanced retrieval</summary>

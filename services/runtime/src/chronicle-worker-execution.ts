@@ -17,6 +17,7 @@ import type {
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
 import { withTransaction } from "../../../packages/database/src/pool.js";
 import { logger as applicationLogger } from "../../../packages/logger/src/index.js";
+import { EmbeddingBatchError } from "../../../packages/domain/src/chronicle-embedding-capabilities.js";
 import { ProviderResponseTooLargeError } from "../../../packages/story-engine/src/provider-response.js";
 import { providerTransportErrorDetails } from "../../../packages/story-engine/src/providers.js";
 import type { ChronicleEmbeddingProviderPort } from "./chronicle-platform-adapter.js";
@@ -54,6 +55,8 @@ function isInvalidEmbeddingResponse(error: unknown): boolean {
     || /^Embedding result \d+ did not contain a vector\.$/.test(error.message)
     || /^Embedding result \d+ contained a non-finite value\.$/.test(error.message)
     || /^Embedding result \d+ exceeded the supported dimensionality\.$/.test(error.message)
+    || error.message === "Embedding provider returned invalid result indices."
+    || error.message === "Embedding response dimensions do not match the configured capability."
     || error.message === "Embedding provider returned vectors with inconsistent dimensions.";
 }
 
@@ -141,6 +144,11 @@ async function executeChronicleClaim(
   let skipped = 0;
   while (true) {
     throwIfLeaseLost(lifecycle);
+    const current = retrieval.config;
+    if (!current.enabled || current.providerProfileId !== config.providerProfileId || current.model !== config.model
+      || current.documentPrefix !== config.documentPrefix || current.queryPrefix !== config.queryPrefix) {
+      throw new Error("Chronicle embedding configuration changed during the claimed job.");
+    }
     const memories = batchMemories(retrieval, fingerprint);
     skipped += retrieval.memories.length - memories.length;
     if (memories.length) {
@@ -149,6 +157,12 @@ async function executeChronicleClaim(
         result = await dependencies.embeddings.embed(provider, memories.map((memory) => `${prefixes.documentPrefix}${memory.content}`));
         if (result.embeddings.length !== memories.length) throw new Error("Embedding provider returned an incomplete Chronicle batch.");
       } catch (error) {
+        if (error instanceof EmbeddingBatchError && error.billing.reportedCost) {
+          await dependencies.embeddings.recordCost(pool, provider, {
+            ownerUserId: claim.ownerUserId, campaignId: claim.campaignId,
+            chronicleJobId: claim.jobId, operation: "memory_embedding"
+          }, error.billing);
+        }
         (dependencies.logger ?? applicationLogger).error({
           event: "chronicle_embedding_batch_failed",
           ...embeddingFailureDiagnostic(error),

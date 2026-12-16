@@ -165,7 +165,7 @@ describe("Chronicle inventory", () => {
     expect(docs.retrievalModes).toContain("## Turn retrieval audit");
     expect(docs.retrievalModes).toContain("`chronicleRetrieval: null`");
     expect(docs.retrievalModes).toContain("Dedicated embedding provider contributed semantic ranking");
-    expect(docs.retrievalModes).toContain("Text-role provider was explicitly used through the embedding interface");
+    expect(docs.retrievalModes).toContain("Historical turn that used the former text-role fallback. New requests require an embedding profile.");
     expect(docs.retrievalModes).toContain("Complete legacy fallback supplied the accepted prompt context");
     expect(docs.retrievalModes).toContain("No semantic rank contributed; inspect sanitized `fallbackCode`");
     expect(docs.retrievalModes).toContain("Semantic rank used cached query vectors; no live embedding call occurred");

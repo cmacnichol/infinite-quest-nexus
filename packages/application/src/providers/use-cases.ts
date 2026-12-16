@@ -204,7 +204,13 @@ export function createProviderApplication(
     resolveCandidatePreset: (candidate, slug) => dependencies.inventory.resolveCandidatePreset(candidate, slug),
     recordHealth: (record) => dependencies.health.recordHealth(record),
     resolveDirect: (request) => dependencies.resolution.resolveDirect(request),
-    resolveEmbedding: (request) => dependencies.resolution.resolveEmbedding(request),
+    resolveEmbedding: async (request) => {
+      const model = request.model?.trim();
+      if (!request.selectedProviderProfileId || !model || model.startsWith("@preset/")) {
+        return { status: "unconfigured", requestedRole: "embedding", resolvedRole: null, source: "none" };
+      }
+      return dependencies.resolution.resolveEmbedding({ ...request, model });
+    },
     listPromptLibrary: (scope) => dependencies.prompts.listPromptLibrary(scope),
     previewPrompt: (request) => dependencies.prompts.previewPrompt(request),
     savePromptOverride: (command) => dependencies.prompts.savePromptOverride(command),

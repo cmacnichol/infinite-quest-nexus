@@ -1169,16 +1169,15 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect((await pool.query("SELECT id FROM chronicle_chunk_jobs WHERE campaign_id = $1", [campaign.created.id])).rows).toEqual([]);
   });
 
-  it("auto-enables eligible campaign embedding and queues chunk indexing inside the caller-owned creation transaction", async () => {
+  it("leaves semantic retrieval off even with a default embedding profile and respects creation rollback", async () => {
     const adapters = createAdapters();
-    const provider = await pool.query<{ id: string }>(
+    await pool.query(
       `INSERT INTO provider_profiles (
          owner_user_id, name, provider_type, provider_role, base_url, default_model, is_default
        ) VALUES ($1,$2,'openai_compatible','embedding','http://provider.invalid/v1',$3,true)
        RETURNING id`,
       [ownerUserId, `Campaign embedding ${crypto.randomUUID()}`, "campaign-embedding-model"]
     );
-    const providerProfileId = provider.rows[0]!.id;
     const world = await createFixtureWorld(adapters, "Campaign embedding world");
     const version = await publishFixtureWorld(
       adapters,
@@ -1188,42 +1187,17 @@ integration("PostgreSQL world campaign repository adapters", () => {
     );
     const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Embedded campaign");
 
-    const enabled = await pool.query<{
-      embedding_enabled: boolean;
-      embedding_provider_profile_id: string;
-      embedding_model: string;
-      retrieval_implementation: string;
-      retrieval_shadow_enabled: boolean;
-      job_type: string;
-      status: string;
-    }>(
-      `SELECT config.embedding_enabled, config.embedding_provider_profile_id, config.embedding_model,
-              config.retrieval_implementation, config.retrieval_shadow_enabled,
-              job.job_type, job.status
-         FROM campaign_memory_configs config
-         JOIN chronicle_jobs job
-           ON job.campaign_id = config.campaign_id AND job.owner_user_id = config.owner_user_id
-        WHERE config.campaign_id = $1 AND config.owner_user_id = $2`,
+    const saved = await pool.query(
+      `SELECT embedding_enabled, embedding_provider_profile_id, embedding_model,
+              retrieval_implementation, retrieval_shadow_enabled,
+              (SELECT count(*)::int FROM chronicle_jobs WHERE campaign_id=$1) AS jobs,
+              (SELECT count(*)::int FROM chronicle_chunk_jobs WHERE campaign_id=$1) AS chunk_jobs
+         FROM campaign_memory_configs WHERE campaign_id=$1 AND owner_user_id=$2`,
       [campaign.created.id, ownerUserId]
     );
-    expect(enabled.rows[0]).toEqual({
-      embedding_enabled: true,
-      embedding_provider_profile_id: providerProfileId,
-      embedding_model: "campaign-embedding-model",
-      retrieval_implementation: "chunked_hybrid",
-      retrieval_shadow_enabled: true,
-      job_type: "embed_campaign",
-      status: "queued"
-    });
-    const chunkJobs = await pool.query(
-      `SELECT owner_user_id, campaign_id, job_type, status FROM chronicle_chunk_jobs WHERE campaign_id = $1`,
-      [campaign.created.id]
-    );
-    expect(chunkJobs.rows).toEqual([{
-      owner_user_id: ownerUserId,
-      campaign_id: campaign.created.id,
-      job_type: "index_memory_chunks_v2",
-      status: "queued"
+    expect(saved.rows).toEqual([{
+      embedding_enabled: false, embedding_provider_profile_id: null, embedding_model: "",
+      retrieval_implementation: "chunked_hybrid", retrieval_shadow_enabled: true, jobs: 0, chunk_jobs: 0
     }]);
 
     let rolledBackCampaignId = "";

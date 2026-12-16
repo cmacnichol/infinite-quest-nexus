@@ -94,6 +94,22 @@ describe("createChronicleClaimExecution", () => {
     expect(commitClaimBatch.mock.calls.map(([, input]) => input.total)).toEqual([2, 2]);
   });
 
+  it.each([{ enabled: false }, { providerProfileId: "other-profile" }, { model: "other-model" }, { documentPrefix: "different: " }])(
+    "stops before dispatching the next page after a selection change %j", async (change) => {
+      const next = firstPage();
+      const loadForClaim = vi.fn().mockResolvedValue({ ...next, config: { ...next.config, ...change } });
+      const embed = vi.fn().mockResolvedValue({ embeddings: [[1]], responseId: "first", usage: {}, reportedCost: null });
+      const commitClaimBatch = vi.fn().mockResolvedValue(true);
+      const execution = createChronicleClaimExecution({} as never, dependencies({
+        retrieval: { loadForClaim }, batches: { commitClaimBatch },
+        embeddings: { load: vi.fn().mockResolvedValue(provider), fingerprint: vi.fn().mockResolvedValue("fingerprint"), embed, recordHealth: vi.fn() }
+      }));
+      await expect(execution.execute(claim, firstPage("next"))).rejects.toThrow("configuration changed");
+      expect(embed).toHaveBeenCalledTimes(1);
+      expect(commitClaimBatch).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it("stops immediately when the guarded batch commit reports a lost lease", async () => {
     const loadForClaim = vi.fn();
     const embed = vi.fn().mockResolvedValue({ embeddings: [[0.1]], responseId: "response", usage: {}, reportedCost: null });
