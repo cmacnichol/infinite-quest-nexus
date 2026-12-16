@@ -17,6 +17,7 @@ import {
   type ProviderRole,
   type PromptScope
 } from "../../../packages/application/src/providers/index.js";
+import { castFactPolicyOutputSchemaVersion, preferredCastVerification } from "../../../packages/contracts/src/campaign-cast-discovery.js";
 import { TRACKING_PROVIDER_TYPES } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { normalizeTextSelection, selectionCompatibilityId } from "../../../packages/contracts/src/provider-selection.js";
 import { modelAdvisories } from "../../../packages/contracts/src/provider-profile-view.js";
@@ -187,8 +188,9 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
         ...identity, providerType, adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming: false
       }) }));
     const verified = candidates.filter(row => row.result.status === "verified" && row.result.verification);
-    const { schema, result } = verified.find(row => originalProviderSchemaVersion(row.schema.version) === "cast-discovery-v2")
-      ?? verified[0] ?? candidates.find(row => row.result.reason === "expired") ?? candidates[0]!;
+    const preferred = preferredCastVerification(policy => verified.find(row =>
+      originalProviderSchemaVersion(row.schema.version) === castFactPolicyOutputSchemaVersion[policy]));
+    const { schema, result } = preferred ?? candidates.find(row => row.result.reason === "expired") ?? candidates[0]!;
     operations.push(capabilityOperation(operation, false, schema, { ...result, reason: explain(result.reason, operation, false) }));
   }
   return { version: 1 as const, model, expectedRegistryDigest: capabilities.registryDigest,

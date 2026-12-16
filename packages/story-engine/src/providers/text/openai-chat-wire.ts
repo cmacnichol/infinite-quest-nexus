@@ -1,6 +1,6 @@
 import { resolveChatCompletions } from "../../../../contracts/src/chat-completions.js";
 import {
-  FIRST_TEXT_DIALECT_REVISION, textProviderCapabilities, type TextDialectRevision, type TextProviderCapabilities
+  COMPATIBLE_CHAT_DIALECT_REVISION, FIRST_TEXT_DIALECT_REVISION, textProviderCapabilities, type TextDialectRevision, type TextProviderCapabilities
 } from "../../../../contracts/src/text-provider-capabilities.js";
 import { headers, lmStudioRoot, openAiRoot } from "../../provider-http.js";
 import { crossTurnInputPrefix } from "../../prompt.js";
@@ -14,7 +14,7 @@ const FIRST_REVISION_FIELDS: ChatCompletionsFields = { tokenLimitField: "max_tok
 
 /** The token-limit field and the stream usage option a request of this type and revision writes. */
 function chatCompletionsFields(profile: { providerType: string; configuration?: Record<string, unknown> }, revision: TextDialectRevision) {
-  if (profile.providerType === "openai_compatible" && revision >= 5) return resolveChatCompletions(profile.configuration);
+  if (profile.providerType === "openai_compatible" && revision >= COMPATIBLE_CHAT_DIALECT_REVISION) return resolveChatCompletions(profile.configuration);
   const fields = revision === FIRST_TEXT_DIALECT_REVISION ? FIRST_REVISION_FIELDS
     : textProviderCapabilities(profile.providerType)?.chatCompletions ?? FIRST_REVISION_FIELDS;
   return { ...fields, instructionRole: "system", sampling: true, jsonObject: true };

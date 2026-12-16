@@ -974,6 +974,7 @@ for (const surface of ["legacy", "next"] as const) test(`starting another scan f
   const old = { id: candidateId, fromTurn: 1, throughTurn: 1, completeTurns: 0, failedTurns: 1, firstFailedTurn: 1, pendingReviewCount: 0, status: "failed" };
   const next = { ...old, id: versionId, failedTurns: 0, firstFailedTurn: null, status: "queued" };
   let latest = old.id, previews = 0;
+  const starts: unknown[] = [];
   await page.route("**/cast/scans**", route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/preview") && ++previews === 2) return route.fulfill({ status: 503,
@@ -982,7 +983,12 @@ for (const surface of ["legacy", "next"] as const) test(`starting another scan f
       estimatedChunkRequests: 1, completedChunkReceipts: 0, completedTurns: 0, manualScanTurns: [],
       providerProfileId: versionId, selection: { kind: "model", modelId: "fixture" } } });
     if (path.endsWith("/scans")) {
-      if (route.request().method() === "POST") { latest = next.id; return route.fulfill({ json: next }); }
+      if (route.request().method() === "POST") {
+        starts.push(route.request().postDataJSON());
+        if (starts.length === 1) return route.abort("connectionreset");
+        latest = next.id;
+        return route.fulfill({ json: next });
+      }
       return route.fulfill({ json: { scan: latest === old.id ? old : next, capabilities: { castBackfill: true } } });
     }
     const scan = path.includes(old.id) ? old : next;
@@ -1004,7 +1010,11 @@ for (const surface of ["legacy", "next"] as const) test(`starting another scan f
   await expect(button("Start scan")).toHaveCount(0);
   await button("Preview scan").click();
   await button("Start scan").click();
+  await expect(dialog).toContainText("Could not update the scan");
+  await button("Start scan").click();
   await expect(dialog.getByRole("heading", { name: "Scan queued" })).toBeVisible();
+  expect(starts).toHaveLength(2);
+  expect(starts[1]).toEqual(starts[0]);
   next.status = "running";
   await button("Refresh scan").click();
   await expect(dialog.getByRole("heading", { name: "Scan running" })).toBeVisible();

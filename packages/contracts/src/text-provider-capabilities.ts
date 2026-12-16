@@ -192,8 +192,11 @@ export function acceptsResponseContractsV1(providerType: string): providerType i
 export const TEXT_DIALECT_REVISIONS = [1, 2, 3, 4, 5] as const;
 export type TextDialectRevision = (typeof TEXT_DIALECT_REVISIONS)[number];
 
-/** The bytes written before revisions were recorded. A job or caller that states no revision gets this one. */
+/** The bytes written before revisions were recorded. Applies when both a revision and compatible Chat settings are absent. */
 export const FIRST_TEXT_DIALECT_REVISION: TextDialectRevision = 1;
+
+/** Unversioned direct plans with explicit Chat settings must replay as originally prepared. */
+export const COMPATIBLE_CHAT_DIALECT_REVISION: TextDialectRevision = 5;
 
 /**
  * The revision frozen on a new job. Revision 2 writes the Chat Completions fields each type declares in

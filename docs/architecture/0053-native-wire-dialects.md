@@ -69,7 +69,7 @@ The new Story version appends tracker encoding instructions that override the de
 
 ### Compatible Chat presets
 
-An OpenAI-compatible Story profile can explicitly select Modern or Legacy. An absent preset retains Legacy bytes. Revision 5 freezes the resolved fields in the generation context and in direct-model route bases and derived plans. Migration `0163_compatible_chat_settings` accepts only the complete typed snapshot on model routes. It leaves historical rows and hashes intact. Direct calls with an explicit preset use the current dialect unless a revision is already pinned. Revisions 1 through 4 ignore profile changes to these fields.
+An OpenAI-compatible Story profile can explicitly select Modern or Legacy. An absent preset retains Legacy bytes. Revision 5 freezes the resolved fields in the generation context and in direct-model route bases and derived plans. Migration `0163_compatible_chat_settings` accepts only the complete typed snapshot on model routes. It leaves historical rows and hashes intact. Direct calls with an explicit Chat preset and no revision use revision 5, even if new jobs later use another revision. Revisions 1 through 4 ignore profile changes to these fields.
 
 Schema evidence includes the effective Chat settings. Legacy defaults keep the original identity. A changed wire needs matching probe records. The editor offers setup shortcuts based on the operator's knowledge of the server. Model inventories supply no reliable software identifier, so Nexus never infers software from a model name, address or provider label. See [compatible Chat settings](../installation/provider-configuration.md#compatible-chat-settings).
 

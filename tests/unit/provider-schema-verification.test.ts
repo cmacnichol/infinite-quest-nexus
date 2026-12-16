@@ -56,21 +56,25 @@ describe("schema verification file", () => {
       expect(() => load(file([invalid]))).toThrow("invalid");
     }
   });
-  it.each([
+  it.each((["openai", "openai_compatible", "openrouter"] as const).flatMap(providerType => [
     { versions: [0], policy: "strict", selected: 0 }, { versions: [1], policy: "sentence_v2", selected: 1 },
-    { versions: [0, 1], policy: "sentence_v2", selected: 1 }, { versions: [], policy: null, selected: null }
-  ])("prepares the strongest verified native tracking policy for $versions", async ({ versions, policy, selected }) => {
-    const schemas = openAiOutputSchemaVersions("cast_discovery"), model = "gpt-4o";
-    const registry = load(file(versions.map(index => ({ ...valid, version: 2, providerType: "openai", providerRoutingSlugs: [],
+    { versions: [0, 1], policy: "sentence_v2", selected: 1 }, { versions: [], policy: null, selected: null },
+    { versions: [0, 1], policy: null, selected: null, historical: true }
+  ].map(row => ({ historical: false, ...row, providerType }))))("prepares $providerType tracking for $versions (historical $historical)", async ({ versions, policy, selected, providerType, historical }) => {
+    const schemas = providerType === "openai" ? openAiOutputSchemaVersions("cast_discovery")
+      : [getProviderOutputSchemaV2("cast_discovery"), getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v2")];
+    const model = providerType === "openrouter" ? "openai/gpt-4o" : "gpt-4o";
+    const registry = load(file(versions.map(index => ({ ...valid, version: 2, providerType, providerRoutingSlugs: providerType === "openrouter" ? ["openai"] : [],
+      ...(providerType === "openai_compatible" ? { visibleAnswer: true } : {}),
       routeConfigHash: capabilityRouteConfigHash({}), model, adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery",
-      schemaHash: schemas[index]!.schemaHash, castEvidence: true }))));
+      schemaHash: schemas[index]!.schemaHash, ...(historical ? {} : { castEvidence: true }) }))));
     const id = "11111111-1111-4111-8111-111111111111";
     const prepare = () => prepareCastDiscoveryExecution({ ownerUserId: id,
-      execution: { id, name: "Fixture", providerRole: "text", providerType: "openai", model,
+      execution: { id, name: "Fixture", providerRole: "text", providerType, model,
         contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0.2, requestTimeoutMs: 120000, configuration: {},
         executionRevision: "revision", authorityRevision: "authority", endpointIdentity: digest,
         textSelection: { kind: "model", modelId: model }, async execute() { throw new Error("Unexpected paid call"); } },
-      ports: { async resolvePreset() { throw new Error("Unexpected preset"); }, async discoverModels() { return [{ id: model }]; } },
+      ports: { async resolvePreset() { throw new Error("Unexpected preset"); }, async discoverModels() { return [{ id: model, responseFormatAdvertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: now } }]; } },
       responseFormatCapabilities: createProviderResponseFormatCapabilities({ ...registry, now: () => Date.parse(now) }) });
     if (selected === null) {
       await expect(prepare()).rejects.toThrow();
