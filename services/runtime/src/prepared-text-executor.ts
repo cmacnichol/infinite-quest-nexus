@@ -1,3 +1,4 @@
+import { isContinuityReviewReservation } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   assertDirectResponseContractRouteBasisAuthority,
@@ -219,7 +220,9 @@ export function createPreparedTextExecutor(input: Readonly<{
             requestTimeoutMs: Math.max(1_000, requestTimeoutMs)
           });
           // Whole reviewer responses have no chunk callback. Capture output before checkpoint attestation.
-          if (!onChunk && execution.operation === "story_continuity_review" && value.content) await attempt.onOutput(value.content);
+          if (current.providerType === "anthropic" && !onChunk && execution.operation === "story_continuity_review"
+            && execution.logicalReservation?.kind === "story" && isContinuityReviewReservation(execution.logicalReservation.invocationId)
+            && value.content) await attempt.onOutput(value.content);
           return value;
         }
         });

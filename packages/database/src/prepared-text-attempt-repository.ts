@@ -1,4 +1,4 @@
-import { continuityReviewCheckpointSchema } from "../../application/src/memory/continuity-review-checkpoint.js";
+import { continuityReviewCheckpointSchema, continuityReviewReservationId, isContinuityReviewReservation } from "../../application/src/memory/continuity-review-checkpoint.js";
 import { continuityReviewExecutionSnapshotSchema } from "../../contracts/src/continuity-review-execution.js";
 import { sha256Hex } from "../../contracts/src/hash.js";
 import { manifestRoutingSchema } from "../../contracts/src/manifest-routing.js";
@@ -203,7 +203,7 @@ async function liveReviewer(client: DatabaseClient, value: Extract<LogicalReserv
   const active = review.attempts?.at(-1);
   if (!active || active.reservationStatus !== "dispatched" || active.outcome !== null || active.cycleId !== review.cycleId
     || active.requestHash !== review.reviewRequestHash
-    || value.invocationId !== `continuity-review:${active.route}:${review.bindingHash}${review.cycleId ? `:${review.cycleId}` : ""}`) return null;
+    || value.invocationId !== continuityReviewReservationId(active.route, review.bindingHash, review.cycleId)) return null;
   const route = execution.data[active.route];
   if (route?.providerType !== "anthropic" || route.routeBasis.credentialReference !== row.provider_profile_id
     || route.routeBasis.candidates[0]?.modelId !== (pending ? pending.candidate.modelId : row.requested_model)
@@ -241,7 +241,7 @@ async function hasLiveReservation(client: DatabaseClient, value: LogicalReservat
     return Boolean(result.rows[0]);
   }
   if (value.kind === "story") {
-    if (value.invocationId.startsWith("continuity-review:")) return Boolean(await liveReviewer(client, value, pending));
+    if (isContinuityReviewReservation(value.invocationId)) return Boolean(await liveReviewer(client, value, pending));
     const result = await client.query(
       `SELECT 1 FROM generation_jobs job
         WHERE job.id=$1 AND job.owner_user_id=$2 AND job.lease_owner=$3
@@ -332,7 +332,7 @@ async function lockCampaignCostAttribution(
   );
   if (!lockedCampaign.rows[0]) return null;
   if (reservation.kind === "story") {
-    if (reservation.invocationId.startsWith("continuity-review:")) {
+    if (isContinuityReviewReservation(reservation.invocationId)) {
       const reviewer = await liveReviewer(client, reservation, undefined, true);
       return reviewer?.campaign_id === campaignId && reviewer.provider_profile_id === providerProfileId ? {
         campaignId, providerProfileId, providerType: profile.rows[0].provider_type,

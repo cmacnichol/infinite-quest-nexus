@@ -9,6 +9,13 @@ const mode = process.env.VITE_UI_COMPONENTS === "web-awesome" ? "web-awesome" : 
 const folder = "test-results/review-assets/settings-panel";
 const fixture = quietLeafApiPayloads();
 const template = { ...PROMPT_TEMPLATE_CATALOG.story_system, effectiveSource: "shipped", effectiveContent: "Fixture instructions." };
+async function selectCustomModel(page: Page, model: string) {
+  await page.locator("#providerDefaultModel").click();
+  await expect(page.locator("#providerModelFilter")).toBeFocused();
+  await page.locator("#providerCustomModel").fill(model);
+  await page.locator("#applyCustomProviderModel").click();
+}
+
 async function api(page: Page) {
   const requests: string[] = [];
   const writes: Record<string, unknown>[] = [];
@@ -178,10 +185,7 @@ test(`${mode} enters, edits and clears model prices on an Anthropic profile`, as
   await page.locator("#providerTrackingConcurrency").fill("2");
   await page.locator("#providerAdvancedSettings > summary").click();
   await page.locator("#providerApiKey").fill("local-fixture-key");
-  await page.locator("#providerDefaultModel").click();
-  await expect(page.locator("#providerModelFilter")).toBeFocused();
-  await page.locator("#providerCustomModel").fill("fixture-model");
-  await page.locator("#applyCustomProviderModel").click();
+  await selectCustomModel(page, "fixture-model");
   await expect(page.locator("#providerModelDialog")).toBeHidden();
   // A new row starts with the default model.
   await page.getByRole("button",{name:"Add model price"}).click();
@@ -246,10 +250,7 @@ test(`${mode} keeps Anthropic rates out of a new OpenAI profile when switching p
   await page.locator("#providerType").selectOption("openai");
   await expect(prices.getByLabel("5m cache write per 1M tokens")).toHaveCount(0);
   await page.locator("#providerName").fill("OpenAI fixture");
-  await page.locator("#providerDefaultModel").click();
-  await expect(page.locator("#providerModelFilter")).toBeFocused();
-  await page.locator("#providerCustomModel").fill("gpt-4o");
-  await page.locator("#applyCustomProviderModel").click();
+  await selectCustomModel(page, "gpt-4o");
   await add.click();
   await prices.getByLabel("Input per 1M tokens").fill("1");
   await prices.getByLabel("Output per 1M tokens").fill("2");

@@ -2113,6 +2113,17 @@ describe("Anthropic Messages", () => {
     const priced = (prices: Record<string, unknown>): TextProviderProfile => ({ ...anthropic, configuration: { modelPrices: prices } });
     const cached = message({ usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 5 } });
 
+    it.each(["other-model", "claude-test-model-other"])("omits calculated charges for the unrelated model %s", async model => {
+      const profile = priced({ "claude-test-model": price });
+      const unpriced = await callTextProvider(profile, request, answer(message({ model })));
+      expect(unpriced.reportedCost).toBeNull();
+      expect(unpriced.returnedModel).toBe(model);
+      const explicit = await callTextProvider(profile, request, answer(message({ model, usage: { ...message().usage, cost: 0.01 } })));
+      expect(explicit.reportedCost).toEqual({ amount: "0.01", currency: "USD" });
+      await expect(callTextProvider(profile, request, answer(message({ model, stop_reason: "refusal" }))))
+        .rejects.not.toHaveProperty("observedReportedCost", expect.anything());
+    });
+
     it("prices both reported Anthropic write lifetimes even when the request has no marker", async () => {
       const usage = { ...cached.usage, cache_creation: { ephemeral_5m_input_tokens: 60, ephemeral_1h_input_tokens: 30 } };
       const result = await callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ usage })));

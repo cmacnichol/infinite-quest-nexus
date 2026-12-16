@@ -8,7 +8,7 @@ import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
 import { ensureStartingCharacterCastRow } from "./campaign-cast-repository.js";
 import { assertPointOfViewCharacter, POINT_OF_VIEW_UNAVAILABLE_MESSAGE, PointOfViewError, pointOfViewRecoveryMetadata } from "./point-of-view-repository.js";
 import { enqueueCastDiscoveryWithClient, type CastDiscoveryExecution } from "./campaign-cast-job-repository.js";
-import { assertContinuityReviewCommit, assertGenerationReviewAcceptance, bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, type ContinuityReviewCheckpoint } from "../../application/src/memory/continuity-review-checkpoint.js";
+import { assertContinuityReviewCommit, assertGenerationReviewAcceptance, bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, type ContinuityReviewCheckpoint } from "../../application/src/memory/continuity-review-checkpoint.js";
 import { generationReviewCheckpointSchema, generationReviewFindingsHash, type GenerationReviewCheckpoint } from "../../application/src/generation/review-checkpoint.js";
 import type { GenerationFailureDiagnostic } from "../../contracts/src/generation-review.js";
 import { storyMemoryPolicySnapshotSchema, castContextVersionForProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
@@ -235,7 +235,7 @@ async function completedReviewerPhysicalAttempt(
        FROM prepared_text_physical_attempts
       WHERE owner_user_id=$1 AND logical_kind='story' AND logical_reservation->>'generationJobId'=$2
         AND logical_reservation->>'invocationId'=$3`, [
-    scope.ownerUserId, scope.jobId, `continuity-review:${routeName}:${review.data.bindingHash}${review.data.cycleId ? `:${review.data.cycleId}` : ""}`
+    scope.ownerUserId, scope.jobId, continuityReviewReservationId(routeName, review.data.bindingHash, review.data.cycleId)
   ]);
   const attempt = result.rows[0];
   const semanticOutcome = review.data.verdict !== "unavailable";

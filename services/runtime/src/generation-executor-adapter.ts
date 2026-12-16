@@ -3,7 +3,7 @@ import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../
 import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
 import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
-import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
+import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
 import { estimateContinuityReviewPlanningTokens, prepareContinuityRepair, prepareContinuityReview, validatePreparedContinuityReviewResult, continuityReviewUnavailableReason, ContinuityReviewAttemptError } from "./story-continuity-review-adapter.js";
 import { continuityReviewAttemptOutcomeSchema } from "../../../packages/contracts/src/generation-review.js";
@@ -2181,10 +2181,6 @@ export function completeContinuityReviewTechnicalFailure(checkpoint: ContinuityR
 /** Initial frozen reviewer reservations retain Task 3's identity. A validated
  * technical Retry is a separately bounded cycle and therefore cannot collide
  * with its already-completed physical attempt. */
-function continuityReviewReservationId(route: "primary" | "fallback", bindingHash: string, cycleId?: string): string {
-  return `continuity-review:${route}:${bindingHash}${cycleId ? `:${cycleId}` : ""}`;
-}
-
 export function createGenerationExecutor(
   dependencies: GenerationExecutorDependencies
 ): GenerationExecutor {

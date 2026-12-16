@@ -10,6 +10,12 @@ export const reviewBindingSchema = z.object({
 }).strict();
 export type ReviewBinding = Readonly<z.infer<typeof reviewBindingSchema>>;
 export function reviewBindingHash(binding: ReviewBinding): string { return sha256Hex(canonicalEvidenceJson(reviewBindingSchema.parse(binding))); }
+const reviewerPrefix = "continuity-review:";
+export function isContinuityReviewReservation(id: string): boolean { return id.startsWith(reviewerPrefix); }
+export function continuityReviewReservationId(route: "primary" | "fallback", bindingHash: string, cycleId?: string): string {
+  return `${reviewerPrefix}${route}:${bindingHash}${cycleId ? `:${cycleId}` : ""}`;
+}
+
 const continuityReviewCheckpointBase = {
   mode: z.enum(["observe", "enforce"]), binding: reviewBindingSchema, bindingHash: hash,
   status: z.enum(["dispatched", "completed"]), verdict: z.enum(["pass", "conflict", "uncertain", "unavailable"]),
@@ -170,6 +176,7 @@ export function assertContinuityReviewCommit(mode: "off" | "observe" | "enforce"
 export function bindManifestToProducingRequest(value: GenerationEvidenceManifest, requestBody: string): GenerationEvidenceManifest {
   const manifest = generationEvidenceManifestSchema.parse(value);
   const wire = JSON.parse(requestBody) as Record<string, unknown>;
+  const nativeMessages = (wire.output_config as { format?: { type?: unknown } } | undefined)?.format?.type === "json_schema";
   const inputs: string[] = typeof wire.input === "string" ? [wire.input] : [];
   if (Array.isArray(wire.messages)) for (const message of wire.messages) {
     if (message?.role !== "user") continue;
@@ -177,7 +184,7 @@ export function bindManifestToProducingRequest(value: GenerationEvidenceManifest
     if (typeof content === "string") inputs.push(content);
     // The cache breakpoint splits one user envelope into two consecutive text blocks.
     // Never join across messages or skip an intervening non-text block.
-    else if (Array.isArray(content) && content.length === 2 && content[0]?.cache_control?.type === "ephemeral"
+    else if (nativeMessages && Array.isArray(content) && content.length === 2 && content[0]?.cache_control?.type === "ephemeral"
       && content.every(block => block?.type === "text" && typeof block.text === "string")) {
       inputs.push(content[0].text + content[1].text);
     }
