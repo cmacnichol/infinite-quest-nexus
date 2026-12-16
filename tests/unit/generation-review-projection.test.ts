@@ -23,7 +23,7 @@ function projectConflict(...findings: unknown[]) {
       version: 1, reviewId, revision: 1, state: "pending", stage: "continuity", candidateScope: "final",
       reasons: ["narrative_conflict"], canKeep: true, canRetry: true
     },
-    candidate: { narration: "Mara enters the sealed archive.", choices: ["Wait."] },
+    candidate: { narration: "Mara enters the sealed archive.\nShe stops.", choices: ["Wait."] },
     continuityReview: { version: "story-continuity-review-v1", verdict: "conflict", findings }
   });
 }
@@ -38,7 +38,7 @@ describe("generation review public projection", () => {
     ["/choices/3", "a proposed choice"],
     ["/custom_action_suggestion", "the suggested action"],
     ["/image_prompt", "the proposed illustration prompt"],
-    ["/tracker_updates/2/value", "a proposed tracker change"]
+    ["/tracker_updates/2/value", "a proposed Game Tracker change"]
   ])("describes a conflict in %s without quoting private fields", (path, label) => {
     const detail = projectConflict(contradiction(path));
     expect(detail.findings).toEqual([{ code: "narrative_conflict", message: `Possible character-detail contradiction in ${label}.` }]);
@@ -62,11 +62,11 @@ describe("generation review public projection", () => {
       contradiction("/continuity_summary"),
       contradiction("/canonical_facts/1"),
       contradiction("/narration", "PRIVATE_WRONG_QUOTE"),
-      contradiction("/narration", "Mara"),
+      contradiction("/narration", "Mara enters the sealed archive.\nShe stops."),
       contradiction("/canonical_facts/2")
     );
     expect(detail.findings.map(finding => finding.message)).toEqual([
-      "Possible character-detail contradiction in “Mara”.",
+      "Possible character-detail contradiction in “Mara enters the sealed archive.\nShe stops.”.",
       "Possible character-detail contradiction in the proposed continuity summary.",
       "Possible character-detail contradiction in a proposed fact."
     ]);

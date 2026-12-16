@@ -148,6 +148,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     await page.locator(ui.submit).click();
     await expect(page.getByText(/schema verification for continuity review/).first()).toBeVisible();
     await expect(page.locator(ui.draft)).toHaveValue("Follow the blue lantern.");
+    await page.getByText(/schema verification for continuity review/).first().scrollIntoViewIfNeeded();
     await captureEvidence(page, { path: `test-results/openrouter-414/${surface}.png` });
   });
 

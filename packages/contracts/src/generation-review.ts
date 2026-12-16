@@ -274,7 +274,7 @@ const continuityFields = [
   [/^\/choices\/[0-3]$/u, "a proposed choice"],
   [/^\/custom_action_suggestion$/u, "the suggested action"],
   [/^\/image_prompt$/u, "the proposed illustration prompt"],
-  [/^\/tracker_updates\/(?:0|[1-9]\d?|1\d\d)\/(?:name|value)$/u, "a proposed tracker change"]
+  [/^\/tracker_updates\/(?:0|[1-9]\d?|1\d\d)\/(?:name|value)$/u, "a proposed Game Tracker change"]
 ] as const;
 
 function continuityMessage(category: string, location: string): string {
@@ -288,7 +288,7 @@ const publicFieldMessages = new Set(Object.values(continuityCategoryLabels).flat
 /** Revalidate projected messages before sending a detail to the browser. */
 export function isPublicContinuityMessage(message: string, narration: string): boolean {
   if (publicFieldMessages.has(message)) return true;
-  const match = /^Possible ([a-z-]+) contradiction in “(.+)”\.$/u.exec(message);
+  const match = /^Possible ([a-z-]+) contradiction in “(.+)”\.$/su.exec(message);
   return !!match && Object.values(continuityCategoryLabels).some(label => label === match[1]) && narration.includes(match[2]!);
 }
 
