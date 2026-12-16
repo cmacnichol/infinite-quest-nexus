@@ -32,6 +32,13 @@ import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 export const providerTypeSchema = z.enum(["lmstudio", "openrouter", "manifest", "openai_compatible", "sogni", "sogni_sdk", "anthropic", "openai"]);
 export const providerRoleSchema = z.enum(["text", "image", "embedding", "intent"]);
 
+/** Only suggest budgets on creation. Explicit limits and saved profiles take precedence. */
+export function providerTokenDefaults(providerType: string, providerRole: string, context?: number) {
+  const useStoryBudget = providerRole === "text" || providerType === "openai";
+  const contextWindowTokens = context ?? (useStoryBudget ? OPENAI_DEFAULT_CONTEXT_TOKENS : 32_768);
+  return { contextWindowTokens, maxOutputTokens: useStoryBudget ? openAiOutputDefault(contextWindowTokens) : 4096 };
+}
+
 export const turnInputModeSchema = z.enum(["action", "scene"]);
 export const turnInputSelectionSchema = z.enum(["auto", "action", "scene"]);
 export const turnInputModeSourceSchema = z.enum(["explicit", "auto", "generated_choice", "opening_action", "fallback"]);
@@ -54,9 +61,9 @@ export const providerProfileInputSchema = z.object({
   isDefault: z.boolean().default(false),
   configuration: z.record(z.string(), z.unknown()).default({})
 }).transform(value => {
-  const native = value.providerType === "openai";
-  const contextWindowTokens = value.contextWindowTokens ?? (native ? OPENAI_DEFAULT_CONTEXT_TOKENS : 32_768);
-  const maxOutputTokens = value.maxOutputTokens ?? (native ? openAiOutputDefault(contextWindowTokens) : 4096);
+  const defaults = providerTokenDefaults(value.providerType, value.providerRole, value.contextWindowTokens);
+  const { contextWindowTokens } = defaults;
+  const maxOutputTokens = value.maxOutputTokens ?? defaults.maxOutputTokens;
   const configuration: Record<string, unknown> = value.providerType === "manifest" && value.providerRole === "text"
     ? { textResponseFormatPolicy: "legacy", ...value.configuration } : value.configuration;
   return { ...value, configuration, contextWindowTokens, maxOutputTokens };

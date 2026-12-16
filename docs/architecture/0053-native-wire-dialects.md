@@ -74,7 +74,9 @@ The [OpenAI prompt caching guide](https://developers.openai.com/api/docs/guides/
 
 For recognized native models that support explicit breaks, the request marks only that stable text block and uses explicit mode. This avoids writing the changing action to the cache. Older and unknown IDs, and requests without a stable split, retain implicit caching. Campaign keys stay opaque. Cache hits and savings require measured usage.
 
-The [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) accepts model-specific reasoning options. An unset or unsupported effort sends no field. No summaries are requested. New native profiles start with a configurable context estimate of 40,960 and reserve up to 25,000 output tokens. The previous estimate of 32,768 left too little room for even an empty Story Memory turn with the strict schema. For an explicitly smaller context, the suggested output gives priority to 8,192–12,288 tokens of input and respects the profile minimum of 128 output tokens. The final serialized request still has to pass budget validation. Existing limits and compatible endpoints keep their settings.
+The [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) accepts model-specific reasoning options. An unset or unsupported effort sends no field. No summaries are requested.
+
+All new Story text profiles share the native OpenAI starting budget of 40,960 estimated context tokens and up to 25,000 output tokens. The previous estimate of 32,768 left too little room for even an empty Story Memory turn with the strict schema. For a smaller context, the suggested output gives priority to 8,192–12,288 tokens of input and respects the profile minimum of 128 output tokens. The final serialized request still has to pass budget validation. Existing profiles keep their saved limits. Each adapter retains its own request format.
 
 Migration `0164_openai_responses_settings` allows new native direct routes to freeze `openAiResponses` with dialect revision 6 and optional effort. Retain revision 1–5 serializers and drain newer jobs before rolling back the validator.
 
