@@ -15,6 +15,8 @@ import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool 
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createPromptRepository } from "../../packages/database/src/prompt-repository.js";
 import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
+import { createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
+import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
 import { createApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
 import { createGenerationExecutionCollaborators, createWorkerGenerationApplication } from "../../services/runtime/src/generation-worker-composition.js";
 import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
@@ -57,6 +59,8 @@ integration("response-contract composed generation workflow", () => {
   let ownerUserId = "";
   let invalidPrimary = false;
   let advertisedParameters: string[] | undefined;
+  let listingStatus = 200;
+  let listings = 0;
   const completions: string[] = [];
   const ownedJobIds: string[] = [];
 
@@ -72,7 +76,12 @@ integration("response-contract composed generation workflow", () => {
         return;
       }
       if (request.url === "/v1/models" || request.url === "/models") {
-        response.writeHead(200, { "content-type": "application/json" });
+        listings++;
+        response.writeHead(listingStatus, { "content-type": "application/json" });
+        if (listingStatus !== 200) {
+          response.end(JSON.stringify({ error: { message: "private fixture" } }));
+          return;
+        }
         response.end(JSON.stringify({ data: [{ id: "workflow-model" }, { id: "workflow-strict", supported_parameters: advertisedParameters }] }));
         return;
       }
@@ -102,6 +111,19 @@ integration("response-contract composed generation workflow", () => {
         if (request.url?.endsWith("/embeddings")) {
           response.writeHead(404);
           response.end();
+          return;
+        }
+        if (request.url?.endsWith("/responses")) {
+          completions.push(body);
+          const { narration, ...fields } = JSON.parse(storyResponse());
+          const text = JSON.stringify({ narration_paragraphs: [narration], ...fields });
+          const result = { id: "resp_synthetic", status: "completed", model: payload.model,
+            output: [{ type: "message", id: "msg_story", content: [{ type: "output_text", text }] }] };
+          response.writeHead(200, { "content-type": payload.stream ? "text/event-stream" : "application/json" });
+          response.end(payload.stream ? [
+            { type: "response.output_text.delta", item_id: "msg_story", output_index: 0, content_index: 0, delta: text },
+            { type: "response.completed", response: result }
+          ].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("") : JSON.stringify(result));
           return;
         }
         if (request.url?.endsWith("/chat/completions") && payload.model === "workflow-strict") {
@@ -154,6 +176,8 @@ integration("response-contract composed generation workflow", () => {
   afterEach(async () => {
     invalidPrimary = false;
     advertisedParameters = undefined;
+    listingStatus = 200;
+    listings = 0;
     if (ownedJobIds.length) {
       await pool.query("UPDATE generation_jobs SET status='cancelled',lease_owner=NULL,lease_expires_at=NULL WHERE id=ANY($1::uuid[]) AND status IN ('queued','assessing','generating','validating')", [ownedJobIds]);
       ownedJobIds.length = 0;
@@ -213,11 +237,13 @@ integration("response-contract composed generation workflow", () => {
 
   async function assertSchemaTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>,
     policy: "legacy" | "required" = "required", scenario: {
-      afterQueue?: "changeProfile" | "negativeAdvertisement";
-      providerType?: "lmstudio" | "openai_compatible";
+      afterQueue?: "unauthorized" | "changeProfile" | "negativeAdvertisement";
+      providerType?: "lmstudio" | "openai_compatible" | "openai";
+      importedStreaming?: boolean;
       storyteller?: "current" | "historical";
     } = {}) {
-    const { afterQueue, providerType = "lmstudio", storyteller } = scenario;
+    const { afterQueue, providerType = "lmstudio", storyteller, importedStreaming } = scenario;
+    const streaming = importedStreaming ?? true;
     const liveTransport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: [new URL(baseUrl).hostname] }) });
     try {
       const options = { credentialSecret, transport: liveTransport, schemaVerifications: evidence.records,
@@ -228,9 +254,17 @@ integration("response-contract composed generation workflow", () => {
         ownerUserId, name: `Disposable ${providerType} smoke ${randomUUID()}`, providerType, providerRole: "text",
         baseUrl, defaultModel: model, contextWindowTokens: 32768,
         maxOutputTokens: policy === "legacy" && model !== "workflow-model" ? 10_000 : 2048, temperature: 0,
-        requestTimeoutMs: 240_000, configuration: toSafeProviderConfiguration({ textResponseFormatPolicy: policy, streaming: true }),
+        requestTimeoutMs: 240_000, configuration: toSafeProviderConfiguration(importedStreaming === undefined
+          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true }),
         enabled: true, isDefault: false
       });
+      if (importedStreaming === false) {
+        await api.application.updateProfile({ ownerUserId, providerProfileId: profile.id,
+          changes: { configuration: toSafeProviderConfiguration({ streaming: false }) } });
+        const saved = (await api.application.listProfiles({ ownerUserId })).find(item => item.id === profile.id);
+        expect(saved?.configuration).toMatchObject({ streaming: false });
+        expect(saved?.configuration).not.toHaveProperty("streamingSupport");
+      }
       const imported = await campaign();
       const { narration, ...storyFields } = JSON.parse(storyResponse());
       const expectedStoryWire = policy === "legacy" ? { narration, ...storyFields }
@@ -241,6 +275,10 @@ integration("response-contract composed generation workflow", () => {
       }));
       const application = createApiGenerationApplication(pool, api.generation, undefined, { installedCapability: "r3", enforceEnabled: true }, true);
       const context = { ownerUserId, campaignId: imported.campaignId };
+      if (importedStreaming !== undefined) {
+        await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [imported.campaignId, profile.id]);
+        await saveStoryMemoryEnrollment(pool, context, { capability: "r1", reviewMode: "off" }, { installedCapability: "r3", enforceEnabled: true });
+      }
       if (storyteller) {
         await pool.query("UPDATE campaigns SET turn_control_style='flexible_scene' WHERE id=$1 AND owner_user_id=$2", [imported.campaignId, ownerUserId]);
       }
@@ -252,7 +290,7 @@ integration("response-contract composed generation workflow", () => {
       }));
       ownedJobIds.push(job.id);
       let jobId = job.id;
-      const expectedKeys = ["story:nonstream", "story:stream", "choices:nonstream"];
+      const expectedKeys = ["story:nonstream", ...(streaming ? ["story:stream"] : []), "choices:nonstream"];
       if (storyteller === "historical") {
         // Queue evidence is immutable. Insert a separate pre-upgrade fixture with the old, broader closure.
         expectedKeys.push("rpg_assessment:nonstream", "event_trigger_before:nonstream", "event_trigger_after:nonstream",
@@ -267,6 +305,7 @@ integration("response-contract composed generation workflow", () => {
         ownedJobIds.push(jobId);
       }
       const callsBefore = completions.length;
+      if (afterQueue === "unauthorized") listingStatus = 401;
       if (afterQueue === "negativeAdvertisement") {
         advertisedParameters = Array.from({ length: 65 }, (_, index) => `name${index}`);
       }
@@ -281,7 +320,7 @@ integration("response-contract composed generation workflow", () => {
       const result = await pool.query(`SELECT status,result_turn_id,error_code,provider_response_id,
         recovery_metadata->>'reason' AS recovery_reason,recovery_metadata->'diagnostic'->>'code' AS diagnostic_code
         FROM generation_jobs WHERE id=$1`, [jobId]);
-      if (afterQueue === "negativeAdvertisement") {
+      if (afterQueue === "unauthorized" || afterQueue === "negativeAdvertisement") {
         expect(result.rows[0]).toMatchObject({ status: "recoverable", result_turn_id: null, provider_response_id: null,
           error_code: "response_contract_unavailable" });
         expect(completions).toHaveLength(callsBefore);
@@ -304,6 +343,19 @@ integration("response-contract composed generation workflow", () => {
         expect(frozen.queuedPolicy.invocationKeys).toEqual(expectedKeys);
         expect(Object.keys(frozen.contracts).sort()).toEqual([...expectedKeys].sort());
       }
+      if (importedStreaming !== undefined) {
+        const sent = completions.at(-1)!;
+        expect(JSON.parse(sent).stream === true).toBe(streaming);
+        const writes = await pool.query("SELECT request_body FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1", [jobId]);
+        expect(writes.rows).toEqual([{ request_body: sent }]);
+        // Recreate the preview immediately before the health write advances profile.updated_at.
+        await pool.query("UPDATE provider_profiles SET updated_at=(SELECT created_at FROM generation_jobs WHERE id=$2) WHERE id=$1", [profile.id, jobId]);
+        const preview = createCastContextPreview(pool, { castContextEnabled: true, storyMemoryCapability: "r3", storyMemoryEnforceEnabled: true });
+        const beforePreview = completions.length;
+        const estimate = await preview(ownerUserId, imported.campaignId, { query: "Wait.", inputMode: "scene" });
+        expect(estimate.disabledReason).toBeNull();
+        expect(completions).toHaveLength(beforePreview);
+      }
       if (providerType === "openai_compatible") {
         const saved = await pool.query(`SELECT request_body FROM prepared_text_physical_attempts
           WHERE logical_reservation->>'generationJobId'=$1`, [jobId]);
@@ -313,10 +365,10 @@ integration("response-contract composed generation workflow", () => {
         expect(JSON.parse(body).messages[0].content).toContain("Tracker encoding (openai-wire-v2)");
         const accepted = await pool.query(`SELECT state_snapshot_private->'acceptedTrackerUpdateEvidence'->'updates' AS updates
           FROM turns WHERE campaign_id=$1 AND id=$2`, [imported.campaignId, result.rows[0].result_turn_id]);
-        expect(accepted.rows[0].updates).toEqual([{ name: "Observatory", value: "open", metadata: { history: [true, null, 2, {}] } }]);
+        expect(accepted.rows[0].updates).toEqual(storyteller ? null : [{ name: "Observatory", value: "open", metadata: { history: [true, null, 2, {}] } }]);
         const sent = JSON.parse(body).response_format.json_schema;
         expect(sent.strict).toBe(true);
-        expect(stableJsonHash(sent.schema)).toBe(evidence.records.find(record => record.operation === "story" && record.streaming)?.schemaHash);
+        expect(stableJsonHash(sent.schema)).toBe(evidence.records.find(record => record.operation === "story" && record.streaming === streaming)?.schemaHash);
       }
       const attempts = await pool.query(`SELECT request_body::jsonb->>'stream' AS stream,
         request_body::jsonb->'response_format'->>'type' AS format
@@ -327,14 +379,36 @@ integration("response-contract composed generation workflow", () => {
         );
         expect(attempts.rows).toEqual([]);
       } else {
-        expect(attempts.rows).toContainEqual({ stream: "true", format: "json_schema" });
+        if (providerType === "openai") expect(JSON.parse(completions.at(-1)!).text.format.type).toBe("json_schema");
+        else expect(attempts.rows).toContainEqual({ stream: streaming ? "true" : expect.toBeOneOf(["false", null]), format: "json_schema" });
       }
     } finally {
       await liveTransport.close();
     }
   }
 
-  it("probes a strict Chat server, freezes the verified schema and commits the streamed turn", async () => {
+  for (const providerType of ["openai_compatible", "openai"] as const) {
+    it.each([false, true])(`previews, freezes and dispatches a ${providerType} imported profile with streaming %s`, async streaming => {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
+      const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+      const model = "workflow-strict";
+      const records: SchemaVerificationV2[] = (["story", "choices"] as const).flatMap(operation => {
+        const schema = openAiOutputSchemaVersions(operation)[0]!;
+        return (operation === "story" && streaming ? [false, true] : [false]).map(mode => ({
+          version: 2, providerType, endpointIdentity: providerEndpointIdentity(baseUrl), model,
+          routeConfigHash: capabilityRouteConfigHash({ streaming, textResponseFormatPolicy: "required" }),
+          adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming: mode,
+          verifiedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          providerRoutingSlugs: [], visibleAnswer: true, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
+        }));
+      });
+      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
+        { providerType, storyteller: "current", importedStreaming: streaming });
+    });
+  }
+
+  it("probes a strict Chat server, commits with restricted listings and blocks invalid evidence or credentials", async () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
     const baseUrl = `http://127.0.0.1:${address.port}/v1`;
@@ -350,7 +424,18 @@ integration("response-contract composed generation workflow", () => {
       expect(records).toHaveLength(operations.length + 1);
       for (const record of records) expect(record.schemaHash).toBe(openAiOutputSchemaVersions(record.operation)[0]?.schemaHash);
       expect(steps.find(step => step.streaming && step.name.includes("openai-wire"))?.detail).toContain("HTTP 400");
-      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required", { providerType: "openai_compatible" });
+      await assertSchemaTurn(`http://127.0.0.1:${address.port}/`, model, { records, digest: stableJsonHash(records) }, "required", { providerType: "openai_compatible" });
+      for (const status of [403, 404]) {
+        listingStatus = status;
+        const before = listings;
+        await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required", { providerType: "openai_compatible" });
+        expect(listings - before).toBe(2); // One per API and worker process.
+      }
+      await expect(assertSchemaTurn(baseUrl, model, { records: [], digest: stableJsonHash([]) }, "required",
+        { providerType: "openai_compatible" })).rejects.toMatchObject({ kind: "conflict", details: { reason: "required_response_schema_unverified" } });
+      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
+        { providerType: "openai_compatible", afterQueue: "unauthorized" });
+      listingStatus = 200;
       await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
         { providerType: "openai_compatible", afterQueue: "negativeAdvertisement" });
     } finally { await transport.close(); }

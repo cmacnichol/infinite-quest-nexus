@@ -145,6 +145,20 @@ describe("generation contracts", () => {
       expect(result.success).toBe(true);
     });
 
+    it.each([
+      "https://user:private@example.test/v1", "https://example.test/v1?tenant=private",
+      "https://example.test/v1#private", "https://example.test/v1?", "http://example.test/#",
+      "https://@gateway.test", "https:///gateway.test", "https://gateway.test:99999", "http://host\\@other.test"
+    ])("rejects URL credentials, queries and fragments on create, test and edit (%#)", (baseUrl) => {
+      for (const result of [
+        providerProfileInputSchema.safeParse({ name: "Direct", providerType: "openai", baseUrl }),
+        providerProfileUpdateSchema.safeParse({ baseUrl })
+      ]) {
+        expect(result.success).toBe(false);
+        expect(result.error?.message).not.toContain("private");
+      }
+    });
+
     it("rejects invalid URLs", () => {
       const input = {
         name: "My Provider",

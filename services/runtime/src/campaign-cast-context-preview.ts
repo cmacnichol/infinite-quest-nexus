@@ -1,3 +1,5 @@
+import { providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
+import { CURRENT_TEXT_DIALECT_REVISION } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { castContextVersionForProtocol } from "../../../packages/contracts/src/story-memory-policy.js";
 import { isPointOfViewStoryProtocol, castStoryMemoryProtocolVersion } from "../../../packages/contracts/src/story-prompt.js";
 import { resolveCharacterTracking } from "../../../packages/contracts/src/campaign-character-settings.js";
@@ -23,6 +25,21 @@ import { appendStoryOutputEncodingContract, storyOutputEncodingContract, STORY_P
 import { composeEffectiveStorySystemPrompt, currentStoryOnlyGenerationPolicy } from "../../../packages/story-engine/src/index.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { storytellerTrackersInactive, type GenerationPolicySnapshot } from "../../../packages/contracts/src/campaign-generation-policy.js";
+
+/** Select the next turn's contract and estimate the same wire bytes, including campaign cache identity. */
+export function castPreviewDelivery(profile: RuntimeTextExecution,
+  job: Pick<GenerationExecutionPayload, "owner_user_id" | "campaign_id" | "orchestration_private">) {
+  const provider = { ...profile, dialectRevision: CURRENT_TEXT_DIALECT_REVISION };
+  const streaming = providerStreamingEnabled(profile.configuration);
+  const frozen = job.orchestration_private?.frozenResponseContracts;
+  return {
+    provider,
+    storyContract: frozen?.version === 2 ? frozen.contracts[streaming ? "story:stream" : "story:nonstream"] : undefined,
+    storyBody: (systemPrompt: string, input: string) => serializeFrozenCampaignRequest(provider, job, "story_generation", {
+      systemPrompt, input, ...(streaming ? { onChunk: () => undefined } : {})
+    }).body
+  };
+}
 
 type StoryOnlyPolicy = Extract<GenerationPolicySnapshot, { playMode: "story_only" }>;
 
@@ -107,10 +124,8 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
       query: request.query, expectedBaseIdentity: captured.baseIdentity, storyMemoryPolicy: policy,
       ...(pointOfViewCharacterId === null ? {} : { pointOfView: { characterId: pointOfViewCharacterId } }) });
     const prompts = await resolveStoryMemoryPromptSnapshot(client, { scope: "campaign", ownerUserId, campaignId }, policy.policy.continuityReview, true, castStoryMemoryProtocolVersion(policy.promptProtocol));
-    const frozenContracts = frozenJob?.orchestration_private?.frozenResponseContracts;
-    const streaming = provider.providerType === "lmstudio" || provider.providerType === "openai_compatible"
-      || provider.providerType === "openrouter" && (provider.configuration.streaming === true || provider.configuration.streamingSupport === true);
-    const storyContract = frozenContracts?.version === 2 ? frozenContracts.contracts[streaming ? "story:stream" : "story:nonstream"] : undefined;
+    const previewJob = { owner_user_id: ownerUserId, campaign_id: campaignId, orchestration_private: frozenJob?.orchestration_private ?? {} };
+    const { provider: previewProvider, storyContract, storyBody } = castPreviewDelivery(provider, previewJob);
     if (frozenJob && !storyContract) return disabled("Saved route settings do not support the current delivery mode.");
     const systemPrompt = appendStoryOutputEncodingContract(composeEffectiveStorySystemPrompt({ writerPrompt: prompts.templates.story_system.content,
       storyOnlyPolicy, storyMemoryPromptProtocol: policy.promptProtocol, encodingContract: "" }), storyOutputEncodingContract(storyContract?.schemaVersion ?? STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
@@ -122,8 +137,7 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
     try {
       const plan = planGenerationPromptContext(authority, provider, systemPrompt, request.query, [], length, inputMode,
         budget, inputLimit, randomUUID(), "story_memory", policy.policy,
-        frozenJob ? input => serializeFrozenCampaignRequest(provider, frozenJob, "story_generation", { systemPrompt, input,
-          ...(streaming ? { onChunk: () => undefined } : {}) }).body : undefined,
+        input => storyBody(systemPrompt, input),
         policy.policy.continuityReview !== "off" ? manifest => estimateContinuityReviewPlanningTokens({
           provider: reviewer ? { ...provider, model: reviewer.routeBasis.candidates[0]!.modelId,
             contextWindowTokens: reviewer.effectiveContextWindowTokens, maxOutputTokens: reviewer.effectiveOutputTokens,
@@ -133,7 +147,7 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
           ...(reviewer ? { bindRequest: request => prepareFrozenContinuityReviewRequest({ ...reviewer, effectiveContextWindowTokens: Number.MAX_SAFE_INTEGER }, request).request,
             serializeRequest: request => prepareFrozenContinuityReviewRequest({ ...reviewer, effectiveContextWindowTokens: Number.MAX_SAFE_INTEGER }, request).preparedRequest }
             : frozenJob ? { prepareSystemPrompt: operationPrompt => { const plan = deriveCampaignTextExecutionPlan(frozenJob, operationPrompt); return { systemPrompt: operationPrompt, ...(plan ? { textExecutionPlan: plan } : {}) }; },
-              serializeRequest: (request, plan) => serializeFrozenCampaignRequest(provider, frozenJob, "story_continuity_review", request, plan) } : {})
+              serializeRequest: (request, plan) => serializeFrozenCampaignRequest(previewProvider, previewJob, "story_continuity_review", request, plan) } : {})
         }) : undefined,
         reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol,
         // The preview drops trackers exactly when the next turn's policy would.

@@ -1,4 +1,5 @@
-import { callTextProvider, discoverModels, ProviderHttpError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
+import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
+import { callTextProvider, discoverModels, ProviderHttpError, ProviderModelInventoryError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
   getProviderOutputSchemaV2,
   lmStudioOutputSchemaVersions,
@@ -8,7 +9,8 @@ import {
   type ProviderOutputSchemaOperationV2,
   type ProviderOutputSchemaV2
 } from "../../packages/contracts/src/provider-output-schema.js";
-import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
+import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
+import type { SchemaVerification, SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
 import { matchesOpenAiModel } from "../../packages/story-engine/src/providers/text/openai-model.js";
@@ -32,7 +34,7 @@ export type EndpointSmokeStep = Readonly<{
   detail: string;
 }>;
 
-export type EndpointSmokeResult = Readonly<{ steps: readonly EndpointSmokeStep[]; records: readonly SchemaVerificationV2[] }>;
+export type EndpointSmokeResult = Readonly<{ steps: readonly EndpointSmokeStep[]; records: readonly (SchemaVerificationV2 | SchemaVerification)[] }>;
 
 export type EndpointSmokeInput = Readonly<{
   providerType: EndpointSmokeProviderType;
@@ -43,6 +45,7 @@ export type EndpointSmokeInput = Readonly<{
   operations: readonly ProviderOutputSchemaOperationV2[];
   /** The streaming setting of the profile the records are for. It is part of the route configuration a record binds. */
   profileStreaming: boolean;
+  schemaPolicy?: "required" | "auto";
   /** How long one request may take. A local server may load the model on the first request. */
   requestTimeoutMs?: number;
   transport: ProviderTransport;
@@ -87,6 +90,12 @@ function schemaVersions(providerType: EndpointSmokeProviderType, operation: Prov
   return [registered, ...(fallback ? [fallback] : []), ...(strict && strict !== registered ? [strict] : [])];
 }
 
+export function endpointSchemaPolicy(value: string | undefined): "required" | "auto" {
+  if (value === undefined || value === "required") return "required";
+  if (value === "auto") return "auto";
+  throw new Error("The endpoint schema policy must be required or auto.");
+}
+
 /**
  * Sends real requests to a server a person names: the model list, the request a story turn sends in each delivery
  * mode, the request world authoring sends, one long prompt twice, then one schema-bound request for each operation
@@ -102,24 +111,25 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
 }
 
 /** The standalone LM Studio verifier shares selection, validation and atomic publication with smoke tests. */
-export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "auto" | "required"): Promise<EndpointSmokeResult> {
-  return probeEndpoint(input, policy);
+export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "auto" | "required", includeLegacy = false): Promise<EndpointSmokeResult> {
+  return probeEndpoint({ ...input, schemaPolicy: policy }, true, includeLegacy);
 }
 
-async function probeEndpoint(input: EndpointSmokeInput, schemaOnlyPolicy?: "auto" | "required"): Promise<EndpointSmokeResult> {
+async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, includeLegacy = false): Promise<EndpointSmokeResult> {
   const now = input.now ?? (() => new Date());
   const profile: TextProviderProfile = {
-    providerType: input.providerType, baseUrl: input.baseUrl, model: input.model,
+    providerType: input.providerType, model: input.model,
+    baseUrl: input.providerType === "openai_compatible" ? openAiApiRoot(input.baseUrl) : input.baseUrl,
     ...(input.apiKey ? { apiKey: input.apiKey } : {}),
-    contextWindowTokens: 32_768, maxOutputTokens: schemaOnlyPolicy ? 2_048 : 4_096, temperature: 0,
+    contextWindowTokens: 32_768, maxOutputTokens: schemaOnly ? 2_048 : 4_096, temperature: 0,
     requestTimeoutMs: input.requestTimeoutMs ?? 600_000,
     // The bytes a new job is written in.
     dialectRevision: CURRENT_TEXT_DIALECT_REVISION
   };
-  const endpointIdentity = providerEndpointIdentity(input.baseUrl);
-  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: schemaOnlyPolicy ?? "required" });
+  const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
+  const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required" });
   const steps: EndpointSmokeStep[] = [];
-  const records: SchemaVerificationV2[] = [];
+  const records: (SchemaVerificationV2 | SchemaVerification)[] = [];
   const record = (name: string, streaming: boolean, status: EndpointSmokeStep["status"], detail: string) => {
     // A server's error message can repeat the key it was sent.
     const step = { name, streaming, status, detail: input.apiKey ? detail.replaceAll(input.apiKey, "[key removed]") : detail };
@@ -132,9 +142,46 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnlyPolicy?: "auto
   const modelDetail = (returned: string | null | undefined) => returned === input.model ? "" : `, returned model ${String(returned)}`;
   const expectsJson = input.providerType === "openai_compatible";
 
+  // Automatic campaign work consumes V1 contracts. Authoring uses V2 even on the same profile.
+  // Never label a different schema or a partial set of Story delivery modes as verified.
+  async function probeV1(operation: SchemaVerification["operation"], modes: readonly boolean[]) {
+    const schema = getProviderOutputSchema(operation);
+    const successes: SchemaVerification[] = [];
+    for (const streaming of modes) {
+      const verifiedAt = now().toISOString();
+      try {
+        let chunks = 0;
+        const result = await callTextProvider(profile, {
+          systemPrompt: SCHEMA_SYSTEM_PROMPT,
+          input: syntheticRequestInput(operation, schema.version),
+          ...(streaming ? { onChunk: () => { chunks += 1; } } : {}),
+          responseContract: { version: 1, mode: "json_schema", operation, streaming, forbidFormatFallback: true,
+            schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
+            routeConfigHash, adapterProtocol: "text-schema-adapter-v1", providerRoutingSlugs: [] }
+        }, input.transport);
+        if ((streaming && !chunks) || result.outputLimited || result.finishReason !== "stop" || !sameModel(result.returnedModel)
+          || !validateResponse(operation, JSON.parse(result.content), schema.schema).ok) {
+          record(schema.version, streaming, "failed", "V1 response did not qualify");
+          return;
+        }
+        successes.push({ version: 1, providerType: input.providerType, endpointIdentity, model: input.model, routeConfigHash,
+          adapterProtocol: "text-schema-adapter-v1", operation, schemaHash: schema.schemaHash, visibleAnswer: true,
+          streaming, verifiedAt, expiresAt: new Date(Date.parse(verifiedAt) + THIRTY_DAYS_MS).toISOString(),
+          providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects });
+      } catch {
+        record(schema.version, streaming, "failed", "V1 verification failed");
+        return;
+      }
+    }
+    for (const evidence of successes) {
+      records.push(evidence);
+      record(schema.version, evidence.streaming, "passed", "verified");
+    }
+  }
+
   let stopped = false;
   const skipped = "not sent, because the first story turn failed";
-  if (!schemaOnlyPolicy) {
+  if (!schemaOnly) {
     try {
       const models = await discoverModels(profile, input.transport);
       const listed = models.find(model => model.id === input.model || model.instanceId === input.model);
@@ -142,7 +189,7 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnlyPolicy?: "auto
         ? `${models.length} listed, model ${listed.loaded ? "loaded" : "not loaded"}, context length ${listed.contextLength || "not stated"}`
         : `${models.length} listed, the named model is not among them`);
     } catch (error) {
-      record("models", false, "failed", failureDetail(error));
+      record("models", false, "failed", error instanceof ProviderModelInventoryError ? error.message : failureDetail(error));
     }
 
     for (const streaming of [false, true]) {
@@ -257,6 +304,10 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnlyPolicy?: "auto
         for (const { evidence, detail } of successes) {
           records.push({ ...evidence, visibleAnswer: true });
           record(schema.version, evidence.streaming, "passed", detail + history);
+        }
+        if ((input.schemaPolicy === "auto" || includeLegacy)
+          && (operation === "story" || operation === "choices" || operation === "continuity_review")) {
+          await probeV1(operation, modes);
         }
         failures.length = 0;
         break;

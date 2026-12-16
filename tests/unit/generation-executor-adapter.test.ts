@@ -38,6 +38,8 @@ import {
   semanticRepairScope,
   sentCanonicalFactIds,
   type GenerationExecutionCollaborators, serializeFrozenCampaignRequest } from "../../services/runtime/src/generation-executor-adapter.js";
+import { castPreviewDelivery } from "../../services/runtime/src/campaign-cast-context-preview.js";
+import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
 import { resolveContinuityReviewExecution } from "../../services/runtime/src/continuity-review-execution.js";
 import { resolveGenerationResponseContractsV2 } from "../../services/runtime/src/generation-response-contract.js";
 import { validatePreparedContinuityReviewResult } from "../../services/runtime/src/story-continuity-review-adapter.js";
@@ -728,6 +730,21 @@ describe("generation executor adapter", () => {
     return { job, provider, dependencies, completed };
   }
 
+  for (const providerType of ["openai", "openai_compatible"] as const) {
+    it.each([false, true])(`matches ${providerType} cast preview bytes to a campaign request with streaming %s`, streaming => {
+      const { job, provider } = contractDispatchFixture();
+      delete (job.orchestration_private as { frozenResponseContracts?: unknown }).frozenResponseContracts;
+      Object.assign(provider, { providerType, model: "gpt-4o", configuration: streaming
+        ? { streamingSupport: true } : { streaming: false, streamingSupport: true } });
+      const request = { systemPrompt: "rules", input: "action" };
+      const dispatched = serializeFrozenCampaignRequest({ ...provider, dialectRevision: CURRENT_TEXT_DIALECT_REVISION },
+        job, "story_generation", { ...request, ...(streaming ? { onChunk: () => undefined } : {}) });
+      const preview = castPreviewDelivery(provider, job).storyBody(request.systemPrompt, request.input);
+      expect(JSON.parse(preview).stream === true).toBe(streaming);
+      expect(preview).toBe(dispatched.body);
+    });
+  }
+
   it("rejects an oversized frozen request before creating its primary reservation", () => {
     const { job, provider } = contractDispatchFixture();
     expect(() => preparePrimaryReservation(provider, job, "story_generation", {
@@ -919,7 +936,7 @@ describe("generation executor adapter", () => {
       Object.assign(provider, { providerType: "openai", model: "gpt-4o" });
       const rebuilt = serializeFrozenCampaignRequest(provider, job, "story_generation", { systemPrompt: "rules", input: "action" });
       expect(JSON.parse(rebuilt.body).prompt_cache_key).toBe(promptCacheKey);
-      // A preview has no campaign job, so it has no key.
+      // Unscoped requests have no campaign key.
       const preview = serializeFrozenCampaignRequest(provider, { orchestration_private: job.orchestration_private }, "story_generation",
         { systemPrompt: "rules", input: "action" });
       expect(JSON.parse(preview.body)).not.toHaveProperty("prompt_cache_key");

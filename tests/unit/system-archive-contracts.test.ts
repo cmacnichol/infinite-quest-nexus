@@ -471,6 +471,16 @@ describe("System Archive contracts", () => {
     if (formatVersion !== 1) expect(systemRecordEnvelopeSchema.safeParse(provider("valid", tooLong)).success).toBe(false);
   });
 
+  it("refuses unsafe provider base URLs at the System Archive boundary", () => {
+    for (const baseUrl of ["https://user:private@example.test/v1", "https://example.test/?key=private", "https://example.test/#private"]) {
+      const result = systemRecordEnvelopeSchema.safeParse({
+        domain: "providers", formatVersion: 1, sourceId: providerId, record: { ...validProviderRecord, baseUrl }
+      });
+      expect(result.success).toBe(false);
+      expect(result.error?.message).not.toContain("private");
+    }
+  });
+
   it("carries entered model prices with a text profile and accepts a profile from before them", () => {
     const createdAt = "2026-08-25T12:00:00.123Z";
     const modelPrices = { "model-a": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" } };
