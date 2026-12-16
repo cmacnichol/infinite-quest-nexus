@@ -1,4 +1,4 @@
-import { permanentProviderRejection, parseProviderRejection, rejectionSummary } from "./provider-failure-diagnostics.js";
+import { manifestRejection, permanentProviderRejection, parseProviderRejection, rejectionSummary, responseFailureEvidence } from "./provider-failure-diagnostics.js";
 import { logger } from "../../logger/src/index.js";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
@@ -57,6 +57,22 @@ export class ProviderHttpError extends Error {
     if (providerFailure) this.providerFailure = providerFailure;
     this.retryAfterMs = retryAfterMs;
   }
+}
+
+export function manifestError(response: Response, payload: unknown, source: "http_error" | "sse_error", emittedOutput: boolean) {
+  const rejection = manifestRejection(response.headers, payload);
+  if (!rejection) return null;
+  const { reason, route, code, status, manifestCode } = rejection;
+  const evidence = responseFailureEvidence(response, {}, "parsed", source, emittedOutput);
+  evidence.rejection = { reason, manifestCode };
+  evidence.reason = route;
+  evidence.metadataStatus = "recognized";
+  const retryable = !emittedOutput && (route === "rate_limit"
+    || (route === "provider_unavailable" && (response.status === 429 || response.status >= 500)));
+  if (!retryable) evidence.retryAfterMs = evidence.retryAt = null;
+  return Object.assign(new ProviderHttpError(response.ok ? status : response.status, evidence.retryAfterMs, rejectionSummary(evidence), evidence), {
+    code, routeFailureReason: route, retryable
+  });
 }
 
 export function permanentProviderError(body: unknown, httpStatus?: number) {
@@ -363,6 +379,10 @@ export async function checkedJson(
   }
   if (!response.ok) {
     const { data, providerFailure } = parseProviderRejection(response, text);
+    if (profile?.providerType === "manifest") {
+      const rejection = manifestError(response, data, "http_error", false);
+      if (rejection) throw rejection;
+    }
     const failure = Object.assign(providerHttpError(response, rejectionSummary(providerFailure)), { providerFailure });
     if (data?.error?.code === "invalid_api_key" || data?.error?.type === "authentication_error") failure.authenticationRejected = true;
     throw failure;

@@ -106,6 +106,7 @@ import {
   isNarrationFieldComplete,
   localRpgAssessment,
   logProviderTransportError,
+  ProviderHttpError,
   mechanicsLanguageMatches,
   mechanicsLeakFields,
   parseEventExtension,
@@ -873,8 +874,10 @@ function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: stri
   const preparedError = preparedResponseContractError(error);
   const gateway = preparedError ?? routeError?.cause ?? error;
   const manifestRouting = manifestRoutingSchema.safeParse((gateway as ProviderResult | null)?.manifestRouting).data;
-  const providerFailure = projectProviderFailureEvidence(routeError?.providerFailure ?? preparedError?.providerFailure
-    ?? (manifestRouting ? (gateway as { providerFailure?: unknown }).providerFailure : undefined));
+  // Manifest can reject the harness key or throttle a request before selecting a route.
+  const directFailure = manifestRouting ? (gateway as { providerFailure?: unknown }).providerFailure
+    : gateway instanceof ProviderHttpError && gateway.providerFailure?.rejection?.manifestCode ? gateway.providerFailure : undefined;
+  const providerFailure = projectProviderFailureEvidence(routeError?.providerFailure ?? preparedError?.providerFailure ?? directFailure);
   const routeReason = routeError?.reason;
   const routeCode = routeReason === "rate_limit" ? "provider_rate_limited"
     : routeReason === "authentication" ? "provider_authentication_failed"

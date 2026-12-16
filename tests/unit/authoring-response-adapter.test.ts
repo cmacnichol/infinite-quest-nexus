@@ -339,6 +339,29 @@ describe("runAuthoringResponse", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["M203", "M204"])("uses the normal authoring retry policy for Manifest %s", async marker => {
+    const limited = marker === "M203";
+    const fetch = vi.fn(async () => Response.json({ choices: [{ message: { content: '{"value":1}' } }] }));
+    fetch.mockResolvedValueOnce(Response.json({ error: {
+      code: limited ? "rate_limit_error" : "PLAN_LIMIT_REQUESTS", message: "[🦚 Manifest " + marker + "] PRIVATE"
+    } }, { status: limited ? 429 : 402, headers: { "retry-after": "2", "X-Manifest-Provider": "manifest" } }));
+    const request = () => callTextProvider({
+      providerType: "manifest", model: "auto", baseUrl: "https://provider.example/v1",
+      contextWindowTokens: 16_000, maxOutputTokens: 4_096, temperature: 0
+    }, { input: "i", systemPrompt: "s" }, { fetch, validateSdkEndpoint: async () => undefined, close: async () => undefined });
+    const delay = vi.fn();
+    const result = runAuthoringResponse({ stage: "world", request, parse: JSON.parse, delay });
+    if (limited) {
+      await expect(result).resolves.toEqual({ value: 1 });
+      expect(delay).toHaveBeenCalledExactlyOnceWith(2000);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } else {
+      await expect(result).rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_rejected", retryable: false } });
+      expect(delay).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledOnce();
+    }
+  });
+
   it("retries a rate limit once using its typed retry-after delay", async () => {
     const request = vi.fn()
       .mockRejectedValueOnce(new ProviderHttpError(429, 2_500, "rate limited"))

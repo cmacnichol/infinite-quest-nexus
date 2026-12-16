@@ -217,6 +217,12 @@ describe("provider failure presentation", () => {
     expect(generationProviderFailurePresentation({ ...evidence, limitSource }, Date.parse("2026-10-03T15:00:00Z"), time))
       .toEqual({ details: [message, "Provider suggested retry time: October 3, 2026, 11:00:15 AM."], retryAt: evidence.retryAt });
   });
+  it("names Manifest concurrency limits and rejects unrecognized gateway codes", () => {
+    expect(generationProviderFailurePresentation({ ...evidence, manifestCode: "M203" }, 0, time)?.details)
+      .toEqual(["Manifest M203. Too many requests are in progress. Wait for some to finish.",
+        "Provider suggested retry time: October 3, 2026, 11:00:15 AM."]);
+    expect(generationProviderFailurePresentation({ ...evidence, manifestCode: "PRIVATE" }, 0, time)).toBeNull();
+  });
   it("presents elapsed time without changing retry authority", () => {
     expect(generationProviderFailurePresentation(evidence, Date.parse(evidence.retryAt), time))
       .toEqual({ details: ["The provider did not identify which limit was reached.", "The suggested wait has elapsed; you can retry."], retryAt: evidence.retryAt });
