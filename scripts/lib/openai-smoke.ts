@@ -1,3 +1,4 @@
+import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
 import { callTextProvider, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
   getProviderOutputSchemaV2,
@@ -61,11 +62,11 @@ const CACHE_PREFIX = [
 export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmokeResult> {
   const now = input.now ?? (() => new Date());
   const profile: TextProviderProfile = {
-    providerType: "openai", baseUrl: input.baseUrl, model: input.model, apiKey: input.apiKey,
+    providerType: "openai", baseUrl: openAiApiRoot(input.baseUrl), model: input.model, apiKey: input.apiKey,
     // The output limit also covers a reasoning model's hidden reasoning, so it is well above what the answers need.
     contextWindowTokens: 128_000, maxOutputTokens: 8_192, temperature: 0, requestTimeoutMs: 180_000
   };
-  const endpointIdentity = providerEndpointIdentity(input.baseUrl);
+  const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
   const routeConfigHash = capabilityRouteConfigHash({ streaming: input.profileStreaming, textResponseFormatPolicy: "required" });
   const steps: OpenAiSmokeStep[] = [];
   const records: SchemaVerificationV2[] = [];

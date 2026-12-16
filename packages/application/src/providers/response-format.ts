@@ -80,6 +80,8 @@ export function presetResponseAdmission(selection: TextModelSelection): Response
 export type ResponseFormatEligibilityV2Input = Readonly<{
   advertisement: ModelParameterAdvertisement | null; providerType: ResponseContractProviderType;
   endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v2";
+  /** Server-derived versioned root of an OpenAI endpoint saved without its /v1 suffix. */
+  apiRootIdentity?: string | undefined;
   operation: ResponseSchemaOperationV2; schemaHash: string; streaming: boolean; now: string; verifications: readonly SchemaVerificationV2[];
   nativeOpenTrackerObjects?: boolean;
 }>;
@@ -98,7 +100,10 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
-    && verification.endpointIdentity === input.endpointIdentity && verification.model === input.model
+    && (verification.endpointIdentity === input.endpointIdentity
+      || ((input.providerType === "openai" || input.providerType === "openai_compatible")
+        && verification.endpointIdentity === input.apiRootIdentity))
+    && verification.model === input.model
     && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol
     && verification.operation === input.operation && verification.schemaHash === input.schemaHash
     && verification.streaming === input.streaming && (input.operation !== "story" || verification.nativeOpenTrackerObjects));
@@ -106,7 +111,8 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
   if (!matching) return { status: advertised ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
   const { visibleAnswer: _provenance, ...verification } = matching;
-  return { status: "verified", reason: "verified", verification };
+  // Keep the job bound to its configured endpoint hash, including on historical jobs.
+  return { status: "verified", reason: "verified", verification: { ...verification, endpointIdentity: input.endpointIdentity } };
 }
 
 /** Selection-discriminated admission keeps preset trust separate from model evidence. */

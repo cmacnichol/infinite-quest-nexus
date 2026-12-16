@@ -318,7 +318,7 @@ export type GenerationExecutionCollaborators = Readonly<{
   verifyTextExecutionRouteAuthority?(
     ownerUserId: string,
     routeBasis: NonNullable<GenerationOrchestrationState["textExecutionRouteBasis"]>
-  ): Promise<boolean>;
+  ): Promise<boolean | Readonly<{ apiRootIdentity: string }>>;
   promptFromSnapshot(
     snapshot: PromptSnapshot | Record<string, unknown> | undefined,
     key: PromptTemplateKey
@@ -2513,13 +2513,13 @@ async function executeLoadedGeneration(
     }
     const storedRouteBasis = job.orchestration_private?.textExecutionRouteBasis;
     const routeBasis = nativeStoryRouteBasis(job);
-    if (routeBasis) {
-      if (!collaborators.verifyTextExecutionRouteAuthority
-        || !await collaborators.verifyTextExecutionRouteAuthority(job.owner_user_id, routeBasis)) {
-        throw Object.assign(new Error("The saved Story route no longer has current provider authority."), {
-          code: "generation_checkpoint_incompatible"
-        });
-      }
+    const authority = routeBasis
+      ? await collaborators.verifyTextExecutionRouteAuthority?.(job.owner_user_id, routeBasis)
+      : undefined;
+    if (routeBasis && !authority) {
+      throw Object.assign(new Error("The saved Story route no longer has current provider authority."), {
+        code: "generation_checkpoint_incompatible"
+      });
     }
     const loadedProvider = await phase("provider_loading", async () => {
       if (!routeBasis) return collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id,
@@ -2543,6 +2543,7 @@ async function executeLoadedGeneration(
         temperature: routeBasis.parameters.temperature ?? 1,
         requestTimeoutMs: routeBasis.requestTimeoutMs,
         endpointIdentity: routeBasis.endpointReference,
+        ...(typeof authority === "object" ? { apiRootIdentity: authority.apiRootIdentity } : {}),
         // The route basis holds no profile configuration; the cache lifetime the profile had chosen is frozen on the job.
         configuration: promptCacheLifetime && providerType === "anthropic" ? { promptCacheLifetime } : {},
         execute: async () => { throw new Error("Frozen Story routes must use the prepared text executor."); }

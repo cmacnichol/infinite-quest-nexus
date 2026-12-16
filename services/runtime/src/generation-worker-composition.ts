@@ -99,10 +99,11 @@ export function createGenerationExecutionCollaborators(
         "text",
         routeBasis.candidates[0]?.modelId
       );
-      return current.id === routeBasis.credentialReference
-        && current.providerRole === "text"
-        && current.authorityRevision === routeBasis.authorityRevision
-        && (current.endpointIdentity ?? current.id) === routeBasis.endpointReference;
+      if (current.id !== routeBasis.credentialReference
+        || current.providerRole !== "text"
+        || current.authorityRevision !== routeBasis.authorityRevision
+        || (current.endpointIdentity ?? current.id) !== routeBasis.endpointReference) return false;
+      return current.apiRootIdentity ? { apiRootIdentity: current.apiRootIdentity } : true;
     },
     resolveResponseContracts: async (ownerUserId, profile, queuedPolicy, runtimeProfile, routeProtocolVersion): Promise<FrozenResponseContractsVersioned> => {
       if (queuedPolicy.version === 2) {
@@ -144,6 +145,7 @@ export function createGenerationExecutionCollaborators(
               advertisement: advertised as never,
               providerType: profile.providerType as ResponseContractProviderType,
               endpointIdentity: profile.endpointIdentity ?? "",
+              apiRootIdentity: profile.apiRootIdentity,
               model: profile.model,
               routeConfigHash: authority.routeConfigHash,
               adapterProtocol: "text-schema-adapter-v2",

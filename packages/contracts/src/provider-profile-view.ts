@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { apiTimestampSchema } from "./http.js";
 import { providerRoleSchema, providerTypeSchema } from "./generation.js";
 import { textModelSelectionSchema } from "./provider-selection.js";
@@ -48,7 +49,8 @@ const responseFormatCapabilitySchema = z.object({
 
 export const safeProviderProfileViewSchema = z.object({
   id: z.uuid(), name: z.string().trim().min(1).max(120), providerType: providerTypeSchema, providerRole: providerRoleSchema,
-  baseUrl: z.url(), defaultModel: z.string().max(500), textSelection: textModelSelectionSchema.optional(),
+  // An unsafe historical URL is withheld until the operator replaces it.
+  baseUrl: providerBaseUrlSchema.or(z.literal("")), defaultModel: z.string().max(500), textSelection: textModelSelectionSchema.optional(),
   contextWindowTokens: z.number().int().min(1024).max(4_000_000), maxOutputTokens: z.number().int().min(128).max(262_144),
   temperature: z.number().finite().min(0).max(2), requestTimeoutMs: z.number().int().min(5_000).max(3_600_000),
   configuration: safeProviderConfigurationSchema, enabled: z.boolean(), isDefault: z.boolean(),

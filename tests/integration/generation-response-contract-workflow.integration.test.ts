@@ -350,7 +350,7 @@ integration("response-contract composed generation workflow", () => {
       expect(records).toHaveLength(operations.length + 1);
       for (const record of records) expect(record.schemaHash).toBe(openAiOutputSchemaVersions(record.operation)[0]?.schemaHash);
       expect(steps.find(step => step.streaming && step.name.includes("openai-wire"))?.detail).toContain("HTTP 400");
-      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required", { providerType: "openai_compatible" });
+      await assertSchemaTurn(`http://127.0.0.1:${address.port}/`, model, { records, digest: stableJsonHash(records) }, "required", { providerType: "openai_compatible" });
       await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
         { providerType: "openai_compatible", afterQueue: "negativeAdvertisement" });
     } finally { await transport.close(); }

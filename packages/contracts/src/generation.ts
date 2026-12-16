@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
 import { generationResponseFormatProjectionSchema } from "./generation-response-format-projection.js";
 export {
@@ -39,7 +40,7 @@ export const providerProfileInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
   providerType: providerTypeSchema,
   providerRole: providerRoleSchema.default("text"),
-  baseUrl: z.url().refine((value) => value.startsWith("http://") || value.startsWith("https://"), "Base URL must use HTTP or HTTPS."),
+  baseUrl: providerBaseUrlSchema,
   defaultModel: z.string().trim().max(500).default(""),
   textSelection: textModelSelectionSchema.optional(),
   contextWindowTokens: z.coerce.number().int().min(1024).max(4_000_000).default(32768),
@@ -82,7 +83,7 @@ export const providerProfileInputSchema = z.object({
 
 export const providerProfileUpdateSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
-  baseUrl: z.url().refine((value) => value.startsWith("http://") || value.startsWith("https://"), "Base URL must use HTTP or HTTPS.").optional(),
+  baseUrl: providerBaseUrlSchema.optional(),
   defaultModel: z.string().trim().max(500).optional(),
   textSelection: textModelSelectionSchema.optional(),
   contextWindowTokens: z.coerce.number().int().min(1024).max(4_000_000).optional(),

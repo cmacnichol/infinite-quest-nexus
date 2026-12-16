@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
 import {
   archiveAssetRecordSchema,
@@ -59,7 +60,7 @@ export const systemPortableProviderSchema = z.object({
   sourceId: z.string().uuid(),
   kind: providerRoleSchema,
   displayName: boundedStringSchema(200),
-  baseUrl: z.url().max(2_000).nullable(),
+  baseUrl: providerBaseUrlSchema.max(2_000).nullable(),
   selectedModel: boundedStringSchema(300).nullable(),
   contextWindow: nonnegativeSafeIntegerSchema.nullable(),
   timeoutMs: nonnegativeSafeIntegerSchema.nullable(),
