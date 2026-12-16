@@ -92,6 +92,25 @@ describe("the request timeout of a streamed request is an idle limit", () => {
     expect(signals[0]!.aborted).toBe(false);
   });
 
+  it.each(["openai", "openai_compatible"] as const)("preserves %s rejections across idle timeout and suppresses later output", async providerType => {
+    vi.useFakeTimers();
+    const profile = { ...openRouter, providerType, baseUrl: "https://test.example/v1" };
+    const responses = providerType === "openai";
+    const late = responses ? native("response.output_text.delta", { item_id: "msg", output_index: 0, content_index: 0, delta: "PRIVATE" }) : chat("PRIVATE");
+    for (const refusal of [true, false]) {
+      const first = refusal
+        ? responses ? native("response.refusal.done", { refusal: "PRIVATE" }) : 'data: {"choices":[{"delta":{"refusal":"PRIVATE"}}]}\n\n'
+        : responses ? native("error", { code: "insufficient_quota" }) : 'data: {"error":{"type":"insufficient_quota"}}\n\n';
+      const { transport } = scripted([{ afterMs: 100, text: first + late }]);
+      const onChunk = vi.fn();
+      const { error } = await settle(callTextProvider(profile, { ...request, onChunk }, transport), 5_000);
+      expect(error).toMatchObject({ code: refusal ? "provider_refusal" : "provider_account_limit" });
+      expect(onChunk).not.toHaveBeenCalled();
+      expect(providerTransportErrorDetails(error)).toBeNull();
+      expect(JSON.stringify(error)).not.toContain("PRIVATE");
+    }
+  });
+
   it("abandons a stream that goes silent for the timeout, and says it was idle", async () => {
     vi.useFakeTimers();
     const { transport, signals } = scripted([{ afterMs: 100, text: chat("The door") }]);

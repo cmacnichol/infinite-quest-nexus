@@ -78,7 +78,7 @@ export function captureProviderFailure(input: {
   if (limitSource === "unknown" && input.isOpenRouter && upstreamCode && [metadata.provider_code, metadata.provider_error_code].some(value => typeof value === "string" && value.length > 0 && value.length <= 256)) limitSource = "upstream_provider";
   if (limitSource === "unknown" && input.isOpenRouter && reason === "rate_limit" && (limit !== null || remaining !== null)) limitSource = "openrouter_platform";
   const providerName = typeof metadata.provider_name === "string" && metadata.provider_name.length <= 256 && input.knownProviderNames.includes(metadata.provider_name) ? metadata.provider_name : null;
-  const retry = input.headers?.get("retry-after")?.trim();
+  const retry = rejection ? null : input.headers?.get("retry-after")?.trim();
   let retryAfterMs: number | null = null;
   if (retry) {
     const delay = /^\d+(?:\.\d+)?$/.test(retry) ? Number(retry) * 1000

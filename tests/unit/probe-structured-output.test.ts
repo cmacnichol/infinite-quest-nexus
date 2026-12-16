@@ -490,7 +490,7 @@ describe("OpenAI smoke test", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(reported).toEqual(["turn:failed", "turn:not_run", "cache write:not_run", "cache read:not_run", `${getProviderOutputSchemaV2("choices").version}:not_run`]);
     expect(result.steps[0]?.detail).toContain("HTTP 401");
-    expect(result.steps[0]?.detail).toContain("Incorrect API key provided: [key removed].");
+    expect(result.steps[0]?.detail).not.toContain("Incorrect API key provided");
     expect(JSON.stringify(result)).not.toContain("test-key");
     expect(result.records).toEqual([]);
   });
@@ -614,6 +614,7 @@ describe("endpoint smoke test", () => {
     expect(reported).toEqual(["models:passed", "story turn:failed", "story turn:not_run", "authoring turn:not_run", "repeat 1:not_run", "repeat 2:not_run",
       `${getProviderOutputSchemaV2("choices").version}:not_run`]);
     expect(result.steps[1]?.detail).toContain("HTTP 401");
+    expect(result.steps[1]?.detail).not.toContain("Invalid token");
     expect(JSON.stringify(result)).not.toContain("test-key");
     expect(result.records).toEqual([]);
   });

@@ -2,6 +2,7 @@ import { callTextProvider, type ProviderTransport, type TextProviderProfile } fr
 import {
   getProviderOutputSchemaV2,
   openAiOutputSchemaVersions,
+  openAiSchemaIssues,
   originalProviderSchemaVersion,
   type ProviderOutputSchemaOperationV2
 } from "../../packages/contracts/src/provider-output-schema.js";
@@ -126,6 +127,11 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
     // The version an OpenAI model is sent first: the schema itself, or its OpenAI wire version where it has one.
     const schema = openAiOutputSchemaVersions(operation)[0];
     if (!schema) continue;
+    const issues = openAiSchemaIssues(schema.schema, { model: input.model });
+    if (issues.length) {
+      record(schema.version, false, "failed", operation + " — " + issues.slice(0, 5).join(", "));
+      continue;
+    }
     // The adapter returns output in the shape of the original schema, so that is the schema it is checked against.
     const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(schema.version)).schema;
     for (const streaming of operation === "story" ? [false, true] : [false]) {

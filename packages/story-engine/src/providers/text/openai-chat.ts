@@ -2,7 +2,7 @@ import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../..
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
 import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
-import { captureOpenRouterErrorType, captureProviderFailure } from "../../provider-failure-diagnostics.js";
+import { captureOpenRouterErrorType, captureProviderFailure, permanentProviderRejection } from "../../provider-failure-diagnostics.js";
 import { checkedJson, permanentProviderError, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
 import { PreparedResponseContractError, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
@@ -14,6 +14,7 @@ import { openAiChatWire } from "./openai-chat-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
 import {
   incompleteStreamError,
+  OutputCallbackError,
   isStreamFailure,
   observedOpenAiStreamModel,
   streamFailureError,
@@ -175,25 +176,38 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
         if (openRouterErrorType === undefined) openRouterErrorType = captureOpenRouterErrorType(frame);
       }
       : undefined;
+    let refused = false;
+    let rejectedFrame: Record<string, any> | undefined;
+    const stopped = () => refused || Boolean(rejectedFrame);
     const streamed = await readSseStream(response, async (delta, accumulated) => {
       if (delta) emittedOutput = true;
       await request.onChunk!(delta, accumulated);
-    }, openAiChatWire.interpretStream, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError);
+    }, (document, state, name) => {
+      const event = openAiChatWire.interpretStream(document, state, name);
+      if (event?.record && !stopped()) {
+        if (isStreamFailure(event.record)) {
+          if (permanentProviderRejection(event.record)) rejectedFrame = event.record;
+        } else if (responseRefusal(event.record)) refused = true;
+      }
+      return event && stopped() ? { ...event, delta: "" } : event;
+    }, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError,
+    () => stopped() && !request.abortSignal?.aborted);
     const { finalData, allData } = streamed;
     let content = streamed.content;
-    const refused = responseRefusal(finalData, allData);
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
-    if (profile.providerType === "openai_compatible") {
+    const checkModels = profile.providerType === "openai_compatible" || profile.providerType === "lmstudio";
+    if (checkModels) {
       evidence.returnedModel = observedOpenAiStreamModel(profile, allData.map(item => item.model));
     }
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
     // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
-    const sseError = allData.find(isStreamFailure);
+    if (refused) throw refusalError(streamUsage);
+    const sseError = rejectedFrame ?? allData.find(isStreamFailure);
     if (sseError) {
       providerFailure = capture("sse_error", sseError, "parsed");
       const rejected = permanentProviderError(sseError);
       if (rejected) throw Object.assign(rejected, { ...evidence, providerFailure,
-        ...(rejected as Error & { code?: string }).code === "provider_refusal" ? { diagnosticCode: "provider_refusal" } : {},
+        diagnosticCode: rejected.code === "provider_refusal" ? "provider_refusal" : null,
         observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       const error = request.responseContract
         ? new Error("Provider returned an SSE error event for the prepared response contract.")
@@ -205,8 +219,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       });
       throw error;
     }
-    // The text streamed before a refusal stays in the error's partial content.
-    if (refused) throw refusalError(streamUsage);
+
     if (!streamed.terminalSignal) {
       const error = request.responseContract
         ? new Error("Provider stream ended before the prepared response contract completed.")
@@ -218,7 +231,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
     content = completedContent(content, finishReason, usageObj);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
-    const modelInstanceId = profile.providerType === "openai_compatible" ? evidence.returnedModel ?? ""
+    const modelInstanceId = checkModels ? evidence.returnedModel ?? ""
       : String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
     return {
       content: content.trim(),
@@ -226,7 +239,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       finishReason,
       outputLimited: limitReason([finishReason]),
       modelInstanceId,
-      returnedModel: profile.providerType === "openai_compatible" ? evidence.returnedModel
+      returnedModel: checkModels ? evidence.returnedModel
         : safeObservedIdentity(allData.map((item) => item.model).find(Boolean)) ?? safeObservedIdentity(finalData.model),
       returnedProviderRoute: safeObservedIdentity(allData.map((item) => item.provider).find(Boolean)) ?? safeObservedIdentity(finalData.provider),
       usage: {
@@ -247,9 +260,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   if (responseRefusal(data)) throw refusalError(data.usage);
   const choice = data.choices?.[0] || {};
   const contentValue = choice.message?.content;
-  const messageContent = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
+  const content = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
     ? contentValue.map((part: any) => part?.text || "").join("") : "";
-  const content = messageContent;
   const finishReason = String(choice.finish_reason || "");
   return {
     content: completedContent(content, finishReason, data.usage).trim(),
@@ -273,20 +285,9 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   };
   } catch (error) {
     const source = error as Record<string, any>;
-    if (source.observedRefusal && !request.abortSignal?.aborted) {
-      // The disconnect is no longer a recoverable transport error.
-      error = Object.assign(new Error("The provider refused the request."), {
-        code: "provider_refusal", diagnosticCode: "provider_refusal", routeFailureReason: "refusal",
-        responseId: source.responseId, returnedModel: source.returnedModel, returnedProviderRoute: source.returnedProviderRoute,
-        observedUsage: source.observedUsage, observedReportedCost: source.observedReportedCost
-      });
-      if (!request.responseContract) throw error;
-      throw new PreparedResponseContractError(error, prepared, {
-        responseId: source.responseId, returnedModel: source.returnedModel, returnedProviderRoute: source.returnedProviderRoute,
-        diagnosticCode: "provider_refusal", observedUsage: source.observedUsage, observedReportedCost: source.observedReportedCost
-      });
-    }
-    providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode || source.diagnosticCode ? undefined : capture("transport_error", null, "absent"));
+    if (response) source.providerRequestId = safeResponseIdentity(response.headers.get("x-request-id"));
+    providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode || source.diagnosticCode
+      || source.code === "empty_output" || error instanceof OutputCallbackError ? undefined : capture("transport_error", null, "absent"));
     if (!request.responseContract) {
       Object.assign(error as object, { providerFailure });
       throw error;

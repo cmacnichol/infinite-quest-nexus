@@ -483,7 +483,12 @@ describe("OpenAI response contracts", () => {
     await expect(callTextProvider(openAi, { systemPrompt: "s", input: "i", responseContract: contract },
       transport(fetcher as typeof fetch))).rejects.toMatchObject({ name: "PreparedResponseContractError" });
     const model = "ft:gpt-4.1-mini:example:model";
+    const prepared = serializeProviderRequest(openAi, { systemPrompt: "s", input: "i", responseContract: contract });
     contract.authority.model = contract.admission.verification.model = model;
+    const body = prepared.body.replace(openAi.model, model);
+    const preparedRequest = { ...prepared, body, payloadHash: createHash("sha256").update(body).digest("hex") };
+    await expect(callTextProvider({ ...openAi, model }, { systemPrompt: "s", input: "i", responseContract: contract, preparedRequest },
+      transport(fetcher as typeof fetch))).rejects.toThrow(/choices.*fine-tuned.*maxItems/);
     await expect(callTextProvider({ ...openAi, model }, { systemPrompt: "s", input: "i", responseContract: contract },
       transport(fetcher as typeof fetch))).rejects.toThrow(/choices.*fine-tuned.*maxItems/);
     expect(fetcher).toHaveBeenCalledOnce();
@@ -678,6 +683,12 @@ describe("OpenAI response contracts", () => {
     });
     expect(error.message).not.toContain("too deep");
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([null, "  "])("keeps visible output for an empty refusal field (%s)", async (refusal) => {
+    const fetcher = answering(response([{ type: "refusal", refusal }, { type: "output_text", text: "Visible" }]));
+    await expect(callTextProvider(openAi, { systemPrompt: "s", input: "i" }, transport(fetcher as typeof fetch)))
+      .resolves.toMatchObject({ content: "Visible" });
   });
 
   it("reports a refusal of a schema-bound request as a refusal", async () => {

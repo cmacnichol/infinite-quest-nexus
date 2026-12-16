@@ -47,6 +47,7 @@ export class ProviderHttpError extends Error {
   readonly statusCode: number;
   readonly retryable?: boolean;
   readonly schemaRejected?: boolean;
+  readonly code?: string;
   readonly retryAfterMs: number | null;
 
   constructor(statusCode: number, retryAfterMs: number | null, message: string, providerFailure?: ProviderFailureEvidenceV1) {

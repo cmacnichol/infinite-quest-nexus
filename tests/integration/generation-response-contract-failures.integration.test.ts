@@ -62,6 +62,7 @@ integration("response-contract provider failures", () => {
   let endpointIdentity = "";
   let plainModelList = false;
   let scenario: Scenario = "schema_rejection";
+  let failedResponseCode = "";
   let continuityReviewCalls = 0;
   let presetMetadataAvailable = true;
   let sceneCoverageResults: boolean[] = [];
@@ -162,6 +163,11 @@ integration("response-contract provider failures", () => {
           if (requestBody.stream) {
             const event = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
             response.writeHead(200, { "content-type": "text/event-stream" });
+            if (scenario === "quota") {
+              response.end(event("response.failed", { response: { ...result, status: "failed", output: [],
+                error: { code: failedResponseCode, message: canary } } }) + "data: {broken\n\n");
+              return;
+            }
             if (scenario === "refused_stream") {
               response.end(event("response.output_text.delta", { item_id: "msg_1", output_index: 0, content_index: 0, delta: text })
                 + event("response.refusal.delta", { delta: canary }) + "data: {broken\n\n");
@@ -750,6 +756,31 @@ integration("response-contract provider failures", () => {
   }, 60_000);
 
   it.each([
+    ["invalid_prompt", "provider_invalid_prompt", "unknown"],
+    ["bio_policy", "provider_refusal", "refusal"],
+    ["misalignment_policy_violation", "provider_refusal", "refusal"],
+    ...["insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+      "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded"].map(code => [code, "provider_account_limit", "authentication"] as const)
+  ] as const)("persists a failed Responses stream for %s without retry", async (signal, code, reason) => {
+    scenario = "quota";
+    failedResponseCode = signal;
+    const value = await fixture("required", true, true, "model", { providerType: "openai" });
+    const before = await authority(value.campaignId);
+    await executeOnce(value);
+    const attempts = await pool.query(
+      "SELECT outcome, failure_reason, failure_diagnostic, usage FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1",
+      [value.job.id]
+    );
+    expect(requestBodies).toHaveLength(1);
+    expect(await authority(value.campaignId)).toEqual(before);
+    const job = await value.application.getJob({ ownerUserId, jobId: value.job.id });
+    expect(job).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: { code } });
+    expect(attempts.rows).toMatchObject([{ outcome: "failed", failure_reason: reason, usage: { totalTokens: 17 },
+      failure_diagnostic: { source: "sse_error", httpStatus: 200, reason, successfulResponseStarted: true } }]);
+    expect(JSON.stringify([job, attempts.rows])).not.toContain(canary);
+  }, 60_000);
+
+  it.each([
     ["quota", "openai_compatible", "required", "provider_account_limit"],
     ["reasoning", "openai_compatible", "required", "empty_output"],
     ["mismatch", "openai", "required", "generation_failed"],
@@ -774,10 +805,11 @@ integration("response-contract provider failures", () => {
     expect(job.status).toBe("failed");
     const publicJob = await value.application.getJob({ ownerUserId, jobId: value.job.id });
     expect(publicJob).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: { code } });
+    if (scenario === "refused_stream") expect(publicJob.partialNarration).toBeNull();
     expect(JSON.stringify(publicJob)).not.toContain(canary);
     if (policy === "required") {
       expect(attempts.rows).toEqual([{ outcome: "failed", failure_reason: scenario === "quota" ? "authentication"
-        : scenario === "refused_stream" ? "refusal" : scenario === "reasoning" ? "ambiguous_transport" : "unknown" }]);
+        : scenario === "refused_stream" ? "refusal" : "unknown" }]);
     }
   }, 60_000);
 

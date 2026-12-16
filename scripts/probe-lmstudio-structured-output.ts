@@ -51,6 +51,7 @@ try {
         records.push({ ...evidence, version: 1, operation: legacy.operation, adapterProtocol: "text-schema-adapter-v1" });
       }
     }
+    const legacyRecords: SchemaVerificationRecord[] = [];
     for (const streaming of deliveryModes) {
       if (legacy && !records.some(record => record.version === 1 && record.operation === operation && record.streaming === streaming)) {
         const verifiedAt = new Date().toISOString();
@@ -67,7 +68,7 @@ try {
           if ((streaming && !chunks) || result.outputLimited || result.finishReason !== "stop" || result.returnedModel !== model || !validateResponse(operation, JSON.parse(result.content), legacy.schema).ok) {
             throw new Error("The v1 response did not qualify.");
           }
-          records.push({ version: 1, providerType: "lmstudio", endpointIdentity, model, routeConfigHash,
+          legacyRecords.push({ version: 1, providerType: "lmstudio", endpointIdentity, model, routeConfigHash,
             adapterProtocol: "text-schema-adapter-v1", operation: legacy.operation, schemaHash: legacy.schemaHash,
             streaming, verifiedAt, expiresAt: new Date(Date.parse(verifiedAt) + 30 * 86_400_000).toISOString(),
             providerRoutingSlugs: [], nativeOpenTrackerObjects: legacy.requiresOpenTrackerObjects });
@@ -75,9 +76,11 @@ try {
         } catch {
           process.stderr.write(`${legacy.version} ${streaming ? "stream" : "nonstream"}: verification_failed\n`);
           failures += 1;
+          break;
         }
       }
     }
+    if (legacyRecords.length === deliveryModes.length) records.push(...legacyRecords);
   }
 } finally {
   await transport.close();

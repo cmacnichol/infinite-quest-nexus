@@ -32,7 +32,8 @@ export async function readSseStream(
   operation: string,
   url: string,
   strictResponseContract = false,
-  onStructuredError?: (frame: unknown) => void
+  onStructuredError?: (frame: unknown) => void,
+  hasTerminalFailure?: () => boolean
 ): Promise<{ content: string; finalData: Record<string, any>; allData: Record<string, any>[]; terminalSignal: boolean }> {
   let accumulated = "";
   let finalData: Record<string, any> = {};
@@ -70,7 +71,11 @@ export async function readSseStream(
       }
     }
   } catch (error) {
-    if (error instanceof OutputCallbackError || error instanceof InvalidResponseStreamError) throw error;
+    if (error instanceof OutputCallbackError) throw error;
+    // A trailing disconnect cannot supersede a provider decision already read.
+    // Return the captured frames so the adapter can report usage and identity.
+    if (hasTerminalFailure?.()) return { content: accumulated, finalData, allData, terminalSignal };
+    if (error instanceof InvalidResponseStreamError) throw error;
     const failure = transportFailure(profile, operation, url, idle?.signal.aborted ? idle.signal.reason : error,
       responseStartTimes.get(response) ?? Date.now());
     Object.assign(failure, {
@@ -78,7 +83,6 @@ export async function readSseStream(
       ...(profile.providerType === "openai_compatible"
         ? { returnedModel: observedOpenAiStreamModel(profile, allData.map(item => item.model)) } : {}),
       partialContent: accumulated,
-      observedRefusal: responseRefusal(finalData, allData),
       observedUsage: observedProviderUsage(allData.findLast((item) => item.usage)?.usage ?? finalData.usage),
       observedReportedCost: reportedProviderCost(allData.findLast((item) => item.usage)?.usage ?? finalData.usage)
     });

@@ -1,4 +1,7 @@
-import { captureProviderFailure } from "../../provider-failure-diagnostics.js";
+import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
+import { stableJsonHash } from "../../../../contracts/src/provider-output-schema.js";
+import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
+import { captureProviderFailure, permanentProviderRejection } from "../../provider-failure-diagnostics.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { ProviderHttpError, permanentProviderError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
@@ -7,9 +10,9 @@ import { MAX_PROVIDER_JSON_RESPONSE_BYTES, readBoundedResponseText } from "../..
 import type { ProviderTransport } from "../../provider-transport.js";
 import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
-import { openAiResponsesWire } from "./openai-responses-wire.js";
+import { openAiResponseFormat, openAiResponsesWire } from "./openai-responses-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
-import { InvalidResponseStreamError, OutputCallbackError, incompleteStreamError, observedOpenAiStreamModel, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
+import { InvalidResponseStreamError, incompleteStreamError, observedOpenAiStreamModel, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
 
 /** OpenAI's Responses API (`POST /v1/responses`), stateless, streamed or whole. */
 
@@ -98,6 +101,7 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
   const models: unknown[] = [];
   let content = "";
   let refused = false;
+  let rejected = false;
   const parts = new Map<string, { itemId: string; text: string }>();
   const refusalError = () => Object.assign(new Error("The provider refused the request."), {
     ...evidence(), code: "provider_refusal", routeFailureReason: "refusal", diagnosticCode: "provider_refusal"
@@ -113,6 +117,7 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
       ?? safeResponseIdentity(records.find((record) => record.type === "response.created")?.response?.id);
     const { reported, usage } = usageOf(records.findLast(record => record.response?.usage)?.response.usage);
     return {
+      providerRequestId: safeResponseIdentity(response.headers.get("x-request-id")),
       partialContent: content,
       returnedModel: servedModel(),
       ...(responseId ? { responseId, providerResponseId: responseId } : {}),
@@ -127,6 +132,8 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
     }, (document, state, eventName) => {
       const event = openAiResponsesWire.interpretStream(document, state, eventName);
       if (event?.refused) refused = true;
+      if (event?.record?.type === "error" && permanentProviderRejection(event.record)) rejected = true;
+      if ((rejected || refused) && event?.answerPart) return null;
       if (event?.answerPart && event.delta) {
         if (terminal()) throw new InvalidResponseStreamError();
         const { itemId, outputIndex, contentIndex } = event.answerPart;
@@ -135,23 +142,24 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
         if (part.itemId !== itemId) throw new InvalidResponseStreamError();
         part.text += event.delta;
         parts.set(key, part);
-        if (refused) return null;
       }
       if (event?.terminal) {
         if (terminal() || event.record?.response?.status !== event.record?.type.slice(9)) throw new InvalidResponseStreamError();
         const closing = event.record?.response;
-        if (outputParts(closing.output).refusal !== null || closing.incomplete_details?.reason === "content_filter") refused = true;
+        if (closing.status === "failed" && permanentProviderRejection(closing)) rejected = true;
+        if (outputParts(closing.output).refusal || closing.incomplete_details?.reason === "content_filter") refused = true;
       }
       if (event?.observedModel !== undefined) models.push(event.observedModel);
       if (event?.record) records.push(event.record);
       return event;
-    }, profile, "story generation", url));
+    }, profile, "story generation", url, true, undefined,
+    () => (refused || rejected) && !request.abortSignal?.aborted));
   } catch (error) {
-    if (refused && !request.abortSignal?.aborted && !(error instanceof OutputCallbackError)) throw refusalError();
     throw error && typeof error === "object" ? Object.assign(error, evidence()) : error;
   }
   if (refused && !request.abortSignal?.aborted) throw refusalError();
-  const reportedError = records.find((record) => record.type === "error");
+  const reportedError = records.find(record => record.type === "error" && permanentProviderRejection(record))
+    ?? records.find(record => record.type === "error");
   const closing = terminal()?.response;
   if (reportedError || !terminalSignal || !closing || typeof closing !== "object") {
     throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), evidence(), {
@@ -184,13 +192,13 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
 }
 
 /** The text and refusal parts of the response's message items. Reasoning and other items are not content. */
-function outputParts(output: unknown): { text: string; refusal: string | null } {
-  let text = "", refusal: string | null = null;
+function outputParts(output: unknown): { text: string; refusal: boolean } {
+  let text = "", refusal = false;
   for (const item of Array.isArray(output) ? output : []) {
     if (item?.type !== "message" || !Array.isArray(item.content)) continue;
     for (const part of item.content) {
       if (part?.type === "output_text" && typeof part.text === "string") text += part.text;
-      else if (part?.type === "refusal") refusal = `${refusal ?? ""}${typeof part.refusal === "string" ? part.refusal : ""}`;
+      else if (part?.type === "refusal" && typeof part.refusal === "string" && part.refusal.trim()) refusal = true;
     }
   }
   return { text, refusal };
@@ -199,6 +207,19 @@ function outputParts(output: unknown): { text: string; refusal: string | null } 
 export async function callOpenAiResponses(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
   const prepared = suppliedPreparedRequest(request) ?? (request.responseContract || request.canonicalBudgeting
     ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  if (request.preparedRequest && request.responseContract) {
+    // Check the frozen bytes in place. Rebuilding the payload can change its dialect revision.
+    const contract = preparedResponseContractV2Schema.parse(request.responseContract);
+    const format = openAiResponseFormat(contract, profile.model);
+    const payload = JSON.parse(prepared.body);
+    if (contract.authority.kind !== "model_verified" || contract.authority.providerType !== "openai"
+      || contract.authority.endpointIdentity !== providerEndpointIdentity(profile.baseUrl)
+      || contract.authority.model !== profile.model || payload.model !== profile.model
+      || (payload.stream ?? false) !== contract.streaming || Boolean(request.onChunk) !== contract.streaming
+      || !payload.text?.format || stableJsonHash(payload.text.format) !== stableJsonHash(format)) {
+      throw new Error("Prepared Responses request does not match the verified endpoint, model, schema or delivery mode.");
+    }
+  }
   try {
     return await sendOpenAiResponses(profile, request, transport, prepared);
   } catch (error) {
@@ -223,7 +244,8 @@ async function sendOpenAiResponses(
   const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
   await reportResponseHeaders(request, response);
   if (!response.ok) throw await failure(response);
-  const data = request.onChunk && response.headers.get("content-type")?.includes("event-stream")
+  const streamed = request.onChunk && response.headers.get("content-type")?.includes("event-stream");
+  const data = streamed
     ? await streamedResponse(response, profile, request, url)
     : await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
   const responseId = safeResponseIdentity(data.id) ?? "";
@@ -232,22 +254,24 @@ async function sendOpenAiResponses(
   const status = typeof data.status === "string" ? data.status.slice(0, 100) : "";
   const incompleteReason = typeof data.incomplete_details?.reason === "string" ? data.incomplete_details.reason.slice(0, 100) : "";
   const returnedModel = safeObservedIdentity(data.model);
-  const evidence = { responseId, returnedModel, providerResponseId: responseId || null, partialContent: text, ...(reported ? { observedUsage: usage } : {}) };
+  const evidence = { providerRequestId: safeResponseIdentity(response.headers.get("x-request-id")), responseId, returnedModel, providerResponseId: responseId || null, partialContent: text, ...(reported ? { observedUsage: usage } : {}) };
   // The status says whether the content can be used, so it is read first.
-  if (refusal !== null || (status === "incomplete" && incompleteReason === "content_filter")) {
+  if (refusal || (status === "incomplete" && incompleteReason === "content_filter")) {
     throw Object.assign(new Error("The provider refused the request."), { ...evidence, code: "provider_refusal", routeFailureReason: "refusal", diagnosticCode: "provider_refusal" });
   }
   if (status === "failed") {
+    const providerFailure = streamed ? captureProviderFailure({
+      source: "sse_error", httpStatus: response.status, headers: response.headers, body: data, bodyStatus: "parsed",
+      observedAt: new Date(), knownProviderNames: [], successfulResponseStarted: true, emittedOutput: Boolean(text)
+    }) : undefined;
     const rejection = permanentProviderError(data);
-    if (rejection) throw Object.assign(rejection, evidence, {
-      providerRequestId: safeResponseIdentity(response.headers.get("x-request-id"))
-    });
+    if (rejection) throw Object.assign(rejection, evidence, { providerFailure });
     const code = typeof data.error?.code === "string" ? data.error.code.slice(0, 100) : "";
     const message = typeof data.error?.message === "string" && data.error.message.trim()
       ? data.error.message.trim().slice(0, 2000) : "The provider reported an error.";
     const statusCode = failedResponseStatus(code);
     throw Object.assign(new ProviderHttpError(statusCode, null, `Provider response failed: ${message}${code ? ` (${code})` : ""}`),
-      evidence, statusCode === 500 ? { routeFailureReason: "provider_unavailable" } : {});
+      evidence, { providerFailure }, statusCode === 500 ? { routeFailureReason: "provider_unavailable" } : {});
   }
   const outputLimited = status === "incomplete" && incompleteReason === "max_output_tokens";
   if (status !== "completed" && !outputLimited) {

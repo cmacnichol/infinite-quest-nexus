@@ -844,6 +844,28 @@ function openRouterFailureLogFields(error: unknown) {
   };
 }
 
+const failureCategories = {
+  provider_request_timeout: "provider_timeout",
+  provider_transport_error: "provider_transport",
+  provider_account_limit: "provider_rejection",
+  provider_invalid_prompt: "provider_rejection",
+  provider_rate_limited: "provider_rejection",
+  provider_authentication_failed: "provider_rejection",
+  provider_route_unavailable: "provider_rejection",
+  provider_model_unavailable: "provider_rejection",
+  mechanics_leak: "mechanics",
+  scene_coverage: "continuity",
+  invalid_schema: "format",
+  invalid_json: "format",
+  provider_schema_invalid: "format",
+  provider_schema_unsupported: "format",
+  provider_refusal: "format",
+  empty_output: "output_incomplete",
+  output_limit: "output_incomplete",
+  stale_campaign: "authority",
+  generation_failed: "unknown"
+} as const satisfies Record<string, GenerationFailureDiagnostic["category"]>;
+
 function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: string, responseContractDiagnostic: string | null = null): GenerationFailureDiagnostic {
   const transport = providerTransportErrorDetails(error);
   const routeError = preparedRouteTerminalError(error);
@@ -863,21 +885,8 @@ function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: stri
     ?? (transport
     ? (transport.timedOut ? "provider_request_timeout" : "provider_transport_error")
     : safeLogErrorCode(errorCodeFrom(error) || "generation_failed", "generation_failed"));
-  const category = code === "provider_request_timeout" ? "provider_timeout"
-    : code === "provider_transport_error" ? "provider_transport"
-    : code === "provider_account_limit" || code === "provider_invalid_prompt" || code === "provider_rate_limited" || code === "provider_authentication_failed" || code === "provider_route_unavailable" || code === "provider_model_unavailable" ? "provider_rejection"
-    : code === "mechanics_leak" ? "mechanics"
-    : code === "scene_coverage" ? "continuity"
-    : code === "invalid_schema" || code === "invalid_json" || code === "provider_schema_invalid" || code === "provider_schema_unsupported" || code === "provider_refusal" ? "format"
-    : code === "empty_output" || code === "output_limit" ? "output_incomplete"
-    : code === "stale_campaign" ? "authority"
-    : "unknown";
-  const supportedCode = code === "provider_account_limit" || code === "provider_invalid_prompt" || code === "empty_output"
-    || code === "provider_rate_limited" || code === "provider_authentication_failed" || code === "provider_model_unavailable" || code === "provider_request_timeout" || code === "provider_transport_error"
-    || code === "mechanics_leak" || code === "scene_coverage" || code === "invalid_schema"
-    || code === "invalid_json" || code === "output_limit" || code === "stale_campaign"
-    || code === "provider_schema_invalid" || code === "provider_schema_unsupported" || code === "provider_route_unavailable" || code === "provider_refusal"
-    ? code : "generation_failed";
+  const supportedCode = Object.hasOwn(failureCategories, code) ? code as keyof typeof failureCategories : "generation_failed";
+  const category = failureCategories[supportedCode];
   return {
     version: 1,
     category,

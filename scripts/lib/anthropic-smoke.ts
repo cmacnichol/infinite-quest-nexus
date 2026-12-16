@@ -42,14 +42,27 @@ export function usageDetail(result: Awaited<ReturnType<typeof callTextProvider>>
     + (result.usageReported === false ? " (usage not reported)" : "");
 }
 
-/** What a failed request reported: the status, the diagnostic code, and the provider's own message when there is one. */
+/** A bounded diagnostic. A provider message can echo input, credentials or private output. */
 export function failureDetail(error: unknown): string {
   const source = error && typeof error === "object" ? error as Record<string, unknown> : {};
   const cause = source.cause && typeof source.cause === "object" ? source.cause as Record<string, unknown> : {};
   const status = source.statusCode ?? cause.statusCode;
-  const code = source.diagnosticCode ?? source.responseFormatDiagnosticCode ?? cause.diagnosticCode;
-  const message = typeof cause.message === "string" ? cause.message : error instanceof Error ? error.message : String(error);
-  return [status ? `HTTP ${String(status)}` : "", code ? String(code) : "", message].filter(Boolean).join(", ");
+  const code = source.diagnosticCode ?? source.responseFormatDiagnosticCode ?? cause.diagnosticCode ?? source.code;
+  const messages = new Map([
+    ["provider_schema_unsupported", "provider_schema_unsupported"],
+    ["provider_schema_invalid", "provider_schema_invalid"],
+    ["provider_route_unavailable", "provider_route_unavailable"],
+    ["provider_refusal", "provider_refusal"],
+    ["provider_account_limit", "Check account credit and spending limits"],
+    ["provider_invalid_prompt", "Review the rejected prompt"],
+    ["empty_output", "No visible answer. Check the model and chat template"],
+    ["provider_request_timeout", "Provider request timed out"],
+    ["provider_transport_error", "Provider connection failed"]
+  ]);
+  const message = cause.message === "A completed Anthropic response breaks a limit of the original schema."
+    ? "Answer breaks a limit of the original schema" : typeof code === "string" ? messages.get(code) : undefined;
+  const http = typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? "HTTP " + status : "";
+  return [http, message ?? "Provider request or response failed"].filter(Boolean).join(", ");
 }
 
 /**

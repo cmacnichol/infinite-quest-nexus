@@ -546,23 +546,23 @@ integration("generated CYOA world persistence", () => {
   it("keeps provider response bodies out of failed import progress", async () => {
     const privateMarker = `PRIVATE_PROVIDER_BODY_${crypto.randomUUID()}`;
     const generatedRequest = request(`provider-failure-${crypto.randomUUID()}.json`);
-    replies.push({ status: 500, error: privateMarker });
+    replies.push({ status: 500, error: privateMarker }, { status: 500, error: privateMarker });
 
     await expect(importInfiniteWorlds(
       pool,
       generatedRequest.value,
       credentialSecret
     )).rejects.toMatchObject({
-      statusCode: 502,
-      authoringFailure: { code: "authoring_provider_rejected", stage: "world", retryable: false }
+      statusCode: 503,
+      authoringFailure: { code: "authoring_provider_unavailable", stage: "world", retryable: true }
     });
 
     const progress = getImportProgress(generatedRequest.progressKey);
     expect(progress).toMatchObject({
       status: "failed",
       phase: "failed",
-      message: "World generation failed with status 502. Check the server logs and try again.",
-      errorMessage: "World generation failed with status 502. Check the server logs and try again."
+      message: "World generation failed with status 503. Check the server logs and try again.",
+      errorMessage: "World generation failed with status 503. Check the server logs and try again."
     });
     expect(JSON.stringify(progress)).not.toContain(privateMarker);
   });

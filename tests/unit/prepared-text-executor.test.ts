@@ -208,7 +208,7 @@ describe("frozen contracts in prepared dispatch", () => {
     const profile = { providerType, baseUrl: "https://provider.test/v1", model, contextWindowTokens: 32_768,
       maxOutputTokens: 2_048, temperature: 0.2 };
     const execute = vi.fn((request: ProviderRequest) => callTextProvider(profile, request, transport));
-    const execution = { ...authority(execute), ...profile, id: randomUUID(), executionRevision: "profile-v1" };
+    const execution = { ...authority(execute), ...profile, endpointIdentity: hash(profile.baseUrl), id: randomUUID(), executionRevision: "profile-v1" };
     const ports = {
       resolvePreset: vi.fn(async () => { throw new Error("Unexpected preset"); }),
       discoverModels: async () => [{ id: model, contextWindowTokens: profile.contextWindowTokens, maxOutputTokens: profile.maxOutputTokens }]
