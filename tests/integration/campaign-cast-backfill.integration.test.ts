@@ -1,3 +1,11 @@
+import { createServer } from "node:http";
+import { createProvider } from "../helpers/provider-application-fixtures.js";
+import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
+import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
+import { createApiCastBackfillApplication } from "../../services/runtime/src/campaign-cast-backfill-composition.js";
+import { createWorkerCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
+import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
+import { getProviderOutputSchemaV2, openAiOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -64,6 +72,86 @@ describe("accepted-history scan preview", () => {
     const cast = await createPostgresCampaignCastRepository(pool).current(scope);
     return { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey };
   };
+  for (const providerType of ["openai", "openai_compatible", "openrouter"] as const) {
+    it.each(["explicit", "inherited"] as const)("persists a verified " + providerType + " scan with the %s tracking profile", async selection => {
+      const f = await fixture(300000, 1);
+      const model = providerType === "openrouter" ? "fixture/scan-model" : "scan-model", credentialSecret = "synthetic-scan-adapter";
+      const transport = installIntegrationProviderTransport();
+      const calls: { path: string; body: string }[] = [];
+      const version = selection === "explicit" ? 2 : 1;
+      const quote = version === 2 ? "Mara is missing." : "Mara has blue eyes.";
+      const observation = version === 2 ? { field: "state.status", value: "missing" } : { field: "appearance.description", value: "blue eyes" };
+      if (version === 2) await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], quote]);
+      const schema = providerType === "openai" ? openAiOutputSchemaVersions("cast_discovery")[version - 1]!
+        : getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + version);
+      const server = createServer(async (request, response) => {
+        response.setHeader("content-type", "application/json");
+        if (request.url === "/v1/models") {
+          response.end(JSON.stringify({ data: [{ id: model, context_length: 32768, supported_parameters: ["response_format", "structured_outputs"] }] }));
+          return;
+        }
+        let body = "";
+        for await (const chunk of request) body += chunk;
+        calls.push({ body, path: request.url! });
+        const cite = { paragraphId: "p1", quote };
+        const content = JSON.stringify({ version, characters: [{ localKey: "Mara", name: "Mara", aliases: [], existingCharacterId: null,
+          identityEvidence: [cite], observations: [{ ...cite, ...observation, mode: "fact", speakerCharacterId: null }] }] });
+        response.end(JSON.stringify(providerType === "openai"
+          ? { id: randomUUID(), model, status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: content }] }] }
+          : { id: randomUUID(), model, provider: "fixture", choices: [{ message: { content }, finish_reason: "stop" }] }));
+      });
+      await new Promise<void>(ready => server.listen(0, "127.0.0.1", ready));
+      try {
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Scan fixture did not bind.");
+        const baseUrl = "http://127.0.0.1:" + address.port + "/v1";
+        const profile = await createProvider(pool, {
+          name: "Scan " + randomUUID(), providerType, providerRole: "text", baseUrl,
+          defaultModel: model, contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0,
+          enabled: true, apiKey: "synthetic-scan-key", configuration: { textResponseFormatPolicy: "required" }
+        }, credentialSecret);
+        await pool.query("UPDATE campaigns SET text_provider_profile_id=$2, character_tracking_provider_profile_id=$3 WHERE id=$1",
+          [f.scope.campaignId, selection === "inherited" ? profile.id : null, selection === "explicit" ? profile.id : null]);
+        const flags = { castEditingEnabled: true, castDiscoveryEnabled: true, castBackfillEnabled: true, nativeTextExecutionPlanAdmission: true };
+        const options = { ...flags, credentialSecret, transport, clock: () => Date.parse("2026-09-20T00:00:00.000Z"),
+          schemaVerifications: [{ version: 2 as const, providerType, endpointIdentity: providerEndpointIdentity(baseUrl), model,
+            routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2" as const, operation: "cast_discovery" as const,
+            schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2026-10-01T00:00:00.000Z",
+            providerRoutingSlugs: providerType === "openrouter" ? ["fixture"] : [], nativeOpenTrackerObjects: false, visibleAnswer: true as const, castEvidence: true as const }] };
+        const api = createApiCastBackfillApplication(pool, flags, createApiProviderApplicationComposition(pool, options).generation);
+        const worker = createWorkerCampaignCastApplication(pool, flags, createWorkerProviderApplicationComposition(pool, options).generation.preparedTextExecutor);
+        const preview = await api.preview(f.scope, f.request);
+        expect(preview).toMatchObject({ providerProfileId: profile.id, selection: { kind: "model", modelId: model } });
+        expect(calls).toHaveLength(0);
+        // Start must recheck the saved profile after Preview. Never probe a paid endpoint to do so.
+        await pool.query(`UPDATE provider_profiles SET configuration=configuration||'{"streaming":true}'::jsonb WHERE id=$1`, [profile.id]);
+        await expect(api.start(f.scope, f.request)).rejects.toMatchObject({ code: "cast_discovery_unavailable" });
+        expect((await pool.query("SELECT 1 FROM campaign_cast_scans WHERE campaign_id=$1", [f.scope.campaignId])).rowCount).toBe(0);
+        expect(calls).toHaveLength(0);
+        await pool.query("UPDATE provider_profiles SET configuration=configuration-'streaming' WHERE id=$1", [profile.id]);
+        const scan = await api.start(f.scope, f.request);
+        await worker.runNext("scan-provider");
+        const attempt = (await pool.query(`SELECT a.request_body, a.outcome, j.status, j.diagnostic_code
+          FROM campaign_cast_discovery_jobs j LEFT JOIN prepared_text_physical_attempts a
+          ON a.logical_kind='cast_discovery' AND a.logical_reservation->>'jobId'=j.id::text
+          WHERE j.scan_id=$1 AND j.owner_user_id=$2`, [scan.id, ownerUserId])).rows;
+        expect(attempt).toMatchObject([{ status: "complete", request_body: calls[0]?.body }]);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]!.path).toBe(providerType === "openai" ? "/v1/responses" : "/v1/chat/completions");
+        expect(calls[0]!.body).toContain(schema.name);
+        const repository = createPostgresCampaignCastRepository(pool);
+        const person = (await repository.current(f.scope)).characters.find(character => character.name === "Mara")!;
+        expect(person.profile).toMatchObject({ [observation.field]: observation.value });
+        expect((await repository.detail(f.scope, person.id)).observations).toContainEqual(expect.objectContaining(observation));
+        expect((await pool.query("SELECT narration FROM turns WHERE id=$1", [f.turnIds[0]])).rows[0].narration).toBe(quote);
+        expect(preview).toHaveProperty("factPolicy", version === 2 ? "sentence_v2" : "strict");
+      } finally {
+        await transport.close();
+        await new Promise<void>(done => server.close(() => done()));
+      }
+    });
+  }
+
   it("continues past a failed turn, ends failed, and finishes when the failed turns are retried together", async () => {
     const f = await fixture(30000, 6), scans = createCastBackfillRepository(pool, () => true);
     const scan = await scans.start(f.scope, f.request, f.execution);
@@ -1075,6 +1163,10 @@ describe("accepted-history scan preview", () => {
       // Without a named profile the campaign's tracking provider is asked for, then the story provider.
       expect((await app.inject({ method: "POST", url: `${base}/preview`, payload: f.request })).json()).toMatchObject({ providerProfileId: f.execution.providerProfileId });
       expect(resolved).toEqual([named, null]); expect(storyResolutions).toBe(1);
+      // A disabled Story assignment may resolve to the owner's default. Never send a scan there.
+      await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [f.scope.campaignId, disabled]);
+      const refused = await app.inject({ method: "POST", url: `${base}/preview`, payload: f.request });
+      expect(refused.json()).toMatchObject({ code: "cast_discovery_unavailable" });
       const started = await app.inject({ method: "POST", url: base, payload: { ...f.request, providerProfileId: named } });
       expect(started.statusCode).toBe(201);
       expect((await pool.query("SELECT execution_snapshot->>'providerProfileId' AS id FROM campaign_cast_scans WHERE id=$1", [started.json().id])).rows[0].id).toBe(named);

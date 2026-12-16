@@ -49,6 +49,8 @@ export type SchemaVerificationV2 = Readonly<{
   providerRoutingSlugs: readonly string[]; nativeOpenTrackerObjects: boolean;
   /** Probe provenance only, excluded from the frozen contract. */
   visibleAnswer?: true;
+  /** A synthetic cast result passed the identity, quotation, paragraph and observation checks. */
+  castEvidence?: true;
 }>;
 export type ResponseFormatEligibilityV2 = Readonly<{
   status: "verified" | "advertised" | "unsupported" | "unknown";

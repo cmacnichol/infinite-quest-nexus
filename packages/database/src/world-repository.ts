@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { TRACKING_PROVIDER_TYPES } from "../../contracts/src/campaign-character-settings.js";
 import { ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import type {
@@ -1438,16 +1439,17 @@ function createPostgresCampaignRepository(
           unresolvedGenerationStatuses: unresolved.rows.map((row) => row.status)
         });
       }
-      for (const [profileId, role] of [
-        [request.textProviderProfileId, "text"],
-        [request.imageProviderProfileId, "image"],
-        [request.characterTrackingProviderProfileId, "text"]
+      for (const [profileId, role, types] of [
+        [request.textProviderProfileId, "text", null],
+        [request.imageProviderProfileId, "image", null],
+        [request.characterTrackingProviderProfileId, "text", TRACKING_PROVIDER_TYPES]
       ] as const) {
         if (!profileId) continue;
         const provider = await client.query(
           `SELECT 1 FROM provider_profiles
-            WHERE id = $1 AND owner_user_id = $2 AND provider_role = $3 AND enabled = true`,
-          [profileId, scope.ownerUserId, role]
+            WHERE id = $1 AND owner_user_id = $2 AND provider_role = $3 AND enabled = true
+              AND ($4::text[] IS NULL OR provider_type = ANY($4::text[]))`,
+          [profileId, scope.ownerUserId, role, types]
         );
         if (!provider.rowCount) return failure("invalid_transition", { campaignId: scope.campaignId });
       }

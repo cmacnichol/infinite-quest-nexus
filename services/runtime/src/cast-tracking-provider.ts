@@ -1,3 +1,4 @@
+import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 
 export type CastTrackingProviderPorts = Readonly<{
@@ -27,4 +28,14 @@ export function createCastTrackingProviderResolver(ports: CastTrackingProviderPo
     if (resolution.status !== "resolved" || resolution.providerProfileId !== selected) throw unavailable();
     return ports.loadTextExecution(ownerUserId, selected, resolution.model);
   };
+}
+
+/** Inheriting Story permits the owner's default only when the campaign has no named text profile. */
+export async function resolveInheritedTrackingExecution(
+  providers: Pick<ApiGenerationProviderCollaborators, "resolution" | "execution">, ownerUserId: string, selected: string | null
+) {
+  const resolution = await providers.resolution.resolveDirect({ ownerUserId, providerRole: "text",
+    ...(selected ? { selectedProviderProfileId: selected } : {}) });
+  if (resolution.status !== "resolved" || (selected && resolution.providerProfileId !== selected)) throw unavailable();
+  return providers.execution.text({ ownerUserId }, resolution.providerProfileId, "text", resolution.model);
 }

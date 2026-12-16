@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { castFactPolicySchema } from "./campaign-cast-discovery.js";
 import { castBoundarySchema, castWriteBase } from "./campaign-cast.js";
 import { apiTimestampSchema } from "./http.js";
 import { textModelSelectionSchema } from "./provider-selection.js";
@@ -16,6 +17,7 @@ export type CastBackfillRetryAll = z.infer<typeof castBackfillRetryAllSchema>;
 export const castBackfillPreviewSchema = z.object({
   fromTurn: turn, throughTurn: turn, boundary: castBoundarySchema, turnCount: turn,
   estimatedChunkRequests: count, completedChunkReceipts: count, completedTurns: count,
+  factPolicy: castFactPolicySchema.optional(),
   manualScanTurns: z.array(turn), providerProfileId: z.uuid(), selection: textModelSelectionSchema,
   /** How long one request may run, as frozen for this scan. Absent from an older server. */
   requestTimeoutMs: z.number().int().positive().optional()
