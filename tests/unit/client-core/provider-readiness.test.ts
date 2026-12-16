@@ -60,6 +60,20 @@ describe("provider readiness", () => {
     expect(assess({ ...candidate, responseFormatCapability: expired }).capability).toBe("expired");
   });
 
+  it.each(["choices", "continuity_review"] as const)("checks the exact legacy %s hash", operation => {
+    const key = (operation + ":nonstream") as "choices:nonstream" | "continuity_review:nonstream";
+    const required = ["story:nonstream" as const, key];
+    const evidence = { ...storyCapability, requirements: { game: required, storyteller: required },
+      operations: [...storyCapability.operations, { ...storyCapability.operations[0]!, operation,
+        schemaVersion: operation === "choices" ? "choices-v1" : "continuity-review-v1", schemaHash: "0".repeat(64) }] };
+    expect(assess(profile({ responseFormatCapability: evidence })).capability).toBe("identity-mismatch");
+  });
+
+  it("discards evidence from another saved revision or schema registry", () => {
+    expect(assess(profile(), [inventory({ profileUpdatedAt: "2026-10-02T11:00:00.000Z" })]).inventory).toBe("unknown");
+    expect(assess(profile(), [inventory({ registryDigest: "previous" })]).inventory).toBe("unknown");
+  });
+
   it("keeps unconfigured roles independent", () => {
     expect(providerReadinessForRole("image", [profile()], [], now, Date.parse)).toMatchObject({ state: "not-configured", health: "not-configured", inventory: "not-configured", capability: "not-applicable" });
   });

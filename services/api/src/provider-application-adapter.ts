@@ -177,7 +177,8 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
     return capabilityOperation(operation, streaming, schema, { ...result, reason: explain(result.reason, operation, streaming) });
   });
   return { version: 1 as const, model, expectedRegistryDigest: capabilities.registryDigest,
-    advertisedAt: advertisement?.discoveredAt ?? null, requirements,
+    advertisedAt: advertisement?.supportedParameters?.some(name => name === "response_format" || name === "structured_outputs")
+      ? advertisement.discoveredAt : null, requirements,
     operations: textOutputUnsupported ? operations.map(row => ({ ...row, status: "unsupported",
       reason: "non_text_output", verifiedAt: null, expiresAt: null })) : operations };
 }

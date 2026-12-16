@@ -25,6 +25,12 @@ export const CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY = Object.freeze({
   schemaHash: "10765575fa1c47721ba4f72f81d918edc2dbf6df288e952f84ae4f485bcc55d7"
 });
 
+export const LEGACY_RESPONSE_FORMAT_IDENTITIES = {
+  story: CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY,
+  choices: { schemaVersion: "choices-v1", schemaHash: "52c734ad617562bce2ee04cd1a9e741e90f5a5c89d20cfc23fe14abb6c4281af" },
+  continuity_review: { schemaVersion: "continuity-review-v1", schemaHash: "04be7bbeb5a12747155231aa60728920ab16dd86892fb41ff3dcad1048501f7e" }
+} as const;
+
 /** Text profiles: how many character tracking requests this profile runs at once. Absent: they share the installation limit. */
 export const trackingConcurrencySchema = z.number().int().min(1).max(1000);
 

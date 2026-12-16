@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
+import { LEGACY_RESPONSE_FORMAT_IDENTITIES, CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
 import { isExactStoryResponseFormatCapability } from "../../packages/client-core/src/providers/story-response-format-capability.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 
@@ -21,9 +21,9 @@ function capability(overrides: Record<string, unknown> = {}) {
 }
 
 describe("exact Story response-format capability", () => {
-  it("keeps the browser-safe identity synchronized with the canonical Story schema", () => {
-    const story = getProviderOutputSchema("story");
-    expect({ schemaVersion: story.version, schemaHash: story.schemaHash }).toEqual(expected);
+  it.each(["story", "choices", "continuity_review"] as const)("keeps the browser-safe %s identity synchronized", operation => {
+    const schema = getProviderOutputSchema(operation);
+    expect({ schemaVersion: schema.version, schemaHash: schema.schemaHash }).toEqual(LEGACY_RESPONSE_FORMAT_IDENTITIES[operation]);
   });
 
   it("requires the current schema identity plus matching model, operation, streaming, verification, and expiry", () => {

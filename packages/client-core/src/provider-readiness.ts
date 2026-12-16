@@ -1,5 +1,5 @@
 import type { SafeProviderProfileView } from "@infinite-quest/contracts";
-import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY, providerStreamingEnabled, findProviderOutputSchemaV2, responseFormatCapabilitySchema } from "@infinite-quest/contracts";
+import { LEGACY_RESPONSE_FORMAT_IDENTITIES, providerStreamingEnabled, findProviderOutputSchemaV2, responseFormatCapabilitySchema } from "@infinite-quest/contracts";
 
 export type ProviderTimestampParser = (value: string) => number;
 
@@ -8,6 +8,8 @@ export type ProviderInventoryStatus = "unknown" | "checking" | "available" | "un
 
 export interface ProviderInventoryObservation {
   readonly profileId: string;
+  readonly profileUpdatedAt?: string;
+  readonly registryDigest?: string | null;
   readonly role: ProviderReadinessRole;
   readonly providerType: SafeProviderProfileView["providerType"];
   readonly baseUrl: string;
@@ -63,10 +65,9 @@ function operationState(
 }
 
 function matchesLegacySchema(row: Operation): boolean {
-  const story = CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY;
-  return (row.operation === "story" && row.schemaVersion === story.schemaVersion && row.schemaHash === story.schemaHash)
-    || (row.operation === "choices" && row.schemaVersion === "choices-v1")
-    || (row.operation === "continuity_review" && row.schemaVersion === "continuity-review-v1");
+  if (row.operation !== "story" && row.operation !== "choices" && row.operation !== "continuity_review") return false;
+  const expected = LEGACY_RESPONSE_FORMAT_IDENTITIES[row.operation];
+  return row.schemaVersion === expected.schemaVersion && row.schemaHash === expected.schemaHash;
 }
 
 /** Settings has no selected campaign. Assess each possible Play Mode against the server's enqueue requirements. */
@@ -106,11 +107,13 @@ export function assessProviderSchemas(
   return { game, storyteller, state: game === storyteller ? game : "partial", operations };
 }
 
-function matchingInventory(profile: SafeProviderProfileView, inventories: readonly ProviderInventoryObservation[]): ProviderInventoryObservation | undefined {
+export function matchingInventory(profile: SafeProviderProfileView, inventories: readonly ProviderInventoryObservation[]): ProviderInventoryObservation | undefined {
   // Observations are ordered oldest-to-newest; the last matching refresh is authoritative.
   for (let index = inventories.length - 1; index >= 0; index -= 1) {
     const item = inventories[index];
     if (item?.profileId === profile.id
+      && (item.profileUpdatedAt === undefined || item.profileUpdatedAt === profile.updatedAt)
+      && (item.registryDigest === undefined || item.registryDigest === (profile.responseFormatCapability?.expectedRegistryDigest ?? null))
       && item.role === profile.providerRole
       && item.providerType === profile.providerType
       && item.baseUrl === profile.baseUrl

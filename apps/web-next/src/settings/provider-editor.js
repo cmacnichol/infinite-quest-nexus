@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { assessProviderSchemas, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
+import { assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema } from "@infinite-quest/client-core";
 import markup from "./provider-editor.html?raw";
@@ -296,8 +296,15 @@ export function mountProviderEditor(root, ports) {
   }
 
   function inventoryObservation(profile) {
-    return providerInventoryObservations.find(item => item.profileId === profile.id && item.role === profile.providerRole
-      && item.providerType === profile.providerType && item.baseUrl === profile.baseUrl && item.modelId === profile.defaultModel);
+    return matchingInventory(profile, providerInventoryObservations);
+  }
+
+  function inventoryIdentity(profile) {
+    return {
+      profileId: profile.id, role: profile.providerRole, providerType: profile.providerType,
+      baseUrl: profile.baseUrl, modelId: profile.defaultModel, profileUpdatedAt: profile.updatedAt,
+      registryDigest: profile.responseFormatCapability?.expectedRegistryDigest ?? null
+    };
   }
 
   function inventoryFailure(error) {
@@ -313,9 +320,12 @@ export function mountProviderEditor(root, ports) {
     const selected = models?.find(item => profileModelValue(item) === profile.defaultModel);
     const capability = selected?.responseFormatCapability ?? inventoryObservation(profile)?.responseFormatCapability;
     providerInventoryObservations = providerInventoryObservations.filter(item => item.profileId !== profile.id);
+    const checkedAt = new Date().toISOString();
+    // A successful saved-profile discovery records a healthy check on the server.
+    if (models) providers = providers.map(item => item.id === profile.id
+      ? { ...item, healthStatus: "healthy", lastHealthCheckAt: checkedAt, consecutiveFailures: 0, lastHealthError: null } : item);
     providerInventoryObservations.push({
-      profileId: profile.id, role: profile.providerRole, providerType: profile.providerType,
-      baseUrl: profile.baseUrl, modelId: profile.defaultModel, checkedAt: new Date().toISOString(),
+      ...inventoryIdentity(profile), checkedAt,
       status: models ? "available" : "unavailable", modelIds: models?.map(profileModelValue).filter(Boolean) ?? [],
       failure: inventoryFailure(error),
       ...(capability?.model === profile.defaultModel ? { responseFormatCapability: capability } : {})
@@ -327,13 +337,7 @@ export function mountProviderEditor(root, ports) {
     const readiness = providerReadinessForRole(role, providers, providerInventoryObservations, Date.now(), Date.parse);
     const profile = providers.find((item) => item.id === readiness.profileId);
     if (!card || !profile) return;
-    const identity = {
-      profileId: profile.id,
-      role,
-      providerType: profile.providerType,
-      baseUrl: profile.baseUrl,
-      modelId: profile.defaultModel
-    };
+    const identity = inventoryIdentity(profile);
     const requestEpoch = ++providerInventoryRequestSequence;
     providerInventoryRequestEpochs.set(profile.id, requestEpoch);
     const previous = inventoryObservation(profile);
@@ -344,7 +348,7 @@ export function mountProviderEditor(root, ports) {
       const result = await ports.models(profile.id, signal);
       if (providerInventoryRequestEpochs.get(profile.id) !== requestEpoch) return;
       const currentProfile = providers.find((item) => item.id === profile.id);
-      if (!currentProfile || currentProfile.providerRole !== identity.role || currentProfile.providerType !== identity.providerType || currentProfile.baseUrl !== identity.baseUrl || currentProfile.defaultModel !== identity.modelId) return;
+      if (!currentProfile || !matchingInventory(currentProfile, [identity])) return;
       observeInventory(profile, Array.isArray(result.models) ? result.models : null);
     } catch (error) {
       if (providerInventoryRequestEpochs.get(profile.id) !== requestEpoch) return;

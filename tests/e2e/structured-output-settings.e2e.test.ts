@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { captureEvidence } from "./helpers/evidence.js";
-import { type SafeProviderProfileView, CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
+import { type SafeProviderProfileView, LEGACY_RESPONSE_FORMAT_IDENTITIES, CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
 import { openAiOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 
 const screenshots = "test-results/review-assets/settings-panel";
@@ -115,7 +115,7 @@ test("V2 readiness and editor agree after an inventory check and a rejected refr
   const api = await installProviderApi(page);
   const evidence = currentCoverage();
   const profile = requiredAt(api.providers, 0, "provider");
-  Object.assign(profile, { providerType: "openai", lastHealthCheckAt: new Date().toISOString(), responseFormatCapability: evidence });
+  Object.assign(profile, { providerType: "openai", healthStatus: "unknown", lastHealthCheckAt: null, responseFormatCapability: evidence });
   api.setModelCapability(evidence);
   await page.setViewportSize({ width: 1280, height: 1060 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
@@ -420,7 +420,7 @@ test("Nexus fences discovery to the current model configuration and presents fin
     ...capability("verified"),
     operations: [
       { ...requiredAt(capability("unsupported").operations, 0, "story") },
-      { operation: "choices", streaming: false, status: "verified", reason: "available", schemaVersion: "choices-v1", schemaHash: "1".repeat(64), verifiedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }
+      { operation: "choices", streaming: false, status: "verified", reason: "available", ...LEGACY_RESPONSE_FORMAT_IDENTITIES.choices, verifiedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }
     ]
   });
   await page.locator("#refreshProviderModelDialog").click();

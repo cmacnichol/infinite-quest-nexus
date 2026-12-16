@@ -378,5 +378,9 @@ describe("provider API configuration boundary", () => {
     expect(capability.operations).toEqual(expect.arrayContaining([expect.objectContaining({ operation: "story", streaming: true, status: "verified" })]));
     expect(capabilities.eligibility).toHaveBeenCalledWith(expect.objectContaining({ now: "2026-09-18T12:00:00.000Z", endpointIdentity: providerEndpointIdentity(input.baseUrl) }));
     expect(JSON.stringify(model!.responseFormatCapability)).not.toContain("browserProof");
+    value.application.listModels.mockResolvedValue({ models: [{ id: "model", name: "Model",
+      responseFormatAdvertisement: { supportedParameters: null, discoveredAt: "2026-09-18T00:00:00.000Z" } }] });
+    const [plain] = await value.adapter.models(owner, id, "text");
+    expect(plain!.responseFormatCapability?.advertisedAt).toBeNull();
   });
 });
