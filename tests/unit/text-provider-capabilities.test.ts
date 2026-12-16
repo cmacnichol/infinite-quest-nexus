@@ -40,11 +40,11 @@ describe("text provider capability declarations", () => {
     expect(textProviderCapabilities("constructor")).toBeNull();
   });
 
-  it("accepts response contracts where the serializer did, and on Anthropic and OpenAI", () => {
+  it("restricts Manifest, Anthropic and OpenAI response contracts to version 2", () => {
     for (const providerType of providerTypeSchema.options) {
       expect(acceptsResponseContractsV1(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType));
       expect(acceptsResponseContracts(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType)
-        || providerType === "anthropic" || providerType === "openai");
+        || providerType === "anthropic" || providerType === "openai" || providerType === "manifest");
     }
   });
 

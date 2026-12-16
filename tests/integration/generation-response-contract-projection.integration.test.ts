@@ -99,6 +99,28 @@ integration("generation response-contract SQL projection", () => {
     expect(projectGenerationResponseFormat({ ...(result.rows[0]?.projected as object), queuedResponsePolicy: { version: 1, policy: "required" }, errorCode: "response_contract_unavailable" })).toMatchObject({ savedPolicy: "required", effectiveMode: "unavailable", preflight: "unavailable" });
   });
 
+  test("a failed Manifest repair never inherits the primary route or usage", async () => {
+    const repair = { model: "other/backup", provider: "other", fallbackFrom: "vendor/primary", fallbackIndex: 0 };
+    const source = {
+      queuedResponsePolicy: { version: 2, policy: "required", authority: { kind: "model_verified", providerType: "manifest", model: "vendor/primary" } },
+      primaryResult: { manifestUsageReported: true, response: { manifestRouting: { model: "vendor/primary", provider: "vendor" } } },
+      lastFailureDiagnostic: { manifestRouting: repair },
+      preparedResponseFailures: [{ invocationId: "repair" }],
+      responseContractInvocations: [
+        { id: "primary", version: 2, invocationKey: "story:stream" },
+        { id: "repair", version: 2, invocationKey: "story:nonstream", response: { returnedModel: repair.model, returnedProviderRoute: repair.provider } }
+      ]
+    };
+    const project = async () => {
+      const result = await pool.query(`SELECT ${generationResponseFormatProjection("source")} AS projected FROM (SELECT $1::jsonb AS source) item`, [JSON.stringify(source)]);
+      return projectGenerationResponseFormat(result.rows[0].projected);
+    };
+    expect(await project()).toMatchObject({ manifestRouting: repair });
+    expect(await project()).not.toHaveProperty("usageReported");
+    source.preparedResponseFailures[0]!.invocationId = "prior";
+    expect(await project()).not.toHaveProperty("manifestRouting");
+  });
+
   test("projects v2 requested selection separately from observed serving identity without private authority", async () => {
     const privateCanary = "PRIVATE_ENDPOINT_CREDENTIAL_PROMPT";
     const source = {

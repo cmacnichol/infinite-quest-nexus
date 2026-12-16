@@ -1,3 +1,4 @@
+import { manifestSchemaPolicyIssue } from "./text-response-format.js";
 import { OPENAI_DEFAULT_CONTEXT_TOKENS, openAiOutputDefault } from "./openai-reasoning.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
@@ -56,7 +57,9 @@ export const providerProfileInputSchema = z.object({
   const native = value.providerType === "openai";
   const contextWindowTokens = value.contextWindowTokens ?? (native ? OPENAI_DEFAULT_CONTEXT_TOKENS : 32_768);
   const maxOutputTokens = value.maxOutputTokens ?? (native ? openAiOutputDefault(contextWindowTokens) : 4096);
-  return { ...value, contextWindowTokens, maxOutputTokens };
+  const configuration: Record<string, unknown> = value.providerType === "manifest" && value.providerRole === "text"
+    ? { textResponseFormatPolicy: "legacy", ...value.configuration } : value.configuration;
+  return { ...value, configuration, contextWindowTokens, maxOutputTokens };
 }).superRefine((value, context) => {
   if (value.providerRole === "text" && value.maxOutputTokens + 512 >= value.contextWindowTokens) {
     context.addIssue({ code: "custom", path: ["maxOutputTokens"], message: "Text output reserve must leave at least 512 tokens for input context." });
@@ -66,6 +69,11 @@ export const providerProfileInputSchema = z.object({
   }
   if (value.providerType === "openai" && value.providerRole !== "text" && value.providerRole !== "intent") {
     context.addIssue({ code: "custom", path: ["providerRole"], message: "An OpenAI profile generates text. It has no image or embedding models." });
+  }
+  if (value.providerType === "manifest" && value.providerRole === "text") {
+    const issue = manifestSchemaPolicyIssue(value.textSelection?.kind === "model" ? value.textSelection.modelId : value.defaultModel,
+      value.configuration.textResponseFormatPolicy);
+    if (issue) context.addIssue({ code: "custom", path: ["configuration", "textResponseFormatPolicy"], message: issue });
   }
   if (value.providerType === "anthropic" && value.configuration.textResponseFormatPolicy === "auto") {
     context.addIssue({ code: "custom", path: ["configuration", "textResponseFormatPolicy"], message: "Anthropic has no JSON-object mode. Choose a required schema or Legacy JSON." });

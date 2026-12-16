@@ -493,7 +493,7 @@ export function mountProviderEditor(root, ports) {
     const authority = providerSelectionAuthority(provider);
     providerSelectionEditor = createSelectionEditorState({
       savedSelection: providerTextSelection(provider),
-      responseFormatPolicy: provider?.providerType === "manifest" && provider.defaultModel === "auto"
+      responseFormatPolicy: provider?.providerType === "manifest" && (provider.defaultModel === "auto" || provider.configuration?.textResponseFormatPolicy !== "required")
         ? "legacy" : effectiveSchemaPolicy(provider?.configuration ?? {}),
       ...(provider?.configuration?.textExecutionOverrides ? { textExecutionOverrides: provider.configuration.textExecutionOverrides } : {}),
       ...authority
@@ -512,7 +512,7 @@ export function mountProviderEditor(root, ports) {
     const candidate = elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
     elements.providerTextSelectionMode.classList.toggle("hidden", !eligible);
     elements.providerTextSelectionMode.hidden = !eligible;
-    const needsV2 = elements.providerRole.value === "text" && ["openai", "anthropic"].includes(elements.providerType.value);
+    const needsV2 = elements.providerRole.value === "text" && ["openai", "anthropic", "manifest"].includes(elements.providerType.value);
     const showSupport = needsV2 || (candidate && !eligible);
     const note = elements.providerTextSelectionSupport;
     note.classList.toggle("hidden", !showSupport);
@@ -625,6 +625,8 @@ export function mountProviderEditor(root, ports) {
       elements.providerResponseFormatPolicy.disabled = automatic;
       elements.providerResponseFormatPolicyNote.textContent = automatic
         ? "Automatic routing uses Legacy JSON. Set the context window and output limit to fit the models Manifest can select."
+        : elements.providerType.value === "manifest"
+        ? "Require a schema only after verifying this gateway, named upstream, model and operation. A change of upstream or a fallback blocks the reply."
         : elements.providerType.value === "lmstudio"
         ? "Nexus sends verified schemas through LM Studio Chat Completions. Legacy JSON uses native LM Studio chat."
         : elements.providerType.value === "anthropic"
@@ -1009,9 +1011,8 @@ export function mountProviderEditor(root, ports) {
     for (const option of elements.providerRole.options) {
       if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;
     }
-    // Anthropic and OpenAI profiles take a verified JSON Schema only. Anthropic has no JSON-object mode for an unverified
-    // schema to fall back to, and Nexus does not use OpenAI's.
-    const schemaOnly = textOnly;
+    // These providers support explicit policy choices only. Manifest automatic routing always uses Legacy JSON.
+    const schemaOnly = textOnly || elements.providerType.value === "manifest";
     for (const option of elements.providerResponseFormatPolicy.options) {
       if (option.value === "auto") option.disabled = schemaOnly;
     }
@@ -1132,7 +1133,7 @@ export function mountProviderEditor(root, ports) {
       return configuration;
     }
     const hasExplicitResponseFormatPolicy = Object.prototype.hasOwnProperty.call(existingConfig, "textResponseFormatPolicy");
-    if (elements.providerRole.value === "text" && (elements.providerResponseFormatPolicy.value !== "required" || hasExplicitResponseFormatPolicy || (compatibleChat() && !editingProviderId))) {
+    if (elements.providerRole.value === "text" && (elements.providerResponseFormatPolicy.value !== "required" || hasExplicitResponseFormatPolicy || elements.providerType.value === "manifest" || (compatibleChat() && !editingProviderId))) {
       configuration.textResponseFormatPolicy = elements.providerResponseFormatPolicy.value;
     } else {
       delete configuration.textResponseFormatPolicy;
@@ -1457,7 +1458,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerDefaultModel.value = value;
     if (providerSelectionEditor && providerSelectionEditor.mode === "model") {
       const policy = elements.providerType.value === "manifest" && value === "auto" ? "legacy"
-        : compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
+        : elements.providerType.value === "manifest" || compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
         ? providerSelectionEditor.modelDraft.responseFormatPolicy
         : "required";
       setProviderSelectionState({ type: "modelDraftChanged", modelId: value, responseFormatPolicy: policy });
@@ -1729,7 +1730,7 @@ export function mountProviderEditor(root, ports) {
   elements.providerType.addEventListener("change", () => {
     if (!editingProviderId && compatibleChat()) applyChatSetup("unknown");
     else if (!editingProviderId && providerSelectionEditor?.mode === "model") {
-      setProviderSelectionState({ type: "modelDraftChanged", modelId: "", responseFormatPolicy: "required" });
+      setProviderSelectionState({ type: "modelDraftChanged", modelId: "", responseFormatPolicy: elements.providerType.value === "manifest" ? "legacy" : "required" });
     }
     clearResponseFormatCapability();
     const defaults = {

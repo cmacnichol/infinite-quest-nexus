@@ -1666,7 +1666,7 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
            JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
            LEFT JOIN LATERAL (
               WITH selected_job AS MATERIALIZED (
-                SELECT id, status, action, operation_kind, replacement_turn_id,
+                SELECT id, owner_user_id, status, action, operation_kind, replacement_turn_id,
                        expected_turn_number, created_at, updated_at, orchestration_private
                   FROM generation_jobs
                  WHERE campaign_id = c.id AND owner_user_id = c.owner_user_id
@@ -1678,12 +1678,12 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
               )
               SELECT id, status, action, operation_kind, replacement_turn_id,
                      expected_turn_number, created_at, updated_at,
-                     ${generationResponseFormatProjection("expanded_private")} AS "responseFormat"
+                     ${generationResponseFormatProjection("expanded_private", "expanded_job")} AS "responseFormat"
                 FROM expanded_job
            ) pending ON true
            LEFT JOIN LATERAL (
               WITH selected_job AS MATERIALIZED (
-                SELECT id, status, operation_kind, expected_turn_number, attempts, error_code,
+                SELECT id, owner_user_id, status, operation_kind, expected_turn_number, attempts, error_code,
                        result_turn_id, replacement_turn_id, recovery_metadata, orchestration_private
                   FROM generation_jobs
                  WHERE campaign_id = c.id AND owner_user_id = c.owner_user_id
@@ -1697,7 +1697,7 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
                      result_turn_id, replacement_turn_id, recovery_metadata,
                      expanded_private->'lastFailureDiagnostic' AS "failureDiagnostic",
                      ${generationReviewSummaryProjection("expanded_private")} AS "recoveryReviewSummary",
-                     ${generationResponseFormatProjection("expanded_private")} AS "responseFormat"
+                     ${generationResponseFormatProjection("expanded_private", "expanded_job")} AS "responseFormat"
                 FROM expanded_job
            ) recovery ON true
            LEFT JOIN LATERAL (

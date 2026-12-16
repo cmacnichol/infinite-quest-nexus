@@ -251,7 +251,7 @@ function serializeProviderRequestInternal(
   }
   if (responseContract && responseContract.streaming !== Boolean(request.onChunk)) throw new Error("Prepared response contract streaming does not match the request.");
   const contractCapabilities = textProviderCapabilities(profile.providerType)?.responseContracts ?? null;
-  if (responseContract && !contractCapabilities) {
+  if (responseContract && (!contractCapabilities || (profile.providerType === "manifest" && responseContract.version !== 2))) {
     throw new Error("This provider adapter does not support prepared response contracts.");
   }
   if (responseContract?.version === 1 && responseContract.mode === "json_schema" && contractCapabilities?.routedBySlug && !responseContract.providerRoutingSlugs.length) {

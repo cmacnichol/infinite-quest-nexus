@@ -1,6 +1,7 @@
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
-import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
+import { directManifestRoute } from "../../../../contracts/src/manifest-routing.js";
+import { manifestUpstreamHash, preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
 import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { captureOpenRouterErrorType, captureProviderFailure, permanentProviderRejection, rejectionSummary } from "../../provider-failure-diagnostics.js";
 import { checkedJson, manifestError, permanentProviderError, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
@@ -31,8 +32,12 @@ import {
 /** A body checksum alone cannot bind a supplied Chat request to the schema its decoder expects. */
 function assertStrictChatBinding(profile: TextProviderProfile, request: ProviderRequest): void {
   const contract = request.responseContract;
-  if (contract?.version !== 2 || !isOpenAiWireSchemaVersion(contract.schemaVersion)) return;
-  if (profile.providerType !== "openai_compatible" || contract.authority.kind !== "model_verified"
+  const manifest = profile.providerType === "manifest";
+  if (manifest && contract && (contract.version !== 2 || contract.admission.basis !== "model_verified")) {
+    throw new Error("Manifest requires a verified named response contract.");
+  }
+  if (contract?.version !== 2 || (!manifest && !isOpenAiWireSchemaVersion(contract.schemaVersion))) return;
+  if ((!manifest && profile.providerType !== "openai_compatible") || contract.authority.kind !== "model_verified"
     || contract.authority.providerType !== profile.providerType || contract.authority.model !== profile.model
     || contract.authority.endpointIdentity !== providerEndpointIdentity(profile.baseUrl)) {
     throw new Error("The strict Chat request does not match the verified endpoint and model.");
@@ -82,12 +87,12 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const completedContent = (content: string, finishReason: string, usage: unknown) => {
     if (limitReason([finishReason])) return content;
     const contract = request.responseContract;
-    if (contract && (profile.providerType === "openai_compatible" || profile.providerType === "lmstudio") && !content.trim()) {
+    if (contract && (profile.providerType === "openai_compatible" || profile.providerType === "manifest" || profile.providerType === "lmstudio") && !content.trim()) {
       throw Object.assign(new Error("No visible assistant answer. Check the model and chat template, then verify again."), {
         code: "empty_output", observedUsage: observedProviderUsage(usage), observedReportedCost: reportedProviderCost(usage)
       });
     }
-    if (profile.providerType === "openai_compatible") {
+    if (profile.providerType === "openai_compatible" || profile.providerType === "manifest") {
       try { content = openAiContractContent(contract, content); }
       catch (error) {
         throw Object.assign(error as Error, { observedUsage: observedProviderUsage(usage), observedReportedCost: reportedProviderCost(usage) });
@@ -148,7 +153,17 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal, request.sessionKey, Boolean(request.onChunk));
     if (profile.providerType === "manifest") {
       routing = manifestHeaders(response.headers, profile.apiKey);
-      if (response.ok) await rejectManifestBlock(response);
+      if (response.ok) {
+        const contract = request.responseContract;
+        const verification = contract?.version === 2 && contract.admission.basis === "model_verified"
+          ? contract.admission.verification : undefined;
+        const mismatch = contract?.version === 2 && (!directManifestRoute(routing)
+          || verification?.manifestUpstreamHash !== manifestUpstreamHash(routing.provider, routing.model));
+        // A gateway rejection may have no routing headers. Check only for bounded errors before rejecting the identity.
+        await rejectManifestBlock(response, mismatch ? Object.assign(new Error("Manifest returned an unverified upstream for this schema."), {
+          code: "provider_schema_unsupported", routeFailureReason: "invalid_identity", retryable: false, manifestRouting: routing
+        }) : undefined);
+      }
     }
     await reportResponseHeaders(request, response);
     evidence = responseContractEvidence(response);
@@ -314,7 +329,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const choice = data.choices?.[0] || {};
   const contentValue = choice.message?.content;
   const content = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
-    ? contentValue.map((part: any) => part?.text || "").join("") : "";
+    ? contentValue.map((part: any) => {
+      if (profile.providerType === "manifest" && (part?.type !== "text" || typeof part.text !== "string")) return "";
+      return part?.text || "";
+    }).join("") : "";
   if (profile.providerType === "manifest") {
     const failure = manifestError(response, data.error ? data : content, "http_error", false);
     if (failure) throw Object.assign(failure, { observedUsage: observedProviderUsage(data.usage), observedReportedCost: reportedProviderCost(data.usage) });

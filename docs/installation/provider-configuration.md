@@ -306,6 +306,22 @@ Pass operation names after the model to limit the run. Progress is written to th
 
 Nexus checks a schema before it sends the request. A schema that is not an Anthropic wire version, or that uses a feature Anthropic rejects, stops the request with a message that names the feature. If Anthropic itself rejects a schema, for example as too complex, the job reports an unsupported schema.
 
+### Verified structured output for Manifest
+
+Leave `auto` on **Legacy JSON**. To [require a verified schema](../review/assets/manifest-verified-routes/named-schema.png), select a named `provider/model` on the Manifest Story text profile. Check the gateway's routing rules first. The smoke test sends potentially billable synthetic requests to both that model and `auto`.
+
+1. Supply the profile's gateway URL in `MANIFEST_BASE_URL` and its dedicated key in `MANIFEST_API_KEY` through the process environment. Set `MANIFEST_STREAMING` to match the profile (`true` by default). The default `MANIFEST_SCHEMA_POLICY` is `required`.
+2. From the repository root, replace `PROVIDER/MODEL` with the discovery name and run the Storyteller checks below. Include [all operations needed by your mode and reviewer](#operator-verification-records). Omit the operation list to probe all registered operations.
+
+```sh
+pnpm exec tsx scripts/smoke-manifest.ts PROVIDER/MODEL story choices continuity_review
+```
+
+3. Review standard error for whole and streamed delivery, gateway headers, usage, reported charges, JSON controls, cached tokens and individual schema results. The first failed named turn stops the run. A nonzero exit indicates failed or unrun checks. Reported cache tokens alone cannot establish a saving. The probe skips price lookups.
+4. Standard output contains a JSON array of successful operation records. Review it and merge the applicable records into `TEXT_SCHEMA_VERIFICATION_FILE` for both API and worker, preserving unrelated entries. The command never installs records. A small control, a model listing or a passing `cast_discovery` probe cannot qualify Story. The diagnostic `legacy` policy is limited to cast probes and does not enable Manifest as a character tracking provider.
+
+Records expire after 30 days. Repeat verification when the gateway, model, upstream, delivery settings or schema changes. A streamed profile also needs whole Story evidence for recovery. Missing coverage blocks Required generation. A fallback or changed upstream stops the response before any text is shown. Review the gateway routing and verify again before retrying.
+
 ### Verified structured output for OpenAI
 
 Use a text profile of type **OpenAI** and select a concrete model. Follow the [structured output setup](#choosing-structured-output-for-openai-and-anthropic) above. Nexus sends the schema in the request's `text.format` field with `strict: true`.

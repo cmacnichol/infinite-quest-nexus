@@ -917,7 +917,7 @@ export function createPostgresGenerationCommandRepository(
       // Expand larger stored evidence once, while avoiding an unnecessary copy of small private values.
       const result = await pool.query<JobRow>(
         `WITH expanded_job AS MATERIALIZED (
-           SELECT id, campaign_id, provider_profile_id, expected_turn_number, action, status, attempts,
+           SELECT id, owner_user_id, campaign_id, provider_profile_id, expected_turn_number, action, status, attempts,
                   requested_input_mode, resolved_input_mode, input_mode_source, operation_kind,
                   replacement_turn_id, base_turn_number, requested_model, provider_response_id,
                   provider_finish_reason, result_turn_id, error_code, error_message, recovery_metadata,
@@ -937,7 +937,7 @@ export function createPostgresGenerationCommandRepository(
                 expanded_private->'lastFailureDiagnostic' AS "failureDiagnostic",
                 ${continuityReviewTechnicalDiagnosticProjection("expanded_private")} AS "continuityReviewDiagnostic",
                 ${generationReviewSummaryProjection("expanded_private")} AS "reviewSummary",
-                ${generationResponseFormatProjection("expanded_private")} AS "responseFormat",
+                ${generationResponseFormatProjection("expanded_private", "expanded_job")} AS "responseFormat",
                 created_at AS "createdAt", updated_at AS "updatedAt", completed_at AS "completedAt",
                 partial_output AS "partialOutput", generation_policy AS "generationPolicy"
            FROM expanded_job`,

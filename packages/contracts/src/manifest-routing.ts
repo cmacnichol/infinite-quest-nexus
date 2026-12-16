@@ -12,6 +12,10 @@ export const manifestRoutingSchema = z.strictObject({
 }).refine(value => Object.keys(value).length > 0);
 export type ManifestRouting = z.infer<typeof manifestRoutingSchema>;
 
+export function directManifestRoute(route: ManifestRouting | undefined): route is ManifestRouting & { provider: string; model: string } {
+  return Boolean(route?.provider && route.model && !route.fallbackFrom && route.fallbackIndex === undefined && !route.fallbackExhausted);
+}
+
 /** A gateway custom integration names its upstream by UUID instead of the user's alias. */
 export function manifestModelMatches(requested: string, returned: string | null | undefined, routing?: ManifestRouting): boolean {
   if (!returned || requested === returned || requested === "auto") return true;

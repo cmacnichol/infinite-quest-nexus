@@ -11,7 +11,7 @@ import type {
   TextModelSelection,
   TextResponseFormatPolicy
 } from "@infinite-quest/contracts";
-import { modelParameterNames, openAiOutputSchemaVersions, openAiSchemaIssues, textProviderCapabilities } from "@infinite-quest/contracts";
+import { isNamedManifestModel, modelParameterNames, openAiOutputSchemaVersions, openAiSchemaIssues, textProviderCapabilities } from "@infinite-quest/contracts";
 
 /**
  * What a model's advertised parameters rule out before any verification record is consulted. The provider type's
@@ -37,6 +37,8 @@ export type ResponseFormatEligibilityInput = Readonly<{
 // Earlier Chat probes could accept reasoning alone. Keep probe provenance outside
 // the immutable contract stored on a job, whose registry digest binds the file.
 function verifiedAnswer<T extends SchemaVerification | SchemaVerificationV2>(record: T): boolean {
+  if (record.providerType === "manifest") return record.version === 2 && record.visibleAnswer === true
+    && isNamedManifestModel(record.model) && /^[a-f0-9]{64}$/.test(record.manifestUpstreamHash ?? "") && !record.providerRoutingSlugs.length;
   return (record.providerType !== "lmstudio" && record.providerType !== "openai_compatible") || record.visibleAnswer === true;
 }
 
@@ -45,7 +47,7 @@ export function isExplicitResponseModel(model: string): boolean {
 }
 
 function matchesEndpoint(input: ResponseFormatEligibilityInput | ResponseFormatEligibilityV2Input, endpointIdentity: string): boolean {
-  return endpointIdentity === input.endpointIdentity || ((input.providerType === "openai" || input.providerType === "openai_compatible")
+  return endpointIdentity === input.endpointIdentity || ((input.providerType === "openai" || input.providerType === "openai_compatible" || input.providerType === "manifest")
     && endpointIdentity === input.apiRootIdentity);
 }
 
@@ -109,15 +111,19 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
   const blocked = advertisementBlocks(input.providerType, advertised);
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
-  const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
-    && (input.operation !== "cast_discovery" || verification.castEvidence === true)
-    && matchesEndpoint(input, verification.endpointIdentity)
-    && verification.model === input.model
-    && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol
+  const route = input.verifications.filter(verification => verifiedAnswer(verification) && verification.providerType === input.providerType
+    && matchesEndpoint(input, verification.endpointIdentity) && verification.model === input.model
+    && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol);
+  const current = (verification: SchemaVerificationV2) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
+    && Date.parse(verification.expiresAt) > Date.parse(input.now);
+  // Never compose a single required workflow from different upstreams behind one alias.
+  if (input.providerType === "manifest" && new Set(route.filter(current).map(record => record.manifestUpstreamHash)).size > 1) {
+    return { status: "unsupported", reason: "schema_incompatible", verification: null };
+  }
+  const matches = route.filter(verification => (input.operation !== "cast_discovery" || verification.castEvidence === true)
     && verification.operation === input.operation && verification.schemaHash === input.schemaHash
     && verification.streaming === input.streaming && (input.operation !== "story" || verification.nativeOpenTrackerObjects));
-  const matching = matches.find((verification) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
-    && Date.parse(verification.expiresAt) > Date.parse(input.now));
+  const matching = matches.find(current);
   if (!matching) return { status: advertised ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
   const { visibleAnswer: _provenance, castEvidence: _castEvidence, ...verification } = matching;
   // Keep the job bound to its configured endpoint hash, including on historical jobs.

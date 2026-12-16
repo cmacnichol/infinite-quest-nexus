@@ -75,14 +75,14 @@ integration("response-contract composed generation workflow", () => {
         response.end(JSON.stringify({ models: [{ key: "workflow-model", loaded_instances: [{ id: "workflow-model" }] }] }));
         return;
       }
-      if (request.url === "/v1/models" || request.url === "/models") {
+      if (request.url?.startsWith("/v1/models?") || request.url === "/v1/models" || request.url === "/models") {
         listings++;
         response.writeHead(listingStatus, { "content-type": "application/json" });
         if (listingStatus !== 200) {
           response.end(JSON.stringify({ error: { message: "private fixture" } }));
           return;
         }
-        response.end(JSON.stringify({ data: [{ id: "workflow-model" }, { id: "gpt-5.4" }, { id: "workflow-strict", supported_parameters: advertisedParameters }] }));
+        response.end(JSON.stringify({ data: [{ id: "gateway/workflow-strict" }, { id: "workflow-model" }, { id: "gpt-5.4" }, { id: "workflow-strict", supported_parameters: advertisedParameters }] }));
         return;
       }
       let body = "";
@@ -126,7 +126,12 @@ integration("response-contract composed generation workflow", () => {
           ].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("") : JSON.stringify(result));
           return;
         }
-        if (request.url?.endsWith("/chat/completions") && payload.model === "workflow-strict") {
+        if (request.url?.endsWith("/chat/completions") && ["workflow-strict", "gateway/workflow-strict"].includes(payload.model)) {
+          if (payload.model === "gateway/workflow-strict") {
+            response.setHeader("x-manifest-provider", "gateway");
+            response.setHeader("x-manifest-model", payload.model);
+            response.setHeader("x-manifest-tier", "direct");
+          }
           const format = payload.response_format?.json_schema;
           if (format && (format.strict !== true || openAiSchemaIssues(format.schema).length)) {
             response.writeHead(400, { "content-type": "application/json" });
@@ -237,8 +242,8 @@ integration("response-contract composed generation workflow", () => {
 
   async function assertSchemaTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>,
     policy: "legacy" | "required" = "required", scenario: {
-      afterQueue?: "unauthorized" | "changeProfile" | "negativeAdvertisement";
-      providerType?: "lmstudio" | "openai_compatible" | "openai";
+      afterQueue?: "unauthorized" | "changeProfile" | "negativeAdvertisement" | "changedUpstream";
+      providerType?: "manifest" | "lmstudio" | "openai_compatible" | "openai";
       importedStreaming?: boolean;
       storyteller?: "current" | "historical";
     } = {}) {
@@ -256,7 +261,7 @@ integration("response-contract composed generation workflow", () => {
         baseUrl, defaultModel: model, contextWindowTokens: 32768,
         maxOutputTokens: policy === "legacy" && model !== "workflow-model" ? 10_000 : 2048, temperature: 0,
         requestTimeoutMs: 240_000, configuration: toSafeProviderConfiguration(importedStreaming === undefined
-          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true, ...(providerType === "openai" && streaming ? { reasoningEffort: "high" } : {}), ...(modern ? { chatCompletions: { preset: "modern" } } : {}) }),
+          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true, ...(providerType === "manifest" ? { textResponseFormatPolicy: policy } : {}), ...(providerType === "openai" && streaming ? { reasoningEffort: "high" } : {}), ...(modern ? { chatCompletions: { preset: "modern" } } : {}) }),
         enabled: true, isDefault: false
       });
       if (importedStreaming === false) {
@@ -306,6 +311,8 @@ integration("response-contract composed generation workflow", () => {
         ownedJobIds.push(jobId);
       }
       const callsBefore = completions.length;
+      const turns = async () => (await pool.query("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY id", [imported.campaignId])).rows;
+      const beforeTurns = afterQueue === "changedUpstream" ? await turns() : [];
       if (afterQueue === "unauthorized") listingStatus = 401;
       if (afterQueue === "negativeAdvertisement") {
         advertisedParameters = Array.from({ length: 65 }, (_, index) => `name${index}`);
@@ -321,6 +328,17 @@ integration("response-contract composed generation workflow", () => {
       const result = await pool.query(`SELECT status,result_turn_id,error_code,provider_response_id,
         recovery_metadata->>'reason' AS recovery_reason,recovery_metadata->'diagnostic'->>'code' AS diagnostic_code
         FROM generation_jobs WHERE id=$1`, [jobId]);
+      if (providerType === "manifest") {
+        const polled = await application.getJob({ ownerUserId, jobId });
+        expect(polled.responseFormat).toMatchObject({ manifestRouting: { model, provider: "gateway", tier: "direct" },
+          usageReported: expect.any(Boolean) });
+      }
+      if (afterQueue === "changedUpstream") {
+        expect(result.rows[0]).toMatchObject({ result_turn_id: null, status: expect.toBeOneOf(["failed", "recoverable"]) });
+        expect(completions).toHaveLength(callsBefore + 1);
+        expect(await turns()).toEqual(beforeTurns);
+        return;
+      }
       if (afterQueue === "unauthorized" || afterQueue === "negativeAdvertisement") {
         expect(result.rows[0]).toMatchObject({ status: "recoverable", result_turn_id: null, provider_response_id: null,
           error_code: "response_contract_unavailable" });
@@ -377,7 +395,7 @@ integration("response-contract composed generation workflow", () => {
         expect(edited.note).toContain("without a matching saved route");
         expect(completions).toHaveLength(beforePreview);
       }
-      if (providerType === "openai_compatible") {
+      if (providerType === "openai_compatible" || providerType === "manifest") {
         const saved = await pool.query(`SELECT request_body FROM prepared_text_physical_attempts
           WHERE logical_reservation->>'generationJobId'=$1`, [jobId]);
         expect(saved.rows).toHaveLength(1);
@@ -413,16 +431,17 @@ integration("response-contract composed generation workflow", () => {
     }
   }
 
-  for (const providerType of ["openai_compatible", "openai"] as const) {
+  for (const providerType of ["openai_compatible", "openai", "manifest"] as const) {
     it.each([false, true])(`previews, freezes and dispatches a ${providerType} imported profile with streaming %s`, async streaming => {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
       const baseUrl = `http://127.0.0.1:${address.port}/v1`;
-      const model = providerType === "openai" ? "gpt-5.4" : "workflow-strict";
+      const model = providerType === "openai" ? "gpt-5.4" : providerType === "manifest" ? "gateway/workflow-strict" : "workflow-strict";
       const records: SchemaVerificationV2[] = (["story", "choices"] as const).flatMap(operation => {
         const schema = openAiOutputSchemaVersions(operation)[0]!;
         return (operation === "story" && streaming ? [false, true] : [false]).map(mode => ({
           version: 2, providerType, endpointIdentity: providerEndpointIdentity(baseUrl), model,
+          ...(providerType === "manifest" ? { manifestUpstreamHash: stableJsonHash({ provider: "gateway", model }) } : {}),
           routeConfigHash: capabilityRouteConfigHash({ streaming, textResponseFormatPolicy: "required",
             ...(providerType === "openai" && streaming ? { reasoningEffort: "high" } : {}),
             ...(providerType === "openai_compatible" && streaming ? { chatCompletions: { preset: "modern" } } : {}) }),
@@ -431,8 +450,19 @@ integration("response-contract composed generation workflow", () => {
           providerRoutingSlugs: [], visibleAnswer: true, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
         }));
       });
-      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
+      const configuredUrl = providerType === "manifest" && !streaming ? baseUrl.slice(0, -3) : baseUrl;
+      await assertSchemaTurn(configuredUrl, model, { records, digest: stableJsonHash(records) }, "required",
         { providerType, storyteller: "current", importedStreaming: streaming });
+      if (providerType === "manifest" && streaming) {
+        const changed = records.map(entry => ({ ...entry, manifestUpstreamHash: stableJsonHash({ provider: "old", model }) }));
+        await assertSchemaTurn(baseUrl, model, { records: changed, digest: stableJsonHash(changed) }, "required",
+          { providerType, storyteller: "current", importedStreaming: true, afterQueue: "changedUpstream" });
+        const before = completions.length;
+        const missing = records.filter(entry => entry.streaming);
+        await expect(assertSchemaTurn(baseUrl, model, { records: missing, digest: stableJsonHash(missing) }, "required",
+          { providerType, storyteller: "current", importedStreaming: true })).rejects.toMatchObject({ kind: "conflict", details: { reason: "required_response_schema_unverified" } });
+        expect(completions).toHaveLength(before);
+      }
     });
   }
 
