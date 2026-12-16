@@ -69,7 +69,7 @@
             </select>
             <span id="providerRoleNote" class="field-note">Story text providers generate narration and other text workflows.</span>
           </label>
-          <label title="The endpoint root Nexus calls from the server. Do not include a model-specific path.">Base URL<input id="providerBaseUrl" required type="url" value=""></label>
+          <label title="The endpoint root Nexus calls from the server. Do not include a model-specific path.">Base URL<input id="providerBaseUrl" required type="url" value="" aria-describedby="providerBaseUrlWarning"><span id="providerBaseUrlWarning" class="field-note" role="alert" hidden></span></label>
           <label title="Bearer credential sent only to this provider. Leave blank for unauthenticated local endpoints or while editing to retain the stored key.">API key (optional for local endpoints)<input id="providerApiKey" type="password" autocomplete="off"></label>
         </div>
       </fieldset>

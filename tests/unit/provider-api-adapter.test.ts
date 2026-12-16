@@ -24,6 +24,18 @@ function adapter(responseFormatCapabilities?: object) {
 }
 
 describe("provider API configuration boundary", () => {
+  it("hides unsafe historical URLs and their capability state until the endpoint is repaired", async () => {
+    const value = adapter({ registryDigest: "a".repeat(64), eligibility: vi.fn() });
+    value.application.listProfiles.mockResolvedValue([{ ...input, id, providerType: "openai",
+      baseUrl: "https://user:private@gateway.test/v1?key=private", health: {
+        status: "unknown", consecutiveFailures: 0, lastCheckedAt: null
+      } }]);
+    const [saved] = await value.adapter.list(owner);
+    expect(saved?.baseUrl).toBe("");
+    expect(saved?.responseFormatCapability).toBeUndefined();
+    expect(JSON.stringify(saved)).not.toContain("private");
+  });
+
   it("shows verified LM Studio v2 coverage from the operator registry without model advertising", async () => {
     const story = lmStudioOutputSchemaVersions("story")[0]!;
     const value = adapter({
@@ -42,6 +54,34 @@ describe("provider API configuration boundary", () => {
     }));
   });
 
+  it("explains a policy mismatch without granting or borrowing the other profile's evidence", async () => {
+    const story = lmStudioOutputSchemaVersions("story")[0]!;
+    const records = (["required", "auto"] as const).map((policy, index) => ({
+      version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: providerEndpointIdentity(input.baseUrl),
+      model: `model-${index}`, routeConfigHash: capabilityRouteConfigHash({ textResponseFormatPolicy: policy }),
+      adapterProtocol: "text-schema-adapter-v2" as const, operation: "story" as const, schemaHash: story.schemaHash, streaming: false,
+      verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z", providerRoutingSlugs: [],
+      visibleAnswer: true as const, nativeOpenTrackerObjects: story.requiresOpenTrackerObjects
+    }));
+    const capabilities = createProviderResponseFormatCapabilities({ records, now: () => Date.parse("2026-12-15T00:00:00.000Z") });
+    const value = adapter({ ...capabilities, nativeTextExecutionPlanAdmission: true });
+    const profile = { ...input, id, providerType: "openai_compatible", defaultModel: "model-0",
+      health: { status: "healthy", consecutiveFailures: 0, lastCheckedAt: null } };
+    value.application.listProfiles.mockResolvedValue([
+      { ...profile, configuration: { textResponseFormatPolicy: "auto" } },
+      { ...profile, defaultModel: "model-1" },
+      { ...profile, configuration: { streamingSupport: true, textResponseFormatPolicy: "auto" } },
+      { ...profile, baseUrl: "https://other.test", configuration: { textResponseFormatPolicy: "auto" } },
+      { ...profile, defaultModel: "wrong", configuration: { textResponseFormatPolicy: "auto" } }
+    ]);
+    const summaries = (await value.adapter.list(owner)).map(item => item.responseFormatCapability?.operations
+      .find(operation => operation.operation === "story" && !operation.streaming));
+    expect(summaries.map(summary => summary?.reason)).toEqual([
+      "policy_mismatch", "policy_mismatch", "missing_verification", "missing_verification", "missing_verification"
+    ]);
+    for (const summary of summaries) expect(summary).toMatchObject({ status: "unknown", verifiedAt: null, expiresAt: null });
+  });
+
   it("shows a verified schema on an OpenAI-compatible profile whose server lists no parameters, and leaves OpenRouter unknown", async () => {
     const story = lmStudioOutputSchemaVersions("story")[0]!;
     const baseUrl = "http://server.test:1234/v1";
@@ -57,9 +97,13 @@ describe("provider API configuration boundary", () => {
     const health = { status: "healthy", consecutiveFailures: 0, lastCheckedAt: null };
     value.application.listProfiles.mockResolvedValue([
       { ...input, id, providerType: "openai_compatible", baseUrl, configuration, health },
-      { ...input, id, configuration, health }
+      { ...input, id, configuration, health },
+      { ...input, id, providerType: "openai_compatible", baseUrl: "http://server.test:1234/", configuration, health },
+      { ...input, id, providerType: "openai_compatible", baseUrl: "http://server.test:1234/other", configuration, health }
     ]);
-    const [compatible, openRouter] = await value.adapter.list(owner);
+    const [compatible, openRouter, implicitV1, otherGateway] = await value.adapter.list(owner);
+    expect(implicitV1?.responseFormatCapability).toEqual(compatible?.responseFormatCapability);
+    expect(otherGateway?.responseFormatCapability?.operations.some((op) => op.status === "verified")).toBe(false);
     expect(compatible?.responseFormatCapability?.requirements).toEqual({
       game: ["story:nonstream", "rpg_assessment:nonstream", "event_trigger_before:nonstream",
         "event_trigger_after:nonstream", "scene_coverage:nonstream", "event_coverage:nonstream"],

@@ -42,6 +42,7 @@ import {
 import { callTextProvider } from "./providers/text/adapters.js";
 import { sendPreparedProviderRequest } from "./providers/text/prepared.js";
 
+export { ProviderModelInventoryError } from "./providers/text/openai-responses-models.js";
 export {
   ProviderHttpError,
   ProviderTransportError,

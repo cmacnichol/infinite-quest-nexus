@@ -99,12 +99,29 @@ export function createGenerationExecutionCollaborators(
         "text",
         routeBasis.candidates[0]?.modelId
       );
-      return current.id === routeBasis.credentialReference
-        && current.providerRole === "text"
-        && current.authorityRevision === routeBasis.authorityRevision
-        && (current.endpointIdentity ?? current.id) === routeBasis.endpointReference;
+      if (current.id !== routeBasis.credentialReference
+        || current.providerRole !== "text"
+        || current.authorityRevision !== routeBasis.authorityRevision
+        || (current.endpointIdentity ?? current.id) !== routeBasis.endpointReference) return false;
+      return current.apiRootIdentity ? { apiRootIdentity: current.apiRootIdentity } : true;
     },
     resolveResponseContracts: async (ownerUserId, profile, queuedPolicy, runtimeProfile, routeProtocolVersion): Promise<FrozenResponseContractsVersioned> => {
+      const readAdvertisement = async () => {
+        try {
+          const inventory = await providers.responseFormatInventory.listModels({
+            ownerUserId, providerProfileId: profile.id, providerRole: "text", directModel: profile.model
+          });
+          const selected = inventory.models.find(model => model?.id === profile.model);
+          return boundedAdvertisement(selected?.responseFormatAdvertisement);
+        } catch {
+          // The inventory adapter already handles genuine listing restrictions.
+          // Invalid credentials, blocked destinations and bad replies stop dispatch.
+          if (profile.providerType === "openai" || profile.providerType === "openai_compatible") {
+            throw new ResponseContractPreflightError("response_contract_unavailable", "The provider model list could not be validated.");
+          }
+          return null;
+        }
+      };
       if (queuedPolicy.version === 2) {
         if (queuedPolicy.authority.kind === "preset_trusted") {
           return resolveGenerationResponseContractsV2({
@@ -121,29 +138,17 @@ export function createGenerationExecutionCollaborators(
           throw new ResponseContractPreflightError("response_contract_identity_mismatch", "The queued direct-model authority changed before response-contract discovery.");
         }
         const authority = queuedPolicy.authority;
-        let advertised: unknown = null;
-        try {
-          const inventory = await providers.responseFormatInventory.listModels({
-            ownerUserId, providerProfileId: profile.id, providerRole: "text"
-          });
-          const selected = inventory.models.find((model: unknown): model is Readonly<{ id: string; responseFormatAdvertisement?: unknown }> => {
-            const candidate = model as Readonly<{ id?: unknown }> | null;
-            return candidate !== null && typeof candidate === "object" && candidate.id === profile.model;
-          });
-          advertised = boundedAdvertisement(selected?.responseFormatAdvertisement);
-        } catch {
-          // Required v2 direct work has no JSON fallback; the exact tuple
-          // resolver below records a finite preflight failure before transport.
-        }
+        const advertised = await readAdvertisement();
         const verificationEvidence: unknown[] = [];
         return resolveGenerationResponseContractsV2({
           queuedPolicy,
           capabilityEvidenceHash: () => sha256(stableStringify({ advertisement: advertised, verificationEvidence })),
           eligible: (operation, streaming, schema) => {
             const result = providers.responseFormatCapabilities.eligibilityV2({
-              advertisement: advertised as never,
+              advertisement: advertised,
               providerType: profile.providerType as ResponseContractProviderType,
               endpointIdentity: profile.endpointIdentity ?? "",
+              apiRootIdentity: profile.apiRootIdentity,
               model: profile.model,
               routeConfigHash: authority.routeConfigHash,
               adapterProtocol: "text-schema-adapter-v2",
@@ -162,23 +167,7 @@ export function createGenerationExecutionCollaborators(
       // policy silently bind a new provider configuration.
       assertQueuedResponseContractProfile(queuedPolicy, runtimeProfile, providers.responseFormatCapabilities.registryDigest);
       assertResponseContractAdapter(runtimeProfile);
-      let advertised: unknown = null;
-      try {
-        const inventory = await providers.responseFormatInventory.listModels({
-          ownerUserId, providerProfileId: profile.id, providerRole: "text"
-        });
-        if (inventory && Array.isArray(inventory.models)) {
-          const selected = inventory.models.find((model: unknown): model is Readonly<{ id: string; responseFormatAdvertisement?: unknown }> => {
-            const candidate = model as Readonly<{ id?: unknown; responseFormatAdvertisement?: unknown }> | null;
-            return candidate !== null && typeof candidate === "object" && typeof candidate.id === "string" && candidate.id === profile.model;
-          });
-          advertised = boundedAdvertisement(selected?.responseFormatAdvertisement);
-        }
-      } catch {
-        // Auto policy may use json_object when discovery is unavailable.  The
-        // required branch below converts the same bounded evidence into its
-        // finite preflight error without issuing a text request.
-      }
+      const advertised = await readAdvertisement();
       // Discovery is asynchronous.  Re-read the profile at the selection
       // boundary and fail closed if the captured execution snapshot became
       // stale; never adopt the newer profile for this leased job.
@@ -194,9 +183,10 @@ export function createGenerationExecutionCollaborators(
       const eligibility = (operation: Parameters<typeof getProviderOutputSchema>[0], streaming: boolean) => {
         const schema = getProviderOutputSchema(operation);
         const result = providers.responseFormatCapabilities.eligibility({
-          advertisement: advertised as never,
+          advertisement: advertised,
           providerType: responseProfile.providerType,
           endpointIdentity: profile.endpointIdentity ?? "",
+          apiRootIdentity: profile.apiRootIdentity,
           model: profile.model,
           routeConfigHash: capabilityRouteConfigHash(profile.configuration),
           adapterProtocol: "text-schema-adapter-v1",

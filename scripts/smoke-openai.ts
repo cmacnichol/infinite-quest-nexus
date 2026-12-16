@@ -1,3 +1,4 @@
+import { providerBaseUrlSchema } from "../packages/contracts/src/provider-endpoint.js";
 import { randomBytes } from "node:crypto";
 import { createProviderTransport } from "../packages/story-engine/src/providers.js";
 import { providerOutputSchemaOperationV2Schema } from "../packages/contracts/src/provider-output-schema.js";
@@ -10,8 +11,8 @@ if (!model || !apiKey) {
   throw new Error("Usage: OPENAI_API_KEY=... tsx scripts/smoke-openai.ts MODEL [OPERATION ...]");
 }
 const baseUrl = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
-const url = new URL(baseUrl);
-if (url.username || url.password || url.search || url.hash || url.protocol !== "https:") {
+const url = new URL(providerBaseUrlSchema.parse(baseUrl));
+if (url.protocol !== "https:") {
   throw new Error("Use an HTTPS OpenAI base URL without credentials, query or fragment.");
 }
 const operations = filter.length ? filter.map(operation => providerOutputSchemaOperationV2Schema.parse(operation))

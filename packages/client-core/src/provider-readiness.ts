@@ -1,5 +1,5 @@
 import type { SafeProviderProfileView } from "@infinite-quest/contracts";
-import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY, findProviderOutputSchemaV2, responseFormatCapabilitySchema } from "@infinite-quest/contracts";
+import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY, providerStreamingEnabled, findProviderOutputSchemaV2, responseFormatCapabilitySchema } from "@infinite-quest/contracts";
 
 export type ProviderTimestampParser = (value: string) => number;
 
@@ -147,7 +147,7 @@ export function providerReadinessForRole(
   }
   const capability = role !== "text" ? "not-applicable" : assessProviderSchemas(
     inventory?.responseFormatCapability ?? profile.responseFormatCapability, profile.defaultModel,
-    Boolean(profile.configuration.streaming || profile.configuration.streamingSupport), now, parseTimestamp
+    providerStreamingEnabled(profile.configuration), now, parseTimestamp
   ).state;
   const capabilityReady = role !== "text" || capability === "verified";
   const allReady = health === "healthy" && inventoryState === "available" && capabilityReady;

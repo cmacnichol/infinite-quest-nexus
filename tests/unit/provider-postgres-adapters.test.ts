@@ -11,21 +11,64 @@ import {
 } from "../../packages/database/src/provider-repository.js";
 import { createPromptRepository } from "../../packages/database/src/prompt-repository.js";
 import { encryptCredential } from "../../packages/story-engine/src/credentials.js";
+import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
 import { buildRpgAssessmentPrompt } from "../../packages/story-engine/src/mechanics.js";
 import { reportedProviderCost } from "../../packages/story-engine/src/providers.js";
 import { createRuntimeProviderAdapter } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 
 describe("provider PostgreSQL adapter boundaries", () => {
-  test("shares cached text inventory metadata while leaving embedding discovery independent", async () => {
-    const row = {
-      id: "00000000-0000-4000-8000-000000000010", name: "Cached text", provider_type: "openrouter", provider_role: "text",
+  function inventoryRow(providerType = "openrouter") {
+    return {
+      id: "00000000-0000-4000-8000-000000000010", name: "Cached text", provider_type: providerType, provider_role: "text",
       base_url: "https://openrouter.example/api/v1", default_model: "story-model", context_window_tokens: 16_384,
       max_output_tokens: 2_048, temperature: 0.5, request_timeout_ms: 60_000, configuration: { streaming: true },
       encrypted_api_key: null, credential_nonce: null, credential_auth_tag: null, credential_key_version: null,
       enabled: true, is_default: true, health_status: "unknown", consecutive_failures: 0, last_health_check_at: null,
       created_at: new Date("2026-01-01T00:00:00Z"), updated_at: new Date("2026-01-01T00:00:00Z")
     };
+  }
+
+  test.each(["openai", "openai_compatible"])("limits %s inventory fallback to direct execution with listing restrictions", async providerType => {
+    const row = inventoryRow(providerType);
+    const fetch = vi.fn<() => Promise<Response>>();
+    const recordHealth = vi.fn();
+    const { inventory } = createRuntimeProviderAdapter({
+      database: { query: vi.fn().mockResolvedValue({ rows: [row], rowCount: 1 }) } as never,
+      credentialSecret: "credential-encryption-secret", transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() },
+      health: { recordHealth }, responseFormatCapabilities: createProviderResponseFormatCapabilities()
+    });
+    const request = { ownerUserId: "owner", providerProfileId: row.id, providerRole: "text" as const };
+    const direct = { ...request, directModel: "story-model" };
+    for (const status of [403, 404]) {
+      fetch.mockImplementation(async () => new Response("private", { status }));
+      await expect(inventory.listModels(request)).rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining(`HTTP ${status}`) });
+      await expect(inventory.listModels(direct)).resolves.toMatchObject({ models: [] });
+      await expect(inventory.listModels({ ...direct, refresh: true })).rejects.toThrow(/model list/i);
+    }
+    for (const directModel of ["", "auto", "default", "@preset/narrator"]) {
+      await expect(inventory.listModels({ ...direct, directModel })).rejects.toThrow(/model list/i);
+    }
+    expect(recordHealth).not.toHaveBeenCalled();
+    fetch.mockRejectedValueOnce(new ProviderDestinationNotAllowedError("dns"))
+      .mockResolvedValueOnce(new Response("private", { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ error: { code: "invalid_api_key" } }, { status: 403 }))
+      .mockResolvedValueOnce(new Response("<html>login</html>"))
+      .mockResolvedValueOnce(Response.json({ data: [] }));
+    for (const diagnosticCode of ["network_policy_denied", "authentication_failed", "authentication_failed", "invalid_response"]) {
+      await expect(inventory.listModels(direct)).rejects.toMatchObject({ statusCode: 502 });
+      expect(recordHealth).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: "failed", diagnosticCode }));
+    }
+    await expect(inventory.listModels(request)).resolves.toMatchObject({ models: [] });
+    await expect(inventory.listModels(request)).resolves.toMatchObject({ models: [] });
+    expect(recordHealth).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: "healthy" }));
+    expect(fetch).toHaveBeenCalledTimes(15);
+    row.provider_type = "openrouter";
+    await expect(inventory.listModels(direct)).rejects.toThrow("Provider model inventory is unavailable.");
+  });
+
+  test("shares cached text inventory metadata while leaving embedding discovery independent", async () => {
+    const row = inventoryRow();
     const fetch = vi.fn(async (_profile: unknown, operation: string) => new Response(JSON.stringify({ data: [{
       id: operation === "embedding model discovery" ? "embedding-model" : "story-model", name: "Model", context_length: 16_384,
       supported_parameters: ["response_format", "structured_outputs"]

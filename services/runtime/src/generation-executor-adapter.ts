@@ -142,7 +142,7 @@ import { preparedResponseContractSchema, preparedResponseContractV2Schema, type 
 import { presetPromptInjectedRemotely, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
 import { deriveTextExecutionPlan } from "./provider-preset-resolution.js";
 import { prepareFrozenContinuityReviewRequest } from "./continuity-review-execution.js";
-import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
+import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
@@ -318,7 +318,7 @@ export type GenerationExecutionCollaborators = Readonly<{
   verifyTextExecutionRouteAuthority?(
     ownerUserId: string,
     routeBasis: NonNullable<GenerationOrchestrationState["textExecutionRouteBasis"]>
-  ): Promise<boolean>;
+  ): Promise<boolean | Readonly<{ apiRootIdentity: string }>>;
   promptFromSnapshot(
     snapshot: PromptSnapshot | Record<string, unknown> | undefined,
     key: PromptTemplateKey
@@ -2513,13 +2513,13 @@ async function executeLoadedGeneration(
     }
     const storedRouteBasis = job.orchestration_private?.textExecutionRouteBasis;
     const routeBasis = nativeStoryRouteBasis(job);
-    if (routeBasis) {
-      if (!collaborators.verifyTextExecutionRouteAuthority
-        || !await collaborators.verifyTextExecutionRouteAuthority(job.owner_user_id, routeBasis)) {
-        throw Object.assign(new Error("The saved Story route no longer has current provider authority."), {
-          code: "generation_checkpoint_incompatible"
-        });
-      }
+    const authority = routeBasis
+      ? await collaborators.verifyTextExecutionRouteAuthority?.(job.owner_user_id, routeBasis)
+      : undefined;
+    if (routeBasis && !authority) {
+      throw Object.assign(new Error("The saved Story route no longer has current provider authority."), {
+        code: "generation_checkpoint_incompatible"
+      });
     }
     const loadedProvider = await phase("provider_loading", async () => {
       if (!routeBasis) return collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id,
@@ -2543,6 +2543,7 @@ async function executeLoadedGeneration(
         temperature: routeBasis.parameters.temperature ?? 1,
         requestTimeoutMs: routeBasis.requestTimeoutMs,
         endpointIdentity: routeBasis.endpointReference,
+        ...(typeof authority === "object" ? { apiRootIdentity: authority.apiRootIdentity } : {}),
         // The route basis holds no profile configuration; the cache lifetime the profile had chosen is frozen on the job.
         configuration: promptCacheLifetime && providerType === "anthropic" ? { promptCacheLifetime } : {},
         execute: async () => { throw new Error("Frozen Story routes must use the prepared text executor."); }
@@ -2598,7 +2599,8 @@ async function executeLoadedGeneration(
         if (authority.providerProfileId !== provider.id || authority.providerType !== provider.providerType
           || authority.model !== provider.model || authority.endpointIdentity !== (provider.endpointIdentity ?? "")
           || !frozenDirectRoute && (authority.providerConfigurationHash !== current.configurationHash
-            || authority.routeConfigHash !== capabilityRouteConfigHash(provider.configuration))
+            || (authority.routeConfigHash !== capabilityRouteConfigHash(provider.configuration)
+              && authority.routeConfigHash !== historicalCapabilityRouteConfigHash(provider.configuration)))
           || !frozenDirectRoute && authority.authorityRevision !== provider.authorityRevision) {
           throw Object.assign(new Error("The queued direct-model authority changed before execution."), {
             code: "generation_checkpoint_incompatible"
@@ -2933,11 +2935,9 @@ async function executeLoadedGeneration(
     const initialLogicalAttempt = (orchestration.logicalAttempt?.id ?? job.id) === job.id;
     // Use the captured delivery choice for both context packing and dispatch.
     const usesV2FrozenDelivery = frozenResponseContracts?.version === 2 && frozenContracts !== undefined;
-    const supportsStreaming = usesV2FrozenDelivery
+    const supportsStreaming = frozenContracts
       ? frozenContracts["story:stream"] !== undefined
-      : Boolean(provider.configuration
-        && (provider.configuration.streaming === true
-          || provider.configuration.streamingSupport === true));
+      : providerStreamingEnabled(provider.configuration ?? {});
     const streamsPrimary = supportsStreaming && (usesV2FrozenDelivery ? initialLogicalAttempt : job.attempts === 1);
     const promptPreparation = await phase("prompt_preparation", async () => {
       const safeGuidance = [

@@ -23,6 +23,16 @@ const record = {
 };
 
 describe("response-format eligibility", () => {
+  it("matches a V1 compatible probe at the effective API root while retaining the configured route identity", () => {
+    const evidence = { ...record, providerType: "openai_compatible" as const, visibleAnswer: true as const };
+    const input = { ...evidence, endpointIdentity: "implicit-root", apiRootIdentity: evidence.endpointIdentity, advertisement: null, now, verifications: [evidence] };
+    expect(resolveResponseFormatEligibility(input)).toMatchObject({ status: "verified", verification: { endpointIdentity: input.endpointIdentity } });
+    expect(resolveResponseFormatEligibility({ ...input, apiRootIdentity: "other" }).status).toBe("unknown");
+    expect(resolveResponseFormatEligibility({ ...input, routeConfigHash: "other" }).status).toBe("unknown");
+    const lmStudio = { ...evidence, providerType: "lmstudio" as const };
+    expect(resolveResponseFormatEligibility({ ...input, providerType: lmStudio.providerType, verifications: [lmStudio] }).status).toBe("unknown");
+  });
+
   it("qualifies LM Studio without advertising only when the current exact tuple was probed", () => {
     const evidence = { ...record, visibleAnswer: true as const, version: 2 as const, providerType: "lmstudio" as const, adapterProtocol: "text-schema-adapter-v2" as const };
     const input = { ...evidence, advertisement: null, now, verifications: [evidence] };

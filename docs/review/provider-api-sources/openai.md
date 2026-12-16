@@ -283,6 +283,15 @@ Sources: models.md; models list reference and spec `ListModelsResponse` / `Model
 - Context window, max output tokens and prices are **not in the list response**. They appear only on the per-model doc pages, for example the GPT-6.3 Astra page lists a 1,050,000 context window, 922,000 maximum input tokens, 128,000 max output tokens and per-1M-token prices. An adapter must keep these limits in its own configuration.
 - The page says the latest models support "text and image input, text output, multilingual capabilities, and vision."
 
+### Compatible gateway context limits (2026-12-16)
+
+The [native OpenAI Models contract](https://developers.openai.com/api/reference/resources/models/methods/list) does not specify a context limit. Use the saved profile cap when no usable limit is supplied. Compatible listings can provide additional fields.
+
+- [oMLX](https://github.com/jundot/omlx/blob/main/omlx/server.py) and [vLLM](https://docs.vllm.ai/en/v0.20.1/api/vllm/entrypoints/openai/models/serving/) report `max_model_len`.
+- [LM Studio](https://lmstudio.ai/docs/developer/rest/list) reports `loaded_instances[].config.context_length` and the model's `max_context_length`. Prefer the actual loaded instance limit. Retain compatibility with flat `loaded_context_length` and `context_length` listings.
+
+Nexus accepts positive, safe integer token counts. Invalid fields cannot mask a later valid field. Inventory may narrow a saved cap during execution and cannot raise it automatically. The compatible smoke script reports the named model's context length or marks it as unstated.
+
 ## 11. Errors
 
 Sources: error-codes.md; rate-limits.md.

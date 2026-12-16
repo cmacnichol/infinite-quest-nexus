@@ -75,6 +75,12 @@ The new Story version appends tracker encoding instructions that override the de
 - **The Anthropic breakpoint after the ledger.** It is the end of the prefix `0052-stable-prefix-story-context.md` reorders, but the ledger grows on most turns, so each turn would pay for a cache write and read nothing.
 - **A shipped price table.** It is wrong after each price change.
 
+## Delivery settings and verification
+
+For new work, the explicit `streaming` boolean wins over the historical `streamingSupport` alias. Both absent means whole delivery. Schema verification keeps the effective policy in the route hash because automatic and Required requests can use different schema versions. A missing policy hashes as Required. A cast preview selects the same delivery mode, dialect and campaign cache key as a new turn.
+
+Existing jobs retain their frozen invocation keys and bytes. An unchanged profile may match its historical route hash when resuming a queued job. New work always uses the effective settings and needs matching verification records.
+
 ## Consequences
 
 - A user who sets a temperature gets no effect on an Anthropic profile, so the setting is absent there.

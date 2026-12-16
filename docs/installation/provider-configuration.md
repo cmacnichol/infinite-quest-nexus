@@ -17,6 +17,22 @@ Create separate profiles for **Story text**, **Chronicle embeddings**, and
 Direction jobs do not use a classifier. Never reuse an endpoint or key across
 roles merely because the provider brand is the same.
 
+## OpenAI and compatible gateway URLs
+
+Use an HTTP or HTTPS base URL with the gateway's path prefix, for example
+`https://gateway.example/team` or `https://gateway.example/team/v1/`. Nexus
+appends the version once, so model discovery, Chat, Responses and verification
+use the same root. The native OpenAI smoke command requires HTTPS. A different
+prefix or host requires separate verification. Existing evidence for the exact
+saved URL remains valid until it expires.
+
+Keep credentials in the API key field. Queries, fragments and URL credentials
+are unsupported in a base URL. Nexus withholds unsafe historical URLs in
+Settings and blocks their use. Edit the profile, enter a clean URL and re-enter
+its key if credentialed. Rotate any credential previously embedded in the URL.
+Refresh the models and rerun the appropriate smoke command before use. Repair
+invalid profiles at the source before exporting a System Archive.
+
 ## Structured output policy for Story text
 
 The **Structured output** control appears only on Story text profiles. It changes
@@ -86,10 +102,24 @@ identity and use the text profile's server-side credential authority.
 
 For new turns with **Require verified schema** and native execution admission enabled, the writer needs a whole Story response for recovery. Streaming profiles also need a streamed Story response with the same schema hash. Storyteller needs `choices` for choice repair. Game needs `rpg_assessment`, `event_trigger_before`, `event_trigger_after`, `scene_coverage` and `event_coverage`. With continuity review enabled, verify `continuity_review` for the reviewer, which defaults to the writer. Jobs already in the queue keep their original set of operations.
 
-Model discovery is advisory. Its process-local cache expires after 24 hours;
-**Refresh endpoint** requests fresh discovery. Saving or editing a form cannot
-create verified schema support. Unsaved configuration changes leave capability
-status unknown until compatible server evidence is available.
+A successful model list is cached for 24 hours per process. **Refresh endpoint**
+requests fresh discovery. A valid empty inventory is different from an HTML
+login form, malformed JSON or an unrecognized reply. These invalid responses
+fail discovery and are never cached as healthy inventories.
+
+[OpenAI checks model-read access separately](https://developers.openai.com/api/docs/guides/rbac/).
+If a direct OpenAI or OpenAI-compatible text profile receives HTTP 403 or 404
+when listing models, Settings reports the listing restriction. Enter the exact
+model ID and set conservative context and output limits. New turns can use
+those limits without a listing. **Require verified schema** still needs current
+probe records for the same route, model, operation, schema and delivery mode.
+An explicit negative capability still takes precedence. Invalid credentials,
+blocked destinations and malformed lists stop preparation. Presets and
+OpenRouter retain their own discovery requirements.
+
+The compatible smoke command reports an unavailable list as a failed check and
+still runs the direct requests. Review each step and any resulting records
+before installation. Saving an edited form cannot verify schema support.
 
 Runtime roles load an operator-reviewed JSON array from the optional
 `TEXT_SCHEMA_VERIFICATION_FILE` environment setting at startup. With no setting,
@@ -167,6 +197,10 @@ pnpm exec tsx scripts/smoke-openai-compatible.ts http://host.docker.internal:123
 ```
 
 The first tests a profile of type **LM Studio**; the second tests a profile of type **OpenAI-compatible** against any server that speaks Chat Completions, such as LM Studio's own compatible endpoint. Pass operation names after the model to limit the schema-bound requests, or `none` to send none. Set `LM_STUDIO_API_KEY` or `OPENAI_COMPATIBLE_API_KEY` if the server needs a key; it is never written to the output. Set `LM_STUDIO_STREAMING=false` or `OPENAI_COMPATIBLE_STREAMING=false` when the profile has streaming turned off, because a record binds that setting.
+
+Both smoke commands default to streaming enabled and **Required**. For **Use schema when verified**, set `LM_STUDIO_SCHEMA_POLICY=auto` or `OPENAI_COMPATIBLE_SCHEMA_POLICY=auto`. Automatic mode sends additional v1 schema requests for each selected story, choices and continuity review operation after its v2 checks pass. Keep both sets of passing records. Automatic story generation can use v1 while other operations use v2.
+
+For new work, a missing response format policy defaults to Required. A saved `streaming` choice takes precedence over the older `streamingSupport` flag. If neither exists, delivery is non-streamed. Verification distinguishes both the effective policy and the streaming choice. Changing either requires matching evidence. Records made with explicit `streaming` and policy alone stay valid. Repeat verification for records made with missing settings or with the older flag, including previous OpenRouter probes that wrote both flags. Let queued jobs finish with their original registry before replacing `TEXT_SCHEMA_VERIFICATION_FILE` with the reviewed records and restarting affected services.
 
 Progress is written to the error stream, one line for each check: `ok`, `FAIL` with the reason, or `skip` when the request was not sent. If the first story turn fails, nothing else is sent. When a server refuses one form of a schema and passes another, the line names both. The command exits with a failure unless every check passed. The repeated prompt reports the cached tokens the server states; a server that states none still passes. The output holds records only for operations whose required delivery modes passed with the same schema hash.
 
@@ -264,7 +298,7 @@ After System Import:
 
 1. Review the disabled-provider count in the durable Import Report.
 2. Supply the destination credential for each text, image, and embedding profile independently.
-3. Verify endpoint health **and model discovery** for each profile. Confirm the selected model still supports the intended role.
+3. Verify endpoint health and model discovery. For restricted text listings, follow the [direct model checks](#operator-verification-records) and confirm the configured limits.
 4. Explicitly enable the profile and review assignments before generating or rebuilding.
 5. Rebuild Chronicle indexes only after the embedding profile, model, dimensions, and prefix protocol are correct.
 

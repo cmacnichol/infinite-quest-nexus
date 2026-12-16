@@ -261,7 +261,7 @@ export function providerRequestForPreparedProbe(request: PreparedProbeRequest, r
 export function prepareStructuredOutputProbe(input: ProbeInput): StructuredOutputProbePlan {
   requireExact(input);
   const endpointIdentity = providerEndpointIdentity(OPENROUTER_BASE_URL);
-  const configuration = { streaming: true, streamingSupport: true, textResponseFormatPolicy: "required" as const, explicitProviderRoute: input.route };
+  const configuration = { streaming: true, textResponseFormatPolicy: "required" as const, explicitProviderRoute: input.route };
   const routeConfigHash = capabilityRouteConfigHash(configuration);
   const profile = { providerType: "openrouter" as const, baseUrl: "", model: input.model, contextWindowTokens: input.contextTokens, maxOutputTokens: input.maxOutputTokens, temperature: input.temperature, configuration };
   const tuples = [{ operation: "story" as const, streaming: true }, ...NONSTREAM_OPERATIONS.map((operation) => ({ operation, streaming: false }))];

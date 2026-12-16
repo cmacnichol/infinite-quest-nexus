@@ -321,6 +321,44 @@ test("only an explicit model choice switches sampling, limits and verification t
   expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
 });
 
+for (const providerType of ["openai", "openai_compatible"]) {
+  test(`Nexus disables imported streaming after save and reload for ${providerType}`, async ({ page }) => {
+    const api = await installProviderApi(page);
+    const profile = requiredAt(api.providers, 0, "imported profile");
+    profile.providerType = providerType;
+    profile.configuration = { streamingSupport: true };
+    await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+    await openTextAProviderEditor(page);
+    await expect(page.locator("#providerStreaming")).toBeChecked();
+    await page.locator("#providerStreaming").uncheck();
+    await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect.poll(() => api.writes.length).toBe(1);
+    expect(api.writes[0]?.configuration).toMatchObject({ streaming: false });
+    expect(api.writes[0]?.configuration).not.toHaveProperty("streamingSupport");
+    await page.reload();
+    await openTextAProviderEditor(page);
+    await expect(page.locator("#providerStreaming")).not.toBeChecked();
+    expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
+  });
+}
+
+test("Nexus explains schema evidence for a different policy after profile reload", async ({ page }) => {
+  const api = await installProviderApi(page);
+  const profile = requiredAt(api.providers, 0, "saved profile");
+  profile.providerType = "openai_compatible";
+  const summary = capability("unknown");
+  profile.responseFormatCapability = { ...summary,
+    operations: summary.operations.map(operation => ({ ...operation, streaming: false, reason: "policy_mismatch" })) };
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  await openTextAProviderEditor(page);
+  const status = page.locator("#providerResponseFormatCapability");
+  await expect(status).toContainText("different schema policy");
+  await expect(status).toContainText("Require verified schema");
+  await status.scrollIntoViewIfNeeded();
+  await captureEvidence(page, { path: `${screenshots}/delivery-policy-mismatch.png`, fullPage: false });
+  expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
+});
+
 test("Nexus fences saved-profile and cached-picker capability evidence after relevant edits", async ({ page }) => {
   const api = await installProviderApi(page);
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
