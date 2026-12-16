@@ -3,7 +3,7 @@ import { checkedJson, headers, lmStudioRoot, openAiRoot, providerFetch } from ".
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
-import { discoverOpenAiModels } from "./providers/text/openai-responses-models.js";
+import { discoverOpenAiModels, textModelAdvisories } from "./providers/text/openai-responses-models.js";
 import { textWireDialect } from "./providers/text/wires.js";
 
 /** Model inventory for text profiles, and the LM Studio load step that depends on it. */
@@ -19,19 +19,20 @@ export function inventoryItems(models: any[], advertiseResponseFormat = false): 
     // A successful text inventory always records what was observed. Null is
     // unknown (absent/malformed); [] is the provider's explicit negative.
     const responseFormatAdvertisement = { supportedParameters, discoveredAt: new Date().toISOString() };
+    const advisories = advertiseResponseFormat ? textModelAdvisories(model) : {};
     if (instances.length) return instances.map((instance: any) => ({
       id: String(model.key || model.id || instance.id || ""),
       displayName: String(model.display_name || model.name || model.key || model.id || ""),
       loaded: true,
       instanceId: String(instance.id || model.key || model.id || ""),
-      contextLength: Number(instance.config?.context_length || instance.context_length || model.max_context_length || 0), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+      contextLength: Number(instance.config?.context_length || instance.context_length || model.max_context_length || 0), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }));
     return [{
       id: String(model.id || model.key || ""),
       displayName: String(model.name || model.display_name || model.id || model.key || ""),
       loaded: Boolean(model.loaded),
       instanceId: String(model.instance_id || model.id || model.key || ""),
-      contextLength: Number(model.context_length || model.max_context_length || model.loaded_context_length || 0), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+      contextLength: Number(model.context_length || model.max_context_length || model.loaded_context_length || 0), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }];
   }).filter((model: ModelInventoryItem) => model.id);
 }

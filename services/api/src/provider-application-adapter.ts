@@ -18,6 +18,7 @@ import {
   type PromptScope
 } from "../../../packages/application/src/providers/index.js";
 import { normalizeTextSelection, selectionCompatibilityId } from "../../../packages/contracts/src/provider-selection.js";
+import { modelAdvisories } from "../../../packages/contracts/src/provider-profile-view.js";
 import type { ProviderRequest, ProviderResult } from "../../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
 import { anthropicOutputSchemaVersions, getProviderOutputSchemaV2, openAiOutputSchemaVersions, selectProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
@@ -363,6 +364,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
         loaded: false,
         instanceId: model.id,
         contextLength: model.contextWindowTokens ?? 0,
+        ...(exposeTextResponseFormatMetadata ? modelAdvisories(model) : {}),
         ...(exposeTextResponseFormatMetadata && model.responseFormatAdvertisement ? { responseFormatAdvertisement: model.responseFormatAdvertisement } : {}),
         ...(exposeTextResponseFormatMetadata && composition.responseFormatCapabilities?.registryDigest ? { responseFormatRegistryDigest: composition.responseFormatCapabilities.registryDigest } : {}),
         ...(exposeTextResponseFormatMetadata ? { responseFormatCapability: responseFormatCapability(profile, model.id, model.responseFormatAdvertisement, composition.responseFormatCapabilities) } : {})
@@ -411,6 +413,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
         loaded: false,
         instanceId: model.id,
         contextLength: model.contextWindowTokens ?? 0,
+        ...(input.providerRole === "text" ? modelAdvisories(model) : {}),
         ...(input.providerRole === "text" && model.responseFormatAdvertisement ? { responseFormatAdvertisement: model.responseFormatAdvertisement } : {}),
         ...(input.providerRole === "text" && composition.responseFormatCapabilities?.registryDigest ? { responseFormatRegistryDigest: composition.responseFormatCapabilities.registryDigest } : {})
       }));

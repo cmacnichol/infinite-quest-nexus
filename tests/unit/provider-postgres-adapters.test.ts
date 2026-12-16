@@ -183,7 +183,7 @@ describe("provider PostgreSQL adapter boundaries", () => {
     };
     const fetch = vi.fn(async (profile: { apiKey?: string }) => {
       expect(profile.apiKey).toBe(plaintext);
-      return new Response(JSON.stringify({ data: [{ id: "story-model", name: "Story Model", context_length: 16_384 }] }), {
+      return new Response(JSON.stringify({ data: [{ id: "story-model", name: "Story Model", context_length: 16_384, shutdown_date: "2026-12-31" }] }), {
         status: 200,
         headers: { "content-type": "application/json" }
       });
@@ -220,7 +220,7 @@ describe("provider PostgreSQL adapter boundaries", () => {
     );
     await adapter.storeCredential("00000000-0000-4000-8000-000000000012", row.id, plaintext);
 
-    expect(inventory.models).toEqual([expect.objectContaining({ id: "story-model", name: "Story Model", contextWindowTokens: 16_384, responseFormatAdvertisement: expect.objectContaining({ supportedParameters: null, discoveredAt: expect.any(String) }) })]);
+    expect(inventory.models).toEqual([expect.objectContaining({ id: "story-model", name: "Story Model", contextWindowTokens: 16_384, shutdownDate: "2026-12-31", responseFormatAdvertisement: expect.objectContaining({ supportedParameters: null, discoveredAt: expect.any(String) }) })]);
     expect(execution).toMatchObject({
       id: row.id,
       name: row.name,

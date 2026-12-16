@@ -295,6 +295,20 @@ describe("provider API configuration boundary", () => {
     expect(embedding[0]).not.toHaveProperty("responseFormatRegistryDigest");
   });
 
+  it("keeps bounded text advisories on saved and candidate inventory without treating them as schema evidence", async () => {
+    const value = adapter();
+    const models = [{ id: "custom", name: "Custom", shutdownDate: "2027-01-01", textOutputUnsupported: true },
+      { id: "another", name: "Another", shutdownDate: "invalid" }];
+    value.application.listProfiles.mockResolvedValue([{ ...input, id }]);
+    value.application.listModels.mockResolvedValue({ models });
+    value.runtime.discoverCandidateModelsWithCredential.mockResolvedValue({ models });
+    for (const rows of [await value.adapter.models(owner, id, "text"), await value.adapter.discoverModels(owner, input as never)]) {
+      expect(rows[0]).toMatchObject({ id: "custom", shutdownDate: "2027-01-01", textOutputUnsupported: true });
+      expect(rows[0]).not.toHaveProperty("responseFormatCapability", expect.anything());
+      expect(rows[1]).not.toHaveProperty("shutdownDate");
+    }
+  });
+
   it("projects text-model capability only from server inventory and verification state", async () => {
     const capabilities = { registryDigest: "a".repeat(64), now: () => "2026-09-18T12:00:00.000Z", eligibility: vi.fn(() => ({ status: "verified", reason: "verified", verification: { verifiedAt: "2026-09-18T00:00:00.000Z", expiresAt: "2026-09-19T00:00:00.000Z" } })) };
     const value = adapter(capabilities);

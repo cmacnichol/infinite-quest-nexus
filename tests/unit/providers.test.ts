@@ -2112,6 +2112,20 @@ describe("OpenAI Responses", () => {
     ]);
   });
 
+  it.each(["openai", "openai_compatible"] as const)("keeps only explicit retirement and non-text evidence for %s", async providerType => {
+    const fetcher = vi.fn(async () => Response.json({ object: "list", data: [
+      { id: "custom-2026-12-31", shutdown_date: "2026-02-30" },
+      { id: "retiring", shutdown_date: "2027-01-01", output_modalities: ["text", "audio"] },
+      { id: "other", shutdown_date: "x".repeat(800), architecture: { output_modalities: ["image"] } },
+      { id: "unknown", output_modalities: ["unknown"] }
+    ] }));
+    const models = await discoverModels({ ...openAi, providerType }, createTestProviderTransport(fetcher as typeof fetch));
+    expect(models.map(({ id, shutdownDate, textOutputUnsupported }) => [id, shutdownDate, textOutputUnsupported])).toEqual([
+      ["custom-2026-12-31", undefined, undefined], ["retiring", "2027-01-01", undefined],
+      ["other", undefined, true], ["unknown", undefined, undefined]
+    ]);
+  });
+
   it("is a text provider type only", () => {
     const input = { name: "OpenAI", providerType: "openai", baseUrl: "https://api.openai.com/v1" };
     expect(providerProfileInputSchema.safeParse(input).success).toBe(true);

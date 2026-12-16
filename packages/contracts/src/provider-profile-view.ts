@@ -7,6 +7,18 @@ import { continuityReviewExecutionPolicySchema } from "./continuity-review-execu
 import { modelPricesSchema } from "./model-prices.js";
 import { responseInvocationKeyV2Schema } from "./text-response-format.js";
 
+export type ModelAdvisories = Readonly<{ shutdownDate?: string; textOutputUnsupported?: true }>;
+const shutdownDateSchema = z.iso.date();
+
+/** Only public advisory fields can cross the inventory, cache and profile boundaries. */
+export function modelAdvisories(model: ModelAdvisories): ModelAdvisories {
+  return {
+    ...(typeof model.shutdownDate === "string" && model.shutdownDate.length === 10 && shutdownDateSchema.safeParse(model.shutdownDate).success
+      ? { shutdownDate: model.shutdownDate } : {}),
+    ...(model.textOutputUnsupported === true ? { textOutputUnsupported: true } : {})
+  };
+}
+
 export const CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY = Object.freeze({
   schemaVersion: "story-native-v1",
   schemaHash: "10765575fa1c47721ba4f72f81d918edc2dbf6df288e952f84ae4f485bcc55d7"
