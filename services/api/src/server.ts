@@ -102,6 +102,7 @@ import {
 } from "../../../packages/contracts/src/client-api.js";
 import { providerTransportErrorDetails } from "../../../packages/story-engine/src/providers.js";
 import { OpenRouterPresetError } from "../../../packages/story-engine/src/openrouter-presets.js";
+import { ProviderModelInventoryError } from "../../../packages/story-engine/src/providers/text/openai-responses-models.js";
 import { formatNarrationParagraphs } from "../../../packages/story-engine/src/narration-formatting.js";
 import { readTurnPage } from "../../../packages/database/src/play-loop-read-repository.js";
 import { createWorldShareLinkService } from "../../../packages/database/src/world-share-repository.js";
@@ -579,12 +580,13 @@ function safeErrorDetails(value: unknown): Record<string, unknown> {
 function exposeError(error: unknown, code: number): boolean {
   return code < 500
     || error instanceof OpenRouterPresetError
+    || error instanceof ProviderModelInventoryError
     || isSanitizedSystemArchiveServerError(error)
     || (typeof error === "object" && error !== null && "expose" in error && (error as { expose?: unknown }).expose === true);
 }
 
 function isKnownSafeFiveXX(error: unknown, details: ReturnType<typeof errorDetails>, transport: unknown): boolean {
-  if (error instanceof OpenRouterPresetError) return true;
+  if (error instanceof OpenRouterPresetError || error instanceof ProviderModelInventoryError) return true;
   if (transport || isSanitizedSystemArchiveServerError(error)) return true;
   if (!details.details || typeof details.details !== "object") return false;
   const code = (details.details as { code?: unknown }).code;

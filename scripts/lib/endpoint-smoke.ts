@@ -1,5 +1,5 @@
 import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
-import { callTextProvider, discoverModels, ProviderHttpError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
+import { callTextProvider, discoverModels, ProviderHttpError, ProviderModelInventoryError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
   getProviderOutputSchemaV2,
   lmStudioOutputSchemaVersions,
@@ -144,7 +144,7 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnlyPolicy?: "auto
         ? `${models.length} listed, model ${listed.loaded ? "loaded" : "not loaded"}, context length ${listed.contextLength || "not stated"}`
         : `${models.length} listed, the named model is not among them`);
     } catch (error) {
-      record("models", false, "failed", failureDetail(error));
+      record("models", false, "failed", error instanceof ProviderModelInventoryError ? error.message : failureDetail(error));
     }
 
     for (const streaming of [false, true]) {

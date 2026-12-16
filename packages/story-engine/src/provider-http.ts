@@ -45,6 +45,7 @@ export class ProviderTransportError extends Error {
 export class ProviderHttpError extends Error {
   readonly providerFailure?: ProviderFailureEvidenceV1;
   readonly statusCode: number;
+  authenticationRejected?: boolean;
   readonly retryable?: boolean;
   readonly schemaRejected?: boolean;
   readonly retryAfterMs: number | null;
@@ -364,8 +365,10 @@ export async function checkedJson(
   let malformed = false;
   try { data = text ? JSON.parse(text) as Record<string, any> : {}; } catch { malformed = true; }
   if (!response.ok) {
-    const message = String(data.error?.message || data.error || text || response.statusText).slice(0, 2000);
-    throw providerHttpError(response, `Provider request failed (${response.status}): ${message}`);
+    const message = String(data?.error?.message || data?.error || text || response.statusText).slice(0, 2000);
+    const failure = providerHttpError(response, `Provider request failed (${response.status}): ${message}`);
+    if (data?.error?.code === "invalid_api_key" || data?.error?.type === "authentication_error") failure.authenticationRejected = true;
+    throw failure;
   }
   if (requireJson && malformed) throw new Error("Provider returned malformed JSON for the prepared response contract.");
   return data;

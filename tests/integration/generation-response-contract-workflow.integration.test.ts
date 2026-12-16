@@ -57,6 +57,8 @@ integration("response-contract composed generation workflow", () => {
   let ownerUserId = "";
   let invalidPrimary = false;
   let advertisedParameters: string[] | undefined;
+  let listingStatus = 200;
+  let listings = 0;
   const completions: string[] = [];
   const ownedJobIds: string[] = [];
 
@@ -72,7 +74,12 @@ integration("response-contract composed generation workflow", () => {
         return;
       }
       if (request.url === "/v1/models" || request.url === "/models") {
-        response.writeHead(200, { "content-type": "application/json" });
+        listings++;
+        response.writeHead(listingStatus, { "content-type": "application/json" });
+        if (listingStatus !== 200) {
+          response.end(JSON.stringify({ error: { message: "private fixture" } }));
+          return;
+        }
         response.end(JSON.stringify({ data: [{ id: "workflow-model" }, { id: "workflow-strict", supported_parameters: advertisedParameters }] }));
         return;
       }
@@ -154,6 +161,8 @@ integration("response-contract composed generation workflow", () => {
   afterEach(async () => {
     invalidPrimary = false;
     advertisedParameters = undefined;
+    listingStatus = 200;
+    listings = 0;
     if (ownedJobIds.length) {
       await pool.query("UPDATE generation_jobs SET status='cancelled',lease_owner=NULL,lease_expires_at=NULL WHERE id=ANY($1::uuid[]) AND status IN ('queued','assessing','generating','validating')", [ownedJobIds]);
       ownedJobIds.length = 0;
@@ -213,7 +222,7 @@ integration("response-contract composed generation workflow", () => {
 
   async function assertSchemaTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>,
     policy: "legacy" | "required" = "required", scenario: {
-      afterQueue?: "changeProfile" | "negativeAdvertisement";
+      afterQueue?: "unauthorized" | "changeProfile" | "negativeAdvertisement";
       providerType?: "lmstudio" | "openai_compatible";
       storyteller?: "current" | "historical";
     } = {}) {
@@ -267,6 +276,7 @@ integration("response-contract composed generation workflow", () => {
         ownedJobIds.push(jobId);
       }
       const callsBefore = completions.length;
+      if (afterQueue === "unauthorized") listingStatus = 401;
       if (afterQueue === "negativeAdvertisement") {
         advertisedParameters = Array.from({ length: 65 }, (_, index) => `name${index}`);
       }
@@ -281,7 +291,7 @@ integration("response-contract composed generation workflow", () => {
       const result = await pool.query(`SELECT status,result_turn_id,error_code,provider_response_id,
         recovery_metadata->>'reason' AS recovery_reason,recovery_metadata->'diagnostic'->>'code' AS diagnostic_code
         FROM generation_jobs WHERE id=$1`, [jobId]);
-      if (afterQueue === "negativeAdvertisement") {
+      if (afterQueue === "unauthorized" || afterQueue === "negativeAdvertisement") {
         expect(result.rows[0]).toMatchObject({ status: "recoverable", result_turn_id: null, provider_response_id: null,
           error_code: "response_contract_unavailable" });
         expect(completions).toHaveLength(callsBefore);
@@ -334,7 +344,7 @@ integration("response-contract composed generation workflow", () => {
     }
   }
 
-  it("probes a strict Chat server, freezes the verified schema and commits the streamed turn", async () => {
+  it("probes a strict Chat server, commits with restricted listings and blocks invalid evidence or credentials", async () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
     const baseUrl = `http://127.0.0.1:${address.port}/v1`;
@@ -351,6 +361,17 @@ integration("response-contract composed generation workflow", () => {
       for (const record of records) expect(record.schemaHash).toBe(openAiOutputSchemaVersions(record.operation)[0]?.schemaHash);
       expect(steps.find(step => step.streaming && step.name.includes("openai-wire"))?.detail).toContain("HTTP 400");
       await assertSchemaTurn(`http://127.0.0.1:${address.port}/`, model, { records, digest: stableJsonHash(records) }, "required", { providerType: "openai_compatible" });
+      for (const status of [403, 404]) {
+        listingStatus = status;
+        const before = listings;
+        await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required", { providerType: "openai_compatible" });
+        expect(listings - before).toBe(2); // One per API and worker process.
+      }
+      await expect(assertSchemaTurn(baseUrl, model, { records: [], digest: stableJsonHash([]) }, "required",
+        { providerType: "openai_compatible" })).rejects.toMatchObject({ kind: "conflict", details: { reason: "required_response_schema_unverified" } });
+      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
+        { providerType: "openai_compatible", afterQueue: "unauthorized" });
+      listingStatus = 200;
       await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required",
         { providerType: "openai_compatible", afterQueue: "negativeAdvertisement" });
     } finally { await transport.close(); }

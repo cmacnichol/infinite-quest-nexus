@@ -40,13 +40,17 @@ function verifiedAnswer<T extends SchemaVerification | SchemaVerificationV2>(rec
   return (record.providerType !== "lmstudio" && record.providerType !== "openai_compatible") || record.visibleAnswer === true;
 }
 
+export function isExplicitResponseModel(model: string): boolean {
+  return Boolean(model.trim()) && !/(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(model.trim());
+}
+
 function matchesEndpoint(input: ResponseFormatEligibilityInput | ResponseFormatEligibilityV2Input, endpointIdentity: string): boolean {
   return endpointIdentity === input.endpointIdentity || ((input.providerType === "openai" || input.providerType === "openai_compatible")
     && endpointIdentity === input.apiRootIdentity);
 }
 
 export function resolveResponseFormatEligibility(input: ResponseFormatEligibilityInput): ResponseFormatEligibility {
-  if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
+  if (!isExplicitResponseModel(input.model) || !input.endpointIdentity.trim()) return { status: "unknown", reason: "unresolved_model", verification: null };
   const advertised = modelParameterNames(input.advertisement?.supportedParameters);
   const blocked = advertisementBlocks(input.providerType, advertised);
   if (blocked) return blocked;
@@ -100,7 +104,7 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
       return { status: "unsupported", reason: "schema_incompatible", verification: null };
     }
   }
-  if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
+  if (!isExplicitResponseModel(input.model) || !input.endpointIdentity.trim()) return { status: "unknown", reason: "unresolved_model", verification: null };
   const advertised = modelParameterNames(input.advertisement?.supportedParameters);
   const blocked = advertisementBlocks(input.providerType, advertised);
   if (blocked) return blocked;

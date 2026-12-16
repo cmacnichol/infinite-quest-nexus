@@ -605,6 +605,20 @@ describe("endpoint smoke test", () => {
     } finally { await transport.close(); }
   });
 
+  it.each([403, 404])("reports HTTP %i for restricted listings and still verifies a direct model", async status => {
+    const { fetcher } = chatServer();
+    fetcher.mockResolvedValueOnce(new Response("private fixture", { status }));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test",
+        operations: ["choices"], transport });
+      expect(result.steps[0]).toMatchObject({ name: "models", status: "failed", detail: expect.stringContaining(`HTTP ${status}`) });
+      expect(result.steps[0]?.detail).not.toContain("private");
+      expect(result.steps.slice(1).every(step => step.status === "passed")).toBe(true);
+      expect(result.records).toHaveLength(1);
+    } finally { await transport.close(); }
+  });
+
   it("prints the context limit for a compatible gateway that advertises max_model_len", async () => {
     const { fetcher } = chatServer();
     fetcher.mockResolvedValueOnce(Response.json({ data: [{ id: MODEL, max_model_len: 49152 }] }));

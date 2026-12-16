@@ -612,6 +612,22 @@ describe("text provider adapters", () => {
     ]);
   });
 
+  it.each(["openai", "openai_compatible"] as const)("rejects malformed %s inventories without confusing them with a valid empty list", async (providerType) => {
+    const discover = (body: string) => discoverModels({ ...profile, providerType },
+      createTestProviderTransport(async () => new Response(body)));
+    for (const bad of [
+      "<html>private</html>", "null", "{}", '{"data":[],"error":"login"}', '{"object":"completion","data":[]}',
+      '{"data":"private"}', '{"data":[null]}', '{"data":[{"id":17}]}', '{"data":[{"loaded_instances":[null]}]}'
+    ]) {
+      await expect(discover(bad)).rejects.toThrow("invalid model list");
+    }
+    await expect(discover('{"data":[]}')).resolves.toEqual([]);
+    for (const listing of ['[{"id":"one"}]', '{"models":[{"key":"one"}]}']) {
+      if (providerType === "openai") await expect(discover(listing)).rejects.toThrow("invalid model list");
+      else await expect(discover(listing)).resolves.toMatchObject([{ id: "one" }]);
+    }
+  });
+
   it("uses positive whole context lengths from compatible plain and loaded model listings", async () => {
     const fetcher = vi.fn(async () => Response.json({ data: [
       { id: "omlx", max_model_len: 32768 },
