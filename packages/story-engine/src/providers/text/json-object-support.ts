@@ -1,4 +1,5 @@
 import { stableJsonHash } from "../../../../contracts/src/provider-output-schema.js";
+import { resolveDialectRevision } from "../../provider-request.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import type { ProviderRequest, TextProviderProfile } from "../../providers.js";
 
@@ -11,7 +12,7 @@ export function jsonObjectPreference(profile: TextProviderProfile, request: Prov
   const key = stableJsonHash({
     providerType: profile.providerType, baseUrl: profile.baseUrl, model: profile.model,
     credential: profile.apiKey ?? null, configuration: profile.configuration ?? {},
-    dialect: request.dialectRevision ?? profile.dialectRevision ?? 1, streaming: !!request.onChunk
+    dialect: resolveDialectRevision(profile, request), streaming: !!request.onChunk
   });
   return {
     omit: rejected.get(transport)?.has(key) ?? false,

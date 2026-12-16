@@ -145,14 +145,14 @@ describe("text provider adapters", () => {
       if (sent.length === 1) return Response.json({ error: "'response_format.type' must be 'json_schema' or 'text'" }, { status: 400 });
       return Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
     });
-    const target = { ...profile, providerType: "openai_compatible" as const };
+    const target = { ...profile, providerType: "openai_compatible" as const, configuration: { chatCompletions: { preset: "modern" } } };
     const request = { systemPrompt: "Return JSON.", input: "First", canonicalBudgeting };
     await callTextProvider(target, request, transport);
-    const second = await callTextProvider({ ...target }, { ...request, input: "Second" }, transport);
+    const second = await callTextProvider({ ...target, dialectRevision: 5 }, { ...request, input: "Second" }, transport);
     expect(sent).toHaveLength(3);
     expect(sent.map(body => JSON.parse(body).response_format?.type)).toEqual(["json_object", undefined, undefined]);
     expect(second.preparedRequest?.body).toBe(sent[2]);
-    for (const changed of [{ baseUrl: "https://another.test/v1" }, { model: "other" }, { apiKey: "other" },
+    for (const changed of [{ baseUrl: "https://another.test/v1" }, { model: "other" }, { apiKey: "other" }, { dialectRevision: 1 as const },
       { configuration: { streaming: true } }]) {
       await callTextProvider({ ...target, ...changed }, request, transport);
       expect(JSON.parse(sent.at(-1)!).response_format?.type).toBe("json_object");
