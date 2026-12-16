@@ -11,7 +11,8 @@ import {
   lmStudioOutputSchemaVersions,
   openAiOutputSchemaVersions,
   originalProviderSchemaVersion,
-  providerOutputSchemaOperationV2Schema
+  providerOutputSchemaOperationV2Schema,
+  type ProviderOutputSchemaOperationV2
 } from "../../packages/contracts/src/provider-output-schema.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
@@ -27,6 +28,8 @@ import {
 } from "../../scripts/lib/structured-output-probe.js";
 import { main as probeCli } from "../../scripts/probe-structured-output.js";
 import { runAnthropicSmoke } from "../../scripts/lib/anthropic-smoke.js";
+import { manifestUpstreamHash } from "../../packages/contracts/src/text-response-format.js";
+import { runManifestSmoke } from "../../scripts/lib/manifest-smoke.js";
 import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
 import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
@@ -1201,5 +1204,186 @@ describe("OpenRouter smoke test", () => {
     expect(steps.filter(step => step.status === "failed")).toMatchObject([{ streaming: true }]);
     expect(records.some(row => row.streaming)).toBe(false);
     expect(records.some(row => row.operation === "story" && !row.streaming)).toBe(true);
+  });
+});
+
+describe("Manifest smoke", () => {
+  const base = { model: "local/widget", baseUrl: "https://gateway.test/v1", apiKey: "test-key", profileStreaming: true };
+  const run = async (fetcher: typeof fetch, operations: readonly ProviderOutputSchemaOperationV2[] = ["choices"]) => {
+    const transport = createProviderTransport({
+      fetcher,
+      policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 443, servername: url.hostname }; } }
+    });
+    try { return await runManifestSmoke({ ...base, operations, transport }); }
+    finally { await transport.close(); }
+  };
+
+  it("stops after the first failed turn and reports only safe headers and a bounded failure", async () => {
+    const fetcher = vi.fn(async () => Response.json({ error: { message: "PRIVATE " + base.apiKey } }, {
+      status: 401, headers: { "x-manifest-provider": "manifest", "x-manifest-reason": "PRIVATE", "x-manifest-model": base.apiKey }
+    }));
+    const result = await run(fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result.steps[0]).toMatchObject({ name: "named turn", status: "failed", detail: expect.stringMatching(/401.*X-Manifest-Provider=manifest/) });
+    expect(result.steps).toHaveLength(9);
+    expect(result.steps.slice(1).every(step => step.status === "not_run")).toBe(true);
+    expect(result.records).toEqual([]);
+    expect(JSON.stringify(result)).not.toMatch(/test-key|PRIVATE/);
+  });
+
+  const upstream = "custom:00000000-0000-4000-8000-000000000123";
+  function gateway(mutate?: (body: Record<string, any>, headers: Headers) => string | Response | undefined) {
+    const requests: { body: Record<string, any>; headers: Headers }[] = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      expect(String(url)).toBe(base.baseUrl + "/chat/completions");
+      const body = JSON.parse(String(init?.body));
+      requests.push({ body, headers: new Headers(init?.headers) });
+      const headers = new Headers({ "x-manifest-provider": upstream, "x-manifest-model": upstream + "/widget",
+        "x-manifest-tier": body.model === "auto" ? "simple" : "direct", "x-manifest-reason": "PRIVATE" });
+      const answer = mutate?.(body, headers);
+      if (answer instanceof Response) return answer;
+      const format = body.response_format;
+      const marker = format?.json_schema?.schema?.properties?.marker?.enum?.[0];
+      const user = body.messages.at(-1).content;
+      const content = answer ?? (marker ? JSON.stringify({ marker }) : format?.type === "json_schema" ? user.slice(user.indexOf(": ") + 2)
+        : format ? '{"reached":true}' : "PRIVATE");
+      const usage = { prompt_tokens: 3000, completion_tokens: 3, total_tokens: 3003,
+        cost: 0, prompt_tokens_details: { cached_tokens: requests.length === 8 ? 2500 : 0 } };
+      const chunk = (data: unknown) => "data: " + JSON.stringify(data) + "\n\n";
+      if (body.stream) {
+        headers.set("content-type", "text/event-stream");
+        return new Response(chunk({ choices: [{ index: 0, delta: { content }, finish_reason: null }] })
+          + chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })
+          + (body.model === "auto" ? chunk({ choices: [], usage }) : "") + "data: [DONE]\n\n", { headers });
+      }
+      return Response.json({ model: "widget", choices: [{ message: { content }, finish_reason: "stop" }], usage }, { headers });
+    };
+    return { requests, fetcher };
+  }
+
+  it("checks named and auto delivery, both response formats and a real repeat under one session key", async () => {
+    const { fetcher, requests } = gateway();
+    const result = await run(fetcher, []);
+    expect(requests).toHaveLength(8);
+    expect(requests.every(req => req.headers.get("authorization") === "Bearer " + base.apiKey)).toBe(true);
+    expect(requests.slice(0, 4).map(({ body }) => [body.model, !!body.stream, body.response_format])).toEqual([
+      [base.model, false, undefined], [base.model, true, undefined], ["auto", false, undefined], ["auto", true, undefined]
+    ]);
+    expect(result.steps[1]?.detail).toMatch(/X-Manifest-Tier=direct.*usage unreported.*cost unreported/);
+    expect(result.steps[3]?.detail).toMatch(/X-Manifest-Tier=simple.*usage reported.*cost reported/);
+    expect(requests[4]!.body.response_format).toEqual({ type: "json_object" });
+    const control = requests[5]!.body;
+    expect(control.response_format).toMatchObject({ type: "json_schema", json_schema: { strict: true } });
+    const marker = control.response_format.json_schema.schema.properties.marker.enum[0];
+    expect(marker).toMatch(/^[0-9a-f]{32}$/);
+    expect(JSON.stringify(control.messages)).not.toContain(marker);
+    const session = requests[6]!.headers.get("x-session-key")!;
+    expect(session).toMatch(/^[0-9a-f]{64}$/);
+    expect(requests[7]!.headers.get("x-session-key")).toBe(session);
+    expect(requests[6]!.body).toEqual(requests[7]!.body);
+    expect(JSON.stringify(requests[7]!.body.messages).length).toBeGreaterThan(8000);
+    expect(result.steps[6]?.detail).toContain("cached tokens 0");
+    expect(result.steps[7]?.detail).toContain("cached tokens 2500");
+    expect(result.steps.every(step => step.status === "passed")).toBe(true);
+    expect(result.records).toEqual([]);
+    expect(JSON.stringify(result)).not.toMatch(/PRIVATE|test-key/);
+    expect(JSON.stringify(result)).not.toContain(session);
+  });
+
+  it("verifies the requested named route against the serving headers, per operation and delivery mode", async () => {
+    const { requests, fetcher } = gateway();
+    const result = await run(fetcher, ["story", "choices", "continuity_review"]);
+    expect(result.steps.slice(8)).toMatchObject(Array.from({ length: 4 }, () => ({ status: "passed" })));
+    expect(requests.slice(8).map(({ body }) => [body.model, !!body.stream])).toEqual([
+      [base.model, false], [base.model, true], [base.model, false], [base.model, false]
+    ]);
+    const path = join(tmpdir(), "manifest-smoke-" + crypto.randomUUID() + ".json");
+    await writeFile(path, JSON.stringify(result.records));
+    try {
+      const registry = loadSchemaVerificationFile(path);
+      expect(registry.records.map(r => [r.operation, r.streaming])).toEqual([
+        ["story", false], ["story", true], ["choices", false], ["continuity_review", false]
+      ]);
+      for (const [index, record] of result.records.entries()) {
+        const schema = openAiOutputSchemaVersions(record.operation)[0]!;
+        expect(requests[8 + index]!.body.response_format.json_schema).toMatchObject({ strict: true, schema: schema.schema });
+        expect(record).toMatchObject({ version: 2, providerType: "manifest", model: base.model, visibleAnswer: true,
+          manifestUpstreamHash: manifestUpstreamHash(upstream, upstream + "/widget"), schemaHash: schema.schemaHash,
+          routeConfigHash: capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "required" }) });
+      }
+    } finally { await unlink(path); }
+  });
+
+  it.each(["bad marker", "missing provider", "fallback", "HTTP rejection"])("skips operation probes after %s on the control", async mode => {
+    const { requests, fetcher } = gateway((body, headers) => {
+      if (body.response_format?.type === "json_object") return "not JSON";
+      if (body.response_format?.type !== "json_schema") return;
+      if (mode === "bad marker") return '{"marker":"wrong"}';
+      if (mode === "missing provider") headers.delete("x-manifest-provider");
+      if (mode === "fallback") headers.set("x-manifest-fallback-index", "0");
+      if (mode === "HTTP rejection") return Response.json({ error: { message: "PRIVATE response_format" } }, { status: 400, headers });
+      return;
+    });
+    const result = await run(fetcher, ["story", "choices"]);
+    expect(requests).toHaveLength(8);
+    expect(result.steps.slice(4).map(step => step.status)).toEqual(["failed", "failed", "passed", "passed", "not_run", "not_run", "not_run"]);
+    expect(result.records).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain("PRIVATE");
+  });
+
+  it.each(["changed provider", "changed model", "fallback", "HTTP rejection", "reasoning only", "invalid JSON", "tracker lost"])(
+    "never promotes a passing control to evidence after %s on a real schema", async mode => {
+      const { requests, fetcher } = gateway((body, headers) => {
+        const schema = body.response_format?.json_schema;
+        if (!schema || schema.name === "manifest_probe" || body.stream) return;
+        if (mode === "changed provider") headers.set("x-manifest-provider", "other");
+        if (mode === "changed model") headers.set("x-manifest-model", "other/model");
+        if (mode === "fallback") headers.set("x-manifest-fallback-index", "0");
+        if (mode === "HTTP rejection") return Response.json({ error: { message: "PRIVATE" } }, { status: 400, headers });
+        if (mode === "reasoning only") return Response.json({
+          choices: [{ message: { content: "", reasoning_content: "PRIVATE" }, finish_reason: "stop" }]
+        }, { headers });
+        if (mode === "invalid JSON") return "PRIVATE";
+        if (mode === "tracker lost") {
+          const user = body.messages.at(-1).content;
+          return JSON.stringify({ ...JSON.parse(user.slice(user.indexOf(": ") + 2)), tracker_updates: [] });
+        }
+        return;
+      });
+      const result = await run(fetcher, ["story"]);
+      expect(requests).toHaveLength(10);
+      expect(result.steps.slice(8).map(step => step.status)).toEqual(["failed", "passed"]);
+      expect(result.records).toMatchObject([{ operation: "story", streaming: true }]);
+      expect(JSON.stringify(result)).not.toContain("PRIVATE");
+    });
+
+  it("qualifies every registered operation and both cast policies independently when run without a filter", async () => {
+    const { fetcher } = gateway();
+    const operations = providerOutputSchemaOperationV2Schema.options;
+    const result = await run(fetcher, operations);
+    expect(result.steps.filter(step => step.status !== "passed")).toEqual([]);
+    expect(result.records.map(record => record.operation)).toEqual(
+      operations.flatMap(operation => operation === "story" || operation === "cast_discovery" ? [operation, operation] : [operation])
+    );
+    expect(result.records.filter(record => record.castEvidence)).toHaveLength(2);
+  });
+
+  it("stops if a successful HTTP status carries no visible first answer", async () => {
+    const { fetcher, requests } = gateway(() => "   ");
+    const result = await run(fetcher);
+    expect(result.steps[0]?.status).toBe("failed");
+    expect(requests).toHaveLength(1);
+    expect(result.records).toEqual([]);
+  });
+
+  it("rejects an unexpected completion reason even if the payload is otherwise valid", async () => {
+    const { fetcher } = gateway((body, headers) => {
+      if (body.response_format?.type !== "json_schema" || body.response_format.json_schema.name === "manifest_probe") return;
+      const user = body.messages.at(-1).content;
+      return Response.json({ choices: [{ message: { content: user.slice(user.indexOf(": ") + 2) }, finish_reason: "tool_calls" }] }, { headers });
+    });
+    const result = await run(fetcher);
+    expect(result.steps.at(-1)?.status).toBe("failed");
+    expect(result.records).toEqual([]);
   });
 });
