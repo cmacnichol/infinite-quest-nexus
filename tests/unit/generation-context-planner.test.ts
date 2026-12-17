@@ -13,7 +13,7 @@ import { normalizeStoryEvidenceSource } from "../../packages/domain/src/story-ev
 import { bindManifestToProducingRequest } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { castGenerationSnapshotFingerprint } from "../../packages/contracts/src/campaign-cast-context.js";
 import { sentCanonicalFactIds } from "../../services/runtime/src/generation-executor-adapter.js";
-import { historyCoverageDiagnosticsSchema, type GenerationContextCandidate } from "../../packages/application/src/memory/generation-context.js";
+import { generationEvidenceManifestHash, historyCoverageDiagnosticsSchema, type GenerationContextCandidate } from "../../packages/application/src/memory/generation-context.js";
 import type { MemoryGenerationAuthorityContext } from "../../packages/application/src/index.js";
   function plannerContext(
     characterAuthority: unknown,
@@ -94,6 +94,62 @@ describe("layered generation context planner", () => {
       reviewLimit === undefined ? undefined : manifest => manifest.entries.some(e => e.selectionGroup === "recent") ? 4_000 : 500,
       reviewLimit, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, false, "stable-prefix-v1", revision);
   }
+
+  it.each([
+    { providerType: "openai", model: "gpt-6.1-sol", dialectRevision: 6 },
+    { providerType: "openai", model: "gpt-4o", dialectRevision: 6 },
+    { providerType: "openai", model: "gpt-4o", dialectRevision: 5 },
+    { providerType: "openrouter", model: "routed", dialectRevision: 6, cacheMarkerModel: "routed" },
+    { providerType: "anthropic", model: "messages", dialectRevision: 6 },
+    { providerType: "lmstudio", model: "local", dialectRevision: 6 }
+  ] as const)("binds Story evidence from $providerType $model revision $dialectRevision to the original input", profile => {
+    const planned = planHistory(historyWithFacts(1), 2);
+    const manifest = planned.sourceManifest!;
+    const serialize = (input: string) => serializeProviderRequest({
+      ...profile, baseUrl: "", temperature: 0, maxOutputTokens: 1024, contextWindowTokens: 32_000
+    }, { systemPrompt: "System", input, recoveryInput: planned.storyInput,
+      completeRejectedDraft: { complete: true, content: planned.storyInput } });
+    const sent = serialize(planned.storyInput);
+    expect(bindManifestToProducingRequest(manifest, sent.body).producingRequestHash).toBe(sent.payloadHash);
+    expect(sentCanonicalFactIds(sent.body)).toEqual(planned.promptContext.protectedFacts!.map(fact => fact.id));
+    expect(sentCanonicalFactIds(serialize("No evidence.").body)).toEqual([]);
+    const changed = serialize(planned.storyInput.replace("The harbor clerk filed", "An impostor filed"));
+    expect(() => bindManifestToProducingRequest(manifest, changed.body)).toThrow();
+    expect(() => bindManifestToProducingRequest(manifest, serialize("No evidence.").body)).toThrow();
+  });
+
+  it("retains a legacy empty review receipt only for its exact producing request", () => {
+    const body = JSON.stringify({ input: "{}" });
+    const empty = (version: "generation-evidence-v1" | "generation-evidence-v2") => {
+      const data = { version, attemptId: "22222222-2222-4222-8222-222222222222", producingRequestHash: sha256(body),
+        entries: [], requiredReviewEvidenceIds: [] };
+      return { ...data, manifestHash: generationEvidenceManifestHash(data) };
+    };
+    const legacy = empty("generation-evidence-v1");
+    expect(bindManifestToProducingRequest(legacy, body)).toEqual(legacy);
+    expect(() => bindManifestToProducingRequest(legacy, JSON.stringify({ input: "{}", model: "changed" }))).toThrow();
+    expect(() => bindManifestToProducingRequest(empty("generation-evidence-v2"), body)).toThrow();
+  });
+
+  it("rejects a misplaced cache boundary, an intervening message or a non-text block", () => {
+    const planned = planHistory(historyWithFacts(1), 2);
+    const wire = (providerType: "openai" | "openrouter") => JSON.parse(serializeProviderRequest({
+      providerType, model: "gpt-6.1-sol", cacheMarkerModel: "gpt-6.1-sol", dialectRevision: 6,
+      baseUrl: "", temperature: 0, maxOutputTokens: 1024, contextWindowTokens: 32_000
+    }, { systemPrompt: "System", input: planned.storyInput }).body);
+    const bind = (value: unknown) => bindManifestToProducingRequest(planned.sourceManifest!, JSON.stringify(value));
+    const openAi = wire("openai");
+    const [developer, first, last] = openAi.input;
+    expect(() => bind({ ...openAi, input: [developer, first, { role: "assistant", content: "" }, last] })).toThrow();
+    first.content[0].text += last.content[0];
+    last.content = last.content.slice(1);
+    expect(() => bind(openAi)).toThrow();
+    expect(sentCanonicalFactIds(JSON.stringify(openAi))).toEqual([]);
+    const router = wire("openrouter");
+    router.messages[1].content[0].type = "thinking";
+    expect(() => bind(router)).toThrow();
+    expect(sentCanonicalFactIds(JSON.stringify(router))).toEqual([]);
+  });
 
   it.each([25, 100])("reserves two recent narrations after charging %i facts and the ledger once", count => {
     const context = historyWithFacts(count);
@@ -533,6 +589,25 @@ describe("layered generation context planner", () => {
       "22222222-2222-4222-8222-222222222222", "story_memory", defaultStoryMemoryPolicy("r3"), undefined, review, undefined,
       HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, false, "stable-prefix-v1", revision);
   }
+
+  it("binds typed non-history v3 evidence without introducing the history layout", () => {
+    const context = historicalCompass();
+    const plan = (revision?: 1 | 2) => planGenerationPromptContext(context, plannerProvider(), "System", "Wait", [],
+      { profile: "brief", minWords: 100, maxWords: 120 }, "action", 32_000, 31_900,
+      "22222222-2222-4222-8222-222222222222", "story_memory", defaultStoryMemoryPolicy("r3"), undefined, undefined, undefined,
+      "current-continuity-v3", false, null, revision);
+    const typed = plan(2);
+    const original = plan();
+    expect(plan(1).contextPlan.serializedRequest).toBe(original.contextPlan.serializedRequest);
+    expect(original.sourceManifest?.version).toBe("generation-evidence-v1");
+    expect(Object.keys(typed.promptContext)).toEqual(Object.keys(original.promptContext));
+    expect(typed.promptContext).not.toHaveProperty("storyLedger");
+    expect(typed.promptContext).not.toHaveProperty("protectedFacts");
+    const manifest = bindManifestToProducingRequest(typed.sourceManifest!, typed.contextPlan.serializedRequest);
+    expect(manifest.version).toBe("generation-evidence-v2");
+    expect(manifest.entries.filter((entry) => entry.selectionGroup === "retrieved").map((entry) => entry.semanticRole))
+      .toEqual(["player_intent", "accepted_narration", "player_intent", "accepted_narration", "unresolved_thread"]);
+  });
 
   it("binds historical actions, scene directions, failed outcomes and unresolved threads separately", () => {
     const context = historicalCompass();

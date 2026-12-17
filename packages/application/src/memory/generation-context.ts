@@ -85,9 +85,8 @@ export function readFrozenContextLayout(contextOptions: unknown): GenerationCont
 /** A missing marker preserves the exact history packing and evidence rules of queued jobs. */
 export function readFrozenHistoryRevision(options: unknown, policy: StoryMemoryPolicySnapshot | null): 1 | 2 {
   if (!options || typeof options !== "object" || !Object.hasOwn(options, "historyRevision")) return 1;
-  if ((options as Record<string, unknown>).historyRevision !== 2
-    || !isHistoryCoverageContextProtocol(policy?.contextProtocol)
-    || readFrozenContextLayout(options) !== "stable-prefix-v1") {
+  const expectedLayout = isHistoryCoverageContextProtocol(policy?.contextProtocol) ? "stable-prefix-v1" : null;
+  if (!policy || (options as Record<string, unknown>).historyRevision !== 2 || readFrozenContextLayout(options) !== expectedLayout) {
     throw new Error("Incompatible Story history revision");
   }
   return 2;

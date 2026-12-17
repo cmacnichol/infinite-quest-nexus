@@ -23,6 +23,25 @@ const authority = {
 const characterAuthority = { source: "campaign_profile", name: "Rowan", characterText: "", profile: characterProfileSchema.parse({ story: { keyRelationships: "Keeps watch with Mira." } }) };
 
 describe("canonical private generation context", () => {
+  it("allows typed Story Memory without a layout only for non-history policies", () => {
+    const policy = defaultStoryMemoryPolicy("r3");
+    const base = { policy, policyHash: storyMemoryPolicyHash(policy), providerConfigurationFingerprint: hash };
+    const untracked = storyMemoryPolicySnapshotSchema.parse({ ...base,
+      promptProtocol: "story-v14-continuity-context", contextProtocol: "current-continuity-v3" });
+    const history = storyMemoryPolicySnapshotSchema.parse({ ...base, castContext: true, castDiscoveryEnabled: true,
+      promptProtocol: "story-v20-point-of-view", contextProtocol: "current-continuity-v11" });
+    const layout = { contextLayout: "stable-prefix-v1" };
+    const typed = { historyRevision: 2 };
+    expect(context.readFrozenHistoryRevision({}, null)).toBe(1);
+    expect(context.readFrozenHistoryRevision({}, untracked)).toBe(1);
+    expect(context.readFrozenHistoryRevision(layout, history)).toBe(1);
+    expect(context.readFrozenHistoryRevision(typed, untracked)).toBe(2);
+    expect(context.readFrozenHistoryRevision({ ...layout, ...typed }, history)).toBe(2);
+    expect(() => context.readFrozenHistoryRevision(typed, null)).toThrow();
+    expect(() => context.readFrozenHistoryRevision(typed, history)).toThrow();
+    expect(() => context.readFrozenHistoryRevision({ ...layout, ...typed }, untracked)).toThrow();
+  });
+
   it("requires explicit cast fences in v4 and leaves frozen v3 identities unchanged", () => {
     const v3 = { ...baseIdentity, version: "generation-base-v3", characterProfileRevision: 0, characterProfileFingerprint: hash };
     const v4 = { ...v3, version: "generation-base-v4", castRevision: 4, castTimelineRevision: 2,

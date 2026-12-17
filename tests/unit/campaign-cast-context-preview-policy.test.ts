@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { castPreviewPolicy } from "../../services/runtime/src/campaign-cast-context-preview.js";
 import { storyOnlyPromptSnapshot } from "../../packages/story-engine/src/story-only-prompt.js";
+import { serializeProviderRequest } from "../../packages/story-engine/src/provider-request.js";
 import { compareWriterCache, firstChangedStorySection, writerCacheUsage } from "../../services/runtime/src/story-context-report.js";
 
 describe("writer usage and content-free comparison", () => {
@@ -36,6 +37,23 @@ describe("writer usage and content-free comparison", () => {
     expect(firstChangedStorySection(original, body("A", ["B", "C"]))).toBe("protectedFacts");
     expect(firstChangedStorySection(original, body("D", ["E"]))).toBe("authoritativeRules");
     expect(firstChangedStorySection(original, "bad data")).toBeNull();
+  });
+
+  it.each([
+    ["openai", "gpt-6.1-sol"], ["openai", "gpt-4o"], ["openrouter", "routed"],
+    ["anthropic", "messages"], ["lmstudio", "local"]
+  ] as const)("compares the original %s %s input across the prompt cache boundary", (providerType, model) => {
+    const body = (systemPrompt: string, canon: string, fact: string) => serializeProviderRequest({
+      providerType, model, cacheMarkerModel: model, dialectRevision: 6, baseUrl: "",
+      temperature: 0, maxOutputTokens: 1024, contextWindowTokens: 32_000
+    }, { systemPrompt, input: JSON.stringify({ authoritative_context: {
+      authoritativeRules: [], worldCanon: { title: canon }, protectedFacts: [fact]
+    } }) }).body;
+    const original = body("System", "World", "Fact");
+    expect(firstChangedStorySection(original, original)).toBe("identical_prompt");
+    expect(firstChangedStorySection(original, body("Edited", "World", "Fact"))).toBe("system");
+    expect(firstChangedStorySection(original, body("System", "New", "Fact"))).toBe("worldCanon");
+    expect(firstChangedStorySection(original, body("System", "World", "New"))).toBe("protectedFacts");
   });
 });
 

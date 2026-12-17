@@ -54,6 +54,12 @@ The dropdown loads the saved server selection and disables unavailable levels.
 Saving applies to future generation jobs and leaves the separately configured
 campaign context budget unchanged.
 
+New Standard, Enhanced and Max jobs use [revision 2 evidence](../architecture/0054-story-history-packing-and-evidence.md)
+even with character tracking off. The writer and reviewer distinguish player intent,
+accepted narration and unresolved threads. Only jobs with history coverage use
+the stable key order and direction ledger. Before downgrading, check
+[both job markers](deployment.md#stable-prefix-story-context-rollback-boundary).
+
 Automation may read `GET /api/v1/campaigns/:campaignId/story-memory` or send
 `PUT` to that path with `{"level":"max"}`. The permitted level values are
 `off`, `standard`, `enhanced` and `max`. The response includes `level`,

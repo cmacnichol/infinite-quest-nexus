@@ -664,9 +664,11 @@ See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-start
 
 ## Stable-prefix story context rollback boundary
 
-For [history revision 2](../architecture/0054-story-history-packing-and-evidence.md), deploy compatible API and worker readers together. The query below also includes every new revision 2 job. Older workers ignore the new marker and cannot safely resume the revised evidence manifest. Drain or explicitly discard unfinished work before reverting. Keep referenced checkpoints on readers that understand the reservation reference.
+Before upgrading, let pending Story jobs finish on the current workers, especially those with validated drafts from OpenAI Responses or cache-marked messages. Older workers may have recorded an empty set of fact IDs for a request that contained facts. The new reader checks the original message blocks and will stop recovery on a conflicting checkpoint. Preserve the accepted ledger and use a fresh submission if a pending draft proves incompatible.
 
-From this release, new jobs with history coverage send their context in a new order and store it as `context_options.contextLayout`. The content does not change. It adds no migration and no setting. Jobs that were queued before the upgrade finish in the original order.
+For [history revision 2](../architecture/0054-story-history-packing-and-evidence.md), deploy compatible API and worker readers together. Every new job with a Story Memory policy records `context_options.historyRevision`, including campaigns with character tracking off. Older workers ignore this marker and cannot safely resume the revised evidence manifest. Drain or explicitly discard unfinished work before reverting. Keep referenced checkpoints on readers that understand the reservation reference.
+
+Only jobs with history coverage also store `context_options.contextLayout` for the stable key order. Jobs queued before the upgrade keep their frozen layout and evidence rules. Neither marker requires a migration or a new setting.
 
 - **Replace every API and worker node together.** Rolling deploys are not supported, because an older worker ignores the stored order.
 - **An older build sends the original order.** A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
@@ -675,7 +677,7 @@ From this release, new jobs with history coverage send their context in a new or
     ```sql
     SELECT id, owner_user_id, campaign_id, status, error_code, created_at
       FROM generation_jobs
-     WHERE context_options ? 'contextLayout'
+     WHERE (context_options ? 'contextLayout' OR context_options ? 'historyRevision')
        AND status NOT IN ('completed', 'failed', 'discarded', 'cancelled')
      ORDER BY created_at;
     ```

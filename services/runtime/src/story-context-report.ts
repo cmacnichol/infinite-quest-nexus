@@ -1,5 +1,6 @@
 import { chronicleRetrievalAuditSchema, storySectionSchema, type StoryContextPreview, type StoryPlanSummary } from "../../../packages/contracts/src/memory.js";
 import { projectSafeGenerationContextDiagnostic } from "../../../packages/contracts/src/story-prompt.js";
+import { readStoryWriterRequest } from "../../../packages/contracts/src/story-writer-request.js";
 import { sha256 } from "../../../packages/domain/src/index.js";
 import { reportedTokenCount as count } from "../../../packages/story-engine/src/provider-usage.js";
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
@@ -29,15 +30,11 @@ export function writerCacheUsage(usage: unknown) {
 // Unknown dialects and incomplete evidence stay unknown. No model-supplied key becomes a public label.
 function prompt(body: string) {
   try {
-    const wire = record(JSON.parse(body));
-    const messages = rows(wire.messages ?? wire.input).map(record);
-    const user = messages.findIndex(message => message.role === "user");
-    const content = typeof wire.input === "string" ? wire.input : messages[user]?.content;
-    const input = typeof content === "string" ? content : rows(content).map(block => record(block).text).join("");
-    const parsed = record(JSON.parse(input));
-    const context = record(parsed.authoritative_context);
+    const writer = readStoryWriterRequest(JSON.parse(body));
+    if (!writer) return null;
+    const context = record(writer.envelope.authoritative_context);
     if (!Object.keys(context).length) return null;
-    return { context, input, model: wire.model, system: JSON.stringify([wire.instructions, wire.system, messages.slice(0, Math.max(0, user))]) };
+    return { context, input: writer.input, model: writer.model, system: writer.system };
   } catch { return null; }
 }
 

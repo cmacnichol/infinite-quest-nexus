@@ -150,7 +150,7 @@ export type MemoryGenerationContextPreviewScope = CampaignWorldVersionMemoryScop
 
 /** Private authority read for provider work; no HTTP/API adapter may expose it. */
 export type MemoryGenerationAuthorityScope = CampaignWorldVersionMemoryScope & Readonly<{
-  /** Frozen with history coverage. Unmarked jobs consume the original combined text. */
+  /** Frozen with Story Memory. Unmarked jobs consume the original combined text. */
   historyRevision?: 1 | 2;
   operationKind: "append" | "replace_latest";
   expectedTurnNumber: number;

@@ -4,6 +4,7 @@ import { castContextVersionForProtocol, isHistoryCoverageContextProtocol } from 
 import { isPointOfViewStoryProtocol, castStoryMemoryProtocolVersion } from "../../../packages/contracts/src/story-prompt.js";
 import { resolveCharacterTracking } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { randomUUID } from "node:crypto";
+import { readFrozenCacheMarkerModel } from "../../../packages/application/src/memory/generation-context.js";
 import { estimateContinuityReviewPlanningTokens } from "./story-continuity-review-adapter.js";
 import { readTextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
 import { readFrozenResponseContractsV2 } from "../../../packages/contracts/src/generation-response-contract.js";
@@ -80,11 +81,13 @@ function prepareContextPreview(pool: DatabasePool, config: PreviewConfig, charac
       AND ($2::uuid IS NULL OR id=$2) ORDER BY is_default DESC,name,id LIMIT 1`, [ownerUserId, campaign.text_provider_profile_id])).rows[0];
     const selectedModel = providerRow?.text_selection?.kind === "model" ? providerRow.text_selection.modelId : providerRow?.default_model;
     if (!selectedModel) return disabled("Preview needs a configured text model.");
-    const cached = (await client.query(`SELECT orchestration_private->'textExecutionRouteBasis' AS basis,
+    const cached = (await client.query(`SELECT context_options AS options, orchestration_private->'textExecutionRouteBasis' AS basis,
       orchestration_private->'frozenResponseContracts' AS contracts, orchestration_private->'continuityReviewExecution' AS reviewer
       FROM generation_jobs WHERE owner_user_id=$1 AND campaign_id=$2 AND provider_profile_id=$3
+        AND context_options->>'routeSettingsSource'='profile'
         AND orchestration_private ? 'frozenResponseContracts'
       ORDER BY created_at DESC LIMIT 1`, [ownerUserId, campaignId, providerRow.id])).rows[0];
+    let cacheMarkerModel: string | null = null;
     let frozenJob: Pick<GenerationExecutionPayload, "orchestration_private"> | undefined;
     let reviewer: ReturnType<typeof continuityReviewExecutionSnapshotSchema.parse>["primary"] | undefined;
     if (cached?.basis && cached.contracts) {
@@ -95,16 +98,20 @@ function prepareContextPreview(pool: DatabasePool, config: PreviewConfig, charac
           : providerRow.text_selection?.kind === "openrouter_preset" && basis.selection.slug === providerRow.text_selection.slug;
         if (basis.credentialReference === providerRow.id && contracts.queuedPolicy.providerProfileId === providerRow.id && selectionMatches
           && await matchesSavedProviderRevision(client, ownerUserId, providerRow.id, basis.profileRevision)) {
-          frozenJob = { orchestration_private: { textExecutionRouteBasis: basis, frozenResponseContracts: contracts } };
+          const marker = readFrozenCacheMarkerModel(cached.options);
           if (cached.reviewer) reviewer = continuityReviewExecutionSnapshotSchema.parse(cached.reviewer).primary;
+          cacheMarkerModel = marker;
+          frozenJob = { orchestration_private: { textExecutionRouteBasis: basis, frozenResponseContracts: contracts } };
         }
       } catch { /* Invalid cached metadata cannot grant a preview execution route. */ }
     }
     const preset = providerRow.text_selection?.kind === "openrouter_preset" || selectedModel.startsWith("@preset/");
     if (preset && !frozenJob) return disabled("Preview needs locally saved settings for this preset. Generate a turn with these settings first.");
+    if (!frozenJob && providerRow.configuration.textExecutionOverrides) return disabled("Preview needs a saved route for the current profile overrides.");
     const baseProvider: RuntimeTextExecution = { id: providerRow.id, name: providerRow.name, providerRole: "text", providerType: providerRow.provider_type,
       model: selectedModel, contextWindowTokens: providerRow.context_window_tokens, maxOutputTokens: providerRow.max_output_tokens,
       temperature: providerRow.temperature, requestTimeoutMs: providerRow.request_timeout_ms, configuration: providerRow.configuration,
+      ...(cacheMarkerModel ? { cacheMarkerModel } : {}),
       async execute() { throw new Error("Context preview cannot execute a model."); } };
     const route = frozenJob?.orchestration_private?.textExecutionRouteBasis;
     const provider: RuntimeTextExecution = route ? { ...baseProvider, model: route.candidates[0]!.modelId,
@@ -129,7 +136,7 @@ function prepareContextPreview(pool: DatabasePool, config: PreviewConfig, charac
     const captured = await resolveGenerationAuthoritySnapshot(client, { ...scope, ...(pointOfViewCharacterId === null ? { baseIdentityVersion: policy.castContext ? "generation-base-v4" as const : "generation-base-v3" as const } : { baseIdentityVersion: "generation-base-v5" as const, pointOfViewCharacterId }), castContextVersion: castContextVersionForProtocol(policy.contextProtocol), contextProtocol: policy.contextProtocol, ...(policy.castDiscoveryEnabled === undefined ? {} : { castDiscoveryEnabled: policy.castDiscoveryEnabled }),
       captureRecentWindow: history ? policy.policy.capability !== "r1" : policy.policy.recentTurnTarget > 1, ...(history && policy.policy.capability !== "r1" ? { recentWindowTurns: 11 as const } : {}), captureStoryLedger: history, captureProtectedFacts: history });
     const generationScope: MemoryGenerationAuthorityScope = { ...scope, worldVersionId: campaign.world_version_id,
-      ...(history ? { historyRevision: 2 } : {}),
+      historyRevision: 2,
       query: request.query, expectedBaseIdentity: captured.baseIdentity, storyMemoryPolicy: policy,
       ...(pointOfViewCharacterId === null ? {} : { pointOfView: { characterId: pointOfViewCharacterId } }) };
     const authority = await loadPostgresChronicleGenerationAuthorityContext(client, generationScope);
@@ -162,15 +169,15 @@ function prepareContextPreview(pool: DatabasePool, config: PreviewConfig, charac
         }) : undefined,
         reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol,
         // The preview drops trackers exactly when the next turn's policy would.
-        trackersInactive, history ? "stable-prefix-v1" : null, history ? 2 : 1);
+        trackersInactive, history ? "stable-prefix-v1" : null, 2);
       const reservation = plan(authority);
       if (!characters) {
         const retrievalBudgetTokens = storyRetrievalBudget(deriveCampaignTextExecutionPlan(previewJob, systemPrompt)?.prompt ?? systemPrompt,
           request.query, length, inputMode, true, route, provider.contextWindowTokens, inputLimit, budget);
-        return { plan, authority, scope: { ...generationScope, retrievalBudgetTokens }, reservation: {
+        return { plan, authority, scope: { ...generationScope, retrievalBudgetTokens }, reservation: history ? {
           recentTurnIds: reservation.promptContext.recentTurns?.map(turn => turn.sourceId) ?? [],
           protectedFactIds: reservation.promptContext.protectedFacts?.map(fact => fact.id) ?? []
-        } };
+        } : undefined };
       }
       return reservation.castExplanation ? castContextExplanationSchema.parse({ ...reservation.castExplanation, note: `Estimate using configured limits ${frozenJob ? "and the saved route" : "without a matching saved route"}. Final provider routing, verified output format, action assessment, and new story state may change selection.` }) : disabled("No character context was selected.");
     } catch (error) {

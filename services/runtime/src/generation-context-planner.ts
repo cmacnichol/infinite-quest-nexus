@@ -304,7 +304,7 @@ export function planGenerationPromptContext(
 ) {
   const authority = context.authority;
   const historyCoverage = isHistoryCoverageContextProtocol(frozenContextProtocol);
-  const typedHistory = historyCoverage && historyRevision === 2;
+  const typedHistory = promptRoute === "story_memory" && historyRevision === 2;
   // We retain the complete bounded ledger source through reservation. A ledger
   // direction overlaps only when its matching recent record actually survives
   // exact packing; an available-but-omitted recent turn cannot erase intent.
@@ -1048,7 +1048,7 @@ export function planGenerationPromptContext(
         ...duplicateIds.map((id) => ({ id, reason: "duplicate_source" as const })),
         ...blocks.filter((block) => !block.protected && !plan.selected.some((selected) => selected.id === block.id) && !duplicateIds.includes(block.id)
           && !(block.scope === "ledger" && coveredDirections.has(block.id.slice("ledger:".length))))
-          .map((block) => ({ id: block.id, reason: typedHistory && block.scope === "chronicle"
+          .map((block) => ({ id: block.id, reason: historyCoverage && typedHistory && block.scope === "chronicle"
             ? measuredOverflow.get(block.id) ?? "serializer_guard" as const
             : plan.omitted.find((item) => item.id === block.id)?.reason ?? (block.scope === "recent" ? recentDiagnostics.firstGapReason ?? "context_limit" : "context_limit") }))
       ]

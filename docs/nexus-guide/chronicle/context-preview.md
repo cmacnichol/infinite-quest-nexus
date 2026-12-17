@@ -5,7 +5,7 @@
 3. Leave **Compare with turn** empty for the latest accepted turn or enter an earlier turn number.
 4. Select **Preview Story context**. Expand either column to see section sizes and coverage.
 
-The next-turn estimate uses the current default viewpoint, configured text route, saved Story Memory policy and retrieval settings. A later model or route selection, game assessment, correction or new turn can change the result. When the route or policy cannot be resolved the estimate is unavailable. A preview may perform a query embedding and update the derived query cache. It creates no Story job and changes no campaign state.
+The next-turn estimate uses the current default viewpoint, configured text route, saved Story Memory policy and retrieval settings. A later model or route selection, game assessment, correction or new turn can change the result. For a direct model without a matching saved route, the estimate uses configured limits. Presets and saved execution overrides need a matching saved route. A turn with one-off overrides cannot supply those settings. Generate a turn with the saved profile after upgrading or changing settings to refresh this evidence. A preview may perform a query embedding and update the derived query cache. It creates no Story job and changes no campaign state.
 
 The latest scene is protected. With a three-turn target the writer can also receive the two immediately preceding narrations. A gap or a writer or reviewer limit can stop that selection. A ledger direction covered by a recent turn remains represented. Older unread history, missing rows, filtered directions and budget omissions have separate counts.
 

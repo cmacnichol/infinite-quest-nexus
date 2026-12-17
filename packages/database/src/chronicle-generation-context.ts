@@ -297,7 +297,7 @@ export async function loadPostgresChronicleGenerationCandidatesContext(
     ...(reservation === undefined ? {} : { generationExclusions: reservation }),
     ...(authorityContext.authority.optionalFactFrontier === undefined ? {} : { optionalFactFrontier: authorityContext.authority.optionalFactFrontier })
   }, dependencies, options);
-  const candidates: readonly GenerationContextCandidate[] = useCapturedSceneHint && scope.historyRevision === 2
+  const candidates: readonly GenerationContextCandidate[] = scope.storyMemoryPolicy && scope.historyRevision === 2
     ? await bindAcceptedTurnSources(client, scope, baseTurnNumber, retrieval.candidates)
     : retrieval.candidates;
   return {

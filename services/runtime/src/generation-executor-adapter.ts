@@ -3,6 +3,7 @@ import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../
 import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
 import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
 import { readFrozenHistoryRevision } from "../../../packages/application/src/memory/generation-context.js";
+import { readStoryWriterRequest } from "../../../packages/contracts/src/story-writer-request.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
@@ -1033,44 +1034,19 @@ export function sentCanonicalFactIds(storyInput: string): string[] {
     return [];
   }
   if (!rendered || typeof rendered !== "object") return [];
-  const authorityFromTrustedInput = (input: unknown): unknown => {
-    if (typeof input !== "string") return undefined;
-    // LM Studio recovery appends these exact separators. Parse only the original
-    // request prefix: a rejected provider draft must never establish authority.
-    const original = input.split("\n\nREJECTED RESPONSE TO REWRITE:\n", 1)[0]!
-      .split("\n\nRECOVERY REQUIREMENT:\n", 1)[0]!;
-    try {
-      const parsed = JSON.parse(original) as Record<string, unknown>;
-      return parsed;
-    } catch {
-      return undefined;
-    }
-  };
-  const directAuthority = (rendered as Record<string, unknown>).authoritative_context
-    ?? (rendered as Record<string, unknown>).protected_fiction_safe_base_authority;
-  const lmStudioAuthority = authorityFromTrustedInput((rendered as Record<string, unknown>).input);
-  const messageAuthority = Array.isArray((rendered as { messages?: unknown }).messages)
-    ? (rendered as { messages: unknown[] }).messages.flatMap((message) => {
-      if (!message || typeof message !== "object" || (message as { role?: unknown }).role !== "user") return [];
-      const authority = authorityFromTrustedInput((message as { content?: unknown }).content);
-      return authority ? [authority] : [];
-    })[0]
-    : undefined;
-  const authority = directAuthority
-    || (lmStudioAuthority as { authoritative_context?: unknown; protected_fiction_safe_base_authority?: unknown } | undefined)?.authoritative_context
-    || (lmStudioAuthority as { protected_fiction_safe_base_authority?: unknown } | undefined)?.protected_fiction_safe_base_authority
-    || (messageAuthority as { authoritative_context?: unknown; protected_fiction_safe_base_authority?: unknown } | undefined)?.authoritative_context
-    || (messageAuthority as { protected_fiction_safe_base_authority?: unknown } | undefined)?.protected_fiction_safe_base_authority;
-  const repairFactIds = [rendered, lmStudioAuthority, messageAuthority].flatMap((candidate) => {
-    const protectedAuthority = candidate && typeof candidate === "object"
-      ? (candidate as { protected_authority?: unknown }).protected_authority : undefined;
-    return Array.isArray(protectedAuthority) ? protectedAuthority.flatMap((entry) => {
-      if (!entry || typeof entry !== "object") return [];
-      const record = entry as { canonicalFactId?: unknown; form?: unknown };
-      // Only complete canonical-fact evidence grants a supersession permission.
-      return record.form === "complete" && typeof record.canonicalFactId === "string" ? [record.canonicalFactId] : [];
-    }) : [];
-  });
+  // The planner supplies the direct envelope. Transport and replay supply
+  // the complete request, including any rejected draft or recovery messages.
+  const envelope = "input" in rendered || "messages" in rendered
+    ? readStoryWriterRequest(rendered)?.envelope
+    : rendered as Record<string, unknown>;
+  if (!envelope) return [];
+  const authority = envelope.authoritative_context ?? envelope.protected_fiction_safe_base_authority;
+  const repairFactIds = Array.isArray(envelope.protected_authority) ? envelope.protected_authority.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const record = entry as { canonicalFactId?: unknown; form?: unknown };
+    // Only complete canonical-fact evidence grants a supersession permission.
+    return record.form === "complete" && typeof record.canonicalFactId === "string" ? [record.canonicalFactId] : [];
+  }) : [];
   if (!authority || typeof authority !== "object") return [...new Set(repairFactIds)];
   const continuity = (authority as { currentContinuity?: unknown }).currentContinuity;
   const continuityFacts = continuity && typeof continuity === "object"

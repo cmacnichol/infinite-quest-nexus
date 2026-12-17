@@ -730,17 +730,20 @@ describe("generation executor adapter", () => {
     return { job, provider, dependencies, completed };
   }
 
-  for (const providerType of ["openai", "openai_compatible"] as const) {
+  for (const providerType of ["openai", "openai_compatible", "openrouter"] as const) {
     it.each([false, true])(`matches ${providerType} cast preview bytes to a campaign request with streaming %s`, streaming => {
       const { job, provider } = contractDispatchFixture();
       delete (job.orchestration_private as { frozenResponseContracts?: unknown }).frozenResponseContracts;
       Object.assign(provider, { providerType, model: "gpt-4o", configuration: streaming
         ? { streamingSupport: true } : { streaming: false, streamingSupport: true } });
-      const request = { systemPrompt: "rules", input: "action" };
+      if (providerType === "openrouter") provider.cacheMarkerModel = provider.model;
+      const request = { systemPrompt: "rules", input: JSON.stringify({ authoritative_context: {
+        authoritativeRules: [], worldCanon: { title: "Harbor" }, protectedFacts: [] } }) };
       const dispatched = serializeFrozenCampaignRequest({ ...provider, dialectRevision: CURRENT_TEXT_DIALECT_REVISION },
         job, "story_generation", { ...request, ...(streaming ? { onChunk: () => undefined } : {}) });
       const preview = castPreviewDelivery(provider, job).storyBody(request.systemPrompt, request.input);
       expect(JSON.parse(preview).stream === true).toBe(streaming);
+      if (providerType === "openrouter") expect(preview).toContain("cache_control");
       expect(preview).toBe(dispatched.body);
     });
   }

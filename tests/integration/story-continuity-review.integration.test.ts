@@ -2,7 +2,8 @@ import { vi } from "vitest";
 import { PreparedResponseContractError } from "../../packages/story-engine/src/provider-response-format.js";
 import { PreparedRouteTerminalError } from "../../packages/story-engine/src/preset-route-execution.js";
 import { createPostgresGenerationExecutionRepository, reconcileNextAcceptedStreamingIllustration } from "../../packages/database/src/generation-execution-repository.js";
-import { createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
+import { memoryGeneration } from "../helpers/memory-applications.js";
+import { createStoryContextPreview, createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
 import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
 import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { createPostgresGenerationCommandRepository } from "../../packages/database/src/generation-repository.js";
@@ -2438,6 +2439,9 @@ integration("durable continuity review", () => {
     expect((await pool.query<{ version: string }>(
       "SELECT generation_base_identity->>'version' AS version FROM generation_jobs WHERE id=$1", [job.id]
     )).rows[0]!.version).toBe("generation-base-v5");
+    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [imported.campaignId, narrowReviewerProvider.id]);
+    const preview = createStoryContextPreview(pool, { castContextEnabled: true, castEditingEnabled: true,
+      storyMemoryCapability: "r3", storyMemoryEnforceEnabled: true }, memoryGeneration(pool, credentialSecret));
     requests.length = 0;
     plannerCalls.length = 0;
     await runGenerationJob(pool, `narrow-reviewer-budget-${randomUUID()}`, 30, credentialSecret);
@@ -2445,6 +2449,12 @@ integration("durable continuity review", () => {
     expect(await application.getJob({ ownerUserId, jobId: job.id })).toMatchObject({ status: "recoverable", errorCode: "context_budget_exceeded" });
     expect(plannerCall?.[14]).toBe(904);
     expect(plannerCall?.[15]).toBe("current-continuity-v13");
+    // The worker has now frozen the response formats needed for a comparable preview.
+    plannerCalls.length = 0;
+    const estimate = await preview(ownerUserId, imported.campaignId, { query: "Wait at the observatory.", inputMode: "action" });
+    expect(estimate.estimate).toBeNull();
+    expect(estimate.unavailable).toContain("exceeds the available context budget");
+    expect(plannerCalls.at(-1)?.[14]).toBe(904);
     expect(requests.filter((body) => !body.includes("story-continuity-review-v1"))).toHaveLength(0);
     expect(requests.filter((body) => body.includes("story-continuity-review-v1"))).toHaveLength(0);
   });
@@ -2905,6 +2915,16 @@ integration("durable continuity review", () => {
     } finally { repairSupersedesFactId = null; }
   });
 
+  async function pinHistoricalV7(jobId: string) {
+    // This historical protocol predates both the stable layout and typed evidence markers.
+    await pool.query(`UPDATE generation_jobs SET
+      context_options=jsonb_set(context_options-'historyRevision'-'contextLayout',
+        '{storyMemoryPolicy,contextProtocol}','"current-continuity-v7"'),
+      prompt_protocol_version=replace(prompt_protocol_version,'current-continuity-v6','current-continuity-v7'),
+      generation_base_identity=generation_base_identity || '{"recentWindowTurns":11}'::jsonb
+      WHERE id=$1`, [jobId]);
+  }
+
   it("commits a v5 repair that supersedes a complete source-verified protected fact actually sent by the planner", async () => {
     const factId = randomUUID();
     const content = "The old observatory charter names Mira as its keeper.";
@@ -2919,15 +2939,7 @@ integration("durable continuity review", () => {
         VALUES($1,$2,$3,$4,$5,$6,0,$7,$8,$6)`, [factId, ownerUserId, campaignId, source.world_version_id, source.id,
         source.turn_number, content, content.toLocaleLowerCase("en-US")]);
     }, "Wait at the observatory.", false, providerId, true);
-    const captured = (await pool.query<{ context_options: Record<string, unknown>; prompt_protocol_version: string }>(
-      "SELECT context_options,prompt_protocol_version FROM generation_jobs WHERE id=$1", [job.id]
-    )).rows[0]!;
-    const frozenPolicy = captured.context_options.storyMemoryPolicy as Record<string, unknown>;
-    await pool.query(
-      "UPDATE generation_jobs SET context_options=$2::jsonb,prompt_protocol_version=$3,generation_base_identity=generation_base_identity || '{\"recentWindowTurns\":11}'::jsonb WHERE id=$1",
-      [job.id, JSON.stringify({ ...captured.context_options, storyMemoryPolicy: { ...frozenPolicy, contextProtocol: "current-continuity-v7" } }),
-        captured.prompt_protocol_version.replace("current-continuity-v6", "current-continuity-v7")]
-    );
+    await pinHistoricalV7(job.id);
     reviewVerdict = "pass"; reviewSequence = ["conflict", "pass"]; repairSupersedesFactId = factId; requests.length = 0;
     try {
       await runGenerationJob(pool, `semantic-protected-fact-${randomUUID()}`, 30, credentialSecret);
@@ -2954,15 +2966,7 @@ integration("durable continuity review", () => {
     const source = (await pool.query<{ world_version_id: string; id: string; turn_number: number }>("SELECT c.world_version_id,t.id,t.turn_number FROM campaigns c JOIN turns t ON t.campaign_id=c.id AND t.turn_number=c.active_turn_number WHERE c.id=$1", [campaignId])).rows[0]!;
     const factId = randomUUID();
     await pool.query("INSERT INTO campaign_canonical_facts (id,owner_user_id,campaign_id,world_version_id,source_turn_id,source_turn_number,source_fact_index,content,normalized_content,valid_from_turn) VALUES ($1,$2,$3,$4,$5,$6,0,$7,$8,$6)", [factId, ownerUserId, campaignId, source.world_version_id, source.id, source.turn_number, "The keeper is absent.", "the keeper is absent."]);
-    const captured = (await pool.query<{ context_options: Record<string, unknown>; prompt_protocol_version: string }>(
-      "SELECT context_options,prompt_protocol_version FROM generation_jobs WHERE id=$1", [job.id]
-    )).rows[0]!;
-    const frozenPolicy = captured.context_options.storyMemoryPolicy as Record<string, unknown>;
-    await pool.query(
-      "UPDATE generation_jobs SET context_options=$2::jsonb,prompt_protocol_version=$3,generation_base_identity=generation_base_identity || '{\"recentWindowTurns\":11}'::jsonb WHERE id=$1",
-      [job.id, JSON.stringify({ ...captured.context_options, storyMemoryPolicy: { ...frozenPolicy, contextProtocol: "current-continuity-v7" } }),
-        captured.prompt_protocol_version.replace("current-continuity-v6", "current-continuity-v7")]
-    );
+    await pinHistoricalV7(job.id);
     reviewVerdict = "pass"; reviewSequence = ["conflict", "pass"]; repairSupersedesFactId = factId; requests.length = 0;
     try {
       await runGenerationJob(pool, `semantic-omitted-fact-${randomUUID()}`, 30, credentialSecret);
@@ -3141,15 +3145,7 @@ integration("durable continuity review", () => {
 
   it("reclaims a persisted v5 review checkpoint through the same provider and commits without another primary call", async () => {
     const { job, application } = await enqueue("enforce", false, undefined, "Wait at the observatory.", false, providerId, true);
-    const captured = (await pool.query<{ context_options: Record<string, unknown>; prompt_protocol_version: string }>(
-      "SELECT context_options,prompt_protocol_version FROM generation_jobs WHERE id=$1", [job.id]
-    )).rows[0]!;
-    const frozenPolicy = captured.context_options.storyMemoryPolicy as Record<string, unknown>;
-    await pool.query(
-      "UPDATE generation_jobs SET context_options=$2::jsonb,prompt_protocol_version=$3,generation_base_identity=generation_base_identity || '{\"recentWindowTurns\":11}'::jsonb WHERE id=$1",
-      [job.id, JSON.stringify({ ...captured.context_options, storyMemoryPolicy: { ...frozenPolicy, contextProtocol: "current-continuity-v7" } }),
-        captured.prompt_protocol_version.replace("current-continuity-v6", "current-continuity-v7")]
-    );
+    await pinHistoricalV7(job.id);
     reviewVerdict = "pass";
     const repository = createPostgresGenerationExecutionRepository(pool);
     const providers = workerProviderGraph(pool, credentialSecret);

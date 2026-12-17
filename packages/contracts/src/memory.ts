@@ -358,7 +358,7 @@ export type CastContextPreviewRequest = z.infer<typeof castContextPreviewRequest
 export const storyContextPreviewRequestSchema = castContextPreviewRequestSchema.extend({
   query: z.string().trim().max(12_000).default(""),
   budgetTokens: z.coerce.number().int().min(512).max(4_000_000).optional(),
-  turnNumber: z.number().int().positive().optional()
+  turnNumber: z.number().int().positive().max(2_147_483_647).optional()
 });
 export type StoryContextPreviewRequest = z.infer<typeof storyContextPreviewRequestSchema>;
 

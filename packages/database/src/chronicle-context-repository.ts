@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { EmbeddingBatchError } from "../../domain/src/chronicle-embedding-capabilities.js";
 import type { ChronicleContextPreview, MemoryGenerationTransactionPort } from "../../application/src/memory/index.js";
 import type { GenerationHistoryReservation, GenerationOptionalFactFrontier } from "../../application/src/memory/types.js";
-import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
+import { STORY_RETRIEVAL_OPTIONS, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { isPointOfViewContextProtocol } from "../../contracts/src/story-prompt.js";
 import { castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
 type ChronicleRetrievalScope = Parameters<MemoryGenerationTransactionPort["buildContextPreview"]>[1]
@@ -739,13 +739,12 @@ export async function loadPostgresChronicleGenerationCandidates(
       // This request initializes retrieval only. It is never rendered or used
       // as a generation budget; selected parents retain their full content.
       budgetTokens: 32_000,
-      compression: "full",
       query: scope.query,
       ...(scope.retrievalBudgetTokens === undefined ? {} : { retrievalBudgetTokens: scope.retrievalBudgetTokens }),
       // This controls only the bounded retrieval pool. It must stay small so
       // the oldest-first candidate query cannot crowd out current records;
       // generation still receives every selected parent as a full record.
-      recentTurns: 8,
+      ...STORY_RETRIEVAL_OPTIONS,
       throughTurnNumber: scope.throughTurnNumber
     }
   }, dependencies, { ...options, generationCandidates: true });
