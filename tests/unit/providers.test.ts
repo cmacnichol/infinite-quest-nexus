@@ -1213,6 +1213,24 @@ describe("text provider adapters", () => {
     }]);
   });
 
+  it("distinguishes oMLX vision-language input from image output and embedding output", async () => {
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const transport = createTestProviderTransport(async () => Response.json({ data: [
+      { id: "vision", model_type: "vlm" }, { id: "encoder", model_type: "embedding" }
+    ] }));
+    expect(await discoverImageModels(target, transport)).toEqual([]);
+    expect((await discoverModels(target, transport)).map(row => [row.id, row.textOutputUnsupported]))
+      .toEqual([["vision", undefined], ["encoder", true]]);
+  });
+
+  it("honors explicit image generation support over a generic model type", async () => {
+    const transport = createTestProviderTransport(async () => Response.json({ models: [
+      { id: "multimodal", type: "llm", supports_image_generation: true },
+      { id: "text", type: "llm" }
+    ] }));
+    expect((await discoverImageModels(profile, transport)).map(row => row.id)).toEqual(["multimodal"]);
+  });
+
   it("filters LM Studio image inventories using advertised output modalities", async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
       models: [
@@ -1252,6 +1270,34 @@ describe("text provider adapters", () => {
     const imageProfile = { ...profile, providerType: "openai_compatible" as const, baseUrl: "http://images.test" };
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "vendor/custom-renderer" }] }), { status: 200 }));
     expect(await discoverImageModels(imageProfile, createTestProviderTransport(fetcher as typeof fetch))).toHaveLength(1);
+  });
+
+  it.each(["openai_compatible", "lmstudio"] as const)("filters %s Chronicle choices before normalizing the inventory", async providerType => {
+    const rows = [
+      { id: "vision", model_type: "vlm" },
+      { id: "chat", type: "llm" },
+      null,
+      { id: "text-only", output_modalities: ["text"] },
+      { id: "vision-alias", model_type: "vision_language" },
+      { id: "local", type: "local", model_type: "vlm", output_modalities: [] },
+      { id: "encoder", model_type: "embedding" },
+      { id: "mixed", architecture: { output_modalities: ["text", "embeddings"] } },
+      { id: "renderer", capabilities: { outputs: ["image"] } },
+      { id: "unknown", model_type: "future" },
+      { id: "chat-by-name-only" }
+    ];
+    const transport = createTestProviderTransport(async () => Response.json({ data: rows }));
+    const discover = async () => (await discoverEmbeddingModels({ ...profile, providerType }, transport)).map(item => item.id);
+    expect(await discover()).toEqual(["encoder", "mixed", "unknown", "chat-by-name-only"]);
+    rows.splice(2);
+    expect(await discover()).toEqual([]);
+  });
+
+  it("does not offer Manifest text routing in an empty Chronicle inventory", async () => {
+    const transport = createTestProviderTransport(async () => Response.json({ data: [
+      { id: "chat", capabilities: { output_modalities: ["text"] } }
+    ] }));
+    expect(await discoverEmbeddingModels({ ...profile, providerType: "manifest" }, transport)).toEqual([]);
   });
 
   it("uses OpenRouter's dedicated embedding-model inventory", async () => {

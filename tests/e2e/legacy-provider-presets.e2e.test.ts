@@ -223,7 +223,7 @@ test("provider settings save and reopen a trusted native preset through the type
   await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("legacy");
   await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("explicit historical compatibility override");
   await page.locator("#providerDefaultModel").click();
-  await expect(page.locator("#providerModelPickerStatus")).toContainText("model entries found");
+  await expect(page.locator("#providerModelPickerStatus")).toContainText("No compatible text models were listed. You can enter a custom model ID.");
   await page.locator("#providerCustomModel").fill("vendor/custom-model");
   await page.getByRole("button", { name: "Use custom ID" }).click();
   await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/custom-model");
@@ -293,7 +293,7 @@ test("a new OpenRouter text profile starts in Required Model mode and saves a ty
   await expect(page.getByRole("radio", { name: "Model", exact: true })).toBeChecked();
   await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("required");
   await page.locator("#providerDefaultModel").click();
-  await expect(page.locator("#providerModelPickerStatus")).toContainText("model entries found");
+  await expect(page.locator("#providerModelPickerStatus")).toContainText("No compatible text models were listed. You can enter a custom model ID.");
   await page.locator("#providerCustomModel").fill("vendor/new-custom");
   await page.getByRole("button", { name: "Use custom ID" }).click();
   await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/new-custom");

@@ -19,6 +19,7 @@ import {
   type ProviderTransportDetails
 } from "./provider-http.js";
 import { discoverModels, ensureLmStudioModelLoaded, inventoryItems, inventoryRows } from "./provider-inventory.js";
+import { advertisedOutput } from "./model-outputs.js";
 import { MAX_IMAGE_PROVIDER_RESPONSE_BYTES, ProviderResponseTooLargeError } from "./provider-response.js";
 import {
   configureDefaultProviderTransport,
@@ -1007,22 +1008,6 @@ function explicitImageCapability(model: any): boolean | null {
   const capabilities = model?.capabilities && typeof model.capabilities === "object" && !Array.isArray(model.capabilities)
     ? model.capabilities
     : {};
-  const outputFields = [
-    model?.output_modalities,
-    model?.outputModalities,
-    model?.supported_output_modalities,
-    architecture.output_modalities,
-    architecture.outputModalities,
-    capabilities.output_modalities,
-    capabilities.outputModalities,
-    capabilities.outputs
-  ];
-  const advertisedOutputs = outputFields.filter((value) => value !== undefined && value !== null);
-  if (advertisedOutputs.length) {
-    const values = advertisedOutputs.flatMap(stringValues);
-    return values.some((value) => /(?:^|[^a-z])image(?:$|[^a-z])/i.test(value));
-  }
-
   const imageFlags = [
     model?.image_generation,
     model?.imageGeneration,
@@ -1033,7 +1018,8 @@ function explicitImageCapability(model: any): boolean | null {
     capabilities.text_to_image,
     capabilities.textToImage
   ].filter((value) => typeof value === "boolean");
-  if (imageFlags.length) return imageFlags.some(Boolean);
+  const output = advertisedOutput(model, "image", imageFlags.length ? imageFlags.some(Boolean) : undefined);
+  if (output !== null) return output;
 
   const roleFields = [model?.type, model?.kind, model?.task, model?.pipeline_tag, model?.pipelineTag, architecture.modality, model?.capabilities];
   const advertisedRoles = roleFields.flatMap(stringValues);
@@ -1058,10 +1044,10 @@ export async function discoverEmbeddingModels(
   profile: TextProviderProfile,
   transport: ProviderTransport = defaultProviderTransport()
 ): Promise<ModelInventoryItem[]> {
-  if (profile.providerType !== "openrouter") return discoverModels(profile, transport);
+  if (profile.providerType !== "openrouter") return discoverModels(profile, transport, undefined, "embedding");
   const url = `${rootUrl(profile.baseUrl)}/embeddings/models`;
   const data = await checkedJson(await providerFetch(profile, "embedding model discovery", url, { headers: headers(profile, url) }, transport), profile, "embedding model discovery", url);
-  return inventoryRows(data).map((model: any) => ({
+  return inventoryRows(data).filter(model => advertisedOutput(model, "embedding") !== false).map((model: any) => ({
     id: String(model.id || model.canonical_slug || model.key || ""),
     displayName: String(model.name || model.display_name || model.id || model.canonical_slug || model.key || ""),
     loaded: true,
