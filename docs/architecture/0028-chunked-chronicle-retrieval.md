@@ -310,19 +310,101 @@ const fixture = await seedLongCampaign(pool, ownerUserId);
 const report = await compareLongCampaignRetrieval(pool, fixture, {
   source: "live",
   model: embedding.model,
-  providerType: "lmstudio",
+  providerType: "openai_compatible",
   embed: async (documents) => (await embedding.embed(documents)).embeddings
 });
 ```
 
 Keep live output separate. Treat missing cost as unknown, check the observed
 dimensions and ready index, and require semantic mode before attributing
-any improvement to the model. The authorized text endpoint had no matching
-dedicated embedding profile. The available LM Studio and OpenRouter
-embedding models remain unverified. Keep lexical fallback available. Before
-enabling embeddings, compare paraphrase gains, exact hits, correction
-coverage, storage, cold latency and charges on the intended model. The
-synthetic results alone do not justify a configuration or weight change.
+any improvement to the model.
+
+### oMLX comparison, 16 December 2026
+
+Two runs used the dedicated `Qwen3-Embedding-0.6B-bf16` profile, the Nexus
+embedding adapter and a new isolated PostgreSQL database each time. The
+provider received only synthetic documents and queries. The harness indexed
+the fixture with batches of 16, used the production retrieval and planning
+code, and inspected the serialized writer input. It did not run the production
+indexing worker or ask a live writer to answer. Both runs produced the same
+rank metrics, omissions, cache counts and evidence coverage.
+
+The 28 probes at each budget included 26 eligible memories, one protected
+fact and one absent source. The last two are excluded from rank and writer
+recall. Each row gives the first run's median and 95th percentile for planning
+and retrieval, including the provider call when needed.
+
+| Retrieval | Budget | Recall at 5 / 10 / 20 | MRR | nDCG at 20 | Writer hits | Paraphrases | p50 / p95 ms |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| Lexical | 8,000 | 76.9 / 76.9 / 76.9% | 0.770 | 0.769 | 20/26 | 0/6 | 91 / 107 |
+| Qwen3 hybrid | 8,000 | 80.8 / 92.3 / 96.2% | 0.631 | 0.710 | 24/26 | 5/6 | 114 / 184 |
+| Lexical | 32,000 | 76.9 / 76.9 / 76.9% | 0.772 | 0.769 | 22/26 | 2/6 | 106 / 141 |
+| Qwen3 hybrid | 32,000 | 80.8 / 92.3 / 96.2% | 0.631 | 0.710 | 25/26 | 5/6 | 81 / 259 |
+
+The hybrid path recovered more evidence, although relevant results sometimes
+ranked lower. Exact and numbered references each scored 6/6 throughout.
+The alias “Daykeeper” reached candidate rank 15 but missed the smaller writer
+budget. “Solar timepiece” missed both budgets. In a separate check against the
+240 vectors, the sundial chunk ranked first for “sundial”, 22nd for “solar
+timepiece” and 24th for “Daykeeper”. The semantic search takes 16 per signal.
+A larger writer budget alone cannot recover a record absent from the candidate
+list. Investigate alias retention and the candidate limit before changing
+ranking weights.
+
+All 56 live queries per run used chunked hybrid retrieval. Disabled and
+unavailable embeddings used the legacy lexical path and produced the same
+writer coverage. No stale correction, superseded fact, cross-campaign value
+or false match for the absent source appeared. The protected fact and the
+failed attempt's actual outcome remained present.
+
+Each ready index covered 120 parent records, 240 chunks and 1,024 dimensions.
+Chunk rows occupied 1,320,920 bytes by `pg_column_size` excluding auxiliary
+indexes. Indexing took 2.48–2.78 seconds in the harness and 15 calls
+(31,429 input tokens). The 8k pass made 28 calls (759 input tokens) and
+recorded 26 query-vector cache hits. The 32k pass reused 62 entries with no
+new calls. This order favors the second pass. Query-vector hits are separate
+from writer prompt reuse. The provider reported no cost figure.
+
+An initial standalone embedding request returned HTTP 404. Model discovery,
+a repeat probe and the two full runs succeeded, including a run without
+prior discovery. The cause is unknown. Keep lexical fallback enabled.
+
+#### Query prefix trial
+
+A separate run changed only the test campaign's query instruction. The
+document prefix remained empty. The multi-line value was
+`Instruct: Given a story question, retrieve passages from earlier turns that answer it.\nQuery: `
+with a line feed before `Query` and a trailing space. The sundial chunk rose
+from 22nd to second for “solar timepiece” and from 24th to first for
+“Daykeeper” in the raw vector check. The writer received 26/26 expected
+records at both budgets. All six paraphrases and aliases reached the writer.
+Top-ten recall rose from 92.3% to 100%. The 28 cold query calls used 1,443
+input tokens, up from 759.
+
+Both campaign editors use single-line text inputs. We also tried this exact
+single-line query prefix with no trailing space in a fresh fixture.
+
+```text
+Instruct: Given a story question, retrieve passages from earlier turns that answer it. Query:
+```
+
+With this value the writer again received 26/26 expected records at both
+budgets. All three sundial variants ranked first by raw vector similarity.
+Hybrid recall at five was 84.6%, recall at ten was 100%, MRR was 0.642 and
+nDCG at 20 was 0.729. The cold pass used 1,443 query tokens, with p50/p95
+of 124/331 ms. The warm pass used no new query calls, with p50/p95 of
+85/97 ms. Both instruction variants had zero detected leaks or false
+matches on the negative control. Their lexical controls matched the original
+baseline.
+
+For a campaign using this model, try the single-line **Query prefix** with
+a blank **Document prefix**, **Chunked hybrid** and batch size 16. Use
+[Save & index](../nexus-guide/chronicle/embeddings.md) and check the effective
+mode. A default embedding profile alone does not activate semantic retrieval
+in existing campaigns. The corpus is small and the instruction was selected
+after seeing misses. Validate on other stories before changing defaults.
+The benchmark checks what reaches the writer. Answer accuracy remains untested.
+LM Studio and OpenRouter embedding quality remain unverified.
 
 ## Historical preview baseline
 
