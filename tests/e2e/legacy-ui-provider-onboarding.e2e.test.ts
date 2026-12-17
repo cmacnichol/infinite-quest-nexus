@@ -492,7 +492,8 @@ test("refreshing a saved model never substitutes another model or rewrites its l
   for (const ids of [["other/smaller-model"], [], ["vendor/story-model"]]) {
     inventory.splice(0, inventory.length, ...ids);
     await page.locator("#refreshProviderModels").click();
-    await expect(page.locator("#providerModelPickerStatus")).toContainText(`${ids.length} model entr`);
+    await expect(page.locator("#providerModelPickerStatus")).toContainText(ids.length
+      ? "1 model entry found" : "No compatible text models were listed. You can enter a custom model ID.");
     if (!ids.includes("vendor/story-model")) await expect(page.locator("#providerModelPickerStatus")).toContainText("unlisted");
     await page.locator("#closeProviderModelDialog").click();
     await expectDraft();

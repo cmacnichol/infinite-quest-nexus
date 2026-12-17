@@ -336,6 +336,10 @@ export function mountProviderEditor(root, ports) {
     }
   }
 
+  function modelsForRole(models, role) {
+    return role === "text" ? models.filter(model => !model.textOutputUnsupported) : models;
+  }
+
   function observeInventory(profile, models, error) {
     const selected = models?.find(item => profileModelValue(item) === profile.defaultModel);
     const capability = selected?.responseFormatCapability ?? inventoryObservation(profile)?.responseFormatCapability;
@@ -369,7 +373,7 @@ export function mountProviderEditor(root, ports) {
       if (providerInventoryRequestEpochs.get(profile.id) !== requestEpoch) return;
       const currentProfile = providers.find((item) => item.id === profile.id);
       if (!currentProfile || !matchingInventory(currentProfile, [identity])) return;
-      observeInventory(profile, Array.isArray(result.models) ? result.models : null);
+      observeInventory(profile, Array.isArray(result.models) ? modelsForRole(result.models, role) : null);
     } catch (error) {
       if (providerInventoryRequestEpochs.get(profile.id) !== requestEpoch) return;
       observeInventory(profile, null, error);
@@ -1425,9 +1429,7 @@ export function mountProviderEditor(root, ports) {
       }, request.signal);
       if (request.signal.aborted || sequence !== responseFormatCapabilitySequence || identity !== responseFormatCapabilityIdentity()) return;
       if (!Array.isArray(result.models)) throw new Error("Invalid inventory");
-      discoveredProfileModels = elements.providerRole.value === "text"
-        ? result.models.filter(model => !model.textOutputUnsupported)
-        : result.models;
+      discoveredProfileModels = modelsForRole(result.models, elements.providerRole.value);
       discoveredProfileModelsIdentity = identity;
       // Refresh evidence for the saved identity. Only an explicit choice changes the draft.
       const current = elements.providerDefaultModel.value.trim();
@@ -1575,11 +1577,12 @@ export function mountProviderEditor(root, ports) {
   }
   function inventoryMessage() {
     const count = discoveredProfileModels.length;
-    if (!count) return `No compatible ${elements.providerRole.value} models were listed. You can enter a custom model ID.`;
+    const summary = count
+      ? count + " model entr" + (count === 1 ? "y" : "ies") + " found."
+      : `No compatible ${elements.providerRole.value} models were listed. You can enter a custom model ID.`;
     const selected = elements.providerDefaultModel.value.trim();
     const unlisted = selected && !discoveredProfileModels.some(model => profileModelValue(model) === selected);
-    return count + " model entr" + (count === 1 ? "y" : "ies") + " found."
-      + (unlisted ? " The selected ID is unlisted. Your selection is unchanged." : "");
+    return summary + (unlisted ? " The selected ID is unlisted. Your selection is unchanged." : "");
   }
 
   function modelSupportGroup(model, value, current, now) {

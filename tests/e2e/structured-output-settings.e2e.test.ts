@@ -166,6 +166,7 @@ for (const mode of ["new", "saved"]) test(`Chronicle picker refresh preserves cu
   await dialog.locator("#refreshProviderModelDialog").click();
   const status = dialog.locator("#providerModelPickerStatus");
   await expect(status).toContainText("No compatible embedding models");
+  await expect(status).toContainText("The selected ID is unlisted. Your selection is unchanged.");
   await expect(dialog.locator(".provider-model-choice")).toHaveCount(0);
   await expect(dialog.locator("#providerCustomModel")).toBeEnabled();
   await expect(field).toHaveValue("private-encoder");
@@ -174,6 +175,30 @@ for (const mode of ["new", "saved"]) test(`Chronicle picker refresh preserves cu
   await dialog.locator("#refreshProviderModelDialog").click();
   await expect(status).toContainText("inventory is unavailable");
   await expect(field).toHaveValue("private-encoder");
+});
+
+test("readiness and editor both exclude a saved model without text output", async ({ page }) => {
+  const api = await installProviderApi(page);
+  const profile = requiredAt(api.providers, 0, "provider");
+  profile.providerType = "openai_compatible";
+  await page.route("**/api/v1/providers/*/models?*", route => route.fulfill({ json: {
+    models: [{ id: profile.defaultModel, displayName: "Audio only", textOutputUnsupported: true }]
+  } }));
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  const card = page.locator('[data-provider-readiness="text"]');
+  await card.locator("[data-readiness-check]").click();
+  const inventory = card.locator("[data-readiness-inventory]");
+  await expect(inventory).toHaveText("unlisted");
+  await openTextAProviderEditor(page);
+  const field = page.locator("#providerDefaultModel");
+  await field.click();
+  const dialog = page.locator("#providerModelDialog");
+  await dialog.locator("#refreshProviderModelDialog").click();
+  await expect(dialog.locator("#providerModelPickerStatus")).toContainText("The selected ID is unlisted. Your selection is unchanged.");
+  await expect(dialog.locator(".provider-model-choice")).toHaveCount(0);
+  await expect(field).toHaveValue(profile.defaultModel);
+  await expect(inventory).toHaveText("unlisted");
+  await captureEvidence(dialog, { path: `${screenshots}/text-empty-saved.png` });
 });
 
 test("V2 readiness and editor agree after an inventory check and a rejected refresh", async ({ page }) => {
