@@ -8,7 +8,8 @@ import {
   recallAt,
   reciprocalRank,
   validateChronicleRetrievalCorpus,
-  type ChronicleRetrievalApplication,
+  ndcgAt,
+  type ChronicleRetrievalObservation,
   type ChronicleRetrievalCorpus
 } from "../../scripts/lib/chronicle-retrieval-evaluator.js";
 
@@ -41,6 +42,14 @@ const lexicalAudit = {
   queryCacheMisses: 0
 };
 
+function serialized(chronicle: unknown[]) {
+  return JSON.stringify({ messages: [{ role: "user", content: JSON.stringify({ authoritative_context: { chronicle } }) }] });
+}
+
+function observed(candidates: ChronicleRetrievalObservation["candidates"] = []): ChronicleRetrievalObservation {
+  return { candidates, serializedRequest: serialized([]), omitted: [], contextTokens: 100, audit: lexicalAudit };
+}
+
 describe("Chronicle retrieval evaluator metrics", () => {
   it("calculates rank metrics from hand-labelled results", () => {
     expect(recallAt(["a", "x", "b"], new Set(["a", "b"]), 2)).toBe(0.5);
@@ -49,90 +58,65 @@ describe("Chronicle retrieval evaluator metrics", () => {
     expect(percentile([10, 20, 30, 40], 0.95)).toBe(40);
   });
 
-  it("evaluates only through the generation context-preview seam", async () => {
-    const buildContextPreview = vi.fn()
-      .mockResolvedValue({
-        retrieval: { mode: "hybrid", semanticAvailable: true, embeddingRequests: 0 },
-        scopes: {
-          chronicle: [
-            { id: "memory-x", estimatedTokens: 2, relevance: 0.4, lexicalRelevance: 0.8, semanticRelevance: 0.1 },
-            { id: "memory-a", estimatedTokens: 3, relevance: 0.9, lexicalRelevance: 0, semanticRelevance: 0.9 },
-            { id: "memory-b", estimatedTokens: 4, relevance: 0.6, lexicalRelevance: 0.4, semanticRelevance: 0.3 }
-          ]
-        }
-      });
-    const generation: ChronicleRetrievalApplication["generation"] = new Proxy({ buildContextPreview }, {
-      get(target, property, receiver) {
-        if (property !== "buildContextPreview") {
-          throw new Error(`The evaluator bypassed the public retrieval seam with ${String(property)}.`);
-        }
-        return Reflect.get(target, property, receiver);
-      }
+  it.each([true, false])("scores the eligible production rank even if the preview reverses it (%s)", async (reverse) => {
+    const entries = ["memory-a", "memory-x", "3", "4", "5", "memory-b"].map((id, index) => ({
+      id, rank: index + 1, lexicalRelevance: index === 0 ? 0 : 1, semanticRelevance: 1
+    }));
+    const observation = {
+      ...observed(entries),
+      preview: reverse ? [...entries].reverse() : entries,
+      serializedRequest: serialized([
+        { id: "memory-b", content: "Verified.", evidenceForm: "excerpt", sourceHash: "a".repeat(64), sourceSpans: [{ start: 10, end: 19 }] },
+        { id: "memory-x", content: "Other." }
+      ]),
+      omitted: [{ id: "memory-a", reason: "context_limit" }]
+    };
+    const retrieveAndPack = vi.fn(async () => observation);
+    const report = await evaluateChronicleRetrieval({ retrieveAndPack }, {}, corpus, {
+      now: vi.fn().mockReturnValueOnce(10).mockReturnValueOnce(30)
     });
-    const application: ChronicleRetrievalApplication = { generation };
 
-    const report = await evaluateChronicleRetrieval(
-      application,
-      { transaction: "caller-owned" },
-      corpus,
-      { implementation: "legacy_hybrid", now: vi.fn().mockReturnValueOnce(10).mockReturnValueOnce(30) }
-    );
-
-    expect(buildContextPreview).toHaveBeenCalledWith(
-      { transaction: "caller-owned" },
-      corpus.cases[0]!.scope
-    );
+    expect(retrieveAndPack).toHaveBeenCalledWith({}, corpus.cases[0]);
+    expect(report.metricsVersion).toBe("generation-rank-and-evidence-v1");
     expect(report.metrics).toMatchObject({
-      recallAt5: 1,
-      recallAt10: 1,
-      recallAt20: 1,
-      mrr: 0.5,
-      duplicateRate: 0,
-      relevantMemoriesPerPromptToken: 2 / 9,
-      leakageCounts: { crossCampaign: 0, futureTurn: 0, supersededFact: 0 },
-      latencyMs: { p50: 20, p95: 20 },
-      embedding: { requests: 0, cost: 0 },
-      semanticOnlyHits: 1,
-      promotions: 1,
-      demotions: 1
+      recallAt5: 0.5, recallAt10: 1, recallAt20: 1, mrr: 1, duplicateRate: 0,
+      ndcg: (1 + 1 / Math.log2(7)) / (1 + 1 / Math.log2(3)),
+      relevantMemoriesPerPromptToken: 1 / 100,
+      latencyMs: { p50: 20, p95: 20 }, embedding: { requests: 0, cost: 0 },
+      semanticOnlyHits: 1, promotions: 1, demotions: 5,
+      writer: { recall: 0.5, whole: 0, verifiedExcerpts: 1, budgetOmissions: 1, duplicateRate: 0 }
     });
-    expect(report.cases).toEqual([expect.objectContaining({
-      id: "exact-reference",
-      retrievedLabels: ["x", "a", "b"],
-      ranks: { a: 2, b: 3 }
-    })]);
+    expect(report.cases[0]).toMatchObject({
+      ranks: { a: 1, b: 6 },
+      writer: { whole: ["x"], verifiedExcerpts: ["b"], budgetOmissions: ["a"] }
+    });
+    expect(JSON.stringify(report)).not.toContain("Verified.");
   });
 
-  it("evaluates every long-parent budget through the context-preview seam", async () => {
-    const longParentCorpus: ChronicleRetrievalCorpus = {
-      version: "v3",
-      cases: [1_024, 2_048, 4_096].map((budgetTokens) => ({
-        id: `long-parent-budget-${budgetTokens}`,
-        scope: {
-          ownerUserId: "owner-a",
-          campaignId: "campaign-a",
-          worldVersionId: "world-version-a",
-          request: { budgetTokens, compression: "auto", query: "moon sigil western gate", recentTurns: 0 }
-        },
-        expectedLabels: [`long-parent-budget-${budgetTokens}-a`],
-        labelByMemoryId: { [`memory-${budgetTokens}`]: `long-parent-budget-${budgetTokens}-a` },
-        longParent: {
-          paragraphCount: 48,
-          relevantParagraphIndex: 24,
-          relevantParagraph: "The moon sigil opens the western gate at midnight."
-        },
-        distractorCount: 24
-      }))
-    };
-    const buildContextPreview = vi.fn(async (_database, scope) => ({
-      retrieval: { semanticAvailable: false },
-      scopes: { chronicle: [{ id: `memory-${scope.request.budgetTokens}`, estimatedTokens: 1, relevance: 1 }] },
-      chronicleRetrieval: lexicalAudit
+  it("respects tied production ranks in either chronology and compacts excluded slots", async () => {
+    const entries = ["memory-x", "memory-a", "memory-b"].map((id, index) => ({
+      id, rank: index + 2, lexicalRelevance: 1, semanticRelevance: 1
     }));
+    const cases = [corpus.cases[0]!, { ...corpus.cases[0]!, expectedLabels: ["x"] }];
+    const result = await evaluateChronicleRetrieval({ retrieveAndPack: async () => observed(entries) }, {}, { ...corpus, cases });
+    expect(result.cases.map((entry) => entry.ranks)).toEqual([{ a: 2, b: 3 }, { x: 1 }]);
+    expect(result.metrics.mrr).toBe(0.75);
+  });
 
-    await evaluateChronicleRetrieval({ generation: { buildContextPreview } }, {}, longParentCorpus);
-
-    expect(buildContextPreview.mock.calls.map(([, scope]) => scope.request.budgetTokens)).toEqual([1_024, 2_048, 4_096]);
+  it("never credits duplicate labels twice or a missing answer inside a returned parent", async () => {
+    expect(ndcgAt(["a", "a"], new Set(["a"]))).toBe(1);
+    const entries = [{ id: "memory-a", rank: 1 }, { id: "memory-a", rank: 2 }, { id: "memory-x", rank: 3 }];
+    const report = await evaluateChronicleRetrieval({ retrieveAndPack: async () => ({
+      ...observed(entries),
+      serializedRequest: serialized(entries.map(({ id }) => ({ id, content: "Other." })))
+    }) }, {}, { ...corpus, cases: [{
+      ...corpus.cases[0]!, excludedLabels: { worldVersion: ["x"] },
+      longParent: { paragraphCount: 2, relevantParagraphIndex: 0, relevantParagraph: "Missing." }
+    }] });
+    expect(report.metrics).toMatchObject({
+      duplicateRate: 1 / 3, leakageCounts: { crossCampaign: 1 },
+      writer: { recall: 0, duplicateRate: 1 / 3, leakageCounts: { crossCampaign: 1 } }
+    });
   });
 
   it("rejects invalid long-parent metadata before invoking the retrieval seam", async () => {
@@ -147,14 +131,14 @@ describe("Chronicle retrieval evaluator metrics", () => {
         }
       }]
     };
-    const buildContextPreview = vi.fn();
+    const retrieveAndPack = vi.fn();
 
     await expect(evaluateChronicleRetrieval(
-      { generation: { buildContextPreview } },
+      { retrieveAndPack },
       {},
       invalidLongParentCorpus
     )).rejects.toThrow("Chronicle evaluation long parent requires at least two paragraphs.");
-    expect(buildContextPreview).not.toHaveBeenCalled();
+    expect(retrieveAndPack).not.toHaveBeenCalled();
   });
 
   it("rejects an out-of-range long-parent paragraph before invoking the retrieval seam", async () => {
@@ -169,14 +153,14 @@ describe("Chronicle retrieval evaluator metrics", () => {
         }
       }]
     };
-    const buildContextPreview = vi.fn();
+    const retrieveAndPack = vi.fn();
 
     await expect(evaluateChronicleRetrieval(
-      { generation: { buildContextPreview } },
+      { retrieveAndPack },
       {},
       invalidLongParentCorpus
     )).rejects.toThrow("Chronicle evaluation relevant paragraph index is out of range.");
-    expect(buildContextPreview).not.toHaveBeenCalled();
+    expect(retrieveAndPack).not.toHaveBeenCalled();
   });
 
   it("rejects malformed long-parent metadata during corpus validation", () => {
@@ -203,46 +187,14 @@ describe("Chronicle retrieval evaluator metrics", () => {
     )).toBe(true);
   });
 
-  it("preserves the legacy semantic request estimate when a preview omits the explicit counter", async () => {
+  it("counts empty results as misses and reads actual request and cache counters", async () => {
     const report = await evaluateChronicleRetrieval({
-      generation: {
-        async buildContextPreview() {
-          return { retrieval: { semanticAvailable: true }, scopes: { chronicle: [] }, chronicleRetrieval: lexicalAudit };
-        }
-      }
-    }, {}, corpus, { now: vi.fn().mockReturnValue(10) });
-
-    expect(report.metrics.embedding.requests).toBe(1);
-    expect(report.cases[0]?.embeddingRequests).toBe(1);
-  });
-
-  it("reports safe query variant counts from retrieval cache metadata", async () => {
-    const previews = [
-      {
-        retrieval: { semanticAvailable: false, queryCacheHits: 2, queryCacheMisses: 1 },
-        scopes: { chronicle: [] },
-        chronicleRetrieval: lexicalAudit
-      },
-      {
-        retrieval: { semanticAvailable: false, queryCacheHits: "two", queryCacheMisses: -1 },
-        scopes: { chronicle: [] },
-        chronicleRetrieval: lexicalAudit
-      },
-      {
-        retrieval: { semanticAvailable: false },
-        scopes: { chronicle: [] },
-        chronicleRetrieval: lexicalAudit
-      }
-    ];
-    const buildContextPreview = vi.fn(async () => previews.shift()!);
-
-    const report = await evaluateChronicleRetrieval(
-      { generation: { buildContextPreview } },
-      {},
-      { ...corpus, cases: [corpus.cases[0]!, corpus.cases[0]!, corpus.cases[0]!] }
-    );
-
-    expect(report.cases.map((result) => result.queryVariants)).toEqual([3, 0, 0]);
+      retrieveAndPack: async () => ({
+        ...observed(), audit: { ...lexicalAudit, queryCacheHits: 2, queryCacheMisses: 1, queryEmbeddingRequests: 1 }
+      })
+    }, {}, corpus);
+    expect(report.metrics).toMatchObject({ mrr: 0, recallAt20: 0, ndcg: 0, writer: { recall: 0 } });
+    expect(report.cases[0]).toMatchObject({ embeddingRequests: 1, queryVariants: 3, ranks: { a: null, b: null } });
   });
 
   it("keeps independently constructed evaluation identities, case hashes, and metrics repeatable", async () => {
@@ -267,15 +219,7 @@ describe("Chronicle retrieval evaluator metrics", () => {
     const evaluate = () => {
       const timestamps = [10, 20];
       return evaluateChronicleRetrieval({
-        generation: {
-          async buildContextPreview() {
-            return {
-              retrieval: { semanticAvailable: false },
-              scopes: { chronicle: [{ id: memoryId, estimatedTokens: 2, relevance: 1 }] },
-              chronicleRetrieval: lexicalAudit
-            };
-          }
-        }
+        retrieveAndPack: async () => observed([{ id: memoryId, rank: 1 }])
       }, {}, buildCorpus(), { now: () => timestamps.shift() ?? 20 });
     };
 

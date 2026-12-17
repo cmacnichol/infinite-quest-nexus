@@ -1,3 +1,4 @@
+import { evaluationApplication } from "../../scripts/evaluate-chronicle-retrieval.js";
 import { createHash, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -306,7 +307,7 @@ integration("PostgreSQL Chronicle query embedding cache", () => {
       [ownerUserId, fixture.campaignId, fixture.worldVersionId, content, providerA, chronicleContentHash(content)]
     );
     let providerRequests = 0;
-    const generation = createPostgresChronicleGenerationTransactionPort({
+    const { generation, retrieveAndPack } = evaluationApplication({
       embeddings: {
         async resolve() { return { status: "resolved" as const, resolutionSource: "dedicated_embedding" as const, resolvedRole: "embedding" as const, providerProfileId: providerA, providerType: "openai_compatible", model: "embed-v1" }; },
         async load() {
@@ -364,7 +365,7 @@ integration("PostgreSQL Chronicle query embedding cache", () => {
     const run = () => {
       const times = [10, 20];
       return withTransaction(pool, (client) => evaluateChronicleRetrieval(
-        { generation },
+        { retrieveAndPack },
         client,
         corpus,
         { implementation: "legacy_hybrid", now: () => times.shift() ?? 20 }

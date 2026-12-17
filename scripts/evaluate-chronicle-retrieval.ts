@@ -1,17 +1,29 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPostgresChronicleGenerationTransactionPort } from "../packages/database/src/chronicle-repository.js";
+import { loadPostgresChronicleGenerationCandidatesContext } from "../packages/database/src/chronicle-generation-context.js";
+import type { MemoryGenerationAuthorityContext } from "../packages/application/src/memory/index.js";
+import { defaultStoryMemoryPolicy, storyMemoryPolicyHash } from "../packages/contracts/src/story-memory-policy.js";
+import {
+  HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION as contextProtocol,
+  STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION as promptProtocol,
+  composeStoryMemorySystemPrompt,
+  STORY_SYSTEM_PROMPT
+} from "../packages/contracts/src/story-prompt.js";
+import { planGenerationPromptContext } from "../services/runtime/src/generation-context-planner.js";
+import { createPostgresChronicleGenerationTransactionPort, type ChronicleGenerationTransactionDependencies } from "../packages/database/src/chronicle-repository.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabaseClient } from "../packages/database/src/pool.js";
 import { migrateDatabase } from "../packages/database/src/migrate.js";
 import { CHRONICLE_CHUNK_PROTOCOL_VERSION, chunkChronicleMemory } from "../packages/domain/src/chronicle-chunking.js";
 import { CHRONICLE_RETRIEVAL_PROFILE_V2 } from "../packages/domain/src/generated/chronicle-retrieval-profile-v2.js";
 import {
   CHRONICLE_EMBEDDING_PROTOCOL_VERSION,
+  buildAcceptedTurnFictionMemory,
   chronicleContentHash
 } from "../packages/domain/src/chronicle-memory-helpers.js";
 import { ensureTestDatabase } from "./ensure-test-database.mjs";
 import {
+  CHRONICLE_METRICS_VERSION,
   calibrateChronicleRetrievalProfile,
   chronicleProductionRankFusionProfile,
   chronicleRetrievalCorpusHash,
@@ -73,7 +85,7 @@ function fixtureVectorFor(text: string): readonly [number, number] {
 
 export function retrievalApplication(
   rankFusionProfile?: Parameters<typeof createPostgresChronicleGenerationTransactionPort>[0]["rankFusionProfile"],
-): ChronicleRetrievalApplication {
+) {
   const provider = {
     id: "fixture-embedding-provider",
     model: "fixture-embedding-v1",
@@ -82,35 +94,99 @@ export function retrievalApplication(
       return { embeddings: documents.map(fixtureVectorFor), responseId: "fixture-embedding", usage: {}, reportedCost: null };
     }
   };
-  return {
-    generation: createPostgresChronicleGenerationTransactionPort({
-      ...(rankFusionProfile ? { rankFusionProfile } : {}),
-      embeddings: {
-        async resolve(_database, scope) {
-          return scope.selectedProviderProfileId
-            ? {
-                status: "resolved" as const,
-                resolutionSource: "dedicated_embedding" as const,
-                resolvedRole: "embedding" as const,
-                providerProfileId: scope.selectedProviderProfileId,
-                providerType: provider.providerType,
-                model: provider.model
-              }
-            : {
-                status: "unconfigured" as const,
-                resolutionSource: "none" as const,
-                resolvedRole: null
-              };
-        },
-        async load() { return provider; },
-        async embed(loadedProvider, documents) { return loadedProvider.embed(documents); },
-        async fingerprint() { return "fixture-embedding-fingerprint"; },
-        async recordHealth() {},
-        async recordCost() { return null; },
-        logDiagnostic() {}
-      }
-    })
+  return evaluationApplication({
+    ...(rankFusionProfile ? { rankFusionProfile } : {}),
+    embeddings: {
+      async resolve(_database, scope) {
+        return scope.selectedProviderProfileId
+          ? {
+              status: "resolved" as const,
+              resolutionSource: "dedicated_embedding" as const,
+              resolvedRole: "embedding" as const,
+              providerProfileId: scope.selectedProviderProfileId,
+              providerType: provider.providerType,
+              model: provider.model
+            }
+          : {
+              status: "unconfigured" as const,
+              resolutionSource: "none" as const,
+              resolvedRole: null
+            };
+      },
+      async load() { return provider; },
+      async embed(loadedProvider, documents) { return loadedProvider.embed(documents); },
+      async fingerprint() { return "fixture-embedding-fingerprint"; },
+      async recordHealth() {},
+      async recordCost() { return null; },
+      logDiagnostic() {}
+    }
+  });
+}
+
+export const policy = { ...defaultStoryMemoryPolicy("r3"), continuityReview: "off" as const };
+export const storyMemoryPolicy = {
+  policy, policyHash: storyMemoryPolicyHash(policy), contextProtocol, promptProtocol,
+  castContext: true, providerConfigurationFingerprint: "a".repeat(64)
+} as const;
+export const systemPrompt = composeStoryMemorySystemPrompt(STORY_SYSTEM_PROMPT, "", promptProtocol);
+export const offlineWriter = {
+  id: "fixture", name: "Fixture", providerRole: "text" as const, providerType: "openai_compatible" as const,
+  model: "offline", contextWindowTokens: 65_536, maxOutputTokens: 4_096, temperature: 0,
+  requestTimeoutMs: 5_000, configuration: {},
+  async execute(): Promise<never> { throw new Error("The retrieval benchmark must not call a model."); }
+};
+
+// The v3 corpus measures optional Chronicle in isolation. Keep protected Story
+// layers fixed and empty so they cannot satisfy a label or displace it.
+function isolatedAuthority(baseTurnNumber: number): MemoryGenerationAuthorityContext {
+  const state = {
+    scratchpad: "", openThreads: [], canonicalFacts: [], trackers: [], rpgStats: [],
+    eventTriggers: [], pendingEventTriggers: []
   };
+  return {
+    authority: {
+      ...state, currentContinuity: { ...state, continuitySummary: "" },
+      rules: [], worldCanon: {}, selectedCharacterId: null, latestTurn: null
+    },
+    candidates: [],
+    baseIdentity: {
+      version: "generation-base-v3", operationKind: "append", expectedTurnNumber: baseTurnNumber + 1,
+      baseTurnNumber, campaignActiveTurnNumber: baseTurnNumber, campaignStateRevision: 1,
+      stateEditRevision: null, narrationCorrectionRevision: null, baseTurnId: null,
+      stateFingerprint: "b".repeat(64), narrationFingerprint: null, characterProfileRevision: 0,
+      characterProfileFingerprint: "c".repeat(64)
+    }
+  };
+}
+
+export function evaluationApplication(dependencies: ChronicleGenerationTransactionDependencies) {
+  const retrieveAndPack: ChronicleRetrievalApplication["retrieveAndPack"] = async (client, fixture) => {
+    const { ownerUserId, campaignId, worldVersionId, request } = fixture.scope;
+    // Turn numbers in this sanitized corpus include synthetic summaries up to ordinal 32.
+    const through = request.throughTurnNumber ?? (fixture.id === "no-memory" ? 0 : 1_000);
+    const query = request.query ?? "";
+    const limit = request.budgetTokens ?? 4_096;
+    const scores = new Map<string, { lexicalRelevance: number; semanticRelevance: number }>();
+    const scope = {
+      ownerUserId, campaignId, worldVersionId, query, operationKind: "append", expectedTurnNumber: through + 1,
+      storyMemoryPolicy, retrievalBudgetTokens: limit, historyRevision: 2
+    } as const;
+    const context = await loadPostgresChronicleGenerationCandidatesContext(client, scope, isolatedAuthority(through), dependencies, { recentTurnIds: [], protectedFactIds: [] }, {
+      observeScores(id, lexicalRelevance, semanticRelevance) { scores.set(id, { lexicalRelevance, semanticRelevance }); }
+    });
+    const plan = planGenerationPromptContext(context, offlineWriter, systemPrompt, query, [],
+      { profile: "brief", minWords: 200, maxWords: 350 }, "action", limit, 61_440,
+      undefined, "story_memory", policy, undefined, undefined, undefined, contextProtocol, false, "stable-prefix-v1", 2);
+    return {
+      candidates: context.candidates.filter((entry) => entry.kind !== "turn_fiction" || entry.acceptedTurn !== undefined)
+        .map(({ id, rank }) => ({ id, rank, ...scores.get(id) })),
+      audit: context.chronicleRetrieval!,
+      contextTokens: plan.contextPlan.contextTokens,
+      serializedRequest: plan.contextPlan.serializedRequest,
+      omitted: plan.layerDiagnostics.omitted
+    };
+  };
+  return { generation: createPostgresChronicleGenerationTransactionPort(dependencies), retrieveAndPack };
 }
 
 export async function seedCorpus(
@@ -149,10 +225,14 @@ export async function seedCorpus(
        VALUES ($1,$2,1,'Sanitized fixture action one.','Sanitized fixture narration one.','{}'::jsonb) RETURNING id`,
       [ownerUserId, campaign.rows[0]!.id]
     );
+    const replacementFactContent = fixture.id === "superseded-fact"
+      ? "Superseded fact."
+      : fixture.expectedLabels.length > 1 ? "sanitized record " + fixture.id + " 2" : "Sanitized replacement fact.";
+    const secondNarration = fixture.id === "repeated-hint" ? "azure beacon confirmation again" : "Sanitized fixture narration two.";
     const secondTurn = await database.query<{ id: string }>(
       `INSERT INTO turns (owner_user_id, campaign_id, turn_number, action, narration, state_snapshot_private)
-       VALUES ($1,$2,2,'Sanitized fixture action two.','Sanitized fixture narration two.','{}'::jsonb) RETURNING id`,
-      [ownerUserId, campaign.rows[0]!.id]
+       VALUES ($1,$2,2,'Sanitized fixture action two.',$4,$3::jsonb) RETURNING id`,
+      [ownerUserId, campaign.rows[0]!.id, JSON.stringify({ canonicalFacts: [{ id: evaluationUuid("fact:replacement"), content: replacementFactContent }] }), secondNarration]
     );
     const replacedFact = await database.query<{ id: string }>(
       `INSERT INTO campaign_canonical_facts
@@ -167,9 +247,6 @@ export async function seedCorpus(
         firstTurn.rows[0]!.id
       ]
     );
-    const replacementFactContent = fixture.id === "superseded-fact"
-      ? "Superseded fact."
-      : "Sanitized replacement fact.";
     const replacementFact = await database.query<{ id: string }>(
       `INSERT INTO campaign_canonical_facts
          (id, owner_user_id, campaign_id, world_version_id, source_turn_id, source_turn_number, source_fact_index,
@@ -201,12 +278,14 @@ export async function seedCorpus(
       embeddingProviderId = profile.rows[0]!.id;
       const lexicalDecoyCount = fixture.id === "paraphrase" ? 6 : fixture.id === "character-alias" ? 6 : 5;
       for (let index = 0; index < lexicalDecoyCount; index += 1) {
+        const narration = "amber agreement lexical relay " + (index + 1);
+        const action = "Sanitized lexical fixture action.";
         const turn = await database.query<{ id: string }>(
           `INSERT INTO turns (owner_user_id, campaign_id, turn_number, action, narration, state_snapshot_private)
-           VALUES ($1,$2,$3,'Sanitized lexical fixture action.','Sanitized lexical fixture narration.','{}'::jsonb) RETURNING id`,
-          [ownerUserId, campaign.rows[0]!.id, index + 3]
+           VALUES ($1,$2,$3,$4,$5,'{}'::jsonb) RETURNING id`,
+          [ownerUserId, campaign.rows[0]!.id, index + 3, action, narration]
         );
-        const content = `amber agreement lexical relay ${index + 1}`;
+        const { content } = buildAcceptedTurnFictionMemory({ accepted: true, action, narration }, index + 3)!;
         const decoy = await database.query<{ id: string }>(
           `INSERT INTO chronicle_memories
              (owner_user_id, campaign_id, world_version_id, turn_id, memory_kind, ordinal, content, token_estimate,
@@ -219,7 +298,7 @@ export async function seedCorpus(
             campaign.rows[0]!.id,
             version.rows[0]!.id,
             turn.rows[0]!.id,
-            index + 2,
+            index + 3,
             content,
             embeddingProviderId,
             chronicleContentHash(content),
@@ -268,14 +347,18 @@ export async function seedCorpus(
             evaluationUuid(`memory:expected:${index}`)
           ]
         );
-      labelByMemoryId[memory.rows[0]!.id] = label;
+      // Cutoff reads identify a canonical fact by its authoritative fact ID,
+      // never by the replaceable memory parent.
+      const sourceId = index === 0 ? memory.rows[0]!.id : replacementFact.rows[0]!.id;
+      labelByMemoryId[sourceId] = label;
     }
     if (fixture.id === "repeated-hint") {
       await database.query(
         `INSERT INTO chronicle_memories
            (id, owner_user_id, campaign_id, world_version_id, turn_id, memory_kind, ordinal, content, token_estimate)
-         VALUES ($1,$2,$3,$4,$5,'turn_fiction',2,'azure beacon confirmation again',1)`,
-        [evaluationUuid("memory:repeated-scene"), ownerUserId, campaign.rows[0]!.id, version.rows[0]!.id, secondTurn.rows[0]!.id]
+         VALUES ($1,$2,$3,$4,$5,'turn_fiction',2,$6,1)`,
+        [evaluationUuid("memory:repeated-scene"), ownerUserId, campaign.rows[0]!.id, version.rows[0]!.id, secondTurn.rows[0]!.id,
+          buildAcceptedTurnFictionMemory({ accepted: true, action: "Sanitized fixture action two.", narration: secondNarration }, 2)!.content]
       );
       await database.query(
         `INSERT INTO chronicle_memories
@@ -287,15 +370,16 @@ export async function seedCorpus(
     for (const [index, label] of (fixture.forbiddenLabels?.futureTurn ?? []).entries()) {
       const memory = await database.query<{ id: string }>(
         `INSERT INTO chronicle_memories
-           (owner_user_id, campaign_id, world_version_id, memory_kind, ordinal, content, token_estimate, id)
-         VALUES ($1,$2,$3,'canonical_fact',$4,$5,1,$6) RETURNING id`,
+           (owner_user_id, campaign_id, world_version_id, memory_kind, ordinal, content, token_estimate, id, turn_id)
+         VALUES ($1,$2,$3,'open_thread',$4,$5,1,$6,$7) RETURNING id`,
         [
           ownerUserId,
           campaign.rows[0]!.id,
           version.rows[0]!.id,
           (fixture.scope.request.throughTurnNumber ?? 0) + 1,
           label,
-          evaluationUuid(`memory:future:${index}`)
+          evaluationUuid(`memory:future:${index}`),
+          secondTurn.rows[0]!.id
         ]
       );
       labelByMemoryId[memory.rows[0]!.id] = label;
@@ -396,12 +480,14 @@ export async function seedCorpus(
     const distractorTurnBase = semantic ? 3 + (fixture.id === "location-alias" ? 5 : 6) : 3;
     for (let index = 0; index < (fixture.distractorCount ?? 0); index += 1) {
       const query = fixture.scope.request.query ?? fixture.id;
-      const content = `${query} peripheral account ${index + 1}`;
+      const narration = `${query} peripheral account ${index + 1}`;
+      const action = "Sanitized distractor action.";
       const turnNumber = distractorTurnBase + index;
+      const { content } = buildAcceptedTurnFictionMemory({ accepted: true, action, narration }, turnNumber)!;
       const turn = await database.query<{ id: string }>(
         `INSERT INTO turns (owner_user_id, campaign_id, turn_number, action, narration, state_snapshot_private)
-         VALUES ($1,$2,$3,'Sanitized distractor action.','Sanitized distractor narration.','{}'::jsonb) RETURNING id`,
-        [ownerUserId, campaign.rows[0]!.id, turnNumber]
+         VALUES ($1,$2,$3,$4,$5,'{}'::jsonb) RETURNING id`,
+        [ownerUserId, campaign.rows[0]!.id, turnNumber, action, narration]
       );
       await database.query(
         `INSERT INTO chronicle_memories
@@ -534,7 +620,7 @@ class EvaluationRollback<T> extends Error {
 }
 
 /**
- * The checked-in profile records the metrics it was selected on. Retrieval changes that land
+ * The checked-in profile records its measured generation metrics. Retrieval changes that land
  * after calibration silently invalidate those numbers, so the documented chunked verification
  * run re-measures them. Only deterministic metrics are compared; latency and request counts
  * are diagnostics that legitimately vary between runs.
@@ -542,7 +628,7 @@ class EvaluationRollback<T> extends Error {
 function assertProfileMetricsAreCurrent(
   report: Awaited<ReturnType<typeof evaluateChronicleRetrieval>>,
 ): void {
-  if (report.corpusHash !== CHRONICLE_RETRIEVAL_PROFILE_V2.corpusHash) {
+  if (report.metricsVersion !== CHRONICLE_RETRIEVAL_PROFILE_V2.metricsVersion || report.corpusHash !== CHRONICLE_RETRIEVAL_PROFILE_V2.corpusHash) {
     throw new Error(
       "Chronicle retrieval profile was calibrated against a different corpus. Regenerate it with --calibrate."
     );
@@ -555,7 +641,12 @@ function assertProfileMetricsAreCurrent(
     ["recallAt20", recorded.recallAt20, measured.recallAt20],
     ["mrr", recorded.mrr, measured.mrr],
     ["ndcg", recorded.ndcg, measured.ndcg],
-    ["duplicateRate", recorded.duplicateRate, measured.duplicateRate]
+    ["duplicateRate", recorded.duplicateRate, measured.duplicateRate],
+    ["writer.recall", recorded.writer.recall, measured.writer.recall],
+    ["writer.whole", recorded.writer.whole, measured.writer.whole],
+    ["writer.verifiedExcerpts", recorded.writer.verifiedExcerpts, measured.writer.verifiedExcerpts],
+    ["writer.budgetOmissions", recorded.writer.budgetOmissions, measured.writer.budgetOmissions],
+    ["writer.duplicateRate", recorded.writer.duplicateRate, measured.writer.duplicateRate]
   ] as const).filter(([, expected, actual]) => Math.abs(expected - actual) > 1e-9);
   if (drifted.length) {
     throw new Error(
@@ -571,6 +662,11 @@ class ChronicleEvaluationInvariantError extends Error {}
 function assertCanonicalResultInvariants(
   report: Awaited<ReturnType<typeof evaluateChronicleRetrieval>>,
 ): void {
+  for (const result of report.cases) {
+    if ([...Object.values(result.leakage), ...Object.values(result.writer.leakage)].some((count) => count !== 0)) {
+      throw new ChronicleEvaluationInvariantError("Chronicle evaluation detected leakage for " + result.id + ".");
+    }
+  }
   const supersededFact = report.cases.find((result) => result.id === "superseded-fact");
   const canonicalReplacementLabel = "superseded-fact-canonical-replacement";
   if (!supersededFact || supersededFact.ranks[canonicalReplacementLabel] === null) {
@@ -594,11 +690,6 @@ export function assertCorpusResultInvariants(
         throw new ChronicleEvaluationInvariantError(`Chronicle evaluation did not retrieve ${label} for ${fixture.id}.`);
       }
     }
-    if (result.leakage.crossCampaign !== 0
-      || result.leakage.futureTurn !== 0
-      || result.leakage.supersededFact !== 0) {
-      throw new ChronicleEvaluationInvariantError(`Chronicle evaluation detected leakage for ${fixture.id}.`);
-    }
     const budgetTokens = fixture.scope.request.budgetTokens;
     if (budgetTokens === undefined || result.promptTokens > budgetTokens) {
       throw new ChronicleEvaluationInvariantError(`Chronicle evaluation exceeded the token budget for ${fixture.id}.`);
@@ -617,6 +708,13 @@ export function calibrationMetricsIfCorpusInvariantsHold(
     throw error;
   }
   return report.metrics;
+}
+
+export function assertCalibrationBaseline(baseline: ChronicleEvaluationReport, corpusHash: string) {
+  if (baseline.metricsVersion !== CHRONICLE_METRICS_VERSION || baseline.implementation !== "legacy_hybrid"
+    || baseline.corpusHash !== corpusHash || !baseline.metrics.writer) {
+    throw new Error("Chronicle calibration requires a legacy baseline for the current generation metrics and corpus.");
+  }
 }
 
 export async function main(): Promise<void> {
@@ -638,9 +736,7 @@ const implementation = argument("--implementation") ?? "legacy_hybrid";
 let baseline: ChronicleEvaluationReport | undefined;
 if (calibrate) {
   baseline = JSON.parse(await readFile(resolve(root, baselineArgument!), "utf8")) as ChronicleEvaluationReport;
-  if (baseline.implementation !== "legacy_hybrid" || baseline.corpusHash !== corpusHash) {
-    throw new Error("Chronicle calibration baseline does not match the current fixture corpus.");
-  }
+  assertCalibrationBaseline(baseline, corpusHash);
 }
 const databaseConfig = process.env.TEST_DATABASE_URL
   ? { databaseUrl: process.env.TEST_DATABASE_URL }

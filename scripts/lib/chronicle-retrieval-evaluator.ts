@@ -1,23 +1,34 @@
 import { createHash } from "node:crypto";
-import type { MemoryGenerationContextPreviewScope, MemoryGenerationTransactionPort } from "../../packages/application/src/memory/index.js";
+import type { MemoryGenerationContextPreviewScope } from "../../packages/application/src/memory/index.js";
 import type { ChronicleProductionRankFusionProfile } from "../../packages/domain/src/chronicle-rank-fusion.js";
+import type { ChronicleRetrievalAudit } from "../../packages/contracts/src/index.js";
+import type { DatabaseClient } from "../../packages/database/src/pool.js";
+
+export const CHRONICLE_METRICS_VERSION = "generation-rank-and-evidence-v1" as const;
+
+type RankedEntry = Readonly<{
+  id: string;
+  rank: number;
+  lexicalRelevance?: number;
+  semanticRelevance?: number;
+}>;
+
+export type ChronicleRetrievalObservation = Readonly<{
+  candidates: readonly RankedEntry[];
+  serializedRequest: string;
+  omitted: readonly Readonly<{ id: string; reason: string }>[];
+  contextTokens: number;
+  audit: ChronicleRetrievalAudit;
+}>;
 
 export type ChronicleRetrievalApplication = Readonly<{
-  generation: Pick<MemoryGenerationTransactionPort, "buildContextPreview">;
+  retrieveAndPack(database: DatabaseClient, fixture: ChronicleRetrievalCase): Promise<ChronicleRetrievalObservation>;
 }>;
 
 export type ChronicleLongParentFixture = Readonly<{
   paragraphCount: number;
   relevantParagraphIndex: number;
   relevantParagraph: string;
-}>;
-
-type ChroniclePreviewEntry = Readonly<{
-  id: string;
-  estimatedTokens?: number;
-  relevance?: number | null;
-  lexicalRelevance?: number | null;
-  semanticRelevance?: number | null;
 }>;
 
 export type ChronicleRetrievalCase = Readonly<{
@@ -51,6 +62,13 @@ export type ChronicleEvaluationCaseResult = Readonly<{
   expectedLabels: readonly string[];
   retrievedLabels: readonly string[];
   ranks: Readonly<Record<string, number | null>>;
+  writer: Readonly<{
+    whole: readonly string[];
+    verifiedExcerpts: readonly string[];
+    budgetOmissions: readonly string[];
+    relevant: readonly string[];
+    leakage: ReturnType<typeof emptyLeakage>;
+  }>;
   promptTokens: number;
   latencyMs: number;
   embeddingRequests: number;
@@ -69,6 +87,14 @@ export type ChronicleEvaluationMetrics = Readonly<{
   mrr: number;
   ndcg: number;
   duplicateRate: number;
+  writer: Readonly<{
+    recall: number;
+    whole: number;
+    verifiedExcerpts: number;
+    budgetOmissions: number;
+    duplicateRate: number;
+    leakageCounts: ReturnType<typeof emptyLeakage>;
+  }>;
   relevantMemoriesPerPromptToken: number;
   leakageCounts: Readonly<{ crossCampaign: number; futureTurn: number; supersededFact: number }>;
   latencyMs: Readonly<{ p50: number; p95: number }>;
@@ -79,6 +105,7 @@ export type ChronicleEvaluationMetrics = Readonly<{
 }>;
 
 export type ChronicleEvaluationReport = Readonly<{
+  metricsVersion: typeof CHRONICLE_METRICS_VERSION;
   corpusVersion: string;
   corpusHash: string;
   implementation: string;
@@ -109,6 +136,7 @@ export type ChronicleCalibrationCandidate = Readonly<{
 
 export type ChronicleRetrievalProfileV2 = ChronicleProductionRankFusionProfile & Readonly<{
   version: "chronicle-retrieval-profile-v2";
+  metricsVersion: typeof CHRONICLE_METRICS_VERSION;
   corpusHash: string;
   metrics: ChronicleEvaluationMetrics;
   generatedAt: string;
@@ -244,6 +272,7 @@ function productionProfile(
   }
   return Object.freeze({
     version: "chronicle-retrieval-profile-v2",
+    metricsVersion: CHRONICLE_METRICS_VERSION,
     corpusHash,
     ...chronicleProductionRankFusionProfile(candidate.profile),
     metrics: candidate.metrics,
@@ -264,6 +293,8 @@ export function chronicleProfilePassesGates(
   return leakage.crossCampaign === 0
     && leakage.futureTurn === 0
     && leakage.supersededFact === 0
+    && Object.values(candidate.writer.leakageCounts).every((count) => count === 0)
+    && candidate.writer.duplicateRate <= legacy.writer.duplicateRate
     && candidate.recallAt10 >= legacy.recallAt10
     && candidate.ndcg >= legacy.ndcg
     && candidate.duplicateRate <= legacy.duplicateRate
@@ -330,51 +361,20 @@ export function renderChronicleRetrievalProfileModule(profile: ChronicleRetrieva
     + `export const CHRONICLE_RETRIEVAL_PROFILE_V2 = Object.freeze(${JSON.stringify(profile, null, 2)} as const);\n`;
 }
 
-function readChronicleEntries(preview: unknown): readonly ChroniclePreviewEntry[] {
-  if (!preview || typeof preview !== "object") return [];
-  const scopes = (preview as { scopes?: unknown }).scopes;
-  if (!scopes || typeof scopes !== "object") return [];
-  const chronicle = (scopes as { chronicle?: unknown }).chronicle;
-  if (!Array.isArray(chronicle)) return [];
-  return chronicle.filter((entry): entry is ChroniclePreviewEntry => (
-    Boolean(entry) && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string"
-  ));
-}
-
-function safePreviewMetadata(preview: unknown): Readonly<{
-  semanticAvailable: boolean;
-  embeddingCost: number;
-  embeddingRequests: number;
-  queryVariants: number;
-}> {
-  if (!preview || typeof preview !== "object") {
-    return { semanticAvailable: false, embeddingCost: 0, embeddingRequests: 0, queryVariants: 0 };
-  }
-  const retrieval = (preview as { retrieval?: unknown }).retrieval;
-  if (!retrieval || typeof retrieval !== "object") {
-    return { semanticAvailable: false, embeddingCost: 0, embeddingRequests: 0, queryVariants: 0 };
-  }
-  const value = retrieval as {
-    semanticAvailable?: unknown;
-    embeddingCost?: unknown;
-    embeddingRequests?: unknown;
-    queryCacheHits?: unknown;
-    queryCacheMisses?: unknown;
-  };
-  const semanticAvailable = value.semanticAvailable === true;
-  const queryCacheHits = typeof value.queryCacheHits === "number"
-    && Number.isInteger(value.queryCacheHits) && value.queryCacheHits >= 0 ? value.queryCacheHits : 0;
-  const queryCacheMisses = typeof value.queryCacheMisses === "number"
-    && Number.isInteger(value.queryCacheMisses) && value.queryCacheMisses >= 0 ? value.queryCacheMisses : 0;
-  return {
-    semanticAvailable,
-    embeddingCost: typeof value.embeddingCost === "number" && Number.isFinite(value.embeddingCost) ? value.embeddingCost : 0,
-    embeddingRequests: typeof value.embeddingRequests === "number"
-      && Number.isInteger(value.embeddingRequests)
-      && value.embeddingRequests >= 0
-      ? value.embeddingRequests
-      : semanticAvailable ? 1 : 0,
-    queryVariants: queryCacheHits + queryCacheMisses
+// Parse the final provider body. Preview, candidate text and planner selections
+// are not evidence that a label or its answer reached the writer.
+export function readWriterAuthority(serializedRequest: string) {
+  const body = JSON.parse(serializedRequest) as { messages: { role: string; content: string }[] };
+  const user = body.messages.find((message) => message.role === "user");
+  if (!user) throw new Error("Missing Story writer input.");
+  const { authoritative_context: authority } = JSON.parse(user.content);
+  if (!Array.isArray(authority?.chronicle)) throw new Error("Missing Story writer Chronicle.");
+  return authority as {
+    storyLedger?: { entries: Array<{ turnNumber: number; direction: string }> };
+    chronicle: Array<{
+      id: string; ordinal: number; content?: string; acceptedNarration?: string; intent?: string; contentRole?: string;
+      evidenceForm?: "excerpt"; sourceHash?: string; sourceSpans?: unknown[]
+    }>;
   };
 }
 
@@ -391,8 +391,9 @@ export function reciprocalRank(rankedLabels: readonly string[], relevantLabels: 
 
 export function ndcgAt(rankedLabels: readonly string[], relevantLabels: ReadonlySet<string>, limit = 20): number {
   if (relevantLabels.size === 0) return 1;
+  const remaining = new Set(relevantLabels);
   const actual = rankedLabels.slice(0, limit).reduce((sum, label, index) => (
-    sum + (relevantLabels.has(label) ? 1 / Math.log2(index + 2) : 0)
+    sum + (remaining.delete(label) ? 1 / Math.log2(index + 2) : 0)
   ), 0);
   const ideal = [...relevantLabels].slice(0, limit).reduce((sum, _label, index) => sum + 1 / Math.log2(index + 2), 0);
   return ideal === 0 ? 0 : actual / ideal;
@@ -417,6 +418,9 @@ function caseLeakage(retrievedLabels: readonly string[], fixture: ChronicleRetri
   const result = emptyLeakage();
   for (const category of Object.keys(result) as LeakCategory[]) {
     const labels = new Set(forbidden[category] ?? []);
+    if (category === "crossCampaign") {
+      for (const label of Object.values(fixture.excludedLabels ?? {}).flat()) labels.add(label);
+    }
     result[category] = retrievedLabels.filter((label) => labels.has(label)).length;
   }
   return result;
@@ -429,16 +433,16 @@ function rankLabels(retrievedLabels: readonly string[], expectedLabels: readonly
   }));
 }
 
-function orderedRanks(entries: readonly ChroniclePreviewEntry[], score: (entry: ChroniclePreviewEntry) => number): ReadonlyMap<string, number> {
+function orderedRanks(entries: readonly RankedEntry[], score: (entry: RankedEntry) => number): ReadonlyMap<string, number> {
   return new Map(entries
     .map((entry, index) => ({ entry, index, score: score(entry) }))
     .sort((left, right) => right.score - left.score || left.index - right.index)
     .map(({ entry }, index) => [entry.id, index + 1]));
 }
 
-function rankingMovements(entries: readonly ChroniclePreviewEntry[]) {
+function rankingMovements(entries: readonly RankedEntry[]) {
   const lexicalRanks = orderedRanks(entries, (entry) => Number(entry.lexicalRelevance ?? 0));
-  const selectedRanks = orderedRanks(entries, (entry) => Number(entry.relevance ?? entry.lexicalRelevance ?? 0));
+  const selectedRanks = orderedRanks(entries, (entry) => -entry.rank);
   return entries.reduce((totals, entry) => {
     const lexicalRank = lexicalRanks.get(entry.id)!;
     const selectedRank = selectedRanks.get(entry.id)!;
@@ -459,11 +463,32 @@ export async function evaluateChronicleRetrieval(
   const cases: ChronicleEvaluationCaseResult[] = [];
   for (const fixture of corpus.cases) {
     const startedAt = now();
-    const preview = await application.generation.buildContextPreview(database as never, fixture.scope);
+    const observation = await application.retrieveAndPack(database as DatabaseClient, fixture);
     const latencyMs = Math.max(0, now() - startedAt);
-    const entries = readChronicleEntries(preview);
-    const retrievedLabels = entries.map((entry) => fixture.labelByMemoryId[entry.id] ?? `hash:${hash(entry.id).slice(0, 16)}`);
-    const metadata = safePreviewMetadata(preview);
+    const entries = [...observation.candidates].sort((a, b) => a.rank - b.rank);
+    const labelOf = (id: string) => fixture.labelByMemoryId[id] ?? "hash:" + hash(id).slice(0, 16);
+    const retrievedLabels = entries.map(({ id }) => labelOf(id));
+    const records = readWriterAuthority(observation.serializedRequest).chronicle;
+    const whole: string[] = [];
+    const verifiedExcerpts: string[] = [];
+    const relevant = new Set<string>();
+    for (const record of records) {
+      const label = labelOf(record.id);
+      const content = record.acceptedNarration ?? record.content ?? "";
+      if (record.evidenceForm === "excerpt") {
+        if (!record.sourceHash || !record.sourceSpans?.length) throw new Error("Unverified Story excerpt.");
+        verifiedExcerpts.push(label);
+      } else {
+        whole.push(label);
+      }
+      if (fixture.expectedLabels.includes(label) && content && (!fixture.longParent
+        || content.includes(fixture.longParent.relevantParagraph))) relevant.add(label);
+    }
+    const ids = new Set(entries.map((entry) => entry.id));
+    const budgetOmissions = observation.omitted
+      .filter(({ id, reason }) => ids.has(id) && (reason === "context_limit" || reason === "request_limit"))
+      .map(({ id }) => labelOf(id));
+    const { audit } = observation;
     const semanticOnlyHits = entries.filter((entry) => (
       Number(entry.semanticRelevance ?? 0) > 0 && Number(entry.lexicalRelevance ?? 0) <= 0
     )).length;
@@ -474,11 +499,15 @@ export async function evaluateChronicleRetrieval(
       expectedLabels: fixture.expectedLabels,
       retrievedLabels,
       ranks: rankLabels(retrievedLabels, fixture.expectedLabels),
-      promptTokens: entries.reduce((sum, entry) => sum + Math.max(0, Number(entry.estimatedTokens ?? 0)), 0),
+      writer: {
+        whole, verifiedExcerpts, budgetOmissions, relevant: [...relevant],
+        leakage: caseLeakage([...whole, ...verifiedExcerpts], fixture)
+      },
+      promptTokens: observation.contextTokens,
       latencyMs,
-      embeddingRequests: metadata.embeddingRequests,
-      embeddingCost: metadata.embeddingCost,
-      queryVariants: metadata.queryVariants,
+      embeddingRequests: audit.queryEmbeddingRequests,
+      embeddingCost: 0,
+      queryVariants: audit.queryCacheHits + audit.queryCacheMisses,
       semanticOnlyHits,
       promotions: movements.promotions,
       demotions: movements.demotions,
@@ -489,11 +518,17 @@ export async function evaluateChronicleRetrieval(
   const expectedSets = cases.map((result) => new Set(result.expectedLabels));
   const retrievedTotal = cases.reduce((sum, result) => sum + result.retrievedLabels.length, 0);
   const duplicateTotal = cases.reduce((sum, result) => sum + result.retrievedLabels.length - new Set(result.retrievedLabels).size, 0);
-  const relevantSelected = cases.reduce((sum, result) => sum + result.retrievedLabels.filter(
-    (label) => result.expectedLabels.includes(label)
-  ).length, 0);
+  const relevantSelected = cases.reduce((sum, result) => sum + result.writer.relevant.length, 0);
+  const writerLabels = cases.map(({ writer }) => [...writer.whole, ...writer.verifiedExcerpts]);
+  const writerCount = writerLabels.reduce((count, labels) => count + labels.length, 0);
+  const writerDuplicates = writerLabels.reduce((count, labels) => count + labels.length - new Set(labels).size, 0);
+  const countRelevant = (key: "whole" | "verifiedExcerpts" | "budgetOmissions") => cases.reduce((sum, result) => {
+    const expected = key === "budgetOmissions" ? result.expectedLabels : result.writer.relevant;
+    return sum + expected.filter((label) => result.writer[key].includes(label)).length;
+  }, 0);
   const promptTokens = cases.reduce((sum, result) => sum + result.promptTokens, 0);
   return {
+    metricsVersion: CHRONICLE_METRICS_VERSION,
     corpusVersion: corpus.version,
     corpusHash: options.corpusHash ?? chronicleRetrievalCorpusHash(corpus),
     implementation: options.implementation ?? "legacy_hybrid",
@@ -505,6 +540,13 @@ export async function evaluateChronicleRetrieval(
       mrr: average(cases.map((result, index) => reciprocalRank(result.retrievedLabels, expectedSets[index]!))),
       ndcg: average(cases.map((result, index) => ndcgAt(result.retrievedLabels, expectedSets[index]!))),
       duplicateRate: retrievedTotal === 0 ? 0 : duplicateTotal / retrievedTotal,
+      writer: {
+        recall: average(cases.map((result, index) => recallAt(result.writer.relevant, expectedSets[index]!, Infinity))),
+        whole: countRelevant("whole"), verifiedExcerpts: countRelevant("verifiedExcerpts"),
+        budgetOmissions: countRelevant("budgetOmissions"),
+        duplicateRate: writerCount === 0 ? 0 : writerDuplicates / writerCount,
+        leakageCounts: leakageCounts(cases.map((result) => result.writer))
+      },
       relevantMemoriesPerPromptToken: promptTokens === 0 ? 0 : relevantSelected / promptTokens,
       leakageCounts: leakageCounts(cases),
       latencyMs: { p50: percentile(cases.map((result) => result.latencyMs), 0.5), p95: percentile(cases.map((result) => result.latencyMs), 0.95) },

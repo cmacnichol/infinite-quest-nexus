@@ -2,10 +2,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CHRONICLE_RETRIEVAL_PROFILE_V2 } from "../../packages/domain/src/generated/chronicle-retrieval-profile-v2.js";
 import {
+  assertCalibrationBaseline,
   assertCorpusResultInvariants,
   calibrationMetricsIfCorpusInvariantsHold
 } from "../../scripts/evaluate-chronicle-retrieval.js";
 import {
+  CHRONICLE_METRICS_VERSION,
   CHRONICLE_RETRIEVAL_CALIBRATION_GRID,
   calibrateChronicleRetrievalProfile,
   chronicleProfilePassesGates,
@@ -23,10 +25,10 @@ import {
 const CORPUS_HASH = "5f9d9a27ab5b8b532e8a051928f051b89b910b836a068ca0bc47d93581af32a1";
 const GENERATED_AT = "2026-08-16T12:00:00.000Z";
 const V3_LEGACY_BASELINE_GATE_METRICS = Object.freeze({
-  recallAt10: 0.675,
-  ndcg: 0.6613147192765458,
+  recallAt10: 10 / 21,
+  ndcg: 0.498088590217814,
   duplicateRate: 0,
-  latencyMs: { p50: 6, p95: 17 }
+  latencyMs: { p50: 12, p95: 28 }
 });
 
 function metrics(overrides: Partial<ChronicleEvaluationMetrics> = {}): ChronicleEvaluationMetrics {
@@ -38,6 +40,10 @@ function metrics(overrides: Partial<ChronicleEvaluationMetrics> = {}): Chronicle
     ndcg: 0.7,
     duplicateRate: 0.1,
     relevantMemoriesPerPromptToken: 0.08,
+    writer: {
+      recall: 1, whole: 1, verifiedExcerpts: 0, budgetOmissions: 0, duplicateRate: 0,
+      leakageCounts: { crossCampaign: 0, futureTurn: 0, supersededFact: 0 }
+    },
     leakageCounts: { crossCampaign: 0, futureTurn: 0, supersededFact: 0 },
     latencyMs: { p50: 50, p95: 100 },
     embedding: { requests: 4, cost: 0 },
@@ -67,6 +73,10 @@ function invariantCase(
     retrievedLabels: expectedLabels,
     ranks: Object.fromEntries(expectedLabels.map((label) => [label, 1])),
     promptTokens,
+    writer: {
+      whole: expectedLabels, relevant: expectedLabels, verifiedExcerpts: [], budgetOmissions: [],
+      leakage: { crossCampaign: 0, futureTurn: 0, supersededFact: 0 }
+    },
     latencyMs: 0,
     queryVariants: 0,
     embeddingRequests: 0,
@@ -81,6 +91,7 @@ function invariantCase(
 function reportSatisfyingLongParentInvariants(corpus: ChronicleRetrievalCorpus): ChronicleEvaluationReport {
   const longParentCases = corpus.cases.filter((value) => value.longParent);
   return {
+    metricsVersion: CHRONICLE_METRICS_VERSION,
     corpusVersion: corpus.version,
     corpusHash: chronicleRetrievalCorpusHash(corpus),
     implementation: "chunked_hybrid",
@@ -416,11 +427,17 @@ describe("Chronicle retrieval profile calibration", () => {
     )) as ChronicleRetrievalCorpus;
     expect(chronicleRetrievalCorpusHash(fixture)).toBe(CORPUS_HASH);
     expect(CHRONICLE_RETRIEVAL_PROFILE_V2.corpusHash).toBe(CORPUS_HASH);
+    expect(CHRONICLE_RETRIEVAL_PROFILE_V2.metricsVersion).toBe(CHRONICLE_METRICS_VERSION);
+    const baseline = { ...reportSatisfyingLongParentInvariants(fixture), implementation: "legacy_hybrid" };
+    expect(() => assertCalibrationBaseline(baseline, CORPUS_HASH)).not.toThrow();
+    const old = JSON.parse(JSON.stringify(baseline));
+    delete old.metricsVersion;
+    expect(() => assertCalibrationBaseline(old, CORPUS_HASH)).toThrow("generation metrics");
     const v3LegacyBaseline = metrics(V3_LEGACY_BASELINE_GATE_METRICS);
     expect(chronicleProfilePassesGates(CHRONICLE_RETRIEVAL_PROFILE_V2.metrics, v3LegacyBaseline)).toBe(true);
     expect(chronicleProfilePassesGates({
       ...CHRONICLE_RETRIEVAL_PROFILE_V2.metrics,
-      latencyMs: { p50: 6, p95: 43 }
+      latencyMs: { p50: 12, p95: 54 }
     }, v3LegacyBaseline)).toBe(false);
     const source = renderChronicleRetrievalProfileModule({
       ...CHRONICLE_RETRIEVAL_PROFILE_V2,
