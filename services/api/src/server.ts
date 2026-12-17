@@ -3,7 +3,7 @@ import { installRequestAdmission, type RequestAdmissionPort } from "./request-ad
 import { registerInstanceSettingsRoutes } from "./instance-settings-routes.js";
 import { loadDeploymentSettingsPolicy, projectRuntimeSettings, settingsDigest } from "../../runtime/src/instance-settings.js";
 import { createInstanceSettingsHttpComposition } from "./instance-settings-composition.js";
-import { createCastContextPreview } from "../../runtime/src/campaign-cast-context-preview.js";
+import { createCastContextPreview, createStoryContextPreview } from "../../runtime/src/campaign-cast-context-preview.js";
 import { createHash } from "node:crypto";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -27,7 +27,7 @@ import { initialOwnerId } from "../../../packages/database/src/pool.js";
 import { clearStoryMemoryEnrollment, readStoryMemorySettings, saveStoryMemoryEnrollment, saveStoryMemorySettings } from "../../../packages/database/src/story-memory-policy-repository.js";
 import { createLoggerOptions, logger } from "../../../packages/logger/src/index.js";
 import { LEGACY_STORY_IMPORT_PATH, LEGACY_STORY_PREVIEW_PATH, infiniteWorldsImportRequestSchema, storyImportPreviewRequestSchema } from "../../../packages/contracts/src/imports.js";
-import { campaignEmbeddingConfigSchema, castContextPreviewRequestSchema, memoryContextQuerySchema } from "../../../packages/contracts/src/memory.js";
+import { campaignEmbeddingConfigSchema, castContextPreviewRequestSchema, memoryContextQuerySchema, storyContextPreviewRequestSchema } from "../../../packages/contracts/src/memory.js";
 import {
   campaignBranchSchema,
   campaignRuntimeStateUpdateSchema,
@@ -757,7 +757,9 @@ export async function buildServer({
     app.decorate("waitForLocalHttpDrain", installLocalHttpDrain(app, localSettingsRestart.isDraining));
   }
   registerInstanceSettingsRoutes(app, { ...createInstanceSettingsHttpComposition(pool, settingsBootstrap ?? config, config, { loadDeploymentSettingsPolicy, projectRuntimeSettings, settingsDigest, localPolicy: settingsLocalPolicy }), resolveActor: async () => initialOwnerId(pool), accessMode: config.instanceSettingsAccessMode, localSettingsRestart });
-  const memoryAdapter = createMemoryApplicationAdapter(pool, memory, createCastContextPreview(pool, { ...config, castEditingEnabled: config.castEditingEnabled === true && !!cast }));
+  const previewConfig = { ...config, castEditingEnabled: config.castEditingEnabled === true && !!cast };
+  const memoryAdapter = createMemoryApplicationAdapter(pool, memory, createCastContextPreview(pool, previewConfig));
+  const storyPreview = createStoryContextPreview(pool, previewConfig, memory.generation);
   const turnCorrections = createTurnCorrectionApplication({
     corrections: createPostgresTurnCorrectionRepository(pool, { memory: memory.generation,
       castLexicalMentionsEnabled: config.castEditingEnabled === true, characterTracking: { castEditingEnabled: config.castEditingEnabled === true,
@@ -2148,6 +2150,12 @@ export async function buildServer({
       return memoryAdapter.contextPreview(ownerUserId, uuidSchema.parse(request.params.campaignId), query);
     }
   );
+
+  app.post<{ Params: { campaignId: string } }>("/api/v1/campaigns/:campaignId/memory/story-context-preview", async request => {
+    const input = storyContextPreviewRequestSchema.parse(request.body);
+    if (input.query) safeTurnInput(input.query);
+    return storyPreview(await initialOwnerId(pool), uuidSchema.parse(request.params.campaignId), input);
+  });
 
   app.post<{ Params: { campaignId: string } }>("/api/v1/campaigns/:campaignId/memory/reindex", async (request, reply) => {
     const ownerUserId = await initialOwnerId(pool);

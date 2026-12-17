@@ -3,6 +3,7 @@ export { chronicleEmbeddingConfigPayload, chronicleMarkup, illustrationsMarkup, 
 import { mountAppShell } from "./app-shell-lifecycle";
 import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE, buildCurrentStateUpdate, campaignHidesGameData, createCampaignContinuityDraft, formatChronicleRetrievalAudit, hasCampaignContinuityChanges } from "@infinite-quest/client-core";
 import { createStoryMemoryApi } from "@infinite-quest/client-web";
+import { storyContextPreviewSchema, type StoryPlanSummary } from "@infinite-quest/contracts";
 import type { CampaignRuntimeStateResponse, CampaignRuntimeStateUpdate, CampaignSyncStatus, StoryMemorySettings } from "@infinite-quest/contracts";
 import { campaignApi, CampaignEditorApiError, loadCampaign, loadCampaigns, type CampaignSummary } from "./campaign-editor-api";
 import { CAMPAIGN_SECTIONS, CAMPAIGN_SECTION_LABELS, campaignEditorPath, campaignStateInspectorMarkup, escapeCampaignText, firstNarrationSentence, narrationCorrectionDialogMarkup, withCampaignActionState, type CampaignRoute, type CampaignSection } from "./campaign-editor-model";
@@ -27,6 +28,7 @@ const actionWorkingLabels: Record<string, string> = {
   "retry-turn": "Preparing retry…", "rebuild-turn-images": "Preparing rebuild…", "branch-turn": "Preparing branch…",
   "rewind-turn": "Preparing rewind…", "backfill-images": "Checking history…", "rebuild-images": "Checking history…",
   "preview-context": "Building preview…", "rebuild-memory": "Queueing rebuild…", "reindex-embeddings": "Queueing reindex…",
+  "preview-story": "Estimating Story context…",
   "preview-transfer": "Checking transfer…", "archive-campaign": "Archiving…", "delete-campaign": "Deleting…"
 };
 
@@ -37,7 +39,7 @@ export function buildRetryLatestGenerationRequest(action: string, idempotencyKey
     resolvedInputMode: "action" as const,
     inputModeSource: "explicit" as const,
     idempotencyKey,
-    context: { budgetTokens: 32_000, compression: "auto" as const, recentTurns: 8 },
+    context: {},
     expectedCurrentTurnNumber
   };
 }
@@ -90,6 +92,60 @@ function chronicleRetrievalAuditMarkup(audit: unknown): string {
     ...(presentation.fallback ? [["Fallback", presentation.fallback] as const] : [])
   ];
   return `<dl class="turn-chronicle-audit" aria-label="Chronicle retrieval">${rows.map(([label, detail]) => `<div><dt>${text(label)}</dt><dd>${text(detail)}</dd></div>`).join("")}</dl>`;
+}
+
+const numberLabel = (value: number | null) => value === null ? "Unavailable" : value.toLocaleString("en-US");
+const sectionLabel = (key: string) => text(key.replaceAll("_", " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase());
+
+function turnRanges(turns: number[]): string {
+  const ranges: number[][] = [];
+  for (const n of [...new Set(turns)].sort((a, b) => a - b)) {
+    const last = ranges.at(-1);
+    if (last && last.at(-1)! + 1 === n) last.push(n);
+    else ranges.push([n]);
+  }
+  return ranges.map(range => range.length > 1 ? `${range[0]}–${range.at(-1)}` : String(range[0])).join(", ") || "None";
+}
+
+function planMarkup(title: string, plan: StoryPlanSummary): string {
+  const pairs = (values: [string, string][]) => `<dl>${values.map(([label, value]) =>
+    `<div><dt>${text(label)}</dt><dd>${text(value)}</dd></div>`).join("")}</dl>`;
+  const amount = (used: number | null, limit: number | null) =>
+    `${numberLabel(used)}${limit === null ? "" : " / " + numberLabel(limit)}`;
+  return `<article><h4>${text(title)}</h4>
+    ${pairs([["Campaign tokens", amount(plan.contextTokens, plan.campaignBudget)], ["Writer input", amount(plan.writerTokens, plan.writerLimit)],
+      ["Reviewer input", plan.reviewerTokens === null && plan.reviewerLimit === null ? "Off or unavailable" : amount(plan.reviewerTokens, plan.reviewerLimit)],
+      ["Earlier narrations", turnRanges(plan.recentTurns)], ["Chronicle turns", turnRanges(plan.chronicleTurns)],
+      ["Ledger turns", turnRanges(plan.ledgerTurns)], ["Fact sources", turnRanges(plan.factTurns)]])}
+    <details><summary>Estimated tokens by section</summary>${pairs(plan.sections.map(s => [sectionLabel(s.name), numberLabel(s.tokens)]))}</details>
+    <details><summary>Coverage and omissions</summary>
+      ${pairs([["Directions in recent turns", numberLabel(plan.ledgerCovered)], ["Ledger over budget", numberLabel(plan.ledgerBudgetOmitted)],
+        ["Unread through turn", plan.unreadThrough ? numberLabel(plan.unreadThrough) : plan.gaps === null ? "Unavailable" : "None"],
+        ["Missing turns", numberLabel(plan.gaps)], ["Filtered directions", numberLabel(plan.filtered)], ["Oversized directions", numberLabel(plan.oversized)],
+        ["Protected facts omitted", numberLabel(plan.factsOmitted)], ["Chronicle omitted", numberLabel(plan.chronicleOmitted)],
+        ["Unexamined candidates", numberLabel(plan.unexamined)], ["Verified excerpts", numberLabel(plan.excerpts)]])}
+      <p>${plan.reasons.map(sectionLabel).join(" · ") || "No omission reasons recorded."}</p>
+    </details>
+    ${plan.retrieval ? chronicleRetrievalAuditMarkup(plan.retrieval) : "<p>Retrieval audit unavailable.</p>"}</article>`;
+}
+
+export function storyPreviewMarkup(value: unknown): string {
+  const { estimate, last, unavailable } = storyContextPreviewSchema.parse(value);
+  const cache = last?.cache;
+  const comparison = { adjacent_append: "Adjacent Story appends", route_changed: "Provider route changed",
+    model_changed: "Model changed", replacement: "Includes a replacement", retry_or_repair: "Includes a retry or repair",
+    worker_recovery: "Includes a recovered worker job", unavailable: "No comparable previous turn" };
+  return `${cache && last ? `<section class="story-cache"><h4>Turn ${last.turnNumber} · Writer prompt cache</h4>
+    <strong>${cache.reusePercent === null ? "Reuse unavailable" : cache.reusePercent + "% reused"}</strong>
+    <p>Input ${numberLabel(cache.inputTokens)} · Cache reads ${numberLabel(cache.cachedInputTokens)} · Cache writes ${numberLabel(cache.cacheWriteInputTokens)}</p>
+    <p>${comparison[cache.comparison]}${cache.elapsedSeconds === null ? "" : " · " + cache.elapsedSeconds + " seconds between submissions"}
+      ${cache.firstChange === "identical_prompt" ? " · Identical prompt" : cache.firstChange ? " · First change in " + sectionLabel(cache.firstChange) : ""}</p>
+    </section>` : "<p>No recorded writer request for this turn.</p>"}
+    <p>Token sizes are estimates. Routing, assessments and new campaign state can change the final selection.</p>
+    <div class="story-plan-comparison">
+      ${estimate ? planMarkup("Next turn estimate", estimate) : `<p>${text(unavailable ?? "Estimate unavailable.")}</p>`}
+      ${last?.plan ? planMarkup(`Turn ${last.turnNumber} · Sent to writer`, last.plan) : ""}
+    </div>`;
 }
 
 export function historyMarkup(value: JsonRecord, campaign: CampaignSummary): string {
@@ -276,7 +332,7 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
       if (disposed) return;
       chronicleConfig = config;
       reindexAvailable = canReindexChronicle(config, record(metrics.semanticHealth));
-      target.innerHTML = chronicleMarkup(metrics, config, [], true);
+      target.innerHTML = chronicleMarkup(metrics, config, [], true, campaign.storyContextBudgetTokens);
     }
     else if (route.section === "illustrations") target.innerHTML = illustrationsMarkup({},[],true);
     else if(route.section==="world-transfer") { const [world,response]=await Promise.all([campaignApi.general(`/api/v1/worlds/${encodeURIComponent(campaign.worldId)}`,controller.signal),campaignApi.general("/api/v1/worlds",controller.signal)]);const worlds=record(response).worlds;const targets=(Array.isArray(worlds)?worlds:[]).map(record).filter((candidate)=>candidate.id!==campaign!.worldId&&typeof candidate.latestVersionId==="string").map((candidate)=>({id:String(candidate.latestVersionId),label:`${String(candidate.title)} · Version ${String(candidate.latestVersionNumber)}`}));target.innerHTML=worldTransferMarkup(campaign,record(world),targets); }
@@ -340,6 +396,17 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
     }catch(error){const copy=form.id==="state-form"&&error instanceof CampaignEditorApiError&&error.status===409?"Current state changed while you were editing. Reload before saving; your draft is still available.":error instanceof Error?error.message:String(error);message(copy,true);if(form.id==="narration-correction-form"){const modalError=form.querySelector<HTMLElement>(".narration-correction-error");if(modalError){modalError.textContent=copy;modalError.hidden=false;}(form.elements.namedItem("narration") as HTMLTextAreaElement | null)?.focus();}}});
     target.addEventListener("click",async(event)=>{const clicked=(event.target as Element).closest<HTMLButtonElement>("button");if(!clicked)return;const dialogId=clicked.dataset.dialogClose;if(dialogId){target.querySelector<HTMLDialogElement>(`#${dialogId}`)?.close();return;}const button=clicked.matches("button[data-action]")?clicked:null;if(!button||!campaign)return;const activeCampaign=campaign;const action=button.dataset.action??"";const article=button.closest<HTMLElement>("article");const feedback=article?.querySelector<HTMLElement>(".turn-feedback");try{await withCampaignActionState(button,actionWorkingLabels[action]??"Working…",async()=>{const campaign=activeCampaign;
       if(action==="reload-current-state"){const form=button.closest<HTMLFormElement>("#state-form");if(stateSaveInFlight||stateReloadInFlight||stateGenerationLocked||!form)return;if(hasCurrentStateDraftChanges(form)&&!confirmAction("Discard unsaved current state changes and reload?"))return;const sessionId=stateSessionId;const base=stateBase;const editor=continuityEditor;if(!base||!editor)return;stateReloadInFlight=true;setStateFormBusy(form,true);editor.setDisabled(true);try{const [loadedState,sync]=await loadCurrentState();if(disposed||sessionId!==stateSessionId||stateBase!==base||continuityEditor!==editor)return;replaceCurrentStateEditor(target,loadedState,sync);message("Current campaign state reloaded.");}finally{if(!disposed&&sessionId===stateSessionId&&stateBase===base&&continuityEditor===editor){stateReloadInFlight=false;setStateFormBusy(form,false);editor.setDisabled(stateGenerationLocked||stateConflictLocked);}}return;}
+      if (action === "preview-story") {
+        const form = button.closest("form") as HTMLFormElement;
+        if (!form.reportValidity()) return;
+        const v = formObject(form);
+        const panel = form.querySelector<HTMLElement>("#story-context-report")!;
+        panel.replaceChildren();
+        const result = await campaignApi.post(campaign.id, "/memory/story-context-preview", {
+          budgetTokens: Number(v.budgetTokens), query: v.query, ...(v.turnNumber ? { turnNumber: Number(v.turnNumber) } : {})
+        });
+        if (!disposed && panel.isConnected) panel.innerHTML = storyPreviewMarkup(result);
+      }
       if(action==="preview-context"){const form=button.closest("form") as HTMLFormElement;const v=formObject(form);const q=new URLSearchParams({budgetTokens:v.budgetTokens,compression:v.compression,query:v.query,recentTurns:"8"});const result=await campaignApi.get(campaign.id,`/memory/context-preview?${q}`);root.querySelector("#context-preview")!.textContent=JSON.stringify(result,null,2);}
       if(action==="rebuild-memory"){await runChronicleOperation(target,async()=>{const queued=record(await campaignApi.post(campaign.id,"/memory/reindex"));await monitorAndRefreshChronicle(queued.jobId, "Chronicle rebuild");});}
       if(action==="reindex-embeddings"){await runChronicleOperation(target,async()=>{const queued=record(await campaignApi.post(campaign.id,"/memory/embeddings/reindex"));await monitorAndRefreshChronicle(queued.jobId, "Semantic Retrieval reindex");});}

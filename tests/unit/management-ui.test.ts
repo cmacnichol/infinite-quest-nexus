@@ -847,7 +847,8 @@ describe("Nexus management UI contracts", () => {
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
 
-    expect(panel.textContent).toContain("Preview only — does not change campaign settings.");
+    expect(panel.textContent).toContain("Compression and budget here apply only to this search.");
+    expect(panel.textContent).toContain("protecting the latest scene first");
     expect(panel.querySelector("#advancedRetrievalSettings #embeddingRetrievalImplementation")).not.toBeNull();
     expect(panel.querySelector("#advancedRetrievalSettings #embeddingRetrievalShadowEnabled")).not.toBeNull();
     expect(panel.querySelector("#advancedRetrievalSettings #embeddingDocumentPrefix")).not.toBeNull();

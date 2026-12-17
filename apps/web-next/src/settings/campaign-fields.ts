@@ -146,7 +146,25 @@ export function canReindexChronicle(config: JsonRecord, health: JsonRecord): boo
     && health.status !== "provider_unavailable";
 }
 
-export function chronicleMarkup(metrics: JsonRecord, config: JsonRecord, providers: ProviderSummary[], operationsOnly = false): string {
+function storyPreviewControls(budget: number): string {
+  return `<section class="chronicle-preview"><h3>Story context</h3>
+    <p>Estimate the next turn with the saved memory policy. The latest scene is protected. Higher memory levels can include two earlier turns when space allows.</p>
+    <div class="campaign-field-grid three">
+      ${field("Next direction", '<input name="query" maxlength="4000" placeholder="Enter a proposed action or scene">')}
+      ${field("Context budget", `<input name="budgetTokens" type="number" min="512" max="4000000" value="${text(budget)}">`)}
+      ${field("Compare with turn", '<input name="turnNumber" type="number" min="1" placeholder="Latest accepted">')}
+    </div>
+    <div class="story-preview-actions"><button type="button" class="primary-action" data-action="preview-story">Preview Story context</button>
+      <span>Uses saved settings. Semantic search may request a query embedding.</span></div>
+    <div id="story-context-report" aria-live="polite"></div>
+    <details><summary>Chronicle retrieval only</summary><p>Search using the direction and budget above. Compression applies only to this search.</p>
+      ${field("Compression", `<select name="compression">${["auto","full","balanced","compact","summary"].map(v=>option(v,v,"auto")).join("")}</select>`)}
+      <button type="button" data-action="preview-context">Preview retrieval</button>
+      <pre id="context-preview" tabindex="0">Run a search to inspect matching records.</pre>
+    </details></section>`;
+}
+
+export function chronicleMarkup(metrics: JsonRecord, config: JsonRecord, providers: ProviderSummary[], operationsOnly = false, budget = 32_000): string {
   const health = record(metrics.semanticHealth);
   const healthView = semanticRetrievalHealthView(health);
   const statusAttribute = healthView.status ? ` data-state="${healthView.status}"` : "";
@@ -164,7 +182,7 @@ export function chronicleMarkup(metrics: JsonRecord, config: JsonRecord, provide
     [metrics.memoryCount, "Chronicle memories"],
     [health.indexedMemories ?? metrics.embeddedMemories, "Current embeddings"]
   ].map(([value, label]) => `<div><strong>${text(value ?? "—")}</strong><span>${label}</span></div>`).join("");
-  return `<header class="campaign-section-heading"><h2>Chronicle</h2><p>Manage derived memory and preview the fiction-only context selected for generation.</p></header><div class="campaign-metrics chronicle-metrics">${metricsMarkup}</div><section class="chronicle-health"${statusAttribute} role="status" aria-live="polite" aria-atomic="true"><header><span class="chronicle-health-badge">${healthView.label}</span><div><h3>${healthView.label}</h3><p>${text(health.message ?? "Semantic Retrieval status is unavailable.")}</p></div></header><dl>${healthDetails.map(([label, value]) => `<div><dt>${text(label)}</dt><dd>${text(value)}</dd></div>`).join("")}</dl><p class="chronicle-availability-note">Chronicle local memory remains available when semantic retrieval is off.</p></section><form id="chronicle-form" class="campaign-form chronicle-form">${operationsOnly ? "" : chronicleFields(config,providers)}<section class="chronicle-preview"><h3>Context preview</h3><div class="campaign-field-grid three">${field("Budget tokens", `<input name="budgetTokens" type="number" min="512" value="32000">`)}${field("Compression", `<select name="compression">${["auto","full","balanced","compact","summary"].map(v=>option(v,v,"auto")).join("")}</select>`)}${field("Retrieval query", `<input name="query" maxlength="4000">`)}</div><pre id="context-preview" tabindex="0">Build a preview to inspect selected memory.</pre></section><div class="campaign-action-ledger chronicle-action-ledger"><button type="button" data-action="rebuild-memory" title="Reconstruct derived Chronicle memories from accepted turns and campaign state, then queue semantic indexing. Use only when memory is stale or inconsistent.">Rebuild memory</button><button type="button" data-action="reindex-embeddings" title="Re-run the legacy memory-vector embedding job using the saved provider and model. This does not save form changes or rebuild chunked vectors."${canReindexChronicle(config, health) ? "" : " disabled"}>Reindex Semantic Retrieval</button><button type="button" data-action="preview-context">Build context preview</button>${operationsOnly ? "" : '<button class="primary-action" type="submit" title="Save these Semantic Retrieval settings and queue the chunked vector index. Use this after changing the provider, model, prefixes, or retrieval implementation.">Save & index</button>'}</div></form>`;
+  return `<header class="campaign-section-heading"><h2>Chronicle</h2><p>Inspect memory, preview the next Story request and check provider cache usage.</p></header><div class="campaign-metrics chronicle-metrics">${metricsMarkup}</div><section class="chronicle-health"${statusAttribute} role="status" aria-live="polite" aria-atomic="true"><header><span class="chronicle-health-badge">${healthView.label}</span><div><h3>${healthView.label}</h3><p>${text(health.message ?? "Semantic Retrieval status is unavailable.")}</p></div></header><dl>${healthDetails.map(([label, value]) => `<div><dt>${text(label)}</dt><dd>${text(value)}</dd></div>`).join("")}</dl><p class="chronicle-availability-note">Chronicle local memory remains available when semantic retrieval is off.</p></section><form id="chronicle-form" class="campaign-form chronicle-form">${operationsOnly ? "" : chronicleFields(config,providers)}${storyPreviewControls(budget)}<div class="campaign-action-ledger chronicle-action-ledger"><button type="button" data-action="rebuild-memory" title="Reconstruct derived Chronicle memories from accepted turns and campaign state, then queue semantic indexing. Use only when memory is stale or inconsistent.">Rebuild memory</button><button type="button" data-action="reindex-embeddings" title="Re-run the legacy memory-vector embedding job using the saved provider and model. This does not save form changes or rebuild chunked vectors."${canReindexChronicle(config, health) ? "" : " disabled"}>Reindex Semantic Retrieval</button>${operationsOnly ? "" : '<button class="primary-action" type="submit" title="Save these Semantic Retrieval settings and queue the chunked vector index. Use this after changing the provider, model, prefixes, or retrieval implementation.">Save & index</button>'}</div></form>`;
 }
 
 

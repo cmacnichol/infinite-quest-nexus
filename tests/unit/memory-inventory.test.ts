@@ -69,11 +69,12 @@ describe("Chronicle inventory", () => {
     expect(inventory).not.toContain("TBD");
   });
 
-  it("enumerates the exact six memory handlers, generic Chronicle job read, and six generation callbacks", async () => {
+  it("enumerates the seven memory handlers, generic Chronicle job read, and six generation callbacks", async () => {
     const inventory = await readFile(fileURLToPath(inventoryUrl), "utf8");
     const memoryRoutes = [
       "GET /api/v1/campaigns/:campaignId/memory/metrics",
       "GET /api/v1/campaigns/:campaignId/memory/context-preview",
+      "POST /api/v1/campaigns/:campaignId/memory/story-context-preview",
       "POST /api/v1/campaigns/:campaignId/memory/reindex",
       "GET /api/v1/campaigns/:campaignId/memory/embedding-config",
       "PUT /api/v1/campaigns/:campaignId/memory/embedding-config",
@@ -88,7 +89,7 @@ describe("Chronicle inventory", () => {
       "accepted-turn fiction write"
     ];
 
-    expect(memoryRoutes).toHaveLength(6);
+    expect(memoryRoutes).toHaveLength(7);
     expect(callbacks).toHaveLength(6);
     for (const route of memoryRoutes) expect(inventory).toContain("`" + route + "`");
     for (const callback of callbacks) expect(inventory).toContain("`" + callback + "`");

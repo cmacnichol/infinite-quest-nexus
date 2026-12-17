@@ -2,6 +2,42 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { castPreviewPolicy } from "../../services/runtime/src/campaign-cast-context-preview.js";
 import { storyOnlyPromptSnapshot } from "../../packages/story-engine/src/story-only-prompt.js";
+import { compareWriterCache, firstChangedStorySection, writerCacheUsage } from "../../services/runtime/src/story-context-report.js";
+
+describe("writer usage and content-free comparison", () => {
+  it("counts cache reads and writes inside the input and distinguishes zero, invalid and absent reports", () => {
+    expect(writerCacheUsage({ inputTokens: 100, cachedInputTokens: 50, cacheWriteInputTokens: 20 })).toEqual({
+      inputTokens: 100, cachedInputTokens: 50, cacheWriteInputTokens: 20, reusePercent: 50 });
+    expect(writerCacheUsage({ inputTokens: 10, cachedInputTokens: 0 }).reusePercent).toBe(0);
+    for (const cachedInputTokens of [undefined, -1, 0.5, 11, "4"]) {
+      expect(writerCacheUsage({ inputTokens: 10, cachedInputTokens }).reusePercent).toBeNull();
+    }
+    expect(writerCacheUsage({ inputTokens: 10, cachedInputTokens: 9, cacheWriteInputTokens: 9 }).reusePercent).toBeNull();
+    expect(writerCacheUsage(undefined).inputTokens).toBeNull();
+  });
+  it("separates adjacent appends from changed routes, replacements, worker recovery and repairs", () => {
+    const previous = { turn: 1, operation: "append", time: new Date(1000), retry: false, recovered: false,
+      model: "model", route: "local", provider: "A", configuration: "same", hash: "", diagnostics: {},
+      body: "unknown", retrieval: null, usage: { inputTokens: 100, cachedInputTokens: 0 } };
+    const current = { ...previous, turn: 2, time: new Date(6000) };
+    expect(compareWriterCache(current, previous)).toMatchObject({ comparison: "adjacent_append", elapsedSeconds: 5, reusePercent: 0 });
+    expect(compareWriterCache({ ...current, route: "other" }, previous).comparison).toBe("route_changed");
+    expect(compareWriterCache({ ...current, model: "other" }, previous).comparison).toBe("model_changed");
+    expect(compareWriterCache(current, { ...previous, operation: "replace_latest" }).comparison).toBe("replacement");
+    expect(compareWriterCache({ ...current, recovered: true }, previous).comparison).toBe("worker_recovery");
+    expect(compareWriterCache({ ...current, retry: true }, previous).comparison).toBe("retry_or_repair");
+  });
+
+  it("finds the first changed serialized section for repeats, growing facts, and early edits", () => {
+    const body = (rules: string, facts: string[]) => JSON.stringify({ messages: [{ role: "system", content: "private" },
+      { role: "user", content: JSON.stringify({ authoritative_context: { authoritativeRules: rules, protectedFacts: facts } }) }] });
+    const original = body("A", ["B"]);
+    expect(firstChangedStorySection(original, original)).toBe("identical_prompt");
+    expect(firstChangedStorySection(original, body("A", ["B", "C"]))).toBe("protectedFacts");
+    expect(firstChangedStorySection(original, body("D", ["E"]))).toBe("authoritativeRules");
+    expect(firstChangedStorySection(original, "bad data")).toBeNull();
+  });
+});
 
 describe("cast context preview policy", () => {
   it("previews a Storyteller campaign's next turn under story-only-v2 with trackers dropped", () => {
