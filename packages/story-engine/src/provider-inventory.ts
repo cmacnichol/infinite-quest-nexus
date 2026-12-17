@@ -9,11 +9,13 @@ import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
 import { discoverOpenAiModels, openAiModelRows, textModelAdvisories } from "./providers/text/openai-responses-models.js";
 import { textWireDialect } from "./providers/text/wires.js";
+import { advertisedOutput } from "./model-outputs.js";
 
-/** Model inventory for text profiles, and the LM Studio load step that depends on it. */
+/** Model inventory and the LM Studio load step that depends on it. */
 
 export function inventoryRows(data: Record<string, any> | any[]): any[] {
-  return Array.isArray(data) ? data : Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
+  const rows = Array.isArray(data) ? data : Array.isArray(data?.models) ? data.models : Array.isArray(data?.data) ? data.data : [];
+  return rows.filter(row => row && typeof row === "object" && !Array.isArray(row));
 }
 
 /** A loaded instance may have a smaller usable window than the model maximum. */
@@ -107,31 +109,35 @@ function manifestModels(rows: unknown[], apiKey?: string): ModelInventoryItem[] 
       ...(Array.isArray(model.capabilities?.input_modalities) ? { inputModalities: model.capabilities.input_modalities } : {}),
       ...(Array.isArray(model.capabilities?.output_modalities) ? { outputModalities: model.capabilities.output_modalities } : {})
     };
-    return [{ ...item, ...modelAdvisories({ manifest }) }];
+    return [{ ...item, ...textModelAdvisories(model), ...modelAdvisories({ manifest }) }];
   });
 }
 
 export async function discoverModels(
   profile: TextProviderProfile,
   transport: ProviderTransport = defaultProviderTransport(),
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  role: "text" | "embedding" = "text"
 ): Promise<ModelInventoryItem[]> {
   const dialect = textWireDialect(profile.providerType, false);
   if (dialect === "anthropic_messages") return discoverAnthropicModels(profile, transport);
   if (dialect === "openai_responses") return discoverOpenAiModels(profile, transport);
-  if (profile.providerType === "openai_compatible") return inventoryItems(await openAiModelRows(profile, transport), true);
+  const forRole = (rows: Record<string, unknown>[]) => role === "embedding"
+    ? rows.filter(row => advertisedOutput(row, role) !== false) : rows;
+  if (profile.providerType === "openai_compatible") return inventoryItems(forRole(await openAiModelRows(profile, transport)), role === "text");
   const url = profile.providerType === "lmstudio"
     ? `${lmStudioRoot(profile.baseUrl)}/api/v1/models`
     : `${openAiRoot(profile.baseUrl)}/models${profile.providerType === "manifest" ? "?cost=true&capabilities=true" : ""}`;
   const data = await checkedJson(await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport, signal), profile, "model discovery", url);
-  const rows = inventoryRows(data);
+  const rows = forRole(inventoryRows(data));
   if (profile.providerType === "manifest") {
+    if (role === "embedding") return manifestModels(rows, profile.apiKey);
     return [
       { id: "auto", displayName: "Automatic routing", loaded: false, instanceId: "auto", contextLength: 0 },
       ...manifestModels(rows, profile.apiKey)
     ];
   }
-  const items = inventoryItems(rows, true);
+  const items = inventoryItems(rows, role === "text");
   if (profile.providerType !== "openrouter") return items;
   const byId = new Map(rows.map((row: any) => [String(row.id || row.key || ""), row]));
   return items.map((item) => {

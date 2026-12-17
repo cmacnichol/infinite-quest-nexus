@@ -134,6 +134,48 @@ function currentCoverage(model = "safe-model"): Capability {
   };
 }
 
+for (const mode of ["new", "saved"]) test(`Chronicle picker refresh preserves custom IDs for ${mode} providers`, async ({ page }) => {
+  const api = await installProviderApi(page);
+  if (mode === "saved") Object.assign(requiredAt(api.providers, 0, "provider"), {
+    providerType: "openai_compatible", providerRole: "embedding", defaultModel: "private-encoder"
+  });
+  let empty = false;
+  let failed = false;
+  await page.route(mode === "saved" ? "**/api/v1/providers/*/models?*" : "**/api/v1/providers/discover-models",
+    route => failed ? route.fulfill({ status: 502, json: {} }) : route.fulfill({ json: {
+      models: empty ? [] : [{ id: "encoder", displayName: "Embedding model" }]
+    } }));
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  const field = page.locator("#providerDefaultModel");
+  if (mode === "saved") {
+    await openTextAProviderEditor(page);
+  } else {
+    await page.locator("#newProviderButton").click();
+    await page.locator("#providerType").selectOption("openai_compatible");
+    await page.locator("#providerRole").selectOption("embedding");
+    await page.locator("#providerBaseUrl").fill("https://provider.invalid");
+    await field.click();
+    await page.locator("#providerCustomModel").fill("private-encoder");
+    await page.locator("#applyCustomProviderModel").click();
+  }
+  await field.click();
+  const dialog = page.locator("#providerModelDialog");
+  await expect(dialog.locator(".provider-model-choice")).toHaveText(/Embedding model/);
+  await captureEvidence(dialog, { path: `${screenshots}/embedding-${mode}.png` });
+  empty = true;
+  await dialog.locator("#refreshProviderModelDialog").click();
+  const status = dialog.locator("#providerModelPickerStatus");
+  await expect(status).toContainText("No compatible embedding models");
+  await expect(dialog.locator(".provider-model-choice")).toHaveCount(0);
+  await expect(dialog.locator("#providerCustomModel")).toBeEnabled();
+  await expect(field).toHaveValue("private-encoder");
+  await captureEvidence(dialog, { path: `${screenshots}/embedding-empty-${mode}.png` });
+  failed = true;
+  await dialog.locator("#refreshProviderModelDialog").click();
+  await expect(status).toContainText("inventory is unavailable");
+  await expect(field).toHaveValue("private-encoder");
+});
+
 test("V2 readiness and editor agree after an inventory check and a rejected refresh", async ({ page }) => {
   const api = await installProviderApi(page);
   const evidence = currentCoverage();
@@ -208,7 +250,7 @@ for (const width of [1280, 390]) test(`provider model groups keep retirement ind
   const manual = group("Unverified").getByRole("button", { name: /Custom gateway model/ });
   await expect(manual).toBeEnabled();
   await expect(manual).not.toContainText(/retired|retiring/i);
-  await expect(group("Incompatible").getByRole("button", { name: /Audio only/ })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: /Audio only/ })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Use custom ID" })).toBeVisible();
   expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await captureEvidence(page, { path: `test-results/provider-readiness-picker/operation-groups-${width}.png`, animations: "disabled" });

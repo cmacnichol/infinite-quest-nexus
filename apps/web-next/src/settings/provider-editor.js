@@ -1425,7 +1425,9 @@ export function mountProviderEditor(root, ports) {
       }, request.signal);
       if (request.signal.aborted || sequence !== responseFormatCapabilitySequence || identity !== responseFormatCapabilityIdentity()) return;
       if (!Array.isArray(result.models)) throw new Error("Invalid inventory");
-      discoveredProfileModels = result.models;
+      discoveredProfileModels = elements.providerRole.value === "text"
+        ? result.models.filter(model => !model.textOutputUnsupported)
+        : result.models;
       discoveredProfileModelsIdentity = identity;
       // Refresh evidence for the saved identity. Only an explicit choice changes the draft.
       const current = elements.providerDefaultModel.value.trim();
@@ -1573,6 +1575,7 @@ export function mountProviderEditor(root, ports) {
   }
   function inventoryMessage() {
     const count = discoveredProfileModels.length;
+    if (!count) return `No compatible ${elements.providerRole.value} models were listed. You can enter a custom model ID.`;
     const selected = elements.providerDefaultModel.value.trim();
     const unlisted = selected && !discoveredProfileModels.some(model => profileModelValue(model) === selected);
     return count + " model entr" + (count === 1 ? "y" : "ies") + " found."
@@ -1580,7 +1583,6 @@ export function mountProviderEditor(root, ports) {
   }
 
   function modelSupportGroup(model, value, current, now) {
-    if (model.textOutputUnsupported === true) return "Incompatible";
     if (!current || !model.responseFormatCapability) return "Unverified";
     const streaming = elements.providerStreaming.checked;
     const operation = elements.providerModelOperation.value;
@@ -1657,10 +1659,10 @@ export function mountProviderEditor(root, ports) {
     for (const group of groups.values()) {
       if (group.childElementCount > 1) elements.providerModelPickerList.append(group);
     }
-    if (!orderedModels.length) {
+    if (!orderedModels.length && discoveredModels.length) {
       const empty = document.createElement("p");
       empty.className = "muted";
-      empty.textContent = discoveredModels.length ? "No models match this filter." : "No endpoint models are available. Refresh the endpoint or enter a custom model ID.";
+      empty.textContent = "No models match this filter.";
       elements.providerModelPickerList.append(empty);
     }
   }
@@ -1673,7 +1675,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerModelDialogDescription.textContent = role === "image"
       ? "Only image-capable models are shown when the provider advertises modality data. Active models appear first."
       : role === "embedding"
-        ? "Only embedding models are shown when the provider offers a dedicated inventory. Active models appear first."
+        ? "Models with unknown capabilities are included. Active models appear first."
         : "Groups show structured output support for the selected operation. Active models appear first in each group.";
     elements.providerModelOperationField.hidden = role !== "text";
     elements.providerModelFilter.value = "";
