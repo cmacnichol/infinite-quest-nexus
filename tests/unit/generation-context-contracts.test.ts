@@ -133,6 +133,9 @@ describe("canonical private generation context", () => {
       finalTokens: { context: 3_000, writerRequest: 4_000, reviewerRequest: 2_000 }
     } as const;
     expect(context.historyCoverageDiagnosticsSchema.parse(diagnostic)).toEqual(diagnostic);
+    const retries = { ...diagnostic, candidates: { ...diagnostic.candidates, excerptTrialCount: 2, measuredOverflowCount: 1 } };
+    expect(context.historyCoverageDiagnosticsSchema.parse(retries)).toEqual(retries);
+    expect(context.historyCoverageDiagnosticsSchema.safeParse({ ...retries, candidates: { ...retries.candidates, measuredOverflowCount: -1 } }).success).toBe(false);
     const contextBounded = { ...diagnostic, limits: { ...diagnostic.limits, protectedFactMeasurements: null },
       facts: { ...diagnostic.facts, measurementLimit: null, measurementLimitHit: false } };
     expect(context.historyCoverageDiagnosticsSchema.parse(contextBounded)).toEqual(contextBounded);

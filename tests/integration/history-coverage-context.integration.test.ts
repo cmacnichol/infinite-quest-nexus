@@ -320,6 +320,51 @@ integration("history coverage intent authority", () => {
     process.stderr.write(`${JSON.stringify({ historyCoverageCompositionMetrics: { writerBytes: new TextEncoder().encode(planned.contextPlan.serializedRequest).byteLength, reviewerBytes: new TextEncoder().encode(review.body).byteLength, ledgerEntries: ledgerEvidence.length, measurementTrials: (planned.layerDiagnostics as any).ledgerReservation.measurementTrialCount, writerSerializations: (planned.layerDiagnostics as any).ledgerReservation.writerSerializationCount, reviewerSerializations: (planned.layerDiagnostics as any).ledgerReservation.reviewerSerializationCount } })}\n`);
   });
 
+  it("attaches only matching effective compass narration from the scoped accepted ledger", async () => {
+    const world = await pool.query<{ id: string }>("INSERT INTO worlds(owner_user_id,title) VALUES($1,'Harbor') RETURNING id", [ownerUserId]);
+    const version = await pool.query<{ id: string }>("INSERT INTO world_versions(owner_user_id,world_id,version_number,content) VALUES($1,$2,1,$3) RETURNING id",
+      [ownerUserId, world.rows[0]!.id, JSON.stringify({ rules: "Respect accepted outcomes." })]);
+    const worldVersionId = version.rows[0]!.id;
+    const campaign = await pool.query<{ id: string }>(`INSERT INTO campaigns(owner_user_id,world_version_id,title,active_turn_number,character_snapshot)
+      VALUES($1,$2,'Harbor',4,'{}'),($1,$2,'Other harbor',4,'{}') RETURNING id`, [ownerUserId, worldVersionId]);
+    const campaignId = campaign.rows[0]!.id;
+    for (const { id } of campaign.rows) {
+      await pool.query("INSERT INTO campaign_state(owner_user_id,campaign_id) VALUES($1,$2)", [ownerUserId, id]);
+      await pool.query(`INSERT INTO turns(owner_user_id,campaign_id,turn_number,input_mode,action,narration,state_snapshot_private)
+        VALUES($1,$2,1,'action','Take the compass.','Mira pockets it.','{}'), ($1,$2,2,'scene','Find the compass.','It is hidden.','{}'),
+              ($1,$2,3,'action','Inspect it.','It is silver.','{}'), ($1,$2,4,'action','Wait.','Time passes.','{}')`, [ownerUserId, id]);
+      await pool.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
+        SELECT $1,$2,id,1,$3,$4,'user_edit',$1 FROM turns WHERE campaign_id=$2 AND turn_number=1`,
+        [ownerUserId, id, id === campaignId ? "Mira leaves empty-handed." : "Other campaign.", sha256("Mira pockets it.")]);
+      await pool.query(`INSERT INTO chronicle_memories(owner_user_id,campaign_id,world_version_id,turn_id,memory_kind,ordinal,content,token_estimate,importance)
+        SELECT $1,$2,$3,id,'turn_fiction',turn_number,CASE turn_number WHEN 1 THEN $4 WHEN 2 THEN $5 ELSE $6 END,21,0.8
+        FROM turns WHERE campaign_id=$2 AND turn_number<4`, [ownerUserId, id, worldVersionId,
+        `Turn 1\nPlayer action: Take the compass.\nNarration: ${id === campaignId ? "Mira leaves empty-handed." : "Other campaign."}`,
+        "Turn 2\nStory Direction (intent): Find the compass.\nNarration: It is hidden.", "Turn 3\nPlayer action: Inspect it.\nNarration: Stale version."]);
+    }
+    const policy = defaultStoryMemoryPolicy("r3");
+    const storyMemoryPolicy = { policy, policyHash: storyMemoryPolicyHash(policy), contextProtocol: HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION,
+      castContext: true, promptProtocol: CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, providerConfigurationFingerprint: "a".repeat(64) } as const;
+    const scope = { ownerUserId, campaignId, worldVersionId, operationKind: "append" as const, expectedTurnNumber: 5, query: "compass", storyMemoryPolicy };
+    const authority = await withTransaction(pool, async (client) => {
+      const captured = await resolveGenerationAuthoritySnapshot(client, { ...scope, baseIdentityVersion: "generation-base-v4", captureStoryLedger: true, captureRecentWindow: true, recentWindowTurns: 11 });
+      return loadPostgresChronicleGenerationAuthorityContext(client, { ...scope, expectedBaseIdentity: captured.baseIdentity as never });
+    });
+    const unavailable = async (): Promise<never> => { throw new Error("No external provider expected."); };
+    const dependencies = { embeddings: { resolve: unavailable, load: unavailable, embed: unavailable, fingerprint: unavailable,
+      recordHealth: unavailable, recordCost: unavailable, logDiagnostic() {} } };
+    const read = (historyRevision: 1 | 2) => withTransaction(pool, (client) =>
+      loadPostgresChronicleGenerationCandidatesContext(client, { ...scope, historyRevision }, authority, dependencies));
+    const retrieved = await read(2);
+    expect(retrieved.candidates.find((record) => record.ordinal === 1)?.acceptedTurn).toEqual({
+      inputMode: "action", intent: "Take the compass.", acceptedNarration: "Mira leaves empty-handed." });
+    expect(retrieved.candidates.find((record) => record.ordinal === 2)?.acceptedTurn).toEqual({
+      inputMode: "scene", intent: "Find the compass.", acceptedNarration: "It is hidden." });
+    expect(retrieved.candidates.find((record) => record.ordinal === 3)?.acceptedTurn).toBeUndefined();
+    expect(JSON.stringify(retrieved.candidates)).not.toMatch(/Other campaign|Mira pockets it/u);
+    expect((await read(1)).candidates.every((candidate) => !candidate.acceptedTurn)).toBe(true);
+  });
+
   it("measures one captured authority through reservation, retrieval, and final serializer planning at every supported envelope", async () => {
     const world = await pool.query<{ id: string }>("INSERT INTO worlds(owner_user_id,title) VALUES($1,'Lease benchmark') RETURNING id", [ownerUserId]);
     const version = await pool.query<{ id: string }>("INSERT INTO world_versions(owner_user_id,world_id,version_number,content) VALUES($1,$2,1,$3) RETURNING id", [ownerUserId, world.rows[0]!.id,

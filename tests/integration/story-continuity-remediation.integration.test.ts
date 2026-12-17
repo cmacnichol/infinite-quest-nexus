@@ -1,4 +1,5 @@
 import { createServer, type Server } from "node:http";
+import { restoreGenerationRequestBodies, type GenerationOrchestrationState } from "../../packages/database/src/generation-execution-repository.js";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -232,20 +233,24 @@ integration("prompt-memory remediation composed workflow", () => {
     const continuityFacts = (authoritativeContext.currentContinuity as { canonicalFacts: Array<{ content: string }> }).canonicalFacts;
     expect(continuityFacts.some((fact) => fact.content === oldFact)).toBe(false);
     collectFactPaths(parsedUserContent, "user");
-    const persistedEvidence = await pool.query<{ primary_result: {
-      requestBody?: string; sentFactIds?: string[]; chronicleRetrieval?: { effectiveMode?: string; fallbackCode?: string };
-      contextDiagnostics?: { layers?: { history?: { version?: string; candidates?: { selectedCount?: number; fallbackReason?: string | null } } } };
-    }; manifest: { entries?: Array<{ canonicalFactId?: string | null; selectionGroup?: string; source?: { kind?: string } }> } }>(
-      "SELECT orchestration_private->'primaryResult' AS primary_result, orchestration_private->'sourceEvidenceManifest' AS manifest FROM generation_jobs WHERE id=$1", [first.id]);
+    const persistedEvidence = await pool.query<{ orchestration_private: GenerationOrchestrationState }>(
+      "SELECT orchestration_private FROM generation_jobs WHERE id=$1", [first.id]);
     expect(persistedEvidence.rows).toHaveLength(1);
-    const persistedResult = persistedEvidence.rows[0]!.primary_result;
+    const restored = restoreGenerationRequestBodies(persistedEvidence.rows[0]!.orchestration_private);
+    const persistedResult = restored.primaryResult!;
     expect(persistedResult.sentFactIds).toContain(oldFactId);
     expect(JSON.parse(persistedResult.requestBody!)).toEqual(writerRequest);
     expect(persistedResult.chronicleRetrieval).toMatchObject(LEXICAL_NO_PROVIDER_AUDIT);
-    expect(persistedResult.contextDiagnostics?.layers?.history?.version).toBe("history-coverage-diagnostics-v1");
-    // The fact, the turn that recorded it, and the summary all share words with the direction.
-    expect(persistedResult.contextDiagnostics?.layers?.history?.candidates).toMatchObject({ selectedCount: 3, fallbackReason: "semantic_not_configured" });
-    expect(persistedEvidence.rows[0]?.manifest.entries?.some((entry) => entry.canonicalFactId === oldFactId
+    // The turn and its supersedable fact survive. The current summary is already in continuity.
+    expect(authoritativeContext.currentContinuity).toMatchObject({ continuitySummary: "The archive inventory is recorded." });
+    expect(authoritativeContext.chronicle).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "turn_fiction", ordinal: oldFactRow.rows[0]!.turn_number }),
+      expect.objectContaining({ kind: "canonical_fact", ordinal: oldFactRow.rows[0]!.turn_number })
+    ]));
+    expect(persistedResult.contextDiagnostics).toMatchObject({ layers: { history: {
+      version: "history-coverage-diagnostics-v1", candidates: { selectedCount: 2, fallbackReason: "semantic_not_configured" }
+    } } });
+    expect(restored.sourceEvidenceManifest?.entries.some((entry) => entry.canonicalFactId === oldFactId
       && entry.source?.kind === "canonical_fact")).toBe(true);
     expect(factPaths).toHaveLength(1);
     expect(factPaths[0]).toMatch(/^user\.authoritative_context\.chronicle\[\d+\]\.content#1$/);

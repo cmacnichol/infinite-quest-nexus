@@ -143,11 +143,14 @@ export const generationRequestSchema = z.object({
   /** Who leads this turn. Omitted uses the server's default. A replacement ignores it and keeps the replaced turn's character. */
   pointOfViewCharacterId: z.uuid().optional(),
   context: z.object({
-    budgetTokens: z.coerce.number().int().min(512).max(4_000_000).default(32000),
-    compression: z.enum(["auto", "full", "balanced", "compact", "summary"]).default("auto"),
-    recentTurns: z.coerce.number().int().min(1).max(100).default(8),
+    /** @deprecated Only retained for old clients and replay fingerprints. The campaign owns the budget. */
+    budgetTokens: z.coerce.number().int().min(512).max(4_000_000).optional(),
+    /** @deprecated Generation requests whole records, then applies the frozen excerpt policy. */
+    compression: z.enum(["auto", "full", "balanced", "compact", "summary"]).optional(),
+    /** @deprecated The frozen Story Memory policy controls recent narration. */
+    recentTurns: z.coerce.number().int().min(1).max(100).optional(),
     modelContextWindowTokens: z.coerce.number().int().min(1024).max(4_000_000).optional()
-  }).default({ budgetTokens: 32000, compression: "auto", recentTurns: 8 })
+  }).default({})
 }).superRefine((value, context) => {
   if (value.model && value.textSelection && value.model !== selectionCompatibilityId(value.textSelection)) {
     context.addIssue({ code: "custom", path: ["textSelection"], message: "model and textSelection contradict each other." });

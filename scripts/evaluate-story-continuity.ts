@@ -1,4 +1,5 @@
 import { privateContinuityArtifactPath } from "./lib/private-continuity-artifact.js";
+import type { GenerationOrchestrationState } from "../packages/database/src/generation-execution-repository.js";
 import { tmpdir } from "node:os";
 import { mkdir, mkdtemp, open, readFile, unlink, rmdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -74,24 +75,25 @@ export async function main(): Promise<void> {
     const artifactPath = await resolvePrivateArtifactPath(directory, runId);
     const inputUsdPerMillion = Number(requiredArgument("--input-usd-per-million"));
     const outputUsdPerMillion = Number(requiredArgument("--output-usd-per-million"));
-    const [{ loadRuntimeConfig }, { createDatabasePool, initialOwnerId }, { createWorkerProviderApplicationComposition }, { createProviderTransport }, { createProviderNetworkPolicy }, { evaluateLiveCopiedRequest }] = await Promise.all([
+    const [{ loadRuntimeConfig }, { createDatabasePool, initialOwnerId }, { createWorkerProviderApplicationComposition }, { createProviderTransport }, { createProviderNetworkPolicy }, { evaluateLiveCopiedRequest }, { restoreGenerationRequestBodies }] = await Promise.all([
       import("../packages/database/src/config.js"), import("../packages/database/src/pool.js"),
       import("../services/runtime/src/provider-application-composition.js"), import("../packages/story-engine/src/provider-transport.js"),
-      import("../packages/security/src/provider-network-policy.js"), import("./lib/live-continuity-evaluator.js")
+      import("../packages/security/src/provider-network-policy.js"), import("./lib/live-continuity-evaluator.js"),
+      import("../packages/database/src/generation-execution-repository.js")
     ]);
     const runtime = loadRuntimeConfig();
     const pool = createDatabasePool(runtime.databaseUrl, 2);
     const transport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: runtime.security.providerNetworkAllowlist }) });
     try {
       const owner = await initialOwnerId(pool);
-      const rows = await pool.query<{ orchestration_private: { validatedMainDraft?: { campaignId: string; providerId: string; providerModel: string; requestBody: string; requestPayloadHash: string } } }>(
+      const rows = await pool.query<{ orchestration_private: GenerationOrchestrationState }>(
         `SELECT job.orchestration_private FROM generation_jobs job
          JOIN campaigns copied ON copied.id=job.campaign_id AND copied.owner_user_id=job.owner_user_id
          JOIN campaigns source ON source.id=$3 AND source.owner_user_id=copied.owner_user_id
          WHERE job.id=$1 AND job.campaign_id=$2 AND job.owner_user_id=$4 AND job.status='completed'
            AND copied.id<>source.id AND copied.world_version_id=source.world_version_id`,
         [generationJobId, configuration.copiedCampaignId, configuration.sourceCampaignId, owner]);
-      const saved = rows.rows[0]?.orchestration_private.validatedMainDraft;
+      const saved = rows.rows[0] && restoreGenerationRequestBodies(rows.rows[0].orchestration_private).validatedMainDraft;
       if (!saved) throw new Error("A completed, self-contained generation from the authorized copied campaign is required.");
       const providers = createWorkerProviderApplicationComposition(pool, { credentialSecret: runtime.credentialEncryptionKey, transport });
       const provider = await providers.generation.execution.text({ ownerUserId: owner }, configuration.providerId, "text", configuration.providerModel);

@@ -197,6 +197,8 @@ export function bindManifestToProducingRequest(value: GenerationEvidenceManifest
     } catch { /* Non-authority user messages cannot establish evidence. */ }
   }
   const authority = envelope?.authoritative_context ?? envelope?.protected_fiction_safe_base_authority;
+  const typedHistory = manifest.version === "generation-evidence-v2";
+  const authorityHash = typedHistory && authority ? sha256Hex(canonicalEvidenceJson(authority)) : null;
   const pointer = (source: unknown, path: string): unknown => {
     let current = source;
     for (const raw of path === "" ? [] : path.slice(1).split("/")) {
@@ -211,15 +213,21 @@ export function bindManifestToProducingRequest(value: GenerationEvidenceManifest
     const repairEvidence = Array.isArray(envelope?.protected_authority)
       ? envelope.protected_authority.find((candidate) => candidate && typeof candidate === "object" && Reflect.get(candidate, "id") === entry.id) as Record<string, unknown> | undefined
       : undefined;
-    if (repairEvidence) field = repairEvidence.content;
+    if (repairEvidence) {
+      if (!typedHistory || (repairEvidence.role === entry.semanticRole && repairEvidence.form === entry.form)) field = repairEvidence.content;
+    }
     else if (entry.selectionGroup === "direction") field = envelope?.direction ?? pointer(envelope, "/current_turn_input/text") ?? envelope?.original_player_action ?? envelope?.player_action;
     else if (entry.selectionGroup === "world") {
       const references = pointer(authority, "/worldReferences");
       field = Array.isArray(references) ? references.find((item) => item.sourceId === entry.source.id && item.sourcePath === entry.sourcePath)?.content : undefined;
     } else if (entry.form === "excerpt") {
       const chronicle = pointer(authority, "/chronicle");
-      field = Array.isArray(chronicle) ? chronicle.find((item) => (item.turnId ?? item.id) === entry.source.id && item.sourceHash === entry.source.contentHash)?.content : undefined;
-    } else field = pointer(authority, entry.sourcePath);
+      field = Array.isArray(chronicle) ? chronicle.find((item) => (item.turnId ?? item.id) === entry.source.id && item.sourceHash === entry.source.contentHash
+        && (!typedHistory || (item.contentRole === "accepted_narration" && item.evidenceForm === "excerpt" && item.sourceSpans
+          && canonicalEvidenceJson(item.sourceSpans) === canonicalEvidenceJson(entry.spans))))?.content : undefined;
+    } else if (!typedHistory || entry.selectionGroup !== "retrieved" || entry.source.contentHash === authorityHash) {
+      field = pointer(authority, entry.sourcePath);
+    }
     if (field === undefined || (typeof field === "string" ? field : canonicalEvidenceJson(field)) !== entry.content) throw Object.assign(new Error("Final producing request does not retain selected source evidence."), { code: "continuity_review_unavailable" });
   }
   const rebound = { ...manifest, producingRequestHash: sha256Hex(requestBody) };

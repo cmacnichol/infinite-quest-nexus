@@ -2,6 +2,7 @@ import { manifestRoutingSchema } from "../../../packages/contracts/src/manifest-
 import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
 import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
+import { readFrozenHistoryRevision } from "../../../packages/application/src/memory/generation-context.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
@@ -942,6 +943,38 @@ function assertActiveGenerationUpdate(changed: boolean, action: string): void {
       code: "generation_cancelled"
     });
   }
+}
+
+/** Fixed-envelope reservation shared by Story and the prospective preview. */
+export function storyRetrievalBudget(effectiveStorySystemPrompt: string, safeAction: string, storyLength: StoryLengthWordRange,
+  inputMode: "action" | "scene", hasFrozenStoryMemoryPolicy: boolean, route: TextExecutionRouteBasis | undefined,
+  effectiveContextWindow: number, inputTokenLimit: number, configuredCampaignContextBudget: number) {
+  const emptyPromptContext = { worldCanon: {}, campaignCanon: {}, chronicle: [], currentScene: null };
+  const fixedPromptEnvelope = estimateStoryTokens(effectiveStorySystemPrompt)
+    + estimateStoryTokens((hasFrozenStoryMemoryPolicy ? buildStoryMemoryUserPrompt : buildStoryUserPrompt)(
+      emptyPromptContext,
+      safeAction,
+      false,
+      [],
+      storyLength,
+      inputMode
+    ))
+    + 1024;
+  // A v2 remote-injected preset route omits the preset text from the plan
+  // prompt (OpenRouter adds it server-side), so it must be added back here
+  // to keep the Chronicle/context budget honest about the real transport size.
+  const remotePresetTokens = route
+    && presetPromptInjectedRemotely(route)
+    ? estimateStoryTokens(route.presetSystemPrompt) : 0;
+  if (inputTokenLimit - (fixedPromptEnvelope + remotePresetTokens) < 512) {
+    throw Object.assign(new Error(
+      `The provider context window (${effectiveContextWindow}) cannot fit the configured output reserve (${effectiveContextWindow - inputTokenLimit}) and story prompt envelope.`
+    ), { code: "context_budget_invalid" });
+  }
+  return Math.max(512, Math.min(
+    configuredCampaignContextBudget,
+    inputTokenLimit - (fixedPromptEnvelope + remotePresetTokens)
+  ));
 }
 
 function safeTurnInput(value: string): string {
@@ -2227,6 +2260,7 @@ async function executeLoadedGeneration(
   let needsNewerBinary: boolean;
   let frozenPointOfView: { characterId: string | null } | null = null;
   let contextLayout: GenerationContextLayout | null = null;
+  let historyRevision: 1 | 2 = 1;
   let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
   let cacheMarkerModel: string | null = null;
   let promptCacheLifetime: "5m" | null = null;
@@ -2238,6 +2272,7 @@ async function executeLoadedGeneration(
     const markers = { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot, baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView };
     needsNewerBinary = generationJobNeedsNewerBinary(markers);
     if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
+    if (!needsNewerBinary) historyRevision = readFrozenHistoryRevision(job.context_options, frozenStoryMemoryPolicySnapshot);
     if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
     if (!needsNewerBinary) cacheMarkerModel = readFrozenCacheMarkerModel(job.context_options);
     if (!needsNewerBinary && dialectRevision >= 6) frozenEffort = readFrozenReasoningEffort(job.context_options);
@@ -2672,7 +2707,6 @@ async function executeLoadedGeneration(
       const storyLength = snapshottedStoryLength(job.context_options);
       const effectiveContextWindow = effectiveContextWindowTokens(provider, job);
       const inputTokenLimit = effectiveContextWindow - effectiveMaxOutputTokens(provider, job);
-      const emptyPromptContext = { worldCanon: {}, campaignCanon: {}, chronicle: [], currentScene: null };
       const baseStorySystemPrompt = collaborators.promptFromSnapshot(job.prompt_snapshot, "story_system");
       const composedWriterSystemPrompt = composeEffectiveStorySystemPrompt({
         writerPrompt: baseStorySystemPrompt,
@@ -2686,33 +2720,10 @@ async function executeLoadedGeneration(
       // Chronicle/context budget rather than causing a late transport overflow.
       const storyTextExecutionPlan = deriveCampaignTextExecutionPlan(job, storyBaseSystemPrompt);
       const storySystemPrompt = storyBaseSystemPrompt;
-      const effectiveStorySystemPrompt = storyTextExecutionPlan?.prompt ?? storyBaseSystemPrompt;
-      const fixedPromptEnvelope = estimateStoryTokens(effectiveStorySystemPrompt)
-        + estimateStoryTokens((hasFrozenStoryMemoryPolicy ? buildStoryMemoryUserPrompt : buildStoryUserPrompt)(
-          emptyPromptContext,
-          safeAction,
-          false,
-          [],
-          storyLength,
-          job.resolved_input_mode
-        ))
-        + 1024;
-      // A v2 remote-injected preset route omits the preset text from the plan
-      // prompt (OpenRouter adds it server-side), so it must be added back here
-      // to keep the Chronicle/context budget honest about the real transport size.
-      const remotePresetTokens = job.orchestration_private?.textExecutionRouteBasis
-        && presetPromptInjectedRemotely(job.orchestration_private.textExecutionRouteBasis)
-        ? estimateStoryTokens(job.orchestration_private.textExecutionRouteBasis.presetSystemPrompt) : 0;
-      if (inputTokenLimit - (fixedPromptEnvelope + remotePresetTokens) < 512) {
-        throw Object.assign(new Error(
-          `The provider context window (${effectiveContextWindow}) cannot fit the configured output reserve (${effectiveMaxOutputTokens(provider, job)}) and story prompt envelope.`
-        ), { code: "context_budget_invalid" });
-      }
       const configuredCampaignContextBudget = Number(job.context_options.budgetTokens || 32000);
-      const safeContextBudget = Math.max(512, Math.min(
-        configuredCampaignContextBudget,
-        inputTokenLimit - (fixedPromptEnvelope + remotePresetTokens)
-      ));
+      const safeContextBudget = storyRetrievalBudget(storyTextExecutionPlan?.prompt ?? storyBaseSystemPrompt,
+        safeAction, storyLength, job.resolved_input_mode, hasFrozenStoryMemoryPolicy, job.orchestration_private?.textExecutionRouteBasis,
+        effectiveContextWindow, inputTokenLimit, configuredCampaignContextBudget);
       return {
         safeAction,
         storyLength,
@@ -2740,6 +2751,7 @@ async function executeLoadedGeneration(
     // The authority read owns both scope verification and ranked candidates.
     // Do not select or mutate a public preview for provider work.
     const generationMemoryScope = {
+        ...(historyRevision === 2 ? { historyRevision } : {}),
         ownerUserId: job.owner_user_id,
         campaignId: job.campaign_id,
         worldVersionId: job.world_version_id ?? "",
@@ -3003,7 +3015,7 @@ async function executeLoadedGeneration(
             : undefined,
           frozenStoryMemoryPolicySnapshot?.contextProtocol,
           storytellerTrackersInactive(generationPolicy),
-          contextLayout
+          contextLayout, historyRevision
         );
         const reservation = {
           recentTurnIds: reservationPlan.promptContext.recentTurns?.map((turn) => turn.sourceId) ?? [],
@@ -3052,7 +3064,7 @@ async function executeLoadedGeneration(
           : undefined,
         frozenStoryMemoryPolicySnapshot?.contextProtocol,
         storytellerTrackersInactive(generationPolicy),
-        contextLayout
+        contextLayout, historyRevision
       );
       promptContext = planned.promptContext;
       const { storyInput, contextPlan } = planned;
@@ -3079,7 +3091,10 @@ async function executeLoadedGeneration(
         contextTokens: contextPlan.contextTokens,
         requestTokens: contextPlan.requestTokens
       };
-      const storyMemoryDefaults = {
+      const storyMemoryDefaults = planned.continuityDefaults ? {
+        ...inputs.storyMemoryDefaults,
+        ...planned.continuityDefaults
+      } : {
         ...storyMemoryDefaultsFromContext(promptContext),
         ...inputs.storyMemoryDefaults
       };

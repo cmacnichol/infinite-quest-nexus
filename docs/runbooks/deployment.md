@@ -321,6 +321,34 @@ compatible worker claims new-policy work.
 
 Image retries remain independent of story generation in every deployment mode. Exhausting image attempts leaves the accepted narration and campaign state intact; retry or disable the image provider without rerunning the narration job.
 
+## Writer checkpoint rollout and rollback
+
+The private generation checkpoint can store the writer body once in
+`primaryReservation.requestBody`. A matching `primaryResult` or
+`validatedMainDraft` uses `requestBodyRef` set to `primaryReservation.v1`.
+No SQL migration or historical rewrite is required. The worker and the private
+continuity evaluator read both inline and referenced requests.
+
+Stop intake and drain old workers before starting writers that save references.
+Deploy the compatible API, workers and audit tools together. Resume intake after
+checking that all workers can read both forms. The following query counts
+affected jobs without displaying request content.
+
+```sql
+SELECT status, count(*) AS referenced_jobs
+FROM generation_jobs
+WHERE orchestration_private->'primaryResult' ? 'requestBodyRef'
+   OR orchestration_private->'validatedMainDraft' ? 'requestBodyRef'
+GROUP BY status;
+```
+
+For rollback, retain the compatible checkpoint reader on every worker that can
+resume a referenced job and on tools that audit completed jobs. Older readers
+cannot replay these checkpoints. Keep the original rows and attempt evidence
+intact. If a binding fails, investigate `generation_checkpoint_incompatible`
+using the saved hashes and provider configuration. Rebuilding a prompt from
+current campaign state cannot establish the original request bytes.
+
 ## Continuity-review reliability rollout and rollback
 
 Do not enable a continuity-review execution policy or its automatic fallback until deterministic workflow, real-PostgreSQL, browser, and authorized live-review canary evidence are separately recorded. Start with copied-campaign canaries and verify the frozen preset/model identity, response contract, budget, evidence identity, verdict, candidate preservation, accepted-state commit, next-turn replay, cost, and latency.
@@ -635,6 +663,8 @@ Phase 9c removes the old copy of the Starting Character's profile. Nothing chang
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
 
 ## Stable-prefix story context rollback boundary
+
+For [history revision 2](../architecture/0054-story-history-packing-and-evidence.md), deploy compatible API and worker readers together. The query below also includes every new revision 2 job. Older workers ignore the new marker and cannot safely resume the revised evidence manifest. Drain or explicitly discard unfinished work before reverting. Keep referenced checkpoints on readers that understand the reservation reference.
 
 From this release, new jobs with history coverage send their context in a new order and store it as `context_options.contextLayout`. The content does not change. It adds no migration and no setting. Jobs that were queued before the upgrade finish in the original order.
 

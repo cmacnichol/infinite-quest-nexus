@@ -92,9 +92,10 @@ export interface MemoryGenerationTransactionPort {
     database: MemoryTransactionContext,
     scope: CampaignWorldVersionMemoryScope,
   ): Promise<string | null>;
+  /** The caller may own a single best-effort enqueue after all writes in this transaction. */
   rebuildCampaignMemories(
     database: MemoryTransactionContext,
-    scope: CampaignWorldVersionMemoryScope,
+    scope: CampaignWorldVersionMemoryScope & Readonly<{ chunkIndex?: "caller" }>,
   ): Promise<number>;
   storeDerivedTurnMemories(
     database: MemoryTransactionContext,
@@ -102,7 +103,7 @@ export interface MemoryGenerationTransactionPort {
   ): Promise<void>;
   writeAcceptedTurnFiction(
     database: MemoryTransactionContext,
-    scope: AcceptedTurnFictionScope,
+    scope: AcceptedTurnFictionScope & Readonly<{ chunkIndex?: "caller" }>,
   ): Promise<void>;
 }
 

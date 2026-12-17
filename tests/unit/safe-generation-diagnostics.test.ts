@@ -94,12 +94,22 @@ describe("safe public generation diagnostics", () => {
   it("reduces private planning layers to fixed counts and reason codes", () => {
     const privateId = "PRIVATE_EXCERPT_AND_SOURCE_ID";
     const safe = projectSafeGenerationContextDiagnostic({
-      layers: { recent: { target: 3, included: 1, firstGapReason: "recent_gap" }, duplicateSourceCount: 2, components: { rules: 120 }, excerptsComplete: 2, excerptsPartial: 1, sourceValidationFailures: 1, omitted: [{ id: privateId, reason: "context_limit" }],
+      layers: { recent: { target: 3, included: 1, firstGapReason: "recent_gap" }, duplicateSourceCount: 2, components: { rules: 120 }, excerptsComplete: 2, excerptsPartial: 1, sourceValidationFailures: 1,
+        omitted: [{ id: privateId, reason: "context_limit" }, { id: privateId, reason: "serializer_guard" }],
         history: { version: "history-coverage-diagnostics-v1", sourceId: privateId, content: "PRIVATE_HISTORY_CANARY" } },
       worldReferenceOmissions: { unrecognizedRecordCount: 1, missingEndpointCount: 2, entityCapCount: 3 }
     });
-    expect(safe).toMatchObject({ reasonCodes: expect.arrayContaining(["recent_gap", "context_limit", "unsupported_world_shape", "duplicate_source", "source_validation_failed"]), counts: { authorityComponents: 1, optionalEvidenceOmitted: 1, excerptsComplete: 2, excerptsPartial: 1, sourceValidationFailures: 1, worldReferencesOmitted: 6 } });
-    expect(JSON.stringify(safe)).not.toMatch(/PRIVATE_EXCERPT_AND_SOURCE_ID|PRIVATE_HISTORY_CANARY/);
+    expect(safe).toMatchObject({ reasonCodes: expect.arrayContaining(["recent_gap", "context_limit", "unsupported_world_shape", "duplicate_source", "source_validation_failed"]), counts: { authorityComponents: 1, optionalEvidenceOmitted: 2, excerptsComplete: 2, excerptsPartial: 1, sourceValidationFailures: 1, worldReferencesOmitted: 6 } });
+    expect(JSON.stringify(safe)).not.toMatch(/PRIVATE_EXCERPT_AND_SOURCE_ID|PRIVATE_HISTORY_CANARY|serializer_guard/);
+  });
+
+  it("reports corrected ledger coverage without interpreting the overlapping counts from older jobs", () => {
+    const project = (ledger: object) => projectSafeGenerationContextDiagnostic({ layers: { history: { ledger } } });
+    const old = { sentCount: 25, coveredByRecentCount: 2, omittedCount: 2, privateText: "PRIVATE" };
+    expect(project(old).counts).toBeUndefined();
+    expect(project({ ...old, omittedCount: 0, missingTurnCount: 1, filteredDirectionCount: 2, oversizedDirectionCount: 3,
+      unreadThroughTurn: 40 }).counts).toEqual({ ledgerSent: 25, ledgerCoveredByRecent: 2, ledgerBudgetOmitted: 0,
+      ledgerMissing: 1, ledgerFiltered: 2, ledgerOversized: 3, ledgerUnreadThroughTurn: 40 });
   });
 
   it("renders only allowlisted protected component estimates", () => {

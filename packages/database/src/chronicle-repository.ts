@@ -29,6 +29,7 @@ import type { ChronicleProductionRankFusionProfile } from "../../domain/src/chro
 import {
   CHRONICLE_EMBEDDING_PROTOCOL_VERSION,
   buildAcceptedTurnFictionMemory,
+  openThreadFictionDocument,
   buildCanonicalChronicleFacts,
   chronicleContentHash,
   modelAwareEmbeddingPrefixes,
@@ -428,7 +429,7 @@ async function storeDerivedMemories(
     }
   }
   if (threads.length) {
-    const content = [`Open story threads after turn ${scope.ordinal}`, ...threads.map((thread) => `- ${thread}`)].join("\n");
+    const content = openThreadFictionDocument(threads, scope.ordinal);
     const entities = resolveEntityMetadata(content, entityCatalog);
     await client.query(
       `INSERT INTO chronicle_memories (
@@ -738,7 +739,7 @@ export function createPostgresChronicleGenerationTransactionPort(
     async writeAcceptedTurnFiction(database, scope) {
       const client = transactionClient(database);
       await writeAcceptedFiction(client, scope);
-      await enqueueDerivedChunkIndex(client, scope);
+      if (scope.chunkIndex !== "caller") await enqueueDerivedChunkIndex(client, scope);
     },
     async storeDerivedTurnMemories(database, scope) {
       await storeDerivedMemories(transactionClient(database), scope);
@@ -746,7 +747,7 @@ export function createPostgresChronicleGenerationTransactionPort(
     async rebuildCampaignMemories(database, scope) {
       const client = transactionClient(database);
       const rebuilt = await rebuildMemories(client, scope);
-      await enqueueDerivedChunkIndex(client, scope);
+      if (scope.chunkIndex !== "caller") await enqueueDerivedChunkIndex(client, scope);
       return rebuilt;
     },
     async buildContextPreview(database, scope) {

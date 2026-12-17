@@ -62,15 +62,22 @@ export function splitStorySourceSpans(source: string, targetTokens: number, over
 }
 
 /** Expands certified hits to complete sentences plus adjacent context, never synthetic prose. */
-export function selectVerifiedNarrativeExcerpt(source: string, hits: readonly StorySourceSpan[]): Readonly<{
+export function selectVerifiedNarrativeExcerpt(source: string, hits: readonly StorySourceSpan[], acceptedNarration?: string): Readonly<{
   normalizationVersion: typeof STORY_EVIDENCE_NORMALIZATION_VERSION; sourceHash: string;
   spans: readonly Readonly<{ start: number; end: number }>[]; content: string;
 }> | null {
   if (!hits.length || hits.some((span) => !verifyStoryEvidenceSpan(source, span, source.slice(span.start, span.end)))) return null;
-  const sentences = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(source)]
-    .map((sentence) => ({ start: sentence.index, end: sentence.index + sentence.segment.length }));
-  const expanded = hits.map((hit) => {
-    const first = sentences.findIndex((sentence) => sentence.end > hit.start);
+  // Verify the complete typed suffix before clipping mixed chunks. A direction
+  // may contain a second "Narration:" label, so searching for a marker is unsafe.
+  const narration = acceptedNarration === undefined ? source : normalizeStoryEvidenceSource(acceptedNarration);
+  if (acceptedNarration !== undefined && (!narration || !source.endsWith(`Narration: ${narration}`))) return null;
+  const offset = source.length - narration.length;
+  const narrativeHits = hits.filter((hit) => hit.end > offset);
+  if (!narrativeHits.length) return null;
+  const sentences = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(narration)]
+    .map((sentence) => ({ start: offset + sentence.index, end: offset + sentence.index + sentence.segment.length }));
+  const expanded = narrativeHits.map((hit) => {
+    const first = sentences.findIndex((sentence) => sentence.end > Math.max(offset, hit.start));
     const last = sentences.findLastIndex((sentence) => sentence.start < hit.end);
     return { start: sentences[Math.max(0, first - 1)]!.start, end: sentences[Math.min(sentences.length - 1, last + 1)]!.end };
   }).sort((a, b) => a.start - b.start || a.end - b.end);

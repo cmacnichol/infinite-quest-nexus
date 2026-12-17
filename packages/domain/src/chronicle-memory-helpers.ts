@@ -140,6 +140,35 @@ export function buildChronicleEntityCatalog(input: EntityCatalogInput): EntityRe
   return buildScopedEntityCatalog(input);
 }
 
+export function openThreadFictionDocument(threads: readonly string[], ordinal: number): string {
+  return [`Open story threads after turn ${ordinal}`, ...threads.map((thread) => `- ${thread}`)].join("\n");
+}
+
+export function acceptedTurnFictionDocument(
+  turn: Readonly<{ inputMode: "action" | "scene"; intent: string; acceptedNarration: string }>, ordinal: number
+): string {
+  return [
+    `Turn ${ordinal}`,
+    turn.intent ? `${turn.inputMode === "scene" ? "Story Direction (intent)" : "Player action"}: ${turn.intent}` : "",
+    turn.acceptedNarration ? `Narration: ${turn.acceptedNarration}` : ""
+  ].filter(Boolean).join("\n");
+}
+
+/** Reuse the indexer's field boundaries. A direction can itself contain a narration label. */
+export function acceptedTurnFictionSource(turn: Readonly<{ action: unknown; narration: unknown; inputMode?: unknown }>) {
+  const bracketedAction = stripBracketedMechanics(typeof turn.action === "string" ? turn.action.trim() : "");
+  const bracketedNarration = stripBracketedMechanics(typeof turn.narration === "string" ? turn.narration.trim() : "");
+  const action = stripMechanicsLeakage(bracketedAction.text);
+  const narration = stripMechanicsLeakage(bracketedNarration.text);
+  return {
+    acceptedTurn: { inputMode: turn.inputMode === "scene" ? "scene" as const : "action" as const, intent: action.text, acceptedNarration: narration.text },
+    sanitized: action.changed || narration.changed
+      || bracketedAction.removedSegments > 0 || bracketedNarration.removedSegments > 0,
+    removedMechanicsSegments: action.removedSegments + narration.removedSegments
+      + bracketedAction.removedSegments + bracketedNarration.removedSegments
+  };
+}
+
 export function buildAcceptedTurnFictionMemory(
   turn: Readonly<{ accepted: boolean; action: unknown; narration: unknown }> & Record<string, unknown>,
   ordinal: number
@@ -151,23 +180,14 @@ export function buildAcceptedTurnFictionMemory(
   removedMechanicsSegments: number;
 }> | null {
   if (!turn.accepted) return null;
-  const bracketedAction = stripBracketedMechanics(typeof turn.action === "string" ? turn.action.trim() : "");
-  const bracketedNarration = stripBracketedMechanics(typeof turn.narration === "string" ? turn.narration.trim() : "");
-  const action = stripMechanicsLeakage(bracketedAction.text);
-  const narration = stripMechanicsLeakage(bracketedNarration.text);
-  const content = [
-    `Turn ${ordinal}`,
-    action.text ? `${turn.inputMode === "scene" ? "Story Direction (intent)" : "Player action"}: ${action.text}` : "",
-    narration.text ? `Narration: ${narration.text}` : ""
-  ].filter(Boolean).join("\n");
+  const { acceptedTurn, sanitized, removedMechanicsSegments } = acceptedTurnFictionSource(turn);
+  const content = acceptedTurnFictionDocument(acceptedTurn, ordinal);
   return {
     content,
     tokenEstimate: estimateTokens(content),
-    entities: extractEntities(`${action.text}\n${narration.text}`),
-    sanitized: action.changed || narration.changed
-      || bracketedAction.removedSegments > 0 || bracketedNarration.removedSegments > 0,
-    removedMechanicsSegments: action.removedSegments + narration.removedSegments
-      + bracketedAction.removedSegments + bracketedNarration.removedSegments
+    entities: extractEntities(`${acceptedTurn.intent}\n${acceptedTurn.acceptedNarration}`),
+    sanitized,
+    removedMechanicsSegments
   };
 }
 

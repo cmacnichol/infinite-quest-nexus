@@ -8,7 +8,7 @@ import {
 } from "../../packages/contracts/src/generation.js";
 import { defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySchema } from "../../packages/contracts/src/story-memory-policy.js";
 import { assertContinuityReviewPromptSnapshot } from "../../packages/contracts/src/prompt-library.js";
-import { reviewBindingHash } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
+import { bindManifestToProducingRequest, reviewBindingHash } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import {
   characterProfileSchema
@@ -17,9 +17,11 @@ import {
   createPostgresGenerationExecutionRepository,
   type AcceptedGenerationCommit,
   type AcceptedGenerationCommitCollaborators,
+  type GenerationOrchestrationState,
   type GenerationLeaseScope
 } from "../../packages/database/src/generation-execution-repository.js";
 import { createPostgresGenerationCommandRepository } from "../../packages/database/src/generation-repository.js";
+import * as chunkIndex from "../../packages/database/src/chronicle-chunk-repository.js";
 import { createGenerationExecutor } from "../../services/runtime/src/generation-executor-adapter.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
@@ -34,10 +36,10 @@ import { readTurnReportedCostsForTest } from "../helpers/provider-application-fi
 import { importLegacyStory, updateCampaignCharacterProfile } from "../helpers/memory-aware-services.js";
 import { providerPromptProtocolVersion, loadPromptSnapshotForTest } from "../helpers/provider-application-fixtures.js";
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
-import { memoryGeneration } from "../helpers/memory-applications.js";
+import { memoryGeneration, workerMemoryApplication } from "../helpers/memory-applications.js";
 import { DEDICATED_CHUNKED_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
 import { sha256, stableStringify } from "../../packages/domain/src/index.js";
-import { canonicalEvidenceJson } from "../../packages/application/src/memory/generation-context.js";
+import { canonicalEvidenceJson, createStoryEvidence, generationEvidenceManifestHash } from "../../packages/application/src/memory/generation-context.js";
 import { generationReviewFindingsHash, type GenerationReviewCheckpoint } from "../../packages/application/src/generation/review-checkpoint.js";
 import { sha256Hex } from "../../packages/contracts/src/hash.js";
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
@@ -1304,6 +1306,115 @@ integration("PostgreSQL generation execution repository", () => {
     });
   });
 
+  function producingState(input: AcceptedGenerationCommit) {
+    const { job, story, response, contextFingerprint, contextDiagnostics, chronicleRetrieval } = input;
+    const authority = { scene: "The moon rises. 🌔" };
+    const requestBody = JSON.stringify({ model: input.provider.model, input: JSON.stringify({ authoritative_context: authority }),
+      instructions: Array.from({ length: 512 }, (_, i) => sha256(String(i))).join(" ") });
+    const requestPayloadHash = sha256(requestBody);
+    const entry = createStoryEvidence({ form: "complete", canonicalFactId: null, spans: [], rank: 0,
+      source: { kind: "turn", id: job.generation_base_identity.baseTurnId!, revision: sha256(authority.scene), turnNumber: job.base_turn_number },
+      sourcePath: "/scene", semanticRole: "accepted_narration", selectionGroup: "protected", normalizationVersion: "fiction-safe-json-v1" }, authority);
+    const manifest = { version: "generation-evidence-v1" as const, attemptId: crypto.randomUUID(), producingRequestHash: requestPayloadHash,
+      entries: [entry], requiredReviewEvidenceIds: [entry.id] };
+    const common = { requestBody, requestPayloadHash, providerConfigurationHash: "a".repeat(64) };
+    return {
+      ...job.orchestration_private,
+      sourceEvidenceManifest: { ...manifest, manifestHash: generationEvidenceManifestHash(manifest) },
+      primaryReservation: { ...common, version: 1, attempt: 1, status: "dispatched" },
+      primaryResult: { ...common, version: 1, response, sentFactIds: [], contextFingerprint, contextDiagnostics, chronicleRetrieval },
+      validatedMainDraft: { ...common, version: 2, ownerUserId, campaignId: job.campaign_id, worldVersionId: job.world_version_id!,
+        baseIdentity: job.generation_base_identity, promptProtocolVersion: job.prompt_protocol_version,
+        providerId: providerProfileId, providerModel: input.provider.model, action: job.action, originalInputHash: sha256(job.action),
+        draftHash: sha256(stableStringify(story)), producingAttempt: 1, story, response, sentFactIds: [] }
+    } satisfies GenerationOrchestrationState;
+  }
+
+  it.each(["append", "replace_latest"] as const)("stores one writer request and replays a reclaimed %s job exactly", async (operation) => {
+    const { campaignId } = await campaign();
+    if (operation === "replace_latest") {
+      const initial = await readyAcceptedCommit(campaignId, "initial");
+      await initial.repository.commitAcceptedTurn(acceptedCommitInput({ ...initial, story: supersedingStory([]) }));
+    }
+    const queued = operation === "append" ? await queue(campaignId, "Resume the observatory.")
+      : await commands().enqueueReplacement({ ownerUserId, campaignId }, generationRetryLatestRequestSchema.parse({
+        action: "Replace the observatory.", providerProfileId, idempotencyKey: crypto.randomUUID(), expectedCurrentTurnNumber: 3,
+        context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+      }));
+    const repository = createPostgresGenerationExecutionRepository(pool);
+    const claim = await repository.claimNext({ workerId: "first-worker", leaseSeconds: 30 });
+    const scope = { jobId: queued.id, ownerUserId, workerId: "first-worker" };
+    const job = await repository.loadExecutionPayload({ ...scope, leaseSeconds: 30, claim: claim! });
+    const input = acceptedCommitInput({ scope, job: job!, story: supersedingStory([]) });
+    const inline = producingState(input);
+    const sizes = async () => (await pool.query(`SELECT pg_column_size(orchestration_private) AS stored,
+        (SELECT sum(octet_length(orchestration_private -> key ->> 'requestBody'))::int
+         FROM unnest(ARRAY['primaryReservation','primaryResult','validatedMainDraft']) key) AS logical
+        FROM generation_jobs WHERE owner_user_id=$1 AND id=$2`, [ownerUserId, queued.id])).rows[0];
+    // A historical in-flight checkpoint contains all three inline copies.
+    await pool.query("UPDATE generation_jobs SET orchestration_private=$2::jsonb WHERE id=$1", [queued.id, JSON.stringify(inline)]);
+    const before = await sizes();
+    const historical = await repository.loadExecutionPayload({ ...scope, leaseSeconds: 30, claim: claim! });
+    expect(historical?.orchestration_private).toEqual(inline);
+    expect(await repository.markGenerating(scope)).toBe(true);
+    expect(await repository.saveOrchestration(scope, inline)).toBe(true);
+    const after = await sizes();
+    process.stderr.write(JSON.stringify({ operation, writerCheckpointBytes: { before, after } }) + "\n");
+    const bytes = Buffer.byteLength(inline.primaryReservation.requestBody);
+    expect(before.logical).toBe(3 * bytes);
+    expect(after.logical).toBe(bytes);
+    expect(after.stored).toBeLessThan(before.stored);
+    await pool.query("UPDATE generation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [queued.id]);
+    const next = { ...scope, workerId: "next-worker" };
+    const reclaimed = await repository.claimNext({ workerId: next.workerId, leaseSeconds: 30 });
+    expect(await repository.saveOrchestration(scope, inline)).toBe(false);
+    const load = { workerId: next.workerId, leaseSeconds: 30, claim: reclaimed! };
+    expect(await repository.loadExecutionPayload({ ...load, claim: { ...reclaimed!, ownerUserId: crypto.randomUUID() } })).toBeNull();
+    const resumed = await repository.loadExecutionPayload(load);
+    expect(resumed?.orchestration_private).toEqual(inline);
+    const restored = resumed!.orchestration_private;
+    expect(bindManifestToProducingRequest(restored.sourceEvidenceManifest!, restored.validatedMainDraft!.requestBody)).toEqual(inline.sourceEvidenceManifest);
+    expect(await repository.saveOrchestration(next, restored)).toBe(true);
+    expect(await sizes()).toEqual(after);
+    expect(await repository.markGenerating(next)).toBe(true);
+    expect(await repository.markValidating(next)).toBe(true);
+    expect(await repository.markCommitting(next)).toBe(true);
+    const commit = { ...input, scope: next, job: resumed!, orchestration: restored };
+    const accepted = await repository.commitAcceptedTurn(commit);
+    await expect(repository.commitAcceptedTurn(commit)).rejects.toMatchObject({ code: "lease_lost" });
+    expect((await pool.query("SELECT id FROM turns WHERE campaign_id=$1 AND turn_number=3", [campaignId])).rows).toEqual([{ id: accepted.turnId }]);
+  });
+
+  it("keeps repaired bodies separate and prevents a same-attempt reservation from being rebound", async () => {
+    const { campaignId } = await campaign();
+    const ready = await readyAcceptedCommit(campaignId, "repair");
+    const state = producingState(acceptedCommitInput({ ...ready, story: supersedingStory([]) }));
+    const requestBody = JSON.stringify({ input: "Repaired request" });
+    const repaired = { requestBody, requestPayloadHash: sha256(requestBody) };
+    const value = { ...state, validatedMainDraft: { ...state.validatedMainDraft, ...repaired } };
+    expect(await ready.repository.saveOrchestration(ready.scope, value)).toBe(true);
+    const stored = (await pool.query("SELECT orchestration_private FROM generation_jobs WHERE id=$1", [ready.scope.jobId])).rows[0].orchestration_private;
+    expect(stored.primaryResult).toHaveProperty("requestBodyRef", "primaryReservation.v1");
+    expect(stored.validatedMainDraft).toEqual(value.validatedMainDraft);
+    expect(await ready.repository.saveOrchestration(ready.scope, {
+      ...value, primaryReservation: { ...state.primaryReservation, ...repaired }
+    })).toBe(false);
+  });
+
+  it.each(["hash", "reference", "ambiguous"] as const)("rejects a corrupted writer checkpoint %s before acceptance", async (mutation) => {
+    const { campaignId } = await campaign();
+    const ready = await readyAcceptedCommit(campaignId, "corrupted");
+    const input = acceptedCommitInput({ ...ready, story: supersedingStory([]) });
+    const state = producingState(input);
+    expect(await ready.repository.saveOrchestration(ready.scope, state)).toBe(true);
+    const patch = mutation === "hash" ? { requestPayloadHash: "e".repeat(64) }
+      : mutation === "reference" ? { requestBodyRef: "anotherJob" } : { requestBody: state.primaryResult.requestBody };
+    await pool.query(`UPDATE generation_jobs SET orchestration_private=jsonb_set(orchestration_private,'{primaryResult}',
+      (orchestration_private->'primaryResult') || $2::jsonb) WHERE id=$1`, [ready.scope.jobId, JSON.stringify(patch)]);
+    await expect(ready.repository.commitAcceptedTurn(input)).rejects.toMatchObject({ code: "generation_checkpoint_incompatible" });
+    expect((await pool.query("SELECT id FROM turns WHERE campaign_id=$1 AND turn_number=3", [campaignId])).rows).toEqual([]);
+  });
+
   it("guards payload loading by durable owner, lease owner, and assessing state", async () => {
     const imported = await campaign();
     const queued = await queue(imported.campaignId, "Inspect the guarded payload archive.");
@@ -1682,6 +1793,81 @@ integration("PostgreSQL generation execution repository", () => {
     )).resolves.toMatchObject({ rows: [{ attempt_number: 1 }] });
   });
 
+  async function enableShadowIndex(campaignId: string) {
+    await pool.query(`INSERT INTO campaign_memory_configs(campaign_id,owner_user_id,embedding_enabled,retrieval_shadow_enabled)
+      VALUES ($1,$2,false,true) ON CONFLICT (campaign_id) DO UPDATE SET embedding_enabled=false,retrieval_shadow_enabled=true`,
+      [campaignId, ownerUserId]);
+  }
+  async function pendingChunkWork(campaignId: string) {
+    return (await pool.query(`SELECT id,work_version::int,work_signature,progress FROM chronicle_chunk_jobs
+      WHERE owner_user_id=$1 AND campaign_id=$2 AND status IN ('queued','running')`, [ownerUserId, campaignId])).rows;
+  }
+  async function verifyChunkCoverage(campaignId: string) {
+    const worker = workerMemoryApplication(pool);
+    for (let i = 0; i < 10 && (await pendingChunkWork(campaignId)).length; i++) {
+      expect(await worker.runNextChronicle({ workerId: "index-coverage", leaseSeconds: 30, retrieval: { batchLimit: 100 } })).toBe(true);
+    }
+    expect(await pendingChunkWork(campaignId)).toHaveLength(0);
+    expect((await pool.query(`SELECT id FROM chronicle_memories m WHERE owner_user_id=$1 AND campaign_id=$2
+      AND NOT EXISTS (SELECT 1 FROM chronicle_memory_chunks c WHERE c.parent_memory_id=m.id
+        AND c.parent_content_hash=m.content_hash AND c.embedding_status IN ('embedded','skipped'))`, [ownerUserId, campaignId])).rows).toEqual([]);
+  }
+  it("requests one chunk index per append and replacement and covers the final source hashes", async () => {
+    const { campaignId, worldVersionId } = await campaign();
+    await enableShadowIndex(campaignId);
+    const append = await readyAcceptedCommit(campaignId, "index-append");
+    const index = vi.spyOn(chunkIndex, "enqueuePostgresChronicleChunkIndex");
+    const counts: number[] = [];
+    try {
+      await append.repository.commitAcceptedTurn(acceptedCommitInput({ ...append, story: supersedingStory([]) }));
+      counts.push(index.mock.calls.length);
+      const before = await pendingChunkWork(campaignId);
+      expect(before).toHaveLength(1);
+      const scope = { ownerUserId, campaignId, worldVersionId };
+      await Promise.all([chunkIndex.enqueuePostgresChronicleChunkIndex(pool, scope), chunkIndex.enqueuePostgresChronicleChunkIndex(pool, scope)]);
+      expect(await pendingChunkWork(campaignId)).toEqual(before);
+      const replacement = await commands().enqueueReplacement({ ownerUserId, campaignId }, generationRetryLatestRequestSchema.parse({
+        action: "Replace the latest scene.", providerProfileId, idempotencyKey: crypto.randomUUID(),
+        expectedCurrentTurnNumber: append.job.expected_turn_number,
+        context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+      }));
+      const workerId = "index-replace";
+      const claim = await append.repository.claimNext({ workerId, leaseSeconds: 30 });
+      const job = await append.repository.loadExecutionPayload({ workerId, leaseSeconds: 30, claim: claim! });
+      const replaceScope = { jobId: replacement.id, ownerUserId, workerId };
+      expect(await append.repository.markGenerating(replaceScope)).toBe(true);
+      expect(await append.repository.markValidating(replaceScope)).toBe(true);
+      expect(await append.repository.markCommitting(replaceScope)).toBe(true);
+      index.mockClear();
+      await append.repository.commitAcceptedTurn(acceptedCommitInput({ scope: replaceScope, job: job!,
+        story: { ...supersedingStory([]), narration: "The observatory gate swings shut." } }));
+      counts.push(index.mock.calls.length);
+      expect(await pendingChunkWork(campaignId)).toMatchObject([{ id: before[0].id, work_version: before[0].work_version + 1,
+        work_signature: expect.not.stringMatching(before[0].work_signature) }]);
+    } finally {
+      index.mockRestore();
+    }
+    await verifyChunkCoverage(campaignId);
+    expect(counts).toEqual([1, 1]);
+  });
+  it("isolates a failed chunk enqueue and covers the accepted turn on the next indexing request", async () => {
+    const { campaignId, worldVersionId } = await campaign();
+    await enableShadowIndex(campaignId);
+    const ready = await readyAcceptedCommit(campaignId, "failed-index");
+    const before = await pendingChunkWork(campaignId);
+    const input = acceptedCommitInput({ ...ready, story: supersedingStory([]) });
+    const enqueueChunkIndex = vi.fn(async (client: DatabaseClient) => {
+      await client.query("SELECT 1/0");
+      return null;
+    });
+    const accepted = await ready.repository.commitAcceptedTurn({ ...input,
+      collaborators: { ...input.collaborators, memory: { ...input.collaborators.memory, enqueueChunkIndex } } });
+    expect(enqueueChunkIndex).toHaveBeenCalledOnce();
+    expect(await pendingChunkWork(campaignId)).toEqual(before);
+    expect((await pool.query("SELECT id FROM turns WHERE campaign_id=$1 AND turn_number=3", [campaignId])).rows).toEqual([{ id: accepted.turnId }]);
+    expect(await chunkIndex.enqueuePostgresChronicleChunkIndex(pool, { ownerUserId, campaignId, worldVersionId })).toBeTruthy();
+    await verifyChunkCoverage(campaignId);
+  });
   it("queues chunk work after accepting a turn without rewriting the accepted row", async () => {
     const imported = await campaign();
     // Earlier turns already carry the Starting Character id (as after migration 0144), so the commit's null fill leaves them alone.
