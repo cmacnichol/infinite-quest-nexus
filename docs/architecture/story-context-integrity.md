@@ -201,6 +201,21 @@ extension, and repair results retain their own producing request. Malformed or
 incompatible checkpoints fail safely; an older checkpoint must be discarded and
 generation re-enqueued from current authority rather than silently adopted.
 
+The private job row keeps the exact primary request bytes in
+`primaryReservation.requestBody`. When the primary result or validated draft
+has identical bytes, request hash and provider configuration hash, its
+`requestBodyRef` is `primaryReservation.v1`. The reference resolves only inside
+that row. The repository verifies the reservation hash and both bindings before
+replay, private audit or review at commit. Distinct requests keep their inline
+bodies. Legacy inline checkpoints need no conversion. Physical attempts, review
+receipts and repair evidence retain their own provenance.
+
+An accepted append or replacement requests chunk indexing once after its memory
+writes. The commit owns the savepoint for this request. Standalone writes and
+rebuilds retain the memory adapter's automatic enqueue. A failed enqueue leaves
+the accepted turn and its source memories intact for the next indexing request.
+See [checkpoint rollout and rollback](../runbooks/deployment.md#writer-checkpoint-rollout-and-rollback).
+
 Generation and public previews share the hybrid retrieval stage. Generation
 receives whole selected parent records before prompt budgeting; public previews
 apply their own compression afterward. Candidate loading remains bounded and
@@ -310,6 +325,13 @@ planner, prose containing a UUID, and rejected drafts do not grant authority.
 Active-fact and generation-base checks still apply at acceptance.
 
 ### Exact derived source spans
+
+History revision 2 packs complete Chronicle records first. If the complete set
+does not fit, up to eight ranked, deduplicated narration excerpts get separate
+measurements after whole-record selection. Each must fit the final context,
+writer request and any enabled reviewer request. Only verified narration spans
+are eligible. Canonical facts stay whole. Private diagnostics distinguish
+source verification failures, measured overflow and unexamined candidates.
 
 New chunk jobs certify contiguous UTF-16 spans against the complete fiction-safe
 `story-fiction-source-v1` representation. That normalization applies NFKC and LF,

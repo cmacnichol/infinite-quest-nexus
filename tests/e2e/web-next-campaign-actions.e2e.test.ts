@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 test.use({ baseURL: `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}` });
 
@@ -122,6 +123,37 @@ test("malformed Game trackers are reported beside the field and nothing is saved
   await expect(trackers).toBeFocused();
   await expect(page.locator("label").filter({ has: page.locator('textarea[name="trackers"]') }).locator(".campaign-field-error")).toContainText("must contain valid JSON");
   expect(opened.api.writes).toEqual([]);
+});
+
+for (const width of [1280, 390]) test(`Story context compares the estimate with accepted cache evidence at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 960 });
+  const { campaign } = await open(page, "chronicle");
+  const plan = {
+    sections: [{ name: "worldCanon", tokens: 138 }, { name: "storyLedger", tokens: 56 }, { name: "chronicle", tokens: 210 }],
+    contextTokens: 1452, writerTokens: 4120, reviewerTokens: 6200, campaignBudget: 32000, writerLimit: 28672, reviewerLimit: 8000,
+    recentTurns: [4, 5], chronicleTurns: [1, 3], ledgerTurns: [1, 2, 3], factTurns: [1], recentTarget: 3, ledgerCovered: 2,
+    unreadThrough: null, gaps: 0, filtered: 0, oversized: 0, ledgerBudgetOmitted: 0, factsOmitted: 0, chronicleOmitted: 1,
+    unexamined: 0, excerpts: 1, reasons: ["request_limit"], retrieval: null
+  };
+  await page.route(`**${campaign}/memory/story-context-preview`, async route => {
+    expect(route.request().postDataJSON()).toEqual({ budgetTokens: 32000, turnNumber: 6, query: "Visit the harbor." });
+    await route.fulfill({ json: { estimate: plan, unavailable: null, last: { turnNumber: 6,
+      plan: { ...plan, recentTurns: [3, 4], ledgerTurns: [1, 2], chronicleTurns: [1, 2] },
+      cache: { inputTokens: 4000, cachedInputTokens: 3200, cacheWriteInputTokens: null, reusePercent: 80,
+        firstChange: "protectedFacts", elapsedSeconds: 30, comparison: "adjacent_append" } } } });
+  });
+  await page.getByLabel("Next direction").fill("Visit the harbor.");
+  await page.getByLabel("Compare with turn").fill("6");
+  await page.getByRole("button", { name: "Preview Story context" }).click();
+  const report = page.locator("#story-context-report");
+  await expect(report).toContainText("80% reused");
+  await expect(report).toContainText("First change in protected facts");
+  await expect(report).toContainText("4–5");
+  await report.getByText("Estimated tokens by section").first().click();
+  await report.getByText("Coverage and omissions").last().click();
+  await expect(report.getByText("request limit").last()).toBeVisible();
+  expect(await report.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await captureEvidence(page.locator(".chronicle-preview"), { path: `tmp/story-context-${width}.png`, animations: "disabled" });
 });
 
 test("Chronicle keeps local rebuild available when an old embedding profile is unavailable", async ({page}) => {

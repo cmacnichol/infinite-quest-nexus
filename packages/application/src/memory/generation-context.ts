@@ -81,6 +81,16 @@ export function readFrozenContextLayout(contextOptions: unknown): GenerationCont
   if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "contextLayout")) return null;
   return generationContextLayoutSchema.parse((contextOptions as Record<string, unknown>).contextLayout);
 }
+
+/** A missing marker preserves the exact history packing and evidence rules of queued jobs. */
+export function readFrozenHistoryRevision(options: unknown, policy: StoryMemoryPolicySnapshot | null): 1 | 2 {
+  if (!options || typeof options !== "object" || !Object.hasOwn(options, "historyRevision")) return 1;
+  const expectedLayout = isHistoryCoverageContextProtocol(policy?.contextProtocol) ? "stable-prefix-v1" : null;
+  if (!policy || (options as Record<string, unknown>).historyRevision !== 2 || readFrozenContextLayout(options) !== expectedLayout) {
+    throw new Error("Incompatible Story history revision");
+  }
+  return 2;
+}
 /**
  * Reads the frozen `context_options.dialectRevision` job input; absent means the first revision, which is what a job
  * from an earlier build was prepared with. Throws on a revision this build does not know.
@@ -213,6 +223,9 @@ export type GenerationContextAuthority = DeepReadonly<z.infer<typeof generationC
 export const generationContextCandidateSchema = z.object({
   id: z.string().min(1), turnId: z.string().nullable(), ordinal: ordinalSchema,
   kind: z.enum(["turn_fiction", "legacy_summary", "campaign_summary", "canonical_fact", "open_thread"]),
+  acceptedTurn: z.object({
+    inputMode: z.enum(["action", "scene"]), intent: z.string(), acceptedNarration: z.string().min(1)
+  }).strict().optional(),
   sourceValidationFailed: z.literal(true).optional(),
   narrativeSource: z.object({ normalizationVersion: z.literal("story-fiction-source-v1"), sourceHash: hashSchema,
     spans: z.array(z.object({ start: ordinalSchema, end: ordinalSchema }).strict()).min(1) }).strict().optional(),
@@ -269,6 +282,8 @@ export const historyCoverageDiagnosticsSchema = z.object({
     selectedEstimateTokens: historyDiagnosticTokenSchema,
     serializerGuardExcludedCount: historyDiagnosticCountSchema,
     batchedTrialCount: historyDiagnosticCountSchema,
+    excerptTrialCount: historyDiagnosticCountSchema.optional(),
+    measuredOverflowCount: historyDiagnosticCountSchema.optional(),
     candidatePoolCandidatesRemoved: historyDiagnosticCountSchema.nullable(),
     stopReason: historyCandidateStopReasonSchema.nullable(),
     fallbackReason: historyFallbackReasonSchema.nullable(),
@@ -281,6 +296,9 @@ export const historyCoverageDiagnosticsSchema = z.object({
     sentCount: historyDiagnosticCountSchema,
     omittedCount: historyDiagnosticCountSchema,
     coveredByRecentCount: historyDiagnosticCountSchema,
+    missingTurnCount: historyDiagnosticCountSchema.optional(),
+    filteredDirectionCount: historyDiagnosticCountSchema.optional(),
+    oversizedDirectionCount: historyDiagnosticCountSchema.optional(),
     sourceExcludedCount: historyDiagnosticCountSchema,
     unreadThroughTurn: ordinalSchema.nullable(),
     budgetTokens: historyDiagnosticTokenSchema,
@@ -346,7 +364,7 @@ const spanSchema = z.object({ start: ordinalSchema, end: ordinalSchema }).strict
   .refine(({ start, end }) => end > start, "Span end must exceed start.");
 const evidenceShapeSchema = z.object({
   id: hashSchema, source: sourceRefSchema,
-  semanticRole: z.enum(["accepted_narration", "player_intent", "world_reference", "world_rule", "character_authority", "corrected_state", "current_continuity", "canonical_fact", "derived_summary"]),
+  semanticRole: z.enum(["accepted_narration", "player_intent", "unresolved_thread", "world_reference", "world_rule", "character_authority", "corrected_state", "current_continuity", "canonical_fact", "derived_summary"]),
   form: z.enum(["complete", "excerpt"]), content: z.string(), spans: z.array(spanSchema),
   sourceLength: ordinalSchema, canonicalFactId: z.string().uuid().nullable(), rank: z.number().finite(),
   selectionGroup: z.enum(["protected", "direction", "recent", "ledger", "world", "cast", "historical_fact", "retrieved"]),
@@ -419,7 +437,7 @@ export function readStoryEvidenceFromSource(value: unknown, sourceDocument: unkn
   return evidence;
 }
 const manifestShapeSchema = z.object({
-  version: z.literal("generation-evidence-v1"), attemptId: z.string().uuid(), producingRequestHash: hashSchema,
+  version: z.enum(["generation-evidence-v1", "generation-evidence-v2"]), attemptId: z.string().uuid(), producingRequestHash: hashSchema,
   entries: z.array(storyEvidenceSchema), requiredReviewEvidenceIds: z.array(hashSchema), manifestHash: hashSchema
 }).strict();
 export type GenerationEvidenceManifest = DeepReadonly<z.infer<typeof manifestShapeSchema>>;

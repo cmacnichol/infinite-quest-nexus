@@ -1,5 +1,6 @@
+import { compareLongCampaignRetrieval, seedLongCampaign } from "../helpers/long-campaign-memory.js";
 import { resolve } from "node:path";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -10,8 +11,6 @@ import {
   withTransaction
 } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
-import { createPostgresChronicleGenerationTransactionPort } from "../../packages/database/src/chronicle-repository.js";
-import type { ChronicleContextPreview } from "../../packages/application/src/memory/index.js";
 import { chronicleContentHash } from "../../packages/domain/src/chronicle-memory-helpers.js";
 import {
   defaultStoryMemoryPolicy,
@@ -21,10 +20,9 @@ import {
 import { HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import {
   evaluateChronicleRetrieval,
-  type ChronicleRetrievalApplication,
   type ChronicleRetrievalCorpus
 } from "../../scripts/lib/chronicle-retrieval-evaluator.js";
-import { retrievalApplication, seedCorpus } from "../../scripts/evaluate-chronicle-retrieval.js";
+import { assertCorpusResultInvariants, evaluationApplication, retrievalApplication, seedCorpus } from "../../scripts/evaluate-chronicle-retrieval.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe.sequential : describe.skip;
@@ -42,6 +40,69 @@ integration("Chronicle retrieval evaluation integration seam", () => {
   afterAll(async () => {
     await pool?.end();
   });
+
+  it("compares lexical, semantic and unavailable retrieval on the same long history", async () => {
+    const campaign = await seedLongCampaign(pool, ownerUserId);
+    const comparison = await compareLongCampaignRetrieval(pool, campaign);
+    const path = resolve("tmp/chronicle-evaluation");
+    await mkdir(path, { recursive: true });
+    await writeFile(resolve(path, "semantic-comparison.json"), JSON.stringify(comparison, null, 2));
+    expect(comparison.index).toMatchObject({ parents: 120, ready: true, dimensions: 7 });
+    expect(comparison.index.bytes).toBeGreaterThan(0);
+    expect(comparison.index.embeddingCalls).toBeGreaterThan(0);
+    for (const sample of comparison.samples) {
+      expect(sample.queries).toBe(28);
+      expect(sample.leakage).toBe(0);
+      expect(sample.negativeHits).toBe(0);
+      // The synonym control has no vector for lighthouse. A miss is informative
+      // in the constrained envelope. The stale, uncorrected source must never leak.
+      if (sample.profile !== "fixture" || sample.limit === 32_000) expect(sample.sent.correction).toBe(1);
+      expect(sample.sent.temporal).toBe(6);
+      expect(sample.sent.supersession).toBe(1);
+      expect(sample.sent["failed-intent"]).toBe(1);
+      expect(sample.sent.exact).toBe(6);
+      expect(sample.sent.alias).toBe(6);
+      if (sample.profile === "fixture") {
+        expect(sample.semanticQueries).toBe(sample.queries);
+        if (sample.limit === 32_000) expect(sample.sent.paraphrase).toBe(6);
+        expect(sample.sent.paraphrase).toBeGreaterThan(0);
+        const lexical = comparison.samples.find((entry) => entry.limit === sample.limit && entry.profile === "disabled")!;
+        expect(sample.writerRecall).toBeGreaterThan(lexical.writerRecall);
+        expect(sample.recallAt5).toBeGreaterThan(0);
+      } else {
+        const lexical = comparison.samples.find((entry) => entry.limit === sample.limit && entry.profile === "disabled")!;
+        expect(sample.sent).toEqual(lexical.sent);
+        expect(sample.embeddingCalls).toBe(0);
+        expect(sample.semanticQueries).toBe(0);
+        expect(sample.fallbacks).toEqual([sample.profile === "disabled" ? "semantic_not_configured" : "provider_unavailable"]);
+      }
+    }
+    const semantic = comparison.samples.filter((sample) => sample.profile === "fixture");
+    expect(semantic.some((sample) => sample.cacheHits > 0)).toBe(true);
+    expect(semantic.some((sample) => sample.embeddingCalls > 0)).toBe(true);
+  }, 180_000);
+
+  it.each(["legacy_hybrid", "chunked_hybrid"] as const)("separates eligible ranks and actual writer coverage for %s", async (implementation) => {
+    const corpus = JSON.parse(await readFile(resolve("tests/fixtures/chronicle-retrieval-evaluation.v3.json"), "utf8")) as ChronicleRetrievalCorpus;
+    const rollback = new Error("Roll back the benchmark.");
+    const report = await withTransaction(pool, async (database) => {
+      const seeded = await seedCorpus(database, ownerUserId, corpus, implementation);
+      const result = await evaluateChronicleRetrieval(retrievalApplication(), database, seeded, { implementation });
+      throw Object.assign(rollback, { result });
+    }).catch((error) => {
+      if (error !== rollback) throw error;
+      return error.result as Awaited<ReturnType<typeof evaluateChronicleRetrieval>>;
+    });
+    assertCorpusResultInvariants(report, corpus);
+    expect(report.metrics).toMatchObject({
+      recallAt5: (implementation === "legacy_hybrid" ? 10 : 11) / 21, duplicateRate: 0,
+      writer: { recall: 20 / 21, whole: 23, budgetOmissions: 1, duplicateRate: 0 }
+    });
+    const tight = report.cases.find((entry) => entry.id === "long-parent-budget-1024")!;
+    expect(tight.ranks["long-parent-budget-1024-a"]).toBe(1);
+    expect(tight.writer.budgetOmissions).toContain("long-parent-budget-1024-a");
+    expect(report.cases.find((entry) => entry.id === "no-memory")!.retrievedLabels).toEqual([]);
+  }, 60_000);
 
   it("seeds and retrieves v3 long-parent chunks through the PostgreSQL seam", async () => {
     const fixtureCorpus = JSON.parse(await readFile(
@@ -136,6 +197,7 @@ integration("Chronicle retrieval evaluation integration seam", () => {
       expect(report.cases[0]).toMatchObject({
         leakage: { crossCampaign: 0, futureTurn: 0, supersededFact: 0 }
       });
+      expect(report.cases[0]!.ranks["long-parent-budget-1024-a"]).toBeNull();
       expect(report.cases[0]!.retrievedLabels).not.toContain("long-parent-future-decoy");
       expect(report.cases[0]!.retrievedLabels).not.toContain("long-parent-owner-decoy");
       expect(report.cases[0]!.retrievedLabels).not.toContain("long-parent-campaign-decoy");
@@ -165,7 +227,7 @@ integration("Chronicle retrieval evaluation integration seam", () => {
     await expect(withTransaction(pool, async (database) => {
       const seeded = await seedCorpus(database, ownerUserId, {
         version: fixtureCorpus.version,
-        cases: [{ ...fixture!, scope: { ...fixture!.scope, request: { ...fixture!.scope.request, throughTurnNumber: 2 } } }]
+        cases: [{ ...fixture!, scope: { ...fixture!.scope, request: { ...fixture!.scope.request, throughTurnNumber: 32 } } }]
       }, "chunked_hybrid");
       const application = retrievalApplication();
       const scope = {
@@ -207,10 +269,11 @@ integration("Chronicle retrieval evaluation integration seam", () => {
        VALUES ($1,$2,1,'Scope action one.','Scope narration one.','{}'::jsonb) RETURNING id`,
       [ownerUserId, campaign.rows[0]!.id]
     );
+    const replacementId = randomUUID();
     const secondTurn = await pool.query<{ id: string }>(
       `INSERT INTO turns (owner_user_id, campaign_id, turn_number, action, narration, state_snapshot_private)
-       VALUES ($1,$2,2,'Scope action two.','Scope narration two.','{}'::jsonb) RETURNING id`,
-      [ownerUserId, campaign.rows[0]!.id]
+       VALUES ($1,$2,2,'Scope action two.','Scope narration two.',$3::jsonb) RETURNING id`,
+      [ownerUserId, campaign.rows[0]!.id, JSON.stringify({ canonicalFacts: [{ id: replacementId, content: "Scope replacement fact." }] })]
     );
     const replaced = await pool.query<{ id: string }>(
       `INSERT INTO campaign_canonical_facts
@@ -224,7 +287,7 @@ integration("Chronicle retrieval evaluation integration seam", () => {
          (id, owner_user_id, campaign_id, world_version_id, source_turn_id, source_turn_number, source_fact_index,
           content, normalized_content, valid_from_turn)
        VALUES ($1,$2,$3,$4,$5,2,0,'Scope replacement fact.','scope replacement fact.',2) RETURNING id`,
-      [randomUUID(), ownerUserId, campaign.rows[0]!.id, version.rows[0]!.id, secondTurn.rows[0]!.id]
+      [replacementId, ownerUserId, campaign.rows[0]!.id, version.rows[0]!.id, secondTurn.rows[0]!.id]
     );
     await pool.query("UPDATE campaign_canonical_facts SET superseded_by_fact_id = $1 WHERE id = $2", [replacement.rows[0]!.id, replaced.rows[0]!.id]);
     const embeddingProvider = await pool.query<{ id: string }>(
@@ -343,8 +406,7 @@ integration("Chronicle retrieval evaluation integration seam", () => {
         }
       }]
     };
-    const application: ChronicleRetrievalApplication = {
-      generation: createPostgresChronicleGenerationTransactionPort({
+    const application = evaluationApplication({
         embeddings: {
           async resolve(_database, scope) {
             return scope.selectedProviderProfileId
@@ -358,33 +420,20 @@ integration("Chronicle retrieval evaluation integration seam", () => {
           async recordCost() { return null; },
           logDiagnostic() {}
         }
-      })
-    };
-    const originalBuildContextPreview = application.generation.buildContextPreview.bind(application.generation);
-    let preview: ChronicleContextPreview | undefined;
-    const buildContextPreview = vi.spyOn(application.generation, "buildContextPreview").mockImplementation(async (...args) => {
-      preview = await originalBuildContextPreview(...args);
-      return preview;
     });
-    const generation: ChronicleRetrievalApplication["generation"] = new Proxy({ buildContextPreview }, {
-      get(target, property, receiver) {
-        if (property !== "buildContextPreview") {
-          throw new Error(`The evaluator bypassed the production retrieval seam with ${String(property)}.`);
-        }
-        return Reflect.get(target, property, receiver);
-      }
-    });
-    const evaluatorApplication: ChronicleRetrievalApplication = { generation };
-
+    const buildContextPreview = vi.spyOn(application.generation, "buildContextPreview");
+    const retrieveAndPack = vi.spyOn(application, "retrieveAndPack");
     const report = await withTransaction(pool, (database) => evaluateChronicleRetrieval(
-      evaluatorApplication,
+      application,
       database,
       corpus
     ));
 
-    expect(buildContextPreview).toHaveBeenCalledOnce();
+    expect(retrieveAndPack).toHaveBeenCalledOnce();
+    expect(buildContextPreview).not.toHaveBeenCalled();
+    const preview = await withTransaction(pool, (database) => application.generation.buildContextPreview(database, corpus.cases[0]!.scope));
     expect(report).toMatchObject({
-      metrics: { recallAt5: 1, leakageCounts: { crossCampaign: 0, futureTurn: 0, supersededFact: 0 } },
+      metrics: { recallAt5: 1, writer: { recall: 1, duplicateRate: 0 }, leakageCounts: { crossCampaign: 0, futureTurn: 0, supersededFact: 0 } },
       cases: [expect.objectContaining({ retrievedLabels: expect.arrayContaining(["fixture-summary", "replacement-fact"]) })]
     });
     expect(report.cases[0]!.retrievedLabels).not.toContain("future-decoy");

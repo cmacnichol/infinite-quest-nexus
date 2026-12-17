@@ -527,6 +527,11 @@ integration("response-contract composed generation workflow", () => {
         const estimate = await preview(ownerUserId, imported.campaignId, { query: "Wait.", inputMode: "scene" });
         expect(estimate.disabledReason).toBeNull();
         expect(estimate.note).toContain("and the saved route");
+        // A one-off execution override can change both limits without changing the saved profile revision.
+        await pool.query(`UPDATE generation_jobs SET context_options=jsonb_set(context_options,'{routeSettingsSource}','"request"') WHERE id=$1`, [jobId]);
+        const overridden = await preview(ownerUserId, imported.campaignId, { query: "Wait.", inputMode: "scene" });
+        expect(overridden.note).toContain("without a matching saved route");
+        await pool.query(`UPDATE generation_jobs SET context_options=jsonb_set(context_options,'{routeSettingsSource}','"profile"') WHERE id=$1`, [jobId]);
         await api.application.updateProfile({ ownerUserId, providerProfileId: profile.id, changes: { temperature: 0.5 } });
         const edited = await preview(ownerUserId, imported.campaignId, { query: "Wait.", inputMode: "scene" });
         expect(edited.note).toContain("without a matching saved route");

@@ -2,6 +2,8 @@ import { manifestRoutingSchema } from "../../../packages/contracts/src/manifest-
 import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
 import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
+import { readFrozenHistoryRevision } from "../../../packages/application/src/memory/generation-context.js";
+import { readStoryWriterRequest } from "../../../packages/contracts/src/story-writer-request.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
@@ -944,6 +946,38 @@ function assertActiveGenerationUpdate(changed: boolean, action: string): void {
   }
 }
 
+/** Fixed-envelope reservation shared by Story and the prospective preview. */
+export function storyRetrievalBudget(effectiveStorySystemPrompt: string, safeAction: string, storyLength: StoryLengthWordRange,
+  inputMode: "action" | "scene", hasFrozenStoryMemoryPolicy: boolean, route: TextExecutionRouteBasis | undefined,
+  effectiveContextWindow: number, inputTokenLimit: number, configuredCampaignContextBudget: number) {
+  const emptyPromptContext = { worldCanon: {}, campaignCanon: {}, chronicle: [], currentScene: null };
+  const fixedPromptEnvelope = estimateStoryTokens(effectiveStorySystemPrompt)
+    + estimateStoryTokens((hasFrozenStoryMemoryPolicy ? buildStoryMemoryUserPrompt : buildStoryUserPrompt)(
+      emptyPromptContext,
+      safeAction,
+      false,
+      [],
+      storyLength,
+      inputMode
+    ))
+    + 1024;
+  // A v2 remote-injected preset route omits the preset text from the plan
+  // prompt (OpenRouter adds it server-side), so it must be added back here
+  // to keep the Chronicle/context budget honest about the real transport size.
+  const remotePresetTokens = route
+    && presetPromptInjectedRemotely(route)
+    ? estimateStoryTokens(route.presetSystemPrompt) : 0;
+  if (inputTokenLimit - (fixedPromptEnvelope + remotePresetTokens) < 512) {
+    throw Object.assign(new Error(
+      `The provider context window (${effectiveContextWindow}) cannot fit the configured output reserve (${effectiveContextWindow - inputTokenLimit}) and story prompt envelope.`
+    ), { code: "context_budget_invalid" });
+  }
+  return Math.max(512, Math.min(
+    configuredCampaignContextBudget,
+    inputTokenLimit - (fixedPromptEnvelope + remotePresetTokens)
+  ));
+}
+
 function safeTurnInput(value: string): string {
   const trimmed = value.trim();
   const matches = mechanicsLanguageMatches(trimmed);
@@ -1000,44 +1034,19 @@ export function sentCanonicalFactIds(storyInput: string): string[] {
     return [];
   }
   if (!rendered || typeof rendered !== "object") return [];
-  const authorityFromTrustedInput = (input: unknown): unknown => {
-    if (typeof input !== "string") return undefined;
-    // LM Studio recovery appends these exact separators. Parse only the original
-    // request prefix: a rejected provider draft must never establish authority.
-    const original = input.split("\n\nREJECTED RESPONSE TO REWRITE:\n", 1)[0]!
-      .split("\n\nRECOVERY REQUIREMENT:\n", 1)[0]!;
-    try {
-      const parsed = JSON.parse(original) as Record<string, unknown>;
-      return parsed;
-    } catch {
-      return undefined;
-    }
-  };
-  const directAuthority = (rendered as Record<string, unknown>).authoritative_context
-    ?? (rendered as Record<string, unknown>).protected_fiction_safe_base_authority;
-  const lmStudioAuthority = authorityFromTrustedInput((rendered as Record<string, unknown>).input);
-  const messageAuthority = Array.isArray((rendered as { messages?: unknown }).messages)
-    ? (rendered as { messages: unknown[] }).messages.flatMap((message) => {
-      if (!message || typeof message !== "object" || (message as { role?: unknown }).role !== "user") return [];
-      const authority = authorityFromTrustedInput((message as { content?: unknown }).content);
-      return authority ? [authority] : [];
-    })[0]
-    : undefined;
-  const authority = directAuthority
-    || (lmStudioAuthority as { authoritative_context?: unknown; protected_fiction_safe_base_authority?: unknown } | undefined)?.authoritative_context
-    || (lmStudioAuthority as { protected_fiction_safe_base_authority?: unknown } | undefined)?.protected_fiction_safe_base_authority
-    || (messageAuthority as { authoritative_context?: unknown; protected_fiction_safe_base_authority?: unknown } | undefined)?.authoritative_context
-    || (messageAuthority as { protected_fiction_safe_base_authority?: unknown } | undefined)?.protected_fiction_safe_base_authority;
-  const repairFactIds = [rendered, lmStudioAuthority, messageAuthority].flatMap((candidate) => {
-    const protectedAuthority = candidate && typeof candidate === "object"
-      ? (candidate as { protected_authority?: unknown }).protected_authority : undefined;
-    return Array.isArray(protectedAuthority) ? protectedAuthority.flatMap((entry) => {
-      if (!entry || typeof entry !== "object") return [];
-      const record = entry as { canonicalFactId?: unknown; form?: unknown };
-      // Only complete canonical-fact evidence grants a supersession permission.
-      return record.form === "complete" && typeof record.canonicalFactId === "string" ? [record.canonicalFactId] : [];
-    }) : [];
-  });
+  // The planner supplies the direct envelope. Transport and replay supply
+  // the complete request, including any rejected draft or recovery messages.
+  const envelope = "input" in rendered || "messages" in rendered
+    ? readStoryWriterRequest(rendered)?.envelope
+    : rendered as Record<string, unknown>;
+  if (!envelope) return [];
+  const authority = envelope.authoritative_context ?? envelope.protected_fiction_safe_base_authority;
+  const repairFactIds = Array.isArray(envelope.protected_authority) ? envelope.protected_authority.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const record = entry as { canonicalFactId?: unknown; form?: unknown };
+    // Only complete canonical-fact evidence grants a supersession permission.
+    return record.form === "complete" && typeof record.canonicalFactId === "string" ? [record.canonicalFactId] : [];
+  }) : [];
   if (!authority || typeof authority !== "object") return [...new Set(repairFactIds)];
   const continuity = (authority as { currentContinuity?: unknown }).currentContinuity;
   const continuityFacts = continuity && typeof continuity === "object"
@@ -2227,6 +2236,7 @@ async function executeLoadedGeneration(
   let needsNewerBinary: boolean;
   let frozenPointOfView: { characterId: string | null } | null = null;
   let contextLayout: GenerationContextLayout | null = null;
+  let historyRevision: 1 | 2 = 1;
   let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
   let cacheMarkerModel: string | null = null;
   let promptCacheLifetime: "5m" | null = null;
@@ -2238,6 +2248,7 @@ async function executeLoadedGeneration(
     const markers = { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot, baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView };
     needsNewerBinary = generationJobNeedsNewerBinary(markers);
     if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
+    if (!needsNewerBinary) historyRevision = readFrozenHistoryRevision(job.context_options, frozenStoryMemoryPolicySnapshot);
     if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
     if (!needsNewerBinary) cacheMarkerModel = readFrozenCacheMarkerModel(job.context_options);
     if (!needsNewerBinary && dialectRevision >= 6) frozenEffort = readFrozenReasoningEffort(job.context_options);
@@ -2672,7 +2683,6 @@ async function executeLoadedGeneration(
       const storyLength = snapshottedStoryLength(job.context_options);
       const effectiveContextWindow = effectiveContextWindowTokens(provider, job);
       const inputTokenLimit = effectiveContextWindow - effectiveMaxOutputTokens(provider, job);
-      const emptyPromptContext = { worldCanon: {}, campaignCanon: {}, chronicle: [], currentScene: null };
       const baseStorySystemPrompt = collaborators.promptFromSnapshot(job.prompt_snapshot, "story_system");
       const composedWriterSystemPrompt = composeEffectiveStorySystemPrompt({
         writerPrompt: baseStorySystemPrompt,
@@ -2686,33 +2696,10 @@ async function executeLoadedGeneration(
       // Chronicle/context budget rather than causing a late transport overflow.
       const storyTextExecutionPlan = deriveCampaignTextExecutionPlan(job, storyBaseSystemPrompt);
       const storySystemPrompt = storyBaseSystemPrompt;
-      const effectiveStorySystemPrompt = storyTextExecutionPlan?.prompt ?? storyBaseSystemPrompt;
-      const fixedPromptEnvelope = estimateStoryTokens(effectiveStorySystemPrompt)
-        + estimateStoryTokens((hasFrozenStoryMemoryPolicy ? buildStoryMemoryUserPrompt : buildStoryUserPrompt)(
-          emptyPromptContext,
-          safeAction,
-          false,
-          [],
-          storyLength,
-          job.resolved_input_mode
-        ))
-        + 1024;
-      // A v2 remote-injected preset route omits the preset text from the plan
-      // prompt (OpenRouter adds it server-side), so it must be added back here
-      // to keep the Chronicle/context budget honest about the real transport size.
-      const remotePresetTokens = job.orchestration_private?.textExecutionRouteBasis
-        && presetPromptInjectedRemotely(job.orchestration_private.textExecutionRouteBasis)
-        ? estimateStoryTokens(job.orchestration_private.textExecutionRouteBasis.presetSystemPrompt) : 0;
-      if (inputTokenLimit - (fixedPromptEnvelope + remotePresetTokens) < 512) {
-        throw Object.assign(new Error(
-          `The provider context window (${effectiveContextWindow}) cannot fit the configured output reserve (${effectiveMaxOutputTokens(provider, job)}) and story prompt envelope.`
-        ), { code: "context_budget_invalid" });
-      }
       const configuredCampaignContextBudget = Number(job.context_options.budgetTokens || 32000);
-      const safeContextBudget = Math.max(512, Math.min(
-        configuredCampaignContextBudget,
-        inputTokenLimit - (fixedPromptEnvelope + remotePresetTokens)
-      ));
+      const safeContextBudget = storyRetrievalBudget(storyTextExecutionPlan?.prompt ?? storyBaseSystemPrompt,
+        safeAction, storyLength, job.resolved_input_mode, hasFrozenStoryMemoryPolicy, job.orchestration_private?.textExecutionRouteBasis,
+        effectiveContextWindow, inputTokenLimit, configuredCampaignContextBudget);
       return {
         safeAction,
         storyLength,
@@ -2740,6 +2727,7 @@ async function executeLoadedGeneration(
     // The authority read owns both scope verification and ranked candidates.
     // Do not select or mutate a public preview for provider work.
     const generationMemoryScope = {
+        ...(historyRevision === 2 ? { historyRevision } : {}),
         ownerUserId: job.owner_user_id,
         campaignId: job.campaign_id,
         worldVersionId: job.world_version_id ?? "",
@@ -3003,7 +2991,7 @@ async function executeLoadedGeneration(
             : undefined,
           frozenStoryMemoryPolicySnapshot?.contextProtocol,
           storytellerTrackersInactive(generationPolicy),
-          contextLayout
+          contextLayout, historyRevision
         );
         const reservation = {
           recentTurnIds: reservationPlan.promptContext.recentTurns?.map((turn) => turn.sourceId) ?? [],
@@ -3052,7 +3040,7 @@ async function executeLoadedGeneration(
           : undefined,
         frozenStoryMemoryPolicySnapshot?.contextProtocol,
         storytellerTrackersInactive(generationPolicy),
-        contextLayout
+        contextLayout, historyRevision
       );
       promptContext = planned.promptContext;
       const { storyInput, contextPlan } = planned;
@@ -3079,7 +3067,10 @@ async function executeLoadedGeneration(
         contextTokens: contextPlan.contextTokens,
         requestTokens: contextPlan.requestTokens
       };
-      const storyMemoryDefaults = {
+      const storyMemoryDefaults = planned.continuityDefaults ? {
+        ...inputs.storyMemoryDefaults,
+        ...planned.continuityDefaults
+      } : {
         ...storyMemoryDefaultsFromContext(promptContext),
         ...inputs.storyMemoryDefaults
       };

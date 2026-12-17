@@ -105,6 +105,7 @@ import {
   isGenerationBaseIdentityV5,
   hasGenerationCharacterAuthority,
   readFrozenContextLayout,
+  readFrozenHistoryRevision,
   readFrozenDialectRevision,
   readFrozenCacheMarkerModel,
   readFrozenChatCompletions,
@@ -796,6 +797,46 @@ export type GenerationOrchestrationState = {
   } | undefined;
   validatedMainDraft?: GenerationValidatedMainDraftCheckpoint;
 };
+
+const PRIMARY_REQUEST_REFERENCE = "primaryReservation.v1";
+
+/** Only the private JSON representation uses references. A checkpoint can
+ * address its own locked job row's reservation, never another job or attempt. */
+function storeGenerationRequestBodies(state: GenerationOrchestrationState) {
+  const reservation = state.primaryReservation;
+  if (!reservation) return state;
+  const store = (checkpoint: NonNullable<GenerationOrchestrationState["primaryResult"]> | GenerationValidatedMainDraftCheckpoint) => {
+    if (checkpoint.requestPayloadHash !== reservation.requestPayloadHash
+      || checkpoint.providerConfigurationHash !== reservation.providerConfigurationHash
+      || checkpoint.requestBody !== reservation.requestBody) return checkpoint;
+    const { requestBody: _body, ...metadata } = checkpoint;
+    return { ...metadata, requestBodyRef: PRIMARY_REQUEST_REFERENCE };
+  };
+  return { ...state,
+    ...(state.primaryResult && { primaryResult: store(state.primaryResult) }),
+    ...(state.validatedMainDraft && { validatedMainDraft: store(state.validatedMainDraft) })
+  };
+}
+
+/** Expand references before replay, evidence binding or private audit. Old
+ * inline bodies and independently produced repair requests remain verbatim. */
+export function restoreGenerationRequestBodies(state: GenerationOrchestrationState): GenerationOrchestrationState {
+  const { primaryReservation: reservation } = state;
+  const restored = { ...state };
+  for (const key of ["primaryResult", "validatedMainDraft"] as const) {
+    const checkpoint = state[key];
+    if (!checkpoint || typeof checkpoint !== "object" || !("requestBodyRef" in checkpoint)) continue;
+    if (checkpoint.requestBodyRef !== PRIMARY_REQUEST_REFERENCE || Object.hasOwn(checkpoint, "requestBody")
+      || !reservation || !hasValidPrimaryReservation(reservation)
+      || checkpoint.requestPayloadHash !== reservation.requestPayloadHash
+      || checkpoint.providerConfigurationHash !== reservation.providerConfigurationHash) {
+      throw Object.assign(new Error("The stored generation request reference is invalid."), { code: "generation_checkpoint_incompatible" });
+    }
+    const { requestBodyRef: _ref, ...metadata } = checkpoint;
+    Object.assign(restored, { [key]: { ...metadata, requestBody: reservation.requestBody } });
+  }
+  return restored;
+}
 
 export type { ResponseContractInvocationAudit } from "../../contracts/src/generation-response-contract.js";
 
@@ -1491,6 +1532,7 @@ async function commitAcceptedTurn(
   }
   const storedJob = lease.rows[0]!;
   try {
+    storedJob.orchestration_private = restoreGenerationRequestBodies(storedJob.orchestration_private);
     await responseContractState(client, scope, storedJob.orchestration_private);
   } catch {
     throw Object.assign(new Error("The persisted response-contract replay evidence is invalid."), {
@@ -1847,6 +1889,7 @@ async function commitAcceptedTurn(
   );
   if (isReplacement) {
     await collaborators.memory.rebuildCampaignMemories(client, {
+      chunkIndex: "caller",
       ownerUserId: job.owner_user_id,
       campaignId: job.campaign_id,
       worldVersionId: campaign.world_version_id
@@ -1884,6 +1927,7 @@ async function commitAcceptedTurn(
     );
     const entityMetadata = resolveEntityMetadata(memory.content, entityCatalog);
     await collaborators.memory.writeAcceptedTurnFiction(client, {
+      chunkIndex: "caller",
       ownerUserId: job.owner_user_id,
       campaignId: job.campaign_id,
       worldVersionId: campaign.world_version_id,
@@ -2055,7 +2099,10 @@ export function createPostgresGenerationExecutionRepository(
       const row = result.rows[0];
       if (!row) return null;
       let responseContractValid = true;
-      try { await responseContractState(client, request.claim, row.orchestration_private); } catch { responseContractValid = false; }
+      try {
+        row.orchestration_private = restoreGenerationRequestBodies(row.orchestration_private);
+        await responseContractState(client, request.claim, row.orchestration_private);
+      } catch { responseContractValid = false; }
       const storedReview = row.orchestration_private?.generationReview === undefined
         ? undefined : generationReviewCheckpointSchema.safeParse(row.orchestration_private.generationReview);
       if (!responseContractValid || (row.orchestration_private?.continuityReview !== undefined && !continuityReviewCheckpointSchema.safeParse(row.orchestration_private.continuityReview).success)
@@ -2134,6 +2181,7 @@ export function createPostgresGenerationExecutionRepository(
         needsNewerBinary = generationJobNeedsNewerBinary(markers);
         if (!needsNewerBinary) {
           readFrozenContextLayout(frozenContextOptions);
+          readFrozenHistoryRevision(frozenContextOptions, frozenStoryMemoryPolicy);
           readFrozenDialectRevision(frozenContextOptions);
           readFrozenCacheMarkerModel(frozenContextOptions);
           readFrozenPromptCacheLifetime(frozenContextOptions);
@@ -2291,6 +2339,15 @@ export function createPostgresGenerationExecutionRepository(
         );
         const prior = locked.rows[0]?.orchestrationPrivate;
         if (!prior) return false;
+        // A dispatch can advance the status, but cannot exchange the bytes
+        // behind existing references within the same reserved attempt.
+        const previous = prior.primaryReservation;
+        const next = value.primaryReservation;
+        if (previous && next && previous.attempt === next.attempt &&
+          (previous.requestPayloadHash !== next.requestPayloadHash || previous.requestBody !== next.requestBody
+            || previous.providerConfigurationHash !== next.providerConfigurationHash)) return false;
+        if ((value.primaryResult && Object.hasOwn(value.primaryResult, "requestBodyRef"))
+          || (value.validatedMainDraft && Object.hasOwn(value.validatedMainDraft, "requestBodyRef"))) return false;
         const { queuedResponsePolicy: _queued, frozenResponseContracts: _frozen, textExecutionRouteBasis: _basis, textExecutionPlan: _plan,
           continuityReviewExecution: _reviewExecution,
           responseContractInvocations: _ledger, preparedResponseFailures: suppliedFailures, ...mutable } = value;
@@ -2308,7 +2365,7 @@ export function createPostgresGenerationExecutionRepository(
           ...(priorFailures === undefined ? (suppliedFailures === undefined ? {} : { preparedResponseFailures: suppliedFailures })
             : appendOnly ? { preparedResponseFailures: suppliedFailures } : { preparedResponseFailures: priorFailures })
         };
-        if (!hasValidPrimaryResult(merged.primaryResult)) return false;
+        if (!hasValidPrimaryReservation(merged.primaryReservation) || !hasValidPrimaryResult(merged.primaryResult)) return false;
         await responseContractState(client, scope, merged);
         return changed(await client.query<{ id: string }>(
         `UPDATE generation_jobs SET orchestration_private =
@@ -2338,7 +2395,7 @@ export function createPostgresGenerationExecutionRepository(
             AND status IN ('assessing','generating','validating','committing')
             AND lease_expires_at > now()
           RETURNING id`,
-        [scope.jobId, scope.ownerUserId, scope.workerId, json(merged), safeContextDiagnostic ? json(safeContextDiagnostic) : null]
+        [scope.jobId, scope.ownerUserId, scope.workerId, json(storeGenerationRequestBodies(merged)), safeContextDiagnostic ? json(safeContextDiagnostic) : null]
         ));
       });
     },

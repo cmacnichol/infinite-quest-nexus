@@ -113,6 +113,9 @@ export const storyMemoryPolicySchema = z.discriminatedUnion("capability", [
 export type StoryMemoryPolicy = Readonly<z.infer<typeof storyMemoryPolicySchema>>;
 export type StoryMemoryCapability = z.infer<typeof storyMemoryCapabilitySchema>;
 
+/** The generation retrieval pool and the effective settings returned at enqueue share these defaults. */
+export const STORY_RETRIEVAL_OPTIONS = { recentTurns: 8, compression: "full" } as const;
+
 /** Immutable v5 tuning values. They are read only after a matching frozen policy opts in. */
 export const HISTORY_COVERAGE_POLICY = {
   recentWindowTurns: 11,

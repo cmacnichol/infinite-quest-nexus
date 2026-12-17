@@ -3092,11 +3092,7 @@ async function runGeneration(action, options = {}) {
       expectedTurnNumber,
       idempotencyKey: options.idempotencyKey || composition.idFactory.create(),
       createdAt: Number(options.createdAt) || composition.clock.now(),
-      context: {
-        budgetTokens: 32_000,
-        compression: "auto",
-        recentTurns: 8
-      }
+      context: {}
     };
 
     void activity?.refresh();

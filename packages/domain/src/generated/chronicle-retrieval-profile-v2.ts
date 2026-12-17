@@ -33,29 +33,42 @@ export const CHRONICLE_RETRIEVAL_PROFILE_V2 = Object.freeze({
     "entityDiversityBonus": 0.5
   },
   "metrics": {
-    "recallAt5": 0.7142857142857143,
-    "recallAt10": 0.7142857142857143,
-    "recallAt20": 1,
-    "mrr": 0.6537698412698413,
-    "ndcg": 0.7615948030961166,
+    "recallAt5": 0.5238095238095238,
+    "recallAt10": 0.5238095238095238,
+    "recallAt20": 0.5952380952380952,
+    "mrr": 0.4995238095238096,
+    "ndcg": 0.5457076378368616,
     "duplicateRate": 0,
-    "relevantMemoriesPerPromptToken": 0.005273566249176005,
+    "writer": {
+      "recall": 0.9523809523809523,
+      "whole": 23,
+      "verifiedExcerpts": 0,
+      "budgetOmissions": 1,
+      "duplicateRate": 0,
+      "leakageCounts": {
+        "crossCampaign": 0,
+        "futureTurn": 0,
+        "supersededFact": 0
+      }
+    },
+    "relevantMemoriesPerPromptToken": 0.0005177031985054134,
     "leakageCounts": {
       "crossCampaign": 0,
       "futureTurn": 0,
       "supersededFact": 0
     },
     "latencyMs": {
-      "p50": 6,
-      "p95": 28
+      "p50": 18,
+      "p95": 40
     },
     "embedding": {
-      "requests": 0,
+      "requests": 7,
       "cost": 0
     },
-    "semanticOnlyHits": 5,
-    "promotions": 159,
-    "demotions": 160
+    "semanticOnlyHits": 45,
+    "promotions": 75,
+    "demotions": 72
   },
-  "generatedAt": "2026-08-19T04:47:13.418Z"
+  "generatedAt": "2026-08-19T04:47:13.418Z",
+  "metricsVersion": "generation-rank-and-evidence-v1"
 } as const);

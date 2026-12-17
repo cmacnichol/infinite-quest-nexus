@@ -15,7 +15,9 @@ import { sha256 } from "../../packages/domain/src/index.js";
 import { serializeProviderRequest, type ProviderRequest } from "../../packages/story-engine/src/index.js";
 import { createApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
 import { createGenerationExecutor, type GenerationExecutionCollaborators } from "../../services/runtime/src/generation-executor-adapter.js";
+import { createPostgresChronicleGenerationTransactionPort } from "../../packages/database/src/chronicle-repository.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
+import { createStoryContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
 import { apiProviderGraph } from "../helpers/provider-application-fixtures.js";
 import { storeStartingProfile } from "../helpers/starting-profile.js";
 
@@ -76,12 +78,12 @@ integration("the frozen context layout", () => {
   const append = async (f: Campaign, jobs = application(), extra: Record<string, unknown> = {}) => (await jobs.enqueueAppend(f.scope, generationRequestSchema.parse(body(extra)))).id;
   const options = async (jobId: string) => (await pool.query("SELECT context_options FROM generation_jobs WHERE id=$1", [jobId])).rows[0].context_options;
   /** The job as a build without this layout stores and reads it. */
-  const withoutLayout = (jobId: string) => pool.query("UPDATE generation_jobs SET context_options=context_options-'contextLayout' WHERE id=$1", [jobId]);
+  const withoutLayout = (jobId: string) => pool.query("UPDATE generation_jobs SET context_options=context_options-'contextLayout'-'historyRevision' WHERE id=$1", [jobId]);
   /** What submission froze. The job is then cancelled, so the campaign can take another. */
   const frozen = async (jobId: string) => {
     const value = await options(jobId);
     await application().cancel({ ownerUserId, jobId });
-    return { layout: value.contextLayout, protocol: value.storyMemoryPolicy?.contextProtocol };
+    return { layout: value.contextLayout, revision: value.historyRevision, protocol: value.storyMemoryPolicy?.contextProtocol };
   };
 
   const story = (updates: unknown[] = []) => JSON.stringify({ narration: "You open the harbor door, and Alden steps in from the rain.", choices: ["Knock.", "Wait.", "Call out.", "Leave."], custom_action_suggestion: "Listen at the door.",
@@ -94,7 +96,7 @@ integration("the frozen context layout", () => {
   const provider = { id: providerProfileId, name: "Context layout", providerRole: "text", providerType: "openai_compatible", model: "layout-test", contextWindowTokens: 32_768, maxOutputTokens: 4_096, temperature: 0 };
 
   /** Claims and runs the queued job with a synthetic provider. `loseWorkerAfterDraft` ends the lease once the draft is validated. */
-  async function run(jobId: string, settings: { content?: (request: ProviderRequest) => string; loseWorkerAfterDraft?: boolean } = {}) {
+  async function run(jobId: string, settings: { content?: (request: ProviderRequest) => string; loseWorkerAfterDraft?: boolean; memory?: ReturnType<typeof memoryGeneration> } = {}) {
     const efforts: Array<string | null | undefined> = [];
     const requests: ProviderRequest[] = [], workerId = `layout-${randomUUID()}`, stored = createPostgresGenerationExecutionRepository(pool);
     const profile = (await pool.query("SELECT base_url,request_timeout_ms,configuration,provider_type,default_model FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
@@ -104,7 +106,7 @@ integration("the frozen context layout", () => {
       return saved;
     } };
     const collaborators = {
-      memory: memoryGeneration(pool, credentialSecret),
+      memory: settings.memory ?? memoryGeneration(pool, credentialSecret),
       illustration: { loadStreamingIllustrationConfig: async () => illustrations, createProvisionalSet: async () => null, createProvisionalSegment: async () => false,
         promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined, enqueueAcceptedTurnIllustrationSegments: async () => null },
       loadTextExecution: async () => ({ ...provider, providerType: profile.provider_type, model: profile.default_model, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration(profile.configuration), endpointIdentity: sha256(profile.base_url),
@@ -113,7 +115,7 @@ integration("the frozen context layout", () => {
           efforts.push(policy?.frozenReasoningEffort);
           requests.push(request);
           return { content: settings.content?.(request) ?? story(), responseId: randomUUID(), finishReason: "stop", outputLimited: false, modelInstanceId: "synthetic",
-            usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 }, reportedCost: null, rawMetadata: {} };
+            usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30, cachedInputTokens: 4, cacheWriteInputTokens: 2 }, reportedCost: null, rawMetadata: {} };
         } }),
       promptFromSnapshot: (snapshot: Record<string, { content?: string }> | undefined, key: PromptTemplateKey) => snapshot?.[key]?.content ?? PROMPT_TEMPLATE_CATALOG[key].defaultContent,
       recordProfileCost: async () => null, attributeGenerationCostsToTurn: async () => undefined
@@ -130,7 +132,7 @@ integration("the frozen context layout", () => {
 
   it("append and replace-latest freeze the layout, with and without a switch", async () => {
     const f = await campaign(), { mara } = f;
-    const expected = { layout: STABLE, protocol: "current-continuity-v13" };
+    const expected = { layout: STABLE, revision: 2, protocol: "current-continuity-v13" };
     expect(await frozen(await append(f))).toEqual(expected);
     expect(await frozen(await append(f, application(), { pointOfViewCharacterId: mara }))).toEqual(expected);
     const replace = async () => (await application().enqueueReplacement(f.scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }))).id;
@@ -141,15 +143,64 @@ integration("the frozen context layout", () => {
     expect(await frozen(switched)).toEqual(expected);
   });
 
-  it("freezes no layout without history coverage", async () => {
+  it("freezes typed evidence without changing the layout when history coverage is off", async () => {
     const f = await campaign(), untracked = await campaign({ characterTracking: "off" });
-    expect(await frozen(await append(f, application(false)))).toEqual({ layout: undefined, protocol: "current-continuity-v12" });
-    expect(await frozen(await append(untracked))).toEqual({ layout: undefined, protocol: "current-continuity-v3" });
+    expect(await frozen(await append(f, application(false)))).toEqual({ layout: undefined, revision: 2, protocol: "current-continuity-v12" });
+    const expected = { layout: undefined, revision: 2, protocol: "current-continuity-v3" };
+    expect(await frozen(await append(untracked))).toEqual(expected);
+    const replacement = await application().enqueueReplacement(untracked.scope,
+      generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }));
+    expect(await frozen(replacement.id)).toEqual(expected);
+    for (const capability of ["r1", "r2"]) {
+      await pool.query("UPDATE campaign_story_memory_enrollments SET capability=$2 WHERE campaign_id=$1", [untracked.scope.campaignId, capability]);
+      expect(await frozen(await append(untracked))).toEqual(expected);
+    }
+    await pool.query("DELETE FROM campaign_story_memory_enrollments WHERE campaign_id=$1", [untracked.scope.campaignId]);
+    expect(await frozen(await append(untracked))).toEqual({ layout: undefined, revision: undefined, protocol: undefined });
+  });
+
+  it.each([1, 2])("keeps v3 Story Memory on the original layout and replays evidence revision %i", async revision => {
+    const f = await campaign({ characterTracking: "off" });
+    await pool.query(`INSERT INTO turns(owner_user_id,campaign_id,turn_number,action,narration,state_snapshot_private)
+      SELECT $1,$2,n,'Wait.','The mist deepens.','{}'::jsonb FROM generate_series(3,5) n`, [ownerUserId, f.scope.campaignId]);
+    await pool.query("UPDATE campaigns SET active_turn_number=5 WHERE id=$1", [f.scope.campaignId]);
+    await pool.query(`INSERT INTO chronicle_memories(owner_user_id,campaign_id,world_version_id,turn_id,memory_kind,ordinal,content,token_estimate,importance)
+      SELECT t.owner_user_id,t.campaign_id,c.world_version_id,t.id,'turn_fiction',1,
+        'Turn 1' || chr(10) || 'Player action: ' || t.action || chr(10) || 'Narration: ' || t.narration,20,1
+      FROM turns t JOIN campaigns c ON c.id=t.campaign_id WHERE t.campaign_id=$1 AND t.turn_number=1`, [f.scope.campaignId]);
+    if (revision === 2) {
+      await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [f.scope.campaignId, providerProfileId]);
+      const memory = memoryGeneration(pool, credentialSecret);
+      const preview = createStoryContextPreview(pool, { storyMemoryCapability: "r3", castContextEnabled: true }, {
+        ...memory,
+        loadGenerationCandidates(...args) {
+          // The v3 worker does not reserve recent turns before bounded retrieval.
+          expect(args[3]).toBeUndefined();
+          return memory.loadGenerationCandidates(...args);
+        }
+      });
+      const result = await preview(ownerUserId, f.scope.campaignId, { query: "Open the door.", inputMode: "scene" });
+      expect(result.estimate?.chronicleTurns).toEqual([1]);
+    }
+    const jobId = await append(f);
+    if (revision === 1) await withoutLayout(jobId);
+    const interrupted = await run(jobId, { loseWorkerAfterDraft: true });
+    const authority = JSON.parse(String(interrupted.requests[0]!.input)).authoritative_context;
+    expect(authority).not.toHaveProperty("storyLedger");
+    expect(authority).not.toHaveProperty("protectedFacts");
+    expect(authority.chronicle).toMatchObject([revision === 2
+      ? { inputMode: "action", intent: "Look around.", contentRole: "accepted_narration", content: "You see the harbor." }
+      : { content: "Turn 1\nPlayer action: Look around.\nNarration: You see the harbor." }]);
+    const resumed = await run(jobId);
+    expect(resumed.requests).toEqual([]);
+    expect(resumed.job).toMatchObject({ status: "completed", error_code: null });
   });
 
   it("a client cannot set the layout", async () => {
     const f = await campaign();
-    const request = generationRequestSchema.parse(body({ contextLayout: STABLE }, { contextLayout: STABLE }));
+    const request = generationRequestSchema.parse(body({ contextLayout: STABLE, historyRevision: 99 }, { contextLayout: STABLE, historyRevision: 99, routeSettingsSource: "profile" }));
+    expect(JSON.stringify(request)).not.toContain("historyRevision");
+    expect(JSON.stringify(request)).not.toContain("routeSettingsSource");
     expect(JSON.stringify(request)).not.toContain("contextLayout");
     expect(await options((await application(false).enqueueAppend(f.scope, request)).id)).not.toHaveProperty("contextLayout");
   });
@@ -275,9 +326,9 @@ integration("the frozen context layout", () => {
     expect(job.error_code).not.toBe("generation_checkpoint_incompatible");
   });
 
-  it("a worker that claims a job with an unknown layout refuses it before any provider call", async () => {
+  it.each([{ contextLayout: "stable-prefix-v9" }, { historyRevision: 99 }])("a worker refuses unknown layout or history markers %j before any provider call", async marker => {
     const f = await campaign(), jobId = await append(f);
-    await pool.query(`UPDATE generation_jobs SET context_options=context_options||'{"contextLayout":"stable-prefix-v9"}' WHERE id=$1`, [jobId]);
+    await pool.query("UPDATE generation_jobs SET context_options=context_options||$2::jsonb WHERE id=$1", [jobId, marker]);
     const { requests, job } = await run(jobId);
     expect(requests).toEqual([]);
     expect(job).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible", recovery_metadata: { reason: "generation_base_identity_policy_invalid" } });
@@ -293,6 +344,122 @@ integration("the frozen context layout", () => {
     const stable = await run(await append(after));
     expect(stable.job).toMatchObject({ status: "completed", error_code: null });
     expect(sentKeys(stable.requests[0]!).slice(0, 6)).toEqual(["authoritativeRules", "worldCanon", "protectedFacts", "protectedFactsOmitted", "storyLedger", "selectedCharacterId"]);
+  });
+
+  it.each([1, 2])("replays revision %i with the frozen option policy and no duplicate recent evidence", async revision => {
+    const f = await campaign({ facts: Array.from({ length: 90 }, (_, n) =>
+      `The harbor clerk entered ship ${n} in the registry at the east pier before the autumn storms.`) });
+    await pool.query(`INSERT INTO chronicle_memories(owner_user_id,campaign_id,world_version_id,turn_id,memory_kind,ordinal,content,token_estimate,importance)
+      SELECT t.owner_user_id,t.campaign_id,c.world_version_id,t.id,'turn_fiction',1,
+        'Turn 1' || chr(10) || 'Player action: ' || t.action || chr(10) || 'Narration: ' || t.narration,20,1
+      FROM turns t JOIN campaigns c ON c.id=t.campaign_id WHERE t.campaign_id=$1 AND t.turn_number=1`, [f.scope.campaignId]);
+    const jobId = await append(f);
+    if (revision === 1) await pool.query("UPDATE generation_jobs SET context_options=context_options-'historyRevision' WHERE id=$1", [jobId]);
+    const lost = await run(jobId, { loseWorkerAfterDraft: true });
+    const context = JSON.parse(String(lost.requests[0]!.input)).authoritative_context;
+    expect(context.recentTurns.map((turn: { turnNumber: number }) => turn.turnNumber)).toEqual(revision === 2 ? [1] : []);
+    if (revision === 2) {
+      expect(context.storyLedger).toMatchObject({ omittedThroughTurn: null, entries: [] });
+      expect(JSON.stringify(context.chronicle)).not.toContain("You see the harbor.");
+    }
+    const resumed = await run(jobId);
+    expect(resumed.requests).toEqual([]);
+    expect(resumed.job).toMatchObject({ status: "completed", error_code: null, attempts: 2 });
+    expect(await turnCount(f)).toBe(1);
+  });
+
+  it.each(["append", "replace_latest"])("returns the frozen Story context settings and ignores deprecated %s choices", async operation => {
+    const f = await campaign(), jobs = application();
+    const request = body({ expectedCurrentTurnNumber: 2 }, { recentTurns: 99, compression: "summary", budgetTokens: 512 });
+    const submit = () => operation === "append" ? jobs.enqueueAppend(f.scope, generationRequestSchema.parse(request))
+      : jobs.enqueueReplacement(f.scope, generationRetryLatestRequestSchema.parse(request));
+    const queued = await submit();
+    expect(queued.effectiveContext).toMatchObject({ budgetTokens: 32_000, recentTurnTarget: 3, protectsLatestScene: true,
+      earlierTurnWindow: 11, retrievalRecentTurns: 8, compression: "full", excerptPolicy: "verified_spans_v1",
+      deprecatedRequestFields: ["budgetTokens", "compression", "recentTurns"] });
+    expect((await submit()).effectiveContext).toEqual(queued.effectiveContext);
+    const actual = await options(queued.id);
+    expect(actual).not.toHaveProperty("recentTurns");
+    expect(actual).not.toHaveProperty("compression");
+    const executed = await run(queued.id);
+    const context = JSON.parse(String(executed.requests[0]!.input)).authoritative_context;
+    expect(context.currentScene.narration).toBe(operation === "append" ? "The harbor is quiet." : "You see the harbor.");
+    expect(context.recentTurns).toHaveLength(operation === "append" ? 1 : 0);
+    expect(context.storyLedger.omittedThroughTurn).toBeNull();
+    expect(executed.job.status).toBe("completed");
+  });
+
+  it.each([8_000, 32_000])("previews the serialized Story selection read-only and reads reported cache counts at %i", async budgetTokens => {
+    const f = await campaign({ facts: ["The harbor charter is sealed."] });
+    await pool.query(`INSERT INTO turns(owner_user_id,campaign_id,turn_number,input_mode,action,narration,state_snapshot_private)
+      SELECT $1,$2,n,'action','Check the door.','The gate remains closed.','{}' FROM generate_series(3,6) n`, [ownerUserId, f.scope.campaignId]);
+    await pool.query("UPDATE campaigns SET active_turn_number=6 WHERE id=$1", [f.scope.campaignId]);
+    await pool.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
+      SELECT $1,$2,id,1,'A bell rings by the harbor door.',$3,'user_edit',$1 FROM turns WHERE campaign_id=$2 AND turn_number=1`,
+      [ownerUserId, f.scope.campaignId, sha256("You see the harbor.")]);
+    await pool.query(`INSERT INTO chronicle_memories(owner_user_id,campaign_id,world_version_id,turn_id,memory_kind,ordinal,content,token_estimate,importance)
+      SELECT t.owner_user_id,t.campaign_id,c.world_version_id,t.id,'turn_fiction',t.turn_number,
+        'Turn ' || t.turn_number || chr(10) || 'Player action: ' || t.action || chr(10) || 'Narration: ' ||
+        CASE WHEN t.turn_number=1 THEN 'A bell rings by the harbor door.' ELSE t.narration END,20,1
+      FROM turns t JOIN campaigns c ON c.id=t.campaign_id WHERE t.campaign_id=$1`, [f.scope.campaignId]);
+    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [f.scope.campaignId, providerProfileId]);
+    // Resolve a dedicated profile, then fail its embedding call. Both planner passes must agree on lexical fallback.
+    const embedding = randomUUID();
+    await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,provider_role,base_url,default_model)
+      VALUES($1,$2,$3,'openai_compatible','embedding','http://fixture.invalid/v1','embed-layout')`, [embedding, ownerUserId, embedding]);
+    await pool.query(`INSERT INTO campaign_memory_configs(campaign_id,owner_user_id,embedding_enabled,
+      embedding_provider_profile_id,embedding_model,retrieval_implementation) VALUES($1,$2,true,$3,'embed-layout','legacy_hybrid')`,
+      [f.scope.campaignId, ownerUserId, embedding]);
+    const memory = createPostgresChronicleGenerationTransactionPort({ embeddings: {
+      async resolve() { return { status: "resolved" as const, resolutionSource: "dedicated_embedding" as const,
+        resolvedRole: "embedding" as const, providerProfileId: embedding, providerType: "openai_compatible", model: "embed-layout" }; },
+      async load() { return { id: embedding, model: "embed-layout", providerType: "openai_compatible",
+        async embed() { throw new Error("offline synthetic provider"); } }; },
+      async embed(profile, documents) { return profile.embed(documents); },
+      async fingerprint() { return "synthetic-layout-provider"; },
+      async recordHealth() {}, async recordCost() { return null; }, logDiagnostic() {}
+    } });
+    const preview = createStoryContextPreview(pool, { castContextEnabled: true, castEditingEnabled: true,
+      storyMemoryCapability: "r3", storyMemoryEnforceEnabled: false, historyCoverageEnabled: true }, memory);
+    if (budgetTokens === 8_000) {
+      await pool.query("UPDATE campaign_story_memory_enrollments SET review_mode='observe' WHERE campaign_id=$1", [f.scope.campaignId]);
+    }
+    const execution = { memory, content: (request: ProviderRequest) => String(request.input).startsWith('{"authoritative_context"')
+      ? story() : JSON.stringify({ version: "story-continuity-review-v1", verdict: "pass", findings: [] }) };
+    const input = { query: "Open the door.", inputMode: "scene" as const, budgetTokens };
+    const inspect = () => preview(ownerUserId, f.scope.campaignId, input);
+    await expect(preview(randomUUID(), f.scope.campaignId, input)).rejects.toMatchObject({ statusCode: 404 });
+    const before = await inspect();
+    expect(before.last).toBeNull();
+    expect((await pool.query("SELECT id FROM generation_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rowCount).toBe(0);
+    const jobId = await append(f);
+    // Simulate a persisted campaign target below today's UI minimum.
+    await pool.query("UPDATE generation_jobs SET context_options=jsonb_set(context_options,'{budgetTokens}',to_jsonb($2::int)) WHERE id=$1", [jobId, budgetTokens]);
+    const { requests, job } = await run(jobId, execution);
+    expect(job.status).toBe("completed");
+    const sent = JSON.parse(String(requests[0]!.input)).authoritative_context;
+    const after = await inspect();
+    expect(before.estimate?.recentTurns).toEqual(sent.recentTurns.map((row: {turnNumber:number}) => row.turnNumber));
+    expect(before.estimate?.chronicleTurns).toEqual(sent.chronicle.map((row: {ordinal:number}) => row.ordinal));
+    expect(before.estimate?.chronicleTurns).toContain(1);
+    expect(JSON.stringify(sent.chronicle)).toContain("A bell rings by the harbor door.");
+    expect(before.estimate?.retrieval).toMatchObject({ effectiveMode: "lexical_only", providerCallOutcome: "failed" });
+    expect(after.last?.plan?.retrieval).toEqual(before.estimate?.retrieval);
+    expect(after.last?.plan?.sections).toEqual(before.estimate?.sections);
+    if (budgetTokens === 8_000) {
+      expect(requests).toHaveLength(2);
+      expect(before.estimate?.reviewerTokens).toBeGreaterThan(0);
+      expect(after.last?.plan?.reviewerTokens).toBe(before.estimate?.reviewerTokens);
+      expect(after.last?.plan?.reviewerLimit).toBe(before.estimate?.reviewerLimit);
+    }
+    expect(after.last?.cache).toMatchObject({ inputTokens: 10, cachedInputTokens: 4, cacheWriteInputTokens: 2, reusePercent: 40 });
+    expect(JSON.stringify(after)).not.toMatch(/charter is sealed|harbor is quiet|Open the door|scratchpad|context-layout-test-secret|You open|requestBody/i);
+    const next = await run(await append(f), execution);
+    expect(next.job.status).toBe("completed");
+    const pair = await inspect();
+    expect(pair.last?.turnNumber).toBe(8);
+    expect(pair.last?.cache).toMatchObject({ comparison: "adjacent_append", elapsedSeconds: expect.any(Number), firstChange: expect.any(String) });
+    expect((await preview(ownerUserId, f.scope.campaignId, { ...input, turnNumber: 7 })).last).toEqual(after.last);
   });
 
   it("a validated draft resumes on another worker without a second provider call", async () => {

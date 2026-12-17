@@ -176,6 +176,8 @@ test("advanced_requests_are_absent_until_open_and_context_preview_is_explicit", 
   await page.locator("#budgetTokens").fill("65536");
   await page.locator("#compression").selectOption("compact");
   await page.locator("#memoryQuery").fill("station clock");
+  await expect(page.getByRole("heading", { name: "Chronicle retrieval preview" })).toBeVisible();
+  await captureEvidence(page.locator(".chronicle-context-workbench"), { path: "tmp/retrieval-preview.png" });
 
   let previewUrl = "";
   await page.route("**/api/v1/**", async (route) => {

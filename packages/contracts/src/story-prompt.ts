@@ -237,6 +237,13 @@ const safeDiagnosticReasonCodeSchema = z.enum([
 ]);
 
 const safeDiagnosticCountsSchema = z.object({
+  ledgerSent: z.number().int().nonnegative().max(512).optional(),
+  ledgerCoveredByRecent: z.number().int().nonnegative().max(512).optional(),
+  ledgerBudgetOmitted: z.number().int().nonnegative().max(512).optional(),
+  ledgerMissing: z.number().int().nonnegative().optional(),
+  ledgerFiltered: z.number().int().nonnegative().max(512).optional(),
+  ledgerOversized: z.number().int().nonnegative().max(512).optional(),
+  ledgerUnreadThroughTurn: z.number().int().nonnegative().optional(),
   authorityComponents: z.number().int().nonnegative().max(10_000).optional(),
   optionalEvidenceOmitted: z.number().int().nonnegative().max(10_000).optional(),
   recentTurnsTarget: z.number().int().nonnegative().max(500).optional(),
@@ -320,6 +327,16 @@ export function projectSafeGenerationContextDiagnostic(value: unknown): SafeGene
   const counts: Record<string, number> = {};
   const reasons = new Set<z.infer<typeof safeDiagnosticReasonCodeSchema>>();
   const recent = safeDiagnosticRecord(layers?.recent);
+  const ledger = safeDiagnosticRecord(safeDiagnosticRecord(layers?.history)?.ledger);
+  // Older diagnostics counted recent directions again as omissions.
+  if (ledger && safeDiagnosticInteger(ledger.missingTurnCount, Number.MAX_SAFE_INTEGER) !== undefined) {
+    for (const [key, field] of Object.entries({ ledgerSent: "sentCount", ledgerCoveredByRecent: "coveredByRecentCount",
+      ledgerBudgetOmitted: "omittedCount", ledgerMissing: "missingTurnCount", ledgerFiltered: "filteredDirectionCount",
+      ledgerOversized: "oversizedDirectionCount", ledgerUnreadThroughTurn: "unreadThroughTurn" })) {
+      const value = safeDiagnosticInteger(ledger[field], field === "missingTurnCount" || field === "unreadThroughTurn" ? Number.MAX_SAFE_INTEGER : 512);
+      if (value !== undefined) counts[key] = value;
+    }
+  }
   const target = safeDiagnosticInteger(recent?.target, 500);
   const included = safeDiagnosticInteger(recent?.included, 500);
   if (target !== undefined) counts.recentTurnsTarget = target;
@@ -350,6 +367,9 @@ export function projectSafeGenerationContextDiagnostic(value: unknown): SafeGene
   let omittedCount = 0;
   for (const entry of omitted) {
     const reason = safeDiagnosticRecord(entry)?.reason;
+    // A bounded search may leave evidence unexamined. Count those omissions
+    // without claiming a context overflow or exposing internal planner details.
+    if (reason === "serializer_guard") omittedCount += 1;
     if (reason === "context_limit" || reason === "request_limit" || reason === "recent_gap" || reason === "unsupported_world_shape" || reason === "source_revision_changed" || reason === "unverifiable_excerpt" || reason === "duplicate_source") {
       omittedCount += 1;
       reasons.add(reason);

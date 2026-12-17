@@ -17,6 +17,7 @@ import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
 import { readPointOfViewSituationWithClient } from "./campaign-cast-repository.js";
 import { involvesPointOfViewSwitch, readPointOfViewContext } from "./point-of-view-repository.js";
 import { characterFictionAuthority, stableStringify, stripMechanicsLeakage } from "../../domain/src/index.js";
+import { acceptedTurnFictionDocument, acceptedTurnFictionSource } from "../../domain/src/chronicle-memory-helpers.js";
 import { isStatusContextProtocol } from "../../contracts/src/story-prompt.js";
 import { isHistoryCoverageContextProtocol, castContextVersionForProtocol } from "../../contracts/src/story-memory-policy.js";
 import { loadPostgresChronicleGenerationCandidates } from "./chronicle-context-repository.js";
@@ -230,6 +231,41 @@ export async function loadPostgresChronicleGenerationAuthorityContext(
   });
 }
 
+/** Rebind only selected parents to the effective accepted ledger. Combined
+ * search text alone cannot distinguish a direction from an outcome. */
+async function bindAcceptedTurnSources(
+  client: DatabaseClient,
+  scope: MemoryGenerationAuthorityScope,
+  throughTurn: number,
+  candidates: readonly GenerationContextCandidate[]
+): Promise<readonly GenerationContextCandidate[]> {
+  const ids = candidates.flatMap((record) => record.kind === "turn_fiction" && record.turnId ? [record.turnId] : []);
+  if (!ids.length) return candidates;
+  const result = await client.query<{ id: string; ordinal: number; inputMode: "action" | "scene"; action: string; narration: string }>(
+    `SELECT t.id, t.turn_number AS ordinal, t.input_mode AS "inputMode", t.action, e.effective_narration AS narration
+       FROM turns t
+       JOIN campaigns c ON c.id=t.campaign_id AND c.owner_user_id=t.owner_user_id
+       JOIN effective_turn_narrations e ON e.turn_id=t.id AND e.owner_user_id=t.owner_user_id AND e.campaign_id=t.campaign_id
+      WHERE t.owner_user_id=$1 AND t.campaign_id=$2 AND c.world_version_id=$3
+        AND t.turn_number < $4 AND t.id = ANY($5::uuid[])`,
+    [scope.ownerUserId, scope.campaignId, scope.worldVersionId, throughTurn, ids]
+  );
+  const byId = new Map(result.rows.map((turn) => [turn.id, turn]));
+  return candidates.map((candidate) => {
+    if (candidate.kind !== "turn_fiction") return candidate;
+    const turn = candidate.turnId && byId.get(candidate.turnId);
+    if (turn && turn.ordinal === candidate.ordinal) {
+      const { acceptedTurn } = acceptedTurnFictionSource(turn);
+      if (acceptedTurn.acceptedNarration && acceptedTurnFictionDocument(acceptedTurn, candidate.ordinal) === candidate.content) {
+        return { ...candidate, acceptedTurn };
+      }
+    }
+    // Preserve the candidate identity for diagnostics. The planner excludes
+    // stale or ambiguous documents from both whole and excerpt alternatives.
+    return { ...candidate, sourceValidationFailed: true };
+  });
+}
+
 /**
  * Reads optional, derived Chronicle candidates after authority has already
  * been captured. The cutoff comes from that immutable snapshot, so retrieval
@@ -242,7 +278,7 @@ export async function loadPostgresChronicleGenerationCandidatesContext(
   authorityContext: MemoryGenerationAuthorityContext,
   dependencies: ChronicleGenerationTransactionDependencies,
   reservation?: GenerationHistoryReservation,
-  options: Readonly<{ useSavepoints?: boolean }> = {},
+  options: Parameters<typeof loadPostgresChronicleGenerationCandidates>[3] = {},
 ): Promise<MemoryGenerationAuthorityContext> {
   const baseTurnNumber = Number(authorityContext.baseIdentity.baseTurnNumber);
   const useCapturedSceneHint = isHistoryCoverageContextProtocol(scope.storyMemoryPolicy?.contextProtocol);
@@ -261,7 +297,9 @@ export async function loadPostgresChronicleGenerationCandidatesContext(
     ...(reservation === undefined ? {} : { generationExclusions: reservation }),
     ...(authorityContext.authority.optionalFactFrontier === undefined ? {} : { optionalFactFrontier: authorityContext.authority.optionalFactFrontier })
   }, dependencies, options);
-  const candidates: readonly GenerationContextCandidate[] = retrieval.candidates;
+  const candidates: readonly GenerationContextCandidate[] = scope.storyMemoryPolicy && scope.historyRevision === 2
+    ? await bindAcceptedTurnSources(client, scope, baseTurnNumber, retrieval.candidates)
+    : retrieval.candidates;
   return {
     ...authorityContext,
     candidates,

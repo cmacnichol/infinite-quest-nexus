@@ -15,8 +15,7 @@ import {
 import { castContextVersionForProtocol, isCastV2ContextProtocol, isHistoryCoverageContextProtocol, defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../packages/contracts/src/story-memory-policy.js";
 import { generationPointOfViewInputSchema, generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
 import { pointOfViewHistorySchema } from "../../packages/contracts/src/point-of-view.js";
-import { sha256Hex } from "../../packages/contracts/src/hash.js";
-import { stableStringify } from "../../packages/domain/src/text.js";
+import { generationRequestFingerprint } from "../../packages/database/src/generation-repository.js";
 import { readPromptSnapshot } from "../../packages/contracts/src/prompt-library.js";
 import { assertGenerationPointOfViewMarkers, generationJobNeedsNewerBinary, readGenerationBaseIdentity, type GenerationBaseIdentity } from "../../packages/application/src/memory/generation-context.js";
 
@@ -93,8 +92,8 @@ describe("point-of-view generation readers", () => {
   it("accepts an optional point of view id and keeps the request hash without one", () => {
     const body = { action: "Look around.", idempotencyKey: "pov-reader-1" };
     // Recorded before the field existed. A stored job compares this fingerprint when the same request is sent again.
-    expect(sha256Hex(stableStringify(generationRequestSchema.parse(body)))).toBe("174a0c44afd819673089ab14aaa638549b640ce38617b557758fe93e9f0d7995");
-    expect(sha256Hex(stableStringify(generationRetryLatestRequestSchema.parse({ ...body, expectedCurrentTurnNumber: 3 }))))
+    expect(generationRequestFingerprint(generationRequestSchema.parse(body))).toBe("174a0c44afd819673089ab14aaa638549b640ce38617b557758fe93e9f0d7995");
+    expect(generationRequestFingerprint(generationRetryLatestRequestSchema.parse({ ...body, expectedCurrentTurnNumber: 3 })))
       .toBe("ef796f0eccc7e347b3041f3d03febd811c6566eab02bf2da45305459d1cf6925");
     expect(generationRequestSchema.parse({ ...body, pointOfViewCharacterId: uuid }).pointOfViewCharacterId).toBe(uuid);
     expect(generationRequestSchema.safeParse({ ...body, pointOfViewCharacterId: "not-a-uuid" }).success).toBe(false);

@@ -58,37 +58,7 @@ export function projectHistoryCoverageContext<T extends Record<string, unknown>>
   return Object.fromEntries(keys.map((key) => [key, context[key]])) as T;
 }
 
-/**
- * The leading `authoritative_context` keys whose values are the same on every turn of a campaign: the world's rules
- * and canon. Both layouts start with them. The facts and the ledger after them grow on most turns.
- */
-const CROSS_TURN_CONTEXT_KEYS: readonly string[] = ["authoritativeRules", "worldCanon"];
-
-/**
- * The start of a story request input that repeats on every turn of the campaign, or null when the input has none.
- * A provider that matches a cached prompt only at a marked position (ADR 0053) places its cache marker here: a marker
- * after the facts or the ledger would move on most turns and never be read. The input is a JSON serialization, so the
- * prefix is rebuilt from the parsed values and accepted only when the input starts with exactly those bytes.
- */
-export function crossTurnInputPrefix(input: string): string | null {
-  const opening = "{\"authoritative_context\":{";
-  if (!input.startsWith(opening)) return null;
-  let context: unknown;
-  try {
-    context = (JSON.parse(input) as { authoritative_context?: unknown }).authoritative_context;
-  } catch {
-    return null;
-  }
-  if (!context || typeof context !== "object" || Array.isArray(context)) return null;
-  const entries: string[] = [];
-  for (const key of Object.keys(context)) {
-    if (!CROSS_TURN_CONTEXT_KEYS.includes(key)) break;
-    entries.push(`${JSON.stringify(key)}:${JSON.stringify((context as Record<string, unknown>)[key])}`);
-  }
-  if (!entries.length) return null;
-  const prefix = opening + entries.join(",");
-  return input.startsWith(prefix) && input.length > prefix.length ? prefix : null;
-}
+export { crossTurnInputPrefix } from "../../contracts/src/story-writer-request.js";
 
 /** Sent only with an `authoritative_context.pointOfViewSituation` block (R1c, D35). */
 export const POINT_OF_VIEW_SITUATION_INSTRUCTION = "pointOfViewSituation is the point-of-view character's recorded situation as of turn asOfTurn. Narration after that turn, and the latest narration above all, takes precedence over it.";

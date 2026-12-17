@@ -9,7 +9,6 @@ import {
 } from "@infinite-quest/client-core";
 import { generationReviewSummarySchema, type GenerationResult, type StoryLengthProfile, type TurnInputModeSource } from "@infinite-quest/contracts";
 
-const GENERATION_CONTEXT = { budgetTokens: 32_000, compression: "auto" as const, recentTurns: 8 };
 
 export interface StoryGenerationCampaign {
   readonly id: string;
@@ -158,7 +157,7 @@ export function createStoryGenerationController(
     inputModeSource: submission.inputModeSource,
     ...(submission.storyLengthProfileOverride ? { storyLengthProfileOverride: submission.storyLengthProfileOverride } : {}),
     idempotencyKey: dependencies.idFactory.create(),
-    context: GENERATION_CONTEXT
+    context: {}
   });
 
   return {

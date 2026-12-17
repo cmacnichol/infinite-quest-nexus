@@ -38,7 +38,7 @@ cutover and deletion of `memory-service.ts` callable paths.
 
 ## Exact memory transport inventory
 
-The six `/memory` handlers are exactly:
+The original six `/memory` handlers and the later read-only Story estimate are listed below.
 
 1. `GET /api/v1/campaigns/:campaignId/memory/metrics`
 2. `GET /api/v1/campaigns/:campaignId/memory/context-preview`
@@ -46,10 +46,10 @@ The six `/memory` handlers are exactly:
 4. `GET /api/v1/campaigns/:campaignId/memory/embedding-config`
 5. `PUT /api/v1/campaigns/:campaignId/memory/embedding-config`
 6. `POST /api/v1/campaigns/:campaignId/memory/embeddings/reindex`
+7. `POST /api/v1/campaigns/:campaignId/memory/story-context-preview`
 
-The separate generic Chronicle-job transport handler is exactly
-`GET /api/v1/jobs/:jobId`; it is not a seventh `/memory` route. Task 14b3
-retains only transport parsing and safe response mapping for all seven handlers.
+The separate generic Chronicle-job transport handler is `GET /api/v1/jobs/:jobId`.
+The API parses preview inputs and returns only the runtime's validated public projection.
 
 ## Direct Chronicle/config/job/embedding inventory
 

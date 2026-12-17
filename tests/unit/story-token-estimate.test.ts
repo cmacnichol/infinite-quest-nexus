@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { estimateStoryTokens } from "../../packages/story-engine/src/token-estimate.js";
+import { summarizeStoryTokenEstimates, pairStoryTokenUsage } from "../../scripts/lib/story-token-estimates.js";
+import { sha256 } from "../../packages/domain/src/text.js";
+import { estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../packages/story-engine/src/provider-request.js";
+import { planContext } from "../../packages/story-engine/src/context-budget.js";
+import samples from "../fixtures/history-coverage/story-token-observations.json" with { type: "json" };
 
 describe("story token estimation", () => {
   it.each([
@@ -16,5 +21,89 @@ describe("story token estimation", () => {
     expect(estimate).toBe(estimateStoryTokens(text));
     expect(Number.isInteger(estimate)).toBe(true);
     expect(estimate).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("offline story estimate calibration", () => {
+  const identity = { provider: "openai_compatible", model: "fixture", operation: "writer" as const, routeHash: sha256("route") };
+  const request = (id: string, input: string, split: "training" | "held-out" = "training") => {
+    const wire = serializeProviderRequest({ providerType: "openai_compatible", model: identity.model, maxOutputTokens: 512,
+      baseUrl: "", temperature: 0, contextWindowTokens: 8192 }, { systemPrompt: "Use JSON.", input });
+    return { ...identity, physicalAttemptId: id, payloadHash: wire.payloadHash, body: wire.body, split,
+      scenario: "short" as const, contextTokens: estimateStoryTokens(input) };
+  };
+  it("pairs one physical envelope including cached occupancy and distinguishes missing observations", () => {
+    const sent = request("one", "Private fixture. ".repeat(100));
+    const response = { ...identity, physicalAttemptId: "one", payloadHash: sent.payloadHash, usage: { inputTokens: 380, cachedInputTokens: 300 } };
+    const measured = pairStoryTokenUsage(sent, response);
+    expect(measured).toMatchObject({ estimatedInput: estimateStoryTokens(sent.body), contextTokens: sent.contextTokens,
+      inputTokens: 380, cachedInputTokens: 300 });
+    expect(JSON.stringify(measured)).not.toContain("Private fixture");
+    expect(pairStoryTokenUsage(sent, { ...response, usage: {} })).toMatchObject({ inputTokens: null, cachedInputTokens: null });
+    for (const change of [{ model: "switched" }, { provider: "different" }, { routeHash: sha256("changed") }, { operation: "reviewer" as const },
+      { physicalAttemptId: "retry" }, { payloadHash: sha256("different") }, { usage: { inputTokens: 10, cachedInputTokens: 11 } }]) {
+      expect(() => pairStoryTokenUsage(sent, { ...response, ...change })).toThrow();
+    }
+    expect(() => pairStoryTokenUsage({ ...sent, body: sent.body + " " }, response)).toThrow();
+  });
+
+  it("separates retry usage, held-out safety failures and changed routes before considering a multiplier", () => {
+    const training = request("first", "A quiet shore. ".repeat(500));
+    const retry = { ...training, physicalAttemptId: "retry" };
+    const heldOut = request("held-out", "B124eda47".repeat(1000), "held-out");
+    const reviewer = { ...training, operation: "reviewer" as const, physicalAttemptId: "review" };
+    const switched = { ...heldOut, routeHash: sha256("other"), physicalAttemptId: "new-route" };
+    const result = summarizeStoryTokenEstimates([
+      pairStoryTokenUsage(training, { ...training, usage: { inputTokens: 1600 } }),
+      pairStoryTokenUsage(retry, { ...retry, usage: { inputTokens: 1600, cachedInputTokens: 1500 } }),
+      pairStoryTokenUsage(heldOut, { ...heldOut, usage: { inputTokens: 5100 } }),
+      pairStoryTokenUsage(reviewer, { ...reviewer, usage: null }),
+      pairStoryTokenUsage(switched, { ...switched, usage: { inputTokens: 2800 } })
+    ]);
+    expect(result).toHaveLength(3);
+    expect(result[0]).toMatchObject({ attempts: 3, uniqueTrainingRequests: 1, uniqueHeldOutRequests: 1,
+      heldOut: { underestimated: 1, exceededAllowance: 1 }, candidateHeldOut: { underestimated: 1, exceededAllowance: 1 }, eligibleForReplay: false });
+    expect(result[1]).toMatchObject({ operation: "reviewer", missingUsage: 1, eligibleForReplay: false });
+    expect(result[2]).toMatchObject({ routeHash: switched.routeHash, candidateMultiplier: null, eligibleForReplay: false });
+    const sample = pairStoryTokenUsage(training, { ...training, usage: { inputTokens: 1600 } });
+    expect(() => summarizeStoryTokenEstimates([sample, sample])).toThrow();
+    expect(() => summarizeStoryTokenEstimates([sample, { ...sample, physicalAttemptId: "leak", split: "held-out" }])).toThrow();
+  });
+
+  it("rejects the fitted cut on held-out oMLX data and replays each independent admission limit", () => {
+    const report = summarizeStoryTokenEstimates(samples);
+    expect(report).toHaveLength(4);
+    expect(report.every((group) => !group.eligibleForReplay)).toBe(true);
+    const json = report.filter((group) => group.format === "json_object");
+    const writer = json.find((group) => group.operation === "writer")!;
+    const reviewer = json.find((group) => group.operation === "reviewer")!;
+    expect(writer).toMatchObject({ candidateMultiplier: 0.86, heldOut: { exceededAllowance: 1, largestShortfall: 10_753 } });
+    expect(reviewer).toMatchObject({ candidateMultiplier: 1.31, heldOut: { exceededAllowance: 1, largestShortfall: 16_076 } });
+
+    // Replay two measured envelope sizes as a protected 4-fact base and a
+    // discrete, optional expansion to 152 facts. No live estimator is changed.
+    const observed = (operation: string, expanded: boolean) => samples.find((row) => row.split === "held-out"
+      && row.operation === operation && row.scenario === (expanded ? "long" : "short"))!;
+    const replay = (trial: boolean, writerWindow = 22_000, reviewerWindow = 45_000, campaignLimit = 12_563) => planContext({
+      blocks: [true, false].map((required, ordinal) => ({ id: required ? "base" : "expansion",
+        content: "", revision: observed("writer", !required).payloadHash, protected: required, priority: ordinal, ordinal })),
+      contextLimit: campaignLimit,
+      inputLimit: writerWindow - 16,
+      additionalRequestInputLimit: reviewerWindow - 16,
+      safetyAllowanceTokens: estimatedInputSafetyAllowanceTokens,
+      contextSafetyAllowanceTokens: 0,
+      count: Number,
+      serializeContext: (selected) => String(observed("writer", selected.length > 1).contextTokens),
+      serializeRequest: (selected) => String(Math.ceil(observed("writer", selected.length > 1).estimatedInput * (trial ? writer.candidateMultiplier! : 1))),
+      additionalRequestTokens: (selected) => Math.ceil(observed("reviewer", selected.length > 1).estimatedInput * (trial ? reviewer.candidateMultiplier! : 1))
+    });
+    const baseline = replay(false);
+    expect(baseline.omitted).toMatchObject([{ id: "expansion", reason: "request_limit" }]);
+    const trial = replay(true);
+    expect(trial.selected.map((block) => block.id)).toEqual(["base", "expansion"]);
+    expect(replay(true, trial.requestTokens + trial.safetyAllowanceTokens + 15).omitted).toMatchObject([{ reason: "request_limit" }]);
+    expect(replay(true, 22_000, 40_000).omitted).toMatchObject([{ reason: "request_limit" }]);
+    expect(replay(true, 22_000, 45_000, 12_562).omitted).toMatchObject([{ reason: "context_limit" }]);
+    expect(replay(false)).toEqual(baseline);
   });
 });

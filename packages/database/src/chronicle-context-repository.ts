@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { EmbeddingBatchError } from "../../domain/src/chronicle-embedding-capabilities.js";
 import type { ChronicleContextPreview, MemoryGenerationTransactionPort } from "../../application/src/memory/index.js";
 import type { GenerationHistoryReservation, GenerationOptionalFactFrontier } from "../../application/src/memory/types.js";
-import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
+import { STORY_RETRIEVAL_OPTIONS, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { isPointOfViewContextProtocol } from "../../contracts/src/story-prompt.js";
 import { castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
 type ChronicleRetrievalScope = Parameters<MemoryGenerationTransactionPort["buildContextPreview"]>[1]
@@ -719,7 +719,11 @@ export async function loadPostgresChronicleGenerationCandidates(
     pointOfViewCharacterId?: string;
   }>,
   dependencies: ChronicleGenerationTransactionDependencies,
-  options: Readonly<{ useSavepoints?: boolean }> = {},
+  options: Readonly<{
+    useSavepoints?: boolean;
+    /** Internal evaluation only, after all production eligibility filters. */
+    observeScores?: (id: string, lexical: number, semantic: number) => void;
+  }> = {},
 ): Promise<ChronicleGenerationCandidateResult> {
   const stage = await loadChronicleRetrievalStage(client, {
     ownerUserId: scope.ownerUserId,
@@ -735,13 +739,12 @@ export async function loadPostgresChronicleGenerationCandidates(
       // This request initializes retrieval only. It is never rendered or used
       // as a generation budget; selected parents retain their full content.
       budgetTokens: 32_000,
-      compression: "full",
       query: scope.query,
       ...(scope.retrievalBudgetTokens === undefined ? {} : { retrievalBudgetTokens: scope.retrievalBudgetTokens }),
       // This controls only the bounded retrieval pool. It must stay small so
       // the oldest-first candidate query cannot crowd out current records;
       // generation still receives every selected parent as a full record.
-      recentTurns: 8,
+      ...STORY_RETRIEVAL_OPTIONS,
       throughTurnNumber: scope.throughTurnNumber
     }
   }, dependencies, { ...options, generationCandidates: true });
@@ -777,6 +780,13 @@ export async function loadPostgresChronicleGenerationCandidates(
       candidates.filter((candidate) => candidate.kind === "canonical_fact").map((candidate) => candidate.id),
       scope.optionalFactFrontier));
     candidates = candidates.filter((candidate) => candidate.kind !== "canonical_fact" || verifiedFactIds.has(candidate.id));
+  }
+  if (options.observeScores) {
+    const sources = new Map(selected.map((memory) => [memory.id, memory]));
+    for (const candidate of candidates) {
+      const memory = sources.get(candidate.id)!;
+      options.observeScores(candidate.id, memory.lexicalRelevance ?? 0, memory.semanticRelevance ?? 0);
+    }
   }
   return {
     candidates,

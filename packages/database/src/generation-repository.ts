@@ -42,7 +42,7 @@ import { withTransaction } from "./pool.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
 import { PointOfViewError, readPointOfViewMerges, resolveJobPointOfView } from "./point-of-view-repository.js";
 import { isPointOfViewStoryProtocol } from "../../contracts/src/story-prompt.js";
-import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, castContextVersionForProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
+import { STORY_RETRIEVAL_OPTIONS, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, castContextVersionForProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { continuityReviewTechnicalDiagnosticProjection, generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
 import { generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
 import { generationResponseFormatProjection } from "./generation-response-format-projection.js";
@@ -60,6 +60,7 @@ function requestedModelFor(request: Pick<GenerationRequest, "model" | "textSelec
 }
 
 type EnqueueRow = {
+  contextOptions: { budgetTokens?: number; storyMemoryPolicy?: unknown };
   id: string;
   status: JobStatus;
   action: string;
@@ -248,11 +249,11 @@ async function earlyReplay(
   pool: DatabasePool, scope: Readonly<{ ownerUserId: string; campaignId: string }>, request: GenerationRequest | GenerationRetryLatestRequest,
   operationKind: OperationKind
 ): Promise<ReturnType<typeof enqueueResult> | undefined> {
-  const requestFingerprint = sha256(stableStringify(request));
+  const requestFingerprint = generationRequestFingerprint(request);
   const result = await pool.query<EnqueueRow & { recoveryMetadata: Record<string, unknown> }>(
     `SELECT id, status, result_turn_id AS "resultTurnId", action, operation_kind AS "operationKind",
             replacement_turn_id AS "replacementTurnId", expected_turn_number AS "expectedTurnNumber",
-            recovery_metadata AS "recoveryMetadata", created_at AS "createdAt"
+            context_options AS "contextOptions", recovery_metadata AS "recoveryMetadata", created_at AS "createdAt"
        FROM generation_jobs WHERE campaign_id=$1 AND idempotency_key=$2 AND owner_user_id=$3`,
     [scope.campaignId, request.idempotencyKey, scope.ownerUserId]
   );
@@ -285,12 +286,39 @@ function sqlState(error: unknown): string | null {
     : null;
 }
 
+// Keep idempotency keys minted before the deprecated request defaults were removed.
+export function generationRequestFingerprint(request: GenerationRequest) {
+  return sha256(stableStringify({ ...request,
+    context: { budgetTokens: 32000, compression: "auto", recentTurns: 8, ...request.context } }));
+}
+
+function effectiveStoryContext(options: EnqueueRow["contextOptions"]) {
+  if (!options?.budgetTokens) return undefined;
+  const parsed = storyMemoryPolicySnapshotSchema.safeParse(options.storyMemoryPolicy);
+  if (options.storyMemoryPolicy && !parsed.success) return undefined;
+  const policy = parsed.data?.policy;
+  return {
+    budgetTokens: options.budgetTokens,
+    recentTurnTarget: policy?.recentTurnTarget ?? 1 as const,
+    earlierTurnWindow: policy?.recentTurnTarget === 3
+      ? isHistoryCoverageContextProtocol(parsed.data?.contextProtocol) ? HISTORY_COVERAGE_POLICY.recentWindowTurns : 2
+      : 0,
+    protectsLatestScene: true as const,
+    retrievalRecentTurns: STORY_RETRIEVAL_OPTIONS.recentTurns,
+    compression: STORY_RETRIEVAL_OPTIONS.compression,
+    excerptPolicy: policy?.excerptPolicy ?? "whole_only" as const,
+    deprecatedRequestFields: ["budgetTokens", "compression", "recentTurns"] as ["budgetTokens", "compression", "recentTurns"]
+  };
+}
+
 function enqueueResult(row: EnqueueRow, duplicate: boolean) {
+  const effectiveContext = effectiveStoryContext(row.contextOptions);
   if (row.operationKind === "append") {
     return {
       id: row.id,
       status: row.status,
       duplicate,
+      ...(effectiveContext ? { effectiveContext } : {}),
       operationKind: "append" as const,
       replacementTurnId: null,
       action: row.action,
@@ -304,6 +332,7 @@ function enqueueResult(row: EnqueueRow, duplicate: boolean) {
     id: row.id,
     status: row.status,
     duplicate,
+    ...(effectiveContext ? { effectiveContext } : {}),
     operationKind: "replace_latest" as const,
     replacementTurnId: row.replacementTurnId!,
     action: row.action,
@@ -485,9 +514,12 @@ async function activeGenerationConflict(client: DatabaseClient | DatabasePool, o
   });
 }
 
-/** New jobs with history coverage freeze the stable-prefix key order. A job from an earlier build has no layout and keeps the original order. */
-function frozenContextLayout(storyMemoryPolicy: StoryMemoryPolicySnapshot | null): { contextLayout?: GenerationContextLayout } {
-  return isHistoryCoverageContextProtocol(storyMemoryPolicy?.contextProtocol) ? { contextLayout: "stable-prefix-v1" } : {};
+/** Every new Story Memory policy uses typed evidence. Only history coverage changes the key order. */
+function frozenContextLayout(storyMemoryPolicy: StoryMemoryPolicySnapshot | null): { contextLayout?: GenerationContextLayout; historyRevision?: 2 } {
+  if (!storyMemoryPolicy) return {};
+  return isHistoryCoverageContextProtocol(storyMemoryPolicy.contextProtocol)
+    ? { contextLayout: "stable-prefix-v1", historyRevision: 2 }
+    : { historyRevision: 2 };
 }
 
 export function createPostgresGenerationCommandRepository(
@@ -562,11 +594,11 @@ export function createPostgresGenerationCommandRepository(
         throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
       }
       return withTransaction(pool, async (client) => {
-        const requestFingerprint = sha256(stableStringify(request));
+        const requestFingerprint = generationRequestFingerprint(request);
         const existing = await client.query<EnqueueRow & { recoveryMetadata: Record<string, unknown> }>(
           `SELECT id, status, result_turn_id AS "resultTurnId", action, operation_kind AS "operationKind",
                   replacement_turn_id AS "replacementTurnId", expected_turn_number AS "expectedTurnNumber",
-                  recovery_metadata AS "recoveryMetadata", created_at AS "createdAt"
+                  context_options AS "contextOptions", recovery_metadata AS "recoveryMetadata", created_at AS "createdAt"
              FROM generation_jobs WHERE campaign_id = $1 AND idempotency_key = $2 AND owner_user_id = $3`,
           [scope.campaignId, request.idempotencyKey, scope.ownerUserId]
         );
@@ -636,7 +668,9 @@ export function createPostgresGenerationCommandRepository(
           ? assertContinuityReviewPromptSnapshot(assertStoryMemoryPromptCompatibility(promptSnapshot), storyMemoryPolicy.policy.continuityReview)
           : readPromptSnapshot(promptSnapshot);
         const contextSnapshot = {
-          ...request.context,
+          ...(preparedBasis ? { routeSettingsSource: request.textExecutionOverrides === undefined
+            && request.context.modelContextWindowTokens === undefined ? "profile" : "request" } : {}),
+          ...(request.context.modelContextWindowTokens ? { modelContextWindowTokens: request.context.modelContextWindowTokens } : {}),
           budgetTokens: campaign.story_context_budget_tokens,
           storyLengthProfile,
           narrationMinWords: storyLength.minWords,
@@ -657,7 +691,7 @@ export function createPostgresGenerationCommandRepository(
                requested_model, context_options, prompt_protocol_version, recovery_metadata, prompt_snapshot,
                generation_base_identity, generation_policy, orchestration_private
              ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-             RETURNING id, status, action, operation_kind AS "operationKind", replacement_turn_id AS "replacementTurnId",
+             RETURNING id, status, action, context_options AS "contextOptions", operation_kind AS "operationKind", replacement_turn_id AS "replacementTurnId",
                        expected_turn_number AS "expectedTurnNumber", created_at AS "createdAt"`,
             [scope.ownerUserId, scope.campaignId, providerProfileId, request.idempotencyKey, campaign.active_turn_number + 1,
               request.action, generationPolicy.playMode === "story_only" ? "scene" : request.requestedInputMode,
@@ -684,7 +718,7 @@ export function createPostgresGenerationCommandRepository(
 
     async enqueueReplacement(scope, request) {
       const requestedModel = requestedModelFor(request);
-      const requestFingerprint = sha256(stableStringify(request));
+      const requestFingerprint = generationRequestFingerprint(request);
       const early = await earlyReplay(pool, scope, request, "replace_latest");
       if (early) return early;
       const preparedTextExecution = dependencies.prepareQueuedTextExecution
@@ -723,7 +757,7 @@ export function createPostgresGenerationCommandRepository(
         const existing = await client.query<EnqueueRow & { recoveryMetadata: Record<string, unknown> }>(
           `SELECT id, status, result_turn_id AS "resultTurnId", action, operation_kind AS "operationKind",
                   replacement_turn_id AS "replacementTurnId", expected_turn_number AS "expectedTurnNumber",
-                  recovery_metadata AS "recoveryMetadata", created_at AS "createdAt"
+                  context_options AS "contextOptions", recovery_metadata AS "recoveryMetadata", created_at AS "createdAt"
              FROM generation_jobs
             WHERE campaign_id = $1 AND idempotency_key = $2 AND owner_user_id = $3`,
           [scope.campaignId, request.idempotencyKey, scope.ownerUserId]
@@ -851,7 +885,9 @@ export function createPostgresGenerationCommandRepository(
           ? assertContinuityReviewPromptSnapshot(assertStoryMemoryPromptCompatibility(promptSnapshot), storyMemoryPolicy.policy.continuityReview)
           : readPromptSnapshot(promptSnapshot);
         const contextSnapshot = {
-          ...request.context,
+          ...(preparedBasis ? { routeSettingsSource: request.textExecutionOverrides === undefined
+            && request.context.modelContextWindowTokens === undefined ? "profile" : "request" } : {}),
+          ...(request.context.modelContextWindowTokens ? { modelContextWindowTokens: request.context.modelContextWindowTokens } : {}),
           budgetTokens: campaign.story_context_budget_tokens,
           storyLengthProfile,
           narrationMinWords: storyLength.minWords,
@@ -873,7 +909,7 @@ export function createPostgresGenerationCommandRepository(
                operation_kind, replacement_turn_id, base_turn_number, base_state_private, base_scratchpad_safe_for_prompt,
                generation_base_identity, status, generation_policy, orchestration_private
              ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'replace_latest',$16,$17,$18,$19,$20,'replacement_queued',$21,$22)
-            RETURNING id, status, action, expected_turn_number AS "expectedTurnNumber",
+            RETURNING id, status, action, context_options AS "contextOptions", expected_turn_number AS "expectedTurnNumber",
                       operation_kind AS "operationKind", replacement_turn_id AS "replacementTurnId", created_at AS "createdAt"`,
             [scope.ownerUserId, scope.campaignId, providerProfileId, request.idempotencyKey, campaign.active_turn_number,
               request.action, generationPolicy.playMode === "story_only" ? "scene" : request.requestedInputMode,
@@ -904,7 +940,7 @@ export function createPostgresGenerationCommandRepository(
         const replay = await pool.query<EnqueueRow & { recoveryMetadata: Record<string, unknown> }>(
           `SELECT id, status, result_turn_id AS "resultTurnId", action, operation_kind AS "operationKind",
                   replacement_turn_id AS "replacementTurnId", expected_turn_number AS "expectedTurnNumber",
-                  recovery_metadata AS "recoveryMetadata", created_at AS "createdAt"
+                  context_options AS "contextOptions", recovery_metadata AS "recoveryMetadata", created_at AS "createdAt"
              FROM generation_jobs
             WHERE campaign_id = $1 AND idempotency_key = $2 AND owner_user_id = $3`,
           [scope.campaignId, request.idempotencyKey, scope.ownerUserId]

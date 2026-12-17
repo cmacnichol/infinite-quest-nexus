@@ -192,7 +192,221 @@ may be discarded and regenerated when compatibility changes.
 - Disabling chunked retrieval is a bounded configuration operation rather than
   a destructive database migration or historical-state recovery procedure.
 
-## Legacy baseline
+## Generation ranking and serialized evidence (2026-12-16)
+
+The following measurements supersede the historical preview baselines below.
+The corrected evaluator marks reports and calibration inputs with
+`generation-rank-and-evidence-v1`. It consumes the eligible candidates from
+the private PostgreSQL generation loader, including its tie breaks, before
+Story packing. The chronological preview no longer supplies any metrics.
+Recall, first reciprocal rank and binary discounted gain at 20 use the
+candidate order. A duplicate never earns additional credit. Each case has
+equal weight. The empty expected set contributes one to recall and discounted
+gain and zero to reciprocal rank.
+
+The evaluator reads the Chronicle records from the final serialized Chat
+Completions request. It credits the target paragraph in long parents only
+when the paragraph survives. It counts relevant whole records, verified
+excerpts and budget omissions separately. An excluded, duplicate or missing
+candidate is not a budget omission. Both stages check boundaries and
+duplicates. Prompt efficiency divides distinct relevant records sent by
+estimated serialized context tokens.
+
+Run against a disposable test PostgreSQL database with the repository's
+standard test configuration.
+
+```sh
+pnpm evaluate:chronicle -- --implementation legacy_hybrid --output tmp/chronicle-evaluation/legacy-baseline.json
+pnpm evaluate:chronicle -- --implementation chunked_hybrid --output tmp/chronicle-evaluation/final-chunked.json
+```
+
+The unchanged v3 corpus has 21 cases. The fixture now attaches the replacement
+fact ID and text to its accepted turn and labels the authoritative fact ID
+used by cutoff reads. The short benchmark isolates optional Chronicle by
+holding protected layers empty. It uses synthetic embeddings and an offline
+writer with history revision 2. These measurements do not estimate live model
+quality. The checked-in profile retains its existing weights and selection
+date. Only the measured metrics and their version changed.
+
+| Implementation | Recall at 5 | At 10 | At 20 | MRR | nDCG at 20 | Writer recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy hybrid | 47.62% | 47.62% | 54.76% | 0.4535 | 0.4981 | 95.24% |
+| Chunked hybrid | 52.38% | 52.38% | 59.52% | 0.4995 | 0.5457 | 95.24% |
+
+Both implementations sent 23 relevant whole records, zero excerpts and
+omitted one relevant record for budget. The 1,024-token case ranked the
+summary first but could not pack it whole. This summary is ineligible for
+narration excerpts. Both stages recorded zero duplicates and zero boundary
+leaks. Calibration rejects a preview-era baseline even if its corpus hash
+matches. Treat changes to production weights as separate decisions.
+
+### Long campaign and semantic comparison
+
+Run the two focused integration cases on the isolated PostgreSQL test setup.
+
+```sh
+pnpm exec vitest run --config vitest.integration.config.ts tests/integration/story-continuity-evaluator.integration.test.ts tests/integration/chronicle-retrieval-evaluation.integration.test.ts -t "traces a long campaign|compares lexical"
+```
+
+The [fixture](../../tests/helpers/long-campaign-memory.ts) seeds two campaigns
+on one world version with conflicting details and 120 accepted turns each.
+Parent and chunk UUIDs are fixed before indexing to resolve tied vector
+scores reproducibly. It runs the same 28 questions at 8,000 and 32,000 tokens against a fixed
+cutoff. Six details occur in narration alone. Each has a direct question,
+an alias, a paraphrase and a reference by turn number. Additional probes
+cover corrected narration, failed intent, a superseded fact and a missing
+source. The 26 eligible optional sources determine ranking and writer recall.
+The protected fact and negative control have their own assertions.
+
+`tmp/chronicle-evaluation/long-campaign.json` records whether the source was
+available and eligible, its rank, the layer sent and any omission. Only the
+compass scenario goes through a real queued job and the local HTTP writer.
+A rejected response leaves turn 120 intact. The retry uses the color only
+if present in Chronicle. The test matches the captured body to the persisted
+request hash, verifies the switched viewpoint, checks idempotent acceptance
+of turn 121 and observes the new detail in the following request. Replacing
+turn 122 excludes the displaced result. This tests transport, validation and
+persistence with a controlled reply. It does not measure generative ability.
+
+`tmp/chronicle-evaluation/semantic-comparison.json` records a separate run
+with disabled embeddings, deterministic synonym vectors, then an unavailable
+embedding provider. The same history, query set, actual candidate loader and
+serialized writer are used throughout. Both lexical runs sent all six exact
+names, aliases and temporal references at each budget. They sent zero of six
+paraphrases at 8,000 and two at 32,000. The synthetic control deliberately
+knows all six synonym mappings. It sent four of six paraphrases at 8,000
+and all six at 32,000. At 8,000 both missed paraphrases ranked twelfth
+and the corrected lighthouse detail ranked fourteenth. None fit. No case
+included the stale value, the other campaign's color or the superseded fact.
+
+| Mode | Budget | Recall at 5 / 10 / 20 | MRR | nDCG at 20 | Writer hits | p50 / p95 ms |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Disabled | 8,000 | 76.9 / 76.9 / 76.9% | 0.770 | 0.769 | 20/26 | 153 / 206 |
+| Synthetic | 8,000 | 84.6 / 88.5 / 100% | 0.698 | 0.766 | 23/26 | 194 / 248 |
+| Unavailable | 8,000 | 76.9 / 76.9 / 76.9% | 0.770 | 0.769 | 20/26 | 123 / 229 |
+| Disabled | 32,000 | 76.9 / 76.9 / 76.9% | 0.772 | 0.769 | 22/26 | 179 / 261 |
+| Synthetic | 32,000 | 84.6 / 88.5 / 100% | 0.698 | 0.766 | 26/26 | 159 / 269 |
+| Unavailable | 32,000 | 76.9 / 76.9 / 76.9% | 0.772 | 0.769 | 22/26 | 193 / 307 |
+
+One local run used 240 chunks, 342,208 bytes of chunk rows measured by
+`pg_column_size` excluding auxiliary index storage, seven dimensions, 15
+indexing batches and no billable calls. All 56 synthetic queries used the
+semantic path. The smaller budget ran first with 28 embedding calls and 26
+query-vector cache hits. Replaying at the larger budget used 62 hits and
+zero calls. Latency covers planning and retrieval on that machine. Ordering,
+cache warmth and synthetic computation confound latency comparisons.
+Disabled and unavailable runs recorded lexical fallback with distinct reasons.
+
+### Optional live embedding evaluation
+
+The offline test makes no external requests. For a separately authorized
+model, pass the dedicated embedding provider's batch method into the same
+helper from an isolated PostgreSQL integration case. Use a new fixture for
+each comparison. The caller owns provider resolution, network policy and
+credentials. The helper never reads credentials or changes a user's campaign.
+
+```ts
+const fixture = await seedLongCampaign(pool, ownerUserId);
+const report = await compareLongCampaignRetrieval(pool, fixture, {
+  source: "live",
+  model: embedding.model,
+  providerType: "openai_compatible",
+  embed: async (documents) => (await embedding.embed(documents)).embeddings
+});
+```
+
+Keep live output separate. Treat missing cost as unknown, check the observed
+dimensions and ready index, and require semantic mode before attributing
+any improvement to the model.
+
+### oMLX comparison, 16 December 2026
+
+Two runs used the dedicated `Qwen3-Embedding-0.6B-bf16` profile, the Nexus
+embedding adapter and a new isolated PostgreSQL database each time. The
+provider received only synthetic documents and queries. The harness indexed
+the fixture with batches of 16, used the production retrieval and planning
+code, and inspected the serialized writer input. It did not run the production
+indexing worker or ask a live writer to answer. Both runs produced the same
+rank metrics, omissions, cache counts and evidence coverage.
+
+The 28 probes at each budget included 26 eligible memories, one protected
+fact and one absent source. The last two are excluded from rank and writer
+recall. Each row gives the first run's median and 95th percentile for planning
+and retrieval, including the provider call when needed.
+
+| Retrieval | Budget | Recall at 5 / 10 / 20 | MRR | nDCG at 20 | Writer hits | Paraphrases | p50 / p95 ms |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| Lexical | 8,000 | 76.9 / 76.9 / 76.9% | 0.770 | 0.769 | 20/26 | 0/6 | 91 / 107 |
+| Qwen3 hybrid | 8,000 | 80.8 / 92.3 / 96.2% | 0.631 | 0.710 | 24/26 | 5/6 | 114 / 184 |
+| Lexical | 32,000 | 76.9 / 76.9 / 76.9% | 0.772 | 0.769 | 22/26 | 2/6 | 106 / 141 |
+| Qwen3 hybrid | 32,000 | 80.8 / 92.3 / 96.2% | 0.631 | 0.710 | 25/26 | 5/6 | 81 / 259 |
+
+The hybrid path recovered more evidence, although relevant results sometimes
+ranked lower. Exact and numbered references each scored 6/6 throughout.
+The alias “Daykeeper” reached candidate rank 15 but missed the smaller writer
+budget. “Solar timepiece” missed both budgets. In a separate check against the
+240 vectors, the sundial chunk ranked first for “sundial”, 22nd for “solar
+timepiece” and 24th for “Daykeeper”. The semantic search takes 16 per signal.
+A larger writer budget alone cannot recover a record absent from the candidate
+list. Investigate alias retention and the candidate limit before changing
+ranking weights.
+
+All 56 live queries per run used chunked hybrid retrieval. Disabled and
+unavailable embeddings used the legacy lexical path and produced the same
+writer coverage. No stale correction, superseded fact, cross-campaign value
+or false match for the absent source appeared. The protected fact and the
+failed attempt's actual outcome remained present.
+
+Each ready index covered 120 parent records, 240 chunks and 1,024 dimensions.
+Chunk rows occupied 1,320,920 bytes by `pg_column_size` excluding auxiliary
+indexes. Indexing took 2.48–2.78 seconds in the harness and 15 calls
+(31,429 input tokens). The 8k pass made 28 calls (759 input tokens) and
+recorded 26 query-vector cache hits. The 32k pass reused 62 entries with no
+new calls. This order favors the second pass. Query-vector hits are separate
+from writer prompt reuse. The provider reported no cost figure.
+
+An initial standalone embedding request returned HTTP 404. Model discovery,
+a repeat probe and the two full runs succeeded, including a run without
+prior discovery. The cause is unknown. Keep lexical fallback enabled.
+
+#### Query prefix trial
+
+A separate run changed only the test campaign's query instruction. The
+document prefix remained empty. The multi-line value was
+`Instruct: Given a story question, retrieve passages from earlier turns that answer it.\nQuery: `
+with a line feed before `Query` and a trailing space. The sundial chunk rose
+from 22nd to second for “solar timepiece” and from 24th to first for
+“Daykeeper” in the raw vector check. The writer received 26/26 expected
+records at both budgets. All six paraphrases and aliases reached the writer.
+Top-ten recall rose from 92.3% to 100%. The 28 cold query calls used 1,443
+input tokens, up from 759.
+
+Both campaign editors use single-line text inputs. We also tried this exact
+single-line query prefix with no trailing space in a fresh fixture.
+
+```text
+Instruct: Given a story question, retrieve passages from earlier turns that answer it. Query:
+```
+
+With this value the writer again received 26/26 expected records at both
+budgets. All three sundial variants ranked first by raw vector similarity.
+Hybrid recall at five was 84.6%, recall at ten was 100%, MRR was 0.642 and
+nDCG at 20 was 0.729. The cold pass used 1,443 query tokens, with p50/p95
+of 124/331 ms. The warm pass used no new query calls, with p50/p95 of
+85/97 ms. Both instruction variants had zero detected leaks or false
+matches on the negative control. Their lexical controls matched the original
+baseline.
+
+For a campaign using this model, try the single-line **Query prefix** with
+a blank **Document prefix**, **Chunked hybrid** and batch size 16. Use
+[Save & index](../nexus-guide/chronicle/embeddings.md) and check the effective
+mode. A default embedding profile alone does not activate semantic retrieval
+in existing campaigns. The corpus is small and the instruction was selected
+after seeing misses. Validate on other stories before changing defaults.
+The benchmark checks what reaches the writer. Answer accuracy remains untested.
+LM Studio and OpenRouter embedding quality remain unverified.
+
+## Historical preview baseline
 
 The deterministic `chronicle-retrieval-evaluation.v3` corpus (SHA-256
 `5f9d9a27ab5b8b532e8a051928f051b89b910b836a068ca0bc47d93581af32a1`)

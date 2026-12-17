@@ -1,4 +1,4 @@
-import { z, continuityReviewSchema, continuityReviewAttemptOutcomeSchema, sha256Hex } from "@infinite-quest/contracts";
+import { z, continuityReviewSchema, continuityReviewAttemptOutcomeSchema, readStoryWriterRequest, sha256Hex } from "@infinite-quest/contracts";
 import { generationEvidenceManifestSchema, generationEvidenceManifestHash, type GenerationEvidenceManifest, canonicalEvidenceJson } from "./generation-context.js";
 import { generationReviewCheckpointSchema } from "../generation/review-checkpoint.js";
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -175,28 +175,18 @@ export function assertContinuityReviewCommit(mode: "off" | "observe" | "enforce"
  * still carries those exact fields. Candidate/rejected-output text is never searched. */
 export function bindManifestToProducingRequest(value: GenerationEvidenceManifest, requestBody: string): GenerationEvidenceManifest {
   const manifest = generationEvidenceManifestSchema.parse(value);
-  const wire = JSON.parse(requestBody) as Record<string, unknown>;
-  const nativeMessages = (wire.output_config as { format?: { type?: unknown } } | undefined)?.format?.type === "json_schema";
-  const inputs: string[] = typeof wire.input === "string" ? [wire.input] : [];
-  if (Array.isArray(wire.messages)) for (const message of wire.messages) {
-    if (message?.role !== "user") continue;
-    const content = message.content;
-    if (typeof content === "string") inputs.push(content);
-    // The cache breakpoint splits one user envelope into two consecutive text blocks.
-    // Never join across messages or skip an intervening non-text block.
-    else if (nativeMessages && Array.isArray(content) && content.length === 2 && content[0]?.cache_control?.type === "ephemeral"
-      && content.every(block => block?.type === "text" && typeof block.text === "string")) {
-      inputs.push(content[0].text + content[1].text);
-    }
-  }
-  let envelope: Record<string, unknown> | undefined;
-  for (const input of inputs) {
-    try {
-      const parsed = JSON.parse(input.split("\n\nREJECTED RESPONSE TO REWRITE:\n", 1)[0]!.split("\n\nRECOVERY REQUIREMENT:\n", 1)[0]!) as Record<string, unknown>;
-      if (parsed.authoritative_context || parsed.protected_fiction_safe_base_authority || parsed.protocol === "story-continuity-repair-v1") { envelope = parsed; break; }
-    } catch { /* Non-authority user messages cannot establish evidence. */ }
+  const envelope = readStoryWriterRequest(JSON.parse(requestBody))?.envelope;
+  if (!envelope || !(envelope.authoritative_context || envelope.protected_fiction_safe_base_authority
+    || envelope.protocol === "story-continuity-repair-v1")) {
+    // Older extensions can have an empty review manifest. It grants no evidence
+    // and is valid here only for the exact bytes the original receipt covered.
+    if (envelope && manifest.version === "generation-evidence-v1" && !manifest.entries.length
+      && manifest.producingRequestHash === sha256Hex(requestBody)) return manifest;
+    throw Object.assign(new Error("The producing request has no Story authority."), { code: "continuity_review_unavailable" });
   }
   const authority = envelope?.authoritative_context ?? envelope?.protected_fiction_safe_base_authority;
+  const typedHistory = manifest.version === "generation-evidence-v2";
+  const authorityHash = typedHistory && authority ? sha256Hex(canonicalEvidenceJson(authority)) : null;
   const pointer = (source: unknown, path: string): unknown => {
     let current = source;
     for (const raw of path === "" ? [] : path.slice(1).split("/")) {
@@ -211,15 +201,21 @@ export function bindManifestToProducingRequest(value: GenerationEvidenceManifest
     const repairEvidence = Array.isArray(envelope?.protected_authority)
       ? envelope.protected_authority.find((candidate) => candidate && typeof candidate === "object" && Reflect.get(candidate, "id") === entry.id) as Record<string, unknown> | undefined
       : undefined;
-    if (repairEvidence) field = repairEvidence.content;
+    if (repairEvidence) {
+      if (!typedHistory || (repairEvidence.role === entry.semanticRole && repairEvidence.form === entry.form)) field = repairEvidence.content;
+    }
     else if (entry.selectionGroup === "direction") field = envelope?.direction ?? pointer(envelope, "/current_turn_input/text") ?? envelope?.original_player_action ?? envelope?.player_action;
     else if (entry.selectionGroup === "world") {
       const references = pointer(authority, "/worldReferences");
       field = Array.isArray(references) ? references.find((item) => item.sourceId === entry.source.id && item.sourcePath === entry.sourcePath)?.content : undefined;
     } else if (entry.form === "excerpt") {
       const chronicle = pointer(authority, "/chronicle");
-      field = Array.isArray(chronicle) ? chronicle.find((item) => (item.turnId ?? item.id) === entry.source.id && item.sourceHash === entry.source.contentHash)?.content : undefined;
-    } else field = pointer(authority, entry.sourcePath);
+      field = Array.isArray(chronicle) ? chronicle.find((item) => (item.turnId ?? item.id) === entry.source.id && item.sourceHash === entry.source.contentHash
+        && (!typedHistory || (item.contentRole === "accepted_narration" && item.evidenceForm === "excerpt" && item.sourceSpans
+          && canonicalEvidenceJson(item.sourceSpans) === canonicalEvidenceJson(entry.spans))))?.content : undefined;
+    } else if (!typedHistory || entry.selectionGroup !== "retrieved" || entry.source.contentHash === authorityHash) {
+      field = pointer(authority, entry.sourcePath);
+    }
     if (field === undefined || (typeof field === "string" ? field : canonicalEvidenceJson(field)) !== entry.content) throw Object.assign(new Error("Final producing request does not retain selected source evidence."), { code: "continuity_review_unavailable" });
   }
   const rebound = { ...manifest, producingRequestHash: sha256Hex(requestBody) };

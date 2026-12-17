@@ -386,16 +386,16 @@ describe("generation contracts", () => {
       }).success).toBe(false);
     });
 
-    it("applies defaults to context", () => {
+    it("lets the server apply Story policy while accepting deprecated context fields from old clients", () => {
       const input = {
         action: "generate_story",
         idempotencyKey: "1234567890"
       };
 
       const parsed = generationRequestSchema.parse(input);
-      expect(parsed.context.budgetTokens).toBe(32000);
-      expect(parsed.context.compression).toBe("auto");
-      expect(parsed.context.recentTurns).toBe(8);
+      expect(parsed.context).toEqual({});
+      const context = { budgetTokens: 32000, compression: "auto", recentTurns: 8 };
+      expect(generationRequestSchema.parse({ ...input, context }).context).toEqual(context);
     });
 
     it("preserves typed preset overrides and accepts only their exact legacy model alias", () => {

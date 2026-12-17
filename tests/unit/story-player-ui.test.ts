@@ -924,9 +924,10 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
       operationKind: "replace_latest",
       request: {
         action: "Take the lantern.",
-        context: { budgetTokens: 32_000, compression: "auto", recentTurns: 8 }
+        context: {}
       }
     });
+    expect((submissions[0] as { request: { context: object } }).request.context).toEqual({});
   });
 
   it("restores an append prompt after a terminal failed generation", async () => {

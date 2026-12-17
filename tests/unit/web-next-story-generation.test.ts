@@ -105,11 +105,7 @@ describe("StoryGenerationController", () => {
         action: "Wake beneath the observatory.",
         inputModeSource: "opening_action",
         idempotencyKey: "opening-idempotency-key",
-        context: {
-          budgetTokens: 32_000,
-          compression: "auto",
-          recentTurns: 8
-        }
+        context: {}
       })
     })]);
     expect(submitted[0]?.request).not.toHaveProperty("storyLengthProfileOverride");

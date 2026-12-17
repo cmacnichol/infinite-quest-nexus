@@ -1,5 +1,7 @@
 import type { ContextBudgetBlock } from "../../../packages/story-engine/src/context-budget.js";
 import { normalizeStoryEvidenceSource, selectVerifiedNarrativeExcerpt } from "../../../packages/domain/src/story-evidence-spans.js";
+import { acceptedTurnFictionDocument, openThreadFictionDocument } from "../../../packages/domain/src/chronicle-memory-helpers.js";
+import { ledgerDirectionExcerpt } from "../../../packages/domain/src/story-history-projection.js";
 import { worldFictionOverview } from "../../../packages/domain/src/world-fiction-reference.js";
 import type { StoryMemoryPolicy } from "../../../packages/contracts/src/story-memory-policy.js";
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol } from "../../../packages/contracts/src/story-memory-policy.js";
@@ -29,6 +31,8 @@ const PRIVATE_MECHANICS_AUTHORITY_KEYS = new Set([
 
 /** Bounds the exact partial-fit probe after the full-set fit proof. */
 export const MAX_HISTORY_COVERAGE_PARTIAL_CANDIDATE_PROBES = 8;
+/** Even a large whole-record binary search leaves room for this bounded retry. */
+const MAX_HISTORY_COVERAGE_EXCERPT_PROBES = 8;
 
 /** Removes private mechanics/trigger state before any fiction-authority payload is rendered. */
 function fictionSafeAuthority<T>(value: T, trackersInactive = false): T {
@@ -98,7 +102,11 @@ function withoutSupersededGoals<T>(characterAuthority: T, situation: PointOfView
   return { ...characterAuthority, profile: { ...profile, story: Object.fromEntries(Object.entries(story).filter(([key]) => key !== "goals")) } };
 }
 
-export type PromptCandidate =Readonly<{ id: string; turnId: string | null; ordinal: number; kind: string; content: string; estimatedTokens: number; rank: number; evidenceForm?: "excerpt"; sourceHash?: string; sourceSpans?: readonly Readonly<{ start: number; end: number }>[] }>;
+export type PromptCandidate = Readonly<{
+  id: string; turnId: string | null; ordinal: number; kind: string; content: string; estimatedTokens: number; rank: number;
+  inputMode?: "action" | "scene"; intent?: string; contentRole?: "accepted_narration" | "unresolved_thread";
+  evidenceForm?: "excerpt"; sourceHash?: string; sourceSpans?: readonly Readonly<{ start: number; end: number }>[];
+}>;
 
 function completeEvidence(
   input: Omit<Parameters<typeof createStoryEvidence>[0], "form" | "spans" | "canonicalFactId"> & Readonly<{ canonicalFactId?: string | null }>,
@@ -115,7 +123,8 @@ function generationSourceManifest(
   context: MemoryGenerationAuthorityContext,
   action: string,
   sentAuthority: Readonly<Record<string, unknown>>,
-  selectedWorld: readonly ReturnType<typeof selectWorldFictionReferences>["entries"][number][]
+  selectedWorld: readonly ReturnType<typeof selectWorldFictionReferences>["entries"][number][],
+  typedHistory: boolean
 ): GenerationEvidenceManifest {
   const authority = context.authority;
   const sourceCandidateById = new Map(context.candidates.map((candidate) => [candidate.id, candidate]));
@@ -136,7 +145,14 @@ function generationSourceManifest(
       : String(hasGenerationCharacterAuthority(context.baseIdentity) ? context.baseIdentity.characterProfileRevision : 0), turnNumber: null }, semanticRole: "character_authority", rank: 0, selectionGroup: "protected", sourcePath: "/selectedCharacterAuthority", normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
   }
   const stateSource = { kind: "state_edit" as const, id: context.baseIdentity.baseTurnId ?? "campaign-current-state", revision: String(context.baseIdentity.campaignStateRevision), turnNumber: context.baseIdentity.baseTurnNumber };
-  entries.push(completeEvidence({ source: stateSource, semanticRole: "current_continuity", rank: 0, selectionGroup: "protected", sourcePath: "/currentContinuity", normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
+  const continuity = sentAuthority.currentContinuity as Record<string, unknown>;
+  const splitThreads = typedHistory && Array.isArray(continuity?.openThreads) && continuity.openThreads.length > 0;
+  // A thread must not also be citable through a second, aggregate state entry.
+  for (const key of splitThreads ? Object.keys(continuity).sort() : [null]) {
+    entries.push(completeEvidence({ source: stateSource, semanticRole: key === "openThreads" ? "unresolved_thread" : "current_continuity",
+      rank: 0, selectionGroup: "protected", sourcePath: key === null ? "/currentContinuity" : `/currentContinuity/${key}`,
+      normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
+  }
   const facts = Array.isArray((sentAuthority.currentContinuity as { canonicalFacts?: unknown })?.canonicalFacts)
     ? (sentAuthority.currentContinuity as { canonicalFacts: readonly { id?: unknown }[] }).canonicalFacts : [];
   for (const [index, fact] of facts.entries()) {
@@ -228,22 +244,34 @@ function generationSourceManifest(
         { text: normalizeStoryEvidenceSource(original.content) }, { contentHash: original.narrativeSource.sourceHash }));
       continue;
     }
-    entries.push(completeEvidence({ source: { kind: candidate.kind === "canonical_fact" ? "canonical_fact" : "turn", id: candidate.turnId ?? candidate.id, revision: sha256(candidate.content), turnNumber: candidate.ordinal },
-      semanticRole: candidate.kind === "canonical_fact" ? "canonical_fact" : candidate.kind.includes("summary") ? "derived_summary" : "accepted_narration",
+    const source = { kind: candidate.kind === "canonical_fact" ? "canonical_fact" as const : "turn" as const,
+      id: candidate.turnId ?? candidate.id, revision: sha256(candidate.contentRole && original ? original.content : candidate.content), turnNumber: candidate.ordinal };
+    if (candidate.intent) {
+      entries.push(completeEvidence({ source, semanticRole: "player_intent", rank: candidate.rank, selectionGroup: "retrieved",
+        sourcePath: `/chronicle/${index}/intent`, normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
+    }
+    entries.push(completeEvidence({ source,
+      semanticRole: candidate.kind === "canonical_fact" ? "canonical_fact" : candidate.kind.includes("summary") ? "derived_summary" : candidate.contentRole ?? "accepted_narration",
       rank: candidate.rank, selectionGroup: candidate.kind === "canonical_fact" ? "historical_fact" : "retrieved", sourcePath: `/chronicle/${index}/content`, normalizationVersion: "fiction-safe-json-v1",
       canonicalFactId: candidate.kind === "canonical_fact" && /^[0-9a-f]{8}-[0-9a-f-]{27}$/iu.test(candidate.id) ? candidate.id : null }, sentAuthority, sentAuthorityEvidenceOptions));
   }
-  const body = { version: "generation-evidence-v1" as const, attemptId, producingRequestHash: sha256(requestBody), entries, requiredReviewEvidenceIds: entries.filter((entry) => entry.selectionGroup === "protected" || entry.selectionGroup === "cast").map((entry) => entry.id) };
+  const body = { version: typedHistory ? "generation-evidence-v2" as const : "generation-evidence-v1" as const, attemptId, producingRequestHash: sha256(requestBody), entries, requiredReviewEvidenceIds: entries.filter((entry) => entry.selectionGroup === "protected" || entry.selectionGroup === "cast").map((entry) => entry.id) };
   return { ...body, manifestHash: generationEvidenceManifestHash(body) };
 }
 
-function candidateRecord(candidate: GenerationContextCandidate): PromptCandidate {
+function candidateRecord(candidate: GenerationContextCandidate, typedHistory: boolean): PromptCandidate | undefined {
+  const turn = typedHistory && candidate.kind === "turn_fiction" ? candidate.acceptedTurn : undefined;
+  // Never infer field boundaries by parsing a direction, including strings that resemble a narration label.
+  if (typedHistory && candidate.kind === "turn_fiction" && (!turn?.acceptedNarration.trim() || !candidate.turnId
+    || acceptedTurnFictionDocument(turn, candidate.ordinal) !== candidate.content)) return undefined;
   return {
     id: String(candidate.id || ""),
     turnId: typeof candidate.turnId === "string" ? candidate.turnId : null,
     ordinal: Number(candidate.ordinal || 0),
     kind: String(candidate.kind || "turn_fiction"),
-    content: String(candidate.content || ""),
+    content: turn?.acceptedNarration ?? String(candidate.content || ""),
+    ...(turn ? { contentRole: "accepted_narration" as const, inputMode: turn.inputMode, ...(turn.intent ? { intent: turn.intent } : {}) }
+      : typedHistory && candidate.kind === "open_thread" ? { contentRole: "unresolved_thread" as const } : {}),
     estimatedTokens: Number(candidate.tokenEstimate || 0),
     rank: Number(candidate.rank || 0)
   };
@@ -270,10 +298,13 @@ export function planGenerationPromptContext(
   /** True for a Storyteller job under story-only-v2: every `trackers` key is dropped, not filtered. */
   trackersInactive = false,
   /** The job's frozen key order. Null for a job from before the layout. */
-  contextLayout: GenerationContextLayout | null = null
+  contextLayout: GenerationContextLayout | null = null,
+  /** Older jobs must reproduce their original packing and evidence exactly. */
+  historyRevision: 1 | 2 = 1
 ) {
   const authority = context.authority;
   const historyCoverage = isHistoryCoverageContextProtocol(frozenContextProtocol);
+  const typedHistory = promptRoute === "story_memory" && historyRevision === 2;
   // We retain the complete bounded ledger source through reservation. A ledger
   // direction overlaps only when its matching recent record actually survives
   // exact packing; an available-but-omitted recent turn cannot erase intent.
@@ -298,6 +329,14 @@ export function planGenerationPromptContext(
     sourceId: turn.turnId, turnNumber: turn.turnNumber, inputMode: turn.inputMode,
     intent: turn.action, acceptedNarration: turn.narration
   })) : [];
+  const coverage = authority.storyLedger?.coverage;
+  const ledgerCoverage = historyRevision === 2 && coverage
+    ? { ...coverage, missingTurnCount: Math.max(0, context.baseIdentity.baseTurnNumber - 1 - (coverage.unreadThroughTurn ?? 0) - coverage.loadedRows) }
+    : coverage;
+  // A matching ID alone cannot establish that the sent intent covers the ledger text.
+  const matchingDirections = new Set(ledgerRecords.filter(entry => historyRevision === 1 || recentRecords.some(turn =>
+    turn.sourceId === entry.turnId && turn.turnNumber === entry.turnNumber && turn.inputMode === entry.inputMode
+    && ledgerDirectionExcerpt(turn.intent, 480) === entry.direction)).map(entry => entry.turnId));
   const recentDiagnostics: { target: number; included: number; firstGapReason: "recent_gap" | "context_limit" | "request_limit" | null } = {
     target: policy?.recentTurnTarget ?? 1, included: authority.latestTurn ? 1 : 0, firstGapReason: null
   };
@@ -347,6 +386,8 @@ export function planGenerationPromptContext(
     chronicle: [] as readonly PromptCandidate[]
   };
   const duplicateIds: string[] = [];
+  const correctedThrough = authority.optionalFactFrontier?.effectiveTurnNumber
+    ?? (context.baseIdentity.stateEditRevision != null ? context.baseIdentity.baseTurnNumber : null);
   const protectedFactIds = new Set([
     ...(authority.currentContinuity?.canonicalFacts ?? []).map((fact) => fact.id).filter(Boolean),
     ...protectedFactRecords.map((fact) => fact.id)
@@ -356,8 +397,14 @@ export function planGenerationPromptContext(
   const sourceValidationFailureIds = new Set<string>();
   const sourceValidationExcludedIds = new Set<string>();
   const excerptAlternatives = new Map<string, PromptCandidate>();
-  let candidates = context.candidates.map((source) => {
-    const candidate = candidateRecord(source);
+  const candidates = context.candidates.map((source) => {
+    const candidate = candidateRecord(source, typedHistory);
+    if (!candidate) {
+      sourceValidationFailures++;
+      sourceValidationFailureIds.add(source.id);
+      sourceValidationExcludedIds.add(source.id);
+      return null;
+    }
     if (source.sourceValidationFailed) {
       sourceValidationFailures++;
       sourceValidationFailureIds.add(candidate.id);
@@ -368,10 +415,13 @@ export function planGenerationPromptContext(
         sourceValidationExcludedIds.add(candidate.id);
         return null;
       }
+      if (typedHistory) return candidate;
     }
     if (!hasGenerationCharacterAuthority(context.baseIdentity) || policy?.excerptPolicy !== "verified_spans_v1" || source.kind !== "turn_fiction" || !source.narrativeSource) return candidate;
     const normalized = normalizeStoryEvidenceSource(source.content);
-    const excerpt = selectVerifiedNarrativeExcerpt(normalized, source.narrativeSource.spans.map((span) => ({ ...span, normalizationVersion: source.narrativeSource!.normalizationVersion, sourceHash: source.narrativeSource!.sourceHash })));
+    const excerpt = selectVerifiedNarrativeExcerpt(normalized, source.narrativeSource.spans.map((span) => ({ ...span,
+      normalizationVersion: source.narrativeSource!.normalizationVersion, sourceHash: source.narrativeSource!.sourceHash })),
+      typedHistory ? candidate.content : undefined);
     if (!excerpt) {
       sourceValidationFailures++;
       sourceValidationFailureIds.add(candidate.id);
@@ -380,16 +430,40 @@ export function planGenerationPromptContext(
     // Economical complete records remain whole. Large parents can use exact
     // certified spans with adjacent sentences; the final wire budget still decides.
     if (excerpt.content.length >= normalized.length) return candidate;
-    const alternative: PromptCandidate = { ...candidate, content: excerpt.content, evidenceForm: "excerpt", sourceHash: excerpt.sourceHash, sourceSpans: excerpt.spans };
+    const { intent: _intent, inputMode: _inputMode, ...narration } = candidate;
+    const alternative: PromptCandidate = { ...narration, content: excerpt.content, evidenceForm: "excerpt",
+      ...(typedHistory ? { estimatedTokens: estimateStoryTokens(excerpt.content) } : {}),
+      sourceHash: excerpt.sourceHash, sourceSpans: excerpt.spans };
     excerptAlternatives.set(candidate.id, alternative);
+    if (typedHistory) return candidate;
     if (excerpt.content.length * 4 >= normalized.length || estimateStoryTokens(normalized) <= Math.min(contextLimit, inputLimit) * 0.15) return candidate;
     return alternative;
   }).filter((candidate): candidate is PromptCandidate => {
     if (!candidate) return false;
     if (!candidate.id || !candidate.content) return false;
+    if (typedHistory && (candidate.kind.endsWith("_summary") || candidate.kind === "open_thread")) {
+      const { openThreads, continuitySummary } = authorityContext.currentContinuity;
+      const equivalent = candidate.kind === "open_thread"
+        ? openThreads.length > 0 && (candidate.content === openThreadFictionDocument(openThreads, candidate.ordinal)
+          || (openThreads.length === 1 && candidate.content === openThreads[0]))
+        : candidate.content === continuitySummary;
+      if (equivalent) {
+        duplicateIds.push(candidate.id);
+        return false;
+      }
+      // A full-state edit also supersedes older derived continuity when the
+      // replacement list or summary is intentionally empty.
+      if (correctedThrough !== null && candidate.ordinal <= correctedThrough) {
+        sourceValidationFailures++;
+        sourceValidationFailureIds.add(candidate.id);
+        sourceValidationExcludedIds.add(candidate.id);
+        return false;
+      }
+    }
     if (!layered) return true;
-    const identity = candidate.kind === "canonical_fact" ? `fact:${candidate.id}` : candidate.turnId ? `turn:${candidate.turnId}` : `source:${candidate.id}`;
-    if ((candidate.turnId && candidate.turnId === context.baseIdentity.baseTurnId
+    const representsTurn = !typedHistory || candidate.kind === "turn_fiction";
+    const identity = candidate.kind === "canonical_fact" ? `fact:${candidate.id}` : representsTurn && candidate.turnId ? `turn:${candidate.turnId}` : `source:${candidate.id}`;
+    if ((representsTurn && candidate.turnId && candidate.turnId === context.baseIdentity.baseTurnId
       && (!historyCoverage || candidate.kind !== "canonical_fact"))
       || (!historyCoverage && candidate.kind === "canonical_fact" && protectedFactIds.has(candidate.id))
       || seen.has(identity)) {
@@ -458,14 +532,15 @@ export function planGenerationPromptContext(
       ...(layered ? { recentTurns: recentRecords.filter((turn) => selectedIds.has(`recent:${turn.sourceId}`)).sort((a, b) => a.turnNumber - b.turnNumber) } : {}),
       ...(historyCoverage ? (() => {
         const reservedRecentIds = new Set(selected.filter((block: { id: string; scope?: string }) => block.scope === "recent")
-          .map((block) => block.id.slice("recent:".length)));
+          .map((block) => block.id.slice("recent:".length)).filter(id => matchingDirections.has(id)));
         const entries = ledgerRecords.filter((entry) => selectedIds.has(`ledger:${entry.turnId}`)
           && !reservedRecentIds.has(entry.turnId));
         const selectedLedgerIds = new Set(entries.map((entry) => entry.turnId));
-        const absent = ledgerRecords.filter((entry) => !selectedLedgerIds.has(entry.turnId));
+        const absent = ledgerRecords.filter((entry) => !selectedLedgerIds.has(entry.turnId)
+          && (historyRevision === 1 || !reservedRecentIds.has(entry.turnId)));
         return { storyLedger: { version: "story-ledger-v1" as const, entries,
           omittedThroughTurn: Math.max(authority.storyLedger?.omittedThroughTurn ?? 0, ...absent.map((entry) => entry.turnNumber)) || null,
-          ...(authority.storyLedger?.coverage ? { coverage: authority.storyLedger.coverage } : {}) } };
+          ...(ledgerCoverage ? { coverage: ledgerCoverage } : {}) } };
       })() : {}),
       ...(historyCoverage ? (() => {
         const facts = protectedFactRecords.filter((fact) => selectedIds.has(`protected-fact:${fact.id}`));
@@ -474,6 +549,18 @@ export function planGenerationPromptContext(
       })() : {}),
       chronicle: candidates.filter((candidate) => selectedIds.has(candidate.id))
     };
+    // Use only directions actually present in this trial. A shortened ledger
+    // entry cannot stand in for an unabridged action, even with matching IDs.
+    if (typedHistory && sentContext.storyLedger?.entries.length && sentContext.chronicle.length) {
+      const directions = new Map(sentContext.storyLedger.entries.map((entry) => [entry.turnId, entry]));
+      sentContext.chronicle = sentContext.chronicle.map((record) => {
+        const entry = record.turnId && directions.get(record.turnId);
+        if (!entry || entry.turnNumber !== record.ordinal || entry.inputMode !== record.inputMode
+          || !record.intent || entry.direction !== record.intent) return record;
+        const { intent: _covered, ...outcome } = record;
+        return { ...outcome, estimatedTokens: estimateStoryTokens(record.content) };
+      });
+    }
     const situatedContext = withPointOfViewBlocks(sentContext, {
       ...(pointOfViewSituation && selectedIds.has(POINT_OF_VIEW_BLOCK_ID) ? { pointOfViewSituation } : {}),
       ...(pointOfViewHistory && selectedIds.has(POINT_OF_VIEW_HISTORY_BLOCK_ID) ? { pointOfViewHistory } : {}) });
@@ -503,7 +590,7 @@ export function planGenerationPromptContext(
         if (factMeasurementActive) factWriterSerializationCount++;
         const body = serialize(buildStoryMemoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode, historyCoverage, contextLayout));
         const manifest = generationSourceManifest(attemptId!, body, context, direction, selected,
-          worldReferences.filter((reference) => (selected.worldReferences ?? []).some((entry) => entry.sourceId === reference.sourceId)));
+          worldReferences.filter((reference) => (selected.worldReferences ?? []).some((entry) => entry.sourceId === reference.sourceId)), typedHistory);
         if (ledgerMeasurementActive) ledgerReviewerSerializationCount++;
         if (factMeasurementActive) factReviewerSerializationCount++;
         return reviewInputTokens!(manifest);
@@ -546,6 +633,8 @@ export function planGenerationPromptContext(
     reviewerSerializationCount: number; measurementLimitHit: boolean; unexaminedFactCount: number; elapsedMilliseconds: number } | undefined;
   let serializerGuardExcludedCount = 0;
   let candidateBatchedTrialCount = 0;
+  let excerptTrialCount = 0;
+  const measuredOverflow = new Map<string, "context_limit" | "request_limit">();
   let plan;
   if (useWorldQuota || layered || castSnapshot || historyCoverage) {
     const authorityBlock = blocks[0]!;
@@ -686,15 +775,20 @@ export function planGenerationPromptContext(
     const recentCeiling = Math.floor(residual * (policy?.recentResidualShare ?? 0));
     const selectedRecentBlocks: typeof blocks = [];
     if (layered) {
-      for (let ordinal = context.baseIdentity.baseTurnNumber - 1; ordinal >= Math.max(1, context.baseIdentity.baseTurnNumber - 2); ordinal--) {
+      // Measure the entire recent suffix relative to the facts and ledger already paid for.
+      // The trial projection also removes matching directions, so only net growth counts.
+      const recentBase = historyCoverage && historyRevision === 2
+        ? selectedLedgerBlocks.length ? measure([...reservedAuthority, ...selectedFactBlocks, ...selectedLedgerBlocks]) : factBaselinePlan
+        : protectedPlan;
+      for (let ordinal = context.baseIdentity.baseTurnNumber - 1; ordinal >= Math.max(1, context.baseIdentity.baseTurnNumber - recentDiagnostics.target + 1); ordinal--) {
         const block = blocks.find((candidate) => candidate.scope === "recent" && candidate.ordinal === ordinal);
         if (!block) { recentDiagnostics.firstGapReason = "recent_gap"; break; }
         const trial = measure([...reservedAuthority, ...selectedLedgerBlocks, ...selectedFactBlocks, ...selectedRecentBlocks, block]);
         if (!trial.selected.some((candidate) => candidate.id === block.id)) {
           recentDiagnostics.firstGapReason = trial.omitted[0]?.reason ?? "context_limit"; break;
         }
-        const added = Math.max(trial.contextTokens - protectedPlan.contextTokens,
-          requestCostDelta(trial, protectedPlan));
+        const added = Math.max(trial.contextTokens - recentBase.contextTokens,
+          requestCostDelta(trial, recentBase));
         if (added > recentCeiling) { recentDiagnostics.firstGapReason = "context_limit"; break; }
         selectedRecentBlocks.push({ ...block, protected: true });
         recentDiagnostics.included++;
@@ -704,7 +798,7 @@ export function planGenerationPromptContext(
     // accepted narration. Remove only those duplicate ledger projections and
     // immediately remeasure the frozen selection before allocating optional
     // world/retrieval records. Do not backfill from older ledger entries.
-    const reservedRecentIds = new Set(selectedRecentBlocks.map((block) => block.id.slice("recent:".length)));
+    const reservedRecentIds = new Set(selectedRecentBlocks.map((block) => block.id.slice("recent:".length)).filter(id => matchingDirections.has(id)));
     const projectedLedgerBlocks = selectedLedgerBlocks.filter((block) => !reservedRecentIds.has(block.id.slice("ledger:".length)));
     if (projectedLedgerBlocks.length !== selectedLedgerBlocks.length) {
       historyReservationDiagnostics = historyReservationDiagnostics && {
@@ -749,7 +843,7 @@ export function planGenerationPromptContext(
         && selectedFactContentById.get(candidate.id)?.has(candidate.content)) {
         duplicateIds.push(candidate.id); return false;
       }
-      if (layered && (!historyCoverage || candidate.kind !== "canonical_fact")
+      if (layered && (typedHistory ? candidate.kind === "turn_fiction" : !historyCoverage || candidate.kind !== "canonical_fact")
         && candidate.turnId && recentIds.has(candidate.turnId)) {
         duplicateIds.push(candidate.id); return false;
       }
@@ -763,58 +857,81 @@ export function planGenerationPromptContext(
       const orderedHistoricalBlocks = [...historicalBlocks].sort((left, right) => left.priority - right.priority
         || (left.scope ?? "").localeCompare(right.scope ?? "") || left.ordinal - right.ordinal || left.id.localeCompare(right.id)
         || left.revision.localeCompare(right.revision));
-    // A 4m envelope must not pay one complete serializer/reviewer pass for
-    // every candidate when the exact whole set fits. Prove that case once,
-    // using the same planner serializers, then keep the full ordered set.
+      // A 4m envelope must not pay one complete serializer/reviewer pass for
+      // every candidate when the exact whole set fits. Prove that case once,
+      // using the same planner serializers, then keep the full ordered set.
+      const overflowReason = (error: unknown) => {
+        if (!(error instanceof ContextBudgetError)) throw error;
+        return error.scope === "provider_request" ? "request_limit" as const : "context_limit" as const;
+      };
+      let firstOverflow: "context_limit" | "request_limit" = "context_limit";
       let completePlan: ReturnType<typeof measure> | undefined;
       try {
         completePlan = measure([...fixedBlocks, ...orderedHistoricalBlocks.map((block) => ({ ...block, protected: true }))]);
       } catch (error) {
-        if (!(error instanceof ContextBudgetError)) throw error;
+        firstOverflow = overflowReason(error);
       }
       if (completePlan) {
         plan = completePlan;
       } else {
-      // For a partial envelope, binary-search an exact whole prefix before
-      // probing a small deterministic tail for individually fitting records.
-      // The remaining records are reported as serializer-guard omissions so a
-      // synchronous lease cannot be starved by an unbounded greedy loop.
+        // A failed batch proves overflow only for the first record after
+        // the largest fitting prefix. The rest need individual probes.
         let fittingLength = 0;
         let failingLength = orderedHistoricalBlocks.length;
-        let selected = fixedBlocks;
         while (fittingLength + 1 < failingLength) {
-        const candidateLength = Math.ceil((fittingLength + failingLength) / 2);
-        candidateBatchedTrialCount++;
-        try {
-          const trial = measure([...fixedBlocks, ...orderedHistoricalBlocks.slice(0, candidateLength).map((block) => ({ ...block, protected: true }))]);
-          fittingLength = candidateLength;
-          selected = trial.selected.map((block) => ({ ...block, scope: block.scope ?? "", protected: true }));
-        } catch (error) {
-          if (!(error instanceof ContextBudgetError)) throw error;
-          failingLength = candidateLength;
+          const candidateLength = Math.ceil((fittingLength + failingLength) / 2);
+          candidateBatchedTrialCount++;
+          try {
+            measure([...fixedBlocks, ...orderedHistoricalBlocks.slice(0, candidateLength).map((block) => ({ ...block, protected: true }))]);
+            fittingLength = candidateLength;
+          } catch (error) {
+            firstOverflow = overflowReason(error);
+            failingLength = candidateLength;
+          }
         }
-        }
-        selected = [...fixedBlocks, ...orderedHistoricalBlocks.slice(0, fittingLength).map((block) => ({ ...block, protected: true }))];
-        let nextIndex = fittingLength;
+        const selected = [...fixedBlocks, ...orderedHistoricalBlocks.slice(0, fittingLength).map((block) => ({ ...block, protected: true }))];
+        if (historyRevision === 2) measuredOverflow.set(orderedHistoricalBlocks[fittingLength]!.id, firstOverflow);
+        let nextIndex = historyRevision === 2 ? failingLength : fittingLength;
         for (; nextIndex < orderedHistoricalBlocks.length && candidateBatchedTrialCount < MAX_HISTORY_COVERAGE_PARTIAL_CANDIDATE_PROBES; nextIndex += 1) {
-        candidateBatchedTrialCount++;
-        const candidate = orderedHistoricalBlocks[nextIndex]!;
-        try {
-          measure([...selected, { ...candidate, protected: true }]);
-          selected = [...selected, { ...candidate, protected: true }];
-        } catch (error) {
-          if (!(error instanceof ContextBudgetError)) throw error;
+          candidateBatchedTrialCount++;
+          const candidate = { ...orderedHistoricalBlocks[nextIndex]!, protected: true };
+          try {
+            measure([...selected, candidate]);
+            selected.push(candidate);
+          } catch (error) {
+            measuredOverflow.set(candidate.id, overflowReason(error));
+          }
         }
+        // measure(selected) cannot report rejected parents. Start with the
+        // deduplicated ranking and keep all winning blocks protected while
+        // planContext measures each optional excerpt against all three limits.
+        const excerpts: typeof blocks = [];
+        if (historyRevision === 2) {
+          const winners = new Set(selected.map((block) => block.id));
+          for (const block of orderedHistoricalBlocks) {
+            const alternative = excerptAlternatives.get(block.id);
+            if (!alternative || winners.has(block.id)) continue;
+            const index = candidates.findIndex((candidate) => candidate.id === block.id);
+            candidates[index] = alternative;
+            measuredOverflow.delete(block.id);
+            excerpts.push({ ...block, content: alternative.content, revision: sha256(stableStringify(alternative)) });
+            if (excerpts.length === MAX_HISTORY_COVERAGE_EXCERPT_PROBES) break;
+          }
         }
-        serializerGuardExcludedCount = orderedHistoricalBlocks.length - (selected.length - fixedBlocks.length);
-        plan = measure(selected);
+        plan = measure([...selected, ...excerpts]);
+        serializerGuardExcludedCount = orderedHistoricalBlocks.length - (plan.selected.length - fixedBlocks.length);
+        if (historyRevision === 2) {
+          excerptTrialCount = excerpts.length;
+          for (const omitted of plan.omitted) measuredOverflow.set(omitted.id, omitted.reason);
+          serializerGuardExcludedCount -= measuredOverflow.size;
+        }
       }
     }
   } else {
     plan = measure(blocks);
   }
   let retryExcerpts = false;
-  for (const omitted of plan.omitted) {
+  for (const omitted of historyCoverage ? [] : plan.omitted) {
     const alternative = excerptAlternatives.get(omitted.id);
     const index = candidates.findIndex((candidate) => candidate.id === omitted.id);
     if (!alternative || index < 0 || candidates[index]!.evidenceForm === "excerpt") continue;
@@ -832,6 +949,8 @@ export function planGenerationPromptContext(
     ? buildStoryMemoryUserPrompt(selectedContext, direction, false, guidance, storyLength, inputMode, historyCoverage, contextLayout)
     : buildStoryUserPrompt(selectedContext, direction, false, guidance, storyLength, inputMode);
   const requestBody = serialize(storyInput);
+  const coveredDirections = new Set(historyRevision === 2
+    ? selectedContext.recentTurns?.map(turn => turn.sourceId).filter(id => matchingDirections.has(id)) : []);
   const historyDiagnostics = historyCoverage ? historyCoverageDiagnosticsSchema.parse({
     version: "history-coverage-diagnostics-v1",
     limits: {
@@ -849,6 +968,7 @@ export function planGenerationPromptContext(
       selectedEstimateTokens: Math.round(selectedContext.chronicle.reduce((total, candidate) => total + Math.max(0, candidate.estimatedTokens), 0)),
       serializerGuardExcludedCount,
       batchedTrialCount: candidateBatchedTrialCount,
+      ...(historyRevision === 2 ? { excerptTrialCount, measuredOverflowCount: measuredOverflow.size } : {}),
       candidatePoolCandidatesRemoved: context.chronicleSelectionDiagnostics?.candidatePoolCandidatesRemoved ?? null,
       stopReason: context.chronicleSelectionDiagnostics?.stopReason ?? null,
       fallbackReason: context.chronicleRetrieval
@@ -861,9 +981,14 @@ export function planGenerationPromptContext(
     ledger: authority.storyLedger ? {
       capturedCount: ledgerRecords.length,
       sentCount: selectedContext.storyLedger?.entries.length ?? 0,
-      omittedCount: Math.max(0, ledgerRecords.length - (selectedContext.storyLedger?.entries.length ?? 0)),
-      coveredByRecentCount: historyReservationDiagnostics?.postProjectionRemovedEntryCount ?? 0,
-      sourceExcludedCount: (authority.storyLedger.coverage?.missingTurnCount ?? 0)
+      omittedCount: Math.max(0, ledgerRecords.length - (selectedContext.storyLedger?.entries.length ?? 0) - coveredDirections.size),
+      coveredByRecentCount: historyRevision === 2 ? coveredDirections.size : historyReservationDiagnostics?.postProjectionRemovedEntryCount ?? 0,
+      ...(historyRevision === 2 ? {
+        missingTurnCount: ledgerCoverage?.missingTurnCount ?? 0,
+        filteredDirectionCount: coverage?.filteredDirectionCount ?? 0,
+        oversizedDirectionCount: coverage?.oversizedDirectionCount ?? 0
+      } : {}),
+      sourceExcludedCount: (ledgerCoverage?.missingTurnCount ?? 0)
         + (authority.storyLedger.coverage?.filteredDirectionCount ?? 0)
         + (authority.storyLedger.coverage?.oversizedDirectionCount ?? 0),
       unreadThroughTurn: authority.storyLedger.coverage?.unreadThroughTurn ?? null,
@@ -896,6 +1021,10 @@ export function planGenerationPromptContext(
     }
   }) : undefined;
   return {
+    // Optional history must never repopulate an intentionally cleared field.
+    ...(typedHistory ? { continuityDefaults: {
+      continuitySummary: currentContinuity.continuitySummary, openThreads: [...currentContinuity.openThreads]
+    } } : {}),
     // Separate, allowlisted projection for a future read-only preview caller.
     // The private selection content and field evidence must never cross this seam.
     ...(castSnapshot && castSelection ? { castExplanation: {
@@ -917,14 +1046,17 @@ export function planGenerationPromptContext(
       components: Object.fromEntries(Object.entries(selectedContext).map(([key, value]) => [key, estimateStoryTokens(stableStringify(value))])),
       omitted: [
         ...duplicateIds.map((id) => ({ id, reason: "duplicate_source" as const })),
-        ...blocks.filter((block) => !block.protected && !plan.selected.some((selected) => selected.id === block.id) && !duplicateIds.includes(block.id))
-          .map((block) => ({ id: block.id, reason: plan.omitted.find((item) => item.id === block.id)?.reason ?? (block.scope === "recent" ? recentDiagnostics.firstGapReason ?? "context_limit" : "context_limit") }))
+        ...blocks.filter((block) => !block.protected && !plan.selected.some((selected) => selected.id === block.id) && !duplicateIds.includes(block.id)
+          && !(block.scope === "ledger" && coveredDirections.has(block.id.slice("ledger:".length))))
+          .map((block) => ({ id: block.id, reason: historyCoverage && typedHistory && block.scope === "chronicle"
+            ? measuredOverflow.get(block.id) ?? "serializer_guard" as const
+            : plan.omitted.find((item) => item.id === block.id)?.reason ?? (block.scope === "recent" ? recentDiagnostics.firstGapReason ?? "context_limit" : "context_limit") }))
       ]
     },
     promptContext: selectedContext,
     storyInput,
     contextPlan: plan,
     worldReferenceOmissions: hasGenerationCharacterAuthority(context.baseIdentity) ? worldSelection?.omissions ?? { unrecognizedRecordCount: 0, missingEndpointCount: 0, ambiguousAliasCount: 0, oversizedRecordCount: 0, entityCapCount: 0, relationshipCapCount: 0 } : null,
-    ...(attemptId ? { sourceManifest: generationSourceManifest(attemptId, requestBody, context, direction, selectedContext, worldReferences.filter((reference) => (selectedContext.worldReferences ?? []).some((selected) => selected.sourceId === reference.sourceId))) } : {})
+    ...(attemptId ? { sourceManifest: generationSourceManifest(attemptId, requestBody, context, direction, selectedContext, worldReferences.filter((reference) => (selectedContext.worldReferences ?? []).some((selected) => selected.sourceId === reference.sourceId)), typedHistory) } : {})
   };
 }

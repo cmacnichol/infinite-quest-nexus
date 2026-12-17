@@ -354,3 +354,44 @@ export const castContextPreviewRequestSchema = z.object({
   inputMode: z.enum(["action", "scene"]).default("action")
 }).strict();
 export type CastContextPreviewRequest = z.infer<typeof castContextPreviewRequestSchema>;
+
+export const storyContextPreviewRequestSchema = castContextPreviewRequestSchema.extend({
+  query: z.string().trim().max(12_000).default(""),
+  budgetTokens: z.coerce.number().int().min(512).max(4_000_000).optional(),
+  turnNumber: z.number().int().positive().max(2_147_483_647).optional()
+});
+export type StoryContextPreviewRequest = z.infer<typeof storyContextPreviewRequestSchema>;
+
+export const storySectionSchema = z.enum(["authoritativeRules", "worldCanon", "selectedCharacterId",
+  "selectedCharacterAuthority", "pointOfViewSituation", "pointOfViewHistory", "cast", "worldReferences",
+  "currentContinuity", "protectedFacts", "protectedFactsOmitted", "storyLedger", "chronicle", "recentTurns", "currentScene"]);
+const turnNumbers = z.array(z.number().int().positive());
+const tokens = z.number().int().nonnegative().nullable();
+const storyPlanSummarySchema = z.object({
+  sections: z.array(z.object({ name: storySectionSchema, tokens }).strict()),
+  recentTurns: turnNumbers, chronicleTurns: turnNumbers, ledgerTurns: turnNumbers, factTurns: turnNumbers,
+  contextTokens: tokens, writerTokens: tokens, reviewerTokens: tokens, campaignBudget: tokens,
+  writerLimit: tokens, reviewerLimit: tokens, recentTarget: tokens, ledgerCovered: tokens,
+  unreadThrough: tokens, gaps: tokens, filtered: tokens, oversized: tokens, ledgerBudgetOmitted: tokens,
+  factsOmitted: tokens, chronicleOmitted: tokens, excerpts: tokens, unexamined: tokens,
+  reasons: z.array(z.enum(["context_limit", "request_limit", "recent_gap", "unsupported_world_shape",
+    "source_revision_changed", "unverifiable_excerpt", "duplicate_source", "source_validation_failed", "serializer_guard"])),
+  retrieval: chronicleRetrievalAuditSchema.nullable()
+}).strict();
+export type StoryPlanSummary = z.infer<typeof storyPlanSummarySchema>;
+export const storyContextPreviewSchema = z.object({
+  estimate: storyPlanSummarySchema.nullable(),
+  unavailable: z.string().max(250).nullable(),
+  last: z.object({
+    turnNumber: z.number().int().positive(),
+    plan: storyPlanSummarySchema.nullable(),
+    cache: z.object({
+      inputTokens: tokens, cachedInputTokens: tokens, cacheWriteInputTokens: tokens,
+      reusePercent: z.number().min(0).max(100).nullable(),
+      comparison: z.enum(["adjacent_append", "route_changed", "model_changed", "replacement", "retry_or_repair", "worker_recovery", "unavailable"]),
+      elapsedSeconds: tokens,
+      firstChange: z.union([storySectionSchema, z.enum(["system", "direction_or_instructions", "identical_prompt"])]).nullable()
+    }).strict()
+  }).strict().nullable()
+}).strict();
+export type StoryContextPreview = z.infer<typeof storyContextPreviewSchema>;

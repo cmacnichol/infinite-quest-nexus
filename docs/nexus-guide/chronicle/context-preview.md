@@ -1,13 +1,19 @@
 # Build a context preview
 
-1. Open a campaign's **Chronicle** settings panel.
-2. Enter a **Context budget**.
-3. Select a **Compression** mode.
-4. Optionally enter a **Preview retrieval query**.
-5. Select **Build context preview**.
-6. Select **View context preview**.
+1. Open **Chronicle** in the campaign editor.
+2. Enter the proposed **Next direction**. Leave **Context budget** at the saved campaign target or enter a trial limit.
+3. Leave **Compare with turn** empty for the latest accepted turn or enter an earlier turn number.
+4. Select **Preview Story context**. Expand either column to see section sizes and coverage.
 
-The preview shows the controlled context selected for story generation. It can include immutable world canon, campaign living canon, selected Chronicle memories, and the current scene.
+The next-turn estimate uses the current default viewpoint, configured text route, saved Story Memory policy and retrieval settings. A later model or route selection, game assessment, correction or new turn can change the result. For a direct model without a matching saved route, the estimate uses configured limits. Presets and saved execution overrides need a matching saved route. A turn with one-off overrides cannot supply those settings. Generate a turn with the saved profile after upgrading or changing settings to refresh this evidence. A preview may perform a query embedding and update the derived query cache. It creates no Story job and changes no campaign state.
+
+The latest scene is protected. With a three-turn target the writer can also receive the two immediately preceding narrations. A gap or a writer or reviewer limit can stop that selection. A ledger direction covered by a recent turn remains represented. Older unread history, missing rows, filtered directions and budget omissions have separate counts.
+
+**Sent to writer** describes the recorded primary request for the selected accepted turn. Its section sizes are estimates. The cache panel uses provider-reported input. Reads and writes are already included in that total. A reported zero means zero reuse. An unavailable count cannot establish a hit or miss. The first changed section compares adjacent compatible appends. It cannot show why a provider kept or evicted a prefix. A retry, replacement, model change or route change breaks that comparison.
+
+## Search Chronicle separately
+
+Open **Chronicle retrieval only** and choose **Preview retrieval** to inspect matching fiction. In the original interface, use **Build context preview** under **Chronicle retrieval preview**. These searches use their own compression and presentation rules. Their records may differ from the final writer selection.
 
 The budget, compression, and query are preview-only. They do not change the campaign's saved retrieval configuration or story-generation settings.
 

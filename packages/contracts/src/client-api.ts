@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { STORY_RETRIEVAL_OPTIONS } from "./story-memory-policy.js";
 import { generationResponseFormatProjectionSchema } from "./generation-response-format-projection.js";
 import {
   campaignBranchSchema,
@@ -327,6 +328,16 @@ export const campaignSyncStatusSchema = z.discriminatedUnion("turnWindowMode", [
 ]);
 
 const generationEnqueueResponseBaseSchema = z.object({
+  effectiveContext: z.object({
+    budgetTokens: z.number().int().positive(),
+    recentTurnTarget: z.union([z.literal(1), z.literal(3)]),
+    earlierTurnWindow: z.number().int().nonnegative(),
+    protectsLatestScene: z.literal(true),
+    retrievalRecentTurns: z.literal(STORY_RETRIEVAL_OPTIONS.recentTurns),
+    compression: z.literal(STORY_RETRIEVAL_OPTIONS.compression),
+    excerptPolicy: z.enum(["whole_only", "verified_spans_v1"]),
+    deprecatedRequestFields: z.tuple([z.literal("budgetTokens"), z.literal("compression"), z.literal("recentTurns")])
+  }).strict().optional(),
   id: z.uuid(),
   status: generationStatusSchema,
   duplicate: z.boolean(),

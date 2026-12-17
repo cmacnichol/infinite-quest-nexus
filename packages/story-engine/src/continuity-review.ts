@@ -5,6 +5,7 @@ import { containsMechanicsLanguage, sha256, stableStringify, stripCredentialLeak
 export type ReviewableStoryOutput = Readonly<Pick<StoryTurnOutput, "narration" | "choices" | "custom_action_suggestion" | "image_prompt" | "continuity_summary" | "open_threads" | "canonical_facts" | "canonical_fact_updates" | "superseded_facts">> & Readonly<{ tracker_updates: readonly Readonly<{ name: string; value: string }>[] }>;
 export type ContinuityReviewEvidence = Readonly<{ id: string; content: string; required: boolean; role: string; sourceKind?: string; selectionGroup?: string }>;
 export type ContinuityReviewInput = Readonly<{
+  evidenceVersion?: "generation-evidence-v2";
   evidence: readonly ContinuityReviewEvidence[]; requiredEvidenceIds: readonly string[]; direction: string;
   draft: ReviewableStoryOutput; draftHash: string; projectionHash: string; evidenceHash: string;
   excluded: Readonly<{ scratchpad: number; trackerFields: number }>;
@@ -51,6 +52,14 @@ function exactQuote(draft: ReviewableStoryOutput, location: { path: string; star
 }
 const uncertain = (findings: ContinuityReview["findings"] = []): ContinuityReview => ({ version: "story-continuity-review-v1", verdict: "uncertain", findings });
 
+export function supportsContinuityContradiction(role: string | undefined, category: unknown): boolean {
+  if (role === "player_intent") return category === "direction_coverage";
+  if (role === "unresolved_thread") return category === "thread_loss";
+  return role !== undefined;
+}
+
+export const HISTORICAL_EVIDENCE_CONTRACT = "\n\nHistorical evidence v2. player_intent describes an attempted action or desired scene and can support only direction_coverage. unresolved_thread describes an open question and can support only thread_loss. Neither establishes an outcome or possession. Use accepted_narration for what happened and respect later corrections.";
+
 /** Citation validation establishes addressability, not semantic truth. Semantic
  * accuracy is measured separately against held-out labels before enforcement. */
 export function validateContinuityReview(input: ContinuityReviewInput, response: unknown): ContinuityReview {
@@ -67,8 +76,10 @@ export function validateContinuityReview(input: ContinuityReviewInput, response:
       return valid;
     }
     const basis = finding.basis;
+    const source = basis.kind === "source" ? evidence.get(basis.evidenceId) : undefined;
     const basisExact = basis.kind === "source"
-      ? evidence.get(basis.evidenceId)?.content.includes(basis.quote) === true
+      ? source?.content.includes(basis.quote) === true
+        && (input.evidenceVersion !== "generation-evidence-v2" || supportsContinuityContradiction(source.role, finding.category))
       : basis.draftHash === input.draftHash && exactQuote(input.draft, basis.location);
     if (!basisExact || !exactQuote(input.draft, finding.output)) { invalid = true; return false; }
     return true;

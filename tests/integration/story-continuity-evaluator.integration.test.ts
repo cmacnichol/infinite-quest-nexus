@@ -4,7 +4,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { generationRequestSchema } from "../../packages/contracts/src/generation.js";
+import { seedLongCampaign, traceLongCampaign } from "../helpers/long-campaign-memory.js";
+import { generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { createDatabasePool, initialOwnerId, type DatabaseClient, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
@@ -43,6 +44,7 @@ integration("executor-backed continuity evidence", () => {
   const requests: string[] = [];
   let conflictNextReview = false;
   let repairedReply = "";
+  let controlledStory: ((body: string) => string) | undefined;
 
   beforeAll(async () => {
     pool = createDatabasePool(databaseUrl!, 6);
@@ -63,7 +65,7 @@ integration("executor-backed continuity evidence", () => {
           const basis = input.evidence.find((entry: { content: string }) => entry.content.length > 0);
           const quote = input.draft.narration.slice(0, 4);
           content = JSON.stringify({ version: "story-continuity-review-v1", verdict: conflict ? "conflict" : "pass", findings: conflict ? [{ kind: "contradiction", category: "location", severity: "contradiction", basis: { kind: "source", evidenceId: basis.id, quote: basis.content.slice(0, 20) }, output: { path: "/narration", start: 0, end: quote.length, quote }, explanation: "Deterministic fixture conflict." }] : [] });
-        } else content = replies.shift() ?? reply("Fallback fixture narration.");
+        } else content = controlledStory?.(body) ?? replies.shift() ?? reply("Fallback fixture narration.");
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ id: randomUUID(), model: "t15-capturing-fake", choices: [{ message: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110 } }));
       });
@@ -265,6 +267,101 @@ integration("executor-backed continuity evidence", () => {
       sourceEvidenceManifest: captured.manifest, acceptedState: accepted.state, replayState: replayTurn.state
     } };
   }
+
+  it("traces a long campaign from accepted narration through the captured writer, retry and following turn", async () => {
+    const fixture = await seedLongCampaign(pool, ownerUserId);
+    const traces = await traceLongCampaign(pool, fixture);
+    for (const limit of [8_000, 32_000]) {
+      const cases = traces.filter((entry) => entry.limit === limit);
+      expect(cases.filter((entry) => entry.kind === "exact" || entry.kind === "temporal")).toHaveLength(12);
+      for (const entry of cases) {
+        expect(entry.leakage).toBe(false);
+        expect(entry.available).toBe(entry.kind !== "absent");
+        if (entry.required) expect(entry.sent, entry.kind).toBe(true);
+        if (entry.kind === "absent") expect(entry).toMatchObject({ eligible: false, rank: null, sent: false });
+        if (entry.kind === "supersession") expect(entry.layer).toBe("protected");
+      }
+    }
+    const application = composeGeneration(pool, apiProviderGraph(pool, credentialSecret).generation, undefined, {
+      installedCapability: "r3", enforceEnabled: false, pointOfViewContextEnabled: true, castEditingEnabled: true,
+      castDiscoveryEnabled: false, castContextEnabled: true, historyCoverageEnabled: true
+    });
+    const scope = { ownerUserId, campaignId: fixture.campaignId };
+    const request = (action: string) => ({
+      action, requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit",
+      providerProfileId: providerId, idempotencyKey: randomUUID(), context: { budgetTokens: 32_000 }
+    });
+    const submit = generationRequestSchema.parse({ ...request("What color was the compass?"), pointOfViewCharacterId: fixture.secondLeaderId });
+    const before = await acceptedTurn(scope.campaignId);
+    const count = async () => Number((await pool.query("SELECT count(*) FROM turns WHERE campaign_id=$1 AND accepted_at IS NOT NULL", [scope.campaignId])).rows[0].count);
+    expect(await count()).toBe(120);
+    const job = await application.enqueueAppend(scope, submit);
+    const evidence: { modelUsed: boolean; committed: boolean; followingTurn: boolean } = { modelUsed: false, committed: false, followingTurn: false };
+    const successfulCalls: string[] = [];
+    const run = async () => expect(await runGenerationJob(pool, "long-history-" + randomUUID(), 60, credentialSecret)).toBe(true);
+    try {
+      controlledStory = () => "An invalid response with a rejected phrase.";
+      await run();
+      expect(await acceptedTurn(scope.campaignId)).toEqual(before);
+      expect(await count()).toBe(120);
+      const review = await application.getReview({ ownerUserId, jobId: job.id });
+      expect(review.canRetry).toBe(true);
+      await application.decideReview({ ownerUserId, jobId: job.id }, {
+        reviewId: review.reviewId, revision: review.revision, decision: "retry"
+      });
+      const story = (narration: string) => JSON.stringify({ ...JSON.parse(reply(narration)),
+        choices: ["Knock.", "Wait.", "Call out.", "Leave."], custom_action_suggestion: "Listen at the door.", image_prompt: "", scratchpad: "" });
+      controlledStory = (body) => {
+        successfulCalls.push(body);
+        const writer = JSON.parse(JSON.parse(body).messages[1].content).authoritative_context;
+        if (successfulCalls.length === 1) {
+          evidence.modelUsed = JSON.stringify(writer.chronicle).includes("periwinkle");
+          return story(evidence.modelUsed ? "The compass bears a periwinkle enamel rose." : "The case is empty.");
+        }
+        return story("The ferryman nods and waits.");
+      };
+      await run();
+      const completed = await pool.query(`SELECT status,error_code,
+          orchestration_private->'sourceEvidenceManifest'->>'producingRequestHash' AS hash
+        FROM generation_jobs WHERE id=$1 AND owner_user_id=$2`, [job.id, ownerUserId]);
+      expect(successfulCalls).toHaveLength(1);
+      expect(completed.rows[0]).toMatchObject({
+        status: "completed", error_code: null, hash: createHash("sha256").update(successfulCalls[0]!).digest("hex")
+      });
+      const accepted = await acceptedTurn(scope.campaignId);
+      const pointOfView = await pool.query("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2", [accepted.id, scope.campaignId]);
+      expect(pointOfView.rows[0].pov_character_id).toBe(fixture.secondLeaderId);
+      evidence.committed = accepted.turnNumber === 121 && accepted.narration.includes("periwinkle enamel rose");
+      expect(await count()).toBe(121);
+      expect((await application.enqueueAppend(scope, submit)).id).toBe(job.id);
+      const acceptedCountAfterRetry = await count();
+      expect(acceptedCountAfterRetry).toBe(121);
+      const following = await application.enqueueAppend(scope, generationRequestSchema.parse(request("Return the case.")));
+      await run();
+      evidence.followingTurn = successfulCalls[1]!.includes("periwinkle enamel rose");
+      expect(await application.getJob({ ownerUserId, jobId: following.id })).toMatchObject({ status: "completed" });
+      const replacement = await application.enqueueReplacement(scope, generationRetryLatestRequestSchema.parse({
+        ...request("Wave toward the quay."), expectedCurrentTurnNumber: 122
+      }));
+      await run();
+      expect(await application.getJob({ ownerUserId, jobId: replacement.id })).toMatchObject({ status: "completed" });
+      expect(successfulCalls[2]).not.toContain("The ferryman nods and waits.");
+      expect(await count()).toBe(122);
+      for (const body of successfulCalls) for (const forbidden of fixture.forbidden) expect(body).not.toContain(forbidden);
+      expect(evidence).toEqual({ modelUsed: true, committed: true, followingTurn: true });
+      const stages = {
+        available: traces.some((entry) => entry.kind === "exact" && entry.turn === 7 && entry.available),
+        validated: completed.rows[0].status === "completed", rejectedBeforeRetry: review.stage,
+        acceptedCountAfterRetry, acceptedCountAfterReplacement: await count(),
+        switchedLeader: pointOfView.rows[0].pov_character_id === fixture.secondLeaderId
+      };
+      const reportPath = resolve(repositoryRoot, "tmp/chronicle-evaluation/long-campaign.json");
+      await mkdir(dirname(reportPath), { recursive: true });
+      await writeFile(reportPath, JSON.stringify({ mode: "offline", traces, evidence, stages }, null, 2));
+    } finally {
+      controlledStory = undefined;
+    }
+  }, 120_000);
 
   it("executes the complete matrix through enqueue, worker, accepted rows, and next-turn captures", async () => {
     const corpus = parseContinuityCorpus(JSON.parse(await readFile(resolve(repositoryRoot, "scripts/fixtures/story-continuity-evaluator-corpus.v1.json"), "utf8")));

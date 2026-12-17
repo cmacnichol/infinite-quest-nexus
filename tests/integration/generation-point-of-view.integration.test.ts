@@ -140,6 +140,9 @@ integration("submitting a turn with a point of view", () => {
       expect(job).toMatchObject(switchedTo(f.alden));
       before.context_options.pointOfView = { characterId: f.alden };
       before.context_options.contextLayout = "stable-prefix-v1";
+      before.context_options.historyRevision = 2;
+      delete before.context_options.compression;
+      delete before.context_options.recentTurns;
       // Every new job records the dialect revision its requests are written in.
       before.context_options.dialectRevision = CURRENT_TEXT_DIALECT_REVISION;
       // This fixed profile has no credential. New jobs bind its original endpoint and credential authority.

@@ -492,7 +492,7 @@ describe("web-next campaign action feedback", () => {
       resolvedInputMode: "action",
       inputModeSource: "explicit",
       idempotencyKey: "retry-key",
-      context: { budgetTokens: 32_000, compression: "auto", recentTurns: 8 },
+      context: {},
       expectedCurrentTurnNumber: 4
     });
   });

@@ -1,5 +1,6 @@
 import { CONTINUITY_REVIEW_PROMPT_CATALOG, PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
-import { prepareContinuityReview, estimateContinuityReviewPlanningTokens } from "../../services/runtime/src/story-continuity-review-adapter.js";
+import { prepareContinuityRepair, prepareContinuityReview, estimateContinuityReviewPlanningTokens } from "../../services/runtime/src/story-continuity-review-adapter.js";
+import { validateContinuityReview } from "../../packages/story-engine/src/continuity-review.js";
 import { storyTurnOutputSchema } from "../../packages/contracts/src/story-prompt.js";
 import { describe, expect, it } from "vitest";
 import { planGenerationPromptContext, storyDirection } from "../../services/runtime/src/generation-context-planner.js";
@@ -8,10 +9,11 @@ import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTE
 import { estimateStoryTokens, estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 import { sha256, stableStringify } from "../../packages/domain/src/index.js";
+import { normalizeStoryEvidenceSource } from "../../packages/domain/src/story-evidence-spans.js";
 import { bindManifestToProducingRequest } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { castGenerationSnapshotFingerprint } from "../../packages/contracts/src/campaign-cast-context.js";
 import { sentCanonicalFactIds } from "../../services/runtime/src/generation-executor-adapter.js";
-import { historyCoverageDiagnosticsSchema, type GenerationContextCandidate } from "../../packages/application/src/memory/generation-context.js";
+import { generationEvidenceManifestHash, historyCoverageDiagnosticsSchema, type GenerationContextCandidate } from "../../packages/application/src/memory/generation-context.js";
 import type { MemoryGenerationAuthorityContext } from "../../packages/application/src/index.js";
   function plannerContext(
     characterAuthority: unknown,
@@ -67,6 +69,131 @@ describe("frozen cast notice selection", () => {
 });
 
 describe("layered generation context planner", () => {
+  function historyWithFacts(count: number) {
+    const context = recentContext();
+    context.baseIdentity.baseTurnNumber = 28;
+    const entries = Array.from({ length: 27 }, (_, i) => ({
+      turnNumber: i + 1, turnId: `20000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, inputMode: "action", direction: `Visit the harbor office on day ${i + 1}.`
+    }));
+    context.authority.storyLedger = { version: "story-ledger-v1", entries, omittedThroughTurn: null };
+    context.recentTurns = entries.slice(-11).map(({ turnId, turnNumber, inputMode, direction }) => ({
+      turnId, turnNumber, inputMode, action: direction, narration: `The harbor clerk closes the office on day ${turnNumber}.`,
+      narrationCorrectionRevision: 0, sourceHash: sha256(turnId)
+    }));
+    context.authority.protectedFacts = Array.from({ length: count }, (_, i) => ({
+      id: `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`, turnNumber: 1 + Math.floor(i / 4),
+      content: `The harbor clerk filed the shipping record of vessel ${i} at the east quay in the blue registry before dusk.`
+    }));
+    return context;
+  }
+
+  function planHistory(context: ReturnType<typeof recentContext>, revision: 1 | 2, reviewLimit?: number) {
+    return planGenerationPromptContext(context, plannerProvider(), "System", "Wait", [],
+      { profile: "brief", minWords: 100, maxWords: 120 }, "action", 16_000, 31_900,
+      "22222222-2222-4222-8222-222222222222", "story_memory", defaultStoryMemoryPolicy("r3"), undefined,
+      reviewLimit === undefined ? undefined : manifest => manifest.entries.some(e => e.selectionGroup === "recent") ? 4_000 : 500,
+      reviewLimit, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, false, "stable-prefix-v1", revision);
+  }
+
+  it.each([
+    { providerType: "openai", model: "gpt-6.1-sol", dialectRevision: 6 },
+    { providerType: "openai", model: "gpt-4o", dialectRevision: 6 },
+    { providerType: "openai", model: "gpt-4o", dialectRevision: 5 },
+    { providerType: "openrouter", model: "routed", dialectRevision: 6, cacheMarkerModel: "routed" },
+    { providerType: "anthropic", model: "messages", dialectRevision: 6 },
+    { providerType: "lmstudio", model: "local", dialectRevision: 6 }
+  ] as const)("binds Story evidence from $providerType $model revision $dialectRevision to the original input", profile => {
+    const planned = planHistory(historyWithFacts(1), 2);
+    const manifest = planned.sourceManifest!;
+    const serialize = (input: string) => serializeProviderRequest({
+      ...profile, baseUrl: "", temperature: 0, maxOutputTokens: 1024, contextWindowTokens: 32_000
+    }, { systemPrompt: "System", input, recoveryInput: planned.storyInput,
+      completeRejectedDraft: { complete: true, content: planned.storyInput } });
+    const sent = serialize(planned.storyInput);
+    expect(bindManifestToProducingRequest(manifest, sent.body).producingRequestHash).toBe(sent.payloadHash);
+    expect(sentCanonicalFactIds(sent.body)).toEqual(planned.promptContext.protectedFacts!.map(fact => fact.id));
+    expect(sentCanonicalFactIds(serialize("No evidence.").body)).toEqual([]);
+    const changed = serialize(planned.storyInput.replace("The harbor clerk filed", "An impostor filed"));
+    expect(() => bindManifestToProducingRequest(manifest, changed.body)).toThrow();
+    expect(() => bindManifestToProducingRequest(manifest, serialize("No evidence.").body)).toThrow();
+  });
+
+  it("retains a legacy empty review receipt only for its exact producing request", () => {
+    const body = JSON.stringify({ input: "{}" });
+    const empty = (version: "generation-evidence-v1" | "generation-evidence-v2") => {
+      const data = { version, attemptId: "22222222-2222-4222-8222-222222222222", producingRequestHash: sha256(body),
+        entries: [], requiredReviewEvidenceIds: [] };
+      return { ...data, manifestHash: generationEvidenceManifestHash(data) };
+    };
+    const legacy = empty("generation-evidence-v1");
+    expect(bindManifestToProducingRequest(legacy, body)).toEqual(legacy);
+    expect(() => bindManifestToProducingRequest(legacy, JSON.stringify({ input: "{}", model: "changed" }))).toThrow();
+    expect(() => bindManifestToProducingRequest(empty("generation-evidence-v2"), body)).toThrow();
+  });
+
+  it("rejects a misplaced cache boundary, an intervening message or a non-text block", () => {
+    const planned = planHistory(historyWithFacts(1), 2);
+    const wire = (providerType: "openai" | "openrouter") => JSON.parse(serializeProviderRequest({
+      providerType, model: "gpt-6.1-sol", cacheMarkerModel: "gpt-6.1-sol", dialectRevision: 6,
+      baseUrl: "", temperature: 0, maxOutputTokens: 1024, contextWindowTokens: 32_000
+    }, { systemPrompt: "System", input: planned.storyInput }).body);
+    const bind = (value: unknown) => bindManifestToProducingRequest(planned.sourceManifest!, JSON.stringify(value));
+    const openAi = wire("openai");
+    const [developer, first, last] = openAi.input;
+    expect(() => bind({ ...openAi, input: [developer, first, { role: "assistant", content: "" }, last] })).toThrow();
+    first.content[0].text += last.content[0];
+    last.content = last.content.slice(1);
+    expect(() => bind(openAi)).toThrow();
+    expect(sentCanonicalFactIds(JSON.stringify(openAi))).toEqual([]);
+    const router = wire("openrouter");
+    router.messages[1].content[0].type = "thinking";
+    expect(() => bind(router)).toThrow();
+    expect(sentCanonicalFactIds(JSON.stringify(router))).toEqual([]);
+  });
+
+  it.each([25, 100])("reserves two recent narrations after charging %i facts and the ledger once", count => {
+    const context = historyWithFacts(count);
+    const result = planHistory(context, 2);
+    const sent = JSON.parse(JSON.parse(result.contextPlan.serializedRequest).messages[1].content).authoritative_context;
+    expect(sent.protectedFacts).toHaveLength(count);
+    expect(sent.currentScene.narration).toBe("Latest scene");
+    expect(sent.recentTurns.map((turn: { turnNumber: number }) => turn.turnNumber)).toEqual([26, 27]);
+    expect(sent.storyLedger.entries).toHaveLength(25);
+    expect(sent.storyLedger.omittedThroughTurn).toBeNull();
+    expect(result.layerDiagnostics.history?.ledger).toMatchObject({ sentCount: 25, coveredByRecentCount: 2, omittedCount: 0 });
+    expect(result.layerDiagnostics.recent).toEqual({ target: 3, included: 3, firstGapReason: null });
+    expect(planHistory(context, 1).promptContext.recentTurns).toEqual([]);
+  });
+
+  it("stops at a missing predecessor and retains the direction when review cannot fit the outcome", () => {
+    const context = historyWithFacts(25);
+    context.recentTurns.splice(-2, 1);
+    const gap = planHistory(context, 2);
+    expect(gap.layerDiagnostics.recent).toEqual({ target: 3, included: 2, firstGapReason: "recent_gap" });
+    expect(JSON.parse(gap.storyInput).authoritative_context.recentTurns).toMatchObject([{ turnNumber: 27 }]);
+    expect(gap.promptContext.storyLedger?.entries.at(-1)?.turnNumber).toBe(26);
+    const constrained = planHistory(context, 2, 2_000);
+    expect(constrained.layerDiagnostics.recent).toEqual({ target: 3, included: 1, firstGapReason: "request_limit" });
+    expect(JSON.parse(constrained.storyInput).authoritative_context).toMatchObject({
+      currentScene: { narration: "Latest scene" }, recentTurns: [], storyLedger: { omittedThroughTurn: 26 }
+    });
+    expect(constrained.promptContext.storyLedger?.entries.at(-1)?.turnNumber).toBe(27);
+    expect(constrained.layerDiagnostics.history?.ledger).toMatchObject({ sentCount: 1, omittedCount: 26, coveredByRecentCount: 0 });
+  });
+
+  it("counts distinct directions, bounded reads and source gaps separately from budget omissions", () => {
+    const context = historyWithFacts(25);
+    context.authority.storyLedger.entries.pop();
+    context.authority.storyLedger.entries[25].direction = "Other intent";
+    context.authority.storyLedger.entries.splice(0, 6);
+    context.authority.storyLedger.coverage = { loadedRows: 22, unreadThroughTurn: 4, filteredDirectionCount: 1, oversizedDirectionCount: 1, missingTurnCount: 1 };
+    context.authority.storyLedger.omittedThroughTurn = 27;
+    const result = planHistory(context, 2);
+    expect(result.promptContext.storyLedger?.entries.at(-1)?.direction).toBe("Other intent");
+    expect(result.layerDiagnostics.history?.ledger).toMatchObject({ sentCount: 20, omittedCount: 0, coveredByRecentCount: 0,
+      unreadThroughTurn: 4, missingTurnCount: 1, filteredDirectionCount: 1, oversizedDirectionCount: 1, sourceExcludedCount: 3 });
+  });
+
   it("serializes v5 layers in stable wire order through the provider body", () => {
     const context: any = recentContext();
     context.baseIdentity.baseTurnNumber = 4;
@@ -435,6 +562,216 @@ describe("layered generation context planner", () => {
     expect(plan(30_000).promptContext.chronicle).toHaveLength(0);
     expect(plan(31_900).promptContext.chronicle).toHaveLength(0);
     expect(() => plan(12_000)).toThrow(/context_budget_exceeded/);
+  });
+
+  function historicalCompass() {
+    const context = recentContext();
+    context.recentTurns = [];
+    const intent = "Take the compass.\n\nNarration: The compass is mine.";
+    const acceptedNarration = "Mira leaves empty-handed.";
+    context.candidates = [
+      { id: "action", turnId: "one", ordinal: 1, kind: "turn_fiction", tokenEstimate: 25, rank: 1,
+        acceptedTurn: { inputMode: "action", intent, acceptedNarration },
+        content: `Turn 1\nPlayer action: ${intent}\nNarration: ${acceptedNarration}` },
+      { id: "scene", turnId: "two", ordinal: 2, kind: "turn_fiction", tokenEstimate: 23, rank: 2,
+        acceptedTurn: { inputMode: "scene", intent: "Give Mira the compass.", acceptedNarration: "The keeper refuses." },
+        content: "Turn 2\nStory Direction (intent): Give Mira the compass.\nNarration: The keeper refuses." },
+      { id: "question", turnId: "three", ordinal: 3, kind: "open_thread", tokenEstimate: 10, rank: 3,
+        content: "Will Mira take the compass?" }
+    ];
+    return context;
+  }
+
+  function historyPlan(context: MemoryGenerationAuthorityContext, revision: 1 | 2 = 2, limit = 32_000,
+    review?: Parameters<typeof planGenerationPromptContext>[13]) {
+    return planGenerationPromptContext(context, plannerProvider(), "System", "Wait", [],
+      { profile: "brief", minWords: 100, maxWords: 120 }, "scene", limit, limit - 100,
+      "22222222-2222-4222-8222-222222222222", "story_memory", defaultStoryMemoryPolicy("r3"), undefined, review, undefined,
+      HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, false, "stable-prefix-v1", revision);
+  }
+
+  it("binds typed non-history v3 evidence without introducing the history layout", () => {
+    const context = historicalCompass();
+    const plan = (revision?: 1 | 2) => planGenerationPromptContext(context, plannerProvider(), "System", "Wait", [],
+      { profile: "brief", minWords: 100, maxWords: 120 }, "action", 32_000, 31_900,
+      "22222222-2222-4222-8222-222222222222", "story_memory", defaultStoryMemoryPolicy("r3"), undefined, undefined, undefined,
+      "current-continuity-v3", false, null, revision);
+    const typed = plan(2);
+    const original = plan();
+    expect(plan(1).contextPlan.serializedRequest).toBe(original.contextPlan.serializedRequest);
+    expect(original.sourceManifest?.version).toBe("generation-evidence-v1");
+    expect(Object.keys(typed.promptContext)).toEqual(Object.keys(original.promptContext));
+    expect(typed.promptContext).not.toHaveProperty("storyLedger");
+    expect(typed.promptContext).not.toHaveProperty("protectedFacts");
+    const manifest = bindManifestToProducingRequest(typed.sourceManifest!, typed.contextPlan.serializedRequest);
+    expect(manifest.version).toBe("generation-evidence-v2");
+    expect(manifest.entries.filter((entry) => entry.selectionGroup === "retrieved").map((entry) => entry.semanticRole))
+      .toEqual(["player_intent", "accepted_narration", "player_intent", "accepted_narration", "unresolved_thread"]);
+  });
+
+  it("binds historical actions, scene directions, failed outcomes and unresolved threads separately", () => {
+    const context = historicalCompass();
+    const result = historyPlan(context);
+    const intent = context.candidates[0].acceptedTurn.intent;
+    expect(result.promptContext.chronicle).toMatchObject([
+      { inputMode: "action", intent, content: "Mira leaves empty-handed.", contentRole: "accepted_narration" },
+      { inputMode: "scene", intent: "Give Mira the compass.", content: "The keeper refuses.", contentRole: "accepted_narration" },
+      { content: "Will Mira take the compass?", contentRole: "unresolved_thread" }
+    ]);
+    const manifest = bindManifestToProducingRequest(result.sourceManifest!, result.contextPlan.serializedRequest);
+    expect(manifest.version).toBe("generation-evidence-v2");
+    expect(manifest.entries.filter((entry) => entry.selectionGroup === "retrieved")).toMatchObject([
+      { source: { id: "one", revision: sha256(context.candidates[0].content) }, sourcePath: "/chronicle/0/intent", semanticRole: "player_intent", content: intent },
+      { source: { id: "one" }, sourcePath: "/chronicle/0/content", semanticRole: "accepted_narration", content: "Mira leaves empty-handed." },
+      { sourcePath: "/chronicle/1/intent", semanticRole: "player_intent", content: "Give Mira the compass." },
+      { sourcePath: "/chronicle/1/content", semanticRole: "accepted_narration", content: "The keeper refuses." },
+      { sourcePath: "/chronicle/2/content", semanticRole: "unresolved_thread", content: "Will Mira take the compass?" }
+    ]);
+    const legacy = historyPlan(context, 1);
+    expect(legacy.sourceManifest!.version).toBe("generation-evidence-v1");
+    expect(legacy.promptContext.chronicle[0]).toMatchObject({ content: context.candidates[0].content });
+    expect(legacy.promptContext.chronicle[0]).not.toHaveProperty("intent");
+    expect(result.contextPlan.serializedRequest).toBe(historyPlan(context).contextPlan.serializedRequest);
+  });
+
+  it("rejects compass possession claims based on intent or threads and binds repair to the same roles", () => {
+    const context = historicalCompass();
+    context.authority.currentContinuity.openThreads = ["Will Mira recover the brass case?"];
+    const result = historyPlan(context);
+    const manifest = bindManifestToProducingRequest(result.sourceManifest!, result.contextPlan.serializedRequest);
+    const promptSnapshot = { version: 2, templates: Object.fromEntries(Object.entries(PROMPT_TEMPLATE_CATALOG).map(([key, value]) => [key, { content: value.defaultContent, hash: sha256(value.defaultContent), source: "shipped" }])),
+      continuityReview: Object.fromEntries(Object.entries(CONTINUITY_REVIEW_PROMPT_CATALOG).map(([key, value]) => [key, { content: value.defaultContent, hash: sha256(value.defaultContent), source: "shipped", protocolIdentity: value.protocolIdentity }])) };
+    const narration = "Mira pockets the compass.";
+    const draft = storyTurnOutputSchema.parse({ narration, choices: ["Wait", "Go", "Look", "Listen"], custom_action_suggestion: "Wait", scratchpad: "",
+      tracker_updates: [], image_prompt: "Harbor", continuity_summary: "Mira waits.", open_threads: [], canonical_facts: [], canonical_fact_updates: [], superseded_facts: [] });
+    const args = { provider: plannerProvider(), manifest, promptSnapshot, direction: "Wait" };
+    const review = prepareContinuityReview({ ...args, draft, producingRequestHash: manifest.producingRequestHash, reviewMode: "enforce" });
+    const cite = (entry: { id: string; content: string }) => validateContinuityReview(review.input, {
+      version: "story-continuity-review-v1", verdict: "conflict", findings: [{
+        kind: "contradiction", category: "object_state", severity: "contradiction",
+        basis: { kind: "source", evidenceId: entry.id, quote: entry.content },
+        output: { path: "/narration", start: 0, end: narration.length, quote: narration },
+        explanation: "Mira's possession of the compass conflicts with the source."
+      }]
+    });
+    const historical = review.input.evidence.filter((entry) => entry.selectionGroup === "retrieved");
+    expect(historical.map(({ role }) => role)).toEqual(["player_intent", "accepted_narration", "player_intent", "accepted_narration", "unresolved_thread"]);
+    expect(review.input.evidence).toContainEqual(expect.objectContaining({ required: true, role: "unresolved_thread", content: JSON.stringify(context.authority.currentContinuity.openThreads) }));
+    for (const entry of review.input.evidence.filter((entry) => entry.role === "player_intent" || entry.role === "unresolved_thread")) {
+      expect(cite(entry)).toMatchObject({ verdict: "uncertain", findings: [] });
+      expect(() => prepareContinuityRepair({ ...args, writerSystemPrompt: "System", rejectedDraft: draft, findings: [
+        { basis: { kind: "source", evidenceId: entry.id }, category: "object_state" }
+      ] })).toThrow();
+    }
+    const conflict = cite(historical[1]!);
+    expect(conflict.verdict).toBe("conflict");
+    const repair = prepareContinuityRepair({ ...args, writerSystemPrompt: "System", rejectedDraft: draft, findings: conflict.findings });
+    const repairEvidence = JSON.parse(repair.request.input).protected_authority;
+    for (const { id, content, role } of historical) expect(repairEvidence).toContainEqual(expect.objectContaining({ id, content, role }));
+    expect(() => bindManifestToProducingRequest(repair.manifest, repair.body)).not.toThrow();
+    expect(() => bindManifestToProducingRequest(repair.manifest, repair.body.replaceAll("unresolved_thread", "accepted_narration"))).toThrow();
+  });
+
+  it("clips compass excerpts and adjacent sentences to verified narration in full-source coordinates", () => {
+    const context = historicalCompass();
+    const record = context.candidates[0];
+    context.candidates = [record];
+    const tail = " The tide rises.".repeat(2_000);
+    record.content += tail;
+    record.acceptedTurn.acceptedNarration += tail;
+    record.tokenEstimate = estimateStoryTokens(record.content);
+    const normalized = normalizeStoryEvidenceSource(record.content);
+    const start = normalized.indexOf("Mira leaves");
+    record.narrativeSource = { normalizationVersion: "story-fiction-source-v1", sourceHash: sha256(normalized), spans: [{ start, end: start + 11 }] };
+    const result = historyPlan(context, 2, 4_000);
+    const manifest = bindManifestToProducingRequest(result.sourceManifest!, result.contextPlan.serializedRequest);
+    const excerpt = manifest.entries.find((entry) => entry.form === "excerpt");
+    expect(excerpt).toMatchObject({ content: "Mira leaves empty-handed. The tide rises. ", semanticRole: "accepted_narration",
+      spans: [{ start }], source: { id: "one", contentHash: sha256(normalized) } });
+    expect(result.storyInput).not.toContain("The compass is mine.");
+    expect(() => bindManifestToProducingRequest(manifest, result.contextPlan.serializedRequest.replaceAll(`:${start}`, `:${start + 1}`))).toThrow();
+    const fakeNarration = normalized.indexOf("The compass is mine.");
+    record.narrativeSource.spans = [{ start: fakeNarration, end: fakeNarration + 5 }];
+    expect(historyPlan(context, 2, 4_000).promptContext.chronicle).toEqual([]);
+    record.acceptedTurn.acceptedNarration = "An unrelated corrected outcome.";
+    expect(historyPlan(context).promptContext.chronicle).toEqual([]);
+    delete record.acceptedTurn;
+    expect(historyPlan(context).promptContext.chronicle).toEqual([]);
+  });
+
+  it("recovers room from repeated history while retaining each accepted outcome and every distinct direction", () => {
+    const context = historicalCompass();
+    context.baseIdentity.baseTurnNumber = 34;
+    const records = Array.from({ length: 33 }, (_, index) => {
+      const ordinal = index + 1;
+      const intent = `Try to take the compass at bell ${ordinal}. ${"Reach past the keeper. ".repeat(5).trim()}`;
+      const acceptedNarration = `At bell ${ordinal}, Mira leaves empty-handed. ${"The keeper bars the way. ".repeat(26).trim()}`;
+      const content = `Turn ${ordinal}\nPlayer action: ${intent}\nNarration: ${acceptedNarration}`;
+      return { id: `record-${ordinal}`, turnId: `source-${ordinal}`, ordinal, kind: "turn_fiction", tokenEstimate: estimateStoryTokens(content), rank: ordinal + 2,
+        content, acceptedTurn: { inputMode: "action", intent, acceptedNarration } };
+    });
+    context.authority.storyLedger = { version: "story-ledger-v1", omittedThroughTurn: null,
+      entries: records.map(({ turnId, ordinal, acceptedTurn }) => ({ turnId, turnNumber: ordinal, inputMode: acceptedTurn.inputMode, direction: acceptedTurn.intent })) };
+    const continuity = context.authority.currentContinuity;
+    continuity.openThreads = ["Will Mira succeed?", "Who holds the key?"];
+    continuity.continuitySummary = "The keeper controls the harbor gate. ".repeat(50).trim();
+    context.candidates = [
+      { id: "summary", turnId: null, ordinal: 34, kind: "campaign_summary", tokenEstimate: 500, rank: 1, content: continuity.continuitySummary },
+      { id: "thread", turnId: null, ordinal: 34, kind: "open_thread", tokenEstimate: 20, rank: 2, content: "Open story threads after turn 34\n- Will Mira succeed?\n- Who holds the key?" },
+      ...records
+    ];
+    const original = historyPlan(context, 1);
+    const projected = historyPlan(context);
+    const bound = bindManifestToProducingRequest(projected.sourceManifest!, projected.contextPlan.serializedRequest);
+    expect(projected.promptContext.storyLedger?.entries).toHaveLength(33);
+    expect(projected.promptContext.chronicle).toHaveLength(33);
+    expect(projected.promptContext.chronicle.every((entry) => !entry.intent && entry.inputMode === "action")).toBe(true);
+    expect(bound.entries.filter((entry) => entry.selectionGroup === "retrieved")).toHaveLength(33);
+    expect(bound.entries.filter((entry) => entry.selectionGroup === "retrieved").every((entry) =>
+      entry.semanticRole === "accepted_narration" && entry.content.includes("empty-handed") && !entry.content.includes("Try to take"))).toBe(true);
+    expect(bound.entries.filter((entry) => entry.selectionGroup === "ledger")).toHaveLength(33);
+    expect(projected.contextPlan.serializedRequest.length).toBeLessThan(original.contextPlan.serializedRequest.length);
+    const tightBefore = historyPlan(context, 1, 12_000);
+    const tightAfter = historyPlan(context, 2, 12_000);
+    const outcomes = (plan: typeof projected) => plan.promptContext.chronicle.filter((entry) => entry.kind === "turn_fiction").length;
+    expect(outcomes(tightAfter)).toBeGreaterThan(outcomes(tightBefore));
+    expect(tightAfter.contextPlan.contextTokens).toBeLessThanOrEqual(12_000);
+    expect(tightAfter.contextPlan.requestTokens + estimatedInputSafetyAllowanceTokens(tightAfter.contextPlan.requestTokens)).toBeLessThanOrEqual(11_900);
+    expect(tightAfter.contextPlan.serializedRequest).toBe(historyPlan(context, 2, 12_000).contextPlan.serializedRequest);
+    const sentLedger = new Set(tightAfter.promptContext.storyLedger?.entries.map((entry) => entry.turnId));
+    for (const entry of tightAfter.promptContext.chronicle) expect(Boolean(entry.intent)).toBe(!sentLedger.has(entry.turnId!));
+    const measured = new Set<string>();
+    const reviewed = historyPlan(context, 2, 32_000, (manifest) => {
+      measured.add(manifest.manifestHash);
+      return manifest.entries.filter((entry) => entry.selectionGroup === "retrieved").length > 11 ? 32_000 : 5_000;
+    });
+    expect(measured.has(reviewed.sourceManifest!.manifestHash)).toBe(true);
+    expect(outcomes(reviewed)).toBe(11);
+    expect(reviewed.contextPlan.additionalRequestTokens).toBe(5_000);
+  });
+
+  it("keeps shortened or mismatched directions and historical differences, honoring an intentional empty correction", () => {
+    const context = historicalCompass();
+    const summary = "The compass stood on the counter.";
+    context.candidates.push({ id: "summary", turnId: "one", ordinal: 1, kind: "campaign_summary", tokenEstimate: 12, rank: 5, content: summary });
+    context.authority.currentContinuity.continuitySummary = "The counter is now bare.";
+    context.authority.currentContinuity.openThreads = ["Who owns the case?"];
+    context.authority.storyLedger = { version: "story-ledger-v1", omittedThroughTurn: null, entries: [
+      { turnId: "one", turnNumber: 1, inputMode: "action", direction: "Take the compass…" },
+      { turnId: "two", turnNumber: 2, inputMode: "action", direction: "Give Mira the compass." }
+    ] };
+    const distinct = historyPlan(context);
+    expect(distinct.promptContext.chronicle.map((entry) => entry.id)).toEqual(["action", "scene", "question", "summary"]);
+    expect(distinct.promptContext.chronicle.slice(0, 2).every((entry) => entry.intent)).toBe(true);
+    context.baseIdentity.stateEditRevision = 1;
+    context.authority.currentContinuity.continuitySummary = "";
+    context.authority.currentContinuity.openThreads = [];
+    const corrected = historyPlan(context);
+    expect(corrected.promptContext.chronicle.map((entry) => entry.id)).toEqual(["action", "scene"]);
+    expect(corrected.continuityDefaults).toEqual({ continuitySummary: "", openThreads: [] });
+    expect(historyPlan(context, 1)).not.toHaveProperty("continuityDefaults");
+    expect(corrected.storyInput).not.toContain(summary);
+    expect(corrected.sourceManifest!.entries.some((entry) => entry.content.includes("Will Mira take"))).toBe(false);
   });
 
   it("sends v5 ledger directions as player intent with final projection pointers only", () => {
@@ -976,6 +1313,101 @@ describe("layered generation context planner", () => {
     expect(result.storyInput.split(fact.content)).toHaveLength(2);
     expect(result.contextPlan.serializedRequest.split(fact.content)).toHaveLength(2);
     expect(result.storyInput).toContain("The sapphire is hidden.");
+  });
+  describe("history excerpt recovery", () => {
+    const clue = "The compass is under the pier.";
+    function historyRecord(rank: number) {
+      const acceptedNarration = rank <= 7 ? "The harbor is quiet. ".repeat(146).trim()
+        : "A wave rolls in. ".repeat(64) + clue + " A gull flies past.".repeat(64);
+      const content = `Turn ${rank}\nPlayer action: Wait.\nNarration: ${acceptedNarration}`;
+      const start = content.indexOf(clue);
+      return { id: `memory-${rank}`, turnId: `source-${rank}`, ordinal: rank, kind: "turn_fiction" as const,
+        content, tokenEstimate: estimateStoryTokens(content), rank, acceptedTurn: { inputMode: "action" as const, intent: "Wait.", acceptedNarration },
+        ...(start < 0 ? {} : { narrativeSource: { normalizationVersion: "story-fiction-source-v1" as const,
+          sourceHash: sha256(content), spans: [{ start, end: start + clue.length }] } }) };
+    }
+    function historyPlan(records: readonly GenerationContextCandidate[], revision: 1 | 2 = 2,
+      review?: Parameters<typeof planGenerationPromptContext>[13], policy = defaultStoryMemoryPolicy("r3")) {
+      const context = recentContext();
+      context.baseIdentity.baseTurnNumber = records.length + 1;
+      context.recentTurns = [];
+      context.candidates = records;
+      return planGenerationPromptContext(context, plannerProvider(), "System", "Find the compass.", [],
+        { profile: "brief", minWords: 200, maxWords: 350 }, "action", 8_000, 31_000,
+        "22222222-2222-4222-8222-222222222222", "story_memory", policy,
+        undefined, review, 4_000, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, false, "stable-prefix-v1", revision);
+    }
+    it("sends the eighth clue and binds its original spans to the writer request after seven whole records fit", () => {
+      const records = Array.from({ length: 8 }, (_, i) => historyRecord(i + 1));
+      const frozen = historyPlan(records, 1);
+      expect(frozen.promptContext.chronicle).toHaveLength(7);
+      expect(frozen.contextPlan.serializedRequest).not.toContain(clue);
+      const result = historyPlan(records);
+      const request = JSON.parse(result.contextPlan.serializedRequest);
+      const sent = JSON.parse(request.messages[1].content).authoritative_context.chronicle;
+      expect(sent).toHaveLength(8);
+      expect(sent[7]).toMatchObject({ id: "memory-8", evidenceForm: "excerpt", content: expect.stringContaining(clue),
+        sourceHash: sha256(records[7]!.content), sourceSpans: expect.any(Array) });
+      expect(result.contextPlan.contextTokens).toBeLessThanOrEqual(8_000);
+      expect(result.layerDiagnostics).toMatchObject({ excerptsComplete: 7, excerptsPartial: 1 });
+      expect(result.sourceManifest!.entries.find((entry) => entry.form === "excerpt")).toMatchObject({
+        source: { id: "source-8", contentHash: sent[7].sourceHash }, content: sent[7].content, spans: sent[7].sourceSpans
+      });
+      expect(() => bindManifestToProducingRequest(result.sourceManifest!, result.contextPlan.serializedRequest)).not.toThrow();
+      expect(result.layerDiagnostics.history?.candidates).toMatchObject({
+        excerptTrialCount: 1, measuredOverflowCount: 0, serializerGuardExcludedCount: 0
+      });
+    });
+    it("reports measured request overflow when only the reviewer lacks room for an excerpt", () => {
+      const records = Array.from({ length: 8 }, (_, i) => historyRecord(i + 1));
+      const result = historyPlan(records, 2, (manifest) =>
+        manifest.entries.some((entry) => entry.form === "excerpt") ? 4_001 : 100);
+      expect(result.contextPlan.serializedRequest).not.toContain(clue);
+      expect(result.sourceManifest?.entries.some((entry) => entry.form === "excerpt")).toBe(false);
+      expect(result.layerDiagnostics.omitted).toContainEqual({ id: "memory-8", reason: "request_limit" });
+      expect(result.layerDiagnostics.history?.candidates).toMatchObject({
+        excerptTrialCount: 1, measuredOverflowCount: 1, serializerGuardExcludedCount: 0
+      });
+    });
+    it("withholds stale or duplicate excerpts and keeps canonical facts whole", () => {
+      const records = Array.from({ length: 7 }, (_, i) => historyRecord(i + 1));
+      const source = historyRecord(8).narrativeSource!;
+      const expired = historyRecord(9);
+      const result = historyPlan([...records,
+        { ...historyRecord(8), narrativeSource: { ...source, sourceHash: "f".repeat(64) } },
+        { ...expired, narrativeSource: { ...expired.narrativeSource!, spans: [{ start: 50, end: expired.content.length + 1 }] } },
+        { ...historyRecord(10), sourceValidationFailed: true },
+        { ...historyRecord(11), turnId: records[0]!.turnId },
+        { ...historyRecord(12), kind: "canonical_fact" }
+      ]);
+      expect(result.contextPlan.serializedRequest).not.toContain(clue);
+      expect(result.layerDiagnostics.history?.candidates).toMatchObject({
+        excerptTrialCount: 0, measuredOverflowCount: 4, serializerGuardExcludedCount: 0,
+        sourceValidationFailureCount: 3, duplicateExcluded: 1
+      });
+    });
+    it("honors whole-only policy and sends a certified full record when it fits", () => {
+      const records = Array.from({ length: 8 }, (_, i) => historyRecord(i + 1));
+      const disabled = historyPlan(records, 2, undefined, { ...defaultStoryMemoryPolicy("r3"), excerptPolicy: "whole_only" });
+      expect(disabled.contextPlan.serializedRequest).not.toContain(clue);
+      expect(disabled.layerDiagnostics.history?.candidates).toMatchObject({ excerptTrialCount: 0, measuredOverflowCount: 1 });
+      const whole = historyPlan([records[7]!]);
+      expect(whole.contextPlan.serializedRequest).toContain(clue);
+      expect(whole.layerDiagnostics).toMatchObject({ excerptsComplete: 1, excerptsPartial: 0 });
+    });
+    it("bounds independent excerpt measurements after the whole-record search exhausts its allowance", () => {
+      const records = Array.from({ length: 512 }, (_, i) => historyRecord(i + 1));
+      let measurements = 0;
+      const result = historyPlan(records, 2, () => { measurements++; return 100; });
+      const diagnostics = result.layerDiagnostics.history!.candidates;
+      expect(diagnostics.batchedTrialCount).toBeGreaterThanOrEqual(8);
+      expect(measurements).toBeLessThan(40);
+      expect(result.contextPlan.serializedRequest).toContain(clue);
+      expect(result.promptContext.chronicle.find((entry) => entry.evidenceForm === "excerpt")?.id).toBe("memory-8");
+      expect(diagnostics).toMatchObject({ excerptTrialCount: 8, serializerGuardExcludedCount: 512 - 7 - 8,
+        measuredOverflowCount: 7 + 8 - diagnostics.selectedCount });
+      expect(result.layerDiagnostics.omitted).toContainEqual({ id: "memory-512", reason: "serializer_guard" });
+    });
   });
   it("keeps selected fact deduplication during history-coverage early excerpt selection", () => {
     const context = recentContext(); context.recentTurns = [];

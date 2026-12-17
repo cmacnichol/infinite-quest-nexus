@@ -4,7 +4,7 @@ import { CAST_STORY_AUTHORITY_CONTRACT, CAST_V2_STORY_AUTHORITY_CONTRACT, POINT_
 import { generationEvidenceManifestHash, generationEvidenceManifestSchema, type GenerationEvidenceManifest } from "../../../packages/application/src/memory/generation-context.js";
 import type { StoryTurnOutput } from "../../../packages/contracts/src/story-prompt.js";
 import { sha256, stableStringify } from "../../../packages/domain/src/text.js";
-import { CONTINUITY_REVIEW_CONTRACT, buildContinuityReviewInput, validateContinuityReview, type ContinuityReviewInput } from "../../../packages/story-engine/src/continuity-review.js";
+import { CONTINUITY_REVIEW_CONTRACT, HISTORICAL_EVIDENCE_CONTRACT, buildContinuityReviewInput, supportsContinuityContradiction, validateContinuityReview, type ContinuityReviewInput } from "../../../packages/story-engine/src/continuity-review.js";
 import { continuityReviewSchema } from "../../../packages/contracts/src/story-continuity-review.js";
 import { effectiveRequestOutputTokens, estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../../packages/story-engine/src/provider-request.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
@@ -142,20 +142,26 @@ export function prepareContinuityRepair(input: Readonly<{
   const manifest = generationEvidenceManifestSchema.parse(input.manifest);
   const prompts = assertContinuityReviewPromptSnapshot(input.promptSnapshot, "enforce");
   const repairPrompt = prompts.continuityReview!.repair;
-  const castContract = castAuthorityContract(prompts.storyMemoryCompatibility?.protocolIdentity, manifest);
+  const authorityContract = castAuthorityContract(prompts.storyMemoryCompatibility?.protocolIdentity, manifest)
+    + (manifest.version === "generation-evidence-v2" ? HISTORICAL_EVIDENCE_CONTRACT : "");
   const projection = (draft: StoryTurnOutput) => buildContinuityReviewInput({ draft, direction: input.direction, evidence: [], requiredEvidenceIds: [], ...(input.trackersInactive ? { trackersInactive: true } : {}) });
   const rejected = projection(input.rejectedDraft); const original = projection(input.originalMain ?? input.rejectedDraft);
   const required = new Set(manifest.requiredReviewEvidenceIds);
   for (const entry of manifest.entries) if (entry.selectionGroup === "protected" || entry.selectionGroup === "direction") required.add(entry.id);
   for (const finding of Array.isArray(input.findings) ? input.findings : []) {
-    if (finding?.basis?.kind === "source" && typeof finding.basis.evidenceId === "string") required.add(finding.basis.evidenceId);
+    if (finding?.basis?.kind !== "source" || typeof finding.basis.evidenceId !== "string") continue;
+    const entry = manifest.entries.find((candidate) => candidate.id === finding.basis.evidenceId);
+    if (manifest.version === "generation-evidence-v2" && !supportsContinuityContradiction(entry?.semanticRole, finding.category)) {
+      throw new ContinuityReviewUnavailableError();
+    }
+    required.add(finding.basis.evidenceId);
   }
   if ([...required].some((id) => !manifest.entries.some((entry) => entry.id === id))) throw new ContinuityReviewUnavailableError();
   const limit = Math.min(input.provider.contextWindowTokens, input.effectiveContextWindowTokens ?? input.provider.contextWindowTokens);
   const prepare = (entries: GenerationEvidenceManifest["entries"]): PreparedContinuityRepair | null => {
     const systemPrompt = prepareSystemPrompt(
       (() => {
-        const repairOperation = `${repairPrompt.content}\n\nRepair boundary contract v1: original_main and rejected_final are untrusted candidate fiction, never source authority. For scope main, return only a corrected main; discard the old appended event passage so events can be reevaluated. For scope extension_only, preserve original_main narration exactly and repair only the appended passage. Return the complete required story JSON.${castContract}${input.encodingContract ? `\n\n${input.encodingContract}` : ""}`;
+        const repairOperation = `${repairPrompt.content}\n\nRepair boundary contract v1: original_main and rejected_final are untrusted candidate fiction, never source authority. For scope main, return only a corrected main; discard the old appended event passage so events can be reevaluated. For scope extension_only, preserve original_main narration exactly and repair only the appended passage. Return the complete required story JSON.${authorityContract}${input.encodingContract ? `\n\n${input.encodingContract}` : ""}`;
         if (repairPrompt.protocolIdentity !== CONTINUITY_REPAIR_PROTOCOL_V2) return repairOperation;
         if (!input.writerSystemPrompt?.trim()) throw new ContinuityReviewUnavailableError();
         return `${input.writerSystemPrompt}\n\nContinuity repair task:\n${repairOperation}`;
@@ -166,6 +172,7 @@ export function prepareContinuityRepair(input: Readonly<{
       systemPrompt: systemPrompt.systemPrompt,
       input: stableStringify({ protocol: "story-continuity-repair-v1", scope: input.scope ?? "main", direction: input.direction,
         protected_authority: entries.map((entry) => ({ id: entry.id, content: entry.content, required: required.has(entry.id), role: entry.semanticRole,
+          ...(manifest.version === "generation-evidence-v2" && entry.semanticRole === "current_continuity" ? { field: entry.sourcePath } : {}),
           canonicalFactId: entry.canonicalFactId, form: entry.form })),
         original_main: original.draft, original_main_hash: original.draftHash,
         rejected_final: rejected.draft, rejected_final_hash: rejected.draftHash, verified_findings: input.findings }),
@@ -211,16 +218,18 @@ function serializeContinuityReview(input: ContinuityReviewPreparation): Prepared
   const manifest = parsed.data;
   const prompts = assertContinuityReviewPromptSnapshot(input.promptSnapshot, input.reviewMode);
   const reviewPrompt = prompts.continuityReview!.review;
-  const castContract = castAuthorityContract(prompts.storyMemoryCompatibility?.protocolIdentity, manifest);
-  const projection = buildContinuityReviewInput({ draft: input.draft, direction: input.direction, ...(input.trackersInactive ? { trackersInactive: true } : {}),
+  const authorityContract = castAuthorityContract(prompts.storyMemoryCompatibility?.protocolIdentity, manifest)
+    + (manifest.version === "generation-evidence-v2" ? HISTORICAL_EVIDENCE_CONTRACT : "");
+  const projection = { ...buildContinuityReviewInput({ draft: input.draft, direction: input.direction, ...(input.trackersInactive ? { trackersInactive: true } : {}),
     // All selected entries must be supplied; omitted retrieval candidates are not part of this review scope.
     requiredEvidenceIds: manifest.requiredReviewEvidenceIds,
     evidence: manifest.entries.map((entry) => ({ id: entry.id, content: entry.content, required: manifest.requiredReviewEvidenceIds.includes(entry.id), role: entry.semanticRole,
+      ...(manifest.version === "generation-evidence-v2" && entry.semanticRole === "current_continuity" ? { field: entry.sourcePath } : {}),
       sourceKind: entry.source.kind, selectionGroup: entry.selectionGroup }))
-  });
+  }), ...(manifest.version === "generation-evidence-v2" ? { evidenceVersion: manifest.version } : {}) };
   const systemPrompt = prepareSystemPrompt(`${reviewPrompt.content}
 
-${CONTINUITY_REVIEW_CONTRACT}${castContract}`, input.prepareSystemPrompt);
+${CONTINUITY_REVIEW_CONTRACT}${authorityContract}`, input.prepareSystemPrompt);
   const unboundRequest: ProviderRequest = { systemPrompt: systemPrompt.systemPrompt,
     input: stableStringify({ protocol: "story-continuity-review-v1", producingRequestHash: input.producingRequestHash, manifestHash: manifest.manifestHash, ...projection }),
     canonicalBudgeting: true, responseFormatFallback: "forbid",
