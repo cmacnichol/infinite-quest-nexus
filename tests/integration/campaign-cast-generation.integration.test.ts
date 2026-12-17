@@ -183,6 +183,10 @@ integration("campaign cast composed generation", () => {
           selection: routeBasis.selection, endpointReference: routeBasis.endpointReference, credentialReference: providerProfileId, authorityRevision: "v1", profileRevision },
         operationClosureVersion: 2, invocationKeys: ["story:nonstream"] }, capabilityEvidenceHash: "a".repeat(64), routeProtocolVersion: routeBasis.protocolVersion });
       await pool.query("UPDATE generation_jobs SET orchestration_private=$2 WHERE id=$1", [queued.id, JSON.stringify({ textExecutionRouteBasis: routeBasis, frozenResponseContracts: contracts })]);
+      // A cached route without a recorded source cannot stand in for the saved profile.
+      expect((await preview(scope.ownerUserId, scope.campaignId, { query: "Mara", inputMode: "action" })).disabledReason).toContain("locally saved");
+      await pool.query(`UPDATE generation_jobs SET context_options=jsonb_set(context_options,'{routeSettingsSource}','"profile"')
+        WHERE id=$1`, [queued.id]);
       const cachedPreview = await preview(scope.ownerUserId, scope.campaignId, { query: "Mara", inputMode: "action" });
       expect(cachedPreview.disabledReason).toBeNull();
       expect(JSON.stringify(cachedPreview)).not.toMatch(/private-endpoint|Private preset|routeBasis/);
