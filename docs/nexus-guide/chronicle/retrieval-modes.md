@@ -9,7 +9,7 @@
 
 Enabling **Shadow comparison** calculates lexical, legacy-hybrid, and proposed chunked results for diagnostics while legacy or chunked production selection continues independently. Shadow comparison never changes production selection. It is enabled by default for new campaigns created from a world; existing campaign settings are unchanged.
 
-New campaigns start with Semantic Retrieval off. Even if an embedding profile is available, choose the profile and model explicitly and use **Save & index** to queue indexing. The campaign continues to use lexical retrieval while it lacks an eligible configuration.
+New campaigns created from a world automatically enable Semantic Retrieval and queue indexing when the enabled default Chronicle embeddings profile has a model configured. Otherwise Chronicle uses lexical retrieval. To enable semantic search manually, choose the profile and model and select **Save & index**.
 
 Chunked retrieval is eligible at 100% terminal coverage: every current parent has a terminal current-protocol chunk, every current chunk is terminal, at least one current chunk is embedded, and the latest chunk job is completed or absent. A fully sanitized-skipped index uses the complete legacy path with the existing `chunk_index_not_ready` fallback. Available ranks are combined by weighted reciprocal-rank fusion only after the readiness gate, followed by deterministic duplicate and diversity controls. There is no reranking stage or separate reranker provider.
 

@@ -6,7 +6,7 @@ import type { DatabaseClient } from "../../packages/database/src/pool.js";
 const scope = { ownerUserId: "owner-id", campaignId: "campaign-id", worldVersionId: "wv-1" };
 
 describe("Semantic memory on campaign creation", () => {
-  it("leaves semantic memory off without reading provider defaults or enqueuing work", async () => {
+  it("preserves disabled settings on branches and imports without reading provider defaults or enqueuing work", async () => {
     const database = {
       query: vi.fn(async (sql: string) => {
         if (sql.includes("FROM campaigns")) return { rows: [{ world_version_id: scope.worldVersionId }] };

@@ -133,17 +133,19 @@ New campaigns created from a published world version now explicitly save
 This supersedes the opt-in rollout policy above only for new world campaigns;
 database/schema defaults, existing campaigns, and import settings are unchanged.
 
-### Explicit embedding selection (2026-12-16, #366)
+### Campaign embedding selection (2026-12-17)
 
-In line with [ADR 0006](0006-campaign-scoped-semantic-chronicle.md), campaign
-creation keeps these retrieval preferences but leaves embeddings disabled.
-Only an explicit campaign configuration with an enabled embedding-role
-profile and model authorizes indexing or semantic retrieval. A default
-profile or a Story text assignment grants no such permission. Existing
-dedicated assignments remain usable. Preserve other saved settings and
-vectors, exclude stale vectors, and use lexical retrieval until the user
-selects an eligible profile and model. Saving an enabled configuration queues
-indexing under the existing readiness and fallback rules.
+This revises the explicit selection rule from #366 for new world campaigns.
+When the owner's enabled default embedding profile has a nonblank model ID
+other than a text preset, campaign creation saves that profile and model,
+enables Semantic Retrieval and queues chunk indexing in the same transaction.
+This can incur embedding costs as memories are indexed. Without a qualifying
+default, embeddings stay off. Story text assignments never authorize embeddings.
+
+As in [ADR 0006](0006-campaign-scoped-semantic-chronicle.md), retrieval uses
+the saved campaign selection and falls back to lexical retrieval when needed.
+Changing the default does not retarget existing campaigns. Branches and imports
+keep their own settings.
 
 ### Shadow execution placement (2026-10-03)
 

@@ -1328,6 +1328,7 @@ function createPostgresCampaignRepository(
       await collaborators.memory.autoEnableCampaignEmbedding(client, {
         ownerUserId: scope.ownerUserId,
         campaignId,
+        newWorldCampaign: true,
         worldVersionId: request.worldVersionId
       });
       for (const { entry, index, alwaysInContext } of startingEntries) {

@@ -64,7 +64,7 @@ export interface MemoryGenerationTransactionPort {
   applyCampaignStateCorrection(database: MemoryTransactionContext, scope: CampaignStateCorrectionProjectionScope): Promise<CorrectionMemoryChanges>;
   autoEnableCampaignEmbedding(
     database: MemoryTransactionContext,
-    scope: CampaignWorldVersionMemoryScope,
+    scope: CampaignWorldVersionMemoryScope & { readonly newWorldCampaign?: boolean },
   ): Promise<EmbeddingConfigView>;
   buildContextPreview(
     database: MemoryTransactionContext,

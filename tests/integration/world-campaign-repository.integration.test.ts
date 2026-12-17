@@ -1169,9 +1169,37 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect((await pool.query("SELECT id FROM chronicle_chunk_jobs WHERE campaign_id = $1", [campaign.created.id])).rows).toEqual([]);
   });
 
-  it("leaves semantic retrieval off even with a default embedding profile and respects creation rollback", async () => {
+  it.each([
+    [false, "disabled-model"],
+    [true, "   "],
+    [true, "@preset/story"]
+  ] as const)("ignores ineligible defaults (enabled=%s, model=%s), non-default and foreign profiles", async (enabled, model) => {
     const adapters = createAdapters();
     await pool.query(
+      `WITH foreign_owner AS (INSERT INTO users (display_name,status) VALUES ('Other owner','active') RETURNING id)
+       INSERT INTO provider_profiles (owner_user_id, name, provider_type, provider_role, base_url, default_model, enabled, is_default)
+       VALUES ($1,'Default','openai_compatible','embedding','http://provider.invalid/v1',$2,$3,true),
+              ($1,'Other','openai_compatible','embedding','http://provider.invalid/v1','other-model',true,false),
+              ((SELECT id FROM foreign_owner),'Foreign','openai_compatible','embedding','http://provider.invalid/v1','foreign-model',true,true)`,
+      [ownerUserId, model, enabled]
+    );
+    const world = await createFixtureWorld(adapters, "Ineligible defaults");
+    const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Ineligible defaults");
+    const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Lexical campaign");
+    const saved = await pool.query(
+      `SELECT embedding_enabled, embedding_provider_profile_id, embedding_model,
+              (SELECT count(*)::int FROM chronicle_chunk_jobs WHERE campaign_id=$1) AS chunk_jobs
+         FROM campaign_memory_configs WHERE campaign_id=$1`,
+      [campaign.created.id]
+    );
+    expect(saved.rows).toEqual([{
+      embedding_enabled: false, embedding_provider_profile_id: null, embedding_model: "", chunk_jobs: 0
+    }]);
+  });
+
+  it("saves the default embedding model and queues chunk indexing atomically with campaign creation", async () => {
+    const adapters = createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) });
+    const provider = await pool.query<{ id: string }>(
       `INSERT INTO provider_profiles (
          owner_user_id, name, provider_type, provider_role, base_url, default_model, is_default
        ) VALUES ($1,$2,'openai_compatible','embedding','http://provider.invalid/v1',$3,true)
@@ -1196,8 +1224,8 @@ integration("PostgreSQL world campaign repository adapters", () => {
       [campaign.created.id, ownerUserId]
     );
     expect(saved.rows).toEqual([{
-      embedding_enabled: false, embedding_provider_profile_id: null, embedding_model: "",
-      retrieval_implementation: "chunked_hybrid", retrieval_shadow_enabled: true, jobs: 0, chunk_jobs: 0
+      embedding_enabled: true, embedding_provider_profile_id: provider.rows[0]!.id, embedding_model: "campaign-embedding-model",
+      retrieval_implementation: "chunked_hybrid", retrieval_shadow_enabled: true, jobs: 0, chunk_jobs: 1
     }]);
 
     let rolledBackCampaignId = "";
