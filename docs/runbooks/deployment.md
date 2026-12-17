@@ -167,7 +167,7 @@ compatible reader while generation is disabled when needed.
 
 ## Chronicle chunked retrieval staged rollout
 
-New campaigns created from a world select `chunked_hybrid` with shadow comparison enabled. Semantic Retrieval starts off. To enable asynchronous indexing, explicitly select an enabled embedding profile and model in campaign settings, then choose **Save & index**. Existing campaigns with a text-role assignment retain their records and vectors and use lexical retrieval until reconfigured. Existing dedicated embedding assignments remain usable. Check readiness before relying on semantic scores. No migration or vector deletion is required for this change.
+New campaigns created from a world select `chunked_hybrid` with shadow comparison enabled. If the owner has an enabled default embedding profile with an embedding model configured, creation enables Semantic Retrieval and queues chunk indexing automatically. This may incur provider charges. Otherwise, select an enabled embedding profile and model in campaign settings and choose **Save & index** to enable indexing. Existing campaigns with a text-role assignment retain their records and vectors and use lexical retrieval until reconfigured. Existing dedicated embedding assignments remain usable. Check readiness before relying on semantic scores. No migration or vector deletion is required for this change.
 
 The staged procedure below applies when deliberately moving an existing legacy campaign to chunked retrieval. It is not the default creation workflow; see [retrieval modes](../nexus-guide/chronicle/retrieval-modes.md).
 

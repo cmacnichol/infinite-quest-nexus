@@ -712,9 +712,29 @@ export function createPostgresChronicleGenerationTransactionPort(
   }
 
   return {
-    // Compatibility hook for campaign creation, branching and imports. Only an explicit save enables embeddings.
     async autoEnableCampaignEmbedding(database, scope) {
-      return loadConfig(transactionClient(database), scope);
+      const client = transactionClient(database);
+      // Branches and imports preserve their own settings, including an explicit opt-out.
+      if (scope.newWorldCampaign) {
+        const result = await client.query<{ id: string; default_model: string }>(
+          `SELECT id, default_model FROM provider_profiles
+            WHERE owner_user_id = $1 AND provider_role = 'embedding' AND enabled AND is_default
+            FOR SHARE`,
+          [scope.ownerUserId]
+        );
+        const profile = result.rows[0];
+        const model = profile?.default_model.trim();
+        if (profile && model && !model.startsWith("@preset/")) {
+          await client.query(
+            `UPDATE campaign_memory_configs
+                SET embedding_enabled = true, embedding_provider_profile_id = $3, embedding_model = $4
+              WHERE campaign_id = $1 AND owner_user_id = $2`,
+            [scope.campaignId, scope.ownerUserId, profile.id, model]
+          );
+          await enqueuePostgresChronicleChunkIndex(client, scope);
+        }
+      }
+      return loadConfig(client, scope);
     },
     async enqueueEmbeddingReindex(database, scope) {
       const client = transactionClient(database);
