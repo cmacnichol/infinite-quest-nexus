@@ -255,6 +255,18 @@ describe("World Editor draft state", () => {
     expect(validateWorldDraft(state).issues).toEqual([]);
   });
 
+  it("reports more event rules than a campaign accepts, also when one of them is invalid", () => {
+    const rules = Array.from({ length: 201 }, (_, index) => ({ id: `rule-${index}`, name: "Arrival", condition: "The gate opens.", effect: "The keeper waves." }));
+    const readinessFor = (eventTriggers: unknown[]) =>
+      draftReadiness(editWorldDraft(createWorldEditorState(worldAggregateFixture), ["eventTriggers"], eventTriggers));
+    const tooMany = "This world version has too many event rules (maximum 200).";
+
+    expect(readinessFor(rules.slice(0, 200)).campaignIssues).toEqual([]);
+    expect(readinessFor(rules).campaignIssues).toEqual([tooMany]);
+    expect(readinessFor(rules).sections[3]).toEqual({ section: "Mechanics", ready: false, issueCount: 1 });
+    expect(readinessFor([{ ...rules[0], effect: "" }, ...rules.slice(1)]).campaignIssues).toEqual([tooMany, "Event rule 1 needs a valid effect."]);
+  });
+
   it("follows a saved photo without changing the other edits or the status", () => {
     const photo = "aaaaaaaa-1111-4111-8111-111111111111";
     let state = createWorldEditorState({ ...worldAggregateFixture, draftContent: { ...worldAggregateFixture.draftContent!, playableCharacters: [{ id: "a", name: "Ada" }, { id: "b", name: "Bo" }] } });

@@ -3,7 +3,7 @@ import {
   type EditableWorldDraft,
   type WorldAggregate
 } from "./world-editor-model";
-import { validateCampaignEventTriggers } from "../../../packages/contracts/src/campaign-event-triggers.js";
+import { MAX_CAMPAIGN_EVENT_RULES, TOO_MANY_EVENT_RULES_MESSAGE, validateCampaignEventTriggers } from "../../../packages/contracts/src/campaign-event-triggers.js";
 
 export type WorldEditorStatus = "saved" | "unsaved" | "saving" | "error";
 export type DraftCollectionName =
@@ -318,15 +318,18 @@ export function validateWorldDraft(state: WorldEditorState): DraftValidation {
 
 const EVENT_RULE_FIELD_LABELS: Readonly<Record<string, string>> = { label: "name", condition: "condition", effect: "effect" };
 
-/** One message for each rule, with the field names that the editor shows. */
+/** One message for the list limit and one for each invalid rule, with the field names that the editor shows.
+ * Each rule is checked alone because the shared checker stops after a few issues.
+ */
 function eventRuleIssues(rules: readonly unknown[]): string[] {
-  return rules.flatMap((rule, index) => {
+  const listIssues = rules.length > MAX_CAMPAIGN_EVENT_RULES ? [TOO_MANY_EVENT_RULES_MESSAGE] : [];
+  return [...listIssues, ...rules.flatMap((rule, index) => {
     const fields = validateCampaignEventTriggers([rule]).issues.map(({ field }) => field ?? "");
     if (!fields.length) return [];
     const editable = fields.flatMap((field) => EVENT_RULE_FIELD_LABELS[field] ?? []);
     const named = editable.length ? editable.join(", ") : fields[0];
     return [`Event rule ${index + 1} ${named ? `needs a valid ${named}` : "is invalid"}.`];
-  });
+  })];
 }
 
 export function draftReadiness(state: WorldEditorState): DraftReadiness {
