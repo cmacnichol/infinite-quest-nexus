@@ -126,6 +126,8 @@ export type WorldCampaignErrorDetails = Readonly<{
     characterIndex?: number;
     eventIndex?: number;
     field?: string;
+    length?: number;
+    maximum?: number;
   }>[];
   selectionIssue?: "required" | "unknown";
 }>;

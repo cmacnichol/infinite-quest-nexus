@@ -5,6 +5,9 @@ export type CampaignEventRuleIssue = Readonly<{
   message: string;
   eventIndex?: number;
   field?: string;
+  /** Set together, only when the field is too long. The length excludes outer spaces, as the limit does. */
+  length?: number;
+  maximum?: number;
 }>;
 
 export const MAX_CAMPAIGN_EVENT_RULES = 200;
@@ -12,20 +15,34 @@ export const TOO_MANY_EVENT_RULES_MESSAGE = `This world version has too many eve
 
 const RULE_FIELDS = new Set(["id", "label", "timing", "condition", "effect", "addTextAfter", "triggeredCount", "lastTriggeredTurn", "lastTriggeredAt"]);
 
+export function campaignEventRuleLengthText(length: number, maximum: number): string {
+  return `is ${length.toLocaleString("en-US")} characters; the limit is ${maximum.toLocaleString("en-US")}`;
+}
+
+/** Say what is wrong with a rule from its position, field name and lengths, never from its authored text. */
+export function campaignEventRuleMessage(issue: Pick<CampaignEventRuleIssue, "eventIndex" | "field" | "length" | "maximum">): string {
+  if (issue.eventIndex === undefined) return TOO_MANY_EVENT_RULES_MESSAGE;
+  const rule = `Event rule ${issue.eventIndex + 1}`;
+  if (!issue.field) return `${rule} is invalid.`;
+  return issue.length !== undefined && issue.maximum !== undefined
+    ? `${rule}'s ${issue.field} ${campaignEventRuleLengthText(issue.length, issue.maximum)}.`
+    : `${rule} needs a valid ${issue.field}.`;
+}
+
 export function validateCampaignEventTriggers(value: readonly unknown[]) {
-  const parsed = playerEventTriggerSchema.array().max(MAX_CAMPAIGN_EVENT_RULES).safeParse(normalizeCampaignEventTriggers(value));
+  const normalized = normalizeCampaignEventTriggers(value);
+  const parsed = playerEventTriggerSchema.array().max(MAX_CAMPAIGN_EVENT_RULES).safeParse(normalized);
   if (parsed.success) return { rules: parsed.data, issues: [] as CampaignEventRuleIssue[] };
   const issues = parsed.error.issues.slice(0, 5).map((issue): CampaignEventRuleIssue => {
     const eventIndex = typeof issue.path[0] === "number" ? issue.path[0] : undefined;
     const field = typeof issue.path[1] === "string" && RULE_FIELDS.has(issue.path[1]) ? issue.path[1] : undefined;
-    return {
-      code: "invalid-event-rule",
-      message: eventIndex === undefined
-        ? TOO_MANY_EVENT_RULES_MESSAGE
-        : `Event rule ${eventIndex + 1}${field ? ` needs a valid ${field}` : " is invalid"}.`,
+    const text = eventIndex !== undefined && field ? (normalized[eventIndex] as Record<string, unknown>)[field] : undefined;
+    const details = {
       ...(eventIndex === undefined ? {} : { eventIndex }),
-      ...(field ? { field } : {})
+      ...(field ? { field } : {}),
+      ...(issue.code === "too_big" && typeof text === "string" ? { length: text.trim().length, maximum: Number(issue.maximum) } : {})
     };
+    return { code: "invalid-event-rule", message: campaignEventRuleMessage(details), ...details };
   });
   return { rules: null, issues };
 }

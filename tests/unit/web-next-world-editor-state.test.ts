@@ -267,6 +267,18 @@ describe("World Editor draft state", () => {
     expect(readinessFor([{ ...rules[0], effect: "" }, ...rules.slice(1)]).campaignIssues).toEqual([tooMany, "Event rule 1 needs a valid effect."]);
   });
 
+  it("says how long an event rule field is when it is over the campaign limit", () => {
+    const rule = { id: "arrival", name: "Arrival", condition: "The gate opens.", effect: "The keeper waves." };
+    const state = editWorldDraft(createWorldEditorState(worldAggregateFixture), ["eventTriggers"], [
+      { ...rule, effect: "x".repeat(4649) }, { ...rule, name: "x".repeat(301), condition: "", effect: "x".repeat(4001) }
+    ]);
+
+    const readiness = draftReadiness(state);
+    expect(readiness.sections[3]).toEqual({ section: "Mechanics", ready: false, issueCount: 2 });
+    expect(readiness.campaignIssues).toEqual(["Event rule 1's effect is 4,649 characters; the limit is 4,000.",
+      "Event rule 2 needs a valid condition. Its name is 301 characters; the limit is 300. Its effect is 4,001 characters; the limit is 4,000."]);
+  });
+
   it("follows a saved photo without changing the other edits or the status", () => {
     const photo = "aaaaaaaa-1111-4111-8111-111111111111";
     let state = createWorldEditorState({ ...worldAggregateFixture, draftContent: { ...worldAggregateFixture.draftContent!, playableCharacters: [{ id: "a", name: "Ada" }, { id: "b", name: "Bo" }] } });
