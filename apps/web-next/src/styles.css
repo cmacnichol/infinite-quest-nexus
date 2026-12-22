@@ -1891,6 +1891,8 @@ footer p:first-child {
 .draft-ledger-details {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  max-height: 40vh;
+  overflow-y: auto;
   border-top: 1px solid var(--rule);
   transition: background-color 180ms ease;
 }
@@ -1908,6 +1910,13 @@ footer p:first-child {
   color: var(--text-secondary);
   border-right: 1px solid var(--rule);
   font-size: 0.78rem;
+}
+
+.draft-ledger-details p[data-campaign-issue] {
+  grid-column: 1 / -1;
+  min-height: 0;
+  border-top: 1px solid var(--rule);
+  border-right: 0;
 }
 
 .collection-section > header {

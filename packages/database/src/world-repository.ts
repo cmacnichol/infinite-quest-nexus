@@ -42,7 +42,7 @@ import {
   type CampaignTurnControlStyle
 } from "../../contracts/src/campaign-generation-policy.js";
 import { normalizeCampaignTrackers } from "../../domain/src/campaign-trackers.js";
-import { validateCampaignEventTriggers } from "../../domain/src/campaign-event-triggers.js";
+import { validateCampaignEventTriggers } from "../../contracts/src/campaign-event-triggers.js";
 import { validateWorldSourceMaterialForContent } from "../../domain/src/source-authoring.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import {

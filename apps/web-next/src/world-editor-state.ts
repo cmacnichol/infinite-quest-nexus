@@ -3,6 +3,7 @@ import {
   type EditableWorldDraft,
   type WorldAggregate
 } from "./world-editor-model";
+import { validateCampaignEventTriggers } from "../../../packages/contracts/src/campaign-event-triggers.js";
 
 export type WorldEditorStatus = "saved" | "unsaved" | "saving" | "error";
 export type DraftCollectionName =
@@ -59,6 +60,8 @@ export interface DraftReadiness {
     issueCount: number;
   }>;
   warningCount: number;
+  /** Problems that stop a campaign from starting. They do not stop a draft save. */
+  campaignIssues: string[];
   notices: PreservedDataNotice[];
 }
 
@@ -313,8 +316,22 @@ export function validateWorldDraft(state: WorldEditorState): DraftValidation {
   return { issues };
 }
 
+const EVENT_RULE_FIELD_LABELS: Readonly<Record<string, string>> = { label: "name", condition: "condition", effect: "effect" };
+
+/** One message for each rule, with the field names that the editor shows. */
+function eventRuleIssues(rules: readonly unknown[]): string[] {
+  return rules.flatMap((rule, index) => {
+    const fields = validateCampaignEventTriggers([rule]).issues.map(({ field }) => field ?? "");
+    if (!fields.length) return [];
+    const editable = fields.flatMap((field) => EVENT_RULE_FIELD_LABELS[field] ?? []);
+    const named = editable.length ? editable.join(", ") : fields[0];
+    return [`Event rule ${index + 1} ${named ? `needs a valid ${named}` : "is invalid"}.`];
+  });
+}
+
 export function draftReadiness(state: WorldEditorState): DraftReadiness {
   const issues = validateWorldDraft(state).issues;
+  const campaignIssues = eventRuleIssues(state.draft.eventTriggers);
   const sectionNames: DraftReadiness["sections"][number]["section"][] = [
     "Overview",
     "Characters",
@@ -324,14 +341,15 @@ export function draftReadiness(state: WorldEditorState): DraftReadiness {
   ];
   const sections = sectionNames.map((section) => {
     const sectionIssues = issues.filter((issue) => sectionForPath(issue.path) === section);
+    const ruleIssueCount = section === "Mechanics" ? campaignIssues.length : 0;
     return {
       section,
-      ready: sectionIssues.every((issue) => issue.severity !== "error"),
-      issueCount: sectionIssues.length
+      ready: ruleIssueCount === 0 && sectionIssues.every((issue) => issue.severity !== "error"),
+      issueCount: sectionIssues.length + ruleIssueCount
     };
   });
   const notices = preservedDataNotices(state.draft);
-  return { sections, warningCount: issues.filter((issue) => issue.severity === "warning").length + notices.length, notices };
+  return { sections, warningCount: issues.filter((issue) => issue.severity === "warning").length + notices.length, campaignIssues, notices };
 }
 
 export function beginDraftSave(state: WorldEditorState): WorldEditorState {

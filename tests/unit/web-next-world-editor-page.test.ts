@@ -296,6 +296,22 @@ describe("World Editor Overview page", () => {
     expect(document.querySelector('[data-draft-ledger]')?.textContent).toContain("Ready");
   });
 
+  it("shows a rule's stored action as its effect and names a rule that campaigns cannot use", async () => {
+    const { document, root } = editorFixture();
+    const eventTriggers = [
+      { id: "event-1", name: "Arrival", condition: "The gate opens.", action: "The keeper waves.", cooldownTurns: 3 },
+      { id: "event-2", name: "Alarm", condition: "The bell rings." }
+    ];
+    mountWorldEditorPage(root, worldId, { loadWorld: async () => ({ ...world, draftContent: { ...draft, eventTriggers } }) });
+    await vi.waitFor(() => expect(document.querySelector("[data-ledger-readiness]")?.textContent).toBe("Readiness 4 of 5"));
+
+    expect([...document.querySelectorAll("[data-campaign-issue]")].map((row) => row.textContent))
+      .toEqual(["Event rule 2 needs a valid effect. A campaign cannot start until this is fixed."]);
+    document.querySelector<HTMLButtonElement>('[data-section-target="mechanics"]')?.click();
+    document.querySelector<HTMLButtonElement>('[data-collection-target="eventTriggers"]')?.click();
+    expect(document.querySelector<HTMLTextAreaElement>('[data-structured-field="effect"]')?.value).toBe("The keeper waves.");
+  });
+
   it("shows the loaded title and immutable version and campaign context with management links", async () => {
     const { document, root } = editorFixture();
     const contextualWorld: WorldAggregate = {
