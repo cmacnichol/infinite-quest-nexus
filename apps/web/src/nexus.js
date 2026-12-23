@@ -6160,6 +6160,10 @@ async function loadEmbeddingConfig(selectionRequest = campaignSelectionRequest, 
   elements.embeddingBatchSize.value = String(embeddingConfig.batchSize ?? "");
   const embeddingProvider = enabledProviders("embedding").find(provider => provider.id === elements.embeddingProvider.value);
   const usable = embeddingProvider && embeddingConfig.model?.trim() && !embeddingConfig.model.trim().startsWith("@preset/");
+  const profileModel = embeddingProfileModel(embeddingProvider);
+  const differentModel = usable && profileModel && profileModel !== embeddingConfig.model.trim()
+    ? ` ${embeddingProvider.name} is set to ${profileModel}; enter that model and save to use it here.`
+    : "";
   elements.reindexEmbeddings.disabled = !embeddingConfig.enabled || !usable;
   elements.discoverEmbeddingModels.disabled = !embeddingProvider;
   elements.embeddingModel.disabled = !embeddingProvider;
@@ -6168,7 +6172,7 @@ async function loadEmbeddingConfig(selectionRequest = campaignSelectionRequest, 
     ? "Semantic Retrieval is off for this campaign. Chronicle local memory remains available."
     : !usable
       ? "Chronicle is using lexical retrieval. Select an enabled embedding profile and model, then save to start indexing."
-      : `Semantic Retrieval is enabled with ${embeddingProvider.name} and ${embeddingConfig.model}. Effective task prefixes: document “${embeddingConfig.effectiveDocumentPrefix || "none"}”, query “${embeddingConfig.effectiveQueryPrefix || "none"}”. New accepted memories are indexed by a durable worker job.`;
+      : `Semantic Retrieval is enabled with ${embeddingProvider.name} and ${embeddingConfig.model}. Effective task prefixes: document “${embeddingConfig.effectiveDocumentPrefix || "none"}”, query “${embeddingConfig.effectiveQueryPrefix || "none"}”. New accepted memories are indexed by a durable worker job.${differentModel}`;
   return embeddingConfig;
 }
 
@@ -6279,6 +6283,11 @@ function providerTypeLabel(providerType) {
 
 function enabledProviders(role) {
   return providers.filter((provider) => provider.providerRole === role && provider.enabled);
+}
+
+function embeddingProfileModel(provider) {
+  const model = provider?.defaultModel?.trim() ?? "";
+  return model.startsWith("@preset/") ? "" : model;
 }
 
 function defaultProvider(role) {
@@ -6493,11 +6502,14 @@ elements.embeddingProvider.addEventListener("change", () => {
   discoveredEmbeddingModels = [];
   elements.discoverEmbeddingModels.disabled = !provider;
   elements.embeddingModel.disabled = !provider;
-  elements.embeddingModel.value = "";
+  const model = embeddingProfileModel(provider);
+  elements.embeddingModel.value = model;
   elements.embeddingStatus.className = "status";
-  elements.embeddingStatus.textContent = provider
-    ? `${provider.name} selected. Open the embedding model picker to inspect its endpoint inventory.`
-    : "Select an embedding provider before choosing its model.";
+  elements.embeddingStatus.textContent = !provider
+    ? "Select an embedding provider before choosing its model."
+    : model
+      ? `${provider.name} selected with its model, ${model}. Save & index to apply this change.`
+      : `${provider.name} selected. Open the embedding model picker to inspect its endpoint inventory.`;
 });
 
 elements.campaignTextProvider.addEventListener("change", () => {

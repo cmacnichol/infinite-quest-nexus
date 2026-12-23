@@ -330,7 +330,8 @@ test("keeps old text assignments inactive until an embedding profile and model a
   await expect(inventory).toBeDisabled();
   await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-warning.png`});
   await provider.selectOption(embeddingId);
-  await expect(model).toHaveValue("");
+  await expect(model).toHaveValue("fixture");
+  await model.fill("");
   await inventory.click();
   await expect(page.locator("#campaign-embedding-models option")).toHaveCount(1);
   expect(inventories).toHaveLength(1);
@@ -348,6 +349,56 @@ test("keeps old text assignments inactive until an embedding profile and model a
   await expect(model).toHaveValue("vector-model");
   await expect(warning).toBeHidden();
   await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-saved.png`});
+});
+
+test("offers the provider's current embedding model when the campaign has a different one", async ({page}) => {
+  await setup(page);
+  const first = "44444444-4444-4444-8444-444444444443";
+  const second = "44444444-4444-4444-8444-444444444444";
+  const third = "44444444-4444-4444-8444-444444444445";
+  const current = "text-embedding-qwen3-embedding-8b-with-a-long-local-file-name-q8_0";
+  let saved = {...config, enabled:true, providerProfileId:first, model:"old-model"};
+  await page.route("**/api/v1/providers",route=>route.fulfill({json:{providers:[
+    {...profileRow,id:first,name:"Chronicle",providerRole:"embedding",defaultModel:current},
+    {...profileRow,id:second,name:"Backup",providerRole:"embedding",defaultModel:"backup-model",isDefault:false},
+    {...profileRow,id:third,name:"No model",providerRole:"embedding",defaultModel:"",isDefault:false}
+  ]}}));
+  await page.route("**/campaigns/"+a+"/memory/embedding-config",route=>{
+    if (route.request().method() === "GET") return route.fulfill({json:saved});
+    saved = route.request().postDataJSON();
+    return route.fulfill({json:{...saved,jobId:b}});
+  });
+  await page.goto(url(a));
+  const provider = page.getByLabel("Embedding provider");
+  const model = page.getByLabel("Embedding model",{exact:true});
+  const save = page.getByRole("button",{name:"Save & index"});
+  const notice = page.getByText(/This campaign has a different one/);
+  const use = page.getByRole("button",{name:"Use this model"});
+  await expect(model).toHaveValue("old-model");
+  await expect(notice).toBeVisible();
+  await expect(save).toBeDisabled();
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-model-differs.png`});
+  await page.setViewportSize({width:390,height:900});
+  await expect(use).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-model-differs-mobile.png`});
+
+  await provider.selectOption(second);
+  await expect(model).toHaveValue("backup-model");
+  await expect(notice).toBeHidden();
+  await provider.selectOption(third);
+  await expect(model).toHaveValue("");
+  await expect(notice).toBeHidden();
+
+  await provider.selectOption(first);
+  await model.fill("another-model");
+  await use.click();
+  await expect(model).toHaveValue(current);
+  await expect(model).toBeFocused();
+  await expect(notice).toBeHidden();
+  await save.click();
+  await expect(page.getByText(/Indexing queued/)).toBeVisible();
+  expect(saved).toMatchObject({enabled:true,providerProfileId:first,model:current});
 });
 
 test("returning to A reloads a committed save whose response was delayed during A to B", async ({page}) => {

@@ -193,14 +193,26 @@ async function lockRole(client: DatabaseClient, ownerUserId: string, role: Provi
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`provider-default:${ownerUserId}:${role}`]);
 }
 
-async function invalidateEmbeddingProfile(client: DatabaseClient, ownerUserId: string, providerProfileId: string) {
-  await client.query(
-    `UPDATE chronicle_memories SET embedding = NULL, embedding_provider_profile_id = NULL,
-            embedding_model = NULL, embedding_dimensions = NULL, embedding_content_hash = NULL,
-            embedding_updated_at = NULL, embedding_provider_fingerprint = NULL
-      WHERE owner_user_id = $1 AND embedding_provider_profile_id = $2`,
-    [ownerUserId, providerProfileId]
-  );
+type EmbeddingProfileChange = Readonly<{
+  ownerUserId: string;
+  providerProfileId: string;
+  previousModel: string;
+  nextModel: string;
+  /** The endpoint, capacity or configuration changed, so no vector from this profile can be reused. */
+  vectorsChanged: boolean;
+}>;
+
+/**
+ * Applies a saved embedding profile to its campaigns. Campaigns that use the profile's previous model
+ * move to its new one; a different model chosen for a campaign stays. Indexing is queued after every
+ * save so that a corrected credential or a re-enabled profile resumes failed work. Both job kinds skip
+ * vectors that are still current, so only the vectors cleared here are embedded again.
+ *
+ * Lock order: legacy jobs, campaign configurations, memories, chunks, then chunk jobs. It matches the
+ * legacy embedding worker and the campaign configuration save.
+ */
+async function applyEmbeddingProfileChange(client: DatabaseClient, change: EmbeddingProfileChange): Promise<void> {
+  const { ownerUserId, providerProfileId, previousModel, nextModel, vectorsChanged } = change;
   await client.query(
     `INSERT INTO chronicle_jobs (owner_user_id, campaign_id, job_type)
      SELECT owner_user_id, campaign_id, 'embed_campaign' FROM campaign_memory_configs
@@ -209,15 +221,36 @@ async function invalidateEmbeddingProfile(client: DatabaseClient, ownerUserId: s
      DO UPDATE SET work_version = chronicle_jobs.work_version + 1, updated_at = now()`,
     [ownerUserId, providerProfileId]
   );
-  await client.query(
-    `UPDATE chronicle_memory_chunks SET embedding = NULL, embedding_status = 'pending',
-            embedding_skip_reason = NULL, embedding_provider_profile_id = NULL,
-            embedding_model = NULL, embedding_dimensions = NULL,
-            embedding_protocol_version = NULL, embedding_provider_fingerprint = NULL,
-            embedding_content_hash = NULL, embedding_updated_at = NULL, updated_at = now()
-      WHERE owner_user_id = $1 AND embedding_provider_profile_id = $2`,
-    [ownerUserId, providerProfileId]
-  );
+  const movesModel = previousModel !== "" && nextModel !== "" && !nextModel.startsWith("@preset/") && previousModel !== nextModel;
+  const moved = movesModel
+    ? (await client.query<{ campaign_id: string }>(
+        `UPDATE campaign_memory_configs SET embedding_model = $4, updated_at = now()
+          WHERE owner_user_id = $1 AND embedding_provider_profile_id = $2 AND btrim(embedding_model) = $3
+        RETURNING campaign_id`,
+        [ownerUserId, providerProfileId, previousModel, nextModel]
+      )).rows.map((row) => row.campaign_id)
+    : [];
+  if (vectorsChanged || moved.length) {
+    await client.query(
+      `UPDATE chronicle_memories SET embedding = NULL, embedding_provider_profile_id = NULL,
+              embedding_model = NULL, embedding_dimensions = NULL, embedding_content_hash = NULL,
+              embedding_updated_at = NULL, embedding_provider_fingerprint = NULL
+        WHERE owner_user_id = $1 AND embedding_provider_profile_id = $2
+          AND ($3::boolean OR campaign_id = ANY($4::uuid[]))`,
+      [ownerUserId, providerProfileId, vectorsChanged, moved]
+    );
+    // Skipped chunks name no profile, so a moved campaign clears all of its chunks.
+    await client.query(
+      `UPDATE chronicle_memory_chunks SET embedding = NULL, embedding_status = 'pending',
+              embedding_skip_reason = NULL, embedding_provider_profile_id = NULL,
+              embedding_model = NULL, embedding_dimensions = NULL,
+              embedding_protocol_version = NULL, embedding_provider_fingerprint = NULL,
+              embedding_content_hash = NULL, embedding_updated_at = NULL, updated_at = now()
+        WHERE owner_user_id = $1
+          AND (($3::boolean AND embedding_provider_profile_id = $2) OR campaign_id = ANY($4::uuid[]))`,
+      [ownerUserId, providerProfileId, vectorsChanged, moved]
+    );
+  }
   await client.query(
     `INSERT INTO chronicle_chunk_jobs
        (owner_user_id,campaign_id,job_type,progress,work_signature)
@@ -394,7 +427,17 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
           merged.contextWindowTokens, merged.maxOutputTokens, merged.temperature,
           merged.requestTimeoutMs, JSON.stringify(merged.configuration), merged.enabled, merged.isDefault]
       );
-      if (row.provider_role === "embedding") await invalidateEmbeddingProfile(client, command.ownerUserId, row.id);
+      if (row.provider_role === "embedding") {
+        await applyEmbeddingProfileChange(client, {
+          ownerUserId: command.ownerUserId,
+          providerProfileId: row.id,
+          previousModel: row.default_model.trim(),
+          nextModel: merged.defaultModel.trim(),
+          vectorsChanged: row.base_url !== merged.baseUrl
+            || row.context_window_tokens !== merged.contextWindowTokens
+            || stableStringify(toSafeProviderConfiguration(row.configuration)) !== stableStringify(merged.configuration)
+        });
+      }
       return profileView(result.rows[0]!);
     },
 

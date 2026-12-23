@@ -3252,6 +3252,8 @@ footer p:first-child {
 .chronicle-retrieval-settings>p { grid-column:1/-1; margin:0; padding:12px 18px; border-top:1px solid var(--rule); color:var(--text-secondary); }
 .chronicle-toggle>span:last-child { display:flex; align-items:center; gap:10px; min-height:48px; color:var(--text-primary); font:400 .92rem/1.35 "Geologica",sans-serif; letter-spacing:0; text-transform:none; }
 .chronicle-toggle input { width:auto; min-height:0; accent-color:var(--accent); }
+.embedding-model-notice { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:0 18px 8px; }
+.embedding-model-notice p { flex:1 1 18rem; min-width:0; margin:0; overflow-wrap:anywhere; }
 .chronicle-provider-grid { grid-template-columns:repeat(6,minmax(0,1fr)); gap:0; border-top:1px solid var(--rule-strong); }
 .chronicle-provider-grid>.campaign-field { grid-column:span 2; padding:16px 18px; border-right:1px solid var(--rule); border-bottom:1px solid var(--rule); }
 .chronicle-provider-grid>.campaign-field:nth-child(3) { border-right:0; }
