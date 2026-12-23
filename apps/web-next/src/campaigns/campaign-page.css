@@ -4,7 +4,7 @@
 .campaign-back:hover { color: var(--text-primary); }
 .campaign-back svg { width: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .campaign-identity { min-width: 0; }
-.campaign-identity h1 { margin: 0; overflow-wrap: anywhere; font: 600 clamp(1.7rem, 3vw, 2.5rem)/1.15 "Literata", Georgia, serif; }
+.campaign-identity h1 { overflow-wrap: anywhere; }
 .campaign-identity p { margin: 0.4rem 0 0; color: var(--text-secondary); }
 .campaign-enter-story { display: inline-flex; align-items: center; min-height: var(--control-min-height); padding: 0.6rem 1.25rem; background: var(--accent); color: var(--text-on-accent); font-weight: 600; text-decoration: none; }
 .campaign-enter-story:hover { background: var(--accent-hover); }
@@ -68,7 +68,8 @@
 .turn-action { display: -webkit-box; overflow: hidden; font-weight: 500; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .turn-narration, .turn-feedback, .turn-chronicle-audit { color: var(--text-secondary); }
 .turn-feedback:empty { display: none; }
-.turn-chronicle-audit { display: grid; gap: 0.35rem; max-width: 75ch; margin: 0; }
+.turn-chronicle-audit { display: grid; gap: 0.35rem; max-width: 75ch; margin: 0; padding-block: 0.25rem 0.5rem; }
+.campaign-more { padding-bottom: 1.5rem; }
 .turn-chronicle-audit > div { display: grid; grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr); gap: 0.75rem; }
 .turn-chronicle-audit dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .turn-content summary { width: fit-content; padding-block: 0.4rem; color: var(--text-secondary); cursor: pointer; }

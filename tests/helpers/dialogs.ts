@@ -32,3 +32,16 @@ export function pressEscape(dialog: HTMLDialogElement): void {
   const { Event } = dialog.ownerDocument.defaultView as unknown as { Event: typeof globalThis.Event };
   if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
 }
+
+/** The confirmation that is open, and the two answers to it. */
+export function openQuestion(document: Document) {
+  const dialog = document.querySelector<HTMLDialogElement>("dialog.confirm-action[open]");
+  if (!dialog) return null;
+  const confirm = dialog.querySelector<HTMLElement>("[data-confirm-action]")!;
+  return {
+    title: document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent ?? "",
+    text: dialog.textContent ?? "",
+    confirm: () => confirm.click(),
+    cancel: () => pressEscape(dialog)
+  };
+}

@@ -32,10 +32,7 @@ function requiredElement<T extends Element>(root: ParentNode, selector: string):
 const libraryMarkup = `
   <main id="main-content" data-page="world-library">
     <section class="library-heading" aria-labelledby="library-title">
-      <div class="title-block">
-        <h1 id="library-title"><span>World</span> <span>Library</span></h1>
-        <span class="title-slash" aria-hidden="true"></span>
-      </div>
+      <h1 id="library-title">World Library</h1>
       <p>Browse the worlds that hold your lore, characters, and campaigns.</p>
     </section>
 
@@ -51,7 +48,6 @@ const libraryMarkup = `
     <section class="world-region" aria-labelledby="results-heading">
       <div class="results-label">
         <h2 id="results-heading">Available worlds</h2>
-        <span aria-hidden="true">Live index</span>
       </div>
       <div id="world-grid" class="world-grid" aria-busy="true">
         <div class="skeleton" aria-hidden="true"></div>

@@ -48,7 +48,7 @@ export function mountImportPanel(document: Document, given: Partial<ImportPorts>
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => { const node = document.createElement(tag); if (className) node.className = className; node.textContent = text; return node; };
   let source: ImportSource | null = null, checked: CheckedImport | null = null, reading = new AbortController(), checking = false, importing = false, readFor: string | null = null, listedModels = "", worlds: Promise<void> | null = null, providers: Promise<void> | null = null, defaultModels = new Map<string, string>();
 
-  const element = el("section", "import-panel"), heading = el("h2", "", "Import a world or a campaign");
+  const element = el("section", "import-panel"), heading = el("h3", "", "Import a world or a campaign");
   element.id = "import";
   heading.id = "import-heading";
   element.setAttribute("aria-labelledby", heading.id);
@@ -70,7 +70,7 @@ export function mountImportPanel(document: Document, given: Partial<ImportPorts>
   fields.append(file.element, kind);
   status.setAttribute("role", "status");
 
-  const found = el("section", "import-found"), foundTitle = el("h3"), facts = el("dl"), characters = el("ul", "import-characters"), notes = el("ul", "import-notes"), options = el("div", "import-choices");
+  const found = el("section", "import-found"), foundTitle = el("h4"), facts = el("dl"), characters = el("ul", "import-characters"), notes = el("ul", "import-notes"), options = el("div", "import-choices");
   found.hidden = true;
   found.setAttribute("aria-label", "What is in it");
   const destination = createRadioGroup(document, "Where the campaign goes", [{ value: OWN, label: "Into the world that comes with it" }, { value: OTHER, label: "Into a world I already have" }], OWN);

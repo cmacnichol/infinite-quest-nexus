@@ -1,5 +1,5 @@
 .settings-page { width: 100%; max-width: 1440px; min-height: 70vh; margin-inline: auto; padding: clamp(1.25rem, 3vw, 2.5rem) var(--edge) 4rem; }
-.settings-page > h1 { margin: 0 0 1.5rem; font: 600 clamp(1.7rem, 3vw, 2.5rem)/1.15 "Literata", Georgia, serif; }
+.settings-page > h1 { margin-bottom: 1.5rem; }
 .settings-return { display: inline-flex; align-items: center; min-height: var(--control-min-height); }
 .settings-content { min-width: 0; }
 .settings-content > h2 { margin: 0 0 1rem; font: 600 clamp(1.4rem, 2.4vw, 1.9rem)/1.2 "Literata", Georgia, serif; }

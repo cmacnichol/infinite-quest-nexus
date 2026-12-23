@@ -1,5 +1,5 @@
 .campaign-library-page { width: 100%; max-width: 1440px; min-height: 70vh; margin-inline: auto; padding: clamp(1.75rem, 4vw, 3.5rem) var(--edge); }
-.campaign-library-heading h1 { margin: 0 0 0.5rem; font: 600 clamp(1.9rem, 3.5vw, 2.8rem)/1.1 "Literata", Georgia, serif; }
+.campaign-library-heading h1 { margin-bottom: 0.5rem; }
 .campaign-library-heading p { margin: 0; color: var(--text-secondary); }
 .campaign-library-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; padding-block: 1.5rem; }
 .campaign-library-tools wa-input { flex: 1 1 20rem; max-width: 560px; }

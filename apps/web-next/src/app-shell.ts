@@ -45,10 +45,6 @@ export function renderAppShell(
           <a href="/app/worlds"${currentAttribute(currentNavigation, "world-library")}>Worlds</a>
           <a href="/app/settings"${currentAttribute(currentNavigation, "settings")}>Settings</a>
         </nav>
-        <a class="story-link" href="${storyHref}">
-          Enter story
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9" /></svg>
-        </a>
         <span class="app-shell-campaign-menu" data-shell-campaign-menu hidden></span>
         <wa-button class="theme-toggle" appearance="plain" aria-label="Use dark theme" title="Use dark theme">
           <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">

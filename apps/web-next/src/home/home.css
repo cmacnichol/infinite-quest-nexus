@@ -1,5 +1,4 @@
 .home-page { display: grid; gap: clamp(1.75rem, 4vw, 3rem); width: 100%; max-width: 1200px; min-height: 70vh; margin-inline: auto; padding: clamp(1.25rem, 3vw, 2.5rem) var(--edge) 4rem; align-content: start; }
-.home-page > h1 { margin: 0; font: 600 clamp(1.7rem, 3vw, 2.5rem)/1.15 "Literata", Georgia, serif; }
 .home-page p { margin: 0; color: var(--text-secondary); }
 .home-story { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; border: 1px solid var(--rule); background: var(--surface-paper); }
 .home-story:has(> img) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
@@ -18,14 +17,14 @@
 .home-section h2 { margin: 0 auto 0 0; font: 600 clamp(1.3rem, 2vw, 1.6rem)/1.25 "Literata", Georgia, serif; }
 .home-section > header > a { min-height: var(--control-min-height); align-content: center; }
 .home-recent { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
-.home-recent li { position: relative; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(9rem, max-content); align-items: baseline; gap: 0.15rem 1.5rem; padding-block: 1rem; border-bottom: 1px solid var(--rule); }
+.home-recent li { position: relative; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr); align-items: baseline; gap: 0.15rem 1.5rem; padding-block: 1rem; border-bottom: 1px solid var(--rule); }
 .home-recent a { overflow-wrap: anywhere; color: var(--text-primary); font: 600 1.15rem/1.3 "Literata", Georgia, serif; text-decoration: none; }
 /* The whole row opens the story. */
 .home-recent a::after { position: absolute; inset: 0; content: ""; }
 .home-recent li:hover a { text-decoration: underline; text-underline-offset: 0.2em; }
 .home-recent span { overflow-wrap: anywhere; color: var(--text-secondary); }
 .home-recent span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.home-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 1.5rem; margin: 0; padding-block: 1.25rem; border-top: 1px solid var(--rule); }
+.home-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: 1.5rem; margin: 0; padding-block: 1.25rem; border-top: 1px solid var(--rule); }
 .home-figures dt { color: var(--text-secondary); }
 .home-figures dd { margin: 0; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .home-figures dt + dd { color: var(--text-primary); font: 500 1.6rem/1.3 "Literata", Georgia, serif; }

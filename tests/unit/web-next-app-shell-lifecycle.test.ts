@@ -21,8 +21,8 @@ it("does not dispose borrowed preferences on shell remount", () => {
 });
 
 it.each([
-  ["world-library", "World Library"], ["world-editor", "World Editor"], ["campaigns", "Campaigns"], ["story", "Story"],
-  ["data-transfer", "Data Transfer"], ["setup", "Setup"], ["settings", "Settings"]
+  ["home", "Home"], ["world-library", "World Library"], ["world-editor", "World Editor"], ["campaigns", "Campaigns"], ["story", "Story"],
+  ["data-transfer", "Import and export"], ["setup", "Setup"], ["settings", "Settings"]
 ] as const)("names the browser tab after the %s section", (navigation, title) => {
   const { document } = parseHTML("<html><head><title>World Library · Infinite Quest Nexus</title></head><body><div id=app></div></body></html>");
   const root = document.querySelector<HTMLElement>("#app")!;

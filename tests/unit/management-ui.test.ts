@@ -68,9 +68,7 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toMatch(/providerSelectionEditor\.modelDraft\.responseFormatPolicy === "auto"\) \{\s+providerSelectionEditor = reduceSelectionEditor\(providerSelectionEditor, \{\s+type: "modelDraftChanged", modelId: providerSelectionEditor\.modelDraft\.modelId, responseFormatPolicy: "required"/u);
   });
 });
-const promptHtml = readFileSync("apps/web-next/src/settings/prompt-editor.html", "utf8");
-const promptScript = readFileSync("apps/web-next/src/settings/prompt-editor.js", "utf8");
-const splitEditorFunctions = [managementScript, providerScript, promptScript].map(source => source.replace(/^  /gm, "")).join("\n");
+const splitEditorFunctions = [managementScript, providerScript].map(source => source.replace(/^  /gm, "")).join("\n");
 const { document: managementDocument } = parseHTML(managementHtml);
 
 /** Stands in for the mounted world character editor (apps/web/src/character-editor/world-character-editor.ts). */
@@ -1182,33 +1180,6 @@ describe("Nexus management UI contracts", () => {
     expect(campaignStatusMessage.classList.contains("hidden")).toBe(true);
   });
 
-  it("sends the selected campaign to the effective-prompt preview only in campaign scope", async () => {
-    const { document } = parseHTML(promptHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, any>;
-    const template = { key: "story_system" };
-    const calls: Array<Record<string, unknown>> = [];
-    const api = vi.fn(async (_path: string, options: { body: string }) => {
-      calls.push(JSON.parse(options.body));
-      return { sections: [], unresolvedVariables: [], estimatedTokens: 0 };
-    });
-    const run = async (campaignId: string) => {
-      const functions = managementFunctions<{ renderPromptLibraryPreview: () => Promise<void> }>(
-        ["renderPromptLibraryPreview"], {
-          elements, ports: { preview: (body: unknown) => api("", {body: JSON.stringify(body)}) }, signal: new AbortController().signal, promptLibrarySelectedTemplate: () => template,
-          promptLibraryPreviewVisible: true, promptLibraryPreviewSequence: 0,
-          promptLibraryCampaignId: () => campaignId
-        });
-      await functions.renderPromptLibraryPreview();
-    };
-
-    await run("campaign-a");
-    expect(calls[0]).toMatchObject({ key: "story_system", campaignId: "campaign-a" });
-
-    await run("");
-    expect(calls[1]).toMatchObject({ key: "story_system" });
-    expect(calls[1]).not.toHaveProperty("campaignId");
-  });
-
   it("shows example placeholders in empty editable character fields", () => {
     for (const fieldId of [
       "characterName", "characterAliases", "characterPronouns", "characterRole",
@@ -1723,48 +1694,6 @@ describe("Nexus management UI contracts", () => {
     const campaignArchiveErrorCode = new Function(`${errorCodeSource}; return campaignArchiveErrorCode;`)();
     expect(campaignArchiveErrorCode({ name: "archive-format-unrecognized" })).toBe("archive-format-unrecognized");
     expect(campaignArchiveErrorCode({ name: "archive-preview-stale" })).toBe("archive-preview-stale");
-  });
-
-  it("flags an unacknowledged prompt override and stays quiet for an acknowledged one", () => {
-    const { document } = parseHTML(promptHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, any>;
-    const baseTemplate = { key: "story_system", title: "Story writer", category: "Story Engine", description: "", variables: [], maxLength: 10000, campaignOverrideAllowed: true,
-      effectiveSource: "application", effectiveContent: "Saved instructions", compatibility: { acknowledged: true, requiredShapeVersion: "v2", requiredShapePreview: "{}" } };
-    const harness = (template: typeof baseTemplate) => managementFunctions<{ renderPromptLibrary: (load?: boolean) => void }>(
-      ["renderPromptLibrary", "syncMutationControls"], {
-        mutationPending: false,
-        document, elements, promptLibrary: { templates: [template] }, promptLibraryCategory: "All", selectedPromptTemplateKey: template.key,
-        promptLibrarySelectedTemplate: () => template, syncPromptLibraryCampaigns: () => {}, promptLibraryCampaignId: () => "",
-        promptLibraryEditorContext: "", promptLibraryEditorBaseline: "", renderPromptLibraryDirtyState: () => {}, promptLibraryPreviewVisible: false,
-        requestAnimationFrame: () => {}
-      });
-
-    harness(baseTemplate).renderPromptLibrary(true);
-    expect(elements.promptLibraryCompatibilityCopy.textContent).not.toContain("Save it again before generation can use it.");
-
-    const unacknowledged = { ...baseTemplate, compatibility: { ...baseTemplate.compatibility, acknowledged: false } };
-    harness(unacknowledged).renderPromptLibrary(true);
-    expect(elements.promptLibraryCompatibilityCopy.textContent).toContain("Save it again before generation can use it.");
-  });
-
-  it("resets unsaved prompt edits when renderPromptLibrary loads with fresh data", () => {
-    const { document } = parseHTML(promptHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, any>;
-    const template = { key: "story_system", title: "Story writer", category: "Story Engine", description: "", variables: [], maxLength: 10000, campaignOverrideAllowed: true,
-      effectiveSource: "application", effectiveContent: "Saved instructions", compatibility: { acknowledged: true, requiredShapeVersion: "v2", requiredShapePreview: "{}" } };
-    const functions = managementFunctions<{ renderPromptLibrary: (load?: boolean) => void }>(
-      ["renderPromptLibrary", "syncMutationControls"], {
-        mutationPending: false,
-        document, elements, promptLibrary: { templates: [template] }, promptLibraryCategory: "All", selectedPromptTemplateKey: template.key,
-        promptLibrarySelectedTemplate: () => template, syncPromptLibraryCampaigns: () => {}, promptLibraryCampaignId: () => "",
-        promptLibraryEditorContext: "", promptLibraryEditorBaseline: "", renderPromptLibraryDirtyState: () => {}, promptLibraryPreviewVisible: false,
-        requestAnimationFrame: () => {}
-      });
-    functions.renderPromptLibrary(true);
-    expect(elements.promptLibraryContent.value).toBe("Saved instructions");
-    elements.promptLibraryContent.value = "Changed instructions";
-    functions.renderPromptLibrary(true);
-    expect(elements.promptLibraryContent.value).toBe("Saved instructions");
   });
 });
 

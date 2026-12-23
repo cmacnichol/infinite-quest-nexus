@@ -14,19 +14,14 @@
   align-items: center;
 }
 
-.app-shell:has(main[data-page="story-player"]) .story-link {
-  display: none;
-}
-
 @media (min-width: 681px) {
   .app-shell .site-header {
-    grid-template-columns: minmax(0, 1fr) auto auto auto 48px auto;
-    grid-template-areas: "brand nav story tools theme profile";
+    grid-template-columns: minmax(0, 1fr) auto auto 48px auto;
+    grid-template-areas: "brand nav tools theme profile";
   }
 
   .app-shell .brand { grid-area: brand; }
   .app-shell .site-nav { grid-area: nav; }
-  .app-shell .story-link { grid-area: story; }
   .app-shell [data-shell-campaign-menu] { grid-area: tools; }
   .app-shell .theme-toggle { grid-area: theme; }
   .app-shell [data-shell-profile-menu] { grid-area: profile; }
@@ -61,11 +56,11 @@
 
 @media (min-width: 1081px) and (max-width: 1160px) {
   .app-shell:has([data-shell-campaign-menu]:not([hidden])) .site-header {
-    grid-template-columns: minmax(0, 1fr) auto auto 48px auto;
+    grid-template-columns: minmax(0, 1fr) auto 48px auto;
     grid-template-rows: 64px 60px;
     grid-template-areas:
-      "brand nav story theme profile"
-      "tools tools tools tools tools";
+      "brand nav theme profile"
+      "tools tools tools tools";
   }
 }
 
@@ -79,11 +74,11 @@
 @media (min-width: 681px) and (max-width: 1080px) {
   .app-shell .site-header {
     min-height: 108px;
-    grid-template-columns: minmax(0, 1fr) auto 48px auto;
+    grid-template-columns: minmax(0, 1fr) 48px auto;
     grid-template-rows: 64px 44px;
     grid-template-areas:
-      "brand story theme profile"
-      "nav nav nav nav";
+      "brand theme profile"
+      "nav nav nav";
   }
 
   .app-shell .site-nav {
@@ -97,24 +92,23 @@
     min-height: 168px;
     grid-template-rows: 64px 60px 44px;
     grid-template-areas:
-      "brand story theme profile"
-      "tools tools tools tools"
-      "nav nav nav nav";
+      "brand theme profile"
+      "tools tools tools"
+      "nav nav nav";
   }
 }
 
 @media (max-width: 680px) {
   .app-shell .site-header {
     min-height: 108px;
-    grid-template-columns: minmax(0, 1fr) auto 48px auto;
+    grid-template-columns: minmax(0, 1fr) 48px auto;
     grid-template-rows: 64px 44px;
     grid-template-areas:
-      "brand story theme profile"
-      "nav nav nav nav";
+      "brand theme profile"
+      "nav nav nav";
   }
 
   .app-shell .brand { grid-area: brand; }
-  .app-shell .story-link { grid-area: story; }
   .app-shell .theme-toggle { grid-area: theme; }
   .app-shell [data-shell-profile-menu] {
     grid-area: profile;
@@ -131,8 +125,8 @@
     min-height: 168px;
     grid-template-rows: 64px 60px 44px;
     grid-template-areas:
-      "brand story theme profile"
-      "tools tools tools tools"
-      "nav nav nav nav";
+      "brand theme profile"
+      "tools tools tools"
+      "nav nav nav";
   }
 }

@@ -1,6 +1,7 @@
 import "./worlds/world-editor.css";
 import "./worlds/world-creation.css";
 import { mountAppShell } from "./app-shell-lifecycle";
+import { draftSummary } from "./worlds/draft-summary";
 import {
   attachCreatedWorldCover as attachCreatedWorldCoverRequest,
   createWorld as createWorldRequest,
@@ -894,12 +895,9 @@ export function mountWorldCreationPage(
       entry.append(term, value);
       counts.append(entry);
     }
-    const serialized = document.createElement("pre");
-    serialized.dataset.reviewSerialized = "";
-    serialized.textContent = JSON.stringify(review.draft, null, 2);
     const create = button("create-world", state.status === "creating" ? "Creating world…" : "Create world", "primary");
     create.disabled = state.status === "creating";
-    editingStage.append(counts, serialized, createdWorld
+    editingStage.append(counts, draftSummary(document, review.draft, FOUNDATION_FIELDS.map(([key, label]) => [key, label])), createdWorld
       ? stageActions(...(coverError ? [button("retry-cover", "Retry cover")] : []), button("open-created-world", "Open world", "primary"))
       : stageActions(button("back-stage", "Back"), create));
   }

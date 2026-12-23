@@ -210,7 +210,7 @@ export function openCreateCampaign(document: Document, versions: readonly Campai
     let notice: ReturnType<typeof castNarratorNotice> = null;
     if (seeded) {
       notice = await ports.narratorState(campaignId).then((state) => castNarratorNotice(state, campaignId))
-        .catch(() => ({ text: "It could not be checked whether the characters reach the narrator.", href: `/app/settings?section=campaign&campaignId=${encodeURIComponent(campaignId)}`, label: "Campaign settings" }));
+        .catch(() => ({ text: "It could not be checked whether the characters reach the narrator.", href: campaignEditorPath(campaignId, "story"), label: "Campaign settings" }));
       if (notice) messages.push(notice.text);
     }
     form.replaceChildren(status);

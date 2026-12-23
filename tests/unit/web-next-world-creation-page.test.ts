@@ -1156,7 +1156,8 @@ describe("World Creation Cover and Review stages", () => {
       generated: true,
       providerMetadata: { keep: "unknown" }
     }]);
-    mountWorldCreationPage(root, { initialState: state });
+    const createWorld = vi.fn(() => new Promise<never>(() => undefined));
+    mountWorldCreationPage(root, { initialState: state, createWorld });
 
     const assets = document.querySelector<HTMLTextAreaElement>("[data-assets-json]");
     if (!assets) throw new Error("Cover assets editor missing.");
@@ -1172,8 +1173,9 @@ describe("World Creation Cover and Review stages", () => {
     document.querySelector<HTMLButtonElement>('[data-action="apply-assets-json"]')?.click();
     advanceCoverToReview(document);
 
-    const serialized = JSON.parse(document.querySelector('[data-review-serialized]')?.textContent ?? "null");
-    expect(serialized.assets).toEqual([
+    expect([...document.querySelectorAll(".draft-summary li")].map((item) => item.textContent)).toEqual(["renamed.webp", "authored-map"]);
+    document.querySelector<HTMLButtonElement>('[data-action="create-world"]')?.click();
+    expect(createWorld).toHaveBeenCalledWith(expect.objectContaining({ assets: [
       {
         id: "generated-cover",
         filename: "renamed.webp",
@@ -1181,7 +1183,7 @@ describe("World Creation Cover and Review stages", () => {
         providerMetadata: { keep: "unknown" }
       },
       { id: "authored-map", custom: "preserved" }
-    ]);
+    ] }), expect.any(AbortSignal));
     expect(document.querySelector('[data-review-count="assets"]')?.textContent).toBe("2");
     expect(window).toBeTruthy();
   });
@@ -1249,8 +1251,8 @@ describe("World Creation Cover and Review stages", () => {
     expect(document.querySelector('[data-review-count="triggers"]')?.textContent).toContain("0");
     expect(document.querySelector('[data-review-count="assets"]')?.textContent).toContain("0");
     expect(document.querySelector('[data-review-count="characters"]')?.textContent).toContain("0");
-    const serialized = document.querySelector<HTMLElement>('[data-review-serialized]')?.textContent ?? "";
-    expect(JSON.parse(serialized).playableCharacters).toEqual([]);
+    // Collections without entries are only counted.
+    expect(document.querySelector(".draft-summary details")).toBeNull();
   });
 
   it("preserves every cover field when moving back from Review", () => {
@@ -1352,11 +1354,11 @@ describe("World Creation authoritative creation", () => {
     state = setCreationCoverIntent(state, { mode: "generated", prompt: "Moonlit glass towers" });
     state = editCreationDraft(state, ["world", "genre"], "Science fantasy");
     state = editCreationDraft(state, ["world", "premise"], "A city follows a migrating star.");
-    state = editCreationDraft(state, ["entities"], [{ id: "city", name: "Glass City" }]);
+    state = editCreationDraft(state, ["entities"], [{ id: "city", name: "Glass City", type: "place", description: "It follows the star." }]);
     state = editCreationDraft(state, ["relationships"], [{ source: "city", target: "star" }]);
     state = editCreationDraft(state, ["rpgStats"], [{ name: "Resolve", value: 3 }]);
     state = editCreationDraft(state, ["defaultTriggers"], [{ name: "Dusk" }]);
-    state = editCreationDraft(state, ["eventTriggers"], [{ name: "Alarm" }]);
+    state = editCreationDraft(state, ["eventTriggers"], [{ name: "Alarm", condition: "The star sets.", effect: "The gates close." }]);
     state = editCreationDraft(state, ["assets"], [{ id: "atlas-map" }]);
     state = editCreationDraft(state, ["defaults"], { difficulty: "heroic" });
     const expectedDraft = structuredClone(state.draft);
@@ -1373,8 +1375,15 @@ describe("World Creation authoritative creation", () => {
     expect(error?.textContent).toContain("not created");
     expect(document.activeElement).toBe(error);
     expect(document.querySelector('[data-review-provenance]')?.textContent).toContain("AI-assisted");
-    expect(JSON.parse(document.querySelector('[data-review-serialized]')?.textContent ?? "null")).toEqual(expectedDraft);
+    expect([...document.querySelectorAll(".draft-summary dt, .draft-summary dd")].map((part) => part.textContent)).toEqual(["Title", "Glass Atlas", "Genre", "Science fantasy", "Premise", "A city follows a migrating star."]);
+    expect([...document.querySelectorAll(".draft-summary details")].map((part) => [...part.children].map((child) => child.textContent))).toEqual([
+      ["Entities (1)", "Glass City (place) — It follows the star."], ["Relationships (1)", "Glass City → star"], ["Stats (1)", "Resolve (3)"], ["Default trackers (1)", "Dusk"],
+      ["Event triggers (1)", "Alarm — The star sets. → The gates close."], ["Assets (1)", "atlas-map"], ["Defaults (1)", "difficulty: heroic"]
+    ]);
     expect(document.querySelector<HTMLButtonElement>('[data-action="create-world"]')?.disabled).toBe(false);
+    document.querySelector<HTMLButtonElement>('[data-action="create-world"]')?.click();
+    await settle();
+    expect(createWorld).toHaveBeenNthCalledWith(2, expectedDraft, expect.any(AbortSignal));
 
     document.querySelector<HTMLButtonElement>('[data-stage="cover"]')?.click();
     expect(document.querySelector<HTMLInputElement>('[name="coverMode"]')?.value).toBe("generated");

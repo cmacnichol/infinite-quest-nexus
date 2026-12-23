@@ -11,7 +11,7 @@ import { confirmAction } from "../ui/confirm-dialog.js";
 import { createButton, focusWhenReady } from "../ui/controls.js";
 import { loadPart } from "../ui/load-part.js";
 import { mountMenu, type MenuHandle } from "../ui/menu.js";
-import { chronicleRetrievalAudit } from "./context-reports.js";
+import { chronicleRetrievalAudit, folded } from "./context-reports.js";
 import { sectionHeading, type CampaignSettingsContext, type MountedSection } from "./section.js";
 import { confirmTurnChange } from "./turn-confirmations.js";
 
@@ -107,7 +107,10 @@ export function mountCampaignHistory(context: CampaignSettingsContext): MountedS
     tools.className = "turn-tools";
     tools.append(open, menu.element);
     content.className = "turn-content";
-    content.append(action, narration, chronicleRetrievalAudit(document, turn.chronicleRetrieval), tools, feedback);
+    content.append(action, narration);
+    // Turns from an import, and very old ones, have no record of the search.
+    if (turn.chronicleRetrieval) content.append(folded(document, "Chronicle search", chronicleRetrievalAudit(document, turn.chronicleRetrieval)));
+    content.append(tools, feedback);
     article.append(header, content);
     return article;
   }

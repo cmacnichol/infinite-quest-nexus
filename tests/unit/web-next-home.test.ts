@@ -1,0 +1,113 @@
+import { parseHTML } from "linkedom";
+import { describe, expect, it, vi } from "vitest";
+import type { CampaignSummary } from "../../apps/web-next/src/campaign-editor-api.js";
+import { mountHomePage, type HomePorts } from "../../apps/web-next/src/home/home-page.js";
+
+const campaign = (id: string, updatedAt: string, changes: object = {}) => ({
+  id, title: `Story ${id}`, status: "active", worldId: "world-1", worldTitle: "Glass Harbor", selectedCharacterName: "Mira", activeTurnNumber: 3, updatedAt, ...changes
+}) as unknown as CampaignSummary;
+const newest = campaign("new", "2026-12-20T10:00:00.000Z"), older = campaign("old", "2026-12-01T10:00:00.000Z"), archived = campaign("gone", "2026-12-22T10:00:00.000Z", { status: "archived" });
+const world = { id: "world-1", title: "Glass Harbor", status: "active", imageUrl: "/api/v1/assets/harbor", latestVersionId: "version-1", latestVersionNumber: 2 };
+const figures = { worlds: { available: 4, published: 3 }, campaigns: { open: 2, total: 3 }, turns: { accepted: 1240 }, providerCosts: { hasReportedCosts: true, totals: [{ currency: "USD", amount: "1.25" }, { currency: "USD", amount: 0.5 }] } };
+
+async function openHome(changes: Partial<Record<keyof HomePorts, unknown>> = {}) {
+  const { document, window } = parseHTML("<html><body><div id=app></div></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: new URL("https://nexus.test/app/") });
+  const root = document.querySelector<HTMLElement>("#app")!, create = vi.fn();
+  const ports = { campaigns: vi.fn(async () => [older, archived, newest]), worlds: vi.fn(async () => [world]), figures: vi.fn(async () => figures), lastRead: vi.fn(async () => null), create, ...changes };
+  const mounted = mountHomePage(root, ports as unknown as Partial<HomePorts>);
+  const parts = () => [...root.querySelectorAll<HTMLElement>(".page-part")], button = (label: string) => [...root.querySelectorAll<HTMLElement>("wa-button")].filter((item) => item.textContent === label);
+  await vi.waitFor(() => expect(parts().map((part) => part.getAttribute("aria-busy"))).toEqual(["false", "false", "false"]));
+  return { root, mounted, ports, create, button, story: () => parts()[0]!, recent: () => parts()[1]!, figures: () => parts()[2]! };
+}
+
+describe("Home", () => {
+  it("goes on with the story that was read last on this device", async () => {
+    const page = await openHome({ lastRead: async () => "old" });
+    expect(page.root.querySelector("h1")!.textContent).toBe("Home");
+    expect(page.story().querySelector("h2")!.textContent).toBe("Story old");
+    expect([...page.story().querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["Continue your story", "/app/story/old"], ["Campaign settings", "/app/campaigns/old/story"]]);
+    expect(page.story().textContent).toContain("Glass Harbor · Mira");
+    expect(page.story().textContent).toContain("Turn 3");
+    await vi.waitFor(() => expect(page.story().querySelector("img")?.getAttribute("src")).toContain("/api/v1/assets/harbor"));
+    // The story above is not listed a second time, and neither is an archived one.
+    expect([...page.recent().querySelectorAll("li a")].map((link) => link.getAttribute("href"))).toEqual(["/app/story/new"]);
+    page.mounted.dispose();
+  });
+
+  it.each([["nothing was read yet", async () => null], ["the last one is archived", async () => "gone"], ["this device keeps nothing", async () => { throw new Error("blocked"); }]])("offers the newest story when %s", async (_when, lastRead) => {
+    const page = await openHome({ lastRead });
+    expect(page.story().querySelector("h2")!.textContent).toBe("Story new");
+    page.mounted.dispose();
+  });
+
+  it("begins a campaign that has no turn yet", async () => {
+    const page = await openHome({ campaigns: async () => [campaign("fresh", "2026-12-20T10:00:00.000Z", { activeTurnNumber: 0, selectedCharacterName: null })] });
+    expect(page.story().querySelector(".home-continue")!.textContent).toBe("Begin this story");
+    expect(page.story().textContent).toContain("Not started");
+    expect(page.recent().textContent).toBe("Your other campaigns will be listed here.");
+    page.mounted.dispose();
+  });
+
+  it.each([["Start your first story", [], "/app/worlds"], ["Start another story", [archived], "/app/campaigns"]])("says %j when there is none to go on with", async (heading, campaigns, place) => {
+    const page = await openHome({ campaigns: async () => campaigns });
+    expect(page.story().querySelector("h2")!.textContent).toBe(heading);
+    expect(page.story().querySelector(":scope > section > div > a")!.getAttribute("href")).toBe(place);
+    page.mounted.dispose();
+  });
+
+  it("lists five more campaigns, and leads to all of them", async () => {
+    const page = await openHome({ campaigns: async () => Array.from({ length: 8 }, (_, index) => campaign(String(index), `2026-12-0${index + 1}T10:00:00.000Z`)) });
+    expect([...page.recent().querySelectorAll("li a")].map((link) => link.textContent)).toEqual(["Story 6", "Story 5", "Story 4", "Story 3", "Story 2"]);
+    expect(page.root.querySelector('.home-section a[href="/app/campaigns"]')!.textContent).toBe("All campaigns");
+    page.mounted.dispose();
+  });
+
+  it("starts a campaign in a published world, and says when there is none", async () => {
+    const page = await openHome();
+    const [start] = page.button("New campaign");
+    start!.click();
+    await vi.waitFor(() => expect(page.create).toHaveBeenCalledOnce());
+    expect(page.create.mock.calls[0]![2]).toBe(start);
+    page.mounted.dispose();
+
+    const empty = await openHome({ worlds: async () => [] });
+    empty.button("New campaign")[0]!.click();
+    await vi.waitFor(() => expect(empty.root.textContent).toContain("A campaign needs a published world, and there is none yet."));
+    expect(empty.create).not.toHaveBeenCalled();
+    empty.mounted.dispose();
+  });
+
+  it("adds up the whole library", async () => {
+    const page = await openHome();
+    expect([...page.figures().querySelectorAll("dl > div")].map((item) => [...item.children].map((part) => part.textContent))).toEqual([
+      ["Worlds", "4", "3 published"], ["Campaigns", "2", "3 campaigns with the archived ones"], ["Accepted turns", (1240).toLocaleString(), "in all campaigns"], ["Reported costs", expect.stringContaining("1.75"), "from providers that report prices"]
+    ]);
+    page.mounted.dispose();
+    const free = await openHome({ figures: async () => ({ providerCosts: { hasReportedCosts: false, totals: [] } }) });
+    expect(free.figures().textContent).toContain("Reported costsNone");
+    free.mounted.dispose();
+  });
+
+  it("keeps the rest of the page when one part cannot be loaded, and tries only that part again", async () => {
+    const read = vi.fn<HomePorts["figures"]>().mockRejectedValueOnce(new Error("The database is away.")).mockResolvedValue(figures);
+    const page = await openHome({ figures: read });
+    expect(page.figures().textContent).toContain("Could not load the figures. The database is away.");
+    expect(page.story().querySelector("h2")!.textContent).toBe("Story new");
+    page.button("Try again")[0]!.click();
+    await vi.waitFor(() => expect(page.figures().querySelector("dl")).not.toBeNull());
+    expect(page.ports.campaigns).toHaveBeenCalledOnce();
+    page.mounted.dispose();
+  });
+
+  it("asks for the campaigns once for both parts that need them, and again after a failure", async () => {
+    const campaigns = vi.fn<HomePorts["campaigns"]>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([newest, older]);
+    const page = await openHome({ campaigns });
+    expect(campaigns).toHaveBeenCalledOnce();
+    for (const again of page.button("Try again")) again.click();
+    await vi.waitFor(() => expect(page.recent().querySelector("li")).not.toBeNull());
+    expect(page.story().querySelector("h2")!.textContent).toBe("Story new");
+    expect(campaigns).toHaveBeenCalledTimes(2);
+    page.mounted.dispose();
+  });
+});

@@ -14,7 +14,7 @@ const line = (document: Document, tag: "h4" | "h5" | "p" | "strong", text: strin
   element.textContent = text;
   return element;
 };
-const folded = (document: Document, title: string, ...content: Node[]) => {
+export const folded = (document: Document, title: string, ...content: Node[]) => {
   const details = document.createElement("details"), summary = document.createElement("summary");
   summary.textContent = title;
   details.append(summary, ...content);

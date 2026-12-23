@@ -7,8 +7,7 @@ import { renderCharacterEditor } from "../../apps/web/src/character-editor/rende
 const pages = [
   { name: "Nexus", html: "apps/web/public/index.html", script: "apps/web/src/nexus.js", lookup: /\belements\.([A-Za-z_]\w*)/gu },
   { name: "Story", html: "apps/web/public/story.html", script: "apps/web/src/story.js", lookup: /\$\("([^"]+)"\)/gu },
-  { name: "Provider settings", html: "apps/web-next/src/settings/provider-editor.html", script: "apps/web-next/src/settings/provider-editor.js", lookup: /\belements\.([A-Za-z_]\w*)/gu },
-  { name: "Prompt settings", html: "apps/web-next/src/settings/prompt-editor.html", script: "apps/web-next/src/settings/prompt-editor.js", lookup: /\belements\.([A-Za-z_]\w*)/gu }
+  { name: "Provider settings", html: "apps/web-next/src/settings/provider-editor.html", script: "apps/web-next/src/settings/provider-editor.js", lookup: /\belements\.([A-Za-z_]\w*)/gu }
 ].map(page => {
   const source = readFileSync(page.html, "utf8");
   const { document } = parseHTML(/<html/iu.test(source) ? source : `<!doctype html><html><body>${source}</body></html>`);

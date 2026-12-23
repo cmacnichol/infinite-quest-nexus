@@ -113,7 +113,10 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
   const refinement = document.createElement("a");
   refinement.href = `${context.path("prompts")}${context.path("prompts").includes("?") ? "&" : "?"}prompt=illustration_refinement`;
   refinement.textContent = "Edit the prompt that writes picture prompts";
-  fragment.append(assignment.element, pictures.element, refinement);
+  const more = document.createElement("p");
+  more.className = "campaign-more";
+  more.append(refinement);
+  fragment.append(assignment.element, pictures.element, more);
   return fragment;
 }
 
