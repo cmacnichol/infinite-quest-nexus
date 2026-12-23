@@ -1,5 +1,5 @@
 import type { LegacyStory } from "../../contracts/src/imports.js";
-import type { InfiniteWorldsSourceReport } from "../../contracts/src/source-authoring.js";
+import type { InfiniteWorldsSourceReport } from "../../contracts/src/infinite-worlds-source.js";
 import {
   canonicalizeWorldContent,
   characterProfileSchema,

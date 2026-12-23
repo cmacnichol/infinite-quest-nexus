@@ -1,4 +1,4 @@
-import { characterGuidanceText, type PlayableCharacter } from "@infinite-quest/contracts";
+import { characterCompleteness, characterGuidanceText, type PlayableCharacter } from "@infinite-quest/contracts";
 import { WORLD_PROFILE_FIELDS } from "./profile-fields.js";
 
 export type WorldRosterList = "canStartAs" | "startsInStory" | "availableToStory";
@@ -67,7 +67,13 @@ export function placementNotes(before: RosterPlacement, after: RosterPlacement):
 }
 
 export function isThinWorldCharacter(entry: PlayableCharacter): boolean {
-  return Boolean(String(entry.name || "").trim()) && !characterGuidanceText(entry) && !profileHasGuidance(entry.profile || {});
+  return Boolean(String(entry.name || "").trim()) && !characterGuidanceText(entry) && !profileHasGuidance(entry.profile || {}) && !entry.profile?.unclassifiedNotes?.trim();
+}
+
+/** The quiet roster note on a character that has some details but not all. Empty for a complete or name-only one. */
+export function characterExpansionNote(entry: PlayableCharacter): string {
+  const { level, missing } = characterCompleteness(entry);
+  return level === "needs_expansion" ? `Needs expansion: ${missing.join(", ")}` : "";
 }
 
 export function duplicateNameOf(characters: PlayableCharacter[], name: string, exceptId?: string): PlayableCharacter | null {

@@ -12,6 +12,7 @@ describe("character completeness", () => {
     ["an empty profile", { characterText: "", profile: profile({}) }, "name_only", all],
     ["text alone", { characterText: "A clerk who counts lanterns." }, "needs_expansion", all],
     ["unsorted notes alone", { characterText: "", profile: profile({ unclassifiedNotes: "A clerk." }) }, "needs_expansion", all],
+    ["a relationship alone", { characterText: "", profile: profile({ story: { relationships: "Trusts Mira." } }) }, "needs_expansion", all],
     ["appearance alone", { characterText: "", profile: profile({ appearance: { distinguishingFeatures: ["a scar"] } }) }, "needs_expansion", ["background", "personality", "motivation"]],
     ["background and appearance", { characterText: "", profile: profile({ story: { background: "A clerk." }, appearance: { eyes: "grey" } }) }, "needs_expansion", ["personality", "motivation"]],
     ["every section", { characterText: "", profile: profile({ story: { role: "Clerk", voiceAndMannerisms: "Dry", goals: "Sleep" }, appearance: { hair: "white" } }) }, "complete", []]

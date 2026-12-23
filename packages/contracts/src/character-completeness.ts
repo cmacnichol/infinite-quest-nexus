@@ -25,7 +25,7 @@ export function characterCompleteness(entry: Partial<Pick<PlayableCharacter, "na
   const profile = entry.profile as Record<string, Record<string, unknown> | undefined> | undefined;
   const missing = CHARACTER_SECTIONS.filter((section) => !SECTION_FIELDS[section].some(([group, field]) => filled(profile?.[group]?.[field])));
   if (!missing.length) return { level: "complete", missing };
-  const hasText = filled(entry.profile?.unclassifiedNotes) || Boolean(characterGuidanceText(entry));
+  const hasText = Boolean(characterGuidanceText(entry)) || [entry.profile?.unclassifiedNotes, ...Object.values(profile?.story ?? {})].some(filled);
   return { level: missing.length === CHARACTER_SECTIONS.length && !hasText ? "name_only" : "needs_expansion", missing };
 }
 

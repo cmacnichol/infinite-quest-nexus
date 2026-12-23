@@ -1,6 +1,6 @@
 import { archivePolicySnapshotSchema, type ArchivePolicySnapshot } from "../../contracts/src/archive-policy.js";
 import { isCharacterCompleteness } from "../../contracts/src/character-completeness.js";
-import { INFINITE_WORLDS_ORIGINAL_STATES, type InfiniteWorldsSourceReport } from "../../contracts/src/source-authoring.js";
+import { INFINITE_WORLDS_ORIGINAL_STATES, type InfiniteWorldsSourceReport } from "../../contracts/src/infinite-worlds-source.js";
 import { createHash, randomBytes } from "node:crypto";
 import {
   toPortableArchiveExportRetrieval,

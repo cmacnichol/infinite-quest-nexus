@@ -91,7 +91,10 @@ body:not([data-management-view="dashboard"]) .dashboard-home { display: none; }
 .import-card { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(260px, 1fr) auto; align-items: end; gap: 18px; }
 .import-card .provider-select-row { grid-column: 1 / -1; }
 .import-card .status { grid-column: 1 / -1; }
-.import-preview { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 12px; }
+.import-preview { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere; }
+.import-preview > p { margin: 0 0 8px; }
+.import-preview ul { margin: 0 0 8px; padding-left: 20px; }
+.import-preview summary { cursor: pointer; }
 .campaign-archive-preview { display: grid; gap: 10px; overflow-wrap: anywhere; }
 .campaign-archive-preview h3, .campaign-archive-preview p { margin: 0; }
 .campaign-archive-preview dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; margin: 0; }
@@ -182,6 +185,12 @@ textarea { resize: vertical; }
 .author-advanced-disclosure > summary { cursor: pointer; color: var(--text); font-weight: 700; }
 .author-advanced-disclosure > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 3px; }
 .author-advanced-disclosure > summary[aria-disabled="true"] { cursor: default; }
+.author-advanced-disclosure .original-file-note { margin: 10px 0 14px; color: var(--muted); font-size: .8rem; }
+.original-file-body { max-height: 50vh; overflow: auto; overflow-wrap: anywhere; }
+.original-file-body:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.original-file-body h4 { margin: 14px 0 4px; font-size: .85rem; }
+.original-file-body h4:first-child { margin-top: 0; }
+.original-file-body p { margin: 0; color: var(--muted); font-size: .85rem; line-height: 1.55; white-space: pre-wrap; }
 .author-disclosure-fields { margin: 12px 0 2px; }
 .world-cover-editor { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #10152280; }
 .world-cover-preview { width: min(240px, 100%); aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }

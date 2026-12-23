@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import type { EditableWorldDraft, WorldAggregate } from "../../apps/web-next/src/world-editor-model.js";
@@ -14,6 +15,7 @@ import {
 } from "../../apps/web-next/src/world-editor-api.js";
 import { applyWorldEditorCharacterResult } from "../../apps/web-next/src/world-editor-character-workspace.js";
 import { mountWorldEditorPage } from "../../apps/web-next/src/world-editor-page.js";
+import { convertInfiniteWorldsWorld } from "../../packages/domain/src/infinite-worlds.js";
 
 const worldId = "22222222-2222-4222-8222-222222222222";
 const draft: EditableWorldDraft = {
@@ -1943,6 +1945,30 @@ describe("world editor roster lists", () => {
 
   const names = (document: Document, list: string) =>
     [...document.querySelectorAll(`[data-roster-list="${list}"] [data-collection-row] button`)].map((node) => node.textContent?.trim());
+
+  it("says what a character still needs next to its name, and nothing more for a name alone", async () => {
+    const content = rosterDraft();
+    content.playableCharacters = [
+      reviewedCharacter("part", "Mira", { campaignUse: "playable", characterText: "", profile: { identity: { aliases: [] }, story: { background: "A pilot." }, appearance: { eyes: "grey" } } }),
+      { id: "bare", name: "Bare", campaignUse: "playable", rpgStats: [], defaultTriggers: [], source: {}, characterText: "" }
+    ] as EditableWorldDraft["playableCharacters"];
+    const { document } = await mountRoster(content);
+    const rows = [...document.querySelectorAll('[data-roster-list="canStartAs"] [data-collection-row]')];
+    const notes = rows.map((row) => row.querySelector(".world-roster-note")?.textContent);
+    expect(notes).toEqual(["Needs expansion: personality, motivation", undefined]);
+    expect(rows[0]!.querySelector("button")!.getAttribute("aria-describedby")).toBe(rows[0]!.querySelector(".world-roster-note")!.id);
+    expect(names(document, "canStartAs")).toEqual(["Mira", "Bare Only a name so far"]);
+  });
+
+  it("shows the original Infinite Worlds file only for a world that has one", async () => {
+    const plain = await mountRoster();
+    expect(plain.document.querySelector<HTMLElement>("[data-original-file]")!.hidden).toBe(true);
+    const imported = convertInfiniteWorldsWorld(JSON.parse(readFileSync("tests/fixtures/infinite-worlds-export.json", "utf8"))).content;
+    const { document } = await mountRoster(imported as unknown as EditableWorldDraft);
+    const section = document.querySelector<HTMLElement>("[data-original-file]")!;
+    expect(section.hidden).toBe(false);
+    expect(section.querySelector("h4")!.textContent).toBe("Design notes");
+  });
 
   it("renders the three character lists from the roster", async () => {
     const { document } = await mountRoster();

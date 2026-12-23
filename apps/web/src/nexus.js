@@ -3,6 +3,7 @@ import { MAX_PLAYABLE_CHARACTERS, playableCharacterSchema } from "@infinite-ques
 import { renderPlayModeSelect } from "./play-mode-select.js";
 import { openCastSuggestions } from "./character-editor/suggest-cast.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
+import { renderInfiniteWorldsOriginal } from "../../shared-ui/world/infinite-worlds-original.js";
 import { charactersToExpand, renderInfiniteWorldsPreview } from "./infinite-worlds-preview.js";
 import { createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { createWorldFormSession } from "./character-editor/world-form-session.js";
@@ -4000,6 +4001,8 @@ function setWorldAuthorSaveControlsBusy(session, busy) {
 function populateWorldAuthorForm(content) {
   worldAuthorWorkingContent = copyJsonValue(content || emptyWorldContent());
   elements.worldGenreToneDisclosure.open = false;
+  elements.worldOriginalFile.open = false;
+  renderInfiniteWorldsOriginal(elements.worldOriginalFile, worldAuthorWorkingContent);
   const overview = worldAuthorWorkingContent.world || {};
   elements.worldTitle.value = overview.title || "";
   elements.worldGenre.value = overview.genre || "";
