@@ -264,6 +264,14 @@ function portableWorldRequest(title: string, sourceName = `${title}.json`) {
   } as const;
 }
 
+function infiniteWorldsRequest(title: string, possibleCharacters: readonly Readonly<Record<string, unknown>>[]) {
+  return {
+    sourceName: `${title}.json`,
+    sourceText: JSON.stringify({ title, background: "A harbor in fog.", possibleCharacters }),
+    sourceKind: "world_json",
+  };
+}
+
 function deterministicCyoaProviders(): InfiniteWorldsApiProviders {
   return {
     async generateCyoaWorld() {
@@ -648,6 +656,123 @@ integration("active production-composed parity", () => {
       expect(foreignSafeMiss.statusCode).toBe(404);
       expect(foreignSafeMiss.json()).toEqual({ error: "No active import found for the provided key." });
       expect(JSON.stringify(foreignSafeMiss.json())).not.toMatch(/storage_path|filesystem|credential|bearer|private/iu);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each([
+    {
+      label: "the character it names",
+      worldRoute: "/api/v1/imports/infinite-worlds",
+      worldPayload: (title: string) => infiniteWorldsRequest(title, [
+        { name: "Ilsa Fenn", description: "Keeps the harbor ledgers." },
+        { name: "Oren Hale", description: "Reads the tides.", skills: [{ name: "Navigation", value: 4 }] },
+      ]),
+      characterSection: "-- Character --\nOren Hale\nA tide reader.\n",
+      characterName: "Oren Hale",
+      useRpgStats: true,
+    },
+    {
+      label: "a world with one character",
+      worldRoute: "/api/v1/imports/infinite-worlds",
+      worldPayload: (title: string) => infiniteWorldsRequest(title, [{ name: "Ilsa Fenn", description: "Keeps the harbor ledgers." }]),
+      characterSection: "",
+      characterName: "Ilsa Fenn",
+      useRpgStats: false,
+    },
+    {
+      label: "a selected character with a profile",
+      worldRoute: "/api/v1/imports/world",
+      worldPayload: (title: string) => {
+        const request = portableWorldRequest(title);
+        const playableCharacters = [
+          { id: "ilsa", name: "Ilsa Fenn", characterText: "Keeps the harbor ledgers." },
+          { id: "oren", name: "Oren Hale", characterText: "Reads the tides.", profile: { story: { personality: "Patient and exact." } } },
+        ];
+        return { ...request, worldExport: { ...request.worldExport, content: { ...request.worldExport.content, playableCharacters } } };
+      },
+      characterSection: "-- Character --\nAn unnamed traveler\n",
+      selectedCharacterId: "oren",
+      characterName: "Oren Hale",
+      useRpgStats: false,
+      personality: "Patient and exact.",
+    },
+  ])("attaches an Infinite Worlds story TXT to $label", async (example) => {
+    const app = await buildServer(serverOptions({
+      config: config(root),
+      pool,
+      worldCampaign: createApiWorldCampaignApplication(pool, { credentialSecret }),
+    }));
+    try {
+      const world = await app.inject({
+        method: "POST",
+        url: example.worldRoute,
+        payload: example.worldPayload(`Story TXT character ${crypto.randomUUID()}`),
+      });
+      expect(world.statusCode).toBe(201);
+      const { worldVersionId } = world.json();
+      const action = "Follow the harbor wall.";
+      const outcomes = ["The harbor bell rings twice.", "A lantern moves behind the shutters."];
+      const request = {
+        sourceName: `story-txt-${crypto.randomUUID()}.txt`,
+        sourceText: `-- Story Background --\nA harbor in fog.\n${example.characterSection}`
+          + outcomes.map((outcome, index) => `-- Turn ${index + 1} --\nAction\n------\n${action}\nOutcome\n-------\n${outcome}\n`).join(""),
+        sourceKind: "story_text",
+        targetWorldVersionId: worldVersionId,
+        ...(example.selectedCharacterId ? { selectedCharacterId: example.selectedCharacterId } : {}),
+      };
+      const historyCounts = {
+        completeHistoryCharacters: outcomes.reduce((total, outcome) => total + action.length + outcome.length, 0),
+        estimatedHistoryTokens: expect.any(Number),
+      };
+
+      const preview = await app.inject({ method: "POST", url: "/api/v1/imports/infinite-worlds/preview", payload: request });
+      expect(preview.statusCode).toBe(200);
+      expect(preview.json()).toMatchObject({ kind: "story_text", valid: true });
+
+      const committed = await app.inject({ method: "POST", url: "/api/v1/imports/infinite-worlds", payload: request });
+      expect(committed.statusCode).toBe(201);
+      expect(committed.json()).toMatchObject({ kind: "campaign", duplicate: false });
+
+      const campaign = await pool.query<{
+        selected_character_id: string | null;
+        character_snapshot: Record<string, unknown> | null;
+        character_profile: Record<string, unknown> | null;
+        legacy_settings: Record<string, unknown>;
+        world_character: Record<string, unknown> | null;
+      }>(
+        `SELECT campaign.selected_character_id,campaign.character_snapshot,starting.character_profile,campaign.legacy_settings,
+                (SELECT entry FROM jsonb_array_elements(version.content->'playableCharacters') entry WHERE entry->>'name'=$3) AS world_character
+           FROM campaigns campaign
+           JOIN campaign_starting_profiles starting
+             ON starting.campaign_id=campaign.id AND starting.owner_user_id=campaign.owner_user_id
+           JOIN world_versions version ON version.id=campaign.world_version_id
+          WHERE campaign.id=$1 AND campaign.owner_user_id=$2`,
+        [committed.json().campaignId, ownerUserId, example.characterName],
+      );
+      const stored = campaign.rows[0]!;
+      const worldCharacter = stored.world_character!;
+      expect(preview.json().selectedCharacterId).toBe(worldCharacter.id);
+      expect(stored).toMatchObject({
+        selected_character_id: worldCharacter.id,
+        character_snapshot: worldCharacter,
+        character_profile: worldCharacter.profile ? { name: example.characterName, profile: worldCharacter.profile } : null,
+        legacy_settings: { useRpgStats: example.useRpgStats },
+      });
+      if (example.personality) {
+        expect(stored.character_profile).toMatchObject({ profile: { story: { personality: example.personality } } });
+      }
+
+      expect(preview.json().counts).toEqual({ turns: 2, ...historyCounts });
+      expect(preview.json().counts.estimatedHistoryTokens).toBeGreaterThan(0);
+      expect(committed.json().stats).toMatchObject({
+        turnCount: 2,
+        memoryCount: 2,
+        importedSummary: false,
+        completeHistoryCharacters: preview.json().counts.completeHistoryCharacters,
+        estimatedHistoryTokens: preview.json().counts.estimatedHistoryTokens,
+      });
     } finally {
       await app.close();
     }

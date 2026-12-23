@@ -29,7 +29,7 @@ import {
 } from "../../../packages/domain/src/infinite-worlds.js";
 import { legacyWorldContent } from "../../../packages/domain/src/legacy-story-world.js";
 import { resolvePlayableCharacters } from "../../../packages/domain/src/world-characters.js";
-import { normalizeLegacyCampaign } from "../../../packages/domain/src/legacy-campaign-normalization.js";
+import { normalizeLegacyCampaign, normalizeStoryTextCampaign } from "../../../packages/domain/src/legacy-campaign-normalization.js";
 import { extractCyoaLayers, parseCyoaExport, type TemplateWorldInput } from "../../../packages/domain/src/world-template.js";
 import {
   bindPrivateBoundedStreamLimits,
@@ -1633,6 +1633,8 @@ export function createPortableFamilyPreviewAdapter(
         }
         providerConfigurationFingerprint = enriched.providerConfigurationFingerprint;
       }
+      // The commit normalizes the stored story again, so the authority does not carry the result.
+      const { stats, warnings } = normalizeStoryTextCampaign({ story, worldContent: loaded.content, selectedCharacterId });
       return {
         authority: authority(
           command,
@@ -1652,10 +1654,10 @@ export function createPortableFamilyPreviewAdapter(
           selectedCharacterId,
           counts: {
             turns: story.turns.length,
-            completeHistoryCharacters: 0,
-            estimatedHistoryTokens: 0
+            completeHistoryCharacters: stats.completeHistoryCharacters,
+            estimatedHistoryTokens: stats.estimatedHistoryTokens
           },
-          warnings: []
+          warnings: [...warnings]
         }
       };
     }

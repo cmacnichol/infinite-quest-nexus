@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { legacyStorySchema } from "../../packages/contracts/src/imports.js";
 import { canonicalizeWorldContent } from "../../packages/contracts/src/world-library.js";
-import { normalizeLegacyCampaign } from "../../packages/domain/src/legacy-campaign-normalization.js";
+import { normalizeLegacyCampaign, normalizeStoryTextCampaign } from "../../packages/domain/src/legacy-campaign-normalization.js";
 
 describe("normalizeLegacyCampaign", () => {
   it("binds a create-world import to its converted character and translates campaign settings", () => {
@@ -210,5 +210,46 @@ describe("normalizeLegacyCampaign", () => {
       summaryThroughTurn: 1,
       preservedTurnStateCount: 2
     });
+  });
+});
+
+describe("normalizeStoryTextCampaign", () => {
+  it("seeds the selected world character and does not treat the story's own text as a summary", () => {
+    const worldContent = canonicalizeWorldContent({
+      world: { title: "The Fog Harbor" },
+      playableCharacters: [
+        { id: "ilsa", name: "Ilsa Fenn", characterText: "Keeps the harbor ledgers." },
+        { id: "oren", name: "Oren Hale", characterText: "Reads the tides.", profile: { story: { personality: "Patient." } } }
+      ]
+    });
+    const story = legacyStorySchema.parse({
+      world: { title: "The Fog Harbor" },
+      turns: [
+        { action: "Wait.", narration: "The harbor bell rings." },
+        { action: "Listen.", narration: "" }
+      ],
+      fullHistory: "Turn 1\nAction: Wait.\nThe harbor bell rings.\n\nTurn 2\nAction: Listen.\n",
+      fullHistoryCompressedThroughTurn: 2
+    });
+
+    const normalized = normalizeStoryTextCampaign({ story, worldContent, selectedCharacterId: "oren" });
+
+    expect(normalized.campaignSeed).toMatchObject({
+      selectedCharacterId: "oren",
+      characterSnapshot: { id: "oren", name: "Oren Hale", characterText: "Reads the tides." },
+      characterProfile: { name: "Oren Hale", profile: { story: { personality: "Patient." } } },
+      characterProfileRevision: 1
+    });
+    expect(normalized.continuitySeed).toBeNull();
+    expect(normalized.initialState).not.toHaveProperty("continuitySummary");
+    expect(normalized.turns.map((turn) => turn.narration)).toEqual(["The harbor bell rings.", ""]);
+    expect(normalized.stats).toMatchObject({ turnCount: 2, completeHistoryCharacters: 34, importedSummary: false });
+    expect(() => normalizeStoryTextCampaign({ story, worldContent, selectedCharacterId: "unknown" }))
+      .toThrow("does not belong to this world version");
+    expect(() => normalizeLegacyCampaign({
+      story,
+      destination: { kind: "existing_world_version", worldContent },
+      selectedCharacterId: "oren"
+    })).toThrow("Turn 2 has no narration");
   });
 });

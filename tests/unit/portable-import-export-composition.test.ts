@@ -423,6 +423,9 @@ describe("private portable composition contract", () => {
     ]);
     expect(results[2]!.authority.providerConfigurationFingerprint).toBe("b".repeat(64));
     expect(results[4]!.authority.providerConfigurationFingerprint).toBe("b".repeat(64));
+    expect(results[5]!.projection).toMatchObject({
+      counts: { turns: 1, completeHistoryCharacters: "Imported opening scene".length + "The road opens.".length }
+    });
   });
 
   it("uses the canonical legacy campaign normalization in production preview authority", async () => {
