@@ -42,3 +42,7 @@ Accepted story turns remain valid. Confirm independent image credentials, model,
 ## Saved provider key cannot be decrypted
 
 Confirm the deployment has the same credential-encryption key used when the profile was saved. Changing the key is not a credential-rotation procedure; it makes existing ciphertext unreadable.
+
+## An imported story has no character
+
+A campaign made from an Infinite Worlds story TXT by an older build can have no selected character. It then cannot be branched. See [Repair story TXT campaigns without a character](../runbooks/story-text-character-repair.md).

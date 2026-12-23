@@ -248,6 +248,7 @@ export function normalizeLegacyCampaign(input: Readonly<{
   destination: LegacyCampaignDestination;
   selectedCharacterId?: string;
   characterStrategy?: "preserve_source" | "map_to_target";
+  allowEmptyNarration?: boolean;
 }>): NormalizedLegacyCampaign {
   const selection = selectedCharacter(input);
   const settings = sanitizedSettings(input.story);
@@ -261,7 +262,7 @@ export function normalizeLegacyCampaign(input: Readonly<{
   let sanitizedMemoryCount = 0;
   const turns = input.story.turns.map((turn, index): NormalizedLegacyTurn => {
     const fiction = narration(turn);
-    if (!fiction) throw Object.assign(new Error(`Turn ${index + 1} has no narration, story, or text content.`), { statusCode: 400 });
+    if (!fiction && !input.allowEmptyNarration) throw Object.assign(new Error(`Turn ${index + 1} has no narration, story, or text content.`), { statusCode: 400 });
     const action = text(turn.action);
     const sanitizedAction = stripMechanicsLeakage(action);
     const sanitizedNarration = stripMechanicsLeakage(fiction);
@@ -370,5 +371,24 @@ export function normalizeLegacyCampaign(input: Readonly<{
       preservedTurnStateCount: turns.length,
       warningCount: warnings.length
     })
+  });
+}
+
+/**
+ * Normalizes a story that infiniteWorldsStoryToLegacyStory converted from a TXT export.
+ * Its full history is the turns word for word, not a summary. As a continuity seed, the opening of a long story
+ * would pass for the current situation, so it is left out. A turn that held only mechanics has no narration left.
+ */
+export function normalizeStoryTextCampaign(input: Readonly<{
+  story: LegacyStory;
+  worldContent: WorldContent;
+  selectedCharacterId: string;
+}>): NormalizedLegacyCampaign {
+  return normalizeLegacyCampaign({
+    story: { ...input.story, fullHistory: undefined },
+    destination: { kind: "existing_world_version", worldContent: input.worldContent },
+    selectedCharacterId: input.selectedCharacterId,
+    characterStrategy: "map_to_target",
+    allowEmptyNarration: true
   });
 }
