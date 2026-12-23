@@ -114,6 +114,8 @@ The gate opens into a quiet courtyard.`);
     expect(story.turns[0]?.choices).toEqual(["Open the gate"]);
     expect(story.turns[0]?.narration).not.toMatch(/d20|roll|succeeds/i);
     expect(story.fullHistory).not.toMatch(/d20|roll succeeds/i);
+    // The TXT has no turn dates. An invented one would make every import of the same file a different story.
+    expect(story.turns[0]).not.toHaveProperty("createdAt");
   });
 
   it("uses the selected roster character when converting matching story text", () => {

@@ -644,6 +644,47 @@ describe("private portable composition contract", () => {
     });
   });
 
+  it("treats a story TXT with a newly generated final turn as another story", async () => {
+    const answers = ["Follow the lanterns.", "Wait for the tide.", "Follow the lanterns."];
+    let requests = 0;
+    const adapter = createPortableFamilyPreviewAdapter({
+      ...providerAdapter,
+      async enrichStoryFinalTurn() {
+        return { metadata: { choices: [answers[requests++]] }, providerConfigurationFingerprint: "b".repeat(64) };
+      }
+    }, {
+      async readTargetWorldVersion(input) {
+        return { ...input, ownerUserId: input.owner.ownerUserId, content: targetContent };
+      }
+    });
+    const identity = async (story: string, enrichFinalTurn: boolean) => canonicalPortableImportAuthority(
+      (await adapter.previewStoryText(utf8(story), {
+        ownerUserId,
+        stagedInput: toPortableStagedInput("story-repeat"),
+        kind: "story_text",
+        destination: {
+          kind: "existing_world_version",
+          worldId: "00000000-0000-4000-8000-000000000040",
+          worldVersionId: "00000000-0000-4000-8000-000000000041"
+        },
+        enrichFinalTurn,
+        providerSelection: { providerProfileId: "00000000-0000-4000-8000-000000000042" }
+      })).authority
+    );
+    const story = "-- Turn 1 --\nOutcome\n-------\nThe road opens.";
+
+    const plain = await identity(story, false);
+    const generated = await identity(story, true);
+    expect(generated).not.toBe(plain);
+    expect(await identity(story, true)).not.toBe(generated);
+    expect(await identity(story, true)).toBe(generated);
+    expect(requests).toBe(3);
+
+    const withChoices = `${story}\nChoices\n-------\nWalk on.`;
+    expect(await identity(withChoices, true)).toBe(await identity(withChoices, false));
+    expect(requests).toBe(3);
+  });
+
   it("rejects foreign/mismatched target authority and never fabricates a story character", async () => {
     const destination = {
       kind: "existing_world_version" as const,

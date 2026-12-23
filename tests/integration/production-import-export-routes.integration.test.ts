@@ -458,6 +458,98 @@ integration("active production-composed parity", () => {
     }
   });
 
+  it("returns the existing campaign when the same Infinite Worlds story TXT is imported again", async () => {
+    const world = portableWorldRequest(`Story TXT duplicate ${crypto.randomUUID()}`);
+    const worldContent = (orenText: string) => ({
+      ...world.worldExport.content,
+      playableCharacters: [
+        { id: "ilsa", name: "Ilsa Fenn", characterText: "Keeps the harbor ledgers." },
+        { id: "oren", name: "Oren Hale", characterText: orenText },
+      ],
+    });
+    const worldRequest = { ...world, worldExport: { ...world.worldExport, content: worldContent("Reads the tides.") } };
+    const app = await buildServer(serverOptions({
+      config: config(root),
+      pool,
+      worldCampaign: createApiWorldCampaignApplication(pool, { credentialSecret }),
+    }));
+    const importStory = (payload: Readonly<Record<string, unknown>>) => (
+      app.inject({ method: "POST", url: "/api/v1/imports/infinite-worlds", payload })
+    );
+    try {
+      const imported = await app.inject({ method: "POST", url: "/api/v1/imports/world", payload: worldRequest });
+      expect(imported.statusCode, imported.body).toBe(201);
+      const { worldId, worldVersionId } = imported.json();
+      const request = {
+        sourceName: `story-txt-${crypto.randomUUID()}.txt`,
+        sourceText: [
+          "-- Story Background --\nA harbor in fog.\n-- Character --\nIlsa Fenn",
+          "-- Turn 1 --\nOutcome\n-------\nThe harbor bell rings twice.",
+          "-- Turn 2 --\nAction\n------\nFollow the harbor wall.\nOutcome\n-------\nA lantern moves behind the shutters.",
+        ].join("\n"),
+        sourceKind: "story_text",
+        targetWorldVersionId: worldVersionId,
+      };
+
+      const first = await importStory(request);
+      expect(first.statusCode, first.body).toBe(201);
+      expect(first.json()).toMatchObject({ kind: "campaign", duplicate: false, campaignId: expect.any(String) });
+
+      const repeated = await importStory(request);
+      expect(repeated.statusCode, repeated.body).toBe(200);
+      expect(repeated.json()).toEqual({ ...first.json(), duplicate: true });
+
+      const otherCharacter = await importStory({ ...request, selectedCharacterId: "oren" });
+      expect(otherCharacter.statusCode, otherCharacter.body).toBe(201);
+      expect(otherCharacter.json()).toMatchObject({ duplicate: false, worldVersionId });
+
+      // The edit is outside this story, so only the world version tells the two imports apart.
+      const edited = await app.inject({
+        method: "PUT",
+        url: `/api/v1/worlds/${worldId}/draft`,
+        payload: { expectedRevision: 1, content: canonicalizeWorldContent(worldContent("Reads the tides and the stars.")) },
+      });
+      expect(edited.statusCode, edited.body).toBe(200);
+      const published = await app.inject({
+        method: "POST",
+        url: `/api/v1/worlds/${worldId}/publish`,
+        payload: { expectedRevision: edited.json().revision },
+      });
+      expect(published.statusCode, published.body).toBe(201);
+      const otherVersion = await importStory({ ...request, targetWorldVersionId: published.json().worldVersionId });
+      expect(otherVersion.statusCode, otherVersion.body).toBe(201);
+      expect(otherVersion.json()).toMatchObject({ duplicate: false, worldId, worldVersionId: published.json().worldVersionId });
+
+      const campaigns = await pool.query<{ id: string }>(
+        `SELECT campaign.id
+           FROM campaigns campaign
+           JOIN world_versions version ON version.id=campaign.world_version_id
+          WHERE version.world_id=$1 AND campaign.owner_user_id=$2`,
+        [worldId, ownerUserId],
+      );
+      expect(campaigns.rows.map((row) => row.id).sort()).toEqual(
+        [first, otherCharacter, otherVersion].map((response) => response.json().campaignId).sort(),
+      );
+
+      // The TXT holds no dates: a turn is accepted when it is imported, and no source date is claimed for it.
+      const turns = await pool.query<{ accepted_on_import: boolean; source_date: string | null }>(
+        `SELECT turn.accepted_at BETWEEN campaign.created_at AND clock_timestamp() AS accepted_on_import,
+                turn.import_metadata->>'legacyCreatedAt' AS source_date
+           FROM turns turn
+           JOIN campaigns campaign ON campaign.id=turn.campaign_id
+          WHERE turn.campaign_id=$1 AND turn.owner_user_id=$2
+          ORDER BY turn.turn_number`,
+        [first.json().campaignId, ownerUserId],
+      );
+      expect(turns.rows).toEqual([
+        { accepted_on_import: true, source_date: null },
+        { accepted_on_import: true, source_date: null },
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("keeps World JSON preview, commit, replay, and altered-input identity on the active Fastify contract", async () => {
     const title = `Task 14e3f World JSON ${crypto.randomUUID()}`;
     const request = portableWorldRequest(title, `task-14e3f-world-${crypto.randomUUID()}.json`);
