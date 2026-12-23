@@ -1,7 +1,7 @@
 .command-menu::part(menu) {
   border: 1px solid var(--rule-strong);
   border-radius: 0;
-  background: var(--surface-paper);
+  background: var(--surface-entry-hover);
 }
 
 .command-menu__trigger::part(button) {

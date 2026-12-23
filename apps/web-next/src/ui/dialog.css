@@ -7,7 +7,7 @@
   border: 1px solid var(--rule-strong);
   border-radius: 0;
   color: var(--text-primary);
-  background: var(--surface-paper);
+  background: var(--surface-entry-hover);
   box-shadow: var(--dialog-shadow);
 }
 

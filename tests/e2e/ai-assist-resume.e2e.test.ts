@@ -79,7 +79,8 @@ async function fixture(context: BrowserContext, jobs: AuthoringJobView[]) {
 function health(page: Page) {
   const failures: string[] = [];
   page.on("pageerror", error => failures.push(error.message));
-  page.on("console", message => { if (["error", "warning"].includes(message.type()) && !/Failed to load resource.*(409|503|502)/.test(message.text())) failures.push(message.text()); });
+  // The development server serves Web Awesome's base library with a notice that a build does not have.
+  page.on("console", message => { if (["error", "warning"].includes(message.type()) && !/Failed to load resource.*(409|503|502)|^Lit is in dev mode\./.test(message.text())) failures.push(message.text()); });
   return failures;
 }
 async function evidence(page: Page, testInfo: TestInfo, name: string, errors: string[]) {
@@ -87,6 +88,8 @@ async function evidence(page: Page, testInfo: TestInfo, name: string, errors: st
   await expect(page).toHaveTitle(/Infinite Quest/);
   await expect(page.locator("main")).toBeVisible();
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+  // A page that was just opened loads its controls first.
+  await expect(page.getByText("Loading application interface…", { exact: true })).toHaveCount(0);
   expect((await page.locator("main").innerText()).length).toBeGreaterThan(80);
   expect(errors).toEqual([]);
   await captureEvidence(page, { path: testInfo.outputPath(`${name}-desktop.png`), fullPage: true });

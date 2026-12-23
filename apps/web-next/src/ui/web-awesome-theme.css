@@ -5,7 +5,7 @@
 :root,
 :root.wa-light,
 :root.wa-dark {
-  --wa-color-surface-raised: var(--surface-paper);
+  --wa-color-surface-raised: var(--surface-entry-hover);
   --wa-color-surface-default: var(--surface-entry);
   --wa-color-surface-lowered: var(--surface-muted);
   --wa-color-surface-border: var(--rule);

@@ -3185,7 +3185,7 @@ h1 span:last-child {
 .turn-feedback { min-height:1.25rem; margin:0; color:var(--accent-hover); font-size:.78rem; }
 .turn-feedback:empty { display:none; }
 .turn-feedback[data-state="error"] { color:var(--text-primary); }
-.turn-state-dialog { width:min(920px,calc(100% - (2 * var(--edge)))); max-height:calc(100dvh - (2 * var(--edge))); padding:0; border:1px solid var(--rule-strong); border-radius:0; color:var(--text-primary); background:var(--surface-paper); }
+.turn-state-dialog { width:min(920px,calc(100% - (2 * var(--edge)))); max-height:calc(100dvh - (2 * var(--edge))); padding:0; border:1px solid var(--rule-strong); border-radius:0; color:var(--text-primary); background:var(--surface-entry-hover); }
 .turn-state-dialog::backdrop { background:var(--artwork-overlay); }
 .turn-state-dialog header { display:flex; justify-content:space-between; align-items:center; min-height:60px; padding-left:18px; border-bottom:1px solid var(--rule-strong); }
 .turn-state-dialog header button { align-self:stretch; padding:0 18px; border:0; border-left:1px solid var(--rule-strong); border-radius:0; color:var(--text-primary); background:transparent; font-family:"Chakra Petch",sans-serif; text-transform:uppercase; }
@@ -3204,7 +3204,7 @@ h1 span:last-child {
 .turn-state-records legend { padding:0 8px; color:var(--accent-hover); font-family:"Chakra Petch",sans-serif; font-size:.78rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
 .turn-state-record-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
 .turn-state-empty { margin:0; color:var(--text-secondary); }
-.narration-correction-dialog { width:min(820px,calc(100% - (2 * var(--edge)))); max-height:calc(100dvh - (2 * var(--edge))); padding:0; border:1px solid var(--rule-strong); border-radius:0; color:var(--text-primary); background:var(--surface-paper); }
+.narration-correction-dialog { width:min(820px,calc(100% - (2 * var(--edge)))); max-height:calc(100dvh - (2 * var(--edge))); padding:0; border:1px solid var(--rule-strong); border-radius:0; color:var(--text-primary); background:var(--surface-entry-hover); }
 .narration-correction-dialog::backdrop { background:var(--artwork-overlay); }
 .narration-correction-dialog form { display:grid; grid-template-rows:auto minmax(0,1fr) auto; max-height:inherit; margin:0; }
 .narration-correction-dialog header { padding:20px clamp(20px,3vw,32px); border-bottom:1px solid var(--rule-strong); }

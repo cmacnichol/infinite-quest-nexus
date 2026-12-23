@@ -54,7 +54,8 @@ export async function installSystemIcons(baseUrl: string): Promise<void> {
   const manifest = parseManifest(await response.json(), root);
 
   registerIconLibrary("system", {
-    resolver: (name, _family, variant) => new URL(resolveSystemIcon(manifest, variant, name), root).toString(),
+    // A control that names no variant, such as the tick of a checkbox, means the solid one.
+    resolver: (name, _family, variant = "solid") => new URL(resolveSystemIcon(manifest, variant, name), root).toString(),
     mutator: (svg) => {
       if (!svg.hasAttribute("fill")) svg.setAttribute("fill", "currentColor");
     }

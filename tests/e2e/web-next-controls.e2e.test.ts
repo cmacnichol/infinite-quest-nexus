@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { campaignId, openCard, routeCharactersApi } from "./helpers/campaign-characters-fixture.js";
 import { chooseOption } from "./helpers/controls.js";
-import { webNextStory } from "./helpers/web-next-story.js";
+import { chooseStoryTool, webNextStory } from "./helpers/web-next-story.js";
 
 /**
  * The standard controls in a real browser: what a screen reader hears, what the keyboard does, and where the focus goes.
@@ -96,4 +96,30 @@ test("Enter in the draft starts a new line, and the composer's controls do not o
     expect(overlaps, `at ${width}px`).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `at ${width}px`).toBe(true);
   }
+});
+
+test("a ticked box shows a tick", async ({ page }) => {
+  await openStory(page);
+  await button(page, "Profile").click();
+  await page.getByRole("menuitem", { name: "User Profile", exact: true }).click();
+  const box = page.locator("wa-checkbox", { hasText: "Show artwork in this campaign" });
+  await expect(box.getByRole("checkbox")).toBeChecked();
+  const drawing = /<path[^>]* d="([^"]+)"/u.exec(await (await page.request.get(`${origin}/app/web-awesome/system/solid/check.svg`)).text())![1]!;
+  await expect(box.locator("wa-icon svg path")).toHaveAttribute("d", drawing);
+});
+
+for (const [tool, name] of [["edit-story-memory", "Campaign Memory"], ["open-campaign-history", "Turn History"]] as const) test(`the ${name} dialog hides the page behind it and keeps its controls apart`, async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openStory(page);
+  await chooseStoryTool(page, tool);
+  const dialog = page.getByRole("dialog", { name, exact: true });
+  await expect(dialog).toBeVisible();
+  // A colour with an alpha part is written as rgba().
+  await expect(dialog).toHaveCSS("background-color", /^rgb\(/u);
+  await expect(dialog.getByRole("button").nth(1)).toBeVisible();
+  expect(await dialog.evaluate((element) => {
+    const boxes = [...element.querySelectorAll("button, select")].filter((control) => control.checkVisibility()).map((control) => control.getBoundingClientRect());
+    return boxes.flatMap((one, index) => boxes.slice(index + 1)).length > 0 && boxes.every((one, index) => boxes.slice(index + 1)
+      .every((other) => other.left - one.right >= 4 || one.left - other.right >= 4 || other.top - one.bottom >= 4 || one.top - other.bottom >= 4));
+  })).toBe(true);
 });
