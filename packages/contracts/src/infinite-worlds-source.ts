@@ -20,7 +20,7 @@ export const USED_WORLD_FIELDS = new Set([
   "firstInput", "objective", "possibleCharacters", "triggerEvents", "victoryCondition", "defeatCondition"
 ]);
 export const USED_CHARACTER_FIELDS = new Set(["name", "description", "skills", "initialTrackedItemValues", "portraitPromptDetails"]);
-const USED_TRIGGER_FIELDS = new Set(["name", "title", "triggerOnStartOfGame", "triggerConditions", "triggerEffects", "effect", "instructions", "data"]);
+export const USED_TRIGGER_FIELDS = new Set(["name", "title", "triggerOnStartOfGame", "triggerConditions", "triggerEffects", "effect", "instructions", "data"]);
 
 /** Known fields that are only stored. A null label means the preview has nothing useful to say about the field. */
 const KEPT_WORLD_FIELDS = new Map<string, string | null>([

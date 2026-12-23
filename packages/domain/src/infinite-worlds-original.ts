@@ -1,5 +1,5 @@
 import { withoutSensitiveKeys } from "../../contracts/src/sensitive-keys.js";
-import { INFINITE_WORLDS_SOURCE_DOCUMENT_ID, infiniteWorldsUnusedEntries, USED_CHARACTER_FIELDS, USED_WORLD_FIELDS, type InfiniteWorldsOriginal } from "../../contracts/src/infinite-worlds-source.js";
+import { INFINITE_WORLDS_SOURCE_DOCUMENT_ID, infiniteWorldsUnusedEntries, USED_CHARACTER_FIELDS, USED_TRIGGER_FIELDS, USED_WORLD_FIELDS, type InfiniteWorldsOriginal } from "../../contracts/src/infinite-worlds-source.js";
 import { sourceIntakeTextSchema } from "../../contracts/src/source-authoring.js";
 import type { WorldSourceMaterial } from "../../contracts/src/world-library.js";
 import { fitText } from "./infinite-worlds-mapping.js";
@@ -39,11 +39,18 @@ function plainAddresses(value: unknown): unknown {
   }
 }
 
+/** Holds every part that `infiniteWorldsUnusedEntries` names, because the preview says that those parts are kept. */
 function unusedParts(source: JsonObject): JsonObject {
-  const rest = Object.fromEntries(Object.entries(source).filter(([key]) => !USED_WORLD_FIELDS.has(key)));
-  const characters = (Array.isArray(source.possibleCharacters) ? source.possibleCharacters : []).map((entry) =>
-    Object.fromEntries(Object.entries(object(entry)).filter(([key]) => key === "name" || key === "portraitPromptDetails" || !USED_CHARACTER_FIELDS.has(key))));
-  return { ...rest, possibleCharacters: characters };
+  // The names stay, so that the editors can say which character or trigger holds a field.
+  const unusedRows = (value: unknown, used: ReadonlySet<string>, also: readonly string[]): JsonObject[] => (Array.isArray(value) ? value : [])
+    .map((row) => Object.fromEntries(Object.entries(object(row)).filter(([key]) => also.includes(key) || !used.has(key))));
+  return {
+    ...Object.fromEntries(Object.entries(source).filter(([key]) => !USED_WORLD_FIELDS.has(key))),
+    possibleCharacters: unusedRows(source.possibleCharacters, USED_CHARACTER_FIELDS, ["name", "portraitPromptDetails"]),
+    // The import uses nothing of triggers that are not a list, so those stay whole.
+    triggerEvents: !Array.isArray(source.triggerEvents) ? source.triggerEvents
+      : unusedRows(source.triggerEvents, USED_TRIGGER_FIELDS, ["name", "title"]).filter((row) => Object.keys(row).some((key) => !USED_TRIGGER_FIELDS.has(key)))
+  };
 }
 
 /** Stores the export as the world's source material, which every archive type carries. No prompt builder reads it (ADR 0055). */

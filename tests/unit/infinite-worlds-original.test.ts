@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { worldImportRequestSchema } from "../../packages/contracts/src/world-library.js";
 import { importInfiniteWorldsWorld } from "../../packages/domain/src/infinite-worlds.js";
+import { infiniteWorldsUnusedFields } from "../../packages/domain/src/infinite-worlds-original.js";
 import { selectWorldFictionReferences } from "../../packages/domain/src/world-fiction-reference.js";
 import { validateWorldSourceMaterialForContent } from "../../packages/domain/src/source-authoring.js";
 import { castDiscoveryWorldIdentities } from "../../packages/domain/src/campaign-cast-world-identities.js";
@@ -52,6 +53,23 @@ describe("the stored Infinite Worlds original", () => {
     expect(huge.report.original).toBe("none");
     expect(huge.report.warnings.at(-1)).toBe("The original file is too large to keep with the world. What stories do not use is lost. Shortened or left-out text is lost.");
     expect(worldImportRequestSchema.safeParse({ sourceName: "x.json", worldExport: huge.world }).success).toBe(true);
+  });
+
+  it.each([
+    ["a list of triggers", (trigger: unknown) => [trigger, { name: "Bells", triggerEffects: ["Bells ring."] }], [{ name: "Fog", extraLore: "The fog is breath." }]],
+    // The import reads a list only, so it uses nothing of a single trigger.
+    ["a single trigger", (trigger: unknown) => trigger, { name: "Fog", triggerEffects: ["Fog rises."], extraLore: "The fog is breath." }]
+  ])("still holds every part it names when only the unused parts of a large export fit, with %s", (_label, shape, triggers) => {
+    const source = {
+      ...exportFixture(), background: "Water. ".repeat(30_000),
+      possibleCharacters: [{ name: "Mira Vale", description: "A pilot.", secretName: "Heron" }],
+      triggerEvents: shape({ name: "Fog", triggerEffects: ["Fog rises."], extraLore: "The fog is breath." })
+    };
+    const { report } = imported(source), stored = storedOriginal(source);
+    expect(report.original).toBe("unused_parts");
+    expect(report.unknown).toEqual(["harbourBells", "possibleCharacters.secretName", "triggerEvents.extraLore"]);
+    expect(infiniteWorldsUnusedFields(stored)).toEqual({ kept: report.kept, unknown: report.unknown });
+    expect(stored.triggerEvents).toEqual(triggers);
   });
 
   it("names what was only stored and what was not recognised, without empty values", () => {
