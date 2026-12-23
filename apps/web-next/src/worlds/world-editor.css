@@ -1,0 +1,164 @@
+/* Layout that the world editor, the world creation page and the character workspace share. */
+#main-content.editor-main { padding-bottom: 0; }
+
+.editor-command-row { padding-block: 1.5rem; border-bottom: 1px solid var(--rule-strong); }
+.editor-command-row h1 { max-width: 30ch; font-size: clamp(1.6rem, 3vw, 2.4rem); line-height: 1.1; overflow-wrap: anywhere; }
+.editor-identity { display: grid; gap: 0.35rem; justify-items: start; }
+.editor-identity > a { min-height: var(--control-min-height); align-content: center; color: var(--accent); text-underline-offset: 3px; }
+.editor-readonly-context { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.5rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+.editor-readonly-context p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; margin: 0; }
+.editor-readonly-context a { display: inline-flex; min-height: var(--control-min-height); align-items: center; color: var(--accent); }
+
+.editor-workspace { display: grid; grid-template-columns: minmax(180px, 0.24fr) minmax(0, 1fr); border-bottom: 1px solid var(--rule-strong); }
+.editor-section-index { position: relative; display: flex; flex-direction: column; border-right: 1px solid var(--rule-strong); }
+.editor-section-index > wa-button { border-bottom: 1px solid var(--rule); }
+.editor-section-index > wa-button::part(button) { min-height: 3.25rem; padding-inline: 1.1rem; justify-content: flex-start; text-align: start; }
+.editor-section-index > wa-button:not([aria-current])::part(button) { color: var(--text-secondary); }
+.editor-section-index > wa-button[aria-current]::part(button) { color: var(--text-primary); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.editor-canvas { display: flex; min-width: 0; min-height: max(24rem, 100dvh - 22rem); flex-direction: column; background: var(--surface-paper); }
+
+.overview-editor { display: flex; flex: 1; flex-direction: column; gap: 1.5rem; padding: clamp(1.25rem, 3vw, 2.5rem); }
+.overview-editor[hidden], .overview-editor > :empty { display: none; }
+.overview-editor > :is(p, ul) { margin: 0; }
+.overview-editor > header { display: grid; gap: 0.6rem; }
+:is(.overview-editor, .editor-load-state, .save-conflict) h2 { margin: 0; font: 600 clamp(1.4rem, 2.4vw, 1.9rem)/1.15 "Literata", Georgia, serif; }
+:is(.overview-editor > header, .editor-load-state, .save-conflict) p { max-width: 65ch; margin: 0; color: var(--text-secondary); line-height: 1.55; }
+
+/* Fields. Short ones stand side by side when there is room. */
+.overview-form, .structured-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 1.5rem; max-width: 70rem; }
+:is(.overview-form, .structured-fields) > * { min-width: 0; }
+:is(.overview-form, .structured-fields) > wa-textarea { grid-column: 1 / -1; }
+.field-error { margin: 0; color: var(--status-error); }
+.field-error:empty { display: none; }
+
+/* What is in the draft, beside the entry that is open. */
+.collection-editor { display: grid; grid-template-columns: minmax(220px, 0.34fr) minmax(0, 1fr); border: 1px solid var(--rule-strong); }
+.collection-toolbar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; min-width: 0; padding: 0.9rem 1rem; border-bottom: 1px solid var(--rule-strong); }
+.collection-toolbar h3 { margin: 0 auto 0 0; }
+:is(.collection-toolbar, .collection-detail) > h3 { font: 600 1.1rem/1.3 "Geologica", sans-serif; overflow-wrap: anywhere; }
+.collection-switches { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.collection-switches:empty { display: none; }
+.collection-master { min-width: 0; max-height: 40rem; overflow: auto; border-right: 1px solid var(--rule-strong); }
+.collection-master > wa-input { padding: 0.9rem 1rem 0.5rem; }
+.collection-master > p { margin: 0; padding: 0.25rem 1rem 0.75rem; color: var(--text-secondary); font-size: 0.9rem; }
+.collection-master :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
+.collection-master li { border-top: 1px solid var(--rule); }
+.collection-master li > wa-button { display: block; }
+.collection-master li > wa-button::part(button) { padding-inline: 1rem; justify-content: flex-start; }
+.collection-master li > wa-button::part(label) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; min-width: 0; text-align: start; overflow-wrap: anywhere; }
+.collection-master li > wa-button[aria-current="true"]::part(button) { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.collection-master [data-roster-list] { border-top: 1px solid var(--rule-strong); }
+.collection-master [data-roster-heading] { margin: 0; padding: 0.9rem 1rem 0.25rem; font: 600 1rem/1.3 "Geologica", sans-serif; }
+.collection-master summary[data-roster-heading] { min-height: var(--control-min-height); cursor: pointer; }
+.collection-master .roster-add { padding: 0 1rem 0.75rem; }
+.collection-master .roster-empty { padding: 0.75rem 1rem; color: var(--text-secondary); }
+:is(.world-roster-badge, .world-roster-flag) { padding: 0 0.4rem; border: 1px solid var(--rule-strong); color: var(--text-secondary); font-size: 0.8rem; }
+.world-roster-note { display: block; padding: 0 1rem 0.6rem; color: var(--text-secondary); font-size: 0.85rem; }
+
+.collection-detail-host { display: grid; align-content: start; gap: 1.25rem; min-width: 0; padding: clamp(1rem, 2vw, 1.75rem); }
+.collection-detail-host > :empty { display: none; }
+.collection-detail { display: grid; gap: 1.25rem; min-width: 0; }
+.collection-detail > :is(h3, p) { margin: 0; }
+.collection-detail > wa-button { justify-self: start; }
+.collection-empty { margin: 0; color: var(--text-secondary); }
+.pending-removals p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin: 0; color: var(--text-secondary); }
+
+[data-publish-checks] { display: grid; gap: 0.5rem; margin-bottom: 1.25rem; padding: 0.75rem 1rem; border: 1px solid var(--rule-strong); }
+[data-publish-checks] p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin: 0; }
+
+.advanced-json { border-top: 1px solid var(--rule); }
+.advanced-json > summary { min-height: var(--control-min-height); align-content: center; color: var(--text-secondary); cursor: pointer; }
+.advanced-json[open] { display: grid; gap: 0.75rem; padding-bottom: 1rem; }
+.advanced-json-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.advanced-json-actions:empty { display: none; }
+[data-section-content] > .advanced-json { margin-top: 1.25rem; }
+[data-section-content] > .advanced-json + .advanced-json { margin-top: 0; }
+
+/* The text file that a world was imported from. */
+.original-file-note { margin: 0; color: var(--text-secondary); }
+.original-file-body { max-height: 50vh; overflow: auto; overflow-wrap: anywhere; }
+.original-file-body h4 { margin: 1rem 0 0.25rem; }
+.original-file-body h4:first-child { margin-top: 0; }
+.original-file-body p { margin: 0; color: var(--text-secondary); line-height: 1.55; white-space: pre-wrap; }
+
+.cover-editor { display: grid; grid-template-columns: minmax(180px, 0.35fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; margin-bottom: 1.5rem; }
+:is(.cover-controls, .cover-prompt) { display: grid; gap: 0.9rem; min-width: 0; }
+.cover-prompt[hidden] { display: none; }
+:is(.cover-controls, .cover-prompt) p { margin: 0; color: var(--text-secondary); }
+:is(.cover-controls, .cover-prompt) p:empty { display: none; }
+.cover-editor > wa-button { justify-self: start; }
+.cover-editor > h3 { margin: 0; font: 600 1.1rem/1.3 "Geologica", sans-serif; }
+.cover-editor > :is(h3, .field-error) { grid-column: 1 / -1; }
+.cover-artwork { position: relative; display: grid; min-height: 160px; place-items: center; overflow: hidden; border: 1px solid var(--rule-strong); background: var(--artwork-fallback); }
+.cover-artwork::after { position: absolute; inset: 0; background: linear-gradient(to bottom, transparent 72%, var(--artwork-overlay)); content: ""; pointer-events: none; }
+.cover-artwork img { width: 100%; height: 220px; object-fit: cover; }
+.cover-artwork p { max-width: 24ch; margin: 0; color: var(--text-secondary); text-align: center; }
+
+.editor-load-state:not(:empty), .save-conflict { display: grid; justify-items: start; gap: 0.75rem; padding: 1.25rem; border: 1px solid var(--rule-strong); background: var(--surface-entry); }
+.save-conflict { margin: 1.25rem; border-color: var(--accent); }
+.save-conflict-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+
+/* The state of the draft and the way to save it, always in sight. */
+.draft-ledger { position: sticky; z-index: 4; bottom: 0; border-top: 1px solid var(--rule-strong); }
+/* Two layers, because the color of an entry lets a little of what is below shine through. */
+.draft-ledger, .stage-actions { background: linear-gradient(var(--surface-entry), var(--surface-entry)), var(--surface-page); }
+.save-announcement { margin: 0; padding: 0.6rem 1.1rem 0; }
+.save-announcement:empty { display: none; }
+.draft-ledger-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; padding: 0.6rem 1.1rem; color: var(--text-secondary); }
+.draft-ledger-summary > :first-child { margin-right: auto; color: var(--text-primary); }
+.draft-ledger-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.4rem 1.5rem; max-height: 40vh; padding: 0.75rem 1.1rem; overflow-y: auto; border-top: 1px solid var(--rule); }
+.draft-ledger-details[hidden] { display: none; }
+.draft-ledger-details p { margin: 0; color: var(--text-secondary); }
+.draft-ledger-details p[data-campaign-issue] { grid-column: 1 / -1; }
+
+/* The last row of each step when something is made in steps. */
+.stage-actions { position: sticky; z-index: 3; bottom: 0; display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem clamp(1.25rem, 3vw, 2.5rem); border-top: 1px solid var(--rule-strong); }
+.overview-editor > .stage-actions { margin: auto calc(clamp(1.25rem, 3vw, 2.5rem) * -1) calc(clamp(1.25rem, 3vw, 2.5rem) * -1); }
+.stage-actions > p { margin: 0 auto 0 0; color: var(--text-secondary); }
+
+/* The steps themselves. A tick follows a step that is done. */
+.editor-section-index [data-stage-state="completed"]:not([aria-current])::part(button) { color: var(--text-primary); }
+.editor-section-index [data-stage-state="completed"]::part(button)::after { margin-left: auto; color: var(--accent); content: "✓"; }
+
+/* Work of the AI assistant that is still running or waits for a decision. */
+.authoring-actions { display: grid; gap: 0.75rem; min-width: 0; margin-block: 1.25rem; padding: 1rem 1.1rem; border: 1px solid var(--rule-strong); background: var(--surface-entry); overflow-wrap: anywhere; }
+.authoring-actions[hidden], .authoring-actions :is(p, ol, div):empty { display: none; }
+.authoring-actions h2 { margin: 0; font: 600 1.1rem/1.3 "Geologica", sans-serif; }
+.authoring-actions p { margin: 0; }
+.authoring-commands { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.authoring-commands[hidden] { display: none; }
+.character-proposals { display: grid; justify-items: start; gap: 0.75rem; min-width: 0; }
+.character-proposals[hidden] { display: none; }
+:is([data-authoring-resume-list], [data-character-jobs]) { display: grid; width: 100%; margin: 0; padding: 0; list-style: none; }
+:is([data-authoring-resume-list], [data-character-jobs]) > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding-block: 0.5rem; border-top: 1px solid var(--rule); }
+.character-proposals a { display: inline-flex; min-height: var(--control-min-height); align-items: center; color: var(--accent); }
+.proposal-confirm { display: flex; flex-wrap: wrap; flex-basis: 100%; gap: 0.75rem; padding: 0.9rem; background: var(--surface-muted); }
+.proposal-confirm p { flex-basis: 100%; }
+:is([data-authoring-comparison], [data-character-comparison]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+[data-authoring-comparison][hidden] { display: none; }
+.authoring-comparison-fields { max-height: 20rem; padding: 0.75rem; overflow: auto; background: var(--surface-muted); }
+.authoring-comparison-fields dt { margin-block-start: 0.75rem; font-weight: 600; }
+.authoring-comparison-fields dd { margin: 0.25rem 0 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  .editor-workspace { grid-template-columns: minmax(0, 1fr); margin-inline: calc(var(--edge) * -1); }
+  .editor-section-index { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--rule-strong); scrollbar-width: thin; }
+  .editor-section-index > wa-button { flex: 0 0 auto; border-right: 1px solid var(--rule); border-bottom: 0; }
+  .editor-section-index > wa-button::part(button) { white-space: nowrap; }
+  .editor-section-index > wa-button[aria-current]::part(button) { box-shadow: inset 0 -3px 0 var(--accent); }
+  .editor-section-index [data-stage-state="completed"]::part(button)::after { margin-left: 0.4rem; }
+  .overview-form, .structured-fields, .collection-editor, .cover-editor { grid-template-columns: minmax(0, 1fr); }
+  .collection-master { max-height: 20rem; border-right: 0; border-bottom: 1px solid var(--rule-strong); }
+  .draft-ledger { margin-inline: calc(var(--edge) * -1); }
+  .draft-ledger-summary { gap: 0.4rem 1rem; }
+  .draft-ledger-summary > :first-child { flex-basis: 100%; }
+  .draft-ledger-summary > [data-ledger-revision] { display: none; }
+  .draft-ledger-summary > [data-ledger-warnings] { margin-right: auto; }
+  .stage-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .stage-actions > p { flex-basis: 100%; }
+}
+
+/* On a low screen a row that stays in sight can cover the field that has the focus. */
+@media (max-height: 500px) {
+  .stage-actions, .draft-ledger { position: static; }
+}

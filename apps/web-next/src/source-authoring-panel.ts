@@ -10,6 +10,8 @@ import { normalizeSourceText, sourceParagraphMap } from "../../../packages/contr
 import type { AuthoringJobView } from "../../../packages/contracts/src/authoring.js";
 import type { AuthoringJobsApi } from "./authoring-jobs-api.js";
 import { createSourceAuthoringApi, SourceAuthoringApiError, type SourceAuthoringApi } from "./source-authoring-api.js";
+import { createButton, createCheckbox, createField, createRadioGroup, createSelect, readCursor, restoreCursor, setSelectOptions, type ButtonControl, type ButtonKind, type ChoiceOption, type SelectControl } from "./ui/controls.js";
+import { createFileField } from "./ui/file-field.js";
 
 export interface SourceAuthoringPanelDependencies {
   api?: SourceAuthoringApi;
@@ -24,8 +26,22 @@ export interface SourceAuthoringPanel {
 }
 
 type ManualDraft = Record<"kind" | "subject" | "predicate" | "value", string>;
+type Disposition = "accepted" | "rejected" | "uncertain";
 type ReviewConflict = { message: string; server: AuthoringJobView | null };
 type IntakePreview = { normalized: string; characters: string[]; paragraphs: SourceAuthoringView["source"]["paragraphs"]; bytes: number; codePoints: number };
+
+const FACT_KINDS = ["character", "location", "faction", "relationship", "rule", "event", "tone"];
+const DISPOSITIONS: readonly ChoiceOption[] = [
+  { value: "accepted", label: "Accept — include in the world draft" },
+  { value: "rejected", label: "Reject — exclude from the world draft" },
+  { value: "uncertain", label: "Uncertain — leave undecided; excluded from the draft" }
+];
+
+/** A name lets the control get the focus back after the panel is drawn again. */
+function named<T extends HTMLElement>(control: T, name: string): T {
+  control.setAttribute("name", name);
+  return control;
+}
 
 function text(document: Document, value: string, tag = "p"): HTMLElement {
   const node = document.createElement(tag);
@@ -95,15 +111,12 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     return `Including ${count} of ${shown.paragraphs.length} paragraphs. ${count < shown.paragraphs.length ? "Later paragraphs will not be extracted." : "The entire source is included."}`;
   }
 
-  function fillBoundaryOptions(select: HTMLSelectElement, shown: IntakePreview): void {
-    select.replaceChildren();
-    for (const paragraph of shown.paragraphs) {
-      const option = document.createElement("option");
-      option.value = paragraph.id;
-      option.selected = boundary === paragraph.id;
-      option.textContent = `${paragraph.id}: ${shown.characters.slice(paragraph.start, paragraph.end).join("").slice(0, 80)}`;
-      select.append(option);
-    }
+  const boundaryOptions = (shown: IntakePreview): ChoiceOption[] => shown.paragraphs.map((paragraph) => ({
+    value: paragraph.id, label: `${paragraph.id}: ${shown.characters.slice(paragraph.start, paragraph.end).join("").slice(0, 80)}`
+  }));
+
+  function button(label: string, name: string, onClick: () => void, kind?: ButtonKind): ButtonControl {
+    return named(createButton(document, label, { onClick, ...(kind ? { kind } : {}) }), name);
   }
 
   function markIntakeChanged(): void {
@@ -112,13 +125,13 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
 
   function refreshIntakePreview(): void {
     const size = host.querySelector<HTMLElement>("[data-source-size]");
-    const select = host.querySelector<HTMLSelectElement>("[data-source-boundary]");
-    const submit = host.querySelector<HTMLButtonElement>("[data-action='submit-source']");
+    const select = host.querySelector<SelectControl>("[data-source-boundary]");
+    const submit = host.querySelector<ButtonControl>("[data-action='submit-source']");
     try {
       const shown = preview();
       updateBoundary(shown);
       if (size) size.textContent = `${name} · ${shown.bytes} bytes · ${shown.codePoints} code points`;
-      if (select) fillBoundaryOptions(select, shown);
+      if (select) setSelectOptions(select, boundaryOptions(shown), boundary);
       const coverage = host.querySelector<HTMLElement>("[data-source-coverage]");
       if (coverage) coverage.textContent = coverageText(shown);
       if (submit) submit.disabled = commandController !== null || (!pendingSubmission && (!rawText.trim() || shown.bytes > MAX_SOURCE_DOCUMENT_BYTES || shown.codePoints > MAX_SOURCE_DOCUMENT_CODE_POINTS || !boundary));
@@ -239,22 +252,21 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     for (const [index, citation] of fact.citations.entries()) {
       const paragraph = view.source.paragraphs.find((item) => item.id === citation.paragraphId);
       const quote = Array.from(view.source.text).slice(citation.start, citation.end).join("");
-      const reveal = document.createElement("button");
-      reveal.type = "button";
-      reveal.textContent = `Show ${citation.paragraphId}`;
       const key = `${fact.id}:${index}`;
       const passage = text(document, `${citation.paragraphId}${paragraph ? ` (${paragraph.start}–${paragraph.end})` : ""}: ${quote}`);
       passage.hidden = !openCitations.has(key);
-      reveal.addEventListener("click", () => {
+      const reveal = button(`Show ${citation.paragraphId}`, `citation.${key}`, () => {
         passage.hidden = !passage.hidden;
+        reveal.setAttribute("aria-expanded", String(!passage.hidden));
         if (passage.hidden) openCitations.delete(key); else openCitations.add(key);
-      });
+      }, "quiet");
+      reveal.setAttribute("aria-expanded", String(!passage.hidden));
       article.append(reveal, passage);
     }
     return article;
   }
 
-  function disposition(review: Pick<SourceFactReview, "acceptedFactIds" | "rejectedFactIds" | "uncertainFactIds">, factId: string): "accepted" | "rejected" | "uncertain" | "not present" {
+  function disposition(review: Pick<SourceFactReview, "acceptedFactIds" | "rejectedFactIds" | "uncertainFactIds">, factId: string): Disposition | "not present" {
     if (review.acceptedFactIds.includes(factId)) return "accepted";
     if (review.rejectedFactIds.includes(factId)) return "rejected";
     if (review.uncertainFactIds.includes(factId)) return "uncertain";
@@ -321,21 +333,14 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     const conflict = document.createElement("section");
     conflict.dataset.sourceReviewConflict = "";
     conflict.append(text(document, reviewConflict.message));
-    const compare = document.createElement("button");
-    compare.type = "button";
+    const compare = button("Compare server review", "conflict.compare", () => { void compareServerReview(); });
     compare.dataset.action = "compare-source-review";
-    compare.textContent = "Compare server review";
     compare.disabled = !authoringJobs || commandController !== null;
-    compare.addEventListener("click", () => { void compareServerReview(); });
     conflict.append(compare);
     if (reviewConflict.server?.kind === "story_source" && reviewConflict.server.source && localReview) {
       const server = reviewConflict.server;
       const comparison = renderReviewComparison(server);
-      const reconcile = document.createElement("button");
-      reconcile.type = "button";
-      reconcile.dataset.action = "reconcile-source-review";
-      reconcile.textContent = `Keep local decisions on revision ${server.revision}`;
-      reconcile.addEventListener("click", () => {
+      const reconcile = button(`Keep local decisions on revision ${server.revision}`, "conflict.reconcile", () => {
         if (!reviewConflict?.server || !localReview) return;
         current = reviewConflict.server;
         localReview = { ...localReview, expectedRevision: current.revision };
@@ -343,11 +348,8 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
         commandStatus = "Local decisions reconciled with the inspected server revision. Save to confirm them.";
         render();
       });
-      const reload = document.createElement("button");
-      reload.type = "button";
-      reload.dataset.action = "reload-source-review";
-      reload.textContent = "Use server decisions";
-      reload.addEventListener("click", () => {
+      reconcile.dataset.action = "reconcile-source-review";
+      const reload = button("Use server decisions", "conflict.reload", () => {
         if (!reviewConflict?.server) return;
         current = reviewConflict.server;
         localReview = null;
@@ -357,6 +359,7 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
         commandStatus = "Server review loaded.";
         render();
       });
+      reload.dataset.action = "reload-source-review";
       comparison.append(reconcile, reload);
       conflict.append(comparison);
     }
@@ -403,29 +406,18 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     renderConflict();
 
     for (const fact of visibleFacts(view)) {
-      const row = document.createElement("label");
-      const disposition = document.createElement("select");
-      disposition.dataset.factDisposition = fact.id;
-      for (const value of ["accepted", "rejected", "uncertain"] as const) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = {
-          accepted: "Accept — include in the world draft",
-          rejected: "Reject — exclude from the world draft",
-          uncertain: "Uncertain — leave undecided; excluded from the draft"
-        }[value];
-        option.selected = value === (localReview.acceptedFactIds.includes(fact.id) ? "accepted" : localReview.rejectedFactIds.includes(fact.id) ? "rejected" : "uncertain");
-        disposition.append(option);
-      }
-      disposition.addEventListener("change", () => {
+      const chosen = disposition(localReview, fact.id);
+      const decision = named(createSelect(document, `${fact.provenance}: ${factLabel(fact)}`, DISPOSITIONS, chosen === "not present" ? "uncertain" : chosen), `fact.${fact.id}`);
+      decision.dataset.factDisposition = fact.id;
+      decision.addEventListener("change", () => {
         const accepted = new Set(localReview!.acceptedFactIds);
         const rejected = new Set(localReview!.rejectedFactIds);
         const uncertain = new Set(localReview!.uncertainFactIds);
         accepted.delete(fact.id); rejected.delete(fact.id); uncertain.delete(fact.id);
-        if (disposition.value === "accepted") accepted.add(fact.id);
-        else if (disposition.value === "rejected") rejected.add(fact.id);
+        if (decision.value === "accepted") accepted.add(fact.id);
+        else if (decision.value === "rejected") rejected.add(fact.id);
         else uncertain.add(fact.id);
-        const identity = disposition.value === "accepted" ? null : removeIdentityFact(fact.id);
+        const identity = decision.value === "accepted" ? null : removeIdentityFact(fact.id);
         markDirty({
           ...localReview!,
           acceptedFactIds: [...accepted], rejectedFactIds: [...rejected], uncertainFactIds: [...uncertain],
@@ -433,8 +425,7 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
         });
         render();
       });
-      row.append(disposition, text(document, `${fact.provenance}: ${factLabel(fact)}`, "span"));
-      host.append(row, renderEvidence(fact, view));
+      host.append(decision, renderEvidence(fact, view));
     }
 
     host.append(text(document, "Group facts about the same character", "h3"));
@@ -450,15 +441,10 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     host.append(summary, text(document, "Save fact selections, then Generate world draft. Saving selections does not create a world."));
     const issue = reviewIssue(view);
     if (issue) host.append(text(document, issue));
-    const save = document.createElement("button");
-    save.type = "button";
-    save.textContent = "Save fact selections";
+    const save = button("Save fact selections", "review.save", () => { void saveReview(); });
     save.dataset.action = "save-source-review";
     save.disabled = !view.extractionComplete || !!issue || !!reviewConflict || commandController !== null;
-    save.addEventListener("click", () => { void saveReview(); });
-    const synthesis = document.createElement("button");
-    synthesis.type = "button";
-    synthesis.textContent = "Generate world draft";
+    const synthesis = button("Generate world draft", "review.generate", () => { void beginSynthesis(); }, "primary");
     synthesis.dataset.action = "generate-source-world";
     const synthesisReason = !view.extractionComplete ? "Wait for extraction to complete before generating a world draft."
       : reviewConflict ? "Resolve the review conflict before generating a world draft."
@@ -474,52 +460,42 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
       synthesis.setAttribute("aria-describedby", reason.id);
       host.append(reason);
     }
-    synthesis.addEventListener("click", () => { void beginSynthesis(); });
-    host.append(save, synthesis);
+    host.append(actions(save, synthesis));
     if (newerIntakeAvailable) appendNewSubmissionAction("Start a new proposal from the source edits made while the earlier submission was pending.");
     for (const stage of stages.filter((stage) => stage.status === "recoverable" || stage.status === "failed")) {
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.textContent = `Retry ${stage.key}`;
+      const retry = button(`Retry ${stage.key}`, `retry.${stage.id}`, () => { void retryStage(stage.id); });
       retry.dataset.retryStageId = stage.id;
       retry.disabled = commandController !== null;
-      retry.addEventListener("click", () => { void retryStage(stage.id); });
-      host.append(retry);
+      host.append(actions(retry));
     }
     if (current!.result && current!.canApply) host.append(text(document, "World draft ready. Choose Review available results, edit unknown fields, then explicitly create the world."));
   }
 
+  function actions(...buttons: ButtonControl[]): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "source-actions";
+    row.append(...buttons);
+    return row;
+  }
+
   function renderManualForm(): void {
     const manualForm = document.createElement("fieldset");
-    manualForm.append(text(document, "Add a manual fact", "legend"));
-    const controls = new Map<keyof ManualDraft, HTMLInputElement | HTMLSelectElement>();
-    for (const field of ["kind", "subject", "predicate", "value"] as const) {
-      const control = field === "kind" ? document.createElement("select") : document.createElement("input");
-      control.name = `manual.${field}`;
-      if (field === "kind") {
-        for (const kind of ["character", "location", "faction", "relationship", "rule", "event", "tone"]) {
-          const option = document.createElement("option");
-          option.value = kind; option.textContent = kind; option.selected = manualDraft.kind === kind;
-          control.append(option);
-        }
-      } else control.value = manualDraft[field];
-      control.addEventListener(field === "kind" ? "change" : "input", () => { manualDraft[field] = control.value; });
-      const label = text(document, field, "label"); label.append(control); manualForm.append(label); controls.set(field, control);
-    }
-    const add = document.createElement("button");
-    add.type = "button"; add.textContent = "Add manual fact";
-    add.addEventListener("click", () => {
-      const kind = controls.get("kind")!.value;
-      const subject = controls.get("subject")!.value.trim();
-      const predicate = controls.get("predicate")!.value.trim();
-      const value = controls.get("value")!.value.trim();
-      if (!subject || !predicate || !value || !["character", "location", "faction", "relationship", "rule", "event", "tone"].includes(kind)) return;
-      const fact: SourceFactReview["manualFacts"][number] = { id: `manual:${crypto.randomUUID()}`, kind: kind as SourceFact["kind"], subject, predicate, value, provenance: "manual", citations: [] };
+    const kind = named(createSelect(document, "Kind", FACT_KINDS.map((value) => ({ value, label: value })), manualDraft.kind), "manual.kind");
+    kind.addEventListener("change", () => { manualDraft.kind = kind.value ?? ""; });
+    const fields = (["subject", "predicate", "value"] as const).map((key) => {
+      const field = named(createField(document, key[0]!.toUpperCase() + key.slice(1), { value: manualDraft[key] }), `manual.${key}`);
+      field.addEventListener("input", () => { manualDraft[key] = field.value; });
+      return field;
+    });
+    const add = button("Add manual fact", "manual.add", () => {
+      const subject = manualDraft.subject.trim(), predicate = manualDraft.predicate.trim(), value = manualDraft.value.trim();
+      if (!subject || !predicate || !value || !FACT_KINDS.includes(manualDraft.kind)) return;
+      const fact: SourceFactReview["manualFacts"][number] = { id: `manual:${crypto.randomUUID()}`, kind: manualDraft.kind as SourceFact["kind"], subject, predicate, value, provenance: "manual", citations: [] };
       manualDraft.subject = ""; manualDraft.predicate = ""; manualDraft.value = "";
       markDirty({ ...localReview!, manualFacts: [...localReview!.manualFacts, fact], acceptedFactIds: [...localReview!.acceptedFactIds, fact.id] });
       render();
     });
-    manualForm.append(add);
+    manualForm.append(text(document, "Add a manual fact", "legend"), kind, ...fields, actions(add));
     host.append(manualForm);
   }
 
@@ -527,57 +503,44 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     const facts = visibleFacts(view);
     for (const fact of facts.filter((candidate) => candidate.kind === "character" && localReview!.acceptedFactIds.includes(candidate.id))) {
       const membership = localReview!.characterIdentityGroups.find((group) => group.factIds.includes(fact.id));
-      const groupButton = document.createElement("button");
-      groupButton.type = "button"; groupButton.dataset.identityFactId = fact.id;
-      groupButton.textContent = membership ? `Identity confirmed: ${factLabel(fact)}` : `Confirm separate identity: ${factLabel(fact)}`;
-      groupButton.addEventListener("click", () => {
+      const confirm = button(membership ? `Identity confirmed: ${factLabel(fact)}` : `Confirm separate identity: ${factLabel(fact)}`, `identity.${fact.id}`, () => {
         if (localReview!.characterIdentityGroups.some((group) => group.factIds.includes(fact.id))) return;
         markDirty({ ...localReview!, characterIdentityGroups: [...localReview!.characterIdentityGroups, { representativeFactId: fact.id, factIds: [fact.id] }] });
         render();
-      });
-      host.append(groupButton);
+      }, membership ? "quiet" : "secondary");
+      confirm.dataset.identityFactId = fact.id;
+      host.append(actions(confirm));
       if (!membership) continue;
-      const join = document.createElement("select");
-      join.dataset.identityJoin = fact.id;
-      const separate = document.createElement("option");
-      separate.value = ""; separate.textContent = "Keep as a separate identity"; separate.selected = membership.factIds.length === 1;
-      join.append(separate);
+      const joinOptions: ChoiceOption[] = [{ value: "", label: "Keep as a separate identity" }];
       for (const candidate of localReview!.characterIdentityGroups) {
         const representative = facts.find((item) => item.id === candidate.representativeFactId);
-        if (!representative) continue;
-        const option = document.createElement("option");
-        option.value = candidate.representativeFactId;
-        option.selected = candidate === membership && membership.factIds.length > 1;
-        option.textContent = candidate === membership ? `Current identity: ${factLabel(representative)}` : `Same identity as ${factLabel(representative)}`;
-        join.append(option);
+        if (representative) joinOptions.push({ value: candidate.representativeFactId, label: candidate === membership ? `Current identity: ${factLabel(representative)}` : `Same identity as ${factLabel(representative)}` });
       }
+      const join = named(createSelect(document, `Who is this? ${factLabel(fact)}`, joinOptions, membership.factIds.length > 1 ? membership.representativeFactId : ""), `join.${fact.id}`);
+      join.dataset.identityJoin = fact.id;
       join.addEventListener("change", () => { moveIdentityFact(fact.id, join.value || null); render(); });
       host.append(join);
-      const representative = document.createElement("select");
-      representative.dataset.identityRepresentative = fact.id;
-      for (const memberId of membership.factIds) {
+      const representative = named(createSelect(document, "Fact that represents this identity", membership.factIds.flatMap((memberId) => {
         const member = facts.find((candidate) => candidate.id === memberId);
-        if (!member) continue;
-        const option = document.createElement("option");
-        option.value = memberId; option.selected = membership.representativeFactId === memberId; option.textContent = `Representative: ${factLabel(member)}`;
-        representative.append(option);
-      }
+        return member ? [{ value: memberId, label: `Representative: ${factLabel(member)}` }] : [];
+      }), membership.representativeFactId), `representative.${fact.id}`);
+      representative.dataset.identityRepresentative = fact.id;
       representative.addEventListener("change", () => {
-        if (representative.value === membership.representativeFactId) return;
+        const next = representative.value;
+        if (!next || next === membership.representativeFactId) return;
         const groups = localReview!.characterIdentityGroups.map((candidate) => ({ ...candidate, factIds: [...candidate.factIds] }));
         const changed = groups.find((candidate) => candidate.factIds.includes(fact.id));
-        if (!changed || !changed.factIds.includes(representative.value)) return;
+        if (!changed || !changed.factIds.includes(next)) return;
         const selected = new Set(localReview!.selectedCharacterFactIds);
-        if (selected.delete(changed.representativeFactId)) selected.add(representative.value);
-        changed.representativeFactId = representative.value;
+        if (selected.delete(changed.representativeFactId)) selected.add(next);
+        changed.representativeFactId = next;
         markDirty({ ...localReview!, characterIdentityGroups: groups, selectedCharacterFactIds: [...selected] });
         render();
       });
       host.append(representative);
       if (membership.representativeFactId !== fact.id) continue;
-      const roster = document.createElement("input");
-      roster.type = "checkbox"; roster.dataset.rosterRepresentative = fact.id;
-      roster.checked = localReview!.selectedCharacterFactIds.includes(fact.id);
+      const roster = named(createCheckbox(document, `Playable representative: ${factLabel(fact)}`, localReview!.selectedCharacterFactIds.includes(fact.id)), `roster.${fact.id}`);
+      roster.dataset.rosterRepresentative = fact.id;
       roster.disabled = !roster.checked && localReview!.selectedCharacterFactIds.length >= 20;
       roster.addEventListener("change", () => {
         const selected = new Set(localReview!.selectedCharacterFactIds);
@@ -585,21 +548,20 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
         markDirty({ ...localReview!, selectedCharacterFactIds: [...selected] });
         render();
       });
-      const rosterLabel = text(document, `Playable representative: ${factLabel(fact)}`, "label"); rosterLabel.append(roster); host.append(rosterLabel);
+      host.append(roster);
     }
   }
 
   function focusSnapshot() {
-    const active = document.activeElement as HTMLInputElement | HTMLSelectElement | null;
-    if (!active || !host.contains(active) || !active.name) return null;
-    return { name: active.name, start: "selectionStart" in active ? active.selectionStart : null, end: "selectionEnd" in active ? active.selectionEnd : null };
+    const active = document.activeElement as HTMLElement | null, name = active && host.contains(active) ? active.getAttribute("name") : null;
+    return active && name ? { name, cursor: readCursor(active) } : null;
   }
 
   function restoreFocus(snapshot: ReturnType<typeof focusSnapshot>): void {
-    if (!snapshot) return;
-    const control = Array.from(host.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[name]")).find((candidate) => candidate.name === snapshot.name);
-    control?.focus();
-    if (control && "setSelectionRange" in control && snapshot.start !== null && snapshot.end !== null) control.setSelectionRange(snapshot.start, snapshot.end);
+    const control = snapshot && [...host.querySelectorAll<HTMLElement>("[name]")].find((candidate) => candidate.getAttribute("name") === snapshot.name);
+    if (!control) return;
+    control.focus();
+    restoreCursor(control, snapshot.cursor);
   }
 
   function render(): void {
@@ -613,34 +575,35 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     }
     const status = text(document, commandStatus); status.dataset.sourceIntakeStatus = ""; status.setAttribute("role", "status");
     host.append(text(document, "From story or chapter", "h3"), text(document, "Paste a story or select one UTF-8 TXT or Markdown file (1 MiB, 200,000 code points). Faithful extraction is selected by default."), status);
-    const paste = document.createElement("textarea"); paste.rows = 10; paste.dataset.sourceText = ""; paste.value = rawText;
-    paste.addEventListener("input", () => { rawText = paste.value; markIntakeChanged(); refreshIntakePreview(); }); host.append(paste);
-    const file = document.createElement("input"); file.type = "file"; file.accept = ".txt,.md,text/plain,text/markdown"; file.dataset.sourceFile = "";
-    file.addEventListener("change", () => { void readFile(file); }); const fileLabel = text(document, "Source file (TXT or Markdown)", "label"); fileLabel.append(file); host.append(fileLabel);
-    const faithful = document.createElement("input"); faithful.type = "radio"; faithful.name = "sourceMode"; faithful.value = "faithful"; faithful.checked = mode === "faithful"; faithful.addEventListener("change", () => { mode = "faithful"; markIntakeChanged(); });
-    const expand = document.createElement("input"); expand.type = "radio"; expand.name = "sourceMode"; expand.value = "expand"; expand.checked = mode === "expand"; expand.addEventListener("change", () => { mode = "expand"; markIntakeChanged(); });
-    const faithfulLabel = text(document, "Faithful", "label"); faithfulLabel.append(faithful); const expandLabel = text(document, "Allow clearly marked expansion candidates", "label"); expandLabel.append(expand); host.append(faithfulLabel, expandLabel);
+    const paste = named(createField(document, "Story text", { rows: 10, value: rawText }), "source.text"); paste.dataset.sourceText = "";
+    paste.addEventListener("input", () => { rawText = paste.value; markIntakeChanged(); refreshIntakePreview(); });
+    const file = createFileField(document, "Source file (TXT or Markdown)", { accept: ".txt,.md,text/plain,text/markdown", onChoose: (selected) => { void readFile(selected); } });
+    file.input.dataset.sourceFile = "";
+    const extraction = named(createRadioGroup(document, "How to read the text", [
+      { value: "faithful", label: "Faithful", help: "Take only what the text says." },
+      { value: "expand", label: "Allow clearly marked expansion candidates", help: "Also suggest facts that fit the text. They are marked as invented." }
+    ], mode), "source.mode");
+    extraction.addEventListener("change", () => { mode = extraction.value === "expand" ? "expand" : "faithful"; markIntakeChanged(); });
+    host.append(paste, file.element, extraction);
     let nextDraftValid = false;
     try {
       const shown = preview();
       updateBoundary(shown);
       const size = text(document, `${name} · ${shown.bytes} bytes · ${shown.codePoints} code points`); size.dataset.sourceSize = ""; host.append(size);
-      const select = document.createElement("select"); select.dataset.sourceBoundary = "";
-      fillBoundaryOptions(select, shown);
-      select.addEventListener("change", () => { boundary = select.value; boundaryExplicit = true; markIntakeChanged(); refreshIntakePreview(); }); const boundaryLabel = text(document, "Include through paragraph", "label"); boundaryLabel.append(select); host.append(boundaryLabel);
+      const select = named(createSelect(document, "Include through paragraph", boundaryOptions(shown), boundary), "source.boundary"); select.dataset.sourceBoundary = "";
+      select.addEventListener("change", () => { boundary = select.value ?? ""; boundaryExplicit = true; markIntakeChanged(); refreshIntakePreview(); }); host.append(select);
       const coverage = text(document, coverageText(shown)); coverage.dataset.sourceCoverage = ""; coverage.setAttribute("role", "status"); host.append(coverage);
       nextDraftValid = !!rawText.trim() && shown.bytes <= MAX_SOURCE_DOCUMENT_BYTES && shown.codePoints <= MAX_SOURCE_DOCUMENT_CODE_POINTS && !!boundary;
     } catch { host.append(text(document, "Source text cannot contain NUL characters or invalid Unicode.")); }
-    const submit = document.createElement("button"); submit.type = "button"; submit.textContent = pendingSubmission ? "Retry original source submission" : "Extract source facts"; submit.dataset.action = "submit-source";
+    const submit = button(pendingSubmission ? "Retry original source submission" : "Extract source facts", "source.submit", () => { void submitSource(); }, "primary"); submit.dataset.action = "submit-source";
     submit.disabled = commandController !== null || (!pendingSubmission && !nextDraftValid);
-    submit.addEventListener("click", () => { void submitSource(); }); host.append(submit);
+    host.append(actions(submit));
     if (pendingSubmission && intakeGeneration !== pendingSubmissionGeneration) appendNewSubmissionAction("Keep retrying the unchanged original request, or start a new proposal from these edits.");
     restoreFocus(focus);
   }
 
-  async function readFile(file: HTMLInputElement): Promise<void> {
-    const selected = file.files?.[0];
-    if (!selected || disposed) return;
+  async function readFile(selected: File): Promise<void> {
+    if (disposed) return;
     commandStatus = "";
     if (!/\.(txt|md)$/iu.test(selected.name) || selected.size > MAX_SOURCE_DOCUMENT_BYTES) { commandStatus = "Choose one TXT or Markdown file no larger than 1 MiB."; render(); return; }
     try {
@@ -669,13 +632,10 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
 
   function appendNewSubmissionAction(message: string): void {
     host.append(text(document, message));
-    const start = document.createElement("button");
-    start.type = "button";
+    const start = button("Start new proposal from edited source", "source.new", startNewSourceFromEdits);
     start.dataset.action = "new-source-submission";
-    start.textContent = "Start new proposal from edited source";
     start.disabled = commandController !== null;
-    start.addEventListener("click", startNewSourceFromEdits);
-    host.append(start);
+    host.append(actions(start));
   }
 
   function startNewSourceFromEdits(): void {
@@ -825,7 +785,7 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     resume(job) {
       if (disposed || job.kind !== "story_source" || !job.source) return;
       if (job.id === ignoredResumeJobId) return;
-      // Poll notifications must not replace native dropdowns when no data changed.
+      // Poll notifications must not replace open lists when no data changed.
       if (current?.id === job.id && JSON.stringify(current) === JSON.stringify(job)) return;
       if (current && current.id !== job.id) {
         localReview = null; localDirty = false; reviewConflict = null; reviewSaved = false; commandStatus = ""; openCitations.clear();

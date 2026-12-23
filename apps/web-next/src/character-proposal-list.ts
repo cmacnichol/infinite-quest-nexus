@@ -1,18 +1,31 @@
 import type { AuthoringJobListItem } from "../../../packages/contracts/src/authoring";
 import { authoringJobLabel } from "./authoring-job-label";
 import { AuthoringJobsApiError, type AuthoringJobsApi } from "./authoring-jobs-api";
+import { BUTTON_SELECTOR, createButton, type ButtonControl } from "./ui/controls.js";
+
+export interface CharacterProposalList {
+  readonly element: HTMLElement;
+  load(): Promise<void>;
+}
 
 /** The editor opens a recovery link. Recovery itself selects a parent draft in place. */
-export function mountCharacterProposalList(host: HTMLElement, api: AuthoringJobsApi, signal: AbortSignal, options: {
+export function mountCharacterProposalList(document: Document, api: AuthoringJobsApi, signal: AbortSignal, options: {
   select?: (id: string) => void;
   closesEditor?: (id: string) => boolean;
   removed: (id: string) => void;
-}) {
-  const document = host.ownerDocument;
-  const list = host.querySelector<HTMLOListElement>("[data-character-jobs], [data-recovery-list]")!;
-  const more = host.querySelector<HTMLButtonElement>('[data-action="more-character-jobs"]')!;
-  const show = host.querySelector<HTMLButtonElement>('[data-action="list-character-jobs"]')!;
-  const status = host.querySelector<HTMLElement>("[data-proposal-status]")!;
+}): CharacterProposalList {
+  const element = document.createElement("div"), list = document.createElement("ol"), status = document.createElement("p");
+  const show = createButton(document, "Show saved character proposals", { onClick: () => void load(true) });
+  const more = createButton(document, "Load more character proposals", { onClick: () => void load(false) });
+  element.className = "character-proposals";
+  show.dataset.action = "list-character-jobs";
+  more.dataset.action = "more-character-jobs";
+  more.hidden = true;
+  list.dataset.characterJobs = "";
+  status.dataset.proposalStatus = "";
+  status.setAttribute("role", "status");
+  element.append(show, list, status, more);
+
   const listed = new Set<string>();
   let nextCursor: string | undefined;
   let busy = false;
@@ -20,26 +33,23 @@ export function mountCharacterProposalList(host: HTMLElement, api: AuthoringJobs
 
   function setBusy(value: boolean) {
     busy = value;
-    more.disabled = show.disabled = value;
-    for (const button of list.querySelectorAll("button")) button.disabled = value;
+    for (const button of element.querySelectorAll<ButtonControl>(BUTTON_SELECTOR)) button.disabled = value;
+  }
+
+  /** What the player presses to go on with the proposal. A finished one can only be deleted. */
+  function choiceFor(job: AuthoringJobListItem, label: string): HTMLElement {
+    if (job.status === "failed" || job.status === "cancelled") return Object.assign(document.createElement("span"), { textContent: label });
+    if (options.select) return createButton(document, label, { kind: "quiet", onClick: () => options.select!(job.id) });
+    return Object.assign(document.createElement("a"), { textContent: label, href: `/app/characters/resume?authoringJob=${encodeURIComponent(job.id)}` });
   }
 
   function append(job: AuthoringJobListItem) {
     if (job.kind !== "character" || listed.has(job.id) || job.status === "expired" || job.status === "applied") return;
     listed.add(job.id);
-    const row = document.createElement("li");
-    const label = authoringJobLabel(job);
-    const resumable = job.status !== "failed" && job.status !== "cancelled";
-    const choice = document.createElement(resumable ? options.select ? "button" : "a" : "span");
-    choice.textContent = label;
+    const row = document.createElement("li"), label = authoringJobLabel(job), choice = choiceFor(job, label);
     choice.title = job.id;
-    if (resumable && options.select) choice.addEventListener("click", () => options.select?.(job.id));
-    else if (resumable) choice.setAttribute("href", `/app/characters/resume?authoringJob=${encodeURIComponent(job.id)}`);
-
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "proposal-delete";
-    remove.textContent = "Delete";
+    const remove = createButton(document, "Delete", { kind: "danger" });
+    remove.dataset.deleteProposal = "";
     remove.setAttribute("aria-label", `Delete ${label}`);
     remove.addEventListener("click", () => {
       if (busy) return;
@@ -50,13 +60,7 @@ export function mountCharacterProposalList(host: HTMLElement, api: AuthoringJobs
       warning.textContent = "Permanently delete this proposal? Saved characters and worlds will stay unchanged.";
       if (["queued", "running", "cancel_requested"].includes(job.status)) warning.append(" This also cancels generation.");
       if (options.closesEditor?.(job.id)) warning.append(" This closes the current editor and discards its unsaved edits.");
-      const keep = document.createElement("button");
-      keep.type = "button";
-      keep.textContent = "Keep proposal";
-      const confirm = document.createElement("button");
-      confirm.type = "button";
-      confirm.className = "proposal-delete";
-      confirm.textContent = "Delete proposal";
+      const keep = createButton(document, "Keep proposal"), confirm = createButton(document, "Delete proposal", { kind: "danger" });
       closeConfirmation = () => { confirmation.remove(); remove.hidden = false; closeConfirmation = undefined; };
       keep.addEventListener("click", () => { closeConfirmation?.(); remove.focus(); });
       confirm.addEventListener("click", async () => {
@@ -82,7 +86,7 @@ export function mountCharacterProposalList(host: HTMLElement, api: AuthoringJobs
         listed.delete(job.id);
         setBusy(false);
         status.textContent = listed.size || nextCursor ? "Proposal deleted." : "Proposal deleted. No saved character proposals remain.";
-        (neighbor?.querySelector<HTMLElement>(".proposal-delete") ?? (more.hidden ? show : more)).focus();
+        (neighbor?.querySelector<HTMLElement>("[data-delete-proposal]") ?? (more.hidden ? show : more)).focus();
         options.removed(job.id);
       });
       confirmation.append(warning, keep, confirm);
@@ -115,7 +119,5 @@ export function mountCharacterProposalList(host: HTMLElement, api: AuthoringJobs
     }
   }
 
-  show.addEventListener("click", () => void load(true));
-  more.addEventListener("click", () => void load(false));
-  return () => load(true);
+  return { element, load: () => load(true) };
 }

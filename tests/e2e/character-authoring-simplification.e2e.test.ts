@@ -3,6 +3,7 @@ import { characterProfileSchema } from "../../packages/contracts/src/world-libra
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence } from "./helpers/evidence.js";
 import { phoneNightly } from "../helpers/test-scope.js";
+import { tick } from "./helpers/controls.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}`;
 const screenshots = process.env.CAST_SCREENSHOT_ROOT;
@@ -167,10 +168,10 @@ for (const width of [1440, 390]) test(`AI character creation goes from concept t
     return route.fulfill({ json: {} });
   });
   await page.goto(`${origin}/app/characters/simplified`);
-  await expect(page.locator('[name="characterMethod"][value="ai"]')).toBeChecked();
+  await expect(page.locator('wa-radio-group[name="characterMethod"] wa-radio[value="ai"]')).toBeChecked();
   await expect(page.getByRole("button", { name: "Generate character", exact: true })).toBeDisabled();
   await page.evaluate(() => navigator.clipboard.writeText("A patient guide with green eyes"));
-  await page.getByRole("button", { name: "Paste character concept", exact: true }).first().click();
+  await page.getByRole("button", { name: "Paste into the character concept", exact: true }).first().click();
   await expect(page.getByRole("button", { name: "Generate character", exact: true })).toBeEnabled();
   if (screenshots) await captureEvidence(page, { path: `${screenshots}/character-concept-${width}.png`, fullPage: true });
   await page.getByRole("button", { name: "Generate character", exact: true }).click();
@@ -292,19 +293,19 @@ for (const existing of [false, true]) test(`Web-Next Supporting preview preserve
   await page.route("**/app/worlds/new", route => route.fulfill({ contentType: "text/html", body: "<title>Returned to draft</title>" }));
   if (!existing) await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/app/characters/supporting-proof`);
-  if (!existing) { await page.getByRole("radio", { name: "Manual" }).check(); await page.getByRole("button", { name: "Continue", exact: true }).click(); }
+  if (!existing) { await page.getByRole("radio", { name: "Manual" }).click(); await page.getByRole("button", { name: "Continue", exact: true }).click(); }
   else await page.locator('[data-character-stage="identity"]').click();
-  await page.getByLabel("Starts in the story").check();
-  await page.getByLabel("Can start as").uncheck();
+  await page.getByRole("radio", { name: "Starts in the story" }).click();
+  await tick(page.getByRole("checkbox", { name: "Can start as" }), false);
   if (!existing && screenshots) {
     await page.locator("[data-character-placement]").evaluate(element => element.scrollIntoView({ block: "center" }));
     await captureEvidence(page, { path: `${screenshots}/web-next-supporting-generation-390.png` });
   }
   await page.locator('[data-character-stage="method"]').click();
-  await page.locator('[name="characterMethod"][value="ai"]').check();
-  await page.locator('[data-character-prompt="compact"]').fill("A lighthouse guide");
-  page.once("dialog", confirm => confirm.accept());
+  await page.locator('wa-radio-group[name="characterMethod"] wa-radio[value="ai"]').click();
+  await page.locator('[data-prompt="compact"] textarea').fill("A lighthouse guide");
   await page.getByRole("button", { name: "Generate character", exact: true }).click();
+  await page.getByRole("dialog", { name: "Replace what you entered?" }).getByRole("button", { name: "Use the generated character", exact: true }).click();
   await expect(page.locator("[data-character-review]")).toContainText("Guide");
   await expect(page.locator('[data-character-stage="mechanics"]')).toBeHidden();
   expect(requests).toHaveLength(1);

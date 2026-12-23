@@ -17,7 +17,7 @@ photoJourneys({
   },
   async saveWorld(page, role) {
     await page.locator("[data-advanced-disclosure] summary").click();
-    const json = page.locator("[data-advanced-json]"), value = JSON.parse(await json.inputValue()); value.profile.story.role = role;
+    const json = page.locator("[data-advanced-json] textarea"), value = JSON.parse(await json.inputValue()); value.profile.story.role = role;
     await json.fill(JSON.stringify(value)); await page.getByRole("button", { name: "Apply JSON", exact: true }).click(); await page.getByRole("button", { name: /^Save/u }).first().click();
     await expect(page.getByText("Draft saved.")).toBeAttached(); await page.locator('[data-section-target="characters"]').click();
   },

@@ -36,6 +36,7 @@ async function fixture(context: BrowserContext, jobs: AuthoringJobView[]) {
   // The world editor asks for the photo of the open character.
   const photos = createPhotoServer({ provider: false });
   await context.route(/\/api\/v1\/worlds\/.+\/photos$/u, route => route.fulfill({ json: photos.answer("GET", "photos", route.request()).json }));
+  await context.route("**/api/v1/worlds/*/cover-job", route => route.fulfill({ json: null }));
   await context.route("**/api/v1/authoring/**", async route => {
     const request = route.request(); const url = new URL(request.url()); const path = url.pathname.split("/");
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -106,7 +107,7 @@ test("world resume survives refresh and lost storage, reviews partial results an
   await expect(page).toHaveURL(/authoringJob=world-job/);
   await page.reload();
   await page.getByRole("button", { name: "Review available results" }).click();
-  await expect(page.locator('[name="world.title"]')).toHaveValue("Glass Atlas");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Glass Atlas");
   await page.getByRole("button", { name: "Retry character:hero" }).click();
   await expect(page.locator("[data-authoring-resume-status]")).toContainText("running");
   expect(server.commands.filter(command => command === "retry")).toHaveLength(1);
@@ -128,12 +129,12 @@ test("late world results preserve human edits and stage, compare real candidates
   const server = await fixture(context, [initial]); const errors = health(page);
   await page.goto(`${base}/app/worlds/new?authoringJob=world-job`);
   await expect(page.locator("[data-authoring-resume-status]")).toContainText("running");
-  await page.locator('[name="creationMethod"][value="manual"]').check();
+  await page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="manual"]').click();
   await page.getByRole("button", { name: "Continue manually" }).click();
-  await page.locator('[name="world.title"]').fill("Human draft");
+  await page.locator(':is(input, textarea)[name="world.title"]').fill("Human draft");
   const changed = server.store.get("world-job")!; changed.revision += 1; changed.result = content("Late generated draft");
   await expect(page.getByRole("button", { name: "Compare local and generated result" })).toBeVisible();
-  await expect(page.locator('[name="world.title"]')).toHaveValue("Human draft");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Human draft");
   await page.getByRole("button", { name: "Compare local and generated result" }).click();
   await expect(page.locator("[data-authoring-compare-local]")).toContainText("Human draft");
   await expect(page.locator("[data-authoring-compare-remote]")).toContainText("Late generated draft");
@@ -141,7 +142,7 @@ test("late world results preserve human edits and stage, compare real candidates
   await page.getByRole("button", { name: "Cancel proposal" }).click();
   await expect(page.locator("[data-authoring-resume-status]")).toContainText("cancelled");
   await expect(page.getByRole("button", { name: "Review available results" })).toBeHidden();
-  await expect(page.locator('[name="world.title"]')).toHaveValue("Human draft");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Human draft");
 });
 
 test("two world tabs keep a conflicting local review until explicit compare and reload", async ({ page, context }, testInfo) => {
@@ -150,9 +151,9 @@ test("two world tabs keep a conflicting local review until explicit compare and 
   const firstSnapshot = structuredClone(server.store.get("world-job")!); let stale = true;
   await second.route("**/api/v1/authoring/jobs/world-job", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(stale ? firstSnapshot : server.store.get("world-job")) }));
   for (const tab of [page, second]) { await tab.goto(`${base}/app/worlds/new?authoringJob=world-job`); await tab.getByRole("button", { name: "Review available results" }).click(); }
-  await page.locator('[name="world.title"]').fill("First tab saved");
+  await page.locator(':is(input, textarea)[name="world.title"]').fill("First tab saved");
   await expect.poll(() => server.saves()).toBe(1);
-  await second.locator('[name="world.title"]').fill("Second tab local");
+  await second.locator(':is(input, textarea)[name="world.title"]').fill("Second tab local");
   await expect(second.locator("[data-authoring-resume-status]")).toContainText("another tab");
   stale = false;
   await second.getByRole("button", { name: "Compare local and generated result" }).click();
@@ -160,7 +161,7 @@ test("two world tabs keep a conflicting local review until explicit compare and 
   await expect(second.locator("[data-authoring-compare-remote]")).toContainText("First tab saved");
   await evidence(second, testInfo, "world-two-tab-conflict", errors);
   await second.getByRole("button", { name: "Reload server review" }).click();
-  await expect(second.locator('[name="world.title"]')).toHaveValue("First tab saved");
+  await expect(second.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("First tab saved");
   expect(server.saves()).toBe(1);
 });
 
@@ -173,8 +174,8 @@ test("character lost-session recovery explicitly restores parent and returns the
   await page.getByRole("button", { name: "Restore parent draft", exact: true }).click();
   await page.getByRole("button", { name: "Review available results" }).click();
   await page.getByRole("button", { name: "Edit identity", exact: true }).click();
-  await expect(page.locator('[name="candidate.id"]')).toHaveValue("hero");
-  await page.locator('[name="candidate.name"]').fill("Reviewed Ilyra");
+  await expect(page.locator(':is(input, textarea)[name="candidate.id"]')).toHaveValue("hero");
+  await page.locator(':is(input, textarea)[name="candidate.name"]').fill("Reviewed Ilyra");
   await expect.poll(() => server.saves()).toBe(1);
   await evidence(page, testInfo, "character-restored", errors);
   await page.reload();
@@ -211,8 +212,8 @@ test("character actual Generate submits a durable proposal with stable retry ide
   });
   let legacyCalls = 0; await page.route("**/api/v1/worlds/playable-characters/generate-preview", route => { legacyCalls += 1; return route.abort(); });
   await page.goto(`${base}/app/characters/local`);
-  await page.locator('[name="characterMethod"][value="ai"]').check();
-  await page.locator('[data-character-prompt="compact"]').fill("A patient guide");
+  await page.locator('wa-radio-group[name="characterMethod"] wa-radio[value="ai"]').click();
+  await page.locator('[data-prompt="compact"] textarea').fill("A patient guide");
   await page.getByRole("button", { name: "Generate character", exact: true }).click();
   await expect(page.locator("[data-character-generation-status]")).toContainText("failed");
   await page.getByRole("button", { name: "Generate character", exact: true }).click();
@@ -227,12 +228,12 @@ test("capability lookup failure never falls back to synchronous world generation
   await page.route("**/api/v1/authoring/capabilities", route => route.fulfill({ status: 503, body: "unavailable" }));
   await page.route("**/api/v1/worlds/generate-preview", route => { legacyCalls += 1; return route.abort(); });
   await page.goto(`${base}/app/worlds/new`);
-  await page.locator('[name="creationMethod"][value="ai"]').check();
-  await page.locator('[data-concept-prompt="compact"]').fill("Keep my concept");
+  await page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="ai"]').click();
+  await page.locator('[data-prompt="compact"] textarea').fill("Keep my concept");
   await page.getByRole("button", { name: "Generate world draft" }).click();
   await expect(page.locator("[data-generation-status]")).toContainText("availability could not be checked");
   expect(legacyCalls).toBe(0);
-  await expect(page.locator('[data-concept-prompt="compact"]')).toHaveValue("Keep my concept");
+  await expect(page.locator('[data-prompt="compact"] textarea')).toHaveValue("Keep my concept");
   await page.unroute("**/api/v1/authoring/capabilities");
   await page.getByRole("button", { name: "Generate world draft" }).click();
   await expect(page).toHaveURL(/authoringJob=world-job/);
@@ -308,10 +309,10 @@ test(`P28 replays a lost world apply after ${scenario} without legacy creation`,
     await expect(page.locator("[data-authoring-resume-status]")).toContainText("applied");
   } else {
     await page.locator('[data-stage="foundation"]').click();
-    await page.locator('[name="world.title"]').fill("");
-    await expect(page.locator('[name="world.title"]')).toHaveValue("");
+    await page.locator(':is(input, textarea)[name="world.title"]').fill("");
+    await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("");
     await page.locator('[data-stage="review"]').click();
-    await expect(page.locator('[name="world.title"]')).toBeVisible();
+    await expect(page.locator(':is(input, textarea)[name="world.title"]')).toBeVisible();
   }
   const savesBeforeReplay = server.saves();
   await evidence(page, testInfo, `p28-world-${scenario.replaceAll(" ", "-")}-before-retry`, errors);
@@ -340,15 +341,14 @@ test(`P2-F4 normal editor launch preserves parent edits and allows durable apply
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ jobId: "character-job", worldId: existingWorldId, draftRevision: 9, characterId: body.content.id }) });
   });
   await page.goto(`${base}/app/worlds/${existingWorldId}`);
-  if (changedParent) await page.locator('[name="world.title"]').fill("Local parent edit");
+  if (changedParent) await page.locator(':is(input, textarea)[name="world.title"]').fill("Local parent edit");
   await page.locator('[data-section-target="characters"]').click();
-  // A closed Add menu must really be hidden (the stylesheet once overrode [hidden]).
-  for (const list of ["canStartAs", "startsInStory", "availableToStory"]) await expect(page.locator(`[data-roster-menu="${list}"]`)).toBeHidden();
-  await page.locator('[data-action="roster-add"][data-roster-list="canStartAs"]').click();
-  await expect(page.locator('[data-roster-menu="canStartAs"]')).toBeVisible();
-  await page.locator('[data-roster-list="canStartAs"] [data-action="roster-add-option"][data-add-option="concept"]').click();
-  await page.locator('[name="characterMethod"][value="ai"]').check();
-  await page.locator('[data-character-prompt="compact"]').fill("A patient guide");
+  const concept = page.getByRole("menuitem", { name: "From a concept", exact: true });
+  await expect(concept).toHaveCount(0);
+  await page.getByRole("button", { name: "Add to Can start as", exact: true }).click();
+  await concept.click();
+  await page.locator('wa-radio-group[name="characterMethod"] wa-radio[value="ai"]').click();
+  await page.locator('[data-prompt="compact"] textarea').fill("A patient guide");
   await page.getByRole("button", { name: "Generate character", exact: true }).click();
   await page.getByRole("button", { name: "Review available results", exact: true }).click();
   await expect(page.locator("[data-character-review]")).toBeVisible();
@@ -356,14 +356,14 @@ test(`P2-F4 normal editor launch preserves parent edits and allows durable apply
   await expect(page).toHaveURL(/authoringCharacter=character-job/);
   const apply = page.getByRole("button", { name: "Apply reviewed character", exact: true }); await expect(apply).toBeVisible();
   expect(server.applies).toHaveLength(0);
-  await expect(page.locator('[name="world.title"]')).toHaveValue(changedParent ? "Local parent edit" : "Glass Atlas");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue(changedParent ? "Local parent edit" : "Glass Atlas");
   await apply.click();
   if (changedParent) {
     await expect(page.getByText("Save or reload your local draft before applying this reviewed character. Your local edits were not changed.", { exact: true })).toBeVisible();
     expect(server.applies).toHaveLength(0);
   } else {
     await expect.poll(() => server.applies.length).toBe(1);
-    await expect(page.locator('[data-action="save-draft"]')).toBeDisabled();
+    await expect(page.locator('[data-action="save-draft"] button')).toBeDisabled();
   }
   await evidence(page, testInfo, `fresh-editor-${changedParent}`, errors);
 });
@@ -401,26 +401,26 @@ test(`P28 existing-world character ${scenario} preserves reviewed identity and l
   await page.goto(`${base}/app/worlds/${existingWorldId}?authoringCharacter=character-job`);
   const apply = page.getByRole("button", { name: "Apply reviewed character", exact: true });
   await expect(apply).toBeVisible(); expect(bodies).toHaveLength(0);
-  await expect(page.locator('[name="world.title"]')).toHaveValue("Glass Atlas");
-  if (scenario === "unsaved before apply") await page.locator('[name="world.title"]').fill("Unsaved before apply");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Glass Atlas");
+  if (scenario === "unsaved before apply") await page.locator(':is(input, textarea)[name="world.title"]').fill("Unsaved before apply");
   await apply.click();
   if (scenario === "unsaved before apply") {
     await expect(page.locator("main")).toContainText("Save or reload your local draft before applying");
-    expect(bodies).toHaveLength(0); await expect(page.locator('[name="world.title"]')).toHaveValue("Unsaved before apply");
+    expect(bodies).toHaveLength(0); await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Unsaved before apply");
   } else {
     await expect.poll(() => bodies.length).toBe(1);
     expect(bodies[0]).toMatchObject({ expectedRevision: 1, selectedStageIds: ["character-current"], content: character("hero", "Reviewed Ilyra") });
     if (scenario === "lost response with local edits") {
       await expect(page.locator("main")).toContainText("did not confirm whether");
-      await page.locator('[name="world.title"]').fill("Unsaved after response loss");
+      await page.locator(':is(input, textarea)[name="world.title"]').fill("Unsaved after response loss");
       await apply.click(); await expect.poll(() => bodies.length).toBe(2);
       expect(bodies[1]).toEqual(bodies[0]);
       await expect(page.locator("main")).toContainText("Your local edits are still on this page");
-      await expect(page.locator('[name="world.title"]')).toHaveValue("Unsaved after response loss");
+      await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Unsaved after response loss");
     } else if (scenario === "edited during apply") {
-      await page.locator('[name="world.title"]').fill("Typed while apply pending"); release();
+      await page.locator(':is(input, textarea)[name="world.title"]').fill("Typed while apply pending"); release();
       await expect(page.locator("main")).toContainText("Your local edits are still on this page");
-      await expect(page.locator('[name="world.title"]')).toHaveValue("Typed while apply pending");
+      await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Typed while apply pending");
     } else {
       await expect(page.locator("main")).toContainText("Revision 9");
       await page.locator('[data-section-target="characters"]').click();
@@ -462,7 +462,7 @@ test(`P28-F3 fix2 ${scenario} generation saves the current subset only after exp
   await page.goto(`${base}/app/worlds/new?authoringJob=world-job`);
   if (scenario === "live identical") {
     await page.getByRole("button", { name: "Review available results" }).click();
-    await expect(page.locator('[name="world.title"]')).toHaveValue("Human saved review");
+    await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Human saved review");
     server.store.set("world-job", structuredClone(replacement));
   }
   const pollsBeforeReview = polls;
@@ -473,9 +473,9 @@ test(`P28-F3 fix2 ${scenario} generation saves the current subset only after exp
   expect(reviews[0]).toMatchObject({ selectedStageIds: ["current-world"], content: content("Human saved review") });
   const pollsDuringSave = polls;
   await expect.poll(() => polls).toBeGreaterThanOrEqual(pollsDuringSave + 2);
-  await expect(page.locator('[name="world.title"]')).toHaveValue("Human saved review");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Human saved review");
   release(); await expect.poll(() => server.saves()).toBe(1);
-  await page.locator('[name="world.title"]').fill("Human after review");
+  await page.locator(':is(input, textarea)[name="world.title"]').fill("Human after review");
   await expect.poll(() => server.saves()).toBe(2);
   expect(reviews[1]).toMatchObject({ selectedStageIds: ["current-world"], content: content("Human after review") });
   expect(server.store.get("world-job")!.reviewedStageIds).toEqual(["current-world"]);
@@ -486,7 +486,7 @@ test(`P28-F3 fix2 ${scenario} generation saves the current subset only after exp
   expect(server.applies[0]).toMatchObject({ selectedStageIds: ["current-world"], content: content("Human after review") });
   expect(legacyCreates).toBe(0);
   await expect(page).toHaveURL(new RegExp(`/app/worlds/${existingWorldId}`));
-  await expect(page.locator('[name="world.title"]')).toHaveValue("Human after review");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Human after review");
   await evidence(page, testInfo, `p28-fix2-${scenario.replaceAll(" ", "-")}-applied`, errors);
 });
 }
@@ -521,7 +521,7 @@ test("P28-F3 fix3 explicit review survives a historical autosave started before 
   try {
     await page.goto(`${base}/app/worlds/new?authoringJob=world-job`);
     await page.getByRole("button", { name: "Review available results" }).click();
-    await page.locator('[name="world.title"]').fill("Human before replacement");
+    await page.locator(':is(input, textarea)[name="world.title"]').fill("Human before replacement");
     await expect.poll(() => reviews.length).toBe(1);
     const saved = server.store.get(initial.id)!;
     if (saved.kind !== "world_concept") throw new Error("Expected world fixture");
@@ -534,7 +534,7 @@ test("P28-F3 fix3 explicit review survives a historical autosave started before 
     await page.getByRole("button", { name: "Review available results" }).click();
     const duringSave = polls; await expect.poll(() => polls).toBeGreaterThanOrEqual(duringSave + 2);
     expect(reviews).toHaveLength(1);
-    await expect(page.locator('[name="world.title"]')).toHaveValue("Human before replacement");
+    await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Human before replacement");
     release(); await expect.poll(() => reviews.length).toBe(2);
     await expect.poll(() => server.saves()).toBe(1);
     expect(reviews[1]).toMatchObject({ expectedRevision: 3, selectedStageIds: ["current-world"], content: content("Human before replacement") });
@@ -546,7 +546,7 @@ test("P28-F3 fix3 explicit review survives a historical autosave started before 
     expect(server.applies[0]).toMatchObject({ expectedRevision: 4, selectedStageIds: ["current-world"], content: content("Human before replacement") });
     expect(legacyCreates).toBe(0);
     await expect(page).toHaveURL(new RegExp(`/app/worlds/${existingWorldId}`));
-    await expect(page.locator('[name="world.title"]')).toHaveValue("Human before replacement");
+    await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Human before replacement");
     await evidence(page, testInfo, "p28-fix3-pending-historical-save-applied", errors);
   } finally { release(); }
 });
@@ -559,11 +559,11 @@ test("P27-F1 repeated world polls keep the new generation available for explicit
   await page.getByRole("button", { name: "Review available results" }).click();
   const newer = server.store.get("world-job")!; newer.revision = 2; newer.result = content("New generated review");
   await expect.poll(() => newerPolls).toBeGreaterThanOrEqual(3);
-  await expect(page.locator('[name="world.title"]')).toHaveValue("Earlier review");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Earlier review");
   await page.getByRole("button", { name: "Compare local and generated result" }).click();
   await expect(page.locator("[data-authoring-compare-remote]")).toContainText("New generated review");
   await page.getByRole("button", { name: "Review available results" }).click();
-  await expect(page.locator('[name="world.title"]')).toHaveValue("New generated review");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("New generated review");
   await expect.poll(() => server.saves()).toBe(1);
   await evidence(page, testInfo, "pending-generation-adopted", errors);
 });
@@ -580,13 +580,13 @@ test("P27-F2 applied JSON and collection remove and undo are restored from the s
   await page.reload(); await resume();
   await expect(page.locator("[data-collection-row]")).toContainText("Observatory");
   await page.locator('[data-action="continue-stage"]').click();
-  await page.locator("details").filter({ has: page.locator("[data-defaults-json]") }).locator("summary").click();
-  await page.locator("[data-defaults-json]").fill('{"difficulty":"heroic"}');
+  await page.locator("details").filter({ has: page.locator("[data-defaults-json] textarea") }).locator("summary").click();
+  await page.locator("[data-defaults-json] textarea").fill('{"difficulty":"heroic"}');
   await page.locator('[data-action="apply-defaults-json"]').click();
   await expect.poll(() => server.saves()).toBe(3);
   await page.reload(); await resume(); await page.locator('[data-action="continue-stage"]').click();
-  await page.locator("details").filter({ has: page.locator("[data-defaults-json]") }).locator("summary").click();
-  await expect(page.locator("[data-defaults-json]")).toHaveValue(/heroic/);
+  await page.locator("details").filter({ has: page.locator("[data-defaults-json] textarea") }).locator("summary").click();
+  await expect(page.locator("[data-defaults-json] textarea")).toHaveValue(/heroic/);
   await evidence(page, testInfo, "authored-json-restored", errors);
   await page.locator('[data-stage="canon"]').click();
   await page.locator('[data-action="remove-item"]').click();
@@ -607,7 +607,7 @@ test("P27-F3 a delayed save response keeps a later observed conflict and explici
   });
   await page.goto(`${base}/app/worlds/new?authoringJob=world-job`);
   await page.getByRole("button", { name: "Review available results" }).click();
-  await page.locator('[name="world.title"]').fill("Local delayed review");
+  await page.locator(':is(input, textarea)[name="world.title"]').fill("Local delayed review");
   await expect.poll(() => requested).toBe(true);
   if (job.kind !== "world_concept") throw new Error("Expected a world fixture");
   server.store.set(job.id, { ...job, revision: 3, reviewedContent: content("Later other review") });
@@ -620,7 +620,7 @@ test("P27-F3 a delayed save response keeps a later observed conflict and explici
   await expect(page.locator("[data-authoring-resume-status]")).toContainText("another tab");
   await evidence(page, testInfo, "delayed-save-conflict", errors);
   await page.getByRole("button", { name: "Reload server review" }).click();
-  await expect(page.locator('[name="world.title"]')).toHaveValue("Later other review");
+  await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue("Later other review");
 });
 
 test("delete a failed character proposal and remove a selected proposal from recovery", async ({ page, context }, testInfo) => {

@@ -22,6 +22,7 @@ import type {
   WorldCreationCharacterHandoffPointer,
   WorldCreationCharacterHandoffPointerStore
 } from "../../apps/web-next/src/world-creation-character-roster.js";
+import { installDialogs, pressEscape } from "../helpers/dialogs.js";
 
 const createdWorld = {
   id: "22222222-2222-4222-8222-222222222222",
@@ -202,19 +203,11 @@ function creationFixture() {
   });
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) throw new Error("Creation fixture is missing.");
+  installDialogs(document as unknown as Document);
   window.HTMLElement.prototype.focus = function focus() {
     Object.defineProperty(document, "activeElement", { configurable: true, value: this });
   };
   return { document, root, window };
-}
-
-function keyboardEvent(window: Window, key: string, shiftKey = false): Event {
-  const event = new window.Event("keydown", { bubbles: true, cancelable: true });
-  Object.defineProperties(event, {
-    key: { value: key },
-    shiftKey: { value: shiftKey }
-  });
-  return event;
 }
 
 async function settle(): Promise<void> {
@@ -232,19 +225,24 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function chooseMethod(document: Document, window: Window, method: "manual" | "ai"): void {
-  const control = document.querySelector<HTMLInputElement>(`[name="creationMethod"][value="${method}"]`);
-  if (!control) throw new Error(`The ${method} creation method is missing.`);
-  control.checked = true;
-  control.dispatchEvent(new window.Event("change", { bubbles: true }));
+/** Picks a radio button. */
+function choose(document: Document, window: Window, name: string, value: string): void {
+  const group = document.querySelector<HTMLInputElement>(`wa-radio-group[name="${name}"]`);
+  if (!group?.querySelector(`wa-radio[value="${value}"]`)) throw new Error(`The choice ${name} = ${value} is missing.`);
+  group.value = value;
+  group.dispatchEvent(new window.Event("change", { bubbles: true }));
+}
+
+function chooseMethod(document: Document, window: Window, method: "manual" | "ai" | "source"): void {
+  choose(document, window, "creationMethod", method);
 }
 
 function enterConcept(document: Document, window: Window, concept: string): void {
-  const prompt = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]');
-  if (!prompt) throw new Error("The concept prompt is missing.");
-  prompt.value = concept;
-  prompt.dispatchEvent(new window.Event("input", { bubbles: true }));
+  inputValue(document, window, '[data-prompt="compact"]', concept);
 }
+
+/** The words of an element, without those that only a screen reader reads out. */
+const labelOf = (element: Element | null) => element?.getAttribute("aria-label") ?? element?.textContent?.trim();
 
 function inputValue(document: Document, window: Window, selector: string, value: string): void {
   const control = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
@@ -284,7 +282,7 @@ function reviewedState(method: "manual" | "ai" = "manual"): WorldCreationState {
 }
 
 describe("World Creation Method stage", () => {
-  it("renders the shared shell, theme control, stage context, and three compact radio controls", () => {
+  it("renders the shared shell, theme control, stage context, and three creation methods", () => {
     const { document, root } = creationFixture();
 
     mountWorldCreationPage(root, { generateWorldPreview: vi.fn().mockResolvedValue(generatedPreview) });
@@ -293,11 +291,9 @@ describe("World Creation Method stage", () => {
     expect(document.querySelector('[data-page="world-creation"] a[href="/app/worlds"]')?.textContent).toContain("World Library");
     expect(document.querySelector(".theme-toggle")).not.toBeNull();
     expect(document.querySelector('[data-creation-stage="method"]')).not.toBeNull();
-    const methods = [...document.querySelectorAll<HTMLElement>(".creation-method-control")];
-    expect(methods).toHaveLength(3);
-    expect(methods.every((method) => method.querySelector('input[type="radio"][name="creationMethod"]'))).toBe(true);
-    expect(methods.every((method) => !method.matches("article, .card") && !method.querySelector("p"))).toBe(true);
-    expect(methods.every((method) => !method.hasAttribute("data-control-size"))).toBe(true);
+    const methods = document.querySelector('wa-radio-group[name="creationMethod"]');
+    expect(methods?.getAttribute("label")).toBe("Creation method");
+    expect([...methods?.querySelectorAll("wa-radio") ?? []].map(labelOf)).toEqual(["Manual", "AI-assisted", "From story or chapter"]);
   });
 
   it("shows AI prompt authoring only for AI and lets Manual continue to Foundation without generation", () => {
@@ -305,18 +301,13 @@ describe("World Creation Method stage", () => {
     const generateWorldPreview = vi.fn().mockResolvedValue(generatedPreview);
     mountWorldCreationPage(root, { generateWorldPreview });
 
-    const ai = document.querySelector<HTMLInputElement>('[name="creationMethod"][value="ai"]');
-    const manual = document.querySelector<HTMLInputElement>('[name="creationMethod"][value="manual"]');
-    if (!ai || !manual) throw new Error("Method controls missing.");
     expect(document.querySelector('[data-ai-prompt]')?.hasAttribute("hidden")).toBe(true);
 
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "ai");
     expect(document.querySelector('[data-ai-prompt]')?.hasAttribute("hidden")).toBe(false);
     expect(document.querySelector<HTMLButtonElement>('[data-action="generate-world"]')?.disabled).toBe(true);
 
-    manual.checked = true;
-    manual.dispatchEvent(new window.Event("change", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "manual");
     expect(document.querySelector('[data-ai-prompt]')?.hasAttribute("hidden")).toBe(true);
     const continueManual = document.querySelector<HTMLButtonElement>('[data-action="continue-manual"]');
     expect(continueManual?.disabled).toBe(false);
@@ -327,7 +318,7 @@ describe("World Creation Method stage", () => {
     expect(document.querySelector<HTMLElement>('[data-foundation-stage]')?.hidden).toBe(false);
     expect(document.querySelector('[data-foundation-stage] h2')?.textContent).toBe("Foundation");
     expect(document.querySelector('[data-stage="foundation"]')?.getAttribute("aria-current")).toBe("step");
-    expect(document.querySelector('[data-stage="foundation"]')?.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('[data-stage="foundation"]')?.disabled).toBe(false);
     expect(document.querySelector('[data-stage="method"]')?.hasAttribute("aria-current")).toBe(false);
     expect(generateWorldPreview).not.toHaveBeenCalled();
   });
@@ -336,8 +327,8 @@ describe("World Creation Method stage", () => {
     const { document, root } = creationFixture();
     mountWorldCreationPage(root);
 
-    const prompt = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]');
-    expect(prompt?.placeholder).toBe("Describe your world concept");
+    const prompt = document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]');
+    expect(prompt?.getAttribute("placeholder")).toBe("Describe your world concept");
     expect(root.textContent).not.toContain("A glass city follows a migrating star");
   });
 
@@ -345,16 +336,14 @@ describe("World Creation Method stage", () => {
     const { document, root, window } = creationFixture();
     const generateWorldPreview = vi.fn().mockResolvedValue(generatedPreview);
     mountWorldCreationPage(root, { generateWorldPreview });
-    const ai = document.querySelector<HTMLInputElement>('[name="creationMethod"][value="ai"]');
-    ai!.checked = true;
-    ai!.dispatchEvent(new window.Event("change", { bubbles: true }));
-    const compact = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]');
+    chooseMethod(document, window as unknown as Window, "ai");
+    const compact = document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]');
     if (!compact) throw new Error("Compact prompt missing.");
 
     compact.value = "A glass city follows a migrating star.";
     compact.dispatchEvent(new window.Event("input", { bubbles: true }));
     document.querySelector<HTMLButtonElement>('[data-action="expand-prompt"]')?.click();
-    const expanded = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="expanded"]');
+    const expanded = document.querySelector<HTMLTextAreaElement>('[data-prompt="expanded"]');
     if (!expanded) throw new Error("Expanded prompt missing.");
     expect(expanded.value).toBe(compact.value);
 
@@ -365,56 +354,29 @@ describe("World Creation Method stage", () => {
     expect(generateWorldPreview).not.toHaveBeenCalled();
   });
 
-  it("uses authored SVG prompt controls with accessible names", () => {
-    const { document, root } = creationFixture();
-    mountWorldCreationPage(root, { generateWorldPreview: vi.fn().mockResolvedValue(generatedPreview) });
-
-    for (const action of ["copy-prompt", "paste-prompt", "expand-prompt", "close-prompt-dialog"]) {
-      const control = document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
-      expect(control, action).not.toBeNull();
-      expect(control?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-      expect(control?.getAttribute("aria-label") || control?.textContent?.trim()).toBeTruthy();
-      expect(control?.textContent).not.toMatch(/[📋📄⛶✕]/u);
-    }
-  });
-
-  it("traps dialog focus and closes on Escape while restoring focus to Expand", () => {
+  it("closes the larger prompt window on Escape and when the generated draft opens the next step", async () => {
     const { document, root, window } = creationFixture();
-    mountWorldCreationPage(root, { generateWorldPreview: vi.fn().mockResolvedValue(generatedPreview) });
+    const preview = deferred<typeof generatedPreview>();
+    mountWorldCreationPage(root, { generateWorldPreview: () => preview.promise, loadWorldGenerationProgress: vi.fn() });
+    chooseMethod(document, window as unknown as Window, "ai");
+    enterConcept(document, window as unknown as Window, "A glass city");
     const expand = document.querySelector<HTMLButtonElement>('[data-action="expand-prompt"]');
-    if (!expand) throw new Error("Expand action missing.");
-    expand.focus();
+    const expanded = document.querySelector<HTMLTextAreaElement>('[data-prompt="expanded"]');
+    const dialog = expanded?.closest("dialog");
+    if (!expand || !expanded || !dialog) throw new Error("Dialog fixture incomplete.");
+
     expand.click();
-    const dialog = document.querySelector<HTMLElement>('[data-prompt-dialog]');
-    const close = document.querySelector<HTMLButtonElement>('[data-action="close-prompt-dialog"]');
-    const expanded = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="expanded"]');
-    if (!dialog || !close || !expanded) throw new Error("Dialog fixture incomplete.");
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(expanded);
+    pressEscape(dialog);
+    expect(dialog.open).toBe(false);
 
-    expect(dialog.getAttribute("role")).toBe("dialog");
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    expect(dialog.hasAttribute("open")).toBe(true);
-    expect(dialog.contains(document.activeElement)).toBe(true);
-
-    const lastDialogControl = dialog.querySelectorAll<HTMLButtonElement>("button").item(2);
-    const backgroundControl = document.querySelector<HTMLButtonElement>(".theme-toggle");
-    if (!lastDialogControl || !backgroundControl) throw new Error("Dialog focus fixture incomplete.");
-    backgroundControl.focus();
-    backgroundControl.dispatchEvent(keyboardEvent(window as unknown as Window, "Tab"));
-    expect(document.activeElement).toBe(close);
-    backgroundControl.focus();
-    backgroundControl.dispatchEvent(keyboardEvent(window as unknown as Window, "Tab", true));
-    expect(document.activeElement).toBe(lastDialogControl);
-
-    lastDialogControl.focus();
-    lastDialogControl.dispatchEvent(keyboardEvent(window as unknown as Window, "Tab"));
-    expect(document.activeElement).toBe(close);
-    close.focus();
-    close.dispatchEvent(keyboardEvent(window as unknown as Window, "Tab", true));
-    expect(document.activeElement).toBe(lastDialogControl);
-
-    dialog.dispatchEvent(keyboardEvent(window as unknown as Window, "Escape"));
-    expect(dialog.hasAttribute("open")).toBe(false);
-    expect(document.activeElement).toBe(expand);
+    document.querySelector<HTMLButtonElement>('[data-action="generate-world"]')?.click();
+    expand.click();
+    preview.resolve(generatedPreview);
+    await settle();
+    expect(document.querySelector('[data-creation-stage="foundation"]')).not.toBeNull();
+    expect(dialog.open).toBe(false);
   });
 
   it("copies the single prompt value, reports success or failure, and preserves typing focus", async () => {
@@ -424,7 +386,7 @@ describe("World Creation Method stage", () => {
       generateWorldPreview: vi.fn().mockResolvedValue(generatedPreview),
       writeClipboardText
     });
-    const compact = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]');
+    const compact = document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]');
     if (!compact) throw new Error("Compact prompt missing.");
     compact.value = "A city of glass.";
     compact.dispatchEvent(new window.Event("input", { bubbles: true }));
@@ -433,21 +395,16 @@ describe("World Creation Method stage", () => {
     document.querySelector<HTMLButtonElement>('[data-action="copy-prompt"]')?.click();
     await settle();
     expect(writeClipboardText).toHaveBeenLastCalledWith("A city of glass.");
-    expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("Copied");
+    expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("copied");
     expect(document.activeElement).toBe(compact);
 
     document.querySelector<HTMLButtonElement>('[data-action="copy-prompt"]')?.click();
     await settle();
-    expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("could not copy");
+    expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("did not allow copying");
     expect(document.activeElement).toBe(compact);
   });
 
-  it.each([
-    ["pointer", "success"],
-    ["pointer", "failure"],
-    ["keyboard", "success"],
-    ["keyboard", "failure"]
-  ] as const)("never moves focus from the Copy button after %s %s", async (activation, outcome) => {
+  it.each(["success", "failure"] as const)("never moves focus from the Copy button after %s", async (outcome) => {
     const { document, root, window } = creationFixture();
     const pendingCopy = deferred<void>();
     mountWorldCreationPage(root, {
@@ -458,9 +415,6 @@ describe("World Creation Method stage", () => {
     const copy = document.querySelector<HTMLButtonElement>('[data-action="copy-prompt"]');
     if (!copy) throw new Error("Copy action missing.");
     copy.focus();
-    if (activation === "keyboard") {
-      copy.dispatchEvent(keyboardEvent(window as unknown as Window, "Enter"));
-    }
     copy.click();
 
     if (outcome === "success") pendingCopy.resolve();
@@ -479,7 +433,7 @@ describe("World Creation Method stage", () => {
       writeClipboardText: () => pendingCopy.promise,
       readClipboardText: () => pendingPaste.promise
     });
-    const compact = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]');
+    const compact = document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]');
     const backgroundControl = document.querySelector<HTMLButtonElement>(".theme-toggle");
     if (!compact || !backgroundControl) throw new Error("Clipboard focus fixture incomplete.");
     compact.value = "A glass city";
@@ -512,7 +466,7 @@ describe("World Creation Method stage", () => {
       writeClipboardText: () => pendingCopy.promise,
       readClipboardText: () => pendingPaste.promise
     });
-    const compact = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]');
+    const compact = document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]');
     const backgroundControl = document.querySelector<HTMLButtonElement>(".theme-toggle");
     if (!compact || !backgroundControl) throw new Error("Clipboard focus fixture incomplete.");
     compact.focus();
@@ -538,7 +492,7 @@ describe("World Creation Method stage", () => {
       generateWorldPreview: vi.fn().mockResolvedValue(generatedPreview),
       readClipboardText
     });
-    const compact = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]');
+    const compact = document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]');
     if (!compact) throw new Error("Compact prompt missing.");
     compact.value = "A glass city";
     compact.selectionStart = 2;
@@ -548,14 +502,13 @@ describe("World Creation Method stage", () => {
     document.querySelector<HTMLButtonElement>('[data-action="paste-prompt"]')?.click();
     await settle();
     expect(compact.value).toBe("A bright city");
-    expect(compact.selectionStart).toBe(9);
     expect(document.activeElement).toBe(compact);
-    expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("Pasted");
+    expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("pasted");
 
     document.querySelector<HTMLButtonElement>('[data-action="paste-prompt"]')?.click();
     await settle();
     expect(compact.value).toBe("A bright city");
-    expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("permission");
+    expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("did not allow pasting");
     expect(document.activeElement).toBe(compact);
   });
 
@@ -565,13 +518,8 @@ describe("World Creation Method stage", () => {
       new WorldCreationApiError("unavailable", "Text provider unavailable.", 503)
     );
     mountWorldCreationPage(root, { generateWorldPreview });
-    const ai = document.querySelector<HTMLInputElement>('[name="creationMethod"][value="ai"]');
-    const compact = document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]');
-    if (!ai || !compact) throw new Error("AI authoring fixture incomplete.");
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    compact.value = "A glass city";
-    compact.dispatchEvent(new window.Event("input", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "ai");
+    enterConcept(document, window as unknown as Window, "A glass city");
     expect(generateWorldPreview).not.toHaveBeenCalled();
 
     document.querySelector<HTMLButtonElement>('[data-action="generate-world"]')?.click();
@@ -1176,27 +1124,22 @@ describe("World Creation Cover and Review stages", () => {
     mountWorldCreationPage(root);
     advanceManualWizardToCover(document, window as unknown as Window);
 
-    const none = document.querySelector<HTMLInputElement>('[name="coverMode"][value="none"]');
-    expect(none?.checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('[name="coverMode"]')?.value).toBe("none");
     expect(document.querySelector('[data-cover-guidance]')?.textContent).toContain("optional");
 
-    const retained = document.querySelector<HTMLInputElement>('[name="coverMode"][value="retained_asset"]');
-    retained!.checked = true;
-    retained!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    choose(document, window as unknown as Window, "coverMode", "retained_asset");
     document.querySelector<HTMLButtonElement>('[data-action="continue-stage"]')?.click();
-    const assetId = document.querySelector<HTMLInputElement>('[name="cover.assetId"]');
-    expect(assetId?.getAttribute("aria-invalid")).toBe("true");
-    expect(document.activeElement).toBe(assetId);
-    inputValue(document, window as unknown as Window, '[name="cover.assetId"]', "asset-1");
+    expect(document.querySelector('[data-creation-stage="cover"]')).not.toBeNull();
+    expect(document.querySelector("[data-cover-problem]")?.textContent).toContain("Choose");
+    expect(document.activeElement).toBe(document.querySelector('[data-action="choose-cover"]'));
 
-    const generated = document.querySelector<HTMLInputElement>('[name="coverMode"][value="generated"]');
-    generated!.checked = true;
-    generated!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    choose(document, window as unknown as Window, "coverMode", "generated");
     document.querySelector<HTMLButtonElement>('[data-action="continue-stage"]')?.click();
     const prompt = document.querySelector<HTMLTextAreaElement>('[name="cover.prompt"]');
     expect(prompt?.getAttribute("aria-invalid")).toBe("true");
+    expect(prompt?.querySelector("[data-field-error]")?.textContent).toContain("Describe");
     expect(document.activeElement).toBe(prompt);
-    expect(document.querySelector('[data-cover-provider-guidance]')?.textContent).toContain("world can still be created");
+    expect(prompt?.getAttribute("hint")).toContain("the world is still created");
   });
 
   it.each(["manual", "ai"] as const)("edits %s assets in Cover while preserving generated and unknown properties", (method) => {
@@ -1239,32 +1182,26 @@ describe("World Creation Cover and Review stages", () => {
     expect(window).toBeTruthy();
   });
 
-  it.each(["pointer", "Enter", " "] as const)(
-    "keeps pending invalid Cover assets JSON intact when %s activates the forward Review stage",
-    (activation) => {
-      const { document, root, window } = creationFixture();
-      mountWorldCreationPage(root, { initialState: reviewedState() });
-      document.querySelector<HTMLButtonElement>('[data-stage="cover"]')?.click();
-      const assets = document.querySelector<HTMLTextAreaElement>("[data-assets-json]");
-      const reviewStage = document.querySelector<HTMLButtonElement>('[data-stage="review"]');
-      if (!assets || !reviewStage) throw new Error("Cover forward-navigation fixture incomplete.");
-      const pendingText = '{\n  "unfinished": true';
-      assets.value = pendingText;
-      assets.dispatchEvent(new window.Event("input", { bubbles: true }));
+  it("keeps pending invalid Cover assets JSON intact when the forward Review stage is chosen", () => {
+    const { document, root, window } = creationFixture();
+    mountWorldCreationPage(root, { initialState: reviewedState() });
+    document.querySelector<HTMLButtonElement>('[data-stage="cover"]')?.click();
+    const assets = document.querySelector<HTMLTextAreaElement>("[data-assets-json]");
+    const reviewStage = document.querySelector<HTMLButtonElement>('[data-stage="review"]');
+    if (!assets || !reviewStage) throw new Error("Cover forward-navigation fixture incomplete.");
+    const pendingText = '{\n  "unfinished": true';
+    assets.value = pendingText;
+    assets.dispatchEvent(new window.Event("input", { bubbles: true }));
 
-      if (activation === "pointer") reviewStage.click();
-      else reviewStage.dispatchEvent(keyboardEvent(window as unknown as Window, activation));
+    reviewStage.click();
 
-      const retainedAssets = document.querySelector<HTMLTextAreaElement>("[data-assets-json]");
-      const error = document.querySelector<HTMLElement>("[data-assets-error]");
-      expect(document.querySelector('[data-creation-stage="cover"]')).not.toBeNull();
-      expect(retainedAssets?.value).toBe(pendingText);
-      expect(retainedAssets?.getAttribute("aria-invalid")).toBe("true");
-      expect(error?.textContent).toContain("valid JSON");
-      expect(retainedAssets?.getAttribute("aria-describedby")?.split(/\s+/)).toContain(error?.id);
-      expect(document.activeElement).toBe(retainedAssets);
-    }
-  );
+    const retainedAssets = document.querySelector<HTMLTextAreaElement>("[data-assets-json]");
+    expect(document.querySelector('[data-creation-stage="cover"]')).not.toBeNull();
+    expect(retainedAssets?.value).toBe(pendingText);
+    expect(retainedAssets?.getAttribute("aria-invalid")).toBe("true");
+    expect(retainedAssets?.querySelector('[data-field-error][slot="hint"]')?.textContent).toContain("valid JSON");
+    expect(document.activeElement).toBe(retainedAssets);
+  });
 
   it("associates invalid Cover assets JSON with recovery copy without changing assets", () => {
     const { document, root } = creationFixture();
@@ -1280,7 +1217,7 @@ describe("World Creation Cover and Review stages", () => {
 
     expect(assets.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(assets);
-    expect(document.querySelector("[data-assets-error]")?.textContent).toContain("JSON array");
+    expect(assets.querySelector("[data-field-error]")?.textContent).toContain("JSON array");
     document.querySelector<HTMLButtonElement>('[data-action="continue-stage"]')?.click();
     expect(document.querySelector('[data-creation-stage="cover"]')).not.toBeNull();
     expect(document.activeElement).toBe(assets);
@@ -1300,7 +1237,7 @@ describe("World Creation Cover and Review stages", () => {
     expect(document.querySelector('[data-review-stage="characters"]')?.textContent).toContain("ready");
     expect(document.querySelector('[data-review-stage="review"]')?.textContent).toContain("ready");
     expect(document.querySelector('[data-review-warning-count]')?.textContent).toBe("Warnings 1");
-    expect(document.querySelector('[data-review-cover-intent]')?.textContent).toBe("Cover intent: No cover");
+    expect(document.querySelector('[data-review-cover-intent]')?.textContent).toBe("Cover: none");
     expect(document.querySelector('[data-review-warning]')?.textContent).toContain("No cover");
     expect(document.querySelector('[data-review-count="entities"]')?.textContent).toContain("0");
     expect(document.querySelector('[data-review-count="relationships"]')?.textContent).toContain("0");
@@ -1316,16 +1253,14 @@ describe("World Creation Cover and Review stages", () => {
     const { document, root, window } = creationFixture();
     mountWorldCreationPage(root);
     advanceManualWizardToCover(document, window as unknown as Window);
-    const generated = document.querySelector<HTMLInputElement>('[name="coverMode"][value="generated"]');
-    generated!.checked = true;
-    generated!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    choose(document, window as unknown as Window, "coverMode", "generated");
     inputValue(document, window as unknown as Window, '[name="cover.prompt"]', "Moonlit glass towers");
     advanceCoverToReview(document);
     expect(document.querySelector('[data-review-cover-intent]')?.textContent)
-      .toBe("Cover intent: Generate cover — Moonlit glass towers");
+      .toBe("Cover: generated from “Moonlit glass towers”");
     document.querySelector<HTMLButtonElement>('[data-stage="cover"]')?.click();
 
-    expect(document.querySelector<HTMLInputElement>('[name="coverMode"][value="generated"]')?.checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('[name="coverMode"]')?.value).toBe("generated");
     expect(document.querySelector<HTMLTextAreaElement>('[name="cover.prompt"]')?.value).toBe("Moonlit glass towers");
   });
 
@@ -1438,7 +1373,7 @@ describe("World Creation authoritative creation", () => {
     expect(document.querySelector<HTMLButtonElement>('[data-action="create-world"]')?.disabled).toBe(false);
 
     document.querySelector<HTMLButtonElement>('[data-stage="cover"]')?.click();
-    expect(document.querySelector<HTMLInputElement>('[name="coverMode"][value="generated"]')?.checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('[name="coverMode"]')?.value).toBe("generated");
     expect(document.querySelector<HTMLTextAreaElement>('[name="cover.prompt"]')?.value).toBe("Moonlit glass towers");
   });
 
@@ -1447,12 +1382,14 @@ describe("World Creation authoritative creation", () => {
     const createWorld = vi.fn().mockResolvedValue(createdWorld);
     const attachCreatedWorldCover = vi.fn().mockResolvedValue({ assetUrl: "/covers/asset-1" });
     const navigate = vi.fn();
-    mountWorldCreationPage(root, { createWorld, attachCreatedWorldCover, navigate });
+    const chooseImage = vi.fn(async (_document: Document, onSelect: (assetId: string) => Promise<void>) => onSelect("asset-1"));
+    mountWorldCreationPage(root, { createWorld, attachCreatedWorldCover, navigate, chooseImage });
     advanceManualWizardToCover(document, window as unknown as Window);
-    const retained = document.querySelector<HTMLInputElement>('[name="coverMode"][value="retained_asset"]');
-    retained!.checked = true;
-    retained!.dispatchEvent(new window.Event("change", { bubbles: true }));
-    inputValue(document, window as unknown as Window, '[name="cover.assetId"]', "asset-1");
+    choose(document, window as unknown as Window, "coverMode", "retained_asset");
+    document.querySelector<HTMLButtonElement>('[data-action="choose-cover"]')?.click();
+    await settle();
+    expect(document.querySelector('img[alt="Chosen world cover"]')?.getAttribute("src")).toBe("/api/v1/assets/asset-1");
+    expect(document.querySelector('[data-action="choose-cover"]')?.textContent).toBe("Choose another picture");
     advanceCoverToReview(document);
 
     document.querySelector<HTMLButtonElement>('[data-action="create-world"]')?.click();
@@ -1483,9 +1420,7 @@ describe("World Creation authoritative creation", () => {
     const navigate = vi.fn();
     mountWorldCreationPage(root, { createWorld, generateCreatedWorldCover, navigate });
     advanceManualWizardToCover(document, window as unknown as Window);
-    const generated = document.querySelector<HTMLInputElement>('[name="coverMode"][value="generated"]');
-    generated!.checked = true;
-    generated!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    choose(document, window as unknown as Window, "coverMode", "generated");
     inputValue(document, window as unknown as Window, '[name="cover.prompt"]', "Moonlit glass towers");
     advanceCoverToReview(document);
 
@@ -1515,9 +1450,7 @@ describe("World Creation authoritative creation", () => {
     const navigate = vi.fn();
     mountWorldCreationPage(root, { createWorld, generateCreatedWorldCover, navigate });
     advanceManualWizardToCover(document, window as unknown as Window);
-    const generated = document.querySelector<HTMLInputElement>('[name="coverMode"][value="generated"]');
-    generated!.checked = true;
-    generated!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    choose(document, window as unknown as Window, "coverMode", "generated");
     inputValue(document, window as unknown as Window, '[name="cover.prompt"]', "Moonlit glass towers");
     advanceCoverToReview(document);
 
@@ -1595,9 +1528,7 @@ describe("World Creation authoritative creation", () => {
       navigate
     });
     advanceManualWizardToCover(document, window as unknown as Window);
-    const generated = document.querySelector<HTMLInputElement>('[name="coverMode"][value="generated"]');
-    generated!.checked = true;
-    generated!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    choose(document, window as unknown as Window, "coverMode", "generated");
     inputValue(document, window as unknown as Window, '[name="cover.prompt"]', "Moonlit glass towers");
     advanceCoverToReview(document);
     document.querySelector<HTMLButtonElement>('[data-action="create-world"]')?.click();
@@ -1628,9 +1559,7 @@ describe("World Creation authoritative creation", () => {
       navigate
     });
     advanceManualWizardToCover(document, window as unknown as Window);
-    const generated = document.querySelector<HTMLInputElement>('[name="coverMode"][value="generated"]');
-    generated!.checked = true;
-    generated!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    choose(document, window as unknown as Window, "coverMode", "generated");
     inputValue(document, window as unknown as Window, '[name="cover.prompt"]', "Moonlit glass towers");
     advanceCoverToReview(document);
     document.querySelector<HTMLButtonElement>('[data-action="create-world"]')?.click();
@@ -1798,7 +1727,7 @@ describe("World Creation generation and convergent editing", () => {
       expect((generateWorldPreview.mock.calls[0]?.[1] as AbortSignal).aborted).toBe(true);
       expect(loadWorldGenerationProgress).toHaveBeenCalledTimes(1);
       expect(document.querySelector('[data-generation-status]')?.textContent).toContain("The provider rejected this concept.");
-      expect(document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]')?.value).toBe("Keep this local concept");
+      expect(document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]')?.value).toBe("Keep this local concept");
       expect(document.querySelector<HTMLButtonElement>('[data-action="generate-world"]')?.disabled).toBe(false);
       expect(document.querySelector<HTMLButtonElement>('[data-action="cancel-generation"]')?.hidden).toBe(true);
       await vi.advanceTimersByTimeAsync(500);
@@ -1859,7 +1788,7 @@ describe("World Creation generation and convergent editing", () => {
     expect(document.querySelector<HTMLInputElement>('[name="world.genre"]')?.value).toBe("Existing genre");
     document.querySelector<HTMLButtonElement>('[data-action="back-stage"]')?.click();
     chooseMethod(document, window as unknown as Window, "ai");
-    expect(document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]')?.value).toBe("Preserve this concept");
+    expect(document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]')?.value).toBe("Preserve this concept");
   });
 
   it("recovers from malformed output and provider failure while preserving concept and local fields", async () => {
@@ -1879,7 +1808,7 @@ describe("World Creation generation and convergent editing", () => {
     document.querySelector<HTMLButtonElement>('[data-action="generate-world"]')?.click();
     await settle();
     expect(document.querySelector("[data-generation-status]")?.textContent).toContain("could not be generated");
-    expect(document.querySelector<HTMLTextAreaElement>('[data-concept-prompt="compact"]')?.value).toBe("A glass city");
+    expect(document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]')?.value).toBe("A glass city");
     document.querySelector<HTMLButtonElement>('[data-action="generate-world"]')?.click();
     await settle();
     expect(document.querySelector("[data-generation-status]")?.textContent).toContain("unavailable");
@@ -1909,7 +1838,7 @@ describe("World Creation generation and convergent editing", () => {
     const title = document.querySelector<HTMLInputElement>('[name="world.title"]');
     expect(title?.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(title);
-    expect(document.querySelector('[data-field-error="world.title"]')?.textContent).toContain("required");
+    expect(title?.querySelector("[data-field-error]")?.textContent).toContain("required");
 
     inputValue(document, window as unknown as Window, '[name="world.title"]', "Local Atlas");
     inputValue(document, window as unknown as Window, '[name="world.genre"]', "Solar fantasy");
@@ -1924,7 +1853,7 @@ describe("World Creation generation and convergent editing", () => {
     expect(currentCanon?.dataset.stageState).toBe("current");
     expect(currentCanon?.getAttribute("aria-current")).toBe("step");
     expect(currentCanon?.querySelector(".visually-hidden")).toBeNull();
-    expect(upcomingMechanics?.getAttribute("aria-disabled")).toBe("true");
+    expect((upcomingMechanics as HTMLButtonElement | null)?.disabled).toBe(true);
     expect(upcomingMechanics?.querySelector(".visually-hidden")).toBeNull();
     document.querySelector<HTMLButtonElement>('[data-action="back-stage"]')?.click();
     expect(document.querySelector<HTMLInputElement>('[name="world.title"]')?.value).toBe("Local Atlas");
@@ -1948,22 +1877,18 @@ describe("World Creation generation and convergent editing", () => {
     expect(revisitableReview?.dataset.stageState).toBe("revisitable");
 
     inputValue(document, window as unknown as Window, '[name="world.title"]', "");
-    revisitableReview?.focus();
-    revisitableReview?.dispatchEvent(keyboardEvent(window as unknown as Window, "Enter"));
+    revisitableReview?.click();
     expect(document.querySelector('[data-creation-stage="foundation"]')).not.toBeNull();
     expect(document.querySelector('[name="world.title"]')?.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(document.querySelector('[name="world.title"]'));
 
     inputValue(document, window as unknown as Window, '[name="world.title"]', "Glass Atlas");
-    document.querySelector<HTMLButtonElement>('[data-stage="review"]')?.dispatchEvent(
-      keyboardEvent(window as unknown as Window, "Enter")
-    );
+    document.querySelector<HTMLButtonElement>('[data-stage="review"]')?.click();
     expect(document.querySelector('[data-creation-stage="review"]')).not.toBeNull();
 
     const fresh = creationFixture();
     mountWorldCreationPage(fresh.root);
     expect(fresh.document.querySelector<HTMLButtonElement>('[data-stage="foundation"]')?.disabled).toBe(true);
-    expect(fresh.document.querySelector<HTMLButtonElement>('[data-stage="foundation"]')?.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("keeps Canon detail mounted while filtering, caps rows, edits aliases, and undoes removal", () => {
@@ -2480,9 +2405,7 @@ it("hands a source submission to the durable world session and records its resum
   } as never });
   try {
     await settle();
-    const method = document.querySelector<HTMLInputElement>('[name="creationMethod"][value="source"]')!;
-    method.checked = true;
-    method.dispatchEvent(new window.Event("change", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "source");
     const editor = document.querySelector<HTMLTextAreaElement>("[data-source-text]")!;
     editor.value = "Mara waits.";
     editor.dispatchEvent(new window.Event("input"));

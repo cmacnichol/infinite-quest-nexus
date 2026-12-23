@@ -124,7 +124,7 @@ describe("World Library overview", () => {
       await import("../../apps/web-next/src/bootstrap.js");
       await vi.waitFor(() => expect(window.document.querySelectorAll('[data-page="world-creation"]')).toHaveLength(1));
       expect(window.document.querySelector('[data-page="world-editor"]')).toBeNull();
-      expect(window.document.querySelector('[data-page="world-creation"] button:disabled')).not.toBeNull();
+      expect(window.document.querySelector<HTMLButtonElement>('[data-page="world-creation"] [data-stage="foundation"]')?.disabled).toBe(true);
       expect(window.document.querySelector(".theme-toggle")).not.toBeNull();
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(fetch).toHaveBeenCalledWith("/api/v1/session", expect.objectContaining({ signal: expect.any(AbortSignal) }));

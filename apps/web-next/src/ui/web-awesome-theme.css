@@ -153,6 +153,9 @@ wa-textarea::part(textarea) {
   min-height: var(--control-min-height);
 }
 
+/* `createRadioGroup` explains a choice below its name. */
+wa-radio > small { display: block; color: var(--text-secondary); font-size: 0.9rem; }
+
 /* The whole line is the touch target, and the box stays beside the first line when there is an explanation below it. */
 wa-radio,
 wa-checkbox {

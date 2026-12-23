@@ -9,10 +9,6 @@ import { fileURLToPath } from "node:url";
 export const REMAINING_PLAIN_CONTROLS = {
   "campaign-editor-model.ts": 5,
   "campaign-editor-page.ts": 13,
-  "character-mechanics-table.ts": 6,
-  "character-organize-panel.ts": 3,
-  "character-proposal-list.ts": 3,
-  "character-workspace-page.ts": 32,
   "data-transfer-page.ts": 10,
   "settings/campaign-editor.ts": 4,
   "settings/campaign-fields.ts": 43,
@@ -20,16 +16,14 @@ export const REMAINING_PLAIN_CONTROLS = {
   "settings/prompt-editor.html": 11,
   "settings/prompt-editor.js": 2,
   "settings/provider-editor.html": 80,
-  "settings/provider-editor.js": 8,
-  "source-authoring-panel.ts": 22,
-  "world-creation-character-roster.ts": 1,
-  "world-creation-page.ts": 43,
+  "settings/provider-editor.js": 8
 };
 
 /** Plain controls that stay: a file can be chosen only with a native field, and the start page must work when Web Awesome does not load. */
 export const PERMANENT_PLAIN_CONTROLS = {
   "bootstrap.ts": 1,
-  "characters/photo-control.ts": 1
+  "characters/photo-control.ts": 1,
+  "ui/file-field.ts": 1
 };
 
 const TAGS = "button|input|select|textarea";

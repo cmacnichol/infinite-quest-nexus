@@ -17,14 +17,14 @@ test("world creation retains its prompt and renders a safe authoring error", asy
     })
   }));
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/worlds/new`);
-  await page.locator('[name="creationMethod"][value="ai"]').check();
-  await page.locator('[data-concept-prompt="compact"]').fill("Keep this world concept");
+  await page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="ai"]').click();
+  await page.locator('[data-prompt="compact"] textarea').fill("Keep this world concept");
   await page.getByRole("button", { name: "Generate world draft" }).click();
   const status = page.locator("[data-generation-status]");
   await expect(status).toHaveAttribute("role", "alert");
   await expect(status).toContainText("world.premise");
   await expect(status).toContainText("fixture-correlation");
-  await expect(page.locator('[data-concept-prompt="compact"]')).toHaveValue("Keep this world concept");
+  await expect(page.locator('[data-prompt="compact"] textarea')).toHaveValue("Keep this world concept");
   await expect(status).not.toContainText(marker);
   await captureEvidence(page, { path: testInfo.outputPath("world-authoring-error.png"), fullPage: true });
   if (evidenceEnabled) {
@@ -54,8 +54,8 @@ test("character workspace retains its prompt and renders a safe provider recover
     status: 200, contentType: "application/json", body: JSON.stringify({ status: "processing", phase: "generating", progressPercent: 10, message: "Generating" })
   }));
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/characters/opaque-key`);
-  await page.locator('[name="characterMethod"][value="ai"]').check();
-  await page.locator('[data-character-prompt="compact"]').fill("Keep this character concept");
+  await page.locator('wa-radio-group[name="characterMethod"] wa-radio[value="ai"]').click();
+  await page.locator('[data-prompt="compact"] textarea').fill("Keep this character concept");
   await expect(page.getByRole("button", { name: "Generate character" })).toBeEnabled();
   const response = page.waitForResponse("**/api/v1/worlds/playable-characters/generate-preview");
   await page.getByRole("button", { name: "Generate character" }).click();
@@ -65,7 +65,7 @@ test("character workspace retains its prompt and renders a safe provider recover
   await expect(status).toContainText("Provider settings");
   await expect(status.locator('a[href="/app/settings?section=providers"]')).toBeVisible();
   await expect(status).toContainText("character-correlation");
-  await expect(page.locator('[data-character-prompt="compact"]')).toHaveValue("Keep this character concept");
+  await expect(page.locator('[data-prompt="compact"] textarea')).toHaveValue("Keep this character concept");
   await expect(status).not.toContainText("private-provider.example");
   await captureEvidence(page, { path: testInfo.outputPath("character-authoring-error.png"), fullPage: true });
   if (evidenceEnabled) {

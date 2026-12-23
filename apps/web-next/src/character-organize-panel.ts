@@ -1,12 +1,13 @@
 import { WORLD_PROFILE_FIELDS } from "../../../packages/client-core/src/characters/profile-fields";
 import { characterProfileSchema, type CharacterProfileOrganizationResult, type PlayableCharacter } from "../../../packages/contracts/src/world-library";
+import { createButton, createCheckbox, type CheckControl } from "./ui/controls.js";
 import { authoringFailureText, parseAuthoringFailure } from "./authoring-errors";
 
 export function renderOrganizePanel(host: HTMLElement, options: { organize(signal: AbortSignal): Promise<CharacterProfileOrganizationResult>; current: PlayableCharacter; onApply(next: PlayableCharacter): void }): { dispose(): void } {
   const doc = host.ownerDocument;
   const controller = new AbortController();
   let disposed = false;
-  const button = doc.createElement("button"); button.type = "button"; button.textContent = "Organize notes with AI…";
+  const button = createButton(doc, "Organize notes with AI…");
   const status = doc.createElement("p"); status.setAttribute("role", "status");
   const results = doc.createElement("div");
   host.replaceChildren(button, status, results);
@@ -19,15 +20,14 @@ export function renderOrganizePanel(host: HTMLElement, options: { organize(signa
       const result = await options.organize(controller.signal);
       if (disposed || controller.signal.aborted) return;
       status.textContent = "Review the proposed changes before applying them.";
-      const selected: Array<{ path: string; checkbox: HTMLInputElement }> = [];
+      const selected: Array<{ path: string; checkbox: CheckControl }> = [];
       for (const field of WORLD_PROFILE_FIELDS) {
         const proposed = value(result.candidate, field.path);
         const existing = value(current, field.path);
         if (JSON.stringify(proposed) === JSON.stringify(existing)) continue;
-        const row = doc.createElement("fieldset");
-        const label = doc.createElement("label");
-        const checkbox = doc.createElement("input"); checkbox.type = "checkbox"; checkbox.checked = true; checkbox.dataset.profilePath = field.path;
-        label.append(checkbox, doc.createTextNode(field.world?.label ?? field.label)); row.append(label);
+        const row = doc.createElement("div"); row.className = "character-organize-change";
+        const checkbox = createCheckbox(doc, field.world?.label ?? field.label, true); checkbox.dataset.profilePath = field.path;
+        row.append(checkbox);
         for (const text of [`Current: ${display(existing)}`, `Proposed: ${display(proposed)}`, ...result.evidence.filter((item) => item.path === field.path).map((item) => `${item.source}: “${item.quote}”`)]) {
           const p = doc.createElement("p"); p.textContent = text; row.append(p);
         }
@@ -39,7 +39,7 @@ export function renderOrganizePanel(host: HTMLElement, options: { organize(signa
         for (const entry of entries) { const item = doc.createElement("li"); item.textContent = entry; list.append(item); }
         results.append(title, list);
       }
-      const apply = doc.createElement("button"); apply.type = "button"; apply.dataset.action = "apply-organize"; apply.textContent = "Apply selected";
+      const apply = createButton(doc, "Apply selected", { kind: "primary" }); apply.dataset.action = "apply-organize";
       apply.addEventListener("click", () => {
         if (disposed) return;
         const profile = structuredClone(current);

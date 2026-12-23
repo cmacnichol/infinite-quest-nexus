@@ -5,6 +5,7 @@ import { mountPointOfViewSelector } from "../../apps/web-next/src/characters/poi
 import {
   BUTTON_SELECTOR, createButton, createCheckbox, createField, createRadioGroup, createSelect, fieldError, holdControls, readCursor, restoreCursor, setFieldError, setRadioOption, setSelectOptions
 } from "../../apps/web-next/src/ui/controls.js";
+import { createFileField } from "../../apps/web-next/src/ui/file-field.js";
 
 function page() {
   const { document, window } = parseHTML("<html><body></body></html>");
@@ -23,6 +24,19 @@ describe("standard controls", () => {
     button.click();
     expect(click).toHaveBeenCalledOnce();
     expect(button.querySelector("b")).toBeNull();
+  });
+
+  it("names a file field, explains it, and hands over the chosen file", () => {
+    const { document, event } = page(), onChoose = vi.fn(), file = { name: "chapter.txt" };
+    const { element, input } = createFileField(document, "Source file", { accept: ".txt", hint: "At most 1 MiB.", onChoose });
+    expect(element.querySelector("label")?.getAttribute("for")).toBe(input.id);
+    expect(element.querySelector(`#${input.getAttribute("aria-describedby")}`)?.textContent).toBe("At most 1 MiB.");
+    expect(createFileField(document, "Other file", { accept: ".md" }).input.id).not.toBe(input.id);
+    input.dispatchEvent(event("change"));
+    expect(onChoose).not.toHaveBeenCalled();
+    Object.defineProperty(input, "files", { value: [file] });
+    input.dispatchEvent(event("change"));
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(file);
   });
 
   it("names a field and passes its limits on", () => {

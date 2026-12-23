@@ -122,11 +122,13 @@ for (const size of sizes) {
       await page.locator('[data-section-target="characters"]').click();
       const roster = page.locator('[data-roster-list="canStartAs"]');
       await expect(roster.locator(".world-roster-note")).toHaveText(["Needs expansion: personality, motivation", "Needs expansion: personality, motivation"]);
-      await expect(roster.getByRole("button", { name: "Ansel" })).toContainText("Only a name so far");
-      await expect(roster.getByRole("button", { name: "Mira Vale" })).toHaveAccessibleDescription("Needs expansion: personality, motivation");
+      await expect(roster.locator("[data-collection-row]", { hasText: "Ansel" })).toContainText("Only a name so far");
+      // Playwright does not follow a description that is handed over as an element.
+      expect(await roster.getByRole("button", { name: "Mira Vale" }).evaluate((item) => item.ariaDescribedByElements?.map((note) => note.textContent)))
+        .toEqual(["Needs expansion: personality, motivation"]);
       await captureEvidence(page, { path: resolve(evidence, `web-next-roster-${size.name}.png`) });
       await page.locator('[data-section-target="overview"]').click();
-      await page.locator('[name="world.tone"]').fill("Loud");
+      await page.locator(':is(input, textarea)[name="world.tone"]').fill("Loud");
       await page.locator('[data-action="save-draft"]').click();
       await expect.poll(() => saved.length).toBe(1);
       expect(saved[0]!.content.sourceMaterial).toEqual(imported.content.sourceMaterial);

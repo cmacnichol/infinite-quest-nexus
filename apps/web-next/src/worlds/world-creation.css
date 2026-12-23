@@ -1,0 +1,31 @@
+.creation-prompt-authoring, .creation-source-authoring { display: grid; gap: 1rem; min-width: 0; max-width: 58rem; }
+:is(.creation-prompt-authoring, .creation-source-authoring, .creation-manual-action)[hidden] { display: none; }
+.creation-generation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.creation-prompt-authoring [data-generation-status]:empty { display: none; }
+.creation-manual-action { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; }
+.creation-manual-action p { max-width: 60ch; margin: 0; color: var(--text-secondary); }
+
+/* Taking a world from a story */
+.creation-source-authoring > * { min-width: 0; }
+.creation-source-authoring :is(h3, h4, p) { margin: 0; }
+.creation-source-authoring > h3 { font: 600 1.1rem/1.3 "Geologica", sans-serif; }
+.creation-source-authoring p { overflow-wrap: anywhere; }
+.source-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.source-fact { display: grid; gap: 0.75rem; padding-block: 1.1rem; border-top: 1px solid var(--rule); }
+[data-source-review-conflict] { display: grid; gap: 0.75rem; padding: 1rem; border: 1px solid var(--accent); background: var(--surface-entry); }
+[data-source-review-comparison] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; }
+[data-source-review-difference] { padding: 0.75rem; background: var(--surface-muted); }
+
+.creation-character-stage { display: grid; justify-items: start; gap: 1.25rem; }
+.creation-character-stage > header { display: grid; gap: 0.6rem; }
+.creation-character-stage p { max-width: 65ch; margin: 0; color: var(--text-secondary); }
+.creation-character-stage p:empty { display: none; }
+.creation-character-roster { display: grid; width: 100%; margin: 0; padding: 0; list-style: none; }
+.creation-character-roster > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding-block: 0.75rem; border-top: 1px solid var(--rule); }
+.creation-character-roster h3 { margin: 0 auto 0 0; font: 600 1rem/1.3 "Geologica", sans-serif; overflow-wrap: anywhere; }
+
+/* What will be created */
+.creation-review-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem 1.5rem; margin: 0; }
+.creation-review-facts dt { color: var(--text-secondary); }
+.creation-review-facts dd { margin: 0.2rem 0 0; overflow-wrap: anywhere; }
+[data-review-serialized] { max-height: 26rem; margin: 0; padding: 1rem; overflow: auto; border: 1px solid var(--rule); background: var(--surface-entry); font: 0.85rem/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

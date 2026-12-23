@@ -1,3 +1,4 @@
+import "./worlds/world-editor.css";
 import {
   addPreset,
   duplicateNameMessage,
@@ -25,9 +26,10 @@ import {
   type WorldDraftSaveResponse
 } from "./world-editor-api";
 import { confirmAction } from "./ui/confirm-dialog.js";
-import { CONTROL_SELECTOR, FIELD_SELECTOR, createButton, createField, hideLabel, setFieldError, type ButtonControl, type ButtonKind, type FieldControl } from "./ui/controls.js";
+import { CONTROL_SELECTOR, FIELD_SELECTOR, createButton, createField, setFieldError, type ButtonControl, type ButtonKind, type FieldControl } from "./ui/controls.js";
 import { mountMenu, type MenuHandle } from "./ui/menu.js";
 import { convertibleEntities, openEntityConversion } from "./worlds/convert-entities.js";
+import { createJsonEditor } from "./worlds/json-editor.js";
 import { openCastSuggestions } from "./worlds/suggest-cast.js";
 import { worldApi as worldRequests, type WorldApi } from "./worlds/world-api.js";
 import { mountWorldCover, type WorldCover } from "./worlds/world-cover.js";
@@ -583,19 +585,11 @@ export function mountWorldEditorPage(
 
   /** A part of the draft as JSON text. It takes effect when it is applied. */
   function jsonEditor(options: Readonly<{ title: string; label: string; marker: string; key: string; rows: number; applyAction: string; applyLabel?: string }>): { element: HTMLDetailsElement; field: FieldControl } {
-    const element = document.createElement("details"), summary = document.createElement("summary"), actions = document.createElement("div");
-    element.className = "advanced-json";
-    summary.textContent = options.title;
-    actions.className = "advanced-json-actions";
-    const field = hideLabel(createField(document, options.label, { rows: options.rows }));
-    field.classList.add("code-field");
-    field.setAttribute("spellcheck", "false");
-    field.dataset[options.marker] = "";
     const apply = button(options.applyAction, options.applyLabel ?? "Apply JSON"), discard = button("discard-json", "Discard changes", "quiet");
     apply.dataset.jsonEditorKey = discard.dataset.jsonEditorKey = options.key;
-    actions.append(apply, discard);
-    element.append(summary, field, actions);
-    return { element, field };
+    const editor = createJsonEditor(document, options, apply, discard);
+    editor.field.dataset[options.marker] = "";
+    return editor;
   }
 
   const worldExtrasEditor = jsonEditor({ title: "Unknown world properties", label: "Unknown world properties JSON", marker: "worldExtrasJson", key: "world-extras", rows: 10, applyAction: "apply-world-extras-json" });
