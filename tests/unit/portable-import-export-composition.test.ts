@@ -425,6 +425,22 @@ describe("private portable composition contract", () => {
     expect(results[4]!.authority.providerConfigurationFingerprint).toBe("b".repeat(64));
   });
 
+  it("reports how complete each Infinite Worlds character is and what stories do not use", async () => {
+    const source = await readFile(new URL("../fixtures/infinite-worlds-export.json", import.meta.url), "utf8");
+    const { projection } = await previewAdapter.previewInfiniteWorlds(utf8(source), {
+      ownerUserId, stagedInput: toPortableStagedInput("staged-lanterns"), kind: "infinite_worlds", destination: { kind: "create_world" }
+    });
+    expect(projection).toMatchObject({
+      characters: [
+        { name: "Mira Vale", completeness: { level: "needs_expansion", missing: ["personality", "motivation"] } },
+        { name: "Tobin Reed (Ferryman)", completeness: { level: "needs_expansion" } },
+        { name: "Ansel", completeness: { level: "name_only" } }
+      ],
+      source: { original: "whole", kept: expect.arrayContaining(["design notes", "art style"]), unknown: ["harbourBells"] },
+      warnings: [expect.stringMatching(/first-person or third-person narration/u)]
+    });
+  });
+
   it("uses the canonical legacy campaign normalization in production preview authority", async () => {
     const result = await previewAdapter.previewLegacyStory(utf8(JSON.stringify({
       format: "infinite-quest-campaign",

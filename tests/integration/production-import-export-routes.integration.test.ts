@@ -409,6 +409,41 @@ integration("active production-composed parity", () => {
     );
   });
 
+  it("previews and imports an Infinite Worlds export, then attaches its story to that world", async () => {
+    const sourceText = await readFile(resolve("tests/fixtures/infinite-worlds-export.json"), "utf8");
+    const payload = { sourceName: "lanterns.json", sourceKind: "world_json", sourceText };
+    const app = await buildServer(serverOptions({ config: config(root), pool }));
+    try {
+      const preview = await app.inject({ method: "POST", url: "/api/v1/imports/infinite-worlds/preview", payload });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.json()).toMatchObject({
+        kind: "world_json", valid: true,
+        characters: [
+          { name: "Mira Vale", completeness: { level: "needs_expansion", missing: ["personality", "motivation"] } },
+          { name: "Tobin Reed (Ferryman)", completeness: { level: "needs_expansion" } },
+          { name: "Ansel", completeness: { level: "name_only" } },
+        ],
+        source: { original: "whole", kept: expect.arrayContaining(["design notes"]), unknown: ["harbourBells"] },
+        warnings: [expect.stringMatching(/first-person or third-person narration/u)],
+      });
+      const imported = await app.inject({ method: "POST", url: "/api/v1/imports/infinite-worlds", payload });
+      expect(imported.statusCode, imported.body).toBe(201);
+      expect(imported.json()).toMatchObject({ kind: "world", duplicate: false, worldId: expect.any(String), worldVersionId: expect.any(String) });
+
+      const story = {
+        sourceName: "lanterns.txt", sourceKind: "story_text", targetWorldVersionId: imported.json().worldVersionId,
+        sourceText: "-- Story Background --\nThe canals.\n-- Character --\nTobin Reed (Ferryman)\n-- Turn 1 --\nAction\n------\nRow out.\nOutcome\n-------\nThe ninth canal is quiet.",
+      };
+      const storyPreview = await app.inject({ method: "POST", url: "/api/v1/imports/infinite-worlds/preview", payload: story });
+      expect(storyPreview.json(), storyPreview.body).toMatchObject({ kind: "story_text", valid: true, counts: { turns: 1 } });
+      const attached = await app.inject({ method: "POST", url: "/api/v1/imports/infinite-worlds", payload: story });
+      expect(attached.statusCode, attached.body).toBe(201);
+      expect(attached.json()).toMatchObject({ kind: "campaign", worldId: imported.json().worldId, campaignId: expect.any(String) });
+    } finally {
+      await app.close();
+    }
+  });
+
   it("keeps the active legacy preview, commit, and duplicate lifecycle on its public Fastify contract", async () => {
     const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
     story.world.title = `Task 14e3f route lifecycle ${crypto.randomUUID()}`;

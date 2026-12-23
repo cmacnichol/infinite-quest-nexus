@@ -2072,6 +2072,42 @@ footer p:first-child {
   font-size: 0.7rem;
 }
 
+.collection-master .world-roster-note {
+  display: block;
+  padding: 0 14px 10px;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.original-file-note {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.original-file-body {
+  max-height: 50vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.original-file-body h4 {
+  margin: 14px 0 4px;
+  font-size: 0.85rem;
+}
+
+.original-file-body h4:first-child {
+  margin-top: 0;
+}
+
+.original-file-body p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
 .collection-detail-host {
   min-width: 0;
   padding: var(--cell);

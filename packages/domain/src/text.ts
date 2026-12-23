@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { estimateTokens } from "@infinite-quest/contracts";
+import { estimateTokens } from "../../contracts/src/token-estimate.js";
 export { estimateTokens };
 
 export type MechanicsLanguageMatch = {

@@ -612,6 +612,12 @@ describe("HTTP compatibility contracts", () => {
       kind: "world_json", valid: true, title: "World", duplicate: false, existingWorldId: null,
       characters: [{ index: 0, name: "Ari" }], counts: { entities: 1, relationships: 0, triggers: 0 }, warnings: []
     }],
+    ["infinite_worlds", {
+      kind: "world_json", valid: true, title: "World", duplicate: false, existingWorldId: null,
+      characters: [{ index: 0, name: "Ari", completeness: { level: "needs_expansion", missing: ["motivation"] } }],
+      source: { original: "whole", kept: ["design notes"], unknown: ["harbourBells"] },
+      counts: { entities: 1, relationships: 0, triggers: 0 }, warnings: ["The title was shortened to 200 characters."]
+    }],
     ["world_json", {
       kind: "world_json", valid: false, duplicate: false, existingWorldId: null,
       characters: [], counts: { entities: 0, relationships: 0, triggers: 0 }, warnings: ["invalid"]

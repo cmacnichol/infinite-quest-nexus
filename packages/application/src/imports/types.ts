@@ -1,6 +1,8 @@
 import type {
   CampaignArchivePreviewResponse,
+  CharacterCompleteness,
   CyoaImportPreviewResult,
+  InfiniteWorldsSourceReport,
   StoryImportResult,
   TextExecutionOverrides,
   WorldImportRequest
@@ -170,7 +172,10 @@ export type LegacyStoryPreviewProjection = LegacyStoryPreviewDetails & PreviewVa
 type InfiniteWorldsJsonPreviewValidProjection = Readonly<Omit<WorldImportPreviewView, "kind"> & {
   kind: "world_json";
   valid: true;
-  characters: readonly Readonly<{ index: number; name: string }>[];
+  /** Optional, because a preview stored before a deployment does not have it. */
+  characters: readonly Readonly<{ index: number; name: string; completeness?: CharacterCompleteness }>[];
+  /** Only for an Infinite Worlds export. */
+  source?: InfiniteWorldsSourceReport;
 }>;
 
 type InfiniteWorldsJsonPreviewInvalidProjection = Readonly<{
