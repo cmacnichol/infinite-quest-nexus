@@ -8,6 +8,7 @@ import {
   type WorldContent
 } from "../../contracts/src/world-library.js";
 import { fitText, parentheticalAliases, portraitAppearance, readableSource } from "./infinite-worlds-mapping.js";
+import { capped, infiniteWorldsSourceMaterial, infiniteWorldsUnusedFields, type InfiniteWorldsOriginal } from "./infinite-worlds-original.js";
 import { stripMechanicsLeakage } from "./text.js";
 import { campaignCharacterSeed, characterLegacyText, characterSnapshot } from "./world-characters.js";
 
@@ -55,7 +56,14 @@ function titled(title: string, value: unknown): string {
 }
 
 /** What the import did with the source. It stays outside the world, whose schema drops unknown keys. */
-export type InfiniteWorldsImportReport = Readonly<{ warnings: readonly string[] }>;
+export type InfiniteWorldsImportReport = Readonly<{
+  /** Known parts that hold something and are stored but not used by stories. */
+  kept: readonly string[];
+  /** Source fields this importer does not know. */
+  unknown: readonly string[];
+  original: InfiniteWorldsOriginal;
+  warnings: readonly string[];
+}>;
 
 export type InfiniteWorldsPortableWorld = { format: "infinite-quest-world"; formatVersion: 1; title: string; content: WorldContent };
 
@@ -268,6 +276,7 @@ export function importInfiniteWorldsWorld(value: unknown): { world: InfiniteWorl
   const instructionBlocks = Array.isArray(source.instructionBlocks)
     ? source.instructionBlocks.map((item, index) => { const row = object(item); return titled(text(row.name) || `Instruction Block ${index + 1}`, row.content ?? row.text ?? row.instructions); }).filter(Boolean).join("\n\n")
     : "";
+  const { original, sourceMaterial } = infiniteWorldsSourceMaterial(source);
   const authorStyle = text(source.authorStyle);
   const tone = fitText(authorStyle, MAX_SHORT_TEXT);
   const content = canonicalizeWorldContent({
@@ -290,13 +299,20 @@ export function importInfiniteWorldsWorld(value: unknown): { world: InfiniteWorl
     defaultTriggers,
     eventTriggers: triggers,
     assets: [],
+    ...(sourceMaterial ? { sourceMaterial } : {}),
     defaults: {
       importedFrom: "infinite-worlds-json",
       defaultPlayableCharacterId: defaultCharacter?.id || "",
       useRpgStats: playableCharacters.some((character) => character.rpgStats.length > 0)
     }
   });
-  return { world: { format: "infinite-quest-world", formatVersion: 1, title, content }, report: { warnings } };
+  if (original !== "whole") {
+    warnings.push(`The original file is too large to keep with the world. ${original === "none" ? "What stories do not use is lost." : "Only the parts that stories do not use were kept."}${warnings.length ? " Shortened or left-out text is lost." : ""}`);
+  }
+  return {
+    world: { format: "infinite-quest-world", formatVersion: 1, title, content },
+    report: { ...infiniteWorldsUnusedFields(source), original, warnings: capped(warnings) }
+  };
 }
 
 function escapeRegExp(value: string): string {

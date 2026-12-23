@@ -3,6 +3,8 @@ import { z } from "zod";
 export const MAX_SOURCE_DOCUMENT_BYTES = 1024 * 1024;
 export const MAX_SOURCE_DOCUMENT_CODE_POINTS = 200_000;
 export const MAX_SOURCE_INSTRUCTIONS_CODE_POINTS = 20_000;
+/** Source material with this id is an imported Infinite Worlds export, stored as JSON text (ADR 0055). */
+export const INFINITE_WORLDS_SOURCE_DOCUMENT_ID = "infinite-worlds-json";
 
 export const sourceDocumentIdSchema = z.string().trim().min(1).max(200);
 export const sourceDocumentNameSchema = z.string().superRefine((value, context) => {
