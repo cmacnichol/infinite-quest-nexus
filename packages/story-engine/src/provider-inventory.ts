@@ -4,6 +4,7 @@ import { pricePerToken } from "../../contracts/src/model-prices.js";
 import { providerCostAmount } from "./provider-usage.js";
 import { modelParameterNames } from "../../contracts/src/text-response-format.js";
 import { checkedJson, headers, lmStudioRoot, openAiRoot, providerFetch } from "./provider-http.js";
+import { abandonResponseBody } from "./provider-response.js";
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
@@ -166,7 +167,10 @@ export async function ensureLmStudioModelLoaded(
       headers: headers(profile, url),
       body: JSON.stringify({ model: targetModelId })
     }, transport);
-    if (!response.ok) return;
+    if (!response.ok) {
+      abandonResponseBody(response.body);
+      return;
+    }
     await checkedJson(response, profile, operation, url);
   } catch {
     // If discovery or loading fails, allow the actual request to execute or report its own error.

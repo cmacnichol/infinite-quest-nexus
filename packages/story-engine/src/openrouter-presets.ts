@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PresetPage, PresetSummary, ResolvedPreset, ProviderPresetDiagnosticCode } from "@infinite-quest/contracts";
 import { providerRoutingPolicySchema } from "../../contracts/src/text-execution-plan.js";
 import { stableStringify } from "../../domain/src/text.js";
+import { abandonResponseBody } from "./provider-response.js";
 import type { ProviderTransport, ProviderTransportProfile } from "./provider-transport.js";
 
 const MAX_RESPONSE_BYTES = 1_048_576;
@@ -52,12 +53,20 @@ function cancellationSignal(signal?: CancellableRequestSignal): Readonly<{ signa
   });
 }
 
-async function readJson(response: Response): Promise<unknown> {
-  if (response.status === 401 || response.status === 403) throw new OpenRouterPresetError("authentication");
-  if (response.status === 404) throw new OpenRouterPresetError("preset_missing");
-  if (!response.ok) throw new OpenRouterPresetError("discovery_unavailable");
+function refusal(response: Response): OpenRouterPresetError | undefined {
+  if (response.status === 401 || response.status === 403) return new OpenRouterPresetError("authentication");
+  if (response.status === 404) return new OpenRouterPresetError("preset_missing");
+  if (!response.ok) return new OpenRouterPresetError("discovery_unavailable");
   const length = Number(response.headers.get("content-length"));
-  if (Number.isFinite(length) && length > MAX_RESPONSE_BYTES) throw new OpenRouterPresetError("invalid_response");
+  return Number.isFinite(length) && length > MAX_RESPONSE_BYTES ? new OpenRouterPresetError("invalid_response") : undefined;
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const refused = refusal(response);
+  if (refused) {
+    abandonResponseBody(response.body);
+    throw refused;
+  }
   const reader = response.body?.getReader();
   if (!reader) throw new OpenRouterPresetError("invalid_response");
   const chunks: Uint8Array[] = [];
