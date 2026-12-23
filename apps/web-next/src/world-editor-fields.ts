@@ -34,8 +34,8 @@ const FIELD_ALIASES: Record<Exclude<StructuredRecordKind, "asset">, AliasDefinit
   },
   trigger: {
     name: ["name", "title", "label"],
-    condition: ["condition", "when"],
-    effect: ["effect", "then", "rules"]
+    condition: ["condition", "when", "trigger_condition"],
+    effect: ["effect", "then", "rules", "action"]
   }
 };
 

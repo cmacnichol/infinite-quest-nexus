@@ -33,7 +33,9 @@ const mergeAliasCases = [
   ["trigger", "condition", "when", "Sun sets", "Stars rise"],
   ["trigger", "effect", "effect", "Open dome", "Close dome"],
   ["trigger", "effect", "then", "Open dome", "Close dome"],
-  ["trigger", "effect", "rules", "Open dome", "Close dome"]
+  ["trigger", "effect", "rules", "Open dome", "Close dome"],
+  ["trigger", "effect", "action", "Open dome", "Close dome"],
+  ["trigger", "condition", "trigger_condition", "Sun sets", "Stars rise"]
 ] as const;
 
 describe("World Editor field adapters", () => {

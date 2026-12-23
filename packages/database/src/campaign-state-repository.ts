@@ -19,7 +19,7 @@ import { z } from "zod";
 import { generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
 import { generationResponseFormatProjection } from "./generation-response-format-projection.js";
 import { projectGenerationResponseFormat } from "../../contracts/src/generation-response-format-projection.js";
-import { normalizeCampaignEventTriggers } from "../../domain/src/campaign-event-triggers.js";
+import { normalizeCampaignEventTriggers } from "../../contracts/src/campaign-event-triggers.js";
 import {
   campaignSyncSourceProjectionSchema,
   turnSummarySchema
