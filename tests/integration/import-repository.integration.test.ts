@@ -490,6 +490,34 @@ integration("PostgreSQL portable import repository", () => {
     )).toBeNull();
   });
 
+  it("reads an Infinite Worlds preview stored before or after completeness was added, and refuses an unknown level", async () => {
+    const destination = { kind: "create_world" as const };
+    const store = async (character: Record<string, unknown>, source?: Record<string, unknown>) => {
+      const staged = await stagedInput();
+      return repository.createPreview({
+        command: { ownerUserId, stagedInput: staged.stagedInput, kind: "infinite_worlds", destination },
+        contentFingerprint: staged.fingerprint,
+        projection: {
+          kind: "world_json", valid: true, title: "Lanterns", duplicate: false, existingWorldId: null,
+          characters: [{ index: 0, name: "Mira", ...character }], ...(source ? { source } : {}),
+          counts: { entities: 0, relationships: 0, triggers: 0 }, warnings: []
+        } as never,
+        diagnostics: [],
+        expiresAt: new Date(Date.now() + 60_000).toISOString()
+      });
+    };
+    const read = async (preview: Awaited<ReturnType<typeof store>>) => (await repository.retrievePreviewPayload({ ownerUserId }, "infinite_worlds", preview.previewHandle))?.projection;
+    const completeness = { level: "needs_expansion", missing: ["motivation"] }, source = { original: "whole", kept: ["design notes"], unknown: [] };
+
+    expect(await read(await store({}))).toMatchObject({ characters: [{ index: 0, name: "Mira" }] });
+    expect(await read(await store({ completeness }, source))).toMatchObject({ characters: [{ completeness }], source });
+    for (const invalid of [
+      () => store({ completeness: { level: "excellent", missing: [] } }),
+      () => store({ completeness: { level: "complete", missing: ["surname"] } }),
+      () => store({}, { ...source, original: "half" })
+    ]) await expect(invalid().then(read)).rejects.toThrow();
+  });
+
   it("supersedes only the same owner, kind, content fingerprint, and destination", async () => {
     const fingerprint = hash(`supersede-${crypto.randomUUID()}`);
     const firstStaged = await stagedInput(ownerUserId, fingerprint);

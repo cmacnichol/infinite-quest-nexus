@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error JavaScript check scripts intentionally have no declaration files.
-import { countPlainControls, findControlViolations } from "../../scripts/check-web-next-controls.mjs";
+import { countPlainControls, findControlViolations, readWebNextSource } from "../../scripts/check-web-next-controls.mjs";
 
 const check = (files: Record<string, string>, remaining: Record<string, number> = {}, permanent: Record<string, number> = {}): string[] => findControlViolations(files, remaining, permanent);
 
@@ -25,8 +25,13 @@ describe("the Web-Next control check", () => {
   });
 
   it("refuses files of the Nexus interface, and allows links to its pages", () => {
-    for (const source of ['import { x } from "../../web/src/character-editor/x.js";', 'const url = "/nexus/image-library-browser.js";', 'import "../../../shared-ui/src/x.css";'])
+    for (const source of ['import { x } from "../../web/src/character-editor/x.js";', 'const url = "/nexus/image-library-browser.js";', 'import { x } from "../../shared-ui/profile/profile-controls.js";'])
       expect(check({ "a.ts": source })).toEqual([expect.stringContaining("Nexus interface")]);
     expect(check({ "a.ts": '`<a href="/nexus/#world-library">World Management</a>`; import x from "@infinite-quest/client-web";' })).toEqual([]);
+  });
+
+  it("allows what both interfaces share about worlds, and counts its controls", () => {
+    expect(check({ "a.ts": 'import { x } from "../../shared-ui/world/infinite-worlds-original.js";' })).toEqual([]);
+    expect(Object.keys(readWebNextSource())).toEqual(expect.arrayContaining(["ui/controls.ts", "shared-ui/world/infinite-worlds-original.ts"]));
   });
 });

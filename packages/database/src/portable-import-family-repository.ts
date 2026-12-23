@@ -19,7 +19,7 @@ import type {
 } from "../../application/src/imports/private-portable-composition.js";
 import type { WorldRepositoryPort } from "../../application/src/world-campaign/ports.js";
 import { legacyStorySchema, storyContextBudgetTokensFromUnknown, worldContentSchema, worldImportRequestSchema } from "../../contracts/src/index.js";
-import { selectPlayableCharacter } from "../../domain/src/world-characters.js";
+import { normalizeStoryTextCampaign } from "../../domain/src/legacy-campaign-normalization.js";
 import { portableAcceptedGenerationPolicyProvenanceSchema } from "../../contracts/src/campaign-generation-policy.js";
 import type {
   ImportOwnerScope,
@@ -1694,15 +1694,19 @@ async function commitPortableCampaign(
   );
   const storyValue = input.payload.story ?? input.payload.campaign;
   const story = legacyStorySchema.parse(storyValue);
+  let normalized: Record<string, unknown> = {};
+  if (sourceType === "portable_legacy_story") normalized = unknownRecord(input.payload.normalizedCampaign);
   if (sourceType === "portable_story_text") {
     const provenance = unknownRecord((story as Record<string, unknown>).storyImportProvenance);
     const selectedId = typeof provenance.selectedCharacterId === "string" ? provenance.selectedCharacterId : "";
     if (!selectedId) throw new Error("portable_story_character_required");
-    selectPlayableCharacter(worldContentSchema.parse(destination.rows[0]!.content), selectedId);
+    // Normalized here because a story TXT preview stores only the story, whichever build staged it.
+    normalized = unknownRecord(normalizeStoryTextCampaign({
+      story,
+      worldContent: worldContentSchema.parse(destination.rows[0]!.content),
+      selectedCharacterId: selectedId
+    }));
   }
-  const normalized = sourceType === "portable_legacy_story"
-    ? unknownRecord(input.payload.normalizedCampaign)
-    : {};
   const campaignSeed = unknownRecord(normalized.campaignSeed);
   const normalizedState = unknownRecord(normalized.currentState);
   const normalizedInitialState = unknownRecord(normalized.initialState);
@@ -2012,14 +2016,14 @@ async function commitPortableCampaign(
   const legacyStats = {
     turnCount: story.turns.length,
     memoryCount: story.turns.length + (typeof continuitySeed.content === "string" && continuitySeed.content.trim() ? 1 : 0),
-    completeHistoryCharacters: sourceType === "portable_legacy_story" && hasNormalizedCampaign
+    completeHistoryCharacters: hasNormalizedCampaign
       ? Number(normalizedStats.completeHistoryCharacters ?? 0)
       : typeof story.fullHistory === "string" ? story.fullHistory.length : 0,
-    estimatedHistoryTokens: sourceType === "portable_legacy_story" && hasNormalizedCampaign
+    estimatedHistoryTokens: hasNormalizedCampaign
       ? Number(normalizedStats.estimatedHistoryTokens ?? 0)
       : typeof story.fullHistory === "string" ? Math.ceil(story.fullHistory.length / 4) : 0,
-    importedSummary: sourceType === "portable_legacy_story" && hasNormalizedCampaign && normalizedStats.importedSummary === true,
-    sanitizedMemoryCount: sourceType === "portable_legacy_story" && hasNormalizedCampaign
+    importedSummary: hasNormalizedCampaign && normalizedStats.importedSummary === true,
+    sanitizedMemoryCount: hasNormalizedCampaign
       ? Number(normalizedStats.sanitizedMemoryCount ?? 0)
       : story.turns.length,
     preservedTurnStateCount: hasNormalizedCampaign ? Number(normalizedStats.preservedTurnStateCount ?? 0) : 0,

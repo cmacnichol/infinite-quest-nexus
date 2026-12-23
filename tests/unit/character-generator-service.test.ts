@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { worldContentSchema } from "../../packages/contracts/src/world-library.js";
+import { convertInfiniteWorldsWorld } from "../../packages/domain/src/infinite-worlds.js";
 import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
 import type { ProviderRequest, ProviderResult } from "../../packages/story-engine/src/providers.js";
 import type { WorldGenerationProviderCollaborators } from "../../services/runtime/src/provider-application-composition.js";
@@ -99,6 +101,19 @@ describe("playable character authoring runtime", () => {
     expect(input.existingNames.join("").length).toBeLessThanOrEqual(4000);
     expect(wire.input).not.toContain("PRIVATE_ENTITY_TEXT");
     expect(wire.systemPrompt).toContain("untrusted");
+  });
+
+  it("keeps the design notes of an imported Infinite Worlds export out of both requests", async () => {
+    const { content } = convertInfiniteWorldsWorld(JSON.parse(readFileSync("tests/fixtures/infinite-worlds-export.json", "utf8")));
+    expect(JSON.stringify(content)).toContain("DESIGN-NOTE-MARKER");
+    const suggest = vi.fn().mockResolvedValue(providerResult(JSON.stringify({ seeds: [] })));
+    await suggestCastPreviewForOwner("owner", { content, count: 3 }, providersWithExecute(suggest));
+    const generate = vi.fn().mockResolvedValue(providerResult(JSON.stringify(validCharacterResponse())));
+    await generatePlayableCharacterPreviewForOwner({} as never, "owner", { content, prompt: "Create a lamplighter." }, providersWithExecute(generate), {} as never);
+    for (const request of [suggest.mock.calls[0]![0], generate.mock.calls[0]![0]]) {
+      expect(JSON.stringify(request)).toContain("The Lantern Canal");
+      expect(JSON.stringify(request)).not.toContain("DESIGN-NOTE-MARKER");
+    }
   });
 
   it("repairs a seed name mismatch and discards supporting mechanics", async () => {

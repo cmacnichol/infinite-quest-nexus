@@ -34,6 +34,7 @@ This page summarizes behavior implemented in the current repository. It is not a
 - Fork provenance and independent editable forks
 - Archive, restore, guarded permanent deletion, and portable export/import
 - Infinite Worlds JSON and TXT import workflows with preview and validation
+- Infinite Worlds character profiles filled from the source, marks for characters that need expansion, and the original file kept with the world
 
 ## Campaigns
 

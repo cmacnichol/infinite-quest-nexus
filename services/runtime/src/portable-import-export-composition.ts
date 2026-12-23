@@ -13,6 +13,7 @@ import {
   archiveManifestSchema,
   canonicalArchiveJson,
   canonicalizeWorldContent,
+  characterCompleteness,
   legacyStorySchema,
   portableWorldSchema,
   portableAcceptedGenerationPolicyProvenanceSchema,
@@ -23,13 +24,13 @@ import {
 } from "../../../packages/contracts/src/index.js";
 import { calculateContentFingerprint } from "../../../packages/contracts/src/archives-node.js";
 import {
-  convertInfiniteWorldsWorld,
+  importInfiniteWorldsWorld,
   infiniteWorldsStoryToLegacyStory,
   parseInfiniteWorldsStory
 } from "../../../packages/domain/src/infinite-worlds.js";
 import { legacyWorldContent } from "../../../packages/domain/src/legacy-story-world.js";
 import { resolvePlayableCharacters } from "../../../packages/domain/src/world-characters.js";
-import { normalizeLegacyCampaign } from "../../../packages/domain/src/legacy-campaign-normalization.js";
+import { normalizeLegacyCampaign, normalizeStoryTextCampaign } from "../../../packages/domain/src/legacy-campaign-normalization.js";
 import { extractCyoaLayers, parseCyoaExport, type TemplateWorldInput } from "../../../packages/domain/src/world-template.js";
 import {
   bindPrivateBoundedStreamLimits,
@@ -216,9 +217,9 @@ function worldCounts(content: WorldContent): Readonly<{ entities: number; relati
   };
 }
 
-function worldProjection(world: Readonly<{ title: string; content: WorldContent }>) {
+function worldProjection(world: Readonly<{ title: string; content: WorldContent }>, warnings: readonly string[] = []) {
   const characters = Array.isArray(world.content.playableCharacters)
-    ? world.content.playableCharacters.map((character, index) => ({ index, name: character.name }))
+    ? world.content.playableCharacters.map((character, index) => ({ index, name: character.name, completeness: characterCompleteness(character) }))
     : [];
   return {
     kind: "world_json" as const,
@@ -228,7 +229,7 @@ function worldProjection(world: Readonly<{ title: string; content: WorldContent 
     existingWorldId: null,
     characters,
     counts: worldCounts(world.content),
-    warnings: [] as string[]
+    warnings: [...warnings]
   };
 }
 
@@ -1509,11 +1510,11 @@ export function createPortableFamilyPreviewAdapter(
       };
     },
     async previewInfiniteWorlds(source, command) {
-      const world = convertInfiniteWorldsWorld(jsonText(await boundedBytes(source, MAX_JSON_BYTES)));
+      const { world, report } = importInfiniteWorldsWorld(jsonText(await boundedBytes(source, MAX_JSON_BYTES)));
       const request = worldImportRequestSchema.parse({ sourceName: command.sourceName ?? "infinite-worlds.json", worldExport: world });
       return {
         authority: authority(command, { worldImportRequest: asJson(request) }),
-        projection: worldProjection(world)
+        projection: { ...worldProjection(world, report.warnings), source: { original: report.original, kept: report.kept, unknown: report.unknown } }
       };
     },
     async previewCyoa(source, command) {
@@ -1633,6 +1634,8 @@ export function createPortableFamilyPreviewAdapter(
         }
         providerConfigurationFingerprint = enriched.providerConfigurationFingerprint;
       }
+      // The commit normalizes the stored story again, so the authority does not carry the result.
+      const { stats, warnings } = normalizeStoryTextCampaign({ story, worldContent: loaded.content, selectedCharacterId });
       return {
         authority: authority(
           command,
@@ -1652,10 +1655,10 @@ export function createPortableFamilyPreviewAdapter(
           selectedCharacterId,
           counts: {
             turns: story.turns.length,
-            completeHistoryCharacters: 0,
-            estimatedHistoryTokens: 0
+            completeHistoryCharacters: stats.completeHistoryCharacters,
+            estimatedHistoryTokens: stats.estimatedHistoryTokens
           },
-          warnings: []
+          warnings: [...warnings]
         }
       };
     }

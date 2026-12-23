@@ -4,6 +4,7 @@ import {
   duplicateNameOf,
   groupWorldRoster,
   initialsOf,
+  characterExpansionNote,
   isThinWorldCharacter,
   worldPublishIssues,
   type WorldRosterList
@@ -12,6 +13,7 @@ import type { PlayableCharacter } from "@infinite-quest/contracts";
 import { createWorldCharacterPhotos } from "@infinite-quest/client-web";
 import { characterAvatar } from "./characters/character-avatar.js";
 import { createPhotoControl, type CharacterPhotoControl } from "./characters/photo-control.js";
+import { renderInfiniteWorldsOriginal } from "../../shared-ui/world/infinite-worlds-original.js";
 import { mountAppShell } from "./app-shell-lifecycle";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
 import type { AuthoringApply } from "../../../packages/contracts/src/authoring.js";
@@ -255,6 +257,7 @@ const editorMarkup = `
           <div class="editor-load-state" data-load-state></div>
           <form class="overview-form" novalidate>${overviewFieldsMarkup()}</form>
           <div class="overview-extras">
+            <details class="advanced-json" data-original-file hidden></details>
             <details class="advanced-json">
               <summary>Unknown world properties</summary>
               <textarea rows="10" data-world-extras-json data-json-editor-key="world-extras" data-json-shape="object" aria-label="Unknown world properties JSON" aria-describedby="world-extras-json-error"></textarea>
@@ -706,6 +709,7 @@ export function mountWorldEditorPage(
       const field = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="world.${definition.name}"]`);
       if (field) field.value = state.draft.world[definition.name];
     }
+    renderInfiniteWorldsOriginal(requiredElement<HTMLElement>(root, "[data-original-file]"), state.draft);
     renderOverviewValidation();
     renderOverviewExtras();
     renderFieldAvailability();
@@ -1087,13 +1091,23 @@ export function mountWorldEditorPage(
           badge.textContent = "Both";
           select.append(" ", badge);
         }
-        if (listName === "canStartAs" && isThinWorldCharacter(item.entry)) {
+        const thin = listName === "canStartAs" && isThinWorldCharacter(item.entry);
+        if (thin) {
           const flag = document.createElement("span");
           flag.className = "world-roster-flag";
           flag.textContent = "Only a name so far";
           select.append(" ", flag);
         }
         row.append(select);
+        const expansion = thin ? "" : characterExpansionNote(item.entry);
+        if (expansion) {
+          const note = document.createElement("small");
+          note.className = "world-roster-note";
+          note.id = `roster-note-${listName}-${item.index}`;
+          note.textContent = expansion;
+          select.setAttribute("aria-describedby", note.id);
+          row.append(note);
+        }
         rows.append(row);
       }
       if (!shown.length) {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { TRACKING_PROVIDER_TYPES } from "../../contracts/src/campaign-character-settings.js";
+import { withoutSensitiveKeys } from "../../contracts/src/sensitive-keys.js";
 import { ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import type {
@@ -172,30 +173,8 @@ async function preservePlayableCharacterStoredFields(content: WorldContent, stor
   return validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(withPhotos, title)));
 }
 
-const SENSITIVE_WORLD_KEYS = new Set([
-  "apikey",
-  "customapikey",
-  "lmstudioapikey",
-  "imageapikey",
-  "token",
-  "accesstoken",
-  "password",
-  "authorization",
-  "encryptedapikey",
-  "credentialnonce",
-  "credentialauthtag"
-]);
-
-function sanitizeWorldValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sanitizeWorldValue);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([key]) => !SENSITIVE_WORLD_KEYS.has(key.replaceAll(/[^a-z]/gi, "").toLowerCase()))
-    .map(([key, entry]) => [key, sanitizeWorldValue(entry)]));
-}
-
 function portableWorldContent(content: WorldContent, title: string): WorldContent {
-  return worldContentSchema.parse(sanitizeWorldValue(contentWithTitle(content, title)));
+  return worldContentSchema.parse(withoutSensitiveKeys(contentWithTitle(content, title)));
 }
 
 function validPortableWorldContent(content: WorldContent): boolean {
@@ -1572,7 +1551,7 @@ function createPostgresCampaignRepository(
         startingCastCandidates: resolveWorldCharacters(content).map((character) => ({
           id: character.id, name: character.name, campaignUse: character.campaignUse,
           startingCastDefault: character.startingCastDefault, alwaysInContext: character.alwaysInContext,
-          role: String(character.profile?.role || ""), summary: String(character.characterText || character.profile?.background || "").slice(0, 260)
+          role: character.profile?.story.role ?? "", summary: (character.characterText || character.profile?.story.background || "").slice(0, 260)
         })),
         readiness: assessWorldCampaignReadiness(content)
       };

@@ -79,12 +79,13 @@ describe("world roster model", () => {
     ]);
     const issues = worldPublishIssues([
       ch("thin"),
+      ch("repeated", { name: "Ansel", characterText: " Ansel " }),
       ch("rich", { characterText: "A guide" }),
       ch("guided", { profile: { story: { role: "Guide" } } as PlayableCharacter["profile"] }),
       ch("thinSupport", { campaignUse: "supporting" })
     ]);
     expect(issues.blocking).toEqual([]);
-    expect(issues.warnings).toEqual([{ code: "thin-profile", characterId: "thin", message: "Only a name so far" }]);
+    expect(issues.warnings).toEqual(["thin", "repeated"].map((characterId) => ({ code: "thin-profile", characterId, message: "Only a name so far" })));
   });
 
   it("finds a duplicate name ignoring case and surrounding spaces, but not the character itself", () => {

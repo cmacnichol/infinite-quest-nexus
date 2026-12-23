@@ -31,6 +31,7 @@ import {
   MAX_IMAGE_ARTIFACT_BYTES,
   type ImageProviderArtifact
 } from "../../../packages/story-engine/src/index.js";
+import { abandonResponseBody } from "../../../packages/story-engine/src/provider-response.js";
 import { pinnedConnectOptions } from "../../../packages/story-engine/src/provider-transport.js";
 import { loadOrNotFound } from "./database-result.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
@@ -640,6 +641,7 @@ export async function downloadArtifact(
       throw Object.assign(new Error("Provider artifact URL used an unsupported protocol."), { code: "invalid_artifact_url", permanent: true });
     }
     let dispatcher: Dispatcher1Wrapper | undefined;
+    let response: Response | undefined;
     try {
       let requestUrl = url.toString();
       if (policy) {
@@ -652,7 +654,7 @@ export async function downloadArtifact(
           throw error;
         }
       }
-      const response = await fetcher(requestUrl, {
+      response = await fetcher(requestUrl, {
         signal,
         redirect: "manual",
         ...(dispatcher ? { dispatcher } : {})
@@ -685,7 +687,9 @@ export async function downloadArtifact(
       const bytes = Buffer.concat(chunks);
       return { bytes, mimeType: artifactMimeType(bytes, artifact.mimeType || response.headers.get("content-type") || undefined) };
     } finally {
-      await dispatcher?.close();
+      // Closing waits for the rest of a reply, so a refused or oversized download is ended instead.
+      abandonResponseBody(response?.body);
+      await dispatcher?.destroy();
     }
   }
 }

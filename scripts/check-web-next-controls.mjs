@@ -42,15 +42,18 @@ const MARKUP = new RegExp(`<(?:${TAGS})(?=[\\s>/])`, "gu");
 const CALL = new RegExp(`\\b([A-Za-z]\\w*)\\(\\s*(?:\\w+(?:\\.\\w+)*\\s*,\\s*)?["'](?:${TAGS})["']`, "gu");
 /** In these calls the word names an event, or finds an element that something else made. */
 const NOT_CREATING = new Set(["addEventListener", "removeEventListener", "Event", "InputEvent", "querySelector", "querySelectorAll", "closest", "matches", "required", "requiredElement"]);
-/** Nexus has its own controls and is going away, so Web-Next may not use its files, from source or from the server. */
-const NEXUS_FILE = /["'`](?:[./]*\/(?:apps\/)?web\/|[./]+\/shared-ui\/|\/nexus\/[\w./-]+\.(?:js|css|mjs))/gu;
+/**
+ * Nexus has its own controls and is going away, so Web-Next may not use its files, from source or from the server.
+ * `shared-ui/profile` holds Nexus controls too. `shared-ui/world` serves both interfaces, and its controls are counted like Web-Next's own.
+ */
+const NEXUS_FILE = /["'`](?:[./]*\/(?:apps\/)?web\/|[./]+\/shared-ui\/(?!world\/)|\/nexus\/[\w./-]+\.(?:js|css|mjs))/gu;
 
 export function countPlainControls(source) {
   const calls = [...source.matchAll(CALL)].filter(([, name]) => !NOT_CREATING.has(name));
   return [...source.matchAll(MARKUP)].length + calls.length;
 }
 
-/** `files` maps a path under `apps/web-next/src` to its text. */
+/** `files` maps a path under `apps/web-next/src`, or one that starts with `shared-ui/`, to its text. */
 export function findControlViolations(files, remaining = REMAINING_PLAIN_CONTROLS, permanent = PERMANENT_PLAIN_CONTROLS) {
   const violations = [];
   for (const [file, source] of Object.entries(files)) {
@@ -65,10 +68,12 @@ export function findControlViolations(files, remaining = REMAINING_PLAIN_CONTROL
 }
 
 export function readWebNextSource(root = process.cwd()) {
-  const directory = path.join(root, "apps/web-next/src");
-  return Object.fromEntries(readdirSync(directory, { recursive: true, encoding: "utf8" })
-    .map((file) => file.replaceAll("\\", "/")).filter((file) => /\.(?:css|html|js|ts)$/u.test(file)).sort()
-    .map((file) => [file, readFileSync(path.join(directory, file), "utf8")]));
+  return Object.fromEntries([["apps/web-next/src", ""], ["apps/shared-ui/world", "shared-ui/world/"]].flatMap(([folder, prefix]) => {
+    const directory = path.join(root, folder);
+    return readdirSync(directory, { recursive: true, encoding: "utf8" })
+      .map((file) => file.replaceAll("\\", "/")).filter((file) => /\.(?:css|html|js|ts)$/u.test(file)).sort()
+      .map((file) => [prefix + file, readFileSync(path.join(directory, file), "utf8")]);
+  }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -423,6 +423,25 @@ describe("private portable composition contract", () => {
     ]);
     expect(results[2]!.authority.providerConfigurationFingerprint).toBe("b".repeat(64));
     expect(results[4]!.authority.providerConfigurationFingerprint).toBe("b".repeat(64));
+    expect(results[5]!.projection).toMatchObject({
+      counts: { turns: 1, completeHistoryCharacters: "Imported opening scene".length + "The road opens.".length }
+    });
+  });
+
+  it("reports how complete each Infinite Worlds character is and what stories do not use", async () => {
+    const source = await readFile(new URL("../fixtures/infinite-worlds-export.json", import.meta.url), "utf8");
+    const { projection } = await previewAdapter.previewInfiniteWorlds(utf8(source), {
+      ownerUserId, stagedInput: toPortableStagedInput("staged-lanterns"), kind: "infinite_worlds", destination: { kind: "create_world" }
+    });
+    expect(projection).toMatchObject({
+      characters: [
+        { name: "Mira Vale", completeness: { level: "needs_expansion", missing: ["personality", "motivation"] } },
+        { name: "Tobin Reed (Ferryman)", completeness: { level: "needs_expansion" } },
+        { name: "Ansel", completeness: { level: "name_only" } }
+      ],
+      source: { original: "whole", kept: expect.arrayContaining(["design notes", "art style"]), unknown: ["harbourBells"] },
+      warnings: [expect.stringMatching(/first-person or third-person narration/u)]
+    });
   });
 
   it("uses the canonical legacy campaign normalization in production preview authority", async () => {
@@ -642,6 +661,47 @@ describe("private portable composition contract", () => {
     expect(result.authority.normalizedPayload).toMatchObject({
       story: { settings: { theme: "dark", nested: {} } }
     });
+  });
+
+  it("treats a story TXT with a newly generated final turn as another story", async () => {
+    const answers = ["Follow the lanterns.", "Wait for the tide.", "Follow the lanterns."];
+    let requests = 0;
+    const adapter = createPortableFamilyPreviewAdapter({
+      ...providerAdapter,
+      async enrichStoryFinalTurn() {
+        return { metadata: { choices: [answers[requests++]] }, providerConfigurationFingerprint: "b".repeat(64) };
+      }
+    }, {
+      async readTargetWorldVersion(input) {
+        return { ...input, ownerUserId: input.owner.ownerUserId, content: targetContent };
+      }
+    });
+    const identity = async (story: string, enrichFinalTurn: boolean) => canonicalPortableImportAuthority(
+      (await adapter.previewStoryText(utf8(story), {
+        ownerUserId,
+        stagedInput: toPortableStagedInput("story-repeat"),
+        kind: "story_text",
+        destination: {
+          kind: "existing_world_version",
+          worldId: "00000000-0000-4000-8000-000000000040",
+          worldVersionId: "00000000-0000-4000-8000-000000000041"
+        },
+        enrichFinalTurn,
+        providerSelection: { providerProfileId: "00000000-0000-4000-8000-000000000042" }
+      })).authority
+    );
+    const story = "-- Turn 1 --\nOutcome\n-------\nThe road opens.";
+
+    const plain = await identity(story, false);
+    const generated = await identity(story, true);
+    expect(generated).not.toBe(plain);
+    expect(await identity(story, true)).not.toBe(generated);
+    expect(await identity(story, true)).toBe(generated);
+    expect(requests).toBe(3);
+
+    const withChoices = `${story}\nChoices\n-------\nWalk on.`;
+    expect(await identity(withChoices, true)).toBe(await identity(withChoices, false));
+    expect(requests).toBe(3);
   });
 
   it("rejects foreign/mismatched target authority and never fabricates a story character", async () => {

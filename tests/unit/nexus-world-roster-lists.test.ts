@@ -66,6 +66,28 @@ describe("Nexus world roster lists", () => {
     expect(host.textContent).not.toMatch(/main character/iu);
   });
 
+  it("says quietly what a character still needs, and leaves complete and name-only characters alone", () => {
+    const profile = (story: object, appearance: object = {}) => ({ identity: { aliases: [] }, story, appearance }) as unknown as PlayableCharacter["profile"];
+    const { list } = setup([
+      person("part", "Mira", { campaignUse: "both", startingCastDefault: true, profile: profile({ background: "A pilot." }, { eyes: "grey" }) }),
+      person("done", "Tobin", { profile: profile({ role: "Ferryman", personality: "Dry", goals: "Rest" }, { hair: "white" }) }),
+      person("name", "Ansel", { profile: profile({}) }),
+      person("long", "Orla", { profile: { ...profile({}), unclassifiedNotes: "A very long description." } as PlayableCharacter["profile"] })
+    ]);
+    const card = (name: string, id: string) => list(name).querySelector(`[data-character-id="${id}"] .character-roster-card`)!;
+    const note = (name: string, id: string) => card(name, id).querySelector(".world-roster-note")?.textContent;
+    expect(note("canStartAs", "part")).toBe("Needs expansion: personality, motivation");
+    expect(note("startsInStory", "part")).toBe("Needs expansion: personality, motivation");
+    expect(card("canStartAs", "part").getAttribute("aria-describedby")).toBe(card("canStartAs", "part").querySelector(".world-roster-note")!.id);
+    expect(card("canStartAs", "part").querySelector(".world-roster-note")!.id).not.toBe(card("startsInStory", "part").querySelector(".world-roster-note")!.id);
+    expect(note("canStartAs", "done")).toBeUndefined();
+    expect(note("canStartAs", "name")).toBeUndefined();
+    expect(card("canStartAs", "name").querySelector(".world-roster-flag")?.textContent).toBe("Only a name so far");
+    // Unsorted notes reach the story, so this is more than a name.
+    expect(card("canStartAs", "long").querySelector(".world-roster-flag")).toBeNull();
+    expect(note("canStartAs", "long")).toBe("Needs expansion: background, personality, motivation, appearance");
+  });
+
   it("opens the editor with each card in any of its lists", () => {
     const { list, handlers } = setup();
     (list("availableToStory").querySelector('[data-character-id="x"] .character-roster-card') as HTMLButtonElement).click();

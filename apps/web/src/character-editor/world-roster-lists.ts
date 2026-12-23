@@ -5,6 +5,7 @@ import {
   filterWorldCharacters,
   groupWorldRoster,
   initialsOf,
+  characterExpansionNote,
   isThinWorldCharacter,
   profileHasGuidance,
   worldCharacterSummary,
@@ -65,10 +66,17 @@ function renderRow(document: Document, list: WorldRosterList, item: WorldRosterI
   if (character.photoAssetId) { card.classList.add("has-photo"); card.append(characterAvatar(document, "character-roster-photo", { initials: initialsOf(label), photoAssetId: character.photoAssetId }).element); }
   card.append(name);
   if (item.both) { const badge = document.createElement("span"); badge.className = "world-roster-badge"; badge.textContent = "Both"; card.append(badge); }
-  if (list === "canStartAs" && isThinWorldCharacter(character)) {
+  const thin = list === "canStartAs" && isThinWorldCharacter(character);
+  if (thin) {
     const flag = document.createElement("span"); flag.className = "world-roster-flag"; flag.textContent = "Only a name so far"; card.append(flag);
   }
   card.append(detailNode, descriptionNode);
+  const expansion = thin ? "" : characterExpansionNote(character);
+  if (expansion) {
+    const note = document.createElement("span"); note.className = "world-roster-note"; note.id = `rosterNote-${list}-${item.index}`; note.textContent = expansion;
+    card.append(note);
+    card.setAttribute("aria-describedby", note.id);
+  }
   card.addEventListener("click", () => options.edit(character.id));
   wrapper.append(card);
   const actions: [string, () => void, boolean][] = [

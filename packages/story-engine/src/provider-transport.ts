@@ -1,6 +1,7 @@
 import type { LookupFunction } from "node:net";
 import type { Dispatcher } from "undici";
-import { Agent, Dispatcher1Wrapper } from "undici";
+import { Dispatcher1Wrapper, Pool } from "undici";
+import { logger } from "../../logger/src/index.js";
 import {
   ProviderDestinationNotAllowedError,
   type ApprovedProviderDestination,
@@ -22,6 +23,7 @@ export type ProviderTransport = {
     init: RequestInit
   ): Promise<Response>;
   validateSdkEndpoint(profile: ProviderTransportProfile): Promise<void>;
+  /** Lets replies in progress end for a short time, then closes their connections. */
   close(): Promise<void>;
 };
 
@@ -31,8 +33,15 @@ export type CreateProviderTransportOptions = {
   policy: ProviderNetworkPolicy;
   fetcher?: typeof fetch;
   dispatcherFactory?: ProviderDispatcherFactory;
+  /** How long closing waits for replies in progress. */
+  closeTimeoutMs?: number;
 };
 
+/**
+ * The runtime closes the transport after its workers and server have stopped, so no caller waits for what is left.
+ * Without a limit, one reply that is never read keeps the process running until it is killed.
+ */
+export const PROVIDER_TRANSPORT_CLOSE_TIMEOUT_MS = 5_000;
 const MAX_REQUEST_TIMEOUT_MS = 3_600_000;
 const MAX_REDIRECTS = 3;
 const SOGNI_SDK_ORIGIN = "https://api.sogni.ai";
@@ -56,9 +65,11 @@ export function pinnedConnectOptions(destination: ApprovedProviderDestination): 
   };
 }
 
-function pinnedAgent(destination: ApprovedProviderDestination): Dispatcher {
-  // Node's native fetch may still use the legacy dispatcher callback contract.
-  return new Dispatcher1Wrapper(new Agent({
+function pinnedPool(destination: ApprovedProviderDestination): Dispatcher {
+  // A pool, not an agent: an agent drops its connections when it starts to close, so it could not end them after that.
+  // Node's native fetch may still use the legacy dispatcher callback contract, which has no HTTP/2.
+  return new Dispatcher1Wrapper(new Pool(destination.origin, {
+    allowH2: false,
     headersTimeout: MAX_REQUEST_TIMEOUT_MS,
     bodyTimeout: MAX_REQUEST_TIMEOUT_MS,
     connectTimeout: MAX_REQUEST_TIMEOUT_MS,
@@ -80,7 +91,8 @@ function redirectPermitted(status: number, method: string): boolean {
 
 export function createProviderTransport(options: CreateProviderTransportOptions): ProviderTransport {
   const fetcher = options.fetcher ?? fetch;
-  const dispatcherFactory = options.dispatcherFactory ?? pinnedAgent;
+  const dispatcherFactory = options.dispatcherFactory ?? pinnedPool;
+  const closeTimeoutMs = options.closeTimeoutMs ?? PROVIDER_TRANSPORT_CLOSE_TIMEOUT_MS;
   const dispatchers = new Map<string, Dispatcher>();
 
   function dispatcher(destination: ApprovedProviderDestination): Dispatcher {
@@ -159,9 +171,19 @@ export function createProviderTransport(options: CreateProviderTransportOptions)
     },
 
     async close() {
-      const closing = [...dispatchers.values()].map((value) => value.close());
+      const closing = [...dispatchers.values()];
       dispatchers.clear();
-      await Promise.all(closing);
+      const closed = Promise.all(closing.map((value) => value.close())).then(() => true);
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), closeTimeoutMs); });
+      try {
+        if (await Promise.race([closed, limit])) return;
+      } finally {
+        clearTimeout(timer);
+      }
+      logger.warn({ event: "provider_transport_close_forced", timeoutMs: closeTimeoutMs, destinationCount: closing.length });
+      // Ending the connections also settles the close that is still waiting.
+      await Promise.all(closing.map((value) => value.destroy()));
     }
   };
 }

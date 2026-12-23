@@ -39,7 +39,37 @@ World JSON imports one world snapshot only. Matching story TXT is a separate cam
 
 Optional import controls can select a character, generate missing final-turn choices, or queue an illustration for the latest imported turn. Text conversion and image work remain independent provider operations.
 
+Importing the same story TXT again, with the same file name, character, and world version, selects the campaign that already exists. A different file name, character, or version creates a new campaign. So does an import that generates final-turn choices, because the provider writes a new answer each time.
+
 Imports are content-addressed or idempotent where the format supports it. Provider credentials are removed, and the imported records belong to the receiving server's current user. Treat every imported file and pasted value as untrusted input.
+
+## Infinite Worlds world JSON
+
+The import uses no AI. It places the text of the file, and it never invents or rewrites anything.
+
+**Characters.** Each entry in the file becomes a playable character. The description becomes the character's background. Portrait details such as age, eyes, hair, and clothing fill the appearance fields. A name such as *Tobin Reed (Ferryman)* also gives both names as aliases.
+
+The preview and the world editors rate each character on four sections: background, personality, motivation, and appearance.
+
+| Mark | Meaning |
+| --- | --- |
+| No mark | All four sections have text. |
+| **Needs expansion** | At least one section is empty. The mark names it. |
+| **Only a name so far** | The file gave nothing but the name. |
+
+A mark never blocks publishing or a campaign. It disappears when you fill in the section.
+
+**The original file.** Parts that stories do not use, such as design notes, art style, and picture addresses, stay with the world. So do fields that Infinite Quest does not recognise. Read them in the world editor under **From the original file**. In Nexus this section is on the **Lore** step.
+
+- No AI request contains this text, so design notes cannot spoil a story.
+- World JSON, Campaign Archive, and System Archive all carry it. **Anyone who receives the exported world can read the design notes.**
+- Values that look like passwords or access keys are removed, and links keep only their plain address.
+- Pictures are not downloaded.
+- A very large file is kept only in part, or not at all. The preview says so.
+
+**Warnings.** The preview says when text was shortened to fit. It also warns when the rules ask for first-person or third-person narration, because Infinite Quest tells the story to "you". The rules stay as written. Edit them in the world editor if they conflict.
+
+**Worlds you imported before.** An import never changes an existing world. To fill in the characters of an older import, import the file again. This makes a new world.
 
 ## System Archive is separate and release-gated
 

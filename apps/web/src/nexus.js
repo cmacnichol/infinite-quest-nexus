@@ -3,6 +3,8 @@ import { MAX_PLAYABLE_CHARACTERS, playableCharacterSchema } from "@infinite-ques
 import { renderPlayModeSelect } from "./play-mode-select.js";
 import { openCastSuggestions } from "./character-editor/suggest-cast.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
+import { renderInfiniteWorldsOriginal } from "../../shared-ui/world/infinite-worlds-original.js";
+import { charactersToExpand, renderInfiniteWorldsPreview } from "./infinite-worlds-preview.js";
 import { createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { createWorldFormSession } from "./character-editor/world-form-session.js";
 import { createPhotoControl } from "./character-editor/photo-control.js";
@@ -3999,6 +4001,8 @@ function setWorldAuthorSaveControlsBusy(session, busy) {
 function populateWorldAuthorForm(content) {
   worldAuthorWorkingContent = copyJsonValue(content || emptyWorldContent());
   elements.worldGenreToneDisclosure.open = false;
+  elements.worldOriginalFile.open = false;
+  renderInfiniteWorldsOriginal(elements.worldOriginalFile, worldAuthorWorkingContent);
   const overview = worldAuthorWorkingContent.world || {};
   elements.worldTitle.value = overview.title || "";
   elements.worldGenre.value = overview.genre || "";
@@ -7330,10 +7334,8 @@ async function previewInfiniteWorldsSource(sourceName, sourceText, sourceKind) {
     elements.infiniteWorldsCharacterField.classList.add("hidden");
     elements.infiniteWorldsCharacter.replaceChildren();
     delete request.selectedCharacterId;
-    const characterCount = Array.isArray(preview.characters) ? preview.characters.length : 0;
-    elements.importPreview.textContent = preview.valid
-      ? `${preview.duplicate ? "Duplicate" : "New"} Infinite Worlds world · world details only · no story turns · all ${characterCount} playable character${characterCount === 1 ? "" : "s"} retained · ${preview.counts.entities} entities · ${preview.counts.triggers} triggers`
-      : `Infinite Worlds world is not valid for import · ${preview.warnings?.join(" ") || "Add at least one playable character."}`;
+    if (preview.valid) renderInfiniteWorldsPreview(elements.importPreview, preview);
+    else elements.importPreview.textContent = `Infinite Worlds world is not valid for import · ${preview.warnings?.join(" ") || "Add at least one playable character."}`;
   } else if (preview.kind === "world_text") {
     elements.infiniteWorldsCharacterField.classList.add("hidden");
     elements.importPreview.textContent = `Infinite Worlds world TXT · ${number(preview.counts.sourceWords)} words · LLM conversion will run when imported${preview.warnings.length ? ` · ${preview.warnings.join(" ")}` : ""}`;
@@ -7560,7 +7562,7 @@ async function importStory() {
       } else {
         setStatus(result.duplicate
           ? "The Infinite Worlds world was already imported; the existing record was selected. This JSON contains no story history—import the matching story TXT separately."
-          : "Infinite Worlds world details and every playable character were imported with an immutable version and editable draft. No story history was included; import the matching story TXT separately to create a campaign.", "success");
+          : `Infinite Worlds world details and every playable character were imported with an immutable version and editable draft.${charactersToExpand(selectedImport.preview)} No story history was included; import the matching story TXT separately to create a campaign.`, "success");
       }
     } else if (selectedImport.kind === "world") {
       setStatus("Importing the validated portable world…");
