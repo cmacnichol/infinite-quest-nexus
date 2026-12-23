@@ -2,7 +2,7 @@ import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/c
 import { providerTokenDefaults, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
-import { DEFAULT_IMAGE_SIZE, imageSizeConfiguration, imageSizeProblem, PROVIDER_CONNECTION_MESSAGES, providerImageDefaults } from "@infinite-quest/contracts";
+import { DEFAULT_IMAGE_SIZE, imageSizeConfiguration, imageSizeProblem, providerImageDefaults, providerListingMessage } from "@infinite-quest/contracts";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { CONTROL_SELECTOR, createButton, createField, holdControls, setFieldError, setSelectOptions } from "../ui/controls.js";
 import { createImageSizeField } from "../ui/image-size-field.js";
@@ -295,8 +295,9 @@ export function mountProviderEditor(root, ports) {
       card.querySelector("[data-readiness-health]").textContent = readiness.health.replaceAll("-", " ");
       const unlisted = observation?.status === "available" && profile.defaultModel && !observation.modelIds.includes(profile.defaultModel);
       const failure = observation?.status === "unavailable" && observation.failure;
-      card.querySelector("[data-readiness-inventory]").textContent = unlisted ? "unlisted"
-        : failure ? "unavailable · " + failure : readiness.inventory.replaceAll("-", " ");
+      const inventory = card.querySelector("[data-readiness-inventory]");
+      inventory.textContent = unlisted ? "unlisted" : failure ? "unavailable · " + failure : readiness.inventory.replaceAll("-", " ");
+      inventory.parentElement.classList.toggle("has-reason", Boolean(!unlisted && failure));
       card.querySelector("[data-readiness-capability]").textContent = providerReadinessCapabilityLabel(readiness.capability);
       if (role === "text") {
         const capability = observation?.responseFormatCapability ?? profile?.responseFormatCapability;
@@ -337,18 +338,14 @@ export function mountProviderEditor(root, ports) {
     };
   }
 
-  function inventoryFailure(error) {
-    switch (error?.domainCode) {
-      case "provider_request_rejected": {
-        const message = providerRejectionMessage(error.details?.rejection);
-        const status = error.details?.httpStatus;
-        return message && Number.isInteger(status) && status >= 400 && status <= 599 ? "HTTP " + status + ". " + message : "";
-      }
-      case "model_list_forbidden": return "Access to the model list is forbidden (HTTP 403).";
-      case "model_list_not_found": return "The model list endpoint was not found (HTTP 404).";
-      case "invalid_model_list": return "The provider returned an invalid model list.";
-      default: return PROVIDER_CONNECTION_MESSAGES[error?.domainCode] ?? "";
+  /** The server leaves the address out. It is named here, because the reader entered it. Sogni's list has an address of its own. */
+  function inventoryFailure(error, { providerType, baseUrl }) {
+    if (error?.domainCode !== "provider_request_rejected") {
+      return providerListingMessage(error?.domainCode, URL.canParse(baseUrl) && !providerType.startsWith("sogni") ? new URL(baseUrl) : undefined) ?? "";
     }
+    const message = providerRejectionMessage(error.details?.rejection);
+    const status = error.details?.httpStatus;
+    return message && Number.isInteger(status) && status >= 400 && status <= 599 ? "HTTP " + status + ". " + message : "";
   }
 
   function modelsForRole(models, role) {
@@ -366,7 +363,7 @@ export function mountProviderEditor(root, ports) {
     providerInventoryObservations.push({
       ...inventoryIdentity(profile), checkedAt,
       status: models ? "available" : "unavailable", modelIds: models?.map(profileModelValue).filter(Boolean) ?? [],
-      failure: inventoryFailure(error),
+      failure: inventoryFailure(error, profile),
       ...(capability?.model === profile.defaultModel ? { responseFormatCapability: capability } : {})
     });
   }
@@ -1457,7 +1454,7 @@ export function mountProviderEditor(root, ports) {
         observeInventory(saved, null, error);
         renderProviderReadiness();
       }
-      const message = "Model inventory is unavailable. " + (inventoryFailure(error) || "Check the endpoint and credentials, then refresh.")
+      const message = "Model inventory is unavailable. " + (inventoryFailure(error, { providerType: elements.providerType.value, baseUrl: elements.providerBaseUrl.value }) || "Check the endpoint and credentials, then refresh.")
         + (discoveredProfileModels.length ? " Showing cached results." : "");
       providerMessage(message, "error");
       elements.providerModelPickerStatus.textContent = message;

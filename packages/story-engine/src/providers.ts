@@ -20,7 +20,7 @@ import {
   rootUrl,
   type ProviderTransportDetails
 } from "./provider-http.js";
-import { discoverModels, ensureLmStudioModelLoaded, inventoryItems, inventoryRows } from "./provider-inventory.js";
+import { discoverModels, ensureLmStudioModelLoaded, inventoryItems, inventoryRows, lmStudioModelRows } from "./provider-inventory.js";
 import { advertisedOutput } from "./model-outputs.js";
 import { openAiModelRows } from "./providers/text/openai-responses-models.js";
 import { MAX_IMAGE_PROVIDER_RESPONSE_BYTES, ProviderResponseTooLargeError } from "./provider-response.js";
@@ -1085,9 +1085,8 @@ export async function discoverImageModels(
     return inventoryItems(imageInventoryRows(await openAiModelRows(profile, transport, "image model discovery")));
   }
   if (profile.providerType !== "openrouter") {
-    const url = profile.providerType === "lmstudio"
-      ? `${lmStudioRoot(profile.baseUrl)}/api/v1/models`
-      : `${openAiRoot(profile.baseUrl)}/models`;
+    if (profile.providerType === "lmstudio") return inventoryItems(imageInventoryRows(await lmStudioModelRows(profile, transport, "image model discovery")));
+    const url = `${openAiRoot(profile.baseUrl)}/models`;
     const data = await checkedJson(await providerFetch(profile, "image model discovery", url, { headers: headers(profile, url) }, transport), profile, "image model discovery", url);
     return inventoryItems(imageInventoryRows(inventoryRows(data)));
   }

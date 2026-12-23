@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -15,7 +17,8 @@ import type { RuntimeConfig } from "../../packages/database/src/config.js";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
 import { logger } from "../../packages/logger/src/index.js";
 import { parseCompleteGeneratedWorld } from "../../packages/domain/src/generated-world.js";
-import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
+import { createProviderNetworkPolicy, ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
+import { createProviderTransport } from "../../packages/story-engine/src/provider-transport.js";
 import { ProviderResponseTooLargeError } from "../../packages/story-engine/src/provider-response.js";
 import { ProviderTransportError } from "../../packages/story-engine/src/providers.js";
 import { createPostgresCampaignAuthorityAdapters } from "../../packages/database/src/campaign-state-repository.js";
@@ -420,6 +423,89 @@ describe("API server security and CORS headers", () => {
       if (kind === "saved") expect(recordHealth).toHaveBeenCalledWith(expect.objectContaining({ diagnosticCode: "rate_limited" }));
       else expect(recordHealth).not.toHaveBeenCalled();
     } finally { await app.close(); }
+  });
+
+  it.each([
+    ["saved", "lmstudio"], ["candidate", "lmstudio"], ["saved", "openai_compatible"], ["candidate", "openai_compatible"]
+  ] as const)("says why a %s %s profile gets no models from a real server, and lists them when the address is right", async (kind, providerType) => {
+    const path = providerType === "lmstudio" ? "/api/v1/models" : "/v1/models";
+    const answers: Record<string, RequestListener> = {
+      "models.test": (_request, response) => { response.end(JSON.stringify(providerType === "lmstudio" ? { models: [{ type: "llm", key: "story-model" }] } : { data: [{ id: "story-model" }] })); },
+      "locked.test": (_request, response) => { response.writeHead(401).end("private-answer"); },
+      "forbidden.test": (_request, response) => { response.writeHead(403).end("private-answer"); },
+      "missing.test": (_request, response) => { response.writeHead(404).end("private-answer"); },
+      "page.test": (_request, response) => { response.end("<html>private-answer</html>"); },
+      "broken.test": (_request, response) => { response.writeHead(500).end("private-answer"); },
+      "moved.test": (_request, response) => { response.writeHead(301, { location: "https://moved.test/private-answer" }).end(); }
+    };
+    const seen: string[] = [];
+    const upstream = createServer((request, response) => {
+      const host = String(request.headers.host).split(":")[0]!;
+      seen.push(host + request.url);
+      answers[host]!(request, response);
+    });
+    await new Promise<void>(done => upstream.listen(0, "127.0.0.1", done));
+    const { port } = upstream.address() as AddressInfo;
+    // The names are allowed and the address behind all of them is not.
+    const transport = createProviderTransport({
+      policy: createProviderNetworkPolicy({
+        allowlist: [...Object.keys(answers), "stopped.test", "slow.test"],
+        resolver: async hostname => hostname === "unknown.test" ? [] : [{ address: "127.0.0.1", family: 4 }]
+      }),
+      fetcher: async (input, init) => {
+        if (String(input).includes("slow.test")) throw new DOMException("private-answer", "TimeoutError");
+        return fetch(input, init);
+      }
+    });
+    const id = "66666666-6666-4666-8666-666666666666";
+    const profile = { name: "Text", providerRole: "text", providerType, defaultModel: "story-model" };
+    const row = {
+      id, name: profile.name, provider_type: providerType, provider_role: "text", base_url: "", default_model: profile.defaultModel, context_window_tokens: 16_384,
+      max_output_tokens: 2_048, temperature: 0.5, request_timeout_ms: 60_000, configuration: {}, enabled: true, is_default: false,
+      health_status: "unknown", consecutive_failures: 0, created_at: new Date(), updated_at: new Date()
+    };
+    const runtime = createRuntimeProviderAdapter({
+      database: { query: vi.fn(async () => ({ rows: [{ ...row }], rowCount: 1 })) } as never, credentialSecret: "fixture-secret", transport,
+      health: { recordHealth: vi.fn() }, responseFormatCapabilities: createProviderResponseFormatCapabilities()
+    });
+    const providers = createProviderApplicationAdapter({
+      application: { listProfiles: async () => [{ id, ...profile }], listModels: runtime.inventory.listModels }, runtime, transaction: vi.fn()
+    } as never);
+    const app = await buildServer(serverOptions({ config: makeConfig(), pool: mockPool, providers }));
+    const refresh = (baseUrl: string) => {
+      row.base_url = baseUrl;
+      return kind === "saved" ? app.inject({ method: "GET", url: `/api/v1/providers/${id}/models?refresh=true` })
+        : app.inject({ method: "POST", url: "/api/v1/providers/discover-models", payload: { ...profile, baseUrl, apiKey: "private-key" } });
+    };
+    try {
+      for (const [address, code, advice] of [
+        [`127.0.0.1:${port}`, "provider_address_not_allowed", "PROVIDER_NETWORK_ALLOWLIST"],
+        [`unknown.test:${port}`, "provider_host_not_found", "Check it, or use the IP address."],
+        ["stopped.test:1", "provider_unreachable", "Check the address and the port"],
+        [`slow.test:${port}`, "provider_no_answer", "raise the request timeout"],
+        [`moved.test:${port}`, "provider_redirected", "Enter the final address"],
+        [`locked.test:${port}`, "provider_request_rejected", "Check the provider credentials and permissions."],
+        [`forbidden.test:${port}`, "model_list_forbidden", "Check what the API key may do"],
+        [`missing.test:${port}`, "model_list_not_found", "Check the base URL and the provider type"],
+        [`page.test:${port}`, "invalid_model_list", "Check the base URL and the provider type"],
+        [`broken.test:${port}`, "provider_request_rejected", "temporarily unavailable"]
+      ] as const) {
+        const response = await refresh(`http://${address}/v1`);
+        expect(response.statusCode, address).toBe(502);
+        expect(response.json(), address).toMatchObject({ code, message: expect.stringContaining(advice) });
+        // Neither the address, nor the allowed names, nor the key, nor the provider's own words.
+        expect(response.body).not.toMatch(/private|127\.0\.0\.1|\.test/);
+      }
+      expect(seen).not.toContain("127.0.0.1" + path);
+      const listed = await refresh(`http://models.test:${port}/v1`);
+      expect(listed.statusCode, listed.body).toBe(200);
+      expect(listed.json().models).toMatchObject([{ id: "story-model" }]);
+      expect(seen.at(-1)).toBe("models.test" + path);
+    } finally {
+      await app.close();
+      await transport.close();
+      await new Promise(done => upstream.close(done));
+    }
   });
 
   it("rejects embedding inventory through a text profile, including refresh requests", async () => {

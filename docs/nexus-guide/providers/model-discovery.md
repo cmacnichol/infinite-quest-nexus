@@ -17,15 +17,21 @@ For OpenAI-compatible and LM Studio illustration profiles, Nexus lists the model
 
 ## Why the model list is unavailable
 
-Nexus asks for the list from its own server, not from your browser. The message says what went wrong:
+Nexus asks for the list from its own server, not from your browser. The message says what went wrong, and names the host from the **Base URL** field where that helps. It is the same for a saved profile and for one you have not saved yet. Correct the cause, then choose **Refresh endpoint**.
 
 | Message | What to do |
 | --- | --- |
-| This installation may not connect to that address | The address is in a private network or uses plain HTTP, and the operator has not allowed it. Add the host name or IP address to [`PROVIDER_NETWORK_ALLOWLIST`](../../installation/environment-configuration.md) and restart Nexus. |
-| The server does not know that host name | Check the name. Names ending in `.local` usually do not work inside a container. Use the IP address. |
-| The server could not connect to that address | Check the port, and that the provider is running and listens on the network and not only on `127.0.0.1`. |
-| The provider did not answer in time | Check the provider, or raise the request timeout. |
-| HTTP 401, 403 or 404 | Check the API key and the base URL. |
+| This installation may not connect to `192.0.2.10` | The address is in a private network or uses plain HTTP, and the operator has not allowed it. Enter a host name of the same server that is already allowed, or add the host name or IP address to [`PROVIDER_NETWORK_ALLOWLIST`](../../installation/environment-configuration.md) and restart Nexus. Allowing a host name does not allow its IP address: enter the address the way it is listed. |
+| The server does not know the host name `models.example` | Check the name. Names ending in `.local` usually do not work inside a container. Use the IP address. |
+| The server could not connect to `192.0.2.10:8080` | Check the port, and that the provider is running and listens on the network and not only on `127.0.0.1`. |
+| `192.0.2.10` did not answer in time | Check the address and the provider, or raise the request timeout. |
+| `models.example` sends the request on to another address | Nexus does not follow a provider to another address. Enter the final address. Often it is the same one with `https`. |
+| HTTP 401. Check the provider credentials and permissions | Enter the API key again. |
+| Access to the model list is forbidden (HTTP 403) | The API key is valid but may not list models. Change what the key may do, or enter the ID under **Custom model ID**. |
+| The model list endpoint was not found (HTTP 404), or the provider returned an invalid model list | The base URL or the provider type does not fit the server. LM Studio and OpenAI-compatible servers keep their lists at different addresses. If the server has no list, enter the ID under **Custom model ID**. |
+| Check the endpoint and credentials, then refresh | Nexus does not know the cause. Check the base URL, the provider type and the API key. |
+
+No message shows which addresses are allowed, or what the provider wrote in its answer.
 
 ## Check text model support
 

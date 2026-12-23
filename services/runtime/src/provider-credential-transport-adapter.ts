@@ -13,7 +13,7 @@ import type {
   ProviderRuntimeLeasePort
 } from "../../../packages/application/src/providers/index.js";
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
-import { modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type ProviderConnectionProblem, type TextModelSelection } from "@infinite-quest/contracts";
+import { modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type ProviderListingProblem, type TextModelSelection } from "@infinite-quest/contracts";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
   loadPrivateProviderCredentialRow,
@@ -139,8 +139,9 @@ export type RuntimeProviderAdapter = Readonly<{
 }>;
 
 /** Says why the server did not reach the provider at all. The address itself stays out of it. */
-function connectionProblem(error: unknown): ProviderConnectionProblem | null {
-  if (error instanceof ProviderDestinationNotAllowedError) return error.stage === "dns" ? "provider_host_not_found" : "provider_address_not_allowed";
+function connectionProblem(error: unknown): ProviderListingProblem | null {
+  // An address that is wrong in itself ("url") gets the general advice: no list of allowed addresses would help.
+  if (error instanceof ProviderDestinationNotAllowedError) return ({ url: null, dns: "provider_host_not_found", address: "provider_address_not_allowed", redirect: "provider_redirected" } as const)[error.stage];
   if (!(error instanceof ProviderTransportError)) return null;
   return error.transport.timedOut ? "provider_no_answer" : "provider_unreachable";
 }
@@ -160,7 +161,7 @@ function inventoryFailure(error: unknown): Error {
 }
 
 function diagnostic(error: unknown): ProviderHealthDiagnosticCode {
-  if (error instanceof ProviderModelInventoryError) return "invalid_response";
+  if (error instanceof ProviderModelInventoryError) return error.code === "model_list_forbidden" ? "authentication_failed" : "invalid_response";
   const message = error instanceof Error ? `${error.name} ${error.message}`.toLowerCase() : "";
   if (/401|403|auth|credential|token/.test(message)) return "authentication_failed";
   if (/429|rate.?limit/.test(message)) return "rate_limited";
@@ -337,7 +338,8 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           }))
         };
       } catch (error) {
-        if (error instanceof ProviderModelInventoryError && error.code !== "invalid_model_list") {
+        // LM Studio lists and generates through the same interface, so there it does say something about generation.
+        if (error instanceof ProviderModelInventoryError && error.code !== "invalid_model_list" && row.providerType !== "lmstudio") {
           // A restricted list says nothing about generation health. Do not cache
           // this result, or report a successful inventory to a refresh caller.
           if (!request.refresh && request.providerRole === "text" && isExplicitResponseModel(request.directModel ?? "")

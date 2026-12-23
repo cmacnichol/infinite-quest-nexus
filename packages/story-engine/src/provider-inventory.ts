@@ -8,7 +8,7 @@ import { abandonResponseBody } from "./provider-response.js";
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
-import { discoverOpenAiModels, openAiModelRows, textModelAdvisories } from "./providers/text/openai-responses-models.js";
+import { discoverOpenAiModels, openAiModelRows, readModelList, textModelAdvisories } from "./providers/text/openai-responses-models.js";
 import { textWireDialect } from "./providers/text/wires.js";
 import { advertisedOutput } from "./model-outputs.js";
 
@@ -17,6 +17,11 @@ import { advertisedOutput } from "./model-outputs.js";
 export function inventoryRows(data: Record<string, any> | any[]): any[] {
   const rows = Array.isArray(data) ? data : Array.isArray(data?.models) ? data.models : Array.isArray(data?.data) ? data.data : [];
   return rows.filter(row => row && typeof row === "object" && !Array.isArray(row));
+}
+
+/** LM Studio answers HTTP 200 with an error text for an address it does not know, so its answer is checked too. */
+export async function lmStudioModelRows(profile: TextProviderProfile, transport: ProviderTransport, operation: string, signal?: AbortSignal): Promise<any[]> {
+  return inventoryRows(await readModelList(profile, `${lmStudioRoot(profile.baseUrl)}/api/v1/models`, transport, operation, signal));
 }
 
 /** A loaded instance may have a smaller usable window than the model maximum. */
@@ -127,9 +132,8 @@ export async function discoverModels(
   const forRole = (rows: Record<string, unknown>[]) => role === "embedding"
     ? rows.filter(row => advertisedOutput(row, role) !== false) : rows;
   if (profile.providerType === "openai_compatible") return inventoryItems(forRole(await openAiModelRows(profile, transport)), role === "text");
-  const url = profile.providerType === "lmstudio"
-    ? `${lmStudioRoot(profile.baseUrl)}/api/v1/models`
-    : `${openAiRoot(profile.baseUrl)}/models${profile.providerType === "manifest" ? "?cost=true&capabilities=true" : ""}`;
+  if (profile.providerType === "lmstudio") return inventoryItems(forRole(await lmStudioModelRows(profile, transport, "model discovery", signal)), role === "text");
+  const url = `${openAiRoot(profile.baseUrl)}/models${profile.providerType === "manifest" ? "?cost=true&capabilities=true" : ""}`;
   const data = await checkedJson(await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport, signal), profile, "model discovery", url);
   const rows = forRole(inventoryRows(data));
   if (profile.providerType === "manifest") {

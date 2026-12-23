@@ -37,14 +37,31 @@ export function modelAdvisories(model: ModelAdvisories): ModelAdvisories {
   };
 }
 
-/** Why the server did not reach a provider when it asked for the models. None of them repeats the address or the list of allowed ones. */
-export const PROVIDER_CONNECTION_MESSAGES = {
-  provider_address_not_allowed: "This installation may not connect to that address. Add its host name or IP address to PROVIDER_NETWORK_ALLOWLIST and restart Nexus.",
-  provider_host_not_found: "The server does not know that host name. Check it, or use the IP address.",
-  provider_unreachable: "The server could not connect to that address. Check the address and the port, and that the provider is running and accepts connections from other computers.",
-  provider_no_answer: "The provider did not answer in time."
-} as const;
-export type ProviderConnectionProblem = keyof typeof PROVIDER_CONNECTION_MESSAGES;
+const CUSTOM_ID = "or enter the ID under Custom model ID.";
+
+/** Why there is no list of models, and what can be done. The host is what the reader entered, and only the page that shows it to them passes it. */
+const listingMessages = {
+  provider_address_not_allowed: (host = "that address") => `This installation may not connect to ${host}. Enter a host name of the same server that is already allowed, or add ${host} to PROVIDER_NETWORK_ALLOWLIST and restart Nexus.`,
+  provider_host_not_found: (host?: string) => `The server does not know ${host ? `the host name ${host}` : "that host name"}. Check it, or use the IP address.`,
+  provider_unreachable: (host = "that address") => `The server could not connect to ${host}. Check the address and the port, and that the provider is running and accepts connections from other computers.`,
+  provider_no_answer: (host = "The provider") => `${host} did not answer in time. Check the address and that the provider is running, or raise the request timeout.`,
+  provider_redirected: (host = "That address") => `${host} sends the request on to another address, which Nexus does not follow. Enter the final address as the base URL, for example with https.`,
+  model_list_forbidden: () => `Access to the model list is forbidden (HTTP 403). Check what the API key may do, ${CUSTOM_ID}`,
+  model_list_not_found: () => `The model list endpoint was not found (HTTP 404). Check the base URL and the provider type, ${CUSTOM_ID}`,
+  invalid_model_list: () => `The provider returned an invalid model list. Check the base URL and the provider type, ${CUSTOM_ID}`
+};
+export type ProviderListingProblem = keyof typeof listingMessages;
+
+/** The parts of a `URL` that a message may name. The rest could hold a password. */
+type NamedAddress = Readonly<{ host: string; hostname: string }>;
+export function providerListingMessage(problem: ProviderListingProblem, address?: NamedAddress): string;
+export function providerListingMessage(problem: unknown, address?: NamedAddress): string | null;
+export function providerListingMessage(problem: unknown, address?: NamedAddress): string | null {
+  if (typeof problem !== "string" || !Object.hasOwn(listingMessages, problem)) return null;
+  // The list of allowed addresses has no ports and no brackets.
+  const host = problem === "provider_unreachable" ? address?.host : address?.hostname.replace(/^\[|\]$/gu, "");
+  return listingMessages[problem as ProviderListingProblem](host);
+}
 
 export const CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY = Object.freeze({
   schemaVersion: "story-native-v1",

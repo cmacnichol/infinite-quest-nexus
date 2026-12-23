@@ -178,6 +178,67 @@ for (const mode of ["new", "saved"]) test(`Chronicle picker refresh preserves cu
   await expect(field).toHaveValue("private-encoder");
 });
 
+for (const [mode, providerType, width] of [["new", "lmstudio", 1280], ["saved", "lmstudio", 390], ["new", "openai_compatible", 390], ["saved", "openai_compatible", 1280]] as const) {
+  test(`a ${mode} ${providerType} profile says why it gets no models at ${width}px, and lists them once the cause is gone`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const api = await installProviderApi(page);
+    const profile = Object.assign(requiredAt(api.providers, 0, "provider"), { providerType, baseUrl: "http://192.0.2.10:1234/v1" });
+    let failure: Record<string, unknown> | null = null;
+    await page.route(mode === "saved" ? "**/api/v1/providers/*/models?*" : "**/api/v1/providers/discover-models", route => failure
+      ? route.fulfill({ status: 502, json: { message: "Private message", ...failure } })
+      : route.fulfill({ json: { models: [{ id: "safe-model", displayName: "Storyteller" }] } }));
+    await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+    if (mode === "saved") await openTextAProviderEditor(page);
+    else {
+      await page.locator("#newProviderButton").click();
+      await chooseOption(page.locator("#providerType"), providerType);
+      await page.locator("#providerBaseUrl input").fill(profile.baseUrl);
+    }
+    failure = { code: "provider_address_not_allowed" };
+    await page.locator("#refreshProviderModels").click();
+    const dialog = page.locator("#providerModelDialog");
+    const status = dialog.locator("#providerModelPickerStatus");
+    const refresh = dialog.locator("#refreshProviderModelDialog");
+    const inventory = page.locator('[data-provider-readiness="text"] [data-readiness-inventory]');
+    await expect(status).toHaveText("Model inventory is unavailable. This installation may not connect to 192.0.2.10. Enter a host name of the same server that is already allowed, or add 192.0.2.10 to PROVIDER_NETWORK_ALLOWLIST and restart Nexus.");
+    await expect(status).toHaveClass(/error/);
+    expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await captureEvidence(page, { path: `${screenshots}/model-list-not-allowed-${mode}-${providerType}-${width}.png`, animations: "disabled" });
+    for (const [next, advice] of [
+      [{ code: "provider_host_not_found" }, "The server does not know the host name 192.0.2.10. Check it, or use the IP address."],
+      [{ code: "provider_unreachable" }, "The server could not connect to 192.0.2.10:1234. Check the address and the port"],
+      [{ code: "provider_no_answer" }, "192.0.2.10 did not answer in time. Check the address and that the provider is running, or raise the request timeout."],
+      [{ code: "provider_redirected" }, "192.0.2.10 sends the request on to another address"],
+      [{ code: "provider_request_rejected", details: { httpStatus: 401, rejection: { reason: "authentication" } } }, "HTTP 401. Check the provider credentials and permissions."],
+      [{ code: "model_list_forbidden" }, "(HTTP 403). Check what the API key may do, or enter the ID under Custom model ID."],
+      [{ code: "model_list_not_found" }, "(HTTP 404). Check the base URL and the provider type, or enter the ID under Custom model ID."],
+      [{ code: "invalid_model_list" }, "The provider returned an invalid model list. Check the base URL and the provider type, or enter the ID under Custom model ID."],
+      [{ code: "unrecognized_error" }, "Check the endpoint and credentials, then refresh."],
+      [{}, "Check the endpoint and credentials, then refresh."]
+    ] as const) {
+      failure = next;
+      await refresh.click();
+      await expect(status).toContainText(advice);
+      await expect(status).not.toContainText("Private message");
+      if (mode === "saved") await expect(inventory).toContainText("unavailable");
+    }
+    // The reason takes the whole width of the card.
+    failure = { code: "invalid_model_list" };
+    await refresh.click();
+    await expect(status).toContainText("invalid model list");
+    if (mode === "saved") expect(await inventory.evaluate(node => node.clientWidth === node.parentElement!.clientWidth)).toBe(true);
+    failure = null;
+    await refresh.click();
+    await expect(status).toContainText("1 model entry found.");
+    await expect(status).not.toHaveClass(/error/);
+    await expect(dialog.locator(".provider-model-choice")).toHaveText(/Storyteller/);
+    await captureEvidence(page, { path: `${screenshots}/model-list-retry-${mode}-${providerType}-${width}.png`, animations: "disabled" });
+    if (mode === "saved") await expect(inventory).toHaveText("available");
+    expect(relevantRuntimeErrors(api.runtimeErrors).filter(message => !message.includes("status of 502"))).toEqual([]);
+    expect(api.writes).toHaveLength(0);
+  });
+}
+
 test("readiness and editor both exclude a saved model without text output", async ({ page }) => {
   const api = await installProviderApi(page);
   const profile = requiredAt(api.providers, 0, "provider");
