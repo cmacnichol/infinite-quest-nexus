@@ -1,4 +1,4 @@
-import { MAX_PROVIDER_SSE_RESPONSE_BYTES, ProviderResponseTooLargeError } from "../../provider-response.js";
+import { abandonResponseBody, MAX_PROVIDER_SSE_RESPONSE_BYTES, ProviderResponseTooLargeError } from "../../provider-response.js";
 
 /**
  * One server-sent event. `data` is the event's data lines joined by a newline, as the format defines; `dataLines`
@@ -30,6 +30,8 @@ export type SseReadWatch = Readonly<{ signal: AbortSignal; touch(): void }>;
  *
  * With a watch, every chunk read counts as activity, whatever it holds: an event, part of one, or a keep-alive
  * comment. When the watch's signal aborts, the read ends and the signal's reason is thrown.
+ *
+ * A caller that stops early, by leaving its loop or throwing from it, ends the response too.
  */
 export async function* readSseFrames(
   response: Response,
@@ -42,7 +44,7 @@ export async function* readSseFrames(
   let buffer = "";
   let receivedBytes = 0;
   // A body that does not follow the request's abort signal is cancelled here, so a silent stream always ends.
-  const stop = () => { void reader.cancel().catch(() => undefined); };
+  const stop = () => abandonResponseBody(reader);
   watch?.signal.addEventListener("abort", stop, { once: true });
   try {
     while (true) {
@@ -52,10 +54,7 @@ export async function* readSseFrames(
       if (done) break;
       watch?.touch();
       receivedBytes += value.byteLength;
-      if (receivedBytes > maxBytes) {
-        await reader.cancel();
-        throw new ProviderResponseTooLargeError(maxBytes);
-      }
+      if (receivedBytes > maxBytes) throw new ProviderResponseTooLargeError(maxBytes);
       buffer += decoder.decode(value, { stream: true });
       const blocks = buffer.split(/\r?\n\r?\n/);
       buffer = blocks.pop() || "";
@@ -68,6 +67,7 @@ export async function* readSseFrames(
     if (last) yield last;
   } finally {
     watch?.signal.removeEventListener("abort", stop);
+    stop();
     reader.releaseLock();
   }
 }

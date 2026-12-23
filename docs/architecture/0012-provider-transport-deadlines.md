@@ -25,6 +25,12 @@ Prepared OpenRouter Chat Completions streams also retain the first structured SS
 - Docker logs contain actionable transport causes even when the browser receives only a safe error message.
 - Changing this setting affects subsequent requests only; in-flight requests retain the deadline with which they started.
 
+## Abandoned replies and shutdown (2026-12-22)
+
+A caller that stops reading a provider reply before its end must cancel it. The text stream reader, the bounded JSON reader, preset discovery, the LM Studio load step and image downloads do so. A reply left partly read never closes: the connection stays open with data waiting, and the request deadline no longer applies to it.
+
+At shutdown the runtime first waits for its workers and server to stop, however long the provider requests take. What the provider transport still holds after that has no reader. The transport gives it five seconds, then ends the connections and logs `provider_transport_close_forced` with the number of provider destinations. That event means a caller abandoned a reply without cancelling it. The fix belongs in that caller.
+
 ## Manifest response diagnostics
 
 For Manifest text profiles, the [gateway response headers](https://manifest.build/llm-gateway/docs/reference/headers) identify the model and provider that served a request. Keep the original model selection separate. With `auto`, the profile supplies the context and output limits. A reported fallback may use another model. A custom integration may replace its alias with its provider UUID while preserving the model suffix.

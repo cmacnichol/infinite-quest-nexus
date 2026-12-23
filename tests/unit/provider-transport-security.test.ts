@@ -81,7 +81,7 @@ describe("provider transport destination security", () => {
     expect(callback).toHaveBeenCalledWith(null, "8.8.8.8", 4);
   });
 
-  it("uses the production Agent to connect to the approved IP without resolving the Host name", async () => {
+  it("uses the production connection pool to connect to the approved IP without resolving the Host name", async () => {
     let receivedHost = "";
     const server = createServer((request, response) => {
       receivedHost = String(request.headers.host || "");

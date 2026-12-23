@@ -23,6 +23,14 @@ export class ProviderResponseTooLargeError extends Error {
   }
 }
 
+/**
+ * Ends a reply that will not be read further, and with it the request's hold on the connection. A reply left partly
+ * read is never closed otherwise. Cancelling a reply that already ended or failed does nothing.
+ */
+export function abandonResponseBody(body: Pick<ReadableStream, "cancel"> | null | undefined): void {
+  void body?.cancel().catch(() => undefined);
+}
+
 /** `onChunk` is told of each chunk read, so a caller that limits silence can count the chunk as activity. */
 export async function readBoundedResponseText(response: Response, limitBytes: number, onChunk?: () => void): Promise<string> {
   const declaredLength = Number(response.headers.get("content-length"));
@@ -41,14 +49,12 @@ export async function readBoundedResponseText(response: Response, limitBytes: nu
       if (done) break;
       onChunk?.();
       receivedBytes += value.byteLength;
-      if (receivedBytes > limitBytes) {
-        await reader.cancel();
-        throw new ProviderResponseTooLargeError(limitBytes);
-      }
+      if (receivedBytes > limitBytes) throw new ProviderResponseTooLargeError(limitBytes);
       text += decoder.decode(value, { stream: true });
     }
     return text + decoder.decode();
   } finally {
+    abandonResponseBody(reader);
     reader.releaseLock();
   }
 }
