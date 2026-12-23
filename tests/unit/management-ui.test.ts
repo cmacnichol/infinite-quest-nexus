@@ -6,6 +6,7 @@ import { renderPlayModeSelect } from "../../apps/web/src/play-mode-select.js";
 import { PLAY_MODE_LOCKED_NOTE } from "../../packages/client-core/src/play-mode.js";
 import { campaignCharacterProfileUpdateSchema } from "../../packages/contracts/src/world-library.js";
 import { createLegacySectionLoader } from "../../apps/web/src/legacy-section-loader.js";
+import { createButton } from "../../apps/web-next/src/ui/controls.js";
 
 const managementSourceHtml = readFileSync("apps/web/public/index.html", "utf8");
 const { document: mountedDocument } = parseHTML(managementSourceHtml);
@@ -16,19 +17,19 @@ const providerHtml = readFileSync("apps/web-next/src/settings/provider-editor.ht
 const providerScript = readFileSync("apps/web-next/src/settings/provider-editor.js", "utf8");
 describe("provider profile character tracking limit", () => {
   it("offers an optional whole number from 1 to 1000 after the request timeout", () => {
-    expect(providerHtml).toMatch(/id="providerRequestTimeoutMinutes"[\s\S]*Character tracking requests at once\s*<input id="providerTrackingConcurrency" type="number" min="1" max="1000" step="1"/u);
+    expect(providerHtml).toMatch(/id="providerRequestTimeoutMinutes"[\s\S]*<wa-input id="providerTrackingConcurrency" label="Character tracking requests at once" type="number" min="1" max="1000" step="1"/u);
     expect(providerHtml).not.toMatch(/id="providerTrackingConcurrency"[^>]*required/u);
   });
   it("saves it for a text profile, drops it when empty, and shows the saved value", () => {
     expect(providerScript).toContain("configuration.trackingConcurrency = trackingConcurrency;");
     expect(providerScript).toContain("else delete configuration.trackingConcurrency;");
     expect(providerScript).toContain('elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";');
-    expect(providerScript).toContain('elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");');
+    expect(providerScript).toContain('elements.providerTrackingConcurrency.hidden = elements.providerRole.value !== "text";');
   });
 
   it("offers Anthropic and OpenAI as text provider types with their own base URLs", () => {
-    expect(providerHtml).toContain('<option value="anthropic">Anthropic</option>');
-    expect(providerHtml).toContain('<option value="openai">OpenAI</option>');
+    expect(providerHtml).toContain('<wa-option value="anthropic">Anthropic</wa-option>');
+    expect(providerHtml).toContain('<wa-option value="openai">OpenAI</wa-option>');
     expect(providerScript).toContain('anthropic: "https://api.anthropic.com",');
     expect(providerScript).toContain('openai: "https://api.openai.com/v1",');
     expect(providerScript).toContain('const textOnly = anthropic || elements.providerType.value === "openai";');
@@ -52,8 +53,8 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toMatch(/function applyProfileModelContext\(\) \{[\s\S]*?syncTemperatureField\(\);\n  \}/u);
   });
   it("offers the Anthropic prompt cache lifetime, one hour unless five minutes is chosen", () => {
-    expect(providerHtml).toMatch(/id="providerPromptCacheLifetimeField" class="hidden"[\s\S]*<select id="providerPromptCacheLifetime"><option value="1h">One hour<\/option><option value="5m">Five minutes<\/option><\/select>/u);
-    expect(providerScript).toContain('elements.providerPromptCacheLifetimeField.classList.toggle("hidden", !anthropic);');
+    expect(providerHtml).toMatch(/<wa-select id="providerPromptCacheLifetime"[^>]* value="1h"[^>]* hidden>\s*<wa-option value="1h">One hour<\/wa-option>\s*<wa-option value="5m">Five minutes<\/wa-option>/u);
+    expect(providerScript).toContain('elements.providerPromptCacheLifetime.hidden = !anthropic;');
     expect(providerScript).toContain('if (elements.providerType.value === "anthropic" && elements.providerPromptCacheLifetime.value === "5m") configuration.promptCacheLifetime = "5m";');
     expect(providerScript).toContain("else delete configuration.promptCacheLifetime;");
     expect(providerScript).toContain('elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";');
@@ -62,7 +63,7 @@ describe("provider profile character tracking limit", () => {
   it("does not offer the automatic schema policy for Anthropic, OpenAI or Manifest, in the control or in the Model draft", () => {
     expect(providerScript).toContain('const schemaOnly = textOnly || elements.providerType.value === "manifest";');
     expect(providerScript).toContain('if (option.value === "auto") option.disabled = schemaOnly;');
-    expect(providerScript).toContain('if (schemaOnly && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";');
+    expect(providerScript).toContain('if (schemaOnly && elements.providerResponseFormatPolicy.value !== "legacy") elements.providerResponseFormatPolicy.value = "required";');
     expect(providerScript).toContain('if (schemaOnly && providerSelectionEditor?.mode === "model"');
     // A render restores the control from the Model draft, so the draft is replaced as well.
     expect(providerScript).toMatch(/providerSelectionEditor\.modelDraft\.responseFormatPolicy === "auto"\) \{\s+providerSelectionEditor = reduceSelectionEditor\(providerSelectionEditor, \{\s+type: "modelDraftChanged", modelId: providerSelectionEditor\.modelDraft\.modelId, responseFormatPolicy: "required"/u);
@@ -1226,7 +1227,8 @@ describe("Nexus management UI contracts", () => {
       editingProviderId: "",
       createProviderPresetsApi: () => ({}),
       providerTextSelection: (provider: { defaultModel: string }) => ({ kind: "model", modelId: provider.defaultModel }),
-      window: { confirm: () => false }
+      createButton,
+      confirmAction: vi.fn()
     });
 
     renderProviderProfiles();
@@ -1234,8 +1236,8 @@ describe("Nexus management UI contracts", () => {
     const retired = rows.find((row) => row.textContent?.includes("Historical classifier"));
     const active = rows.find((row) => row.textContent?.includes("Story text"));
     expect(retired?.textContent).toContain("Retired classifier profile");
-    expect(retired?.querySelectorAll("button")).toHaveLength(0);
-    expect(active?.querySelector("button")).not.toBeNull();
+    expect(retired?.querySelectorAll("wa-button")).toHaveLength(0);
+    expect([...active!.querySelectorAll("wa-button")].map((button) => button.textContent)).toEqual(["Edit", "Delete"]);
     expect(api).not.toHaveBeenCalled();
   });
 

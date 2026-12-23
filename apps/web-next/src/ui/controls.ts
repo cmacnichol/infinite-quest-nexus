@@ -69,10 +69,11 @@ function optionElement(document: Document, { value, label, disabled }: ChoiceOpt
   return option;
 }
 
-/** Replaces the options, then chooses `value`. A disabled option cannot be the value, so the select names it as its placeholder. */
+/** Replaces the options, then chooses `value`. Other content, such as a hint, stays. A disabled option cannot be the value, so the select names it as its placeholder. */
 export function setSelectOptions(select: SelectControl, options: readonly ChoiceOption[], value: string): void {
   const chosen = options.find((option) => option.value === value);
-  select.replaceChildren(...options.map((option) => optionElement(select.ownerDocument, option)));
+  for (const old of [...select.children]) if (old.localName === "wa-option") old.remove();
+  select.append(...options.map((option) => optionElement(select.ownerDocument, option)));
   if (chosen?.disabled) select.setAttribute("placeholder", chosen.label); else select.removeAttribute("placeholder");
   select.value = chosen?.disabled ? null : value;
 }

@@ -140,7 +140,7 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
     failure.className = "campaign-failure";
     heading.textContent = campaignId ? "This campaign could not be loaded" : "The campaigns could not be loaded";
     text.textContent = problemText(error);
-    again.href = campaignEditorPath(campaignId, route.section) + query;
+    again.href = campaignEditorPath(campaignId ?? undefined, route.section) + query;
     again.textContent = "Try again";
     failure.append(heading, text, again);
     const place = find(campaignId ? "#campaign-section" : "#campaign-index");

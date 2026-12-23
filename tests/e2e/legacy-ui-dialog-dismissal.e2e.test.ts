@@ -62,46 +62,46 @@ test("provider Escape, Cancel, and backdrop share guarded dismissal and failed s
   await page.setViewportSize({ width: 1280, height: 800 });
   mkdirSync(evidenceDirectory, { recursive: true });
   await page.goto(`${origin}/nexus/index.html#providers`);
+  const discard = page.getByRole("dialog", { name: "Discard unsaved changes?" });
   await page.locator("#newProviderButton").click();
-  await page.locator("#providerName").fill("Synthetic unsaved profile");
+  await page.locator("#providerName input").fill("Synthetic unsaved profile");
   await page.keyboard.press("Escape");
-  await expect(page.locator("#discardChangesDialog")).toBeVisible();
-  await expect(page.locator("#saveCampaignEditsDecision")).toBeHidden();
+  await expect(discard).toBeVisible();
   await captureEvidence(page, { path: resolve(evidenceDirectory, "provider-dismissal-decision.png") });
-  await page.locator('#discardChangesDialog button[value="keep"]').click();
+  await discard.getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator("#providerDialog")).toBeVisible();
-  await expect(page.locator("#providerName")).toHaveValue("Synthetic unsaved profile");
+  await expect(page.locator("#providerName input")).toHaveValue("Synthetic unsaved profile");
 
   await page.locator("#cancelProviderEdit").click();
-  await expect(page.locator("#discardChangesDialog")).toBeVisible();
-  await page.locator('#discardChangesDialog button[value="discard"]').click();
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Discard changes" }).click();
   await expect(page.locator("#providerDialog")).toBeHidden();
   expect(writes).toEqual([]);
   await expect(page.locator("#newProviderButton")).toBeFocused();
 
   await page.locator("#newProviderButton").click();
-  await page.locator("#providerName").fill("Synthetic backdrop profile");
+  await page.locator("#providerName input").fill("Synthetic backdrop profile");
   await page.mouse.click(3, 3);
-  await expect(page.locator("#discardChangesDialog")).toBeVisible();
-  await page.locator('#discardChangesDialog button[value="discard"]').click();
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Discard changes" }).click();
   await expect(page.locator("#providerDialog")).toBeHidden();
 
   await page.locator("#newProviderButton").click();
-  await page.locator("#providerName").fill("Synthetic failed save profile");
+  await page.locator("#providerName input").fill("Synthetic failed save profile");
   await page.locator("#saveProvider").click();
   await saveStarted;
-  await expect(page.locator("#providerName")).toBeDisabled();
+  await expect(page.locator("#providerName input")).toBeDisabled();
   await page.keyboard.press("Escape");
-  await expect(page.locator("#discardChangesDialog")).toBeHidden();
+  await expect(discard).toHaveCount(0);
   await expect(page.locator("#providerDialog")).toBeVisible();
   release();
   await expect(page.locator("#providerStatus")).toContainText("Provider profile could not be saved.");
   await expect(page.locator("#providerStatus")).not.toContainText("Synthetic provider save failure");
-  await expect(page.locator("#providerName")).toBeEnabled();
-  await expect(page.locator("#providerName")).toHaveValue("Synthetic failed save profile");
+  await expect(page.locator("#providerName input")).toBeEnabled();
+  await expect(page.locator("#providerName input")).toHaveValue("Synthetic failed save profile");
   await page.locator("#cancelProviderEdit").click();
-  await expect(page.locator("#discardChangesDialog")).toBeVisible();
-  await page.locator('#discardChangesDialog button[value="discard"]').click();
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Discard changes" }).click();
   expect(writes.filter((write) => write === "POST /providers")).toHaveLength(1);
 });
 
@@ -232,11 +232,9 @@ test("provider and world dismissal hide Save, then campaign metadata Save remain
   await page.goto(`${origin}/nexus/index.html#providers`);
 
   await page.locator("#newProviderButton").click();
-  await page.locator("#providerName").fill("Synthetic provider profile");
+  await page.locator("#providerName input").fill("Synthetic provider profile");
   await page.keyboard.press("Escape");
-  await expect(page.locator("#discardChangesDialog")).toBeVisible();
-  await expect(page.locator("#saveCampaignEditsDecision")).toBeHidden();
-  await page.locator('#discardChangesDialog button[value="discard"]').click();
+  await page.getByRole("dialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard changes" }).click();
 
   await page.goto(`${origin}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click();

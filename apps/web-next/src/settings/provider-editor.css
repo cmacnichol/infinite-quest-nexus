@@ -1,0 +1,112 @@
+/* The editor is one part of the settings page: a list of profiles and two dialogs. */
+:is(.provider-management, .provider-dialog, .provider-model-dialog) [hidden] { display: none !important; }
+
+/* The list of profiles */
+.provider-management { display: grid; gap: 1.75rem; }
+.provider-management .status:empty { display: none; }
+.provider-management .status { overflow-wrap: anywhere; }
+:is(.provider-management, .provider-dialog, .provider-model-dialog) .status.error { color: var(--status-error); }
+.provider-note { margin: 0; color: var(--text-secondary); font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.provider-note:empty { display: none; }
+
+.provider-intro { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem 2rem; }
+.provider-intro p { flex: 1 1 22rem; margin: 0; }
+.provider-intro wa-button { flex: none; }
+
+.provider-readiness-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
+.provider-readiness { display: flex; flex-direction: column; gap: .6rem; min-width: 0; padding: 1rem 1.25rem 1.25rem; border: 1px solid var(--rule); background: var(--surface-entry); }
+.provider-readiness h3 { margin: 0; font: 600 1.05rem / 1.3 "Geologica", sans-serif; }
+.provider-readiness p { margin: 0; }
+.provider-readiness dl { display: grid; margin: 0; }
+.provider-readiness dl > div { display: flex; justify-content: space-between; gap: 1rem; padding-block: .45rem; border-top: 1px solid var(--rule); font-size: .9rem; }
+.provider-readiness dt { flex: none; color: var(--text-secondary); }
+.provider-readiness dd { min-width: 0; margin: 0; text-align: end; overflow-wrap: anywhere; }
+.provider-readiness dd::first-letter { text-transform: uppercase; }
+.provider-readiness wa-button { margin-block-start: auto; }
+.settings-content .provider-readiness-state { color: var(--text-secondary); font-size: .9rem; }
+.settings-content [data-readiness-state="ready"] > .provider-readiness-state { color: var(--accent); }
+.settings-content .provider-readiness-gaps { font-size: .85rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+.provider-readiness-gaps:empty { display: none; }
+
+.provider-profile { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem 1.5rem; padding-block: 1rem; border-block-start: 1px solid var(--rule); }
+.provider-profile:last-child { border-block-end: 1px solid var(--rule); }
+.provider-profile > div:first-child { display: flex; flex: 1 1 18rem; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; min-width: 0; overflow-wrap: anywhere; }
+.provider-profile > div > .provider-note { flex-basis: 100%; }
+.provider-badge { padding: .1rem .5rem; border: 1px solid var(--rule-strong); color: var(--text-secondary); font-size: .8rem; line-height: 1.5; }
+.provider-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+/* The two dialogs. A long profile scrolls between its title and its buttons. */
+.settings-owner-editor .app-dialog__title { margin: 0; font: 600 clamp(1.2rem, 2vw, 1.5rem) / 1.2 "Chakra Petch", sans-serif; }
+.provider-dialog { width: min(52rem, calc(100% - (2 * var(--edge)))); }
+.provider-form { display: flex; flex-direction: column; min-height: 0; }
+.provider-dialog .app-dialog__body { display: grid; gap: 1.75rem; scroll-padding-block: 1rem; }
+.provider-dialog .app-dialog__footer .status { flex: 1; min-width: 0; margin: 0; font-size: .9rem; line-height: 1.45; overflow-wrap: anywhere; }
+
+.provider-dialog fieldset { display: grid; gap: 1.1rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+/* A floated legend is a row of the grid. Otherwise it would stand on the line above its group. */
+.provider-dialog legend { float: left; width: 100%; padding: 0; }
+.provider-dialog legend, .provider-preset-detail h3 { margin: 0; font: 600 1.05rem / 1.3 "Geologica", sans-serif; }
+.provider-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); align-items: start; gap: 1.1rem 1.25rem; }
+.provider-numbers { grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
+.provider-wide { grid-column: 1 / -1; }
+.provider-fields > wa-checkbox { align-self: end; }
+.provider-switches { display: flex; flex-wrap: wrap; gap: .25rem 2rem; }
+
+/* A list or field with the buttons that belong to it */
+.provider-choice { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.provider-choice > :is(wa-input, wa-select) { flex: 1 1 16rem; min-width: 0; }
+#providerDefaultModel::part(input) { cursor: pointer; }
+/* The hint of the list stands below it, so its buttons are held at the height of its box. */
+#providerPresetSelectionPanel { align-items: start; }
+#providerPresetSelectionPanel > wa-button { margin-block-start: 1.75rem; }
+
+.provider-details { border-block-start: 1px solid var(--rule); }
+.provider-details > summary, #providerResponseFormatCapability summary { cursor: pointer; }
+.provider-details > summary { min-height: var(--control-min-height); padding-block: .75rem; font-weight: 500; }
+.provider-details > .provider-fields { padding-block-start: .5rem; }
+.provider-advanced-fields { display: grid; gap: 1.75rem; padding-block-start: .75rem; }
+.provider-dialog .provider-advanced-fields > :not([hidden]) ~ :not([hidden]) { padding-block-start: 1.75rem; border-block-start: 1px solid var(--rule); }
+
+#providerResponseFormatCapability details > div { padding-block: .5rem; border-top: 1px solid var(--rule); color: var(--text-primary); }
+#providerResponseFormatCapability code { display: block; color: var(--text-secondary); font-size: .8rem; }
+.provider-preset-detail h3 + p { margin-block-start: 1rem; }
+.provider-preset-detail dl { display: grid; gap: .75rem; margin: 1rem 0 0; }
+.provider-preset-detail dt { color: var(--text-secondary); font-size: .9rem; }
+.provider-preset-detail dd { margin: 0; overflow-wrap: anywhere; }
+
+.provider-model-price { padding-block: 1rem; border-top: 1px solid var(--rule); }
+#providerModelPrices > wa-button, .provider-model-price > wa-button { justify-self: start; }
+.provider-model-price > wa-button { align-self: end; }
+
+/* The model picker */
+.provider-model-dialog .app-dialog__body { display: grid; align-content: start; gap: 1rem; }
+.provider-model-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.provider-model-tools > :is(wa-input, wa-select) { flex: 1 1 13rem; min-width: 0; }
+#providerModelPickerList, #providerModelPickerList > section { display: grid; gap: .5rem; }
+#providerModelPickerList h3 { margin: .75rem 0 .25rem; font: 600 1rem / 1.3 "Geologica", sans-serif; }
+.provider-model-choice::part(button) { justify-content: stretch; width: 100%; padding-block: .75rem; text-align: start; }
+.provider-model-choice::part(label) { display: flex; flex: 1; justify-content: space-between; align-items: start; gap: .75rem; min-width: 0; }
+.provider-model-choice > span:first-child { display: grid; gap: .2rem; min-width: 0; overflow-wrap: anywhere; }
+.provider-model-state { flex: none; color: var(--text-secondary); font-size: .85rem; font-weight: 400; }
+.provider-model-state.loaded, .provider-model-retirement { color: var(--accent); font-size: .85rem; }
+.provider-model-choice .provider-note { font-weight: 400; }
+.provider-model-dialog .app-dialog__footer { align-items: end; }
+#providerCustomModel { flex: 1; min-width: 0; }
+
+@media (max-width: 720px) {
+  .provider-dialog { width: 100%; }
+  :is(.provider-dialog, .provider-model-dialog) { max-height: calc(100dvh - var(--edge)); }
+  .provider-model-tools > wa-input { flex-basis: 100%; }
+  .provider-choice > :is(wa-input, wa-select) { flex-basis: 100%; }
+  #providerPresetSelectionPanel > wa-button { margin-block-start: 0; }
+  .provider-model-tools > wa-select { flex-basis: 8rem; }
+  .provider-dialog .app-dialog__footer { flex-wrap: wrap; gap: .75rem; }
+  .provider-dialog .app-dialog__footer .status { flex-basis: 100%; }
+  .provider-dialog .app-dialog__footer wa-button { flex: 1; }
+  .provider-dialog .app-dialog__footer .status:empty { display: none; }
+}
+
+/* On a very low window the whole dialog scrolls, as in `ui/dialog.css`. */
+@media (max-height: 420px) {
+  .provider-form { display: block; }
+}

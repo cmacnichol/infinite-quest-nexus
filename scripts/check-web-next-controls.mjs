@@ -6,10 +6,7 @@ import { fileURLToPath } from "node:url";
  * Web-Next builds its controls with `src/ui/controls.ts`. This check counts what is left of the plain ones.
  * A file may not gain any. When a file loses some, lower its count here; at zero, remove its entry.
  */
-export const REMAINING_PLAIN_CONTROLS = {
-  "settings/provider-editor.html": 80,
-  "settings/provider-editor.js": 8
-};
+export const REMAINING_PLAIN_CONTROLS = {};
 
 /** Plain controls that stay: a file can be chosen only with a native field, and the start page must work when Web Awesome does not load. */
 export const PERMANENT_PLAIN_CONTROLS = {

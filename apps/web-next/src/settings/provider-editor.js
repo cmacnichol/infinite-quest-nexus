@@ -2,15 +2,20 @@ import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/c
 import { providerTokenDefaults, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
+import { confirmAction } from "../ui/confirm-dialog.js";
+import { CONTROL_SELECTOR, createButton, createField, holdControls, setFieldError, setSelectOptions } from "../ui/controls.js";
+import "../ui/dialog.css";
+import "./provider-editor.css";
 import markup from "./provider-editor.html?raw";
 
 export function mountProviderEditor(root, ports) {
   const document = root.ownerDocument;
-  const window = document.defaultView;
   const controller = new AbortController();
   const signal = controller.signal;
   root.innerHTML = markup;
   const elements = Object.fromEntries([...root.querySelectorAll("[id]")].map(element => [element.id, element]));
+  // A field that was never filled has the value null.
+  for (const field of root.querySelectorAll("wa-input")) field.value ??= "";
   let providers = [];
   let providerInventoryObservations = [];
   let providerInventoryRequestSequence = 0;
@@ -63,6 +68,13 @@ export function mountProviderEditor(root, ports) {
   let contextEdited = false;
   const tokenDefaults = (context) => providerTokenDefaults(elements.providerType.value, elements.providerRole.value, context);
   const defaultContext = () => String(tokenDefaults().contextWindowTokens);
+  const formFields = () => [...elements.providerForm.querySelectorAll("wa-input, wa-select, wa-checkbox, wa-radio-group")];
+  const emptyForm = formFields().map(field => {
+    const property = field.localName === "wa-checkbox" ? "checked" : "value";
+    return { field, property, value: field[property] };
+  });
+  /** `form.reset()` is not used: after it, a list reports a change that nobody made. */
+  function clearForm() { for (const { field, property, value } of emptyForm) field[property] = value; }
   const rangeDefaults = [elements.providerSogniSteps, elements.providerSogniGuidance, elements.providerSogniPreviewCount]
     .map(input => ({input, min: input.min, max: input.max, step: input.step}));
   const destination = () => JSON.stringify([elements.providerType.value, elements.providerRole.value, elements.providerBaseUrl.value.trim()]);
@@ -71,8 +83,19 @@ export function mountProviderEditor(root, ports) {
     return profile && profile.providerType === elements.providerType.value && profile.providerRole === elements.providerRole.value
       && profile.baseUrl === elements.providerBaseUrl.value.trim();
   }
+  const modelLists = [
+    { select: elements.providerSogniSizePreset, value: "custom", label: "Custom dimensions" },
+    { select: elements.providerSogniSampler, value: "", label: "Model default" },
+    { select: elements.providerSogniScheduler, value: "", label: "Model default" }
+  ];
+  /** The choices of these lists come from the chosen model. Without it they offer only what was saved. */
+  function offerSavedChoice({ select, value, label }, saved) {
+    const options = [{ value, label }];
+    if (saved && saved !== value) options.push({ value: saved, label: saved });
+    setSelectOptions(select, options, saved || value);
+  }
   function restoreConfiguredLimits(destinationChanged) {
-    if (elements.providerContextTokens.readOnly) {
+    if (elements.providerContextTokens.readonly) {
       elements.providerContextTokens.value = destinationChanged ? defaultContext() : editableContext ?? elements.providerContextTokens.value;
     }
     if (clampedOutput && elements.providerOutputTokens.value === clampedOutput.effective) {
@@ -103,24 +126,17 @@ export function mountProviderEditor(root, ports) {
     applyProfileModelContext();
     if (hadInventory) {
       for (const {input, min, max, step} of rangeDefaults) { input.min = min; input.max = max; input.step = step; }
-      for (const [select, fallback] of [[elements.providerSogniSampler, ""], [elements.providerSogniScheduler, ""], [elements.providerSogniSizePreset, "custom"]]) {
-        const selected = select.value;
-        select.replaceChildren(new Option(fallback ? "Custom dimensions" : "Model default", fallback));
-        if (!destinationChanged && selected && selected !== fallback) select.add(new Option(selected, selected, true, true));
-      }
+      for (const list of modelLists) offerSavedChoice(list, destinationChanged ? "" : list.select.value);
       applySogniWorkerTypeOptions(null);
     }
     if (providerSelectionEditor) setProviderSelectionState({type:"authorityChanged", ...providerSelectionAuthority(providers.find(p => p.id === editingProviderId))});
   }
   function clearBaseUrlWarning() {
-    elements.providerBaseUrl.removeAttribute("aria-invalid");
-    elements.providerBaseUrlWarning.hidden = true;
+    setFieldError(elements.providerBaseUrl, "");
   }
   function validProviderDestination() {
     if (providerBaseUrlSchema.safeParse(elements.providerBaseUrl.value).success) return true;
-    elements.providerBaseUrl.setAttribute("aria-invalid", "true");
-    elements.providerBaseUrlWarning.textContent = "Use HTTP or HTTPS without credentials, a query or a fragment.";
-    elements.providerBaseUrlWarning.hidden = false;
+    setFieldError(elements.providerBaseUrl, "Use HTTP or HTTPS without credentials, a query or a fragment.");
     elements.providerBaseUrl.focus();
     return false;
   }
@@ -137,8 +153,8 @@ export function mountProviderEditor(root, ports) {
   const openManagedModal = dialog => dialog.showModal();
   let baseline = "";
   let opener = null;
-  const snapshot = () => JSON.stringify([...elements.providerForm.elements].map(control =>
-    control.type === "password" ? Boolean(control.value) : [control.value, control.checked]));
+  const snapshot = () => JSON.stringify(formFields().map(field =>
+    field.type === "password" ? Boolean(field.value) : field.localName === "wa-checkbox" ? field.checked : String(field.value ?? "")));
   function openEditDialog(dialog, trigger = document.activeElement) {
     baseline = snapshot();
     opener = trigger;
@@ -149,12 +165,9 @@ export function mountProviderEditor(root, ports) {
       isBusy: () => providerSaveBusy, isDirty: () => snapshot() !== baseline,
       isCurrent: () => !signal.aborted, returnFocusTo: opener,
       discard: () => { resetProviderForm(); baseline = snapshot(); },
-      confirm: () => new Promise(resolve => {
-        const decision = elements.discardChangesDialog;
-        decision.returnValue = "";
-        decision.addEventListener("close", () => resolve(decision.returnValue === "discard" ? "discard" : "stay"), {once:true});
-        decision.showModal();
-      })
+      confirm: async () => await confirmAction(document, {
+        title: "Discard unsaved changes?", message: "Your changes to this profile will be lost.", confirm: "Discard changes", kind: "danger"
+      }) ? "discard" : "stay"
     };
   }
   const releaseCancel = bindEditDialogDismissal(elements.providerDialog, dismissalOptions);
@@ -163,21 +176,19 @@ export function mountProviderEditor(root, ports) {
     elements.providerStatus.textContent = message;
     elements.providerStatus.className = `status ${type}`;
     elements.providerEditorStatus.textContent = message;
+    elements.providerEditorStatus.className = `status ${type}`;
   }
   function reportProviderListReadFailure(message) {
     if (signal.aborted) return;
     const status = elements.providerListStatus;
     status.hidden = false;
     status.textContent = message + " ";
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.id = "workflowRetryProviders";
-    retry.textContent = "Retry provider profiles";
-    retry.onclick = async () => {
+    const retry = createButton(document, "Retry provider profiles", { onClick: async () => {
       retry.disabled = true;
       try { await loadProviders(); }
       catch { if (!signal.aborted) retry.disabled = false; }
-    };
+    } });
+    retry.id = "workflowRetryProviders";
     status.append(retry);
   }
   async function loadProviders() {
@@ -301,10 +312,9 @@ export function mountProviderEditor(root, ports) {
           ? "Checking model inventory…"
           : readiness.state === "not-configured"
             ? "Not configured"
-            : "Not ready · see evidence above";
+            : "Not ready · see evidence below";
       const check = card.querySelector("[data-readiness-check]");
       check.hidden = !readiness.profileId;
-      check.classList.toggle("hidden", !readiness.profileId);
       check.disabled = readiness.inventory === "checking";
       check.textContent = check.disabled ? "Checking inventory…" : "Check model inventory";
     }
@@ -388,7 +398,10 @@ export function mountProviderEditor(root, ports) {
     renderProviderReadiness();
     elements.providerProfileList.replaceChildren();
     if (!providers.length) {
-      elements.providerProfileList.innerHTML = '<p class="muted">No provider profiles have been added.</p>';
+      const empty = document.createElement("p");
+      empty.className = "provider-note";
+      empty.textContent = "No provider profiles have been added.";
+      elements.providerProfileList.append(empty);
       return;
     }
     for (const provider of providers) {
@@ -398,34 +411,27 @@ export function mountProviderEditor(root, ports) {
       const title = document.createElement("strong");
       title.textContent = provider.name;
       const summary = document.createElement("span");
+      summary.className = "provider-note";
       const selection = providerTextSelection(provider);
       const selectionLabel = selection.kind === "openrouter_preset" ? `Preset · ${selection.slug}` : `Model · ${selection.modelId || "not selected"}`;
       summary.textContent = `${provider.providerRole} · ${providerTypeLabel(provider.providerType)} · ${selectionLabel} · ${Number(provider.requestTimeoutMs || 300000) / 60000} min timeout`;
-      details.append(title, summary);
+      const badge = document.createElement("span");
+      badge.className = "provider-badge";
+      row.append(details);
+      elements.providerProfileList.append(row);
       if (provider.providerRole === "intent") {
-        const retired = document.createElement("span");
-        retired.className = "default-badge";
-        retired.textContent = "Retired classifier profile · retained for historical provenance";
-        details.append(retired);
-        row.append(details);
-        elements.providerProfileList.append(row);
+        badge.textContent = "Retired classifier profile · retained for historical provenance";
+        details.append(title, badge, summary);
         continue;
       }
       const actions = document.createElement("div");
-      actions.className = "button-row";
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.className = "button secondary";
-      edit.textContent = "Edit";
-      edit.addEventListener("click", () => beginProviderEdit(provider));
-      actions.append(edit);
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "button danger";
-      remove.textContent = "Delete";
-      remove.addEventListener("click", async () => {
-        const impact = "Campaign assignments and provider-linked jobs, chains, or derived data may be removed.";
-        if (!window.confirm(`Delete provider profile “${provider.name}”? ${impact}`)) return;
+      actions.className = "provider-actions";
+      const remove = createButton(document, "Delete", { kind: "danger", onClick: async () => {
+        if (!await confirmAction(document, {
+          title: "Delete provider profile?",
+          message: `“${provider.name}” will be deleted. Campaign assignments and provider-linked jobs, chains, or derived data may be removed.`,
+          confirm: "Delete profile", kind: "danger"
+        }, remove) || signal.aborted) return;
         remove.disabled = true;
         try {
           await ports.remove(provider.id, signal);
@@ -436,32 +442,25 @@ export function mountProviderEditor(root, ports) {
           providerMessage(error.message || String(error), "error");
           remove.disabled = false;
         }
-      });
-      actions.append(remove);
+      } });
+      actions.append(createButton(document, "Edit", { onClick: () => beginProviderEdit(provider) }), remove);
+      row.append(actions);
       const implicitlyDefault = provider.enabled && enabledProviders(provider.providerRole).length === 1;
       if (provider.isDefault || implicitlyDefault) {
-        const badge = document.createElement("span");
-        badge.className = "default-badge";
         badge.textContent = provider.isDefault ? "My default" : "Default (only profile)";
-        details.append(badge);
-        row.append(details, actions);
-      } else {
-        const makeDefault = document.createElement("button");
-        makeDefault.type = "button";
-        makeDefault.className = "button secondary";
-        makeDefault.textContent = "Make default";
-        makeDefault.addEventListener("click", async () => {
-          makeDefault.disabled = true;
-          try {
-            await ports.makeDefault(provider.id, signal);
-            await loadProviders();
-            providerMessage(`${provider.name} is now the default ${provider.providerRole} profile.`, "success");
-          } catch { providerMessage("The default profile could not be changed.", "error"); makeDefault.disabled = false; }
-        });
-        actions.append(makeDefault);
-        row.append(details, actions);
+        details.append(title, badge, summary);
+        continue;
       }
-      elements.providerProfileList.append(row);
+      details.append(title, summary);
+      const makeDefault = createButton(document, "Make default", { onClick: async () => {
+        makeDefault.disabled = true;
+        try {
+          await ports.makeDefault(provider.id, signal);
+          await loadProviders();
+          providerMessage(`${provider.name} is now the default ${provider.providerRole} profile.`, "success");
+        } catch { providerMessage("The default profile could not be changed.", "error"); makeDefault.disabled = false; }
+      } });
+      actions.append(makeDefault);
     }
   }
   const providerOverrideFields = Object.freeze({
@@ -512,15 +511,12 @@ export function mountProviderEditor(root, ports) {
   }
 
   function syncProviderSelectionSupport() {
-    if (!elements.providerTextSelectionMode) return;
     const eligible = nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
     const candidate = elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
-    elements.providerTextSelectionMode.classList.toggle("hidden", !eligible);
     elements.providerTextSelectionMode.hidden = !eligible;
     const needsV2 = elements.providerRole.value === "text" && ["openai", "anthropic", "manifest"].includes(elements.providerType.value);
     const showSupport = needsV2 || (candidate && !eligible);
     const note = elements.providerTextSelectionSupport;
-    note.classList.toggle("hidden", !showSupport);
     note.hidden = !showSupport;
     if (!showSupport) return;
     if (needsV2) {
@@ -563,7 +559,6 @@ export function mountProviderEditor(root, ports) {
   function renderProviderPresetDetail() {
     const detail = providerSelectionEditor?.detail.value;
     const presetMode = nativeTextExecutionPlansSupportState === "supported" && providerSelectionEditor?.mode === "preset";
-    elements.providerPresetDetail.classList.toggle("hidden", !presetMode);
     elements.providerPresetDetail.hidden = !presetMode;
     if (!presetMode) return;
     if (providerSelectionEditor.detail.busy) {
@@ -594,33 +589,31 @@ export function mountProviderEditor(root, ports) {
 
   function renderProviderOverrides() {
     const eligible = nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
-    elements.providerTextOverrides.classList.toggle("hidden", !eligible);
     elements.providerTextOverrides.hidden = !eligible;
     if (!eligible || !providerSelectionEditor) return;
     const intent = activeProviderSelectionDraft().overrideIntent;
     elements.providerTextOverrideMode.value = intent.mode;
-    elements.providerTextOverrideFields.classList.toggle("hidden", intent.mode !== "explicit");
     elements.providerTextOverrideFields.hidden = intent.mode !== "explicit";
     const overrides = intent.mode === "explicit" ? intent.value : intent.mode === "preserve" ? intent.value || {} : {};
-    for (const [key, id] of Object.entries(providerOverrideFields)) elements[id].value = overrides.parameters?.[key] ?? "";
-    elements.providerOverrideContextTokens.value = overrides.conservativeContextWindowTokens ?? "";
+    for (const [key, id] of Object.entries(providerOverrideFields)) showOverride(elements[id], overrides.parameters?.[key]);
+    showOverride(elements.providerOverrideContextTokens, overrides.conservativeContextWindowTokens);
+  }
+
+  /** Leaves a number alone that is being typed, such as 0.0 on the way to 0.05. */
+  function showOverride(field, value) {
+    if (value === undefined || field.value === "" || Number(field.value) !== value) field.value = String(value ?? "");
   }
 
   function renderProviderSelectionEditor() {
-    if (!providerSelectionEditor || !elements.providerSelectionModel) return;
+    if (!providerSelectionEditor) return;
     syncProviderSelectionSupport();
     const eligible = nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
     const illustration = elements.providerRole.value === "image";
     const presetMode = providerSelectionEditor.mode === "preset";
-    elements.providerSelectionModel.checked = !presetMode;
-    elements.providerSelectionPreset.checked = presetMode;
-    elements.providerModelSelectionField.classList.toggle("hidden", presetMode);
+    elements.providerTextSelectionMode.value = presetMode ? "preset" : "model";
     elements.providerModelSelectionField.hidden = presetMode;
-    elements.providerPresetSelectionPanel.classList.toggle("hidden", !eligible || !presetMode);
     elements.providerPresetSelectionPanel.hidden = !eligible || !presetMode;
-    elements.providerResponseFormatPolicyField.classList.toggle("hidden", illustration || presetMode);
-    elements.providerResponseFormatPolicyField.hidden = illustration || presetMode;
-    elements.providerResponseFormatCapability.classList.toggle("hidden", illustration || presetMode);
+    elements.providerResponseFormatPolicy.hidden = illustration || presetMode;
     elements.providerResponseFormatCapability.hidden = illustration || presetMode;
     if (!presetMode) {
       elements.providerDefaultModel.value = providerSelectionEditor.modelDraft.modelId;
@@ -646,16 +639,14 @@ export function mountProviderEditor(root, ports) {
     } else {
       const draftSlug = providerSelectionEditor.presetDraft.slug;
       const selectedExists = providerSelectionEditor.list.presets.some((preset) => preset.slug === draftSlug);
-      elements.providerPresetSelect.replaceChildren(new Option("Choose a preset", ""));
+      const presets = [{ value: "", label: "Choose a preset" }];
       if (draftSlug && !selectedExists) {
-        const label = providerSelectionEditor.savedChoiceAvailability === "unavailable" ? `${draftSlug} · unavailable` : `${draftSlug} · saved selection`;
-        elements.providerPresetSelect.append(new Option(label, draftSlug));
+        presets.push({ value: draftSlug, label: providerSelectionEditor.savedChoiceAvailability === "unavailable" ? `${draftSlug} · unavailable` : `${draftSlug} · saved selection` });
       }
-      for (const preset of providerSelectionEditor.list.presets) elements.providerPresetSelect.append(new Option(`${preset.name} · ${preset.status}`, preset.slug));
-      elements.providerPresetSelect.value = draftSlug;
+      for (const preset of providerSelectionEditor.list.presets) presets.push({ value: preset.slug, label: `${preset.name} · ${preset.status}` });
+      setSelectOptions(elements.providerPresetSelect, presets, draftSlug);
       elements.providerPresetSelect.disabled = providerSelectionEditor.list.busy;
       elements.refreshProviderPresets.disabled = providerSelectionEditor.list.busy;
-      elements.loadMoreProviderPresets.classList.toggle("hidden", providerSelectionEditor.list.nextOffset === null);
       elements.loadMoreProviderPresets.hidden = providerSelectionEditor.list.nextOffset === null;
       elements.loadMoreProviderPresets.disabled = providerSelectionEditor.list.busy;
       if (providerSelectionEditor.list.busy) elements.providerPresetStatus.textContent = "Loading OpenRouter presets…";
@@ -706,7 +697,8 @@ export function mountProviderEditor(root, ports) {
   function syncChatSummary() {
     if (!compatibleChat()) return;
     const fields = chatSettings();
-    const format = elements.providerResponseFormatPolicy.selectedOptions[0]?.textContent;
+    const policy = elements.providerResponseFormatPolicy;
+    const format = policy.querySelector(`wa-option[value="${policy.value}"]`)?.textContent;
     elements.providerChatSummary.textContent = [fields.tokenLimitField, fields.instructionRole,
       fields.sampling ? "Send temperature" : "No temperature", fields.streamUsageOption ? "Stream usage" : "No streamed usage", format].join(" · ");
   }
@@ -819,7 +811,7 @@ export function mountProviderEditor(root, ports) {
     invalidateInventory(true);
     clearResponseFormatCapability();
     editingProviderId = "";
-    elements.providerForm.reset();
+    clearForm();
     outputEdited = false;
     contextEdited = false;
     elements.providerName.value = nextAvailableProviderName("Local LM Studio");
@@ -843,12 +835,10 @@ export function mountProviderEditor(root, ports) {
     elements.providerType.disabled = false;
     elements.providerRole.disabled = false;
     elements.saveProvider.textContent = "Save provider";
-    elements.cancelProviderEdit.classList.remove("hidden");
     discoveredProfileModels = [];
     elements.providerModelPickerList.replaceChildren();
-    elements.providerContextTokens.readOnly = false;
+    elements.providerContextTokens.readonly = false;
     elements.providerContextSource.textContent = "Choose a listed model to apply its advertised context length.";
-    elements.providerContextSource.className = "field-note";
     initializeProviderSelectionEditor();
     syncProviderRoleSettings();
     formDestination = destination();
@@ -857,9 +847,7 @@ export function mountProviderEditor(root, ports) {
   function clearResponseFormatCapability() {
     responseFormatCapabilitySequence += 1;
     responseFormatCapabilityProfile = null;
-    if (!elements.providerResponseFormatCapability) return;
     elements.providerResponseFormatCapability.textContent = "Schema compatibility is unknown until the server returns a capability summary.";
-    elements.providerResponseFormatCapability.className = "text-model-setting field-note";
   }
 
   function storedProfileMatchesResponseFormatIdentity() {
@@ -917,7 +905,7 @@ export function mountProviderEditor(root, ports) {
   }
 
   function renderResponseFormatCapability(capability, identity = responseFormatCapabilityIdentity()) {
-    if (identity !== responseFormatCapabilityIdentity() || !elements.providerResponseFormatCapability) return;
+    if (identity !== responseFormatCapabilityIdentity()) return;
     const status = elements.providerResponseFormatCapability;
     const assessment = assessProviderSchemas(capability, elements.providerDefaultModel.value.trim(),
       elements.providerStreaming.checked, Date.now(), Date.parse);
@@ -926,7 +914,6 @@ export function mountProviderEditor(root, ports) {
     const title = state === "verified" ? "Verified schema coverage" : mixed ? "Mixed schema coverage"
       : state === "unknown" ? "Schema compatibility is unknown" : providerReadinessCapabilityLabel(state);
     const modes = capability?.requirements && operations.length ? " · " + modeSummary(assessment) : "";
-    status.className = "text-model-setting field-note" + (state === "verified" ? " success" : " warning");
     status.textContent = title + modes + ".";
     if (state !== "unsupported" && operations.some(row => row.reason === "policy_mismatch"
       && (!row.streaming || elements.providerStreaming.checked))) {
@@ -970,7 +957,7 @@ export function mountProviderEditor(root, ports) {
   }
 
   function syncNewProfileDefaults() {
-    if (!editingProviderId && !contextEdited && !elements.providerContextTokens.readOnly) {
+    if (!editingProviderId && !contextEdited && !elements.providerContextTokens.readonly) {
       elements.providerContextTokens.value = defaultContext();
     }
     syncOutputDefault();
@@ -988,27 +975,18 @@ export function mountProviderEditor(root, ports) {
     const native = elements.providerType.value === "openai";
     const options = native ? openAiReasoningOptions(elements.providerDefaultModel.value.trim()) : [];
     elements.providerReasoningNote.hidden = !native;
-    if (native) elements.providerOutputTokens.setAttribute("aria-describedby", "providerReasoningNote");
-    else elements.providerOutputTokens.removeAttribute("aria-describedby");
-    elements.providerReasoningField.hidden = !options.length;
-    elements.providerReasoningField.classList.toggle("hidden", !options.length);
-    elements.providerReasoningField.setAttribute("aria-hidden", String(!options.length));
-    const select = elements.providerReasoningEffort;
-    select.replaceChildren(new Option("Model default", ""), ...options.map(value => new Option(value, value)));
-    select.value = options.includes(selected) ? selected : "";
+    elements.providerReasoningEffort.hidden = !options.length;
+    setSelectOptions(elements.providerReasoningEffort, [{ value: "", label: "Model default" }, ...options.map(value => ({ value, label: value }))],
+      options.includes(selected) ? selected : "");
   }
 
   // A provider type or model that rejects a sampling setting does not offer it. An OpenAI profile sends a
   // temperature only to the models known to take it, so the field follows the chosen model.
   function syncTemperatureField() {
     syncReasoningField();
-    const temperatureField = elements.providerTemperature.closest(".text-model-setting");
     const model = elements.providerType.value === "openai" ? elements.providerDefaultModel.value.trim() : undefined;
     syncChatSummary();
-    const temperatureHidden = elements.providerRole.value === "image" || (compatibleChat() && !elements.providerChatSampling.checked) || !providerSamplingSettings(elements.providerType.value, model).temperature;
-    temperatureField.classList.toggle("hidden", temperatureHidden);
-    temperatureField.hidden = temperatureHidden;
-    temperatureField.setAttribute("aria-hidden", String(temperatureHidden));
+    elements.providerTemperature.hidden = elements.providerRole.value === "image" || (compatibleChat() && !elements.providerChatSampling.checked) || !providerSamplingSettings(elements.providerType.value, model).temperature;
   }
 
   function syncProviderRoleSettings(options = {}) {
@@ -1019,16 +997,17 @@ export function mountProviderEditor(root, ports) {
     // An Anthropic or OpenAI profile generates text. It has no image or embedding models.
     const anthropic = elements.providerType.value === "anthropic";
     const textOnly = anthropic || elements.providerType.value === "openai";
-    if (textOnly && (elements.providerRole.value === "image" || elements.providerRole.value === "embedding")) elements.providerRole.value = "text";
-    for (const option of elements.providerRole.options) {
+    // A list with a disabled choice has no value, so another one is chosen before.
+    if (textOnly) elements.providerRole.value = "text";
+    for (const option of elements.providerRole.querySelectorAll("wa-option")) {
       if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;
     }
     // These providers support explicit policy choices only. Manifest automatic routing always uses Legacy JSON.
     const schemaOnly = textOnly || elements.providerType.value === "manifest";
-    for (const option of elements.providerResponseFormatPolicy.options) {
+    if (schemaOnly && elements.providerResponseFormatPolicy.value !== "legacy") elements.providerResponseFormatPolicy.value = "required";
+    for (const option of elements.providerResponseFormatPolicy.querySelectorAll("wa-option")) {
       if (option.value === "auto") option.disabled = schemaOnly;
     }
-    if (schemaOnly && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";
     // The Model draft holds the policy too, and a later render restores the control from it.
     if (schemaOnly && providerSelectionEditor?.mode === "model" && providerSelectionEditor.modelDraft.responseFormatPolicy === "auto") {
       providerSelectionEditor = reduceSelectionEditor(providerSelectionEditor, {
@@ -1043,30 +1022,24 @@ export function mountProviderEditor(root, ports) {
           : "Story text providers generate narration.";
     elements.providerStreaming.disabled = sogni;
     if (sogni) elements.providerStreaming.checked = false;
-    elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");
+    elements.providerTrackingConcurrency.hidden = elements.providerRole.value !== "text";
     // Only an Anthropic request carries a cache marker with a lifetime.
-    elements.providerPromptCacheLifetimeField.classList.toggle("hidden", !anthropic);
+    elements.providerPromptCacheLifetime.hidden = !anthropic;
     syncModelPrices();
     elements.providerRole.disabled = Boolean(editingProviderId) || sogni;
-    for (const field of root.querySelectorAll(".text-model-setting")) {
-      field.classList.toggle("hidden", illustration);
-      field.hidden = illustration;
-      field.setAttribute("aria-hidden", String(illustration));
-    }
+    for (const field of root.querySelectorAll(".text-model-setting")) field.hidden = illustration;
     syncTemperatureField();
-    elements.providerChatSettings.classList.toggle("hidden", !compatibleChat());
+    elements.providerChatSettings.hidden = !compatibleChat();
     if (illustration) clearResponseFormatCapability();
-    elements.providerSogniSettings.classList.toggle("hidden", !sogni);
-    elements.providerSogniSettings.setAttribute("aria-hidden", String(!sogni));
-    for (const control of elements.providerSogniSettings.querySelectorAll("input, select")) control.disabled = !sogni;
-    elements.providerSogniSdkSettings.classList.toggle("hidden", !sogniSdk);
-    elements.providerSogniSdkSettings.setAttribute("aria-hidden", String(!sogniSdk));
-    for (const control of elements.providerSogniSdkSettings.querySelectorAll("input, select")) control.disabled = !sogniSdk;
-    elements.providerSogniRestNote.classList.toggle("hidden", !sogniRest);
-    elements.providerSogniSdkNote.classList.toggle("hidden", !sogniSdk);
+    elements.providerSogniSettings.hidden = !sogni;
+    for (const control of elements.providerSogniSettings.querySelectorAll(CONTROL_SELECTOR)) control.disabled = !sogni;
+    elements.providerSogniSdkSettings.hidden = !sogniSdk;
+    for (const control of elements.providerSogniSdkSettings.querySelectorAll(CONTROL_SELECTOR)) control.disabled = !sogniSdk;
+    elements.providerSogniRestNote.hidden = !sogniRest;
+    elements.providerSogniSdkNote.hidden = !sogniSdk;
+    if (sogniRest && elements.providerSogniOutputFormat.value !== "jpeg") elements.providerSogniOutputFormat.value = "png";
     elements.providerSogniWebpFormat.hidden = !sogniSdk;
     elements.providerSogniWebpFormat.disabled = !sogniSdk;
-    if (sogniRest && elements.providerSogniOutputFormat.value === "webp") elements.providerSogniOutputFormat.value = "png";
     renderProviderSelectionEditor();
   }
 
@@ -1085,19 +1058,13 @@ export function mountProviderEditor(root, ports) {
     elements.providerSogniNetwork.value = config.network || "fast";
     elements.providerSogniTokenType.value = config.tokenType || "auto";
     elements.providerSogniContentFilter.value = config.contentFilter || "enabled";
-    const configuredSizePreset = config.defaultSizePreset || "custom";
-    elements.providerSogniSizePreset.replaceChildren(new Option("Custom dimensions", "custom"));
-    if (configuredSizePreset !== "custom") elements.providerSogniSizePreset.append(new Option(configuredSizePreset, configuredSizePreset));
-    elements.providerSogniSizePreset.value = configuredSizePreset;
-    elements.providerSogniSteps.value = config.defaultSteps ?? "";
-    elements.providerSogniGuidance.value = config.defaultGuidance ?? "";
-    elements.providerSogniSeed.value = config.defaultSeed ?? "";
-    elements.providerSogniSampler.replaceChildren(new Option("Model default", ""));
-    if (config.defaultSampler) elements.providerSogniSampler.append(new Option(config.defaultSampler, config.defaultSampler));
-    elements.providerSogniSampler.value = config.defaultSampler || "";
-    elements.providerSogniScheduler.replaceChildren(new Option("Model default", ""));
-    if (config.defaultScheduler) elements.providerSogniScheduler.append(new Option(config.defaultScheduler, config.defaultScheduler));
-    elements.providerSogniScheduler.value = config.defaultScheduler || "";
+    const [sizePresets, samplers, schedulers] = modelLists;
+    offerSavedChoice(sizePresets, config.defaultSizePreset);
+    offerSavedChoice(samplers, config.defaultSampler);
+    offerSavedChoice(schedulers, config.defaultScheduler);
+    elements.providerSogniSteps.value = String(config.defaultSteps ?? "");
+    elements.providerSogniGuidance.value = String(config.defaultGuidance ?? "");
+    elements.providerSogniSeed.value = String(config.defaultSeed ?? "");
     elements.providerSogniPreviewCount.value = String(config.defaultPreviewCount || 0);
     elements.providerSogniPollIntervalSeconds.value = String(Number(config.pollIntervalMs) / 1000);
     elements.providerSogniMaximumPollIntervalSeconds.value = String(Number(config.maximumPollIntervalMs) / 1000);
@@ -1196,9 +1163,8 @@ export function mountProviderEditor(root, ports) {
 
   function syncModelPrices() {
     const shown = modelPricesApply();
-    elements.providerModelPrices.classList.toggle("hidden", !shown);
-    elements.providerModelPrices.setAttribute("aria-hidden", String(!shown));
-    for (const control of elements.providerModelPrices.querySelectorAll("input, button")) control.disabled = !shown;
+    elements.providerModelPrices.hidden = !shown;
+    for (const control of elements.providerModelPrices.querySelectorAll(CONTROL_SELECTOR)) control.disabled = !shown;
   }
 
   function cachePriceFields() {
@@ -1210,31 +1176,23 @@ export function mountProviderEditor(root, ports) {
 
   function addModelPriceRow(model = "", price = {}) {
     const row = document.createElement("div");
-    row.className = "fieldset-content provider-model-price";
+    row.className = "provider-fields provider-numbers provider-model-price";
     const field = (label, key, value, required) => {
-      const wrapper = document.createElement("label");
-      const input = document.createElement("input");
+      const model = key === "model";
+      const input = createField(document, label, { value, required, ...(model ? { maxLength: 500 } : required ? {} : { placeholder: "No price" }) });
       input.dataset.modelPrice = key;
-      input.required = required;
-      input.value = value;
-      if (key === "model") {
-        input.maxLength = 500;
-        input.autocomplete = "off";
+      if (model) {
+        input.className = "provider-wide";
+        input.setAttribute("autocomplete", "off");
       } else {
-        input.inputMode = "decimal";
-        input.pattern = "\\d{1,12}(\\.\\d{1,12})?";
-        input.title = "US dollars per million tokens";
-        if (!required) input.placeholder = "No price";
+        input.setAttribute("inputmode", "decimal");
+        input.setAttribute("pattern", "\\d{1,12}(\\.\\d{1,12})?");
+        input.setAttribute("title", "US dollars per million tokens");
       }
-      wrapper.append(label, input);
-      return wrapper;
+      return input;
     };
     const perMillion = value => typeof value === "string" ? pricePerMillionTokens(value) : "";
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "button secondary";
-    remove.textContent = "Remove";
-    remove.addEventListener("click", () => { row.remove(); checkModelPriceRows(); }, { signal });
+    const remove = createButton(document, "Remove", { onClick: () => { row.remove(); checkModelPriceRows(); } });
     row.append(
       field("Model", "model", model, true),
       field("Input per 1M tokens", "input", perMillion(price.input), true),
@@ -1266,16 +1224,15 @@ export function mountProviderEditor(root, ports) {
     if (!modelPricesApply()) return null;
     const prices = {};
     for (const row of elements.providerModelPriceRows.querySelectorAll(".provider-model-price")) {
-      const value = key => row.querySelector(`[data-model-price="${key}"]`).value.trim();
-      const model = value("model");
-      const input = pricePerToken(value("input")), output = pricePerToken(value("output"));
-      if (!model || !input || !output) continue;
+      const entered = Object.fromEntries([...row.querySelectorAll("[data-model-price]")].map(field => [field.dataset.modelPrice, field.value.trim()]));
+      const input = pricePerToken(entered.input), output = pricePerToken(entered.output);
+      if (!entered.model || !input || !output) continue;
       const price = { input, output };
       for (const [key] of cachePriceFields()) {
-        const entered = value(key) ? pricePerToken(value(key)) : null;
-        if (entered) price[key] = entered;
+        const rate = entered[key] ? pricePerToken(entered[key]) : null;
+        if (rate) price[key] = rate;
       }
-      prices[model] = price;
+      prices[entered.model] = price;
     }
     return Object.keys(prices).length ? prices : null;
   }
@@ -1310,7 +1267,6 @@ export function mountProviderEditor(root, ports) {
     elements.providerType.disabled = true;
     elements.providerRole.disabled = true;
     elements.saveProvider.textContent = "Save changes";
-    elements.cancelProviderEdit.classList.remove("hidden");
     discoveredProfileModels = [];
     const savedCapability = inventoryObservation(provider)?.responseFormatCapability ?? provider.responseFormatCapability;
     responseFormatCapabilityProfile = savedCapability?.model === provider.defaultModel ? savedCapability : null;
@@ -1337,9 +1293,7 @@ export function mountProviderEditor(root, ports) {
       return;
     }
     providerSaveBusy = true;
-    const providerControls = [...elements.providerForm.querySelectorAll("input, select, textarea, button")];
-    const disabledBeforeSave = providerControls.map((control) => control.disabled);
-    providerControls.forEach((control) => { control.disabled = true; });
+    const releaseControls = holdControls(elements.providerForm);
     providerMessage("Saving provider profile…");
     let provider;
     const wasEditing = Boolean(editingProviderId);
@@ -1368,7 +1322,7 @@ export function mountProviderEditor(root, ports) {
       }, signal);
     } catch (error) {
       providerMessage(safeWorkflowFailure("Provider profile could not be saved.", error), "error");
-      providerControls.forEach((control, index) => { control.disabled = disabledBeforeSave[index] ?? false; });
+      releaseControls();
       providerSaveBusy = false;
       return;
     }
@@ -1381,15 +1335,15 @@ export function mountProviderEditor(root, ports) {
     } catch (error) {
       providerMessage(`${provider.name} was ${wasEditing ? "updated" : "saved"}.`, "success");
       reportProviderListReadFailure("The provider list could not be refreshed. Retry provider profiles to confirm the saved profile.");
-      if (elements.providerDialog) elements.providerDialog.close();
-      providerControls.forEach((control, index) => { control.disabled = disabledBeforeSave[index] ?? false; });
+      elements.providerDialog.close();
+      releaseControls();
       providerSaveBusy = false;
       return;
     }
 
     providerMessage(`${provider.name} ${wasEditing ? "updated" : "saved"}. Credentials, if supplied, were encrypted before database storage.`, "success");
-    if (elements.providerDialog) elements.providerDialog.close();
-    providerControls.forEach((control, index) => { control.disabled = disabledBeforeSave[index] ?? false; });
+    elements.providerDialog.close();
+    releaseControls();
     providerSaveBusy = false;
   }
   async function refreshProviderModelsFromForm() {
@@ -1508,15 +1462,12 @@ export function mountProviderEditor(root, ports) {
         description: "Mac workers that generate images more slowly at a lower cost."
       }
     ];
-    elements.providerSogniNetwork.replaceChildren();
-    for (const workerType of workerTypes) {
+    setSelectOptions(elements.providerSogniNetwork, workerTypes.map((workerType) => {
       const count = Number(workerType.workerCount);
       const countLabel = Number.isFinite(count) ? ` · ${number(count)} available` : "";
-      const option = new Option(`${workerType.displayName}${countLabel}`, workerType.type);
-      option.title = workerType.description;
-      elements.providerSogniNetwork.append(option);
-    }
-    elements.providerSogniNetwork.value = workerTypes.some((item) => item.type === selectedType) ? selectedType : workerTypes[0]?.type || "fast";
+      return { value: workerType.type, label: `${workerType.displayName}${countLabel}` };
+    }), workerTypes.some((item) => item.type === selectedType) ? selectedType : workerTypes[0]?.type || "fast");
+    elements.providerSogniNetwork.querySelectorAll("wa-option").forEach((option, index) => { option.title = workerTypes[index].description; });
     const selected = workerTypes.find((item) => item.type === elements.providerSogniNetwork.value);
     const selectedCount = Number(selected?.workerCount);
     const availability = Number.isFinite(selectedCount)
@@ -1544,9 +1495,10 @@ export function mountProviderEditor(root, ports) {
     if (!model?.imageOptions) return;
     const options = model.imageOptions;
     const selectedPreset = elements.providerSogniSizePreset.value || "custom";
-    elements.providerSogniSizePreset.replaceChildren(new Option("Custom dimensions", "custom"));
-    for (const preset of options.sizePresets) elements.providerSogniSizePreset.append(new Option(`${preset.label} · ${preset.width}×${preset.height}`, preset.id));
-    elements.providerSogniSizePreset.value = options.sizePresets.some((preset) => preset.id === selectedPreset) ? selectedPreset : "custom";
+    setSelectOptions(elements.providerSogniSizePreset, [
+      { value: "custom", label: "Custom dimensions" },
+      ...options.sizePresets.map((preset) => ({ value: preset.id, label: `${preset.label} · ${preset.width}×${preset.height}` }))
+    ], options.sizePresets.some((preset) => preset.id === selectedPreset) ? selectedPreset : "custom");
     const configuredPreset = options.sizePresets.find((preset) => preset.id === elements.providerSogniSizePreset.value);
     if (configuredPreset) {
       elements.providerSogniWidth.value = String(configuredPreset.width);
@@ -1565,14 +1517,13 @@ export function mountProviderEditor(root, ports) {
       elements.providerSogniGuidance.step = String(options.guidance.step);
       if (!elements.providerSogniGuidance.value) elements.providerSogniGuidance.value = String(options.guidance.default);
     }
-    const selectedSampler = elements.providerSogniSampler.value;
-    elements.providerSogniSampler.replaceChildren(new Option("Model default", ""));
-    for (const sampler of options.samplers) elements.providerSogniSampler.append(new Option(sampler, sampler));
-    elements.providerSogniSampler.value = options.samplers.includes(selectedSampler) ? selectedSampler : options.defaultSampler || "";
-    const selectedScheduler = elements.providerSogniScheduler.value;
-    elements.providerSogniScheduler.replaceChildren(new Option("Model default", ""));
-    for (const scheduler of options.schedulers) elements.providerSogniScheduler.append(new Option(scheduler, scheduler));
-    elements.providerSogniScheduler.value = options.schedulers.includes(selectedScheduler) ? selectedScheduler : options.defaultScheduler || "";
+    for (const [select, names, modelDefault] of [
+      [elements.providerSogniSampler, options.samplers, options.defaultSampler],
+      [elements.providerSogniScheduler, options.schedulers, options.defaultScheduler]
+    ]) {
+      const chosen = [select.value, modelDefault].find((name) => names.includes(name)) ?? "";
+      setSelectOptions(select, [{ value: "", label: "Model default" }, ...names.map((name) => ({ value: name, label: name }))], chosen);
+    }
     elements.providerSogniPreviewCount.max = String(options.maximumPreviews ?? 10);
   }
   function inventoryMessage() {
@@ -1627,14 +1578,14 @@ export function mountProviderEditor(root, ports) {
     }
     for (const model of orderedModels) {
       const value = profileModelValue(model);
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = `provider-model-choice${selectedValue === value ? " selected" : ""}`;
+      const button = createButton(document, "", { onClick: () => chooseProviderModel(value) });
+      button.className = "provider-model-choice";
+      button.setAttribute("aria-pressed", String(selectedValue === value));
       const details = document.createElement("span");
       const name = document.createElement("strong");
       name.textContent = model.displayName;
       const meta = document.createElement("span");
-      meta.className = "model-meta";
+      meta.className = "provider-note";
       const pricing = modelPricingLabel(model);
       const capability = model.pricing?.category === "image"
         ? "image generation"
@@ -1650,10 +1601,9 @@ export function mountProviderEditor(root, ports) {
         details.append(advisory);
       }
       const state = document.createElement("span");
-      state.className = `provider-model-state${model.loaded ? " active" : ""}`;
+      state.className = `provider-model-state${model.loaded ? " loaded" : ""}`;
       state.textContent = model.loaded ? "Active" : "Not active";
       button.append(details, state);
-      button.addEventListener("click", () => chooseProviderModel(value));
       const automatic = text && elements.providerType.value === "manifest" && value === "auto";
       if (automatic) state.textContent = "Gateway";
       const parent = text && !automatic ? groups.get(modelSupportGroup(model, value, current, now)) : elements.providerModelPickerList;
@@ -1664,12 +1614,14 @@ export function mountProviderEditor(root, ports) {
     }
     if (!orderedModels.length && discoveredModels.length) {
       const empty = document.createElement("p");
-      empty.className = "muted";
+      empty.className = "provider-note";
       empty.textContent = "No models match this filter.";
       elements.providerModelPickerList.append(empty);
     }
   }
   async function openProviderModelPicker(forceRefresh = false) {
+    // A click on the label of the field counts as a second click on the field.
+    if (elements.providerModelDialog.open) return;
     syncDestination();
     if (!validProviderDestination()) return;
 
@@ -1680,7 +1632,7 @@ export function mountProviderEditor(root, ports) {
       : role === "embedding"
         ? "Models with unknown capabilities are included. Active models appear first."
         : "Groups show structured output support for the selected operation. Active models appear first in each group.";
-    elements.providerModelOperationField.hidden = role !== "text";
+    elements.providerModelOperation.hidden = role !== "text";
     elements.providerModelFilter.value = "";
     elements.providerCustomModel.value = elements.providerDefaultModel.value;
     if (!discoveredProfileModels.length || !elements.providerModelPickerStatus.classList.contains("error")) {
@@ -1708,20 +1660,18 @@ export function mountProviderEditor(root, ports) {
     if (contextLength >= minimum) {
       if (editableContext === null) editableContext = elements.providerContextTokens.value;
       elements.providerContextTokens.value = String(contextLength);
-      elements.providerContextTokens.readOnly = true;
+      elements.providerContextTokens.readonly = true;
       elements.providerContextSource.textContent = advertised > contextLength
         ? `Using the profile maximum of ${number(contextLength)} tokens. ${model.displayName} advertises ${number(advertised)}.`
         : `Locked to ${number(contextLength)} tokens advertised by ${model.displayName}.`;
-      elements.providerContextSource.className = "field-note api-supplied";
       constrainProviderOutputReserve(contextLength);
     } else {
-      elements.providerContextTokens.readOnly = false;
+      elements.providerContextTokens.readonly = false;
       elements.providerOutputTokens.setCustomValidity("");
       elements.providerContextSource.textContent = advertised > 0
         ? `The advertised ${number(advertised)} tokens are below the profile minimum of ${number(minimum)}. Check the limit or choose another model.`
         : model ? "The endpoint did not advertise a context length for this model; enter it manually."
         : "Choose a listed model to apply its advertised context length.";
-      elements.providerContextSource.className = contextLength ? "field-note api-supplied" : "field-note manual-entry";
     }
     syncOutputDefault();
     syncTemperatureField();
@@ -1819,14 +1769,14 @@ export function mountProviderEditor(root, ports) {
       setProviderSelectionState({ type: "modelDraftChanged", modelId: elements.providerDefaultModel.value.trim(), responseFormatPolicy: elements.providerResponseFormatPolicy.value });
     }
   });
-  elements.providerSelectionModel.addEventListener("change", () => {
-    if (!elements.providerSelectionModel.checked || !providerSelectionEditor) return;
-    setProviderSelectionState({ type: "modeChanged", mode: "model" });
-    clearResponseFormatCapability();
-    renderResponseFormatCapability(responseFormatCapabilityProfile);
-  });
-  elements.providerSelectionPreset.addEventListener("change", () => {
-    if (!elements.providerSelectionPreset.checked || !providerSelectionEditor) return;
+  elements.providerTextSelectionMode.addEventListener("change", () => {
+    if (!providerSelectionEditor) return;
+    if (elements.providerTextSelectionMode.value === "model") {
+      setProviderSelectionState({ type: "modeChanged", mode: "model" });
+      clearResponseFormatCapability();
+      renderResponseFormatCapability(responseFormatCapabilityProfile);
+      return;
+    }
     setProviderSelectionState({ type: "modeChanged", mode: "preset" });
     const selectedSlug = providerSelectionEditor.presetDraft.slug;
     if (!providerSelectionEditor.list.presets.length) {
@@ -1859,19 +1809,21 @@ export function mountProviderEditor(root, ports) {
       if (elements.providerTextOverrideMode.value === "explicit") updateProviderOverrideIntent();
     });
   }
-  if (elements.newProviderButton) {
-    elements.newProviderButton.addEventListener("click", () => {
-      resetProviderForm();
-      openEditDialog(elements.providerDialog);
-    });
-  }
-  elements.providerForm.addEventListener("submit", saveProvider);
-  for (const check of elements.providers.querySelectorAll("[data-readiness-check]")) check.addEventListener("click", () => { void refreshProviderReadinessInventory(check.dataset.readinessCheck); });
-  elements.cancelProviderEdit.addEventListener("click", () => {
-    if (elements.providerDialog) dismissEditDialog(elements.providerDialog);
+  elements.newProviderButton.addEventListener("click", () => {
+    resetProviderForm();
+    elements.providerEditorStatus.textContent = "";
+    openEditDialog(elements.providerDialog);
   });
+  elements.providerForm.addEventListener("submit", saveProvider);
+  // The browser can point out a wrong value only where it is in view.
+  elements.providerForm.addEventListener("invalid", (event) => {
+    for (let part = event.target.closest("details"); part; part = part.parentElement.closest("details")) part.open = true;
+  }, true);
+  for (const check of elements.providers.querySelectorAll("[data-readiness-check]")) check.addEventListener("click", () => { void refreshProviderReadinessInventory(check.dataset.readinessCheck); });
+  elements.cancelProviderEdit.addEventListener("click", () => dismissEditDialog(elements.providerDialog));
   elements.providerDialog.addEventListener("close", abortProviderPresetRequests);
-  elements.refreshProviderModels.addEventListener("click", async (event) => { event.stopPropagation(); await openProviderModelPicker(true); });
+  elements.refreshProviderModels.addEventListener("click", () => { void openProviderModelPicker(true); });
+  elements.chooseProviderDefaultModel.addEventListener("click", () => { void openProviderModelPicker(); });
   elements.providerDefaultModel.addEventListener("click", () => { void openProviderModelPicker(); });
   elements.providerDefaultModel.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void openProviderModelPicker(); }
@@ -1879,12 +1831,7 @@ export function mountProviderEditor(root, ports) {
   elements.closeProviderModelDialog.addEventListener("click", () => elements.providerModelDialog.close());
   elements.refreshProviderModelDialog.addEventListener("click", refreshProviderModelsFromForm);
   elements.providerModelFilter.addEventListener("input", renderProviderModelPicker);
-  for (const [operation, label] of Object.entries(operationLabels)) {
-    const option = document.createElement("option");
-    option.value = operation;
-    option.textContent = label;
-    elements.providerModelOperation.append(option);
-  }
+  setSelectOptions(elements.providerModelOperation, Object.entries(operationLabels).map(([value, label]) => ({ value, label })), "story");
   elements.providerModelOperation.addEventListener("change", renderProviderModelPicker);
   elements.applyCustomProviderModel.addEventListener("click", applyCustomProviderModel);
   elements.providerDefaultModel.addEventListener("change", () => chooseProviderModel(elements.providerDefaultModel.value.trim()));
@@ -1906,7 +1853,7 @@ export function mountProviderEditor(root, ports) {
     controller.abort();
     inventoryRequest?.abort();
     releaseCancel();
-    if (elements.discardChangesDialog.open) elements.discardChangesDialog.close();
+    document.querySelector("dialog.confirm-action[open]")?.close();
     abortProviderPresetRequests();
     providerInventoryRequestEpochs.clear();
     responseFormatCapabilitySequence++;

@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
+import { chooseOption } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -110,10 +111,10 @@ for (const nativeSupport of [false, true]) {
     if (!nativeSupport) await expect(notice).toContainText("choose Legacy JSON");
     await captureEvidence(page.locator("#providerDialog"), { path: `${screenshots}/openai-admission-${nativeSupport ? "enabled" : "disabled"}.png` });
     await openProviderAdvancedSettings(page);
-    const policy = page.getByLabel("Structured output");
-    await expect(policy).toHaveValue("required");
+    const policy = page.locator("#providerResponseFormatPolicy");
+    await expect(policy).toHaveJSProperty("value", "required");
     if (!nativeSupport) {
-      await policy.selectOption("legacy");
+      await chooseOption(page.getByLabel("Structured output"), "legacy");
       await expect(notice).toContainText("Legacy JSON is selected");
       await expect(notice).not.toContainText("blocked");
     }
@@ -122,7 +123,7 @@ for (const nativeSupport of [false, true]) {
     expect(api.writes[0]).toMatchObject({ configuration: { textResponseFormatPolicy: nativeSupport ? "required" : "legacy" } });
     await edit.click();
     await openProviderAdvancedSettings(page);
-    await expect(policy).toHaveValue(nativeSupport ? "required" : "legacy");
+    await expect(policy).toHaveJSProperty("value", nativeSupport ? "required" : "legacy");
   });
 }
 
@@ -131,12 +132,12 @@ test("Anthropic uses the same V2 guidance and OpenAI-compatible keeps its existi
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(settingsUrl);
   await page.getByRole("button", { name: "New provider profile" }).click();
-  await page.locator("#providerType").selectOption("anthropic");
+  await chooseOption(page.locator("#providerType"), "anthropic");
   const notice = page.locator("#providerTextSelectionSupport");
   await expect(notice).toContainText("V2 admission is disabled");
   expect(await notice.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await captureEvidence(notice, { path: `${screenshots}/anthropic-admission-mobile.png` });
-  await page.locator("#providerType").selectOption("openai_compatible");
+  await chooseOption(page.locator("#providerType"), "openai_compatible");
   await expect(page.locator("#providerTextSelectionSupport")).toBeHidden();
 });
 
@@ -148,7 +149,7 @@ test("Manifest suggests the cloud URL for new profiles and preserves a saved gat
     defaultModel: "auto", textSelection: { kind: "model", modelId: "auto" }
   } });
   await page.goto(settingsUrl);
-  const baseUrl = page.locator("#providerBaseUrl");
+  const baseUrl = page.locator("#providerBaseUrl input");
   const dialog = page.locator("#providerDialog");
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
   await expect(baseUrl).toHaveValue(gateway);
@@ -158,8 +159,8 @@ test("Manifest suggests the cloud URL for new profiles and preserves a saved gat
   expect(api.writes[0]).toMatchObject({ baseUrl: gateway });
 
   await page.getByRole("button", { name: "New provider profile" }).click();
-  await page.locator("#providerName").fill("Manifest Cloud");
-  await page.locator("#providerType").selectOption("manifest");
+  await page.locator("#providerName input").fill("Manifest Cloud");
+  await chooseOption(page.locator("#providerType"), "manifest");
   await expect(baseUrl).toHaveValue("https://app.manifest.build/v1");
   expect(await baseUrl.evaluate(input => input.scrollWidth <= input.clientWidth)).toBe(true);
   await captureEvidence(dialog.getByRole("group", { name: "Connection Settings" }), { path: `${screenshots}/manifest-cloud.png` });
@@ -178,15 +179,15 @@ test("LM Studio exposes and persists its structured output policy", async ({ pag
   await page.goto(settingsUrl);
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
   await openProviderAdvancedSettings(page);
-  await expect(page.getByLabel("Structured output")).toHaveValue("required");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
   await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("Chat Completions");
-  await captureEvidence(page.locator("#providerResponseFormatPolicyField"), { path: `${screenshots}/settings-lmstudio-structured-output.png` });
-  await page.getByLabel("Structured output").selectOption("legacy");
+  await captureEvidence(page.locator("#providerResponseFormatPolicy"), { path: `${screenshots}/settings-lmstudio-structured-output.png` });
+  await chooseOption(page.getByLabel("Structured output"), "legacy");
   await page.locator("#saveProvider").click();
   await expect.poll(() => api.provider.configuration.textResponseFormatPolicy).toBe("legacy");
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
   await openProviderAdvancedSettings(page);
-  await expect(page.getByLabel("Structured output")).toHaveValue("legacy");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "legacy");
 });
 
 test("provider settings save and reopen a trusted native preset through the typed API contract", async ({ page }) => {
@@ -205,12 +206,12 @@ test("provider settings save and reopen a trusted native preset through the type
   await openProviderAdvancedSettings(page);
 
   await expect(page.getByRole("radio", { name: "Model", exact: true })).toBeChecked();
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("required");
-  await page.locator("#providerResponseFormatPolicy").selectOption("legacy");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
+  await chooseOption(page.locator("#providerResponseFormatPolicy"), "legacy");
   await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("explicit historical compatibility override");
 
   await page.getByRole("radio", { name: "Preset", exact: true }).check();
-  await page.getByRole("combobox", { name: "Preset", exact: true }).selectOption("nexus-story");
+  await chooseOption(page.getByRole("combobox", { name: "Preset", exact: true }), "nexus-story");
   await expect(page.getByText("Standard prompt", { exact: true })).toBeVisible();
   await expect(page.getByText("Write with restrained tension.", { exact: true })).toBeVisible();
   await expect(page.getByText("Structured Outputs · Trusted preset", { exact: true })).toBeVisible();
@@ -218,34 +219,34 @@ test("provider settings save and reopen a trusted native preset through the type
   await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("radio", { name: "Model", exact: true })).toBeChecked();
   await expect(page.locator("#providerDialog")).toBeVisible();
-  await expect(page.locator("#discardChangesDialog")).toBeHidden();
-  await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/direct-model");
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("legacy");
+  await expect(page.locator("dialog.confirm-action")).toHaveCount(0);
+  await expect(page.locator("#providerDefaultModel input")).toHaveValue("vendor/direct-model");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "legacy");
   await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("explicit historical compatibility override");
   await page.locator("#providerDefaultModel").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("No compatible text models were listed. You can enter a custom model ID.");
-  await page.locator("#providerCustomModel").fill("vendor/custom-model");
+  await page.locator("#providerCustomModel input").fill("vendor/custom-model");
   await page.getByRole("button", { name: "Use custom ID" }).click();
-  await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/custom-model");
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("required");
+  await expect(page.locator("#providerDefaultModel input")).toHaveValue("vendor/custom-model");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
   await page.getByRole("radio", { name: "Preset", exact: true }).check();
   await expect(page.getByRole("radio", { name: "Preset", exact: true })).toBeChecked();
   await expect(page.locator("#providerModelSelectionField")).toBeHidden();
-  await expect(page.getByRole("combobox", { name: "Preset", exact: true })).toHaveValue("nexus-story");
+  await expect(page.locator("#providerPresetSelect")).toHaveJSProperty("value", "nexus-story");
   await expect(page.locator("#providerPresetPrompt")).toHaveText("Write with restrained tension.");
   await expect(page.locator("#providerPresetVersion")).toHaveText("3 · version-1");
   await expect(page.locator("#providerPresetLimits")).toContainText("Configured max_tokens: 2,400");
   await expect(page.locator("#providerPresetLimits")).toContainText("configured max_completion_tokens: 1,800");
   await expect(page.locator("#providerPresetLimits")).toContainText("effective max output: 1,600");
-  await page.locator("#providerTextOverrideMode").selectOption("explicit");
-  await page.locator("#providerOverrideTemperature").fill("0.31");
-  await page.locator("#providerOverrideMaxTokens").fill("1800");
-  await page.getByRole("combobox", { name: "Preset", exact: true }).selectOption("alternate-story");
-  await expect(page.locator("#providerTextOverrideMode")).toHaveValue("inherit");
-  await page.getByRole("combobox", { name: "Preset", exact: true }).selectOption("nexus-story");
-  await page.locator("#providerTextOverrideMode").selectOption("explicit");
-  await page.locator("#providerOverrideTemperature").fill("0.31");
-  await page.locator("#providerOverrideMaxTokens").fill("1800");
+  await chooseOption(page.locator("#providerTextOverrideMode"), "explicit");
+  await page.locator("#providerOverrideTemperature input").fill("0.31");
+  await page.locator("#providerOverrideMaxTokens input").fill("1800");
+  await chooseOption(page.getByRole("combobox", { name: "Preset", exact: true }), "alternate-story");
+  await expect(page.locator("#providerTextOverrideMode")).toHaveJSProperty("value", "inherit");
+  await chooseOption(page.getByRole("combobox", { name: "Preset", exact: true }), "nexus-story");
+  await chooseOption(page.locator("#providerTextOverrideMode"), "explicit");
+  await page.locator("#providerOverrideTemperature input").fill("0.31");
+  await page.locator("#providerOverrideMaxTokens input").fill("1800");
   await captureEvidence(page.locator("#providerPresetDetail"), { path: `${screenshots}/settings-desktop-preset-detail.png` });
   await captureEvidence(page.locator("#providerTextOverrides"), { path: `${screenshots}/settings-desktop-overrides-explicit.png` });
 
@@ -261,12 +262,12 @@ test("provider settings save and reopen a trusted native preset through the type
   await openProviderAdvancedSettings(page);
   await expect(page.getByRole("radio", { name: "Preset", exact: true })).toBeChecked();
   await expect(page.locator("#providerModelSelectionField")).toBeHidden();
-  await expect(page.getByRole("combobox", { name: "Preset", exact: true })).toHaveValue("nexus-story");
+  await expect(page.locator("#providerPresetSelect")).toHaveJSProperty("value", "nexus-story");
   await page.locator("#refreshProviderPresets").click();
   await expect(page.locator("#providerPresetPrompt")).toHaveText("Write with restrained tension.");
-  await expect(page.locator("#providerTextOverrideMode")).toHaveValue("preserve");
-  await expect(page.locator("#providerOverrideTemperature")).toHaveValue("0.31");
-  await page.locator("#providerTextOverrideMode").selectOption("inherit");
+  await expect(page.locator("#providerTextOverrideMode")).toHaveJSProperty("value", "preserve");
+  await expect(page.locator("#providerOverrideTemperature input")).toHaveValue("0.31");
+  await chooseOption(page.locator("#providerTextOverrideMode"), "inherit");
   await expect(page.locator("#providerTextOverrideFields")).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
   await captureEvidence(page.locator("#providerPresetDetail"), { path: `${screenshots}/settings-mobile-preset-detail.png` });
@@ -288,15 +289,15 @@ test("a new OpenRouter text profile starts in Required Model mode and saves a ty
   const api = await installSettingsApi(page);
   await page.goto(settingsUrl);
   await page.getByRole("button", { name: "New provider profile" }).click();
-  await page.locator("#providerName").fill("New OpenRouter");
-  await page.locator("#providerType").selectOption("openrouter");
+  await page.locator("#providerName input").fill("New OpenRouter");
+  await chooseOption(page.locator("#providerType"), "openrouter");
   await expect(page.getByRole("radio", { name: "Model", exact: true })).toBeChecked();
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("required");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
   await page.locator("#providerDefaultModel").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("No compatible text models were listed. You can enter a custom model ID.");
-  await page.locator("#providerCustomModel").fill("vendor/new-custom");
+  await page.locator("#providerCustomModel input").fill("vendor/new-custom");
   await page.getByRole("button", { name: "Use custom ID" }).click();
-  await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/new-custom");
+  await expect(page.locator("#providerDefaultModel input")).toHaveValue("vendor/new-custom");
   expect(api.writes).toHaveLength(0);
   await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await expect.poll(() => api.writes.length).toBe(1);
@@ -318,10 +319,10 @@ test("settings retain unavailable saved presets and explain an older server", as
   await page.goto(settingsUrl);
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
   await expect(page.getByRole("radio", { name: "Preset", exact: true })).toBeChecked();
-  await expect(page.getByRole("combobox", { name: "Preset", exact: true })).toHaveValue("retired-story");
+  await expect(page.locator("#providerPresetSelect")).toHaveJSProperty("value", "retired-story");
   await page.locator("#refreshProviderPresets").click();
   await expect(page.locator("#providerPresetStatus")).toContainText("Saved preset retired-story is unavailable");
-  await expect(page.getByRole("combobox", { name: "Preset", exact: true }).locator("option:checked")).toContainText("unavailable");
+  await expect(page.locator('#providerPresetSelect wa-option[value="retired-story"]')).toContainText("unavailable");
   await expect(page.locator("#providerModelSelectionField")).toBeHidden();
   expect(api.writes).toHaveLength(0);
 
@@ -370,7 +371,7 @@ test("settings show bounded preset field diagnostics without remote private text
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
   await openProviderAdvancedSettings(page);
   await page.getByRole("radio", { name: "Preset", exact: true }).check();
-  await page.getByRole("combobox", { name: "Preset", exact: true }).selectOption("nexus-story");
+  await chooseOption(page.getByRole("combobox", { name: "Preset", exact: true }), "nexus-story");
   await expect(page.locator("#providerPresetPrompt")).toContainText("preset_config_unsupported: stop");
   await expect(page.locator("#providerPresetDetail")).not.toContainText("PRIVATE_REMOTE_CANARY");
   await captureEvidence(page.locator("#providerPresetDetail"), { path: `${screenshots}/settings-desktop-unsupported-preset-diagnostic.png` });
@@ -407,8 +408,8 @@ test("stale preset list and detail completions cannot replace newer credential o
   releaseList();
   await page.unroute(listPattern, delayedList);
   await page.getByRole("radio", { name: "Preset", exact: true }).check();
-  await expect(page.getByRole("combobox", { name: "Preset", exact: true })).toContainText("Nexus Story");
-  await expect(page.getByRole("combobox", { name: "Preset", exact: true })).not.toContainText("Stale");
+  await expect(page.locator("#providerPresetSelect")).toContainText("Nexus Story");
+  await expect(page.locator("#providerPresetSelect")).not.toContainText("Stale");
   let releaseDetail!: () => void;
   const detailGate = new Promise<void>((resolve) => { releaseDetail = resolve; });
   const detailPattern = `**/api/v1/providers/${api.provider.id}/presets/nexus-story`;
@@ -417,16 +418,16 @@ test("stale preset list and detail completions cannot replace newer credential o
     await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "fixture_error", message: "private upstream detail" }) });
   };
   await page.route(detailPattern, delayedDetail);
-  await page.getByRole("combobox", { name: "Preset", exact: true }).selectOption("nexus-story");
+  await chooseOption(page.getByRole("combobox", { name: "Preset", exact: true }), "nexus-story");
   await expect(page.locator("#providerPresetPrompt")).toContainText("Loading preset details");
   await page.locator("#providerDialog").evaluate((dialog: HTMLDialogElement) => dialog.close());
   await expect.poll(() => page.evaluate(() => (window as typeof window & { __presetRequestSignals: AbortSignal[] }).__presetRequestSignals.at(-1)?.aborted)).toBe(true);
   await page.locator("#providerProfileList .provider-profile").filter({ hasText: "Second OpenRouter" }).getByRole("button", { name: "Edit" }).click();
-  await expect(page.locator("#providerName")).toHaveValue("Second OpenRouter");
+  await expect(page.locator("#providerName input")).toHaveValue("Second OpenRouter");
   await expect(page.getByRole("radio", { name: "Model", exact: true })).toBeChecked();
   releaseDetail();
   await page.waitForTimeout(50);
-  await expect(page.locator("#providerName")).toHaveValue("Second OpenRouter");
+  await expect(page.locator("#providerName input")).toHaveValue("Second OpenRouter");
   await expect(page.getByRole("radio", { name: "Model", exact: true })).toBeChecked();
   await expect(page.locator("#providerPresetDetail")).toBeHidden();
 });
@@ -454,14 +455,14 @@ test("settings abort list and detail requests when endpoint or credential author
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
   await page.getByRole("radio", { name: "Preset", exact: true }).check();
   await expect(page.locator("#providerPresetStatus")).toContainText("Loading OpenRouter presets");
-  await page.locator("#providerBaseUrl").fill("https://changed.example.test/api/v1");
+  await page.locator("#providerBaseUrl input").fill("https://changed.example.test/api/v1");
   await expect.poll(() => page.evaluate(() => (window as typeof window & { __authoritySignals: AbortSignal[] }).__authoritySignals[0]?.aborted)).toBe(true);
   releaseList();
   await page.unroute(listPattern, delayedList);
-  await page.locator("#providerBaseUrl").fill(api.provider.baseUrl as string);
+  await page.locator("#providerBaseUrl input").fill(api.provider.baseUrl as string);
   await page.getByRole("radio", { name: "Model", exact: true }).check();
   await page.getByRole("radio", { name: "Preset", exact: true }).check();
-  await expect(page.getByRole("combobox", { name: "Preset", exact: true })).toContainText("Nexus Story");
+  await expect(page.locator("#providerPresetSelect")).toContainText("Nexus Story");
   let releaseDetail!: () => void;
   const detailGate = new Promise<void>((resolve) => { releaseDetail = resolve; });
   const detailPattern = `**/api/v1/providers/${api.provider.id}/presets/nexus-story`;
@@ -470,9 +471,9 @@ test("settings abort list and detail requests when endpoint or credential author
     await route.fulfill({ contentType: "application/json", body: "{}" });
   };
   await page.route(detailPattern, delayedDetail);
-  await page.getByRole("combobox", { name: "Preset", exact: true }).selectOption("nexus-story");
+  await chooseOption(page.getByRole("combobox", { name: "Preset", exact: true }), "nexus-story");
   await expect(page.locator("#providerPresetPrompt")).toContainText("Loading preset details");
-  await page.locator("#providerApiKey").fill("new-candidate-secret");
+  await page.locator("#providerApiKey input").fill("new-candidate-secret");
   await expect.poll(() => page.evaluate(() => (window as typeof window & { __authoritySignals: AbortSignal[] }).__authoritySignals.at(-1)?.aborted)).toBe(true);
   releaseDetail();
   await expect(page.locator("#providerPresetPrompt")).not.toContainText("private");

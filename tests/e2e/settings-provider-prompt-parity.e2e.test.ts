@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
+import { chooseOption, tick } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -10,8 +11,8 @@ const fixture = quietLeafApiPayloads();
 const template = { ...PROMPT_TEMPLATE_CATALOG.story_system, effectiveSource: "shipped", effectiveContent: "Fixture instructions." };
 async function selectCustomModel(page: Page, model: string) {
   await page.locator("#providerDefaultModel").click();
-  await expect(page.locator("#providerModelFilter")).toBeFocused();
-  await page.locator("#providerCustomModel").fill(model);
+  await expect(page.locator("#providerModelFilter input")).toBeFocused();
+  await page.locator("#providerCustomModel input").fill(model);
   await page.locator("#applyCustomProviderModel").click();
 }
 
@@ -79,10 +80,10 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     await page.keyboard.press("Escape");
     await page.getByRole("button",{name:"New provider profile"}).click();
     await page.locator("#providerContextTokens").evaluate((input: HTMLInputElement) => { input.value = "8192"; });
-    await page.locator("#providerType").selectOption("sogni");
-    await expect(page.locator("#providerBaseUrl")).toHaveValue("https://api.sogni.ai");
-    await page.locator("#providerType").selectOption("sogni_sdk");
-    await expect(page.locator("#providerRole")).toHaveValue("image");
+    await chooseOption(page.locator("#providerType"), "sogni");
+    await expect(page.locator("#providerBaseUrl input")).toHaveValue("https://api.sogni.ai");
+    await chooseOption(page.locator("#providerType"), "sogni_sdk");
+    await expect(page.locator("#providerRole")).toHaveJSProperty("value", "image");
     await captureEvidence(page, {path:`${folder}/provider-dialog-${label}.png`});
     await page.locator("#providerAdvancedSettings > summary").click();
     for (const id of ["Network","TokenType","ContentFilter","SizePreset","Steps","Guidance","Seed","Sampler","Scheduler","PreviewCount","ImageCount","Width","Height","AspectRatio","OutputFormat","Quality","PollIntervalSeconds","MaximumPollIntervalSeconds","GenerationTimeoutSeconds","MaximumAttempts","ModelDiscoveryEnabled"]) {
@@ -90,9 +91,9 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     }
     await expect(page.locator("#providerSogniWorkerTypeNote")).toContainText("at a higher cost");
     await expect(page.locator("#providerContextTokens")).toBeHidden();
-    await page.locator("#providerApiKey").fill("local-fixture-key");
-    await page.locator("#providerSogniSteps").fill("14");
-    await page.locator("#providerIsDefault").check();
+    await page.locator("#providerApiKey input").fill("local-fixture-key");
+    await page.locator("#providerSogniSteps input").fill("14");
+    await tick(page.locator("#providerIsDefault input"), true);
     await page.locator("#saveProvider").click();
     await expect.poll(()=>writes.length).toBe(1);
     expect(writes[0]).toMatchObject({providerType:"sogni_sdk",providerRole:"image",isDefault:true,baseUrl:"https://api.sogni.ai",
@@ -101,8 +102,8 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     expect(String(writes[0]!.contextWindowTokens)).not.toBe("8192");
     await expect(page.locator("#providerDialog")).toBeHidden();
     await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
-    await expect(page.locator("#providerApiKey")).toHaveValue("");
-    await expect(page.locator("#providerRole")).toBeDisabled();
+    await expect(page.locator("#providerApiKey input")).toHaveValue("");
+    await expect(page.locator("#providerRole")).toHaveJSProperty("disabled", true);
     expect(requests.some(path=>path.includes("/settings/instance"))).toBe(false);
   });
 }
@@ -170,16 +171,15 @@ test("enters, edits and clears model prices on an Anthropic profile", async ({pa
   const {writes} = await api(page);
   await page.goto(base + "/app/settings?section=providers");
   await page.getByRole("button",{name:"New provider profile"}).click();
+  await page.locator("#providerAdvancedSettings > summary").click();
   const prices = page.locator("#providerModelPrices");
   await expect(prices).toBeHidden();
-  await page.locator("#providerType").selectOption("anthropic");
+  await chooseOption(page.locator("#providerType"), "anthropic");
   await expect(prices).toBeVisible();
-  await page.locator("#providerName").fill("Anthropic fixture");
-  await page.locator("#providerAdvancedSettings > summary").click();
-  await page.locator("#providerPromptCacheLifetime").selectOption("5m");
-  await page.locator("#providerTrackingConcurrency").fill("2");
-  await page.locator("#providerAdvancedSettings > summary").click();
-  await page.locator("#providerApiKey").fill("local-fixture-key");
+  await page.locator("#providerName input").fill("Anthropic fixture");
+  await chooseOption(page.locator("#providerPromptCacheLifetime"), "5m");
+  await page.locator("#providerTrackingConcurrency input").fill("2");
+  await page.locator("#providerApiKey input").fill("local-fixture-key");
   await selectCustomModel(page, "fixture-model");
   await expect(page.locator("#providerModelDialog")).toBeHidden();
   // A new row starts with the default model.
@@ -205,6 +205,7 @@ test("enters, edits and clears model prices on an Anthropic profile", async ({pa
   await expect(page.locator("#providerDialog")).toBeHidden();
 
   await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
+  await page.locator("#providerAdvancedSettings > summary").click();
   await expect(prices.getByLabel("Cache read per 1M tokens")).toHaveValue("0.3");
   await expect(shortWrite).toHaveValue("3.75");
   await expect(longWrite).toHaveValue("6");
@@ -224,6 +225,7 @@ test("enters, edits and clears model prices on an Anthropic profile", async ({pa
   await expect(page.locator("#providerDialog")).toBeHidden();
 
   await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
+  await page.locator("#providerAdvancedSettings > summary").click();
   await expect(shortWrite).toHaveValue("");
   await expect(longWrite).toHaveValue("6");
   await prices.getByRole("button",{name:"Remove"}).click();
@@ -238,13 +240,14 @@ test("keeps Anthropic rates out of a new OpenAI profile when switching provider 
   await page.getByRole("button",{name:"New provider profile"}).click();
   const prices = page.locator("#providerModelPrices");
   const add = prices.getByRole("button",{name:"Add model price"});
-  await page.locator("#providerType").selectOption("anthropic");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  await chooseOption(page.locator("#providerType"), "anthropic");
   await add.click();
   await prices.getByLabel("5m cache write per 1M tokens").fill("9");
 
-  await page.locator("#providerType").selectOption("openai");
+  await chooseOption(page.locator("#providerType"), "openai");
   await expect(prices.getByLabel("5m cache write per 1M tokens")).toHaveCount(0);
-  await page.locator("#providerName").fill("OpenAI fixture");
+  await page.locator("#providerName input").fill("OpenAI fixture");
   await selectCustomModel(page, "gpt-4o");
   await add.click();
   await prices.getByLabel("Input per 1M tokens").fill("1");
@@ -258,6 +261,7 @@ test("keeps Anthropic rates out of a new OpenAI profile when switching provider 
     "gpt-4o": {input:"0.000001",output:"0.000002",cacheWrite:"0"}
   });
   await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
+  await page.locator("#providerAdvancedSettings > summary").click();
   await expect(write).toHaveValue("0");
 });
 
@@ -266,11 +270,11 @@ test("changes the embedding default and deletes only the selected profile", asyn
   await page.goto(base + "/app/settings?section=providers");
   for (const name of ["First embeddings","Second embeddings"]) {
     await page.getByRole("button",{name:"New provider profile"}).click();
-    await page.locator("#providerType").selectOption("openai_compatible");
-    await page.locator("#providerRole").selectOption("embedding");
-    await page.locator("#providerName").fill(name);
-    await page.locator("#providerBaseUrl").fill("https://synthetic.invalid/v1");
-    await page.locator("#providerEnabled").check();
+    await chooseOption(page.locator("#providerType"), "openai_compatible");
+    await chooseOption(page.locator("#providerRole"), "embedding");
+    await page.locator("#providerName input").fill(name);
+    await page.locator("#providerBaseUrl input").fill("https://synthetic.invalid/v1");
+    await expect(page.locator("#providerEnabled input")).toBeChecked();
     await page.locator("#saveProvider").click();
     await expect(page.locator("#providerDialog")).toBeHidden();
   }
@@ -279,8 +283,15 @@ test("changes the embedding default and deletes only the selected profile", asyn
   await second.getByRole("button",{name:"Make default"}).click();
   await expect(second).toContainText("My default");
   const first = page.locator(".provider-profile").filter({hasText:"First embeddings"});
-  page.once("dialog", dialog => dialog.accept());
+  const question = page.getByRole("dialog",{name:"Delete provider profile?"});
   await first.getByRole("button",{name:"Delete"}).click();
+  await expect(question).toContainText("“First embeddings” will be deleted.");
+  await question.getByRole("button",{name:"Cancel"}).click();
+  await expect(question).toHaveCount(0);
+  await expect(first.getByRole("button",{name:"Delete"})).toBeFocused();
+  expect(requests.some(path => path.startsWith("DELETE "))).toBe(false);
+  await first.getByRole("button",{name:"Delete"}).click();
+  await question.getByRole("button",{name:"Delete profile"}).click();
   await expect(first).toHaveCount(0);
   await expect(second).toBeVisible();
   expect(requests.some(path => path.startsWith("DELETE /api/v1/providers/"))).toBe(true);
@@ -323,17 +334,18 @@ test("Manifest model prices distinguish listed zero from unknown", async ({ page
   ] } }));
   await page.goto(base + "/app/settings?section=providers");
   await page.locator("#newProviderButton").click();
-  await page.locator("#providerType").selectOption("manifest");
-  await page.locator("#providerBaseUrl").fill("https://gateway.invalid/v1");
+  await chooseOption(page.locator("#providerType"), "manifest");
+  await page.locator("#providerBaseUrl input").fill("https://gateway.invalid/v1");
   await page.locator("#providerDefaultModel").click();
-  const model = page.getByRole("button", { name: /vendor\/model/ });
+  const entry = (name: string) => page.locator("#providerModelPickerList .provider-model-choice").filter({ has: page.getByText(name, { exact: true }) });
+  const model = entry("vendor/model");
   await expect(model).toContainText("$0.10 / 1M input · $0.40 / 1M output");
   await expect(model).toContainText("stream, tools");
-  await expect(page.getByRole("button", { name: /vendor\/partial/ })).toContainText("$0.00 / 1M input · output price unknown");
-  await expect(page.locator("#providerModelPickerList").getByRole("button", { name: /auto/ })).not.toContainText("$");
+  await expect(entry("vendor/partial")).toContainText("$0.00 / 1M input · output price unknown");
+  await expect(entry("auto")).not.toContainText("$");
   await captureEvidence(page, { path: folder + "/manifest-pricing.png" });
   await model.click();
-  await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/model");
+  await expect(page.locator("#providerDefaultModel input")).toHaveValue("vendor/model");
 });
 
 test("changing provider destinations clears credentials and previously discovered models", async ({page}) => {
@@ -346,30 +358,30 @@ test("changing provider destinations clears credentials and previously discovere
   });
   await page.goto(base + "/app/settings?section=providers");
   await page.locator("#newProviderButton").click();
-  await page.locator("#providerType").selectOption("openrouter");
-  await page.locator("#providerApiKey").fill("first-synthetic-key");
+  await chooseOption(page.locator("#providerType"), "openrouter");
+  await page.locator("#providerApiKey input").fill("first-synthetic-key");
   await page.locator("#providerDefaultModel").click();
   await page.getByRole("button",{name:/Fixture model 1/}).click();
-  await page.locator("#providerBaseUrl").fill("https://new-fixture.invalid/v1");
-  await expect(page.locator("#providerApiKey")).toHaveValue("");
+  await page.locator("#providerBaseUrl input").fill("https://new-fixture.invalid/v1");
+  await expect(page.locator("#providerApiKey input")).toHaveValue("");
   await page.locator("#providerDefaultModel").click();
   await expect(page.getByRole("button",{name:/Fixture model 2/})).toBeVisible();
   await expect(page.getByRole("button",{name:/Fixture model 1/})).toHaveCount(0);
   expect(discoveries[1]).not.toHaveProperty("apiKey");
   await page.getByRole("button",{name:/Fixture model 2/}).click();
-  await page.locator("#providerApiKey").fill("another-synthetic-key");
-  await page.locator("#providerType").selectOption("sogni");
-  await expect(page.locator("#providerApiKey")).toHaveValue("");
+  await page.locator("#providerApiKey input").fill("another-synthetic-key");
+  await chooseOption(page.locator("#providerType"), "sogni");
+  await expect(page.locator("#providerApiKey input")).toHaveValue("");
   await page.locator("#providerDefaultModel").click();
   await expect(page.getByRole("button",{name:/Fixture model 3/})).toBeVisible();
   expect(discoveries[2]).toMatchObject({providerRole:"image", providerType:"sogni"});
   expect(discoveries[2]).not.toHaveProperty("apiKey");
   await page.getByRole("button",{name:/Fixture model 3/}).click();
-  await page.locator("#providerType").selectOption("openai_compatible");
-  await page.locator("#providerRole").selectOption("text");
-  await page.locator("#providerApiKey").fill("fixture-only-text-key");
-  await page.locator("#providerRole").selectOption("embedding");
-  await expect(page.locator("#providerApiKey")).toHaveValue("");
+  await chooseOption(page.locator("#providerType"), "openai_compatible");
+  await chooseOption(page.locator("#providerRole"), "text");
+  await page.locator("#providerApiKey input").fill("fixture-only-text-key");
+  await chooseOption(page.locator("#providerRole"), "embedding");
+  await expect(page.locator("#providerApiKey input")).toHaveValue("");
   await page.locator("#providerDefaultModel").click();
   await expect(page.getByRole("button",{name:/Fixture model 4/})).toBeVisible();
   expect(discoveries[3]?.providerRole).toBe("embedding");

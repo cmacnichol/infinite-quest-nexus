@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseOption, tick } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 import { type SafeProviderProfileView, LEGACY_RESPONSE_FORMAT_IDENTITIES, CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
 import { openAiOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
@@ -146,16 +147,16 @@ for (const mode of ["new", "saved"]) test(`Chronicle picker refresh preserves cu
       models: empty ? [] : [{ id: "encoder", displayName: "Embedding model" }]
     } }));
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
-  const field = page.locator("#providerDefaultModel");
+  const field = page.locator("#providerDefaultModel input");
   if (mode === "saved") {
     await openTextAProviderEditor(page);
   } else {
     await page.locator("#newProviderButton").click();
-    await page.locator("#providerType").selectOption("openai_compatible");
-    await page.locator("#providerRole").selectOption("embedding");
-    await page.locator("#providerBaseUrl").fill("https://provider.invalid");
+    await chooseOption(page.locator("#providerType"), "openai_compatible");
+    await chooseOption(page.locator("#providerRole"), "embedding");
+    await page.locator("#providerBaseUrl input").fill("https://provider.invalid");
     await field.click();
-    await page.locator("#providerCustomModel").fill("private-encoder");
+    await page.locator("#providerCustomModel input").fill("private-encoder");
     await page.locator("#applyCustomProviderModel").click();
   }
   await field.click();
@@ -168,7 +169,7 @@ for (const mode of ["new", "saved"]) test(`Chronicle picker refresh preserves cu
   await expect(status).toContainText("No compatible embedding models");
   await expect(status).toContainText("The selected ID is unlisted. Your selection is unchanged.");
   await expect(dialog.locator(".provider-model-choice")).toHaveCount(0);
-  await expect(dialog.locator("#providerCustomModel")).toBeEnabled();
+  await expect(dialog.locator("#providerCustomModel input")).toBeEnabled();
   await expect(field).toHaveValue("private-encoder");
   await captureEvidence(dialog, { path: `${screenshots}/embedding-empty-${mode}.png` });
   failed = true;
@@ -190,7 +191,7 @@ test("readiness and editor both exclude a saved model without text output", asyn
   const inventory = card.locator("[data-readiness-inventory]");
   await expect(inventory).toHaveText("unlisted");
   await openTextAProviderEditor(page);
-  const field = page.locator("#providerDefaultModel");
+  const field = page.locator("#providerDefaultModel input");
   await field.click();
   const dialog = page.locator("#providerModelDialog");
   await dialog.locator("#refreshProviderModelDialog").click();
@@ -266,7 +267,7 @@ for (const width of [1280, 390]) test(`provider model groups keep retirement ind
   await page.setViewportSize({ width, height: width < 600 ? 900 : 1100 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
   await openTextAProviderEditor(page);
-  const field = page.locator("#providerDefaultModel");
+  const field = page.locator("#providerDefaultModel input");
   await field.click();
   const dialog = page.locator("#providerModelDialog");
   const group = (name: string) => dialog.getByRole("group", { name, exact: true });
@@ -279,7 +280,7 @@ for (const width of [1280, 390]) test(`provider model groups keep retirement ind
   await expect(dialog.getByRole("button", { name: "Use custom ID" })).toBeVisible();
   expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await captureEvidence(page, { path: `test-results/provider-readiness-picker/operation-groups-${width}.png`, animations: "disabled" });
-  await dialog.getByLabel("Check operation").selectOption("choices");
+  await chooseOption(dialog.getByLabel("Check operation"), "choices");
   await expect(group("Incompatible")).toContainText("Retiring " + tomorrow);
   await expect(field).toHaveValue("safe-model");
   models.shift();
@@ -315,7 +316,7 @@ for (const width of [1280, 390]) test(`provider model groups keep retirement ind
   await expect(status).not.toContainText("Private message");
   await page.keyboard.press("Escape");
   await expect(field).toHaveValue("safe-model");
-  await expect(page.locator("#providerContextTokens")).toHaveValue("32768");
+  await expect(page.locator("#providerContextTokens input")).toHaveValue("32768");
   expect(relevantRuntimeErrors(api.runtimeErrors).filter(message => !message.includes("status of 502"))).toEqual([]);
   expect(api.writes).toHaveLength(0);
 });
@@ -325,24 +326,24 @@ test("Nexus defaults absent policy to Required while saving explicit compatibili
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
   await openTextAProviderEditor(page);
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("required");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
   await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await expect.poll(() => api.writes.length).toBe(1);
   expect((requiredAt(api.writes, 0, "legacy provider save").configuration as Record<string, unknown>).textResponseFormatPolicy).toBeUndefined();
   await openTextAProviderEditor(page);
-  await page.locator("#providerResponseFormatPolicy").selectOption("auto");
+  await chooseOption(page.locator("#providerResponseFormatPolicy"), "auto");
   await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await expect.poll(() => api.writes.length).toBe(2);
   expect((requiredAt(api.writes, 1, "automatic provider save").configuration as Record<string, unknown>).textResponseFormatPolicy).toBe("auto");
   await page.reload();
   await openTextAProviderEditor(page);
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("auto");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "auto");
   await page.locator("#refreshProviderModels").click();
   await expect(page.locator("#providerResponseFormatCapability")).toContainText("Verified schema coverage");
   await page.locator("#closeProviderModelDialog").click();
   await expect(page.locator("#providerModelDialog")).not.toBeVisible();
   await captureEvidence(page, { path: `${screenshots}/settings-desktop-verified.png`, fullPage: false });
-  await page.locator("#providerResponseFormatPolicy").selectOption("required");
+  await chooseOption(page.locator("#providerResponseFormatPolicy"), "required");
   await expect(page.locator("#providerResponseFormatCapability")).toContainText("unknown");
   await captureEvidence(page, { path: `${screenshots}/settings-desktop-required.png`, fullPage: false });
   await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
@@ -350,8 +351,8 @@ test("Nexus defaults absent policy to Required while saving explicit compatibili
   expect((requiredAt(api.writes, 2, "required provider save").configuration as Record<string, unknown>).textResponseFormatPolicy).toBe("required");
   await page.reload();
   await openTextAProviderEditor(page);
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveValue("required");
-  await page.locator("#providerResponseFormatPolicy").selectOption("legacy");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
+  await chooseOption(page.locator("#providerResponseFormatPolicy"), "legacy");
   await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await expect.poll(() => api.writes.length).toBe(4);
   expect((requiredAt(api.writes, 3, "explicit legacy provider save").configuration as Record<string, unknown>).textResponseFormatPolicy).toBe("legacy");
@@ -375,10 +376,10 @@ test("only an explicit model choice switches sampling, limits and verification t
   await page.setViewportSize({ width: 1440, height: 1440 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
   await openTextAProviderEditor(page);
-  const model = page.locator("#providerDefaultModel");
-  const context = page.locator("#providerContextTokens");
-  const output = page.locator("#providerOutputTokens");
-  const temperature = page.locator("#providerTemperature");
+  const model = page.locator("#providerDefaultModel input");
+  const context = page.locator("#providerContextTokens input");
+  const output = page.locator("#providerOutputTokens input");
+  const temperature = page.locator("#providerTemperature input");
   const policy = page.locator("#providerResponseFormatPolicy");
   const evidence = page.locator("#providerResponseFormatCapability");
   const originalEvidence = await evidence.textContent() ?? "";
@@ -388,7 +389,7 @@ test("only an explicit model choice switches sampling, limits and verification t
   await expect(model).toHaveValue("gpt-4o");
   await expect(temperature).toBeVisible();
   await expect(context).toHaveValue("32768");
-  await expect(policy).toHaveValue("legacy");
+  await expect(policy).toHaveJSProperty("value", "legacy");
   await expect(evidence).toHaveText(originalEvidence);
   await model.click();
   await page.getByRole("button", { name: /Large window/ }).click();
@@ -404,12 +405,12 @@ test("only an explicit model choice switches sampling, limits and verification t
   await expect(temperature).toBeHidden();
   await expect(context).toHaveValue("4096");
   await expect(output).toHaveValue("3583");
-  await expect(policy).toHaveValue("required");
+  await expect(policy).toHaveJSProperty("value", "required");
   await expect(evidence).toContainText(/unknown/i);
   await captureEvidence(page, { path: "test-results/provider-model-persistence/native-selected.png", animations: "disabled" });
 
   await model.click();
-  await page.locator("#providerCustomModel").fill("gpt-4.1-custom");
+  await page.locator("#providerCustomModel input").fill("gpt-4.1-custom");
   await page.locator("#applyCustomProviderModel").click();
   await expect(model).toHaveValue("gpt-4.1-custom");
   await expect(temperature).toBeVisible();
@@ -441,15 +442,15 @@ for (const providerType of ["openai", "openai_compatible"]) {
     profile.configuration = { streamingSupport: true };
     await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
     await openTextAProviderEditor(page);
-    await expect(page.locator("#providerStreaming")).toBeChecked();
-    await page.locator("#providerStreaming").uncheck();
+    await expect(page.locator("#providerStreaming input")).toBeChecked();
+    await tick(page.locator("#providerStreaming input"), false);
     await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
     await expect.poll(() => api.writes.length).toBe(1);
     expect(api.writes[0]?.configuration).toMatchObject({ streaming: false });
     expect(api.writes[0]?.configuration).not.toHaveProperty("streamingSupport");
     await page.reload();
     await openTextAProviderEditor(page);
-    await expect(page.locator("#providerStreaming")).not.toBeChecked();
+    await expect(page.locator("#providerStreaming input")).not.toBeChecked();
     expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
   });
 }
@@ -479,9 +480,9 @@ test("Nexus fences saved-profile and cached-picker capability evidence after rel
   await expect(page.locator("#providerResponseFormatCapability")).toContainText("Verified schema coverage");
   await page.locator("#closeProviderModelDialog").click();
 
-  await page.locator("#providerBaseUrl").fill("https://edited.invalid");
-  await page.locator("#providerStreaming").check();
-  await page.locator("#providerResponseFormatPolicy").selectOption("required");
+  await page.locator("#providerBaseUrl input").fill("https://edited.invalid");
+  await tick(page.locator("#providerStreaming input"), true);
+  await chooseOption(page.locator("#providerResponseFormatPolicy"), "required");
   await page.locator("#providerDefaultModel").click();
   await expect(page.getByRole("button",{name:/Safe model/})).toHaveCount(0);
   await page.getByRole("button", { name: /Changed endpoint model/ }).click();
@@ -533,7 +534,8 @@ test("Nexus fences discovery to the current model configuration and presents fin
   await expect(page.locator("#providerResponseFormatCapability")).toContainText(/expired/i);
   await api.holdNextModelDiscovery();
   await page.locator("#refreshProviderModelDialog").click();
-  await page.locator("#providerResponseFormatPolicy").selectOption("auto");
+  await page.locator("#closeProviderModelDialog").click();
+  await chooseOption(page.locator("#providerResponseFormatPolicy"), "auto");
   await api.resolveHeldModelDiscovery();
   await expect(page.locator("#providerResponseFormatCapability")).toContainText("unknown");
   expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);

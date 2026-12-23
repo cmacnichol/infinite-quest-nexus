@@ -481,14 +481,11 @@ test("provider_list_retry_keeps_current_save_error_after_profile_selection_refre
   await page.goto(`${origin}/nexus/index.html#providers`);
   await expect(page.locator("#providerListStatus")).toContainText("Provider profiles could not be loaded");
   await page.locator("#newProviderButton").click();
-  await page.locator("#providerForm button[type=submit]").click();
+  await page.locator("#saveProvider").click();
   await expect(page.locator("#providerStatus")).toContainText("Provider profile could not be saved.");
   await expect(page.locator("#providerStatus")).not.toContainText("Private provider save diagnostics");
   await expect(page.locator("#workflowRetryProviders")).toBeVisible();
   await page.locator("#cancelProviderEdit").click();
-  if (await page.locator("#discardChangesDialog").isVisible()) {
-    await page.locator('#discardChangesDialog button[value="discard"]').click();
-  }
   await expect(page.locator("#providerDialog")).toBeHidden();
 
   await page.locator("#workflowRetryProviders").click();
@@ -537,14 +534,11 @@ test("operation_errors_do_not_offer_unrelated_list_retries", async ({ page }) =>
   await page.locator('#discardChangesDialog button[value="discard"]').click();
   await expect(page.locator("#providers")).toBeVisible();
   await page.locator("#newProviderButton").click();
-  await page.locator("#providerForm button[type=submit]").click();
+  await page.locator("#saveProvider").click();
   await expect(page.locator("#providerStatus")).toContainText("could not be saved");
   await expect(page.locator("#providerStatus")).not.toContainText("Private provider diagnostics");
   await expect(page.locator("#workflowRetryProviders")).toHaveCount(0);
   await page.locator("#cancelProviderEdit").click();
-  if (await page.locator("#discardChangesDialog").isVisible()) {
-    await page.locator('#discardChangesDialog button[value="discard"]').click();
-  }
   await expect(page.locator("#providerDialog")).toBeHidden();
 
   await page.route(`**/api/v1/worlds/${fixture.worldId}`, async route => {
