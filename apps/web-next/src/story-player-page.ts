@@ -1,8 +1,11 @@
-import { browserDeviceStorage, createCampaignCastApi, createStoryMemoryApi, type CampaignCastApi, type ReaderPosition } from "@infinite-quest/client-web";
+import { browserDeviceStorage, createCampaignCastApi, type CampaignCastApi, type ReaderPosition } from "@infinite-quest/client-web";
 import { campaignHidesGameData, NexusApiError, toggleChoiceDraftSelection, turnInputModeForControlStyle, type CampaignProjection } from "@infinite-quest/client-core";
 import { DEFAULT_READER_PREFERENCES, schemaAdmissionMessage, type CampaignSummary, type ReaderPreferences, type UserProfile } from "@infinite-quest/contracts";
 import { mountAppShell } from "./app-shell-lifecycle";
 import { createCampaignCharacters } from "./campaign-characters";
+import { campaignEditorPath } from "./campaign-editor-model";
+import { confirmTurnChange } from "./campaigns/turn-confirmations";
+import { leaveFor } from "./navigation/leave";
 import { createStoryResumeStore, type StoryResumeStore } from "./navigation/story-resume";
 import type { DisplayPreferencesStore } from "./preferences/display-preferences";
 import { createStoryPlayerComposition, type StoryPlayerComposition } from "./story-player-composition";
@@ -21,7 +24,6 @@ import { openAboutDialog, openActivityDialog, openRestartDialog, openWorldDialog
 import { openPictureDialog, pictureDescription } from "./story/dialogs/picture-dialog";
 import { openRetryDialog } from "./story/dialogs/retry-dialog";
 import { mountStateDialog } from "./story/dialogs/state-dialog";
-import { openStoryMemoryDialog } from "./story/dialogs/story-memory-dialog";
 import { sayInOpenDialog } from "./story/dialogs/tool-dialog";
 import { exportBrowser, printSnapshot } from "./story/exports";
 import { createFailedPromptKeeper, isUnrecoverableAppendFailure } from "./story/failed-prompt";
@@ -122,7 +124,6 @@ export function mountStoryPlayerPage(
   const campaignMenuTrigger = (): HTMLElement | null => root.querySelector<HTMLElement>(CAMPAIGN_MENU_TRIGGER);
   const holdsFocus = (element: HTMLElement): boolean => { const { activeElement } = document; return Boolean(activeElement) && element.contains(activeElement); };
   const lostFocus = (): boolean => { const active = document.activeElement as HTMLElement | null; return !active || active === document.body || isOutOfUse(active); };
-  const confirm = (question: string): boolean => typeof view?.confirm === "function" && view.confirm(question);
 
   // --- What is on the page ---
 
@@ -303,10 +304,7 @@ export function mountStoryPlayerPage(
     },
     reload: () => load().then(openPendingCharacters),
     navigate: (campaignId) => { if (view) view.location.href = storyPlayerPath(campaignId); },
-    confirm: (kind, target) => confirm(kind === "undo-latest" ? `Undo persisted Turn ${target.activeTurnNumber}?`
-      : kind === "correct-narration" ? `Save the correction for persisted Turn ${target.turnNumber}?`
-        : kind === "branch" ? `Branch from persisted Turn ${target.turnNumber}?`
-          : `Rewind this campaign to persisted Turn ${target.turnNumber}?`),
+    confirm: (kind, target) => confirmTurnChange(document, kind, Number(kind === "undo-latest" ? target.activeTurnNumber : target.turnNumber)),
     onError: () => {
       const text = "Story operation could not be completed. Your current view and draft are unchanged.";
       if (!disposed && !sayInOpenDialog(dialogSlot, text)) ui.setMessage(text);
@@ -406,7 +404,7 @@ export function mountStoryPlayerPage(
       { id: "open-characters", label: "Characters", disabled: missing, ownButton: true },
       { id: "open-world-setup", label: "Current World Setup", disabled: missing },
       { id: "edit-campaign-state", label: "Edit Campaign State", disabled: missing || drawn !== null },
-      { id: "edit-story-memory", label: "Campaign Memory", disabled: missing },
+      { id: "open-campaign-settings", label: "Campaign settings", disabled: missing },
       { id: "open-campaign-history", label: "Turn History & State", disabled: missing },
       { id: "open-activity", label: "Activity Log", disabled: missing },
       { id: "open-about", label: "About", disabled: missing },
@@ -615,7 +613,6 @@ export function mountStoryPlayerPage(
         await options.onSubmit?.(submission);
         return true;
       },
-      confirm,
       onClose: () => { if (projection.generation !== null && lostFocus()) reader.preview.focus({ preventScroll: true }); }
     });
   }
@@ -722,8 +719,7 @@ export function mountStoryPlayerPage(
       load: () => tools.openNarrationCorrection(turn.id),
       save: (correction, narration) => tools.saveNarrationCorrection(correction.turnId, {
         narration, expectedCorrectionRevision: correction.correctionRevision, expectedActiveTurnNumber: latestTurnNumber(), source: "user_edit"
-      }),
-      confirm
+      })
     });
   };
   const editCurrentState = (opener: HTMLElement | null): void => {
@@ -739,21 +735,13 @@ export function mountStoryPlayerPage(
         return state;
       },
       generating: () => projection.generation !== null,
-      confirm,
+      turnControlStyle: () => composerCampaign()?.turnControlStyle ?? projection.campaign?.turnControlStyle,
       onClose: () => { currentStateDialog = null; }
     });
   };
-  const editStoryMemory = (opener: HTMLElement | null, campaignId: string): void => {
-    const memory = createStoryMemoryApi();
-    openStoryMemoryDialog(dialogSlot, opener, {
-      settingsHref: "/app/settings?" + new URLSearchParams({ section: "campaign", campaignId, returnTo: storyPlayerPath(campaignId, viewsLatest() ? undefined : currentTurn()?.turnNumber) }),
-      load: () => memory.get(campaignId),
-      save: (level) => memory.update(campaignId, { level }),
-      onSaved: () => {
-        void pointOfView.refresh();
-        ui.setMessage("Campaign memory saved for newly queued turns. Existing jobs keep their saved memory policy.");
-      }
-    });
+  const openCampaignSettings = (campaignId: string): void => {
+    const returnTo = storyPlayerPath(campaignId, viewsLatest() ? undefined : currentTurn()?.turnNumber);
+    leaveFor(document, `${campaignEditorPath(campaignId, "story")}?${new URLSearchParams({ returnTo })}`);
   };
   const exportStory = async (work: () => Promise<boolean>, activity: Parameters<typeof tools.recordActivity>[0], message: string): Promise<void> => {
     if (!await work() || disposed) return;
@@ -770,7 +758,7 @@ export function mountStoryPlayerPage(
     opener?.focus();
     if (id === "open-world-setup") openWorldDialog(dialogSlot, opener, projection.world);
     else if (id === "edit-campaign-state") { if (projection.generation === null) editCurrentState(opener); }
-    else if (id === "edit-story-memory") editStoryMemory(opener, campaign.id);
+    else if (id === "open-campaign-settings") openCampaignSettings(campaign.id);
     else if (id === "open-campaign-history") openHistory(opener);
     else if (id === "open-activity") activityDialog = openActivityDialog(dialogSlot, opener, { records: tools.activity, copy: tools.copyActivityDiagnostics, clear: tools.clearActivity });
     else if (id === "open-about") openAboutDialog(dialogSlot, opener, tools.about);

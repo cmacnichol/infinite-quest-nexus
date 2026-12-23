@@ -7,13 +7,6 @@ import { fileURLToPath } from "node:url";
  * A file may not gain any. When a file loses some, lower its count here; at zero, remove its entry.
  */
 export const REMAINING_PLAIN_CONTROLS = {
-  "campaign-editor-model.ts": 5,
-  "campaign-editor-page.ts": 13,
-  "settings/campaign-editor.ts": 4,
-  "settings/campaign-fields.ts": 43,
-  "settings/page.ts": 6,
-  "settings/prompt-editor.html": 11,
-  "settings/prompt-editor.js": 2,
   "settings/provider-editor.html": 80,
   "settings/provider-editor.js": 8
 };

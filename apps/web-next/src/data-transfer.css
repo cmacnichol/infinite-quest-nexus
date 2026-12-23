@@ -1,0 +1,29 @@
+.system-transfer-workbench { display: grid; gap: 1.25rem; padding-block: 1.5rem; border-top: 1px solid var(--rule); }
+.system-transfer-workbench :is(h3, h4, h5, p) { margin: 0; }
+.system-transfer-workbench :is(h3, h4) { font: 600 1.1rem/1.3 "Geologica", sans-serif; }
+.system-transfer-workbench h5 { font: 600 1rem/1.4 "Geologica", sans-serif; }
+.system-transfer-workbench p { max-width: 65ch; color: var(--text-secondary); }
+.system-transfer-workbench [hidden] { display: none; }
+.system-transfer-workbench a { width: fit-content; }
+.workbench-heading, .system-import-preview > header, .system-import-report > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem 1.25rem; }
+.capability-badge { color: var(--text-secondary); }
+.system-transfer-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 2rem clamp(1.5rem, 4vw, 3.5rem); }
+.system-operation { display: grid; align-content: start; gap: 1rem; min-width: 0; }
+.system-upload-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.system-transfer-progress { display: grid; gap: 0.5rem; }
+.system-transfer-progress > div { display: flex; justify-content: space-between; gap: 0.75rem; color: var(--text-secondary); }
+.system-transfer-progress progress { width: 100%; accent-color: var(--accent); }
+.system-transfer-status { color: var(--text-secondary); }
+.system-transfer-error { padding: 0.75rem 1rem; background: var(--status-error-soft); }
+
+.system-import-preview, .system-import-report { display: grid; gap: 1.25rem; padding: 1.25rem 1.4rem; border: 1px solid var(--rule-strong); background: var(--surface-paper); }
+:is(.preview-summary-grid, .report-summary-grid, .preview-detail-grid, .report-evidence-grid, .recovery-checklist) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 1.25rem 2rem; }
+:is(.preview-summary-grid, .report-summary-grid) > div { display: grid; gap: 0.15rem; }
+:is(.preview-summary-grid, .report-summary-grid) span { color: var(--text-secondary); }
+:is(.preview-summary-grid, .report-summary-grid) strong { font: 500 1.35rem/1.25 "Literata", Georgia, serif; }
+:is(.preview-detail-grid, .report-evidence-grid, .recovery-checklist) section { display: grid; align-content: start; gap: 0.4rem; min-width: 0; }
+.archive-identity { overflow-wrap: anywhere; }
+.system-preview-warnings { color: var(--status-error); }
+.system-acknowledgements { display: grid; gap: 0.75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.system-acknowledgements legend { margin-bottom: 0.75rem; padding: 0; font-weight: 600; }
+.system-acknowledgements wa-checkbox[aria-invalid="true"] { outline: 2px solid var(--status-error); outline-offset: 4px; }

@@ -1,0 +1,12 @@
+.settings-form { display: grid; gap: 1rem; min-width: 0; padding-block: 1.5rem; border-top: 1px solid var(--rule); }
+.settings-form > h3 { margin: 0; font: 600 1.1rem/1.3 "Geologica", sans-serif; }
+.settings-form > p { max-width: 65ch; margin: 0; color: var(--text-secondary); }
+.settings-form-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); align-items: start; gap: 1.25rem; }
+.settings-form-fields > * { min-width: 0; }
+.settings-form-fields > .settings-form-wide { grid-column: 1 / -1; }
+.settings-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; }
+.settings-form-actions > p { margin: 0; color: var(--text-secondary); }
+.settings-form-actions > p:empty { display: none; }
+.settings-form-more { grid-column: 1 / -1; }
+.settings-form-more > summary { width: fit-content; padding-block: 0.75rem; color: var(--text-secondary); cursor: pointer; }
+.settings-form-more > .settings-form-fields { padding-block: 0.5rem; }

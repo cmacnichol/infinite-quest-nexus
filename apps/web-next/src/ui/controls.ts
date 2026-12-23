@@ -44,12 +44,14 @@ export function createButton(document: Document, label: string, options: Readonl
 
 /** One line of text, or several with `rows`. */
 export function createField(document: Document, label: string, options: Readonly<{
-  value?: string; rows?: number; type?: string; maxLength?: number; required?: boolean; hint?: string; placeholder?: string; disabled?: boolean;
+  value?: string; rows?: number; type?: string; min?: number; max?: number; maxLength?: number; required?: boolean; hint?: string; placeholder?: string; disabled?: boolean;
 }> = {}): FieldControl {
   const field = document.createElement(options.rows === undefined ? "wa-input" : "wa-textarea") as FieldControl;
   field.setAttribute("label", label);
   if (options.rows !== undefined) { field.setAttribute("rows", String(options.rows)); field.setAttribute("resize", "auto"); }
   else if (options.type) field.setAttribute("type", options.type);
+  if (options.min !== undefined) field.setAttribute("min", String(options.min));
+  if (options.max !== undefined) field.setAttribute("max", String(options.max));
   if (options.maxLength !== undefined) field.setAttribute("maxlength", String(options.maxLength));
   if (options.required) field.setAttribute("required", "");
   if (options.hint) field.setAttribute("hint", options.hint);

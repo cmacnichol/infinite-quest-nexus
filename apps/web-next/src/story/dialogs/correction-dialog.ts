@@ -1,4 +1,5 @@
 import type { AcceptedTurnCorrectionView } from "@infinite-quest/contracts";
+import { confirmDiscard } from "../../ui/confirm-dialog.js";
 import { createField } from "../../ui/controls.js";
 import { actionButton, make } from "../dom.js";
 import { openToolDialog } from "./tool-dialog.js";
@@ -8,13 +9,12 @@ export function openCorrectionDialog(slot: HTMLElement, opener: HTMLElement | nu
   turnNumber: number;
   load: () => Promise<AcceptedTurnCorrectionView | null>;
   save: (correction: AcceptedTurnCorrectionView, narration: string) => Promise<unknown>;
-  confirm: (question: string) => boolean;
 }>) {
   let closed = false;
   let dirty = () => false;
   const dialog = openToolDialog(slot, opener, {
     label: "Edit Response", className: "story-dialog-wide",
-    mayClose: () => !dirty() || options.confirm("Discard your changes to this response?"),
+    mayClose: () => !dirty() || confirmDiscard(slot.ownerDocument, "Discard your changes to this response?"),
     onClose: () => { closed = true; }
   });
   const { document } = dialog;

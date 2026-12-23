@@ -12,8 +12,8 @@ export interface DialogHandle {
 
 export interface DialogOptions {
   readonly label: string;
-  /** Asked when the player closes the dialog. False keeps it open, for unsaved changes. */
-  readonly mayClose?: () => boolean;
+  /** Asked when the player closes the dialog. False keeps it open. With a promise it stays open until the answer is there. */
+  readonly mayClose?: () => boolean | Promise<boolean>;
   readonly onClose?: () => void;
 }
 
@@ -77,8 +77,18 @@ export function mountDialog(document: Document, options: Readonly<DialogOptions>
     closeButton.focus();
   };
 
-  const closeByPlayer = () => { if (options.mayClose?.() ?? true) close(); };
-  const onCancel = (event: Event) => { if (event.target === element && options.mayClose?.() === false) event.preventDefault(); };
+  let asking = false;
+  /** Whether the dialog may close now. A later yes closes it. */
+  const mayCloseNow = (): boolean => {
+    if (asking) return false;
+    const answer = options.mayClose?.() ?? true;
+    if (typeof answer === "boolean") return answer;
+    asking = true;
+    void answer.catch(() => false).then((yes) => { asking = false; if (yes) close(); });
+    return false;
+  };
+  const closeByPlayer = () => { if (mayCloseNow()) close(); };
+  const onCancel = (event: Event) => { if (event.target === element && !mayCloseNow()) event.preventDefault(); };
 
   const dispose = () => {
     if (disposed) return;

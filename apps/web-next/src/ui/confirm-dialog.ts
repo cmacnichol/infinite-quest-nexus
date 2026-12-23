@@ -55,3 +55,8 @@ export function confirmAction(document: Document, confirmation: Confirmation, op
     (confirmation.kind === "danger" ? cancel : confirm).focus();
   });
 }
+
+/** Asks before changes that were not saved are given up. */
+export function confirmDiscard(document: Document, title: string, message = "They have not been saved.", opener?: HTMLElement | null): Promise<boolean> {
+  return confirmAction(document, { title, message, confirm: "Discard changes", kind: "danger" }, opener);
+}

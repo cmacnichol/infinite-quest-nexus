@@ -1,7 +1,10 @@
 import { mountAppShell } from "./app-shell-lifecycle";
 import { mountImportPanel, type ImportPorts } from "./imports/import-panel.js";
 import { createButton, createCheckbox, type CheckControl } from "./ui/controls.js";
+import { settingsFrame } from "./settings/settings-frame.js";
 import { createFileField } from "./ui/file-field.js";
+import "./ui/blocks.css";
+import "./data-transfer.css";
 import {
   createDataTransferApi,
   type DataTransferApi,
@@ -88,57 +91,31 @@ function writeStoredOperation(storage: Storage | null, ownerId: string, operatio
 }
 
 const pageMarkup = `
-  <main id="main-content" class="data-transfer-page" data-page="data-transfer">
-    <section class="data-transfer-heading" aria-labelledby="data-transfer-title">
-      <p class="data-transfer-kicker">Portable data, explicit boundaries</p>
-      <h1 id="data-transfer-title">Data Transfer</h1>
-      <p>Move a whole owner library, one world, one campaign, or a readable story without changing the specialized formats you already use.</p>
-    </section>
-
-    <section class="transfer-purpose-grid" aria-label="Data Transfer purposes">
-      <article class="transfer-purpose system-purpose" data-transfer-purpose="system">
-        <span class="purpose-index" aria-hidden="true">01</span>
-        <h2>System Archive</h2>
-        <p>Export or restore the Current Owner's complete portable library and every retained original image.</p>
-      </article>
-      <article class="transfer-purpose" data-transfer-purpose="archives">
-        <span class="purpose-index" aria-hidden="true">02</span>
-        <h2>World &amp; Campaign Archives</h2>
-        <p>Export a world from one of its published versions, and a campaign from its Data page.</p>
-        <div class="purpose-links"><a href="/app/worlds">Open worlds</a><a href="/app/campaigns">Open campaigns</a></div>
-      </article>
-      <article class="transfer-purpose" data-transfer-purpose="imports">
-        <span class="purpose-index" aria-hidden="true">03</span>
-        <h2>World &amp; Campaign Imports</h2>
-        <p>Import a backup, an exported world or older story, and exports from Infinite Worlds or Writing.com.</p>
-        <div class="purpose-links"><a href="#import">Go to the import</a></div>
-      </article>
-      <article class="transfer-purpose" data-transfer-purpose="readable">
-        <span class="purpose-index" aria-hidden="true">04</span>
-        <h2>Readable Story Exports</h2>
-        <p>Create Markdown, HTML, or PDF reading copies from a campaign's Data page.</p>
-        <div class="purpose-links"><a href="/app/campaigns">Open campaigns</a></div>
-      </article>
-    </section>
-
+    <p class="settings-note">Bring in a world or a story, or take a copy of your own with you.</p>
     <div data-import-panel></div>
+
+    <section class="action-block" data-transfer-purpose="exports">
+      <h3>Export a world or a campaign</h3>
+      <p>A world is exported from one of its published versions. A campaign is exported from its Data page, as an archive or as a copy to read in Markdown, HTML or PDF.</p>
+      <div class="action-block-actions"><a href="/app/worlds">Open worlds</a><a href="/app/campaigns">Open campaigns</a></div>
+    </section>
 
     <section class="system-transfer-workbench" data-system-archive-state="checking" aria-labelledby="system-transfer-title">
       <header class="workbench-heading">
-        <div><p class="data-transfer-kicker">Owner-wide portability</p><h2 id="system-transfer-title">System Archive</h2></div>
+        <h3 id="system-transfer-title">Everything at once: the System Archive</h3>
         <span class="capability-badge" data-system-capability>Checking availability…</span>
       </header>
       <p class="system-capability-message" data-system-capability-message>Asking the server whether owner-wide transfer is enabled.</p>
 
       <div class="system-transfer-columns">
         <section class="system-operation" aria-labelledby="system-export-title">
-          <div class="operation-heading"><span aria-hidden="true">OUT</span><div><h3 id="system-export-title">Export this owner</h3><p>Creates one server-owned ZIP. It contains portable stories, pictures, and settings; credentials and operational work remain excluded.</p></div></div>
+          <h4 id="system-export-title">Export your whole library</h4><p>One ZIP file with all your worlds, campaigns, pictures and settings. The keys of your providers are not in it.</p>
           <div data-system-export-action></div>
           <a class="data-transfer-download" data-system-download hidden>Download published archive</a>
         </section>
 
         <section class="system-operation" aria-labelledby="system-import-title">
-          <div class="operation-heading"><span aria-hidden="true">IN</span><div><h3 id="system-import-title">Import into this instance</h3><p>The destination must contain only its generated initial owner. The browser uploads bytes; all ZIP inspection stays on the server.</p></div></div>
+          <h4 id="system-import-title">Import into an empty installation</h4><p>For moving to another server. It works only where nothing was created yet, and never merges with what is there.</p>
           <div data-system-file></div>
           <div class="system-upload-actions"></div>
           <div class="system-transfer-progress" data-system-progress role="status" aria-live="polite" aria-atomic="true" hidden>
@@ -152,17 +129,17 @@ const pageMarkup = `
       <div class="system-transfer-error" data-system-error role="alert" hidden></div>
 
       <section class="system-import-preview" data-system-preview="empty" aria-labelledby="system-preview-title" hidden>
-        <header><div><p class="data-transfer-kicker">Server-owned inspection</p><h3 id="system-preview-title">Import Preview</h3></div><span data-system-preview-expiry></span></header>
+        <header><h4 id="system-preview-title">Import Preview</h4><span data-system-preview-expiry></span></header>
         <div class="preview-summary-grid" data-system-preview-summary></div>
         <div class="preview-detail-grid">
-          <section><h4>Ownership mapping</h4><p data-system-owner-mapping></p></section>
-          <section><h4>Version provenance</h4><p data-system-version-summary></p><p class="archive-identity" data-system-fingerprint></p></section>
-          <section><h4>Normalization</h4><p data-system-normalization></p></section>
-          <section><h4>Capacity checks</h4><p data-system-staging-capacity></p><p data-system-asset-capacity></p></section>
-          <section><h4>Provider recovery</h4><p data-system-provider-summary></p></section>
-          <section><h4>External access</h4><p data-system-access-summary></p></section>
-          <section><h4>Rebuild work</h4><p data-system-rebuild-summary></p></section>
-          <section><h4>Operational omissions</h4><p data-system-omission-summary></p></section>
+          <section><h5>Ownership mapping</h5><p data-system-owner-mapping></p></section>
+          <section><h5>Version provenance</h5><p data-system-version-summary></p><p class="archive-identity" data-system-fingerprint></p></section>
+          <section><h5>Normalization</h5><p data-system-normalization></p></section>
+          <section><h5>Capacity checks</h5><p data-system-staging-capacity></p><p data-system-asset-capacity></p></section>
+          <section><h5>Provider recovery</h5><p data-system-provider-summary></p></section>
+          <section><h5>External access</h5><p data-system-access-summary></p></section>
+          <section><h5>Rebuild work</h5><p data-system-rebuild-summary></p></section>
+          <section><h5>Operational omissions</h5><p data-system-omission-summary></p></section>
         </div>
         <div class="system-preview-warnings" data-system-preview-warnings hidden></div>
         <fieldset class="system-acknowledgements" data-system-acknowledgements>
@@ -172,24 +149,23 @@ const pageMarkup = `
       </section>
 
       <section class="system-import-report" data-system-import-state="idle" aria-labelledby="system-report-title" hidden>
-        <header><div><p class="data-transfer-kicker">Durable outcome</p><h3 id="system-report-title">Import Report</h3></div><strong data-system-report-status></strong></header>
+        <header><h4 id="system-report-title">Import Report</h4><strong data-system-report-status></strong></header>
         <div class="report-summary-grid" data-system-report-summary></div>
         <div class="report-evidence-grid">
-          <section><h4>Ownership mapping</h4><p data-system-report-owner-mapping></p></section>
-          <section><h4>Version and archive identity</h4><p data-system-report-version-summary></p><p class="archive-identity" data-system-report-fingerprint></p></section>
-          <section><h4>Normalization and access</h4><p data-system-report-normalization></p><p data-system-report-access></p></section>
-          <section><h4>Integrity reconciliation</h4><p data-system-report-integrity></p></section>
-          <section><h4>Categorized omissions</h4><p data-system-report-omissions></p></section>
-          <section><h4>Terminal diagnostics</h4><p data-system-report-diagnostics></p></section>
+          <section><h5>Ownership mapping</h5><p data-system-report-owner-mapping></p></section>
+          <section><h5>Version and archive identity</h5><p data-system-report-version-summary></p><p class="archive-identity" data-system-report-fingerprint></p></section>
+          <section><h5>Normalization and access</h5><p data-system-report-normalization></p><p data-system-report-access></p></section>
+          <section><h5>Integrity reconciliation</h5><p data-system-report-integrity></p></section>
+          <section><h5>Categorized omissions</h5><p data-system-report-omissions></p></section>
+          <section><h5>Terminal diagnostics</h5><p data-system-report-diagnostics></p></section>
         </div>
         <div class="recovery-checklist">
-          <section><h4>Provider recovery</h4><p>Enter credentials, verify health and model discovery, then explicitly enable each imported profile.</p><a href="/app/settings?section=providers">Open Provider Setup</a></section>
-          <section><h4>Access recovery</h4><p>Create new access relationships on this destination. Source share links and sessions remain invalid.</p></section>
-          <section><h4>Rebuilds queued</h4><p data-system-report-rebuilds></p></section>
+          <section><h5>Provider recovery</h5><p>Enter credentials, verify health and model discovery, then explicitly enable each imported profile.</p><a href="/app/settings?section=providers">Open Provider Setup</a></section>
+          <section><h5>Access recovery</h5><p>Create new access relationships on this destination. Source share links and sessions remain invalid.</p></section>
+          <section><h5>Rebuilds queued</h5><p data-system-report-rebuilds></p></section>
         </div>
       </section>
     </section>
-  </main>
 `;
 
 function requiredElement<T extends Element>(root: ParentNode, selector: string): T {
@@ -258,7 +234,7 @@ export function mountDataTransferPage(
   root: HTMLElement,
   dependencies: DataTransferPageDependencies = {}
 ): MountedDataTransferPage {
-  const shell = mountAppShell(root, pageMarkup, "data-transfer");
+  const shell = mountAppShell(root, settingsFrame("transfer", pageMarkup, "data-transfer"), "data-transfer");
   const document = root.ownerDocument;
   const view = document.defaultView;
   if (!view) {

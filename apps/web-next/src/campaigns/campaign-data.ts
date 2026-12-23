@@ -1,23 +1,8 @@
-import { campaignApi, type CampaignSummary } from "../campaign-editor-api.js";
+import { campaignApi } from "../campaign-editor-api.js";
 import { block, downloadLink, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { createButton, focusWhenReady } from "../ui/controls.js";
-
-export interface CampaignSectionContext {
-  readonly document: Document;
-  readonly campaign: CampaignSummary;
-  message(text: string, error?: boolean): void;
-  go(path: string): void;
-}
-
-export function sectionHeading(document: Document, title: string, copy: string): HTMLElement {
-  const header = document.createElement("header"), heading = document.createElement("h2"), text = document.createElement("p");
-  header.className = "campaign-section-heading";
-  heading.textContent = title;
-  text.textContent = copy;
-  header.append(heading, text);
-  return header;
-}
+import { sectionHeading, type CampaignSectionContext } from "./section.js";
 
 /** Everything that leaves with, sets aside or ends a campaign. */
 export function renderCampaignData(context: CampaignSectionContext): DocumentFragment {

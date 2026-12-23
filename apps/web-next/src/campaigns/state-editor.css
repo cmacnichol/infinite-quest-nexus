@@ -1,0 +1,25 @@
+.state-editor { display: grid; gap: 1.25rem; min-width: 0; }
+.state-editor > p { margin: 0; color: var(--text-secondary); }
+.state-editor-fields { display: grid; gap: 1.5rem; min-width: 0; }
+.state-editor-game-data > summary { width: fit-content; padding-block: 0.75rem; color: var(--text-secondary); cursor: pointer; }
+.state-editor-game-data > h4 { margin-block: 1rem 0.35rem; }
+.state-editor-game-data > :is(p, ul) { margin-block: 0; }
+
+.tracker-editor { display: grid; justify-items: start; gap: 0.75rem; }
+.tracker-editor > h4 { margin: 0; }
+.tracker-rows { display: grid; width: 100%; }
+.tracker-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 0.75rem; padding-block: 1rem; border-top: 1px solid var(--rule); }
+.tracker-row > [data-tracker="rules"] { grid-column: 1 / -1; }
+@media (max-width: 540px) {
+  .tracker-row { grid-template-columns: minmax(0, 1fr); }
+  .tracker-row > wa-button { order: 1; justify-self: start; }
+}
+
+.campaign-continuity-editor { display: grid; gap: 1.5rem; min-width: 0; }
+.campaign-continuity-rows, .campaign-continuity-rows > div { display: grid; gap: 0.5rem; min-width: 0; }
+.campaign-continuity-rows > h4 { margin: 0; }
+.campaign-continuity-rows > wa-button { justify-self: start; }
+.campaign-continuity-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0.5rem; }
+@media (max-width: 540px) {
+  .campaign-continuity-row { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,0 +1,3 @@
+.page-part { display: grid; min-width: 0; }
+.page-part > p[role="status"] { margin: 0; padding-block: 1.5rem; color: var(--text-secondary); }
+.page-part > p[role="status"] + wa-button { justify-self: start; }

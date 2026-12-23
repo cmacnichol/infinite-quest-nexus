@@ -1,0 +1,28 @@
+.prompt-editor { display: grid; gap: 1.25rem; min-width: 0; }
+.prompt-editor p { margin: 0; }
+.prompt-editor-note, .prompt-editor-status, .prompt-editor-facts, .prompt-editor-form > p { max-width: 70ch; color: var(--text-secondary); }
+.prompt-editor-status:empty { display: none; }
+.prompt-editor-columns { display: grid; grid-template-columns: minmax(13rem, 18rem) minmax(0, 1fr); align-items: start; gap: clamp(1.5rem, 3vw, 3rem); }
+.prompt-editor-list { display: grid; gap: 1rem; position: sticky; top: 1rem; }
+.prompt-editor-list nav { display: grid; gap: 1.25rem; max-height: calc(100dvh - 10rem); overflow-y: auto; }
+.prompt-editor-list section { display: grid; }
+.prompt-editor-list h4 { margin: 0 0 0.35rem; color: var(--text-secondary); font: 600 0.85rem/1.4 "Geologica", sans-serif; }
+.prompt-editor-list a { display: grid; gap: 0.1rem; padding: 0.55rem 0.75rem; color: var(--text-primary); text-decoration: none; }
+.prompt-editor-list a:hover { background: var(--surface-entry-hover); }
+.prompt-editor-list a[aria-current] { background: var(--accent-soft); }
+.prompt-editor-list small { color: var(--text-secondary); }
+.prompt-editor-form { display: grid; gap: 1rem; min-width: 0; }
+.prompt-editor-form[hidden] { display: none; }
+.prompt-editor-form h3 { margin: 0; font: 600 1.25rem/1.3 "Geologica", sans-serif; }
+.prompt-editor-form :is(h4, h5) { margin: 0.5rem 0 0; }
+.prompt-editor-form .prompt-editor-warning { color: var(--text-primary); }
+.prompt-editor-form summary { width: fit-content; padding-block: 0.5rem; color: var(--text-secondary); cursor: pointer; }
+.prompt-editor-form pre { max-height: 24rem; margin: 0; padding: 1rem; overflow: auto; border: 1px solid var(--rule); background: var(--surface-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt-editor-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.prompt-editor-preview { display: grid; gap: 0.75rem; min-width: 0; }
+.prompt-editor-preview[hidden] { display: none; }
+@media (max-width: 860px) {
+  .prompt-editor-columns { grid-template-columns: minmax(0, 1fr); }
+  .prompt-editor-list { position: static; }
+  .prompt-editor-list nav { max-height: 18rem; }
+}

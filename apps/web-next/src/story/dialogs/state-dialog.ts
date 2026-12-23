@@ -1,5 +1,6 @@
 import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE } from "@infinite-quest/client-core";
 import type { CampaignRuntimeStateResponse } from "@infinite-quest/contracts";
+import { gameDataLines, stateLines } from "../../campaigns/state-lines.js";
 import { make } from "../dom.js";
 import { mountToolDialog } from "./tool-dialog.js";
 
@@ -7,12 +8,7 @@ function drawState(document: Document, state: CampaignRuntimeStateResponse, hide
   const inspector = make(document, "section", "story-state-inspector");
   inspector.dataset.storyStateInspector = "";
   const text = (heading: string, value: string) => inspector.append(make(document, "h4", "", heading), make(document, "p", "", value));
-  const lines = (heading: string, values: readonly string[]) => {
-    if (!values.length) { text(heading, "None recorded."); return; }
-    const list = make(document, "ul");
-    for (const value of values) list.append(make(document, "li", "", value));
-    inspector.append(make(document, "h4", "", heading), list);
-  };
+  const lines = (heading: string, values: readonly string[]) => inspector.append(...stateLines(document, heading, values));
   inspector.append(make(document, "h3", "", `Historical State — Turn ${state.viewedTurnNumber}`), make(document, "p", "", "Read-only historical state inspection."));
   text("Continuity", state.continuitySummary);
   lines("Open Threads", state.openThreads);
@@ -20,9 +16,7 @@ function drawState(document: Document, state: CampaignRuntimeStateResponse, hide
   text("Scratchpad", state.scratchpad || "No scratchpad entry.");
   if (hidesGameData) { inspector.append(make(document, "p", "", GAME_DATA_KEPT_NOTE)); return inspector; }
   lines(GAME_TRACKERS_TITLE, state.trackers.map((tracker) => `${tracker.name}: ${tracker.value}${tracker.rules ? ` — ${tracker.rules}` : ""}`));
-  lines("RPG Stats", state.rpgStats.map((stat) => `${stat.name}: ${stat.value}${stat.note ? ` — ${stat.note}` : ""}`));
-  lines("Event Triggers", state.eventTriggers.map((trigger) => `${trigger.label} (${trigger.timing}): ${trigger.condition} — ${trigger.effect}`));
-  lines("Pending Triggers", state.pendingEventTriggers.map((trigger) => `${trigger.name} (${trigger.timing}): ${trigger.instructions}`));
+  inspector.append(...gameDataLines(document, state));
   if (state.recordedResolution !== null) {
     const { statName, roll, target, success, base, modifier, difficultyLabel } = state.recordedResolution;
     text("Resolve Check", `${statName}: ${roll} / ${target} (${success ? "success" : "failure"})`);
