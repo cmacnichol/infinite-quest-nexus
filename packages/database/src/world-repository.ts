@@ -253,15 +253,13 @@ export async function importPrivatePortableWorldAtExactTarget(
     [scope.ownerUserId, target.sourceHash],
   );
   const existing = prior.rows[0];
-  if (existing) {
-    return existing.world_id === target.worldId && existing.world_version_id === target.worldVersionId
-      ? success({
-        importId: existing.id,
-        worldId: target.worldId,
-        worldVersionId: target.worldVersionId,
-        duplicate: true
-      })
-      : failure("invalid_transition");
+  if (existing?.world_id === target.worldId && existing.world_version_id === target.worldVersionId) {
+    return success({
+      importId: existing.id,
+      worldId: target.worldId,
+      worldVersionId: target.worldVersionId,
+      duplicate: true
+    });
   }
   await client.query(
     "INSERT INTO worlds (id,owner_user_id,title,status) VALUES ($1,$2,$3,'active')",
@@ -286,11 +284,17 @@ export async function importPrivatePortableWorldAtExactTarget(
      ) VALUES ($1,$2,$3,1,$4)`,
     [target.worldId, scope.ownerUserId, target.worldVersionId, json(content)],
   );
+  // The record can exist already: the file was imported before and that campaign deleted.
+  // The earlier world stays as the owner left it, and the record names the new one.
   const imported = await client.query<{ id: string }>(
     `INSERT INTO imports (
        owner_user_id,source_type,source_name,source_hash,status,
        world_id,world_version_id,stats,completed_at
      ) VALUES ($1,'world_json',$2,$3,'completed',$4,$5,$6,now())
+     ON CONFLICT (owner_user_id,source_hash) DO UPDATE
+       SET world_id=EXCLUDED.world_id,world_version_id=EXCLUDED.world_version_id,
+           stats=EXCLUDED.stats,created_at=now(),completed_at=EXCLUDED.completed_at
+       WHERE imports.status='completed'
      RETURNING id`,
     [
       scope.ownerUserId,
@@ -1521,10 +1525,9 @@ function createPostgresCampaignRepository(
           WHERE campaign_id = $1 AND owner_user_id = $2 AND status = 'cleaned'`,
         [scope.campaignId, scope.ownerUserId]
       );
-      await client.query(
-        "DELETE FROM imports WHERE campaign_id = $1 AND owner_user_id = $2",
-        [scope.campaignId, scope.ownerUserId]
-      );
+      // Import records stay, as in deleteWorld: durable portable operations and asset
+      // publications reference them. The owner-scoped foreign key clears their campaign,
+      // and the next import of the same file takes the record over.
       await client.query(
         "DELETE FROM campaigns WHERE id = $1 AND owner_user_id = $2",
         [scope.campaignId, scope.ownerUserId]
