@@ -1184,7 +1184,6 @@ describe("World Creation Cover and Review stages", () => {
       },
       { id: "authored-map", custom: "preserved" }
     ] }), expect.any(AbortSignal));
-    expect(document.querySelector('[data-review-count="assets"]')?.textContent).toBe("2");
     expect(window).toBeTruthy();
   });
 
@@ -1229,30 +1228,18 @@ describe("World Creation Cover and Review stages", () => {
     expect(document.activeElement).toBe(assets);
   });
 
-  it("reviews every stage readiness, total warnings, exact cover intent, factual counts, and provenance", () => {
+  it("says what will be created, and what it is without", () => {
     const { document, root, window } = creationFixture();
     mountWorldCreationPage(root);
     advanceManualWizardToCover(document, window as unknown as Window);
     advanceCoverToReview(document);
 
     expect(document.querySelector('[data-creation-stage="review"]')).not.toBeNull();
-    expect(document.querySelector('[data-review-provenance]')?.textContent).toContain("Manual");
-    expect(document.querySelector('[data-review-readiness]')?.textContent).toContain("Ready");
-    expect(document.querySelectorAll('[data-review-stage]')).toHaveLength(7);
-    expect(document.querySelector('[data-review-stage="method"]')?.textContent).toContain("ready");
-    expect(document.querySelector('[data-review-stage="characters"]')?.textContent).toContain("ready");
-    expect(document.querySelector('[data-review-stage="review"]')?.textContent).toContain("ready");
-    expect(document.querySelector('[data-review-warning-count]')?.textContent).toBe("Warnings 1");
-    expect(document.querySelector('[data-review-cover-intent]')?.textContent).toBe("Cover: none");
-    expect(document.querySelector('[data-review-warning]')?.textContent).toContain("No cover");
-    expect(document.querySelector('[data-review-count="entities"]')?.textContent).toContain("0");
-    expect(document.querySelector('[data-review-count="relationships"]')?.textContent).toContain("0");
-    expect(document.querySelector('[data-review-count="stats"]')?.textContent).toContain("0");
-    expect(document.querySelector('[data-review-count="triggers"]')?.textContent).toContain("0");
-    expect(document.querySelector('[data-review-count="assets"]')?.textContent).toContain("0");
-    expect(document.querySelector('[data-review-count="characters"]')?.textContent).toContain("0");
-    // Collections without entries are only counted.
+    expect(document.querySelector("[data-review-readiness]")?.textContent).toBe("Written by you. This world can be created now. You can go on changing it in the World Editor.");
+    expect([...document.querySelectorAll(".draft-summary dt, .draft-summary dd")].map((part) => part.textContent).slice(-2)).toEqual(["Cover", "None"]);
+    // Collections without entries are only named.
     expect(document.querySelector(".draft-summary details")).toBeNull();
+    expect(document.querySelector(".draft-summary > p")?.textContent).toBe("Without characters, entities, relationships, stats, default trackers, event triggers, assets, or defaults.");
   });
 
   it("preserves every cover field when moving back from Review", () => {
@@ -1262,8 +1249,7 @@ describe("World Creation Cover and Review stages", () => {
     choose(document, window as unknown as Window, "coverMode", "generated");
     inputValue(document, window as unknown as Window, '[name="cover.prompt"]', "Moonlit glass towers");
     advanceCoverToReview(document);
-    expect(document.querySelector('[data-review-cover-intent]')?.textContent)
-      .toBe("Cover: generated from “Moonlit glass towers”");
+    expect([...document.querySelectorAll(".draft-summary dd")].at(-1)?.textContent).toBe("Generated from “Moonlit glass towers”");
     document.querySelector<HTMLButtonElement>('[data-stage="cover"]')?.click();
 
     expect(document.querySelector<HTMLInputElement>('[name="coverMode"]')?.value).toBe("generated");
@@ -1374,8 +1360,8 @@ describe("World Creation authoritative creation", () => {
     const error = document.querySelector<HTMLElement>('[data-creation-error]');
     expect(error?.textContent).toContain("not created");
     expect(document.activeElement).toBe(error);
-    expect(document.querySelector('[data-review-provenance]')?.textContent).toContain("AI-assisted");
-    expect([...document.querySelectorAll(".draft-summary dt, .draft-summary dd")].map((part) => part.textContent)).toEqual(["Title", "Glass Atlas", "Genre", "Science fantasy", "Premise", "A city follows a migrating star."]);
+    expect(document.querySelector("[data-review-readiness]")?.textContent).toContain("Written with AI.");
+    expect([...document.querySelectorAll(".draft-summary dt, .draft-summary dd")].map((part) => part.textContent)).toEqual(["Title", "Glass Atlas", "Genre", "Science fantasy", "Premise", "A city follows a migrating star.", "Cover", "Generated from “Moonlit glass towers”"]);
     expect([...document.querySelectorAll(".draft-summary details")].map((part) => [...part.children].map((child) => child.textContent))).toEqual([
       ["Entities (1)", "Glass City (place) — It follows the star."], ["Relationships (1)", "Glass City → star"], ["Stats (1)", "Resolve (3)"], ["Default trackers (1)", "Dusk (4)"],
       ["Event triggers (1)", "Alarm — The star sets. → The gates close."], ["Assets (1)", "atlas-map"], ["Defaults (1)", "difficulty: heroic"]

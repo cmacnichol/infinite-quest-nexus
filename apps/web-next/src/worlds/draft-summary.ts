@@ -25,27 +25,35 @@ function collections({ entities, relationships, rpgStats, defaultTriggers, event
   ];
 }
 
-/** A draft to read: its texts, then every collection that holds something, folded away. */
-export function draftSummary(document: Document, draft: EditableWorldDraft, texts: readonly (readonly [key: string, label: string])[]): HTMLElement {
+/** A draft to read: its texts and its cover, then every collection that holds something, folded away. */
+export function draftSummary(document: Document, draft: EditableWorldDraft, texts: readonly (readonly [key: string, label: string])[], cover: string): HTMLElement {
   const element = document.createElement("section"), list = document.createElement("dl");
   element.className = "draft-summary";
   element.setAttribute("aria-label", "What is in it");
-  for (const [key, label] of texts) {
-    const text = field(draft.world, key);
+  for (const [label, text] of [...texts.map(([key, label]) => [label, field(draft.world, key)] as const), ["Cover", cover] as const]) {
     if (!text) continue;
     const term = document.createElement("dt"), value = document.createElement("dd");
     term.textContent = label;
     value.textContent = text;
     list.append(term, value);
   }
-  if (list.childElementCount) element.append(list);
+  element.append(list);
+  const empty: string[] = [];
   for (const [label, lines] of collections(draft)) {
-    if (!lines.length) continue;
+    if (!lines.length) {
+      empty.push(label.toLowerCase());
+      continue;
+    }
     const part = document.createElement("details"), summary = document.createElement("summary"), entries = document.createElement("ul");
     summary.textContent = `${label} (${lines.length})`;
     entries.append(...lines.map((text) => { const item = document.createElement("li"); item.textContent = text; return item; }));
     part.append(summary, entries);
     element.append(part);
+  }
+  if (empty.length) {
+    const note = document.createElement("p");
+    note.textContent = `Without ${new Intl.ListFormat("en", { type: "disjunction" }).format(empty)}.`;
+    element.append(note);
   }
   return element;
 }

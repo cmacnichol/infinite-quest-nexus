@@ -21,7 +21,7 @@ export function embeddingProviderChoices(providers: readonly ProviderChoice[], s
   const usable = providers.filter((provider) => provider.providerRole === "embedding" && provider.enabled === true);
   const choices = usable.map((provider) => ({ value: provider.id, label: `${provider.name}${provider.isDefault ? " (default)" : ""}` }));
   if (!saved || usable.some((provider) => provider.id === saved)) {
-    return [{ value: "", label: usable.length ? "Select an embedding provider" : "There are no embedding providers yet" }, ...choices];
+    return [{ value: "", label: usable.length ? "Select an embedding provider" : "No embedding providers yet" }, ...choices];
   }
   const provider = providers.find((item) => item.id === saved);
   return [

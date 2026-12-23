@@ -114,7 +114,7 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
       unsaved: unsaved.mark,
       // The section is drawn again, and with it goes the control that had the focus.
       refresh: (text) => show(id, text).then(() => {
-        const heading = root.querySelector<HTMLElement>("#campaign-section h2");
+        const heading = root.querySelector<HTMLElement>(".campaign-section-heading h2");
         if (disposed || !heading) return;
         heading.tabIndex = -1;
         heading.focus();

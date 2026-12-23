@@ -8,11 +8,13 @@
 .tracker-editor { display: grid; justify-items: start; gap: 0.75rem; }
 .tracker-editor > h4 { margin: 0; }
 .tracker-rows { display: grid; width: 100%; }
-.tracker-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 0.75rem; padding-block: 1rem; border-top: 1px solid var(--rule); }
+.tracker-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: start; gap: 0.75rem; padding-block: 1rem; border-top: 1px solid var(--rule); }
 .tracker-row > [data-tracker="rules"] { grid-column: 1 / -1; }
+/* Beside the first line of the fields, below their labels. */
+.tracker-row > wa-button { margin-top: 1.75rem; }
 @media (max-width: 540px) {
   .tracker-row { grid-template-columns: minmax(0, 1fr); }
-  .tracker-row > wa-button { order: 1; justify-self: start; }
+  .tracker-row > wa-button { order: 1; justify-self: start; margin-top: 0; }
 }
 
 .campaign-continuity-editor { display: grid; gap: 1.5rem; min-width: 0; }

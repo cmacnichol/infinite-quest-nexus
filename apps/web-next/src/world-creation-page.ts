@@ -801,31 +801,11 @@ export function mountWorldCreationPage(
     const heading = document.createElement("h2");
     heading.id = "review-heading";
     heading.textContent = "Review";
-    const provenance = document.createElement("p");
-    provenance.dataset.reviewProvenance = "";
-    provenance.textContent = `${review.provenance === "ai" ? "AI-assisted" : "Manual"} creation`;
     const readiness = document.createElement("p");
     readiness.dataset.reviewReadiness = "";
-    readiness.textContent = review.ready ? "Ready to create" : "Needs attention before creation";
-    const warningCount = document.createElement("p");
-    warningCount.dataset.reviewWarningCount = "";
-    warningCount.textContent = `Warnings ${review.warningCount}`;
-    const coverIntent = document.createElement("p");
-    coverIntent.dataset.reviewCoverIntent = "";
-    coverIntent.textContent = review.coverIntent.mode === "none"
-      ? "Cover: none"
-      : review.coverIntent.mode === "retained_asset"
-        ? "Cover: a picture from the image library"
-        : `Cover: generated from “${review.coverIntent.prompt}”`;
-    const readinessList = document.createElement("ul");
-    readinessList.dataset.reviewStageReadiness = "";
-    for (const stageReadiness of review.readiness) {
-      const item = document.createElement("li");
-      item.dataset.reviewStage = stageReadiness.stage;
-      item.textContent = `${stageLabel(stageReadiness.stage)}: ${stageReadiness.ready ? "ready" : `needs attention · ${stageReadiness.issueCount} issue${stageReadiness.issueCount === 1 ? "" : "s"}`}`;
-      readinessList.append(item);
-    }
-    editingStage.append(heading, provenance, readiness, warningCount, coverIntent, readinessList);
+    readiness.textContent = `${review.provenance === "ai" ? "Written with AI." : "Written by you."} ${review.ready ? "This world can be created now. You can go on changing it in the World Editor." : "Something is still missing."}`;
+    const cover = review.coverIntent.mode === "none" ? "None" : review.coverIntent.mode === "retained_asset" ? "A picture from the image library" : `Generated from “${review.coverIntent.prompt}”`;
+    editingStage.append(heading, readiness);
 
     const validation = validateCreationStage(state, "review");
     if (validation.issues.length > 0) {
@@ -849,12 +829,6 @@ export function mountWorldCreationPage(
       editingStage.append(summary);
     }
 
-    for (const warningText of review.warnings) {
-      const warning = document.createElement("p");
-      warning.dataset.reviewWarning = "";
-      warning.textContent = warningText;
-      editingStage.append(warning);
-    }
     if (state.creationError) {
       const error = document.createElement("div");
       error.dataset.creationError = "";
@@ -883,21 +857,9 @@ export function mountWorldCreationPage(
       status.textContent = coverStatus;
       editingStage.append(status);
     }
-    const counts = document.createElement("dl");
-    counts.className = "creation-review-facts";
-    for (const [name, count] of Object.entries(review.counts)) {
-      const term = document.createElement("dt");
-      term.textContent = name[0]!.toUpperCase() + name.slice(1);
-      const value = document.createElement("dd");
-      value.dataset.reviewCount = name;
-      value.textContent = String(count);
-      const entry = document.createElement("div");
-      entry.append(term, value);
-      counts.append(entry);
-    }
     const create = button("create-world", state.status === "creating" ? "Creating world…" : "Create world", "primary");
     create.disabled = state.status === "creating";
-    editingStage.append(counts, draftSummary(document, review.draft, FOUNDATION_FIELDS.map(([key, label]) => [key, label])), createdWorld
+    editingStage.append(draftSummary(document, review.draft, FOUNDATION_FIELDS.map(([key, label]) => [key, label]), cover), createdWorld
       ? stageActions(...(coverError ? [button("retry-cover", "Retry cover")] : []), button("open-created-world", "Open world", "primary"))
       : stageActions(button("back-stage", "Back"), create));
   }

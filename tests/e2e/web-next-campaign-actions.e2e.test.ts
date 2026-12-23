@@ -107,7 +107,10 @@ for (const [name, title, confirm, path] of [["Branch from Here", "Branch from Tu
     await manageTurn(page, 1, "Restart from here");
     await confirmed(page, opened, () => press(page.getByRole("dialog", { name: "Restart from Turn 1" }), name), title, confirm);
     if (path === "branch") await expect(page).toHaveURL(new RegExp(`/app/campaigns/${opened.fixture.campaignId}/overview$`, "u"));
-    else await expect(page.locator("#campaign-message")).toHaveText("The campaign continues from Turn 1.");
+    else {
+      await expect(page.locator("#campaign-message")).toHaveText("The campaign continues from Turn 1.");
+      await expect(page.getByRole("heading", { level: 2, name: "History" })).toBeFocused();
+    }
     expect(opened.api.writes).toEqual([{ method: "POST", path: target, body: { targetTurnNumber: 1, expectedCurrentTurnNumber: 2 } }]);
   });
 }

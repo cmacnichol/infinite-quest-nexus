@@ -468,7 +468,7 @@ describe("provider choices", () => {
   });
 
   it("never chooses an embedding profile by itself, and does not keep one that cannot be used", () => {
-    expect(embeddingProviderChoices([text], null)).toEqual([{ value: "", label: "There are no embedding providers yet" }]);
+    expect(embeddingProviderChoices([text], null)).toEqual([{ value: "", label: "No embedding providers yet" }]);
     expect(embeddingProviderChoices([vectors, text], null)).toEqual([{ value: "", label: "Select an embedding provider" }, { value: "embed-1", label: "Vectors (default)" }]);
     expect(embeddingProviderChoices([vectors, idle], "embed-2")).toEqual([
       { value: "", label: "Choose an eligible embedding provider", disabled: true }, { value: "embed-2", label: "Idle vectors (cannot be used here)", disabled: true }, { value: "embed-1", label: "Vectors (default)" }
