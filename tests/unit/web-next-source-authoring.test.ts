@@ -521,6 +521,10 @@ it("follows the last paragraph while typing until the user explicitly selects a 
   }
   expect(document.querySelector<HTMLSelectElement>("[data-source-boundary]")!.value).toBe("paragraph:1");
   expect(document.querySelector("[data-source-coverage]")!.textContent).toContain("2 of 2 paragraphs");
+  // A long story has thousands of paragraphs, so typing in one of them must not build the list again.
+  const entries = () => [...document.querySelectorAll("[data-source-boundary] wa-option")], before = entries();
+  paste.value = "First one.\n\nSecond."; paste.dispatchEvent(new window.Event("input"));
+  expect(entries().map((entry, index) => [entry === before[index], entry.textContent])).toEqual([[true, "paragraph:0: First one."], [true, "paragraph:1: Second."]]);
   choose(document.querySelector<HTMLSelectElement>("[data-source-boundary]")!, "paragraph:0", window as unknown as Window);
   paste.value += "\n\nThird."; paste.dispatchEvent(new window.Event("input"));
   expect(document.querySelector<HTMLSelectElement>("[data-source-boundary]")!.value).toBe("paragraph:0");

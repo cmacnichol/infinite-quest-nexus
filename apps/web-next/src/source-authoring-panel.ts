@@ -115,6 +115,14 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     value: paragraph.id, label: `${paragraph.id}: ${shown.characters.slice(paragraph.start, paragraph.end).join("").slice(0, 80)}`
   }));
 
+  /** Typing changes the text of one paragraph. The list is only built again when a paragraph was added or removed. */
+  function showBoundaries(select: SelectControl, options: ChoiceOption[]): void {
+    const shown = select.querySelectorAll("wa-option");
+    if (shown.length !== options.length) { setSelectOptions(select, options, boundary); return; }
+    options.forEach(({ label }, index) => { if (shown[index]!.textContent !== label) shown[index]!.textContent = label; });
+    if (select.value !== boundary) select.value = boundary;
+  }
+
   function button(label: string, name: string, onClick: () => void, kind?: ButtonKind): ButtonControl {
     return named(createButton(document, label, { onClick, ...(kind ? { kind } : {}) }), name);
   }
@@ -131,7 +139,7 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
       const shown = preview();
       updateBoundary(shown);
       if (size) size.textContent = `${name} · ${shown.bytes} bytes · ${shown.codePoints} code points`;
-      if (select) setSelectOptions(select, boundaryOptions(shown), boundary);
+      if (select) showBoundaries(select, boundaryOptions(shown));
       const coverage = host.querySelector<HTMLElement>("[data-source-coverage]");
       if (coverage) coverage.textContent = coverageText(shown);
       if (submit) submit.disabled = commandController !== null || (!pendingSubmission && (!rawText.trim() || shown.bytes > MAX_SOURCE_DOCUMENT_BYTES || shown.codePoints > MAX_SOURCE_DOCUMENT_CODE_POINTS || !boundary));

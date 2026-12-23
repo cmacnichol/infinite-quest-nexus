@@ -66,6 +66,7 @@ export interface DraftReadiness {
 }
 
 export interface CompletedDraftSave {
+  title: string;
   revision: number;
   content: EditableWorldDraft;
 }
@@ -366,6 +367,7 @@ export function beginDraftSave(state: WorldEditorState): WorldEditorState {
 export function completeDraftSave(state: WorldEditorState, result: CompletedDraftSave): WorldEditorState {
   return {
     ...state,
+    authoritativeWorld: { ...state.authoritativeWorld, title: result.title },
     draft: clone(result.content),
     revision: result.revision,
     status: "saved",

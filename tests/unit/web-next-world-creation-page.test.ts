@@ -497,12 +497,16 @@ describe("World Creation Method stage", () => {
     compact.value = "A glass city";
     compact.selectionStart = 2;
     compact.selectionEnd = 8;
+    const setSelectionRange = vi.fn();
+    Object.assign(compact, { setSelectionRange });
     compact.focus();
 
     document.querySelector<HTMLButtonElement>('[data-action="paste-prompt"]')?.click();
     await settle();
     expect(compact.value).toBe("A bright city");
     expect(document.activeElement).toBe(compact);
+    // The caret stands after the pasted text, so that writing goes on there.
+    expect(setSelectionRange).toHaveBeenCalledWith(9, 9, undefined);
     expect(document.querySelector('[data-clipboard-status]')?.textContent).toContain("pasted");
 
     document.querySelector<HTMLButtonElement>('[data-action="paste-prompt"]')?.click();

@@ -26,7 +26,7 @@ function suggestions(names = ["Ines", "Tomas"], existing: string[] = []) {
   const content = () => ({ playableCharacters: [...existing.map((name) => ({ id: name, name })), ...added], entities: [] }) as unknown as WorldContent;
   const ports = {
     content, add: vi.fn((characters: PlayableCharacter[]) => { added.push(...characters); }),
-    suggest: vi.fn().mockResolvedValue({ seeds: names.map(seed) }),
+    closed: vi.fn(), suggest: vi.fn().mockResolvedValue({ seeds: names.map(seed) }),
     expand: vi.fn((_content: WorldContent, { name }: { name: string }, _signal: AbortSignal) => Promise.resolve({ character: written(name) }))
   };
   openCastSuggestions(tools.document, ports);
@@ -52,6 +52,10 @@ describe("suggesting a cast", () => {
     expect(ports.add.mock.calls[0]![0][0]!.id).not.toBe("server-Ines");
     expect(rows()).toHaveLength(1);
     expect(document.querySelector("dialog")!.hasAttribute("open")).toBe(true);
+    expect(ports.closed).not.toHaveBeenCalled();
+    document.querySelector<HTMLElement>(".app-dialog__close")!.click();
+    button("Discard").click();
+    await vi.waitFor(() => expect(ports.closed).toHaveBeenCalledWith(true));
   });
 
   it("asks only for 3 to 8 characters", () => {

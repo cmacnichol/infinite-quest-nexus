@@ -14,6 +14,8 @@ export interface CastSuggestionPorts {
   suggest(content: WorldContent, count: number, direction: string, signal: AbortSignal): Promise<CastSuggestionPreviewResponse>;
   expand(content: WorldContent, seed: Omit<Seed, "seedId">, signal: AbortSignal): Promise<{ character: PlayableCharacter }>;
   add(characters: PlayableCharacter[]): void;
+  /** `added` says whether any character went into the draft. */
+  closed?(added: boolean): void;
 }
 
 /** Two names are the same when only capitals, spaces or letter forms differ. */
@@ -26,7 +28,7 @@ const ABOUT = [["role", "Role"], ["background", "Background"], ["personality", "
 export function openCastSuggestions(document: Document, ports: CastSuggestionPorts, opener?: HTMLElement | null): void {
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => { const node = document.createElement(tag); if (className) node.className = className; node.textContent = text; return node; };
   const controller = new AbortController(), { signal } = controller;
-  let rows: Row[] = [], busy = false, stopped = false, asked = false;
+  let rows: Row[] = [], busy = false, stopped = false, asked = false, added = false;
 
   const dialog = mountDialog(document, {
     label: "Suggest a cast",
@@ -35,7 +37,7 @@ export function openCastSuggestions(document: Document, ports: CastSuggestionPor
       void confirmAction(document, { title: "Discard these suggestions?", message: "Characters that you have not added to the draft will be lost.", confirm: "Discard", kind: "danger" }).then((discard) => { if (discard) dialog.close(); });
       return false;
     },
-    onClose: () => { controller.abort(); dialog.dispose(); }
+    onClose: () => { controller.abort(); dialog.dispose(); ports.closed?.(added); }
   });
   dialog.element.classList.add("suggest-cast");
   const direction = createField(document, "What are you looking for? (optional)", { rows: 3, maxLength: 10_000, placeholder: "For example: rivals at court, or people the player meets at the harbor" });
@@ -160,6 +162,7 @@ export function openCastSuggestions(document: Document, ports: CastSuggestionPor
       reserved.add(key);
     }
     ports.add(ready.map((row) => row.character!));
+    added = true;
     rows = rows.filter((row) => !ready.includes(row));
     if (!rows.length) { dialog.close(); return; }
     status.textContent = `${ready.length} ${ready.length === 1 ? "character is" : "characters are"} in the draft.`;

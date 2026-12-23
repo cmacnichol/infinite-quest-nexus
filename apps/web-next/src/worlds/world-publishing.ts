@@ -26,6 +26,8 @@ export interface WorldPublishingPorts {
   refresh(message: string): Promise<void>;
   say(message: string): void;
   go(path: string): void;
+  /** Leaves the editor. The world and everything on the page no longer exist. */
+  deleted(): void;
 }
 
 export interface WorldPublishing {
@@ -34,9 +36,9 @@ export interface WorldPublishing {
 }
 
 const DEPENDENCIES: Readonly<Record<string, readonly [one: string, many: string]>> = {
-  currentCampaigns: ["campaign", "campaigns"], campaignMigrations: ["record of a campaign that moved", "records of campaigns that moved"],
+  campaigns: ["campaign", "campaigns"], currentCampaigns: ["campaign", "campaigns"], campaignMigrations: ["record of a campaign that moved", "records of campaigns that moved"],
   campaignTransfers: ["record of a copied campaign", "records of copied campaigns"], chronicleMemories: ["Chronicle memory", "Chronicle memories"],
-  modelChains: ["model conversation", "model conversations"], drafts: ["draft", "drafts"], forks: ["copy of this world", "copies of this world"], imports: ["import record", "import records"]
+  modelChains: ["model conversation", "model conversations"], castSeedEvidence: ["record of a starting cast", "records of starting casts"], activeCoverJobs: ["cover that is being generated", "covers that are being generated"], drafts: ["draft", "drafts"], forks: ["copy of this world", "copies of this world"], imports: ["import record", "import records"]
 };
 
 /** For example "2 campaigns, 1 draft". */
@@ -47,22 +49,39 @@ export function dependencyText(counts: object | null | undefined): string {
   }).join(", ");
 }
 
+/** A refused deletion names what is in the way, for example `["current_campaigns:1"]`. */
+function deletionProblem(error: unknown, name: string): unknown {
+  const blockers = error instanceof WorldEditorApiError ? (error.details as { blockers?: unknown } | undefined)?.blockers : undefined;
+  if (!Array.isArray(blockers)) return error;
+  const used = dependencyText(Object.fromEntries(blockers.map((blocker) => {
+    const [key, amount] = String(blocker).split(":");
+    return [key!.replace(/_(\w)/gu, (_match, letter: string) => letter.toUpperCase()), amount];
+  })));
+  return used ? new Error(`${name} is in use by ${used} and cannot be deleted.`) : error;
+}
+
 const day = (value: string) => { const date = new Date(value); return Number.isNaN(date.valueOf()) ? "an unknown date" : date.toLocaleDateString(undefined, { dateStyle: "medium" }); };
 
 /** Publishing a draft, everything about the published versions, and setting aside or deleting the world. */
 export function mountWorldPublishing(document: Document, ports: Partial<Pick<WorldPublishingPorts, "api" | "createCampaign">> & Omit<WorldPublishingPorts, "api" | "createCampaign">): WorldPublishing {
-  const { api, createCampaign, refresh, say, go } = { api: worldApi, createCampaign: openCreateCampaign, ...ports };
+  const { api, createCampaign, refresh, say, go, deleted } = { api: worldApi, createCampaign: openCreateCampaign, ...ports };
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => { const node = document.createElement(tag); if (className) node.className = className; node.textContent = text; return node; };
-  let view: WorldPublishingView | null = null, busy = false, shares: readonly WorldShare[] = [], sharesOf = "", drawn = "", menus: MenuHandle[] = [];
+  let view: WorldPublishingView | null = null, busy = false, shares: readonly WorldShare[] = [], sharesRead = 0, newShare = "", drawn = "", menus: MenuHandle[] = [];
   const element = el("div", "world-publishing");
 
-  /** One thing at a time, so that a second click does not start it twice. */
-  async function run(action: () => Promise<void>): Promise<void> {
+  /**
+   * One thing at a time, so that a second click does not start it twice.
+   * The buttons cannot be used meanwhile and lose the focus, so it returns to `origin` unless the action moved it.
+   */
+  async function run(action: () => Promise<void>, origin?: HTMLElement | null): Promise<void> {
     if (busy) return;
     busy = true;
     refreshControls();
     try { await action(); } catch (error) { say(problemText(error)); }
     finally { busy = false; refreshControls(); }
+    if (!origin?.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
+    await (origin as { updateComplete?: Promise<unknown> }).updateComplete;
+    origin.focus();
   }
 
   const notes = createField(document, "What changed (optional)", { rows: 3, maxLength: 10_000, hint: "Shown with the version, for example when a campaign moves to it." });
@@ -78,7 +97,7 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
       throw details?.code === "invalid_transition" && !details.issues?.length && view.world.versions.length
         ? new Error("Nothing was published. A new version needs a change to the draft since the last one.") : error;
     }
-  }) });
+  }, publish) });
   publish.dataset.action = "publish-world";
   const publishNote = el("p", "world-publish-note");
   publishNote.setAttribute("role", "status");
@@ -98,24 +117,28 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
   sharingHeading.tabIndex = -1;
   sharing.append(sharingHeading, sharingCopy, newLinkRow, shareList);
 
-  const archive = createButton(document, "", { onClick: () => void run(async () => {
-    if (!view) return;
+  const archive = createButton(document, "", { onClick: async () => {
+    if (!view || busy) return;
     const { world } = view, archived = world.status === "archived";
     if (!archived && !await confirmAction(document, { title: "Archive this world?", message: `“${world.title}” becomes read-only and cannot start new campaigns. Existing campaigns go on, and you can restore the world here.`, confirm: "Archive world" }, archive)) return;
-    await api.setStatus(world.id, archived ? world.versions.length ? "active" : "draft" : "archived");
-    await refresh(archived ? "World restored." : "World archived. Existing campaigns can still be played.");
-  }) });
+    await run(async () => {
+      await api.setStatus(world.id, archived ? world.versions.length ? "active" : "draft" : "archived");
+      await refresh(archived ? "World restored." : "World archived. Existing campaigns can still be played.");
+    }, archive);
+  } });
   archive.dataset.action = "archive-world";
   const archiveBlock = block(document, "", "", archive);
-  const remove = createButton(document, "Delete world", { kind: "danger", onClick: () => void run(async () => {
-    if (!view) return;
+  const remove = createButton(document, "Delete world", { kind: "danger", onClick: async () => {
+    if (!view || busy) return;
     const { world } = view;
     if (!await confirmAction(document, {
       title: "Delete this world?", message: "This cannot be undone.", details: ["The draft and every published version are deleted.", "Export a version first if you may need it again."], confirm: "Delete world", kind: "danger", typed: world.title
     }, remove)) return;
-    await api.remove(world.id, world.title);
-    go("/app/worlds");
-  }) });
+    await run(async () => {
+      try { await api.remove(world.id, world.title); } catch (error) { throw deletionProblem(error, "This world"); }
+      deleted();
+    }, remove);
+  } });
   remove.dataset.action = "delete-world";
   const removeBlock = block(document, "Delete", "", remove);
   element.append(publishBlock, versions, sharing, archiveBlock, removeBlock);
@@ -136,6 +159,7 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
     if (!view) return;
     const created = await api.share(view.world.id, version.id);
     newLink.value = `${document.defaultView!.location.origin}/api/v1/world-shares/${created.token}`;
+    newShare = created.id;
     newLinkRow.hidden = false;
     newLinkRow.scrollIntoView?.({ block: "nearest" });
     copyLink.focus();
@@ -144,26 +168,30 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
   }
 
   async function loadShares(worldId: string): Promise<void> {
-    sharesOf = worldId;
-    try { shares = await api.shares(worldId); }
-    catch (error) { shareList.replaceChildren(el("li", "", `The share links could not be loaded. ${problemText(error)}`)); return; }
+    const read = ++sharesRead;
+    try {
+      const found = await api.shares(worldId);
+      // An answer from before the last change would show what is no longer so.
+      if (read !== sharesRead) return;
+      shares = found;
+    } catch (error) { if (read === sharesRead) shareList.replaceChildren(el("li", "", `The share links could not be loaded. ${problemText(error)}`)); return; }
     drawShares();
   }
 
   function drawShares(): void {
     const active = shares.filter((item) => !item.revokedAt && new Date(item.expiresAt) > new Date());
+    // The address of a new link stays as long as the link can be used.
+    if (newShare && !active.some((item) => item.id === newShare)) { newShare = newLink.value = ""; newLinkRow.hidden = true; }
     if (!active.length) { shareList.replaceChildren(el("li", "world-share-none", "There are no active share links.")); return; }
     shareList.replaceChildren(...active.map((item) => {
       const number = view?.world.versions.find((version) => version.id === item.worldVersionId)?.versionNumber, row = el("li"), name = number ? `Version ${number}` : "A deleted version";
       const revoke = createButton(document, "Revoke", { onClick: () => void run(async () => {
         if (!view) return;
         await api.revokeShare(view.world.id, item.id);
-        newLinkRow.hidden = true;
-        newLink.value = "";
         await loadShares(view.world.id);
         sharingHeading.focus();
         say("Share link revoked.");
-      }) });
+      }, revoke) });
       revoke.setAttribute("aria-label", `Revoke the link to ${name}, expires ${day(item.expiresAt)}`);
       row.append(el("span", "", `${name} · expires ${day(item.expiresAt)} · opened ${item.redeemedCount} ${item.redeemedCount === 1 ? "time" : "times"}`), revoke);
       return row;
@@ -182,8 +210,11 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
       if (make.disabled) return;
       make.disabled = true;
       status.textContent = "Copying…";
-      try { go(worldEditorPath((await api.fork(world.id, title.value.trim(), version.id)).worldId)); }
-      catch (error) { status.textContent = problemText(error); make.disabled = false; }
+      try {
+        const { worldId } = await api.fork(world.id, title.value.trim(), version.id);
+        dialog.close();
+        go(worldEditorPath(worldId));
+      } catch (error) { status.textContent = problemText(error); make.disabled = false; }
     }
     form.noValidate = true;
     form.addEventListener("submit", (event) => { event.preventDefault(); void submit(); });
@@ -196,21 +227,18 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
   }
 
   async function removeVersion(version: PublishedWorldSummary, opener: HTMLElement | null): Promise<void> {
-    if (!view) return;
+    if (!view || busy) return;
     const { world } = view, name = `Version ${version.versionNumber}`, detached = dependencyText(version.detachments);
     if (!await confirmAction(document, {
       title: `Delete version ${version.versionNumber}?`, message: "This cannot be undone.",
       details: [`Published ${day(version.publishedAt)}. ${version.releaseNotes || "No notes."}`, "The other versions keep their numbers.", ...(detached ? [`These stay, but no longer refer to it: ${detached}.`] : [])],
       confirm: "Delete version", kind: "danger", typed: name
     }, opener)) return;
-    try { await api.removeVersion(world.id, version.id, version.versionNumber); }
-    catch (error) {
-      const details = error instanceof WorldEditorApiError ? error.details as { blockers?: object; deletionBlockers?: object } | undefined : undefined;
-      const used = dependencyText(details?.blockers ?? details?.deletionBlockers);
-      throw used ? new Error(`Version ${version.versionNumber} is in use by ${used} and cannot be deleted.`) : error;
-    }
-    await refresh(`Version ${version.versionNumber} is deleted.`);
-    versionsHeading.focus();
+    await run(async () => {
+      try { await api.removeVersion(world.id, version.id, version.versionNumber); } catch (error) { throw deletionProblem(error, name); }
+      await refresh(`${name} is deleted.`);
+      versionsHeading.focus();
+    }, opener);
   }
 
   function versionRow(world: WorldAggregate, version: PublishedWorldSummary, latest: boolean): HTMLElement {
@@ -232,7 +260,7 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
       const trigger = menu.element.querySelector<HTMLElement>("wa-button");
       if (id === "copy") { copyWorld(version, trigger); return; }
       if (id === "export") { const link = downloadLink(document, "", api.exportUrl(world.id, version.id)); document.body.append(link); link.click(); link.remove(); return; }
-      void run(() => id === "share" ? share(version) : removeVersion(version, trigger));
+      if (id === "share") void run(() => share(version), trigger); else void removeVersion(version, trigger);
     });
     menu.element.querySelector("wa-button")!.setAttribute("aria-label", `More for version ${version.versionNumber}`);
     menus.push(menu);
@@ -277,9 +305,9 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
         versionList.hidden = !newest.length;
         versionsHeading.textContent = newest.length ? "Published versions" : "No published version yet";
         sharing.hidden = !newest.length;
-        if (sharesOf === world.id) drawShares();
+        // The links of a deleted version are deleted with it.
+        if (newest.length) void loadShares(world.id);
       }
-      if (sharesOf !== world.id && world.versions.length) void loadShares(world.id);
     }
   };
 }

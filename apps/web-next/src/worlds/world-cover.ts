@@ -129,7 +129,7 @@ export function mountWorldCover(document: Document, worldId: string, { api, libr
     status.textContent = "Starting…";
     draw();
     let job: CoverJob;
-    try { job = await api.generateCover(worldId, prompt.value.trim(), Boolean(url)); }
+    try { job = await api.generateCover(worldId, prompt.value.trim()); }
     catch (error) { if (!signal.aborted) showFailure(problemText(error)); return; }
     finally { busy = false; draw(); }
     form.hidden = true;

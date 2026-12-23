@@ -41,9 +41,10 @@ async function openWorld(page: Page, { campaigns = 1, characters = [person("ilyr
     if (call === "PUT world/draft") { world.draftRevision += 1; world.draftContent = body.content; return answer({ worldId, title: body.title, revision: world.draftRevision, content: body.content, updatedAt: at }); }
     if (call === "POST world/publish") { world.versions.push(version(3, { releaseNotes: body.releaseNotes })); return answer({ id: versionId(3), worldId, versionNumber: 3 }, 201); }
     if (call === "PATCH world") { world.status = body.status; return answer({ worldId, status: body.status }); }
-    if (call === "DELETE world") return answer({ deleted: true });
-    if (call.startsWith("DELETE world/versions/")) { world.versions = world.versions.filter((item) => !path.endsWith(String(item.id))); return answer({ deleted: true }); }
-    if (call.startsWith("DELETE world/share-links/")) { shares = []; return answer({ revoked: true }); }
+    // The server answers a deletion with status 200 and no content.
+    if (call === "DELETE world") return route.fulfill({ status: 200, body: "" });
+    if (call.startsWith("DELETE world/versions/")) { world.versions = world.versions.filter((item) => !path.endsWith(String(item.id))); shares = shares.filter((item) => !path.endsWith(String(item.worldVersionId))); return route.fulfill({ status: 200, body: "" }); }
+    if (call.startsWith("DELETE world/share-links/")) { shares = []; return route.fulfill({ status: 200, body: "" }); }
     if (call === "GET world/share-links") return answer({ shares });
     if (call === "POST world/share-links") { shares = [{ id: "share-1", worldVersionId: body.worldVersionId, expiresAt: later, revokedAt: null, redeemedCount: 0 }]; return answer({ id: "share-1", token: "fixture-token", expiresAt: later }, 201); }
     if (call === "POST world/fork") return answer({ worldId: copyId }, 201);
@@ -88,6 +89,7 @@ test("only the saved draft is published, and a campaign can start from the new v
   await expect(page.locator('[data-world-version="3"]')).toContainText("The maps fade.");
   await expect(page.locator('[data-world-version="3"]')).toContainText("Latest");
   await expect(page.locator('[data-world-version="1"]')).toContainText("in use by 1 campaign");
+  await expect(publish).toBeFocused();
   expect(calls("publish")).toEqual([{ expectedRevision: 5, releaseNotes: "The maps fade." }]);
   await page.getByRole("button", { name: "New campaign from version 3" }).click();
   await expect(page.getByRole("dialog", { name: "New campaign" })).toBeVisible();
@@ -137,9 +139,14 @@ test("a world is archived, restored and deleted", async ({ page }) => {
   const { calls } = await openWorld(page, { campaigns: 0 });
   await page.route(/\/api\/v1\/worlds$/u, (route) => route.fulfill({ json: { worlds: [] } }));
   await section(page, "publish");
-  await page.locator('[data-action="archive-world"]').click();
+  const archive = page.locator('[data-action="archive-world"]');
+  await archive.click();
+  await page.keyboard.press("Escape");
+  await expect(archive).toBeFocused();
+  await archive.click();
   await page.getByRole("dialog", { name: "Archive this world?" }).getByRole("button", { name: "Archive world", exact: true }).click();
   await expect(page.getByText("Restore the world to publish it.")).toBeVisible();
+  await expect(archive).toBeFocused();
   await expect(page.getByRole("button", { name: /^New campaign from version/u })).toHaveCount(0);
   await section(page, "overview");
   await expect(page.getByRole("textbox", { name: "Premise" })).not.toBeEditable();
@@ -172,7 +179,7 @@ test("a cover is chosen from the library, removed and generated", async ({ page 
   await expect(page.getByText("The new cover is ready. It is also in the image library.")).toBeVisible();
   await expect(page.getByRole("img", { name: "Current world cover" })).toBeVisible();
   expect(calls("cover-asset")).toEqual([{ assetId: "picture-1" }, { assetId: null }]);
-  expect(calls("POST world/cover")).toEqual([expect.objectContaining({ prompt: "A tower of mirrors", replace: false })]);
+  expect(calls("POST world/cover")).toEqual([expect.objectContaining({ prompt: "A tower of mirrors", replace: true })]);
 });
 
 test("suggested characters and people among the entities join the cast", async ({ page }) => {
@@ -191,11 +198,13 @@ test("suggested characters and people among the entities join the cast", async (
   await suggest.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("dialog", { name: "Discard these suggestions?" }).getByRole("button", { name: "Discard", exact: true }).click();
   await expect(suggest).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Orla" })).toBeFocused();
 
   await page.getByRole("button", { name: "Make characters of entities" }).click();
   const convert = page.getByRole("dialog", { name: "Make characters of entities" });
   await tick(convert.getByRole("checkbox", { name: "Sera Quill", exact: true }), true);
   await convert.getByRole("button", { name: "Make characters", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sera Quill" })).toBeFocused();
   await page.locator('[data-action="save-draft"]').click();
   await expect.poll(() => world.draftContent.playableCharacters.map((item: { name: string }) => item.name)).toEqual(["Ilyra Venn", "Orla", "Wren", "Sera Quill"]);
   expect(world.draftContent.entities[1].linkedCharacterId).toBe(world.draftContent.playableCharacters[3].id);
@@ -236,6 +245,24 @@ for (const width of [1280, 390]) test(`publishing fits at ${width}px`, async ({ 
   await expect(page.getByRole("textbox", { name: "New share link" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureEvidence(page, { path: `${evidence}/publish-${width}.png`, fullPage: true });
+});
+
+test("a new world's cover can be described, and long text leaves the rest of the page in reach", async ({ page }) => {
+  await page.goto("/app/worlds/new");
+  await page.getByRole("radio", { name: "Manual" }).click();
+  await page.getByRole("button", { name: "Continue manually" }).click();
+  await page.getByRole("textbox", { name: /^Title/u }).fill("Glass Atlas");
+  const premise = page.getByRole("textbox", { name: /^Premise/u });
+  await premise.fill("The maps fade.\n".repeat(200));
+  expect((await premise.boundingBox())!.height).toBeLessThanOrEqual(page.viewportSize()!.height * 0.71);
+  for (const stage of ["canon", "mechanics", "cover"]) {
+    await page.locator('[data-action="continue-stage"]').click();
+    await expect(page.locator(`[data-stage="${stage}"]`)).toHaveAttribute("aria-current", "step");
+  }
+  await page.getByRole("radio", { name: "Generate a cover" }).click();
+  const description = page.getByRole("textbox", { name: "What the cover shows" });
+  await description.fill("A tower of mirrors");
+  await expect(description).toHaveValue("A tower of mirrors");
 });
 
 test("the library shows archived worlds on request and starts a campaign from a world", async ({ page }) => {

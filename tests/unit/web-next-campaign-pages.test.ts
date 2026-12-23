@@ -94,7 +94,7 @@ describe("campaign data", () => {
 
 describe("a campaign's world", () => {
   const versions = [1, 2, 3].map((versionNumber) => ({ id: `version-${versionNumber}`, versionNumber, releaseNotes: versionNumber === 3 ? "New harbor" : "" }));
-  const targets = [{ id: "forest-1", label: "Forest · Version 1" }];
+  const targets = { worlds: [{ id: "forest", title: "Forest" }], versions: async () => [{ id: "forest-1", versionNumber: 1 }, { id: "forest-2", versionNumber: 2, releaseNotes: "A new path" }] };
   const checked = (extra: object = {}) => ({ allowed: true, findings: [], counts: { turns: 4, summaries: 0, assets: 1 }, expectedActiveTurnNumber: 4, expectedStateRevision: 7, sourceFingerprint: "f".repeat(64), ...extra });
 
   it("offers only newer versions and moves after a question", async () => {
@@ -110,20 +110,25 @@ describe("a campaign's world", () => {
 
   it("has nothing to move to with the latest version, and says so without another world", () => {
     const view = page();
-    view.main.append(renderCampaignWorld(view.context, versions.slice(0, 2), []));
+    view.main.append(renderCampaignWorld(view.context, versions.slice(0, 2), { ...targets, worlds: [] }));
     expect(view.main.querySelector('[data-campaign-world="migrate"]')).toBeNull();
     expect(view.main.textContent).toContain("There is no other published world to continue in.");
   });
 
-  function transfer(view: ReturnType<typeof page>) {
-    view.main.append(renderCampaignWorld(view.context, versions, targets));
+  async function transfer(view: ReturnType<typeof page>, from = targets) {
+    view.main.append(renderCampaignWorld(view.context, versions, from));
     const form = view.main.querySelector<HTMLFormElement>('[data-campaign-world="transfer"]')!, target = form.querySelector<Control>("wa-select")!;
-    target.value = "forest-1"; view.send(target, "change");
-    return { form, target, accept: form.querySelector<Control>("wa-checkbox")!, commit: view.button("Create the copy", form), check: view.button("Check the other world", form) };
+    const version = form.querySelectorAll<Control>("wa-select")[1]!, check = view.button("Check the other world", form);
+    target.value = "forest"; view.send(target, "change");
+    await vi.waitFor(() => expect(check.disabled).toBe(false));
+    return { form, target, version, accept: form.querySelector<Control>("wa-checkbox")!, commit: view.button("Create the copy", form), check };
   }
 
   it("needs a check and, with warnings, a confirmation before it makes the copy", async () => {
-    const view = page(), { form, accept, commit, check } = transfer(view);
+    const view = page(), { form, version, accept, commit, check } = await transfer(view);
+    expect([...version.querySelectorAll("wa-option")].map((option) => option.textContent)).toEqual(["Version 2 · A new path", "Version 1"]);
+    expect(version.value).toBe("forest-2");
+    version.value = "forest-1"; view.send(version, "change");
     view.fetch.mockResolvedValueOnce(json(checked({ findings: [{ code: "x", severity: "warning", scope: "character", message: "Iven is not in that world." }] })));
     expect(commit.disabled).toBe(true);
     check.click();
@@ -139,13 +144,13 @@ describe("a campaign's world", () => {
   });
 
   it("does not copy what the server refuses, and checks again after the campaign changed", async () => {
-    const view = page(), { form, target, commit, check } = transfer(view);
+    const view = page(), { form, version, commit, check } = await transfer(view);
     view.fetch.mockResolvedValueOnce(json(checked({ allowed: false, findings: [{ code: "x", severity: "blocking", scope: "jobs", message: "Wait for the story job." }] })));
     check.click();
     await vi.waitFor(() => expect(form.textContent).toContain("Wait for the story job."));
     expect(commit.disabled).toBe(true);
     // Another choice makes the answer invalid.
-    view.send(target, "change");
+    view.send(version, "change");
     expect(form.textContent).not.toContain("Wait for the story job.");
     view.fetch.mockResolvedValueOnce(json(checked()));
     check.click();
@@ -156,8 +161,16 @@ describe("a campaign's world", () => {
     expect(commit.disabled).toBe(true);
   });
 
+  it("lets the world be chosen again when its versions cannot be loaded", async () => {
+    const view = page(), { form, target, version, check } = await transfer(view, { ...targets, versions: async () => { throw new Error("Connection lost."); } });
+    expect([target.value, version.hidden]).toEqual([null, true]);
+    check.click();
+    expect(form.textContent).toContain("The versions of this world could not be loaded. Connection lost.");
+    expect(view.fetch).not.toHaveBeenCalled();
+  });
+
   it("repeats a request without an answer with the same key, so that only one copy is made", async () => {
-    const view = page(), { form, commit, check } = transfer(view);
+    const view = page(), { form, commit, check } = await transfer(view);
     view.fetch.mockResolvedValueOnce(json(checked()));
     check.click();
     await vi.waitFor(() => expect(commit.disabled).toBe(false));

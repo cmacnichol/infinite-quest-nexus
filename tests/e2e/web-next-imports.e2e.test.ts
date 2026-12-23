@@ -57,7 +57,7 @@ test("a campaign backup goes into a chosen version of a world, and a late import
     "imports/campaign-archive/preview": (body) => archive(body.includes(oldVersion) ? "attach_existing_world_version" : "create_world"),
     "imports/campaign-archive": (_body, asked) => asked === 1 ? [409, { error: "archive-preview-stale", code: "archive-preview-stale", message: "The preview is no longer valid." }] : { worldId, campaignId, duplicate: false, stats }
   });
-  await choose("backup.zip", "zip");
+  await choose("backup.zip", "PK archive");
   await expect(screen.getByText("Ready to import.")).toBeVisible();
   await expect(screen.getByText("A new world", { exact: true })).toBeVisible();
   const go = screen.getByRole("button", { name: "Import", exact: true });
@@ -82,8 +82,7 @@ test("a campaign backup goes into a chosen version of a world, and a late import
 
 test("a pasted story text asks for its world and its character", async ({ page }) => {
   const { screen, sent } = await open(page, {
-    "imports/infinite-worlds/preview": (body) => !body.targetWorldVersionId ? { kind: "story_text", valid: false, warnings: ["Select a world."], counts: { turns: 0 } }
-      : { kind: "story_text", valid: Boolean(body.selectedCharacterId), warnings: [], diagnostics: [], counts: { turns: 2 }, characters: [{ id: "mira", name: "Mira Vale" }, { id: "tobin", name: "Tobin Reed" }], selectedCharacterId: body.selectedCharacterId ?? null },
+    "imports/infinite-worlds/preview": () => ({ kind: "story_text", valid: false, warnings: [], diagnostics: [], counts: { turns: 2 }, characters: [{ id: "mira", name: "Mira Vale" }, { id: "tobin", name: "Tobin Reed" }], selectedCharacterId: null }),
     "imports/infinite-worlds": () => ({ kind: "campaign", worldId, campaignId, duplicate: false, stats })
   });
   const paste = screen.getByRole("button", { name: "Paste the text instead" });
@@ -100,6 +99,8 @@ test("a pasted story text asks for its world and its character", async ({ page }
   await tick(screen.getByRole("checkbox", { name: "Write choices for the last turn" }), true);
   await expect(screen.locator('[data-import-field="provider"]')).toHaveJSProperty("value", providerId);
   await expect(go).toBeEnabled();
+  // The server allows only a few import requests a minute, so choices that the check does not need send none.
+  expect(sent.map(({ path }) => path)).toEqual(["imports/infinite-worlds/preview"]);
   await go.click();
   await expect(screen.getByRole("link", { name: "Open the campaign" })).toBeVisible();
   expect(sent.at(-1)!.body).toMatchObject({ sourceText: "-- Turn 1 --\nThe gate opens.", targetWorldVersionId: newVersion, selectedCharacterId: "tobin", enrichFinalTurn: true, providerProfileId: providerId });

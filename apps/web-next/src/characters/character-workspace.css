@@ -12,7 +12,7 @@
 .character-stage > * { min-width: 0; }
 
 .character-prompt-authoring { display: grid; gap: 1rem; max-width: 58rem; }
-.character-prompt-authoring[hidden], .character-prompt-authoring :empty:not(wa-button, wa-textarea) { display: none; }
+.character-prompt-authoring[hidden], .character-prompt-authoring :is(div, p):empty { display: none; }
 .character-generation-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 
 .character-fields { display: grid; gap: 1.25rem; max-width: 46rem; }

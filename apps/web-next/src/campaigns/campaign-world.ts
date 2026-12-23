@@ -3,11 +3,15 @@ import { CampaignEditorApiError, campaignApi } from "../campaign-editor-api.js";
 import { campaignEditorPath } from "../campaign-editor-model.js";
 import { block, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
-import { createButton, createCheckbox, createField, createSelect, setFieldError } from "../ui/controls.js";
+import { createButton, createCheckbox, createField, createSelect, fieldError, setFieldError, setSelectOptions } from "../ui/controls.js";
+import { versionOptions, type PublishedVersion } from "../worlds/world-api.js";
 import { sectionHeading, type CampaignSectionContext } from "./campaign-data.js";
 
-export type PublishedVersion = Readonly<{ id: string; versionNumber: number; releaseNotes?: string | null }>;
-export type TransferTarget = Readonly<{ id: string; label: string }>;
+/** The other worlds that this campaign can continue in. */
+export interface TransferTargets {
+  readonly worlds: readonly Readonly<{ id: string; title: string }>[];
+  versions(worldId: string): Promise<readonly PublishedVersion[]>;
+}
 type TransferPreview = Readonly<{
   allowed?: boolean; findings?: readonly CampaignTransferFinding[]; counts?: Readonly<{ turns?: number; summaries?: number; assets?: number }>;
   expectedActiveTurnNumber: number; expectedStateRevision: number; sourceFingerprint: string;
@@ -16,7 +20,7 @@ type TransferPreview = Readonly<{
 const count = (value: number | undefined, one: string, many: string) => value ? `${value.toLocaleString()} ${value === 1 ? one : many}` : "";
 
 /** Which world the campaign plays in: a newer version of the same world, or a copy that continues in another one. */
-export function renderCampaignWorld(context: CampaignSectionContext, versions: readonly PublishedVersion[], targets: readonly TransferTarget[]): DocumentFragment {
+export function renderCampaignWorld(context: CampaignSectionContext, versions: readonly PublishedVersion[], targets: TransferTargets): DocumentFragment {
   const { document, campaign, message } = context, fragment = document.createDocumentFragment();
 
   const newer = versions.filter((version) => version.versionNumber > campaign.worldVersionNumber).sort((a, b) => b.versionNumber - a.versionNumber);
@@ -31,7 +35,7 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
   const updateHeading = document.createElement("h3"), updateCopy = document.createElement("p");
   updateHeading.textContent = "Move to a newer version";
   updateCopy.textContent = "The accepted turns stay as they are. The next turn uses the newer world.";
-  const version = createSelect(document, "World version", newer.map((item) => ({ value: item.id, label: `Version ${item.versionNumber}${item.releaseNotes ? ` · ${item.releaseNotes.replace(/\s+/gu, " ").slice(0, 80)}` : ""}` })), newer[0]?.id ?? "");
+  const version = createSelect(document, "World version", versionOptions(newer), newer[0]?.id ?? "");
   const note = createField(document, "Note (optional)", { rows: 2, maxLength: 10_000 });
   const migrate = createButton(document, "Move campaign", { kind: "primary", submit: true });
   update.append(updateHeading, updateCopy, version, note, migrate);
@@ -53,13 +57,14 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
   transfer.noValidate = true;
   const heading = document.createElement("h3"), copy = document.createElement("p");
   heading.textContent = "Continue in another world";
-  copy.textContent = targets.length
+  copy.textContent = targets.worlds.length
     ? "Makes a copy of this campaign that continues in the other world, with the same character, state and turns. This campaign stays as it is."
     : "There is no other published world to continue in.";
   transfer.append(heading, copy);
-  if (targets.length) {
-    const target = createSelect(document, "Other world", [{ value: "", label: "Choose a world", disabled: true }, ...targets.map(({ id, label }) => ({ value: id, label }))], "");
+  if (targets.worlds.length) {
+    const target = createSelect(document, "Other world", [{ value: "", label: "Choose a world", disabled: true }, ...targets.worlds.map(({ id, title }) => ({ value: id, label: title }))], ""), targetVersion = createSelect(document, "Version of that world", [], "");
     const title = createField(document, "Title of the copy", { value: `${campaign.title} — transferred`.slice(0, 200), maxLength: 200, required: true });
+    targetVersion.hidden = true;
     const report = document.createElement("div");
     report.className = "campaign-transfer-report";
     report.setAttribute("role", "status");
@@ -70,17 +75,17 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
     const actions = document.createElement("div");
     actions.className = "action-block-actions";
     actions.append(check, commit);
-    transfer.append(target, title, report, accept, actions);
+    transfer.append(target, targetVersion, title, report, accept, actions);
 
     let checked: TransferPreview | null = null, key = "", requests = 0;
-    const body = () => ({ targetWorldVersionId: target.value ?? "", title: title.value.trim(), characterStrategy: "preserve_source", stateStrategy: "preserve", targetDefaultsPolicy: "retain_source" });
+    const body = () => ({ targetWorldVersionId: targetVersion.value ?? "", title: title.value.trim(), characterStrategy: "preserve_source", stateStrategy: "preserve", targetDefaultsPolicy: "retain_source" });
     const warnings = () => (checked?.findings ?? []).some((finding) => finding.severity === "warning");
     const refresh = () => { commit.disabled = !checked || checked.allowed === false || (warnings() && !accept.checked); };
     const say = (text: string, error = false) => { report.replaceChildren(Object.assign(document.createElement("p"), { textContent: text })); report.dataset.state = error ? "error" : "info"; };
     const forget = () => { requests += 1; checked = null; accept.checked = false; accept.hidden = true; report.replaceChildren(); refresh(); };
 
     async function preview(): Promise<void> {
-      setFieldError(target, target.value ? "" : "Choose a world.");
+      if (!target.value && !fieldError(target)) setFieldError(target, "Choose a world.");
       setFieldError(title, title.value.trim() ? "" : "Give the copy a title.");
       const wrong = [target, title].find((control) => control.hasAttribute("aria-invalid"));
       if (wrong) { wrong.focus(); return; }
@@ -111,7 +116,25 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
       finally { check.disabled = false; refresh(); }
     }
 
-    target.addEventListener("change", () => { setFieldError(target, ""); forget(); });
+    target.addEventListener("change", async () => {
+      const worldId = target.value!;
+      setFieldError(target, "");
+      setSelectOptions(targetVersion, [{ value: "", label: "Loading versions…", disabled: true }], "");
+      targetVersion.hidden = false;
+      check.disabled = true;
+      forget();
+      try {
+        const options = versionOptions(await targets.versions(worldId));
+        if (target.value === worldId) setSelectOptions(targetVersion, options, options[0]?.value ?? "");
+      } catch (error) {
+        if (target.value !== worldId) return;
+        // The world can then be chosen again.
+        target.value = null;
+        targetVersion.hidden = true;
+        setFieldError(target, `The versions of this world could not be loaded. ${problemText(error)}`);
+      } finally { if (target.value === worldId || !target.value) check.disabled = false; }
+    });
+    targetVersion.addEventListener("change", forget);
     title.addEventListener("input", () => { if (title.value.trim()) setFieldError(title, ""); forget(); });
     accept.addEventListener("change", refresh);
     transfer.addEventListener("submit", async (event) => {

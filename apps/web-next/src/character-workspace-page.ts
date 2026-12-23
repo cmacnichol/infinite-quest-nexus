@@ -787,7 +787,8 @@ export function mountCharacterWorkspacePage(
     const generate = required<ButtonControl>(canvas, '[data-action="generate-character"]');
     const cancel = required<ButtonControl>(canvas, '[data-action="cancel-character-generation"]');
     generate.disabled = true; cancel.hidden = false;
-    const submittedPrompt = prompt;
+    const submittedPrompt = prompt, polling = new AbortController();
+    controller.signal.addEventListener("abort", () => polling.abort());
     void (async () => {
       if (state.candidate.campaignUse !== "supporting" && authoringApi && await durableCapability()) {
         if (disposed || controller.signal.aborted) return null;
@@ -798,17 +799,24 @@ export function mountCharacterWorkspacePage(
         pendingSubmission = null; beginDurable(job); return null;
       }
       if (disposed || controller.signal.aborted) return null;
-      poll(progressKey, sequence, controller.signal);
+      poll(progressKey, sequence, polling.signal);
       return generatePreview({ content: activeSession.worldContext, prompt: submittedPrompt, campaignUse: state.candidate.campaignUse, ...(activeSession.mode === "edit" ? { characterId: state.candidate.id } : {}), progressKey }, controller.signal);
     })()
       .then(async (preview) => {
         if (!preview) return;
         const { character } = preview;
         if (disposed || sequence !== generationSequence || controller.signal.aborted) return;
-        if (candidateDirty && !await confirmReplacement()) return;
-        if (disposed || sequence !== generationSequence || controller.signal.aborted) return;
+        // The character is here. Progress that goes on while the question is open would give it up as lost.
+        polling.abort();
+        if (pollTimer !== null) clearTimeout(pollTimer);
         if (completionTimer !== null) clearTimeout(completionTimer);
-        completionTimer = null;
+        pollTimer = completionTimer = null;
+        if (candidateDirty && !await confirmReplacement()) {
+          const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
+          if (status) status.textContent = "The generated character was not used. What you entered is unchanged.";
+          return;
+        }
+        if (disposed || sequence !== generationSequence || controller.signal.aborted) return;
         state = applyGeneratedCharacter(state, character);
         candidateDirty = true;
         state = { ...state, stage: "review", furthestStageIndex: STAGES.length - 1 };

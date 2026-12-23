@@ -1,4 +1,10 @@
-import { createWorldShareLink, fetchJson, setWorldCoverAsset, WorldEditorApiError } from "../world-editor-api.js";
+import { createWorldShareLink, fetchJson, setWorldCoverAsset } from "../world-editor-api.js";
+
+export type PublishedVersion = Readonly<{ id: string; versionNumber: number; releaseNotes?: string | null }>;
+
+/** Published versions to choose from, the newest first. */
+export const versionOptions = (versions: readonly PublishedVersion[]) => [...versions].sort((one, other) => other.versionNumber - one.versionNumber)
+  .map(({ id, versionNumber, releaseNotes }) => ({ value: id, label: `Version ${versionNumber}${releaseNotes ? ` · ${releaseNotes.replace(/\s+/gu, " ").slice(0, 80)}` : ""}` }));
 
 export interface WorldShare {
   readonly id: string;
@@ -42,17 +48,13 @@ export const worldApi = {
   shares: async (worldId: string) => (await send<{ shares: WorldShare[] }>("GET", worldUrl(worldId, "/share-links"))).shares,
   share: (worldId: string, worldVersionId: string) => createWorldShareLink(worldId, worldVersionId),
   revokeShare: (worldId: string, shareId: string) => send<unknown>("DELETE", worldUrl(worldId, `/share-links/${encodeURIComponent(shareId)}`)),
-  setCover: async (worldId: string, assetId: string | null) => (await setWorldCoverAsset(worldId, assetId)).assetUrl,
-  generateCover: (worldId: string, prompt: string, replace: boolean) =>
-    send<CoverJob>("POST", worldUrl(worldId, "/cover"), { prompt, size: "1024x1536", aspectRatio: "2:3", quality: "auto", outputFormat: "png", replace }),
-  /** The newest cover job. A world that never had one gets an empty answer. */
-  coverJob: async (worldId: string, signal?: AbortSignal): Promise<CoverJob | null> => {
-    try { return await send<CoverJob | null>("GET", worldUrl(worldId, "/cover-job"), undefined, signal); }
-    catch (error) {
-      if (error instanceof WorldEditorApiError && error.kind === "invalid_response") return null;
-      throw error;
-    }
-  },
+  // Every choice has its own key. Without one, the server answers an earlier choice of the same picture again and changes nothing.
+  setCover: async (worldId: string, assetId: string | null) => (await setWorldCoverAsset(worldId, assetId, crypto.randomUUID())).assetUrl,
+  /** Always a new picture. The server would otherwise return the last finished one, also after the cover was removed. */
+  generateCover: (worldId: string, prompt: string) =>
+    send<CoverJob>("POST", worldUrl(worldId, "/cover"), { prompt, size: "1024x1536", aspectRatio: "2:3", quality: "auto", outputFormat: "png", replace: true }),
+  /** The newest cover job, or null for a world that never had one. */
+  coverJob: (worldId: string, signal?: AbortSignal) => send<CoverJob | null>("GET", worldUrl(worldId, "/cover-job"), undefined, signal),
   imageJob: (jobId: string, signal?: AbortSignal) => send<CoverJob>("GET", `/api/v1/image-jobs/${encodeURIComponent(jobId)}`, undefined, signal)
 };
 

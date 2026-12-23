@@ -13,7 +13,10 @@ import type { MountedPage } from "./world-library-page";
 import { renderCampaignCosts, type CampaignCostSummary } from "./campaigns/campaign-costs";
 import { renderCampaignData } from "./campaigns/campaign-data";
 import { campaignListMarkup, mountCampaignList } from "./campaigns/campaign-list";
-import { renderCampaignWorld, type PublishedVersion } from "./campaigns/campaign-world";
+import { renderCampaignWorld } from "./campaigns/campaign-world";
+import { leaveFor } from "./navigation/leave";
+import type { PublishedVersion } from "./worlds/world-api";
+import { loadWorld } from "./world-editor-api";
 import "./campaigns/campaigns.css";
 
 const svg = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}" /></svg>`;
@@ -317,10 +320,11 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
     else if (route.section === "world-transfer") {
       const [world, response] = await Promise.all([campaignApi.general<JsonRecord>(`/api/v1/worlds/${encodeURIComponent(campaign.worldId)}`, controller.signal), campaignApi.general<JsonRecord>("/api/v1/worlds", controller.signal)]);
       if (disposed) return;
-      const targets = (Array.isArray(response.worlds) ? response.worlds : []).map(record)
+      const worlds = (Array.isArray(response.worlds) ? response.worlds : []).map(record)
         .filter((candidate) => candidate.id !== campaign!.worldId && candidate.status !== "archived" && typeof candidate.latestVersionId === "string")
-        .map((candidate) => ({ id: String(candidate.latestVersionId), label: `${String(candidate.title)} · Version ${String(candidate.latestVersionNumber)}` }));
-      target.replaceChildren(renderCampaignWorld(sectionContext(campaign), (Array.isArray(world.versions) ? world.versions : []) as PublishedVersion[], targets));
+        .map((candidate) => ({ id: String(candidate.id), title: String(candidate.title) }));
+      const versions = async (worldId: string) => (await loadWorld(worldId, controller.signal)).versions;
+      target.replaceChildren(renderCampaignWorld(sectionContext(campaign), (Array.isArray(world.versions) ? world.versions : []) as PublishedVersion[], { worlds, versions }));
     }
     else target.replaceChildren(renderCampaignData(sectionContext(campaign)));
     target.setAttribute("aria-busy", "false");
@@ -328,7 +332,7 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
   }
   const sectionContext = (current: CampaignSummary) => ({
     document: root.ownerDocument, campaign: current, message,
-    go: (path: string) => { root.ownerDocument.defaultView!.location.href = path; }
+    go: (path: string) => leaveFor(root.ownerDocument, path)
   });
   /** Costs come after the page: they add up every turn and must not hold up the title and status. */
   async function showCosts(target: HTMLElement, campaignId: string): Promise<void> {

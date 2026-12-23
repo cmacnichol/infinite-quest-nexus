@@ -150,7 +150,7 @@ describe("World Editor API boundary", () => {
   it.each([
     ["world aggregate", () => loadWorld(worldId), { id: worldId }],
     ["draft save", () => saveWorldDraft(worldId, 8, draft), { revision: "9", content: draft }],
-    ["cover selection", () => setWorldCoverAsset(worldId, "asset-1"), { assetUrl: 42 }]
+    ["cover selection", () => setWorldCoverAsset(worldId, "asset-1", "key"), { assetUrl: 42 }]
   ])("rejects a malformed successful %s response", async (_boundary, request, response) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(response)));
 
@@ -164,7 +164,7 @@ describe("World Editor API boundary", () => {
     const fetch = vi.fn().mockResolvedValue(jsonResponse({ assetUrl: "" }));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(setWorldCoverAsset(worldId, null)).resolves.toEqual({ assetUrl: "" });
+    await expect(setWorldCoverAsset(worldId, null, "key")).resolves.toEqual({ assetUrl: "" });
     const [, init] = fetch.mock.calls[0]!;
     expect(JSON.parse(String(init.body))).toEqual({ assetId: null });
   });
@@ -173,12 +173,12 @@ describe("World Editor API boundary", () => {
     const fetch = vi.fn().mockResolvedValue(jsonResponse({ assetUrl: "/api/v1/assets/asset-1" }));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(setWorldCoverAsset("world / 1", "asset-1")).resolves.toEqual({
+    await expect(setWorldCoverAsset("world / 1", "asset-1", "key")).resolves.toEqual({
       assetUrl: "/api/v1/assets/asset-1"
     });
     expect(fetch).toHaveBeenCalledWith("/api/v1/worlds/world%20%2F%201/cover-asset", {
       method: "PUT",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": "key" },
       body: JSON.stringify({ assetId: "asset-1" }),
       signal: undefined
     });

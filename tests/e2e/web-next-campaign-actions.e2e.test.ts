@@ -67,13 +67,19 @@ test("continuing in another world shows what the check found, and copies the cam
   await page.route(`**${opened.campaign}/transfer-world/preview`, route => route.fulfill({ json: { ...base, allowed: true, counts: { turns: 2 }, findings: [{ code: "x", severity: "warning", scope: "character", message: "The Observer is not in that world." }] } }));
   const sent: unknown[] = [];
   await page.route(`**${opened.campaign}/transfer-world`, route => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 201, json: { targetCampaignId: copy } }); });
-  const form = page.locator('[data-campaign-world="transfer"]'), choice = form.locator("wa-select");
+  const form = page.locator('[data-campaign-world="transfer"]'), choice = form.locator("wa-select").first(), version = form.locator("wa-select").nth(1);
+  const at = "2026-12-01T10:00:00.000Z", newest = "00000000-0000-4000-8000-000000000777";
+  const versions = [String(target.latestVersionId), newest].map((id, index) => ({ id, versionNumber: index + 1, sourceHash: null, releaseNotes: "", createdFromRevision: 1, publishedAt: at, createdAt: at, deletable: true, deletionBlockers: { currentCampaigns: 0, campaignMigrations: 0, campaignTransfers: 0, chronicleMemories: 0, modelChains: 0 }, detachments: { drafts: 0, forks: 0, imports: 0 } }));
+  await page.route(`**/api/v1/worlds/${target.id}`, route => route.fulfill({ json: { id: target.id, title: target.title, status: "active", imageUrl: "", forkedFromWorldId: null, forkedFromWorldVersionId: null, createdAt: at, updatedAt: at, draftRevision: null, draftContent: null, draftBasedOnWorldVersionId: null, draftUpdatedAt: null, versions, campaigns: [] } }));
   // Worlds are offered by name. The campaign's own world is not a target.
-  await expect(choice.locator("wa-option:not([disabled])")).toHaveText([/^\s*Fixture World 2 · Version \d+\s*$/u]);
+  await expect(choice.locator("wa-option:not([disabled])")).toHaveText([/^\s*Fixture World 2\s*$/u]);
+  await expect(version).toBeHidden();
   await press(form, "Check the other world");
   await expect(form.getByText("Choose a world.")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Other world" })).toHaveAttribute("aria-invalid", "true");
-  await chooseOption(choice, String(target.latestVersionId));
+  await chooseOption(choice, String(target.id));
+  await expect(version).toHaveJSProperty("value", newest);
+  await chooseOption(version, String(target.latestVersionId));
   await press(form, "Check the other world");
   await expect(form.getByRole("status")).toContainText("Ready to copy 2 accepted turns.");
   await expect(form.getByRole("status")).toContainText("The Observer is not in that world.");

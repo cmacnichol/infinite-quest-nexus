@@ -33,6 +33,7 @@ import { createJsonEditor } from "./worlds/json-editor.js";
 import { openCastSuggestions } from "./worlds/suggest-cast.js";
 import { worldApi as worldRequests, type WorldApi } from "./worlds/world-api.js";
 import { mountWorldCover, type WorldCover } from "./worlds/world-cover.js";
+import { reloadOnReturn } from "./navigation/leave.js";
 import { mountWorldPublishing } from "./worlds/world-publishing.js";
 import { openImageLibrary } from "./characters/image-library.js";
 import {
@@ -708,7 +709,8 @@ export function mountWorldEditorPage(
   const isSaved = (): boolean => state?.status === "saved" && pendingStructuredValidations.size === 0 && pendingJsonInputs.size === 0;
   const roster = (): PlayableCharacter[] => (state?.draft.playableCharacters ?? []).filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null);
 
-  const publishing = mountWorldPublishing(document, { api: worldApi, refresh: refreshWorld, say: (message) => { announcement.textContent = message; }, go: navigate });
+  const publishing = mountWorldPublishing(document, { api: worldApi, refresh: refreshWorld, say: (message) => { announcement.textContent = message; }, go: navigate,
+    deleted: () => { setDirtyGuard(false); reloadOnReturn(document); navigate("/app/worlds"); } });
   function updatePublishing(): void {
     if (!state || activeSection !== "publish") return;
     publishing.update({ world: { ...state.authoritativeWorld, status: authoritativeStatus ?? state.authoritativeWorld.status }, revision: state.revision, saved: isSaved(), blockers: worldPublishIssues(roster()).blocking.map((issue) => issue.message) });
@@ -1065,7 +1067,6 @@ export function mountWorldEditorPage(
     authoritativeStatus = world.status;
     cover ??= mountWorldCover(document, worldId, { api: worldApi, library: openImageLibrary });
     cover.update(world.imageUrl, world.status === "archived");
-    disposePhotoControls();
     state = createWorldEditorState(world);
     rememberSavedCharacters(state.draft);
     renderWorldContext(world);
@@ -1094,7 +1095,6 @@ export function mountWorldEditorPage(
     renderOverviewFields();
     renderSection();
     renderStatus();
-    recoverCharacterHandoffPointer();
   }
 
   function renderLoadError(error: unknown): void {
@@ -1142,7 +1142,9 @@ export function mountWorldEditorPage(
     try {
       const world = await loadWorld(worldId, controller.signal);
       if (!disposed && loadController === controller && !controller.signal.aborted) {
+        disposePhotoControls();
         adoptWorld(world);
+        recoverCharacterHandoffPointer();
         const jobId = new URLSearchParams(dependencies.creationStatusSearch ?? pageView.location?.search ?? "").get("authoringCharacter");
         if (jobId && dependencies.authoringJobsApi) {
           try {
@@ -1337,7 +1339,11 @@ export function mountWorldEditorPage(
     try {
       const result = await saveWorldDraft(worldId, expectedRevision, state.draft, controller.signal);
       if (disposed || saveController !== controller || controller.signal.aborted) return;
-      state = completeDraftSave(state, { revision: result.revision, content: result.content });
+      state = completeDraftSave(state, result);
+      renderWorldContext(state.authoritativeWorld);
+      // The save holds what a character session returned. Its older draft must not come back.
+      const returned = characterHandoffPointerStore?.read(worldId);
+      if (returned) clearCharacterHandoffPointer(returned);
       rememberSavedCharacters(state.draft);
       resetItemIdentities(state.draft);
       conflictHost.replaceChildren();
@@ -1629,6 +1635,13 @@ export function mountWorldEditorPage(
     renderStatus();
   };
 
+  /** The list was drawn again, so the button that opened a dialog is gone and cannot take the focus back. */
+  async function focusSelectedCharacter(): Promise<void> {
+    const entry = sectionContent.querySelector<HTMLElement & { updateComplete?: Promise<unknown> }>(`[data-action="select-item"][data-item-index="${selectedIndexes.get("playableCharacters")}"]`);
+    await entry?.updateComplete;
+    entry?.focus();
+  }
+
   function addSuggestedCast(characters: PlayableCharacter[]): void {
     if (!state) return;
     state = replaceWorldDraft(state, { ...state.draft, playableCharacters: [...state.draft.playableCharacters, ...characters] });
@@ -1643,7 +1656,8 @@ export function mountWorldEditorPage(
     content: () => state!.draft as unknown as WorldContent,
     suggest: (content, count, direction, signal) => castApi().suggestCastPreview({ content, count, ...(direction ? { direction } : {}) }, signal),
     expand: (content, seed, signal) => castApi().generateCharacterPreview({ content, prompt: seed.concept, seed, campaignUse: "supporting" }, signal),
-    add: addSuggestedCast
+    add: addSuggestedCast,
+    closed: (added) => { if (added) void focusSelectedCharacter(); }
   }, opener);
 
   const convertEntities = (opener: HTMLElement) => openEntityConversion(document, state!.draft, (next, count) => {
@@ -1651,8 +1665,10 @@ export function mountWorldEditorPage(
     state = replaceWorldDraft(state!, next);
     itemIdentities.get("playableCharacters")?.push(...Array.from({ length: count }, () => createItemIdentity()));
     selectedIndexes.set("playableCharacters", first);
+    rosterAvailableOpen = true;
     renderCollectionEditor();
     renderStatus();
+    void focusSelectedCharacter();
     announcement.textContent = `${count} ${count === 1 ? "entity has" : "entities have"} a character now. Save the draft to keep this.`;
   }, opener);
 

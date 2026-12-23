@@ -296,12 +296,13 @@ describe("World Editor draft state", () => {
     const state = editWorldDraft(createWorldEditorState(worldAggregateFixture), ["world", "premise"], "Changed");
     const saving = beginDraftSave(state);
     const savedContent = { ...saving.draft, world: { ...saving.draft.world, title: "Saved title" } };
-    const saved = completeDraftSave(saving, { revision: 9, content: savedContent });
+    const saved = completeDraftSave(saving, { title: "Saved title", revision: 9, content: savedContent });
 
     expect(saving.status).toBe("saving");
     expect(saved.status).toBe("saved");
     expect(saved.revision).toBe(9);
     expect(saved.draft.world.title).toBe("Saved title");
+    expect(saved.authoritativeWorld.title).toBe("Saved title");
     expect(saved.pendingRemovals).toEqual([]);
     expect(state.status).toBe("unsaved");
   });

@@ -57,7 +57,7 @@ test("a campaign that lost a character is explained before the story opens", asy
   await chooseOption(dialog.locator('[data-campaign-field="world"]'), fixture.worldVersionId);
   await chooseOption(dialog.locator('[data-campaign-field="character"]'), "mara");
   await dialog.getByRole("textbox", { name: "Campaign title" }).fill("Night watch");
-  await dialog.getByRole("button", { name: "Create and start" }).click();
+  await page.keyboard.press("Enter");
   await expect(dialog.locator(".create-campaign-status")).toContainText("Sera was left out because the name cannot be used.");
   await expect(dialog.getByRole("button", { name: "Open story" })).toBeFocused();
   await page.keyboard.press("Enter");

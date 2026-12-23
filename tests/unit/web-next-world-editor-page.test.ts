@@ -1124,6 +1124,35 @@ describe("World Editor Overview page", () => {
     expect(document.querySelector("[data-save-announcement]")!.textContent).toBe("1 character added to the draft. Save the draft to keep them.");
     expect(document.querySelector("[data-editor-state]")!.textContent).toBe("Unsaved changes");
     expect(saveWorldDraft).not.toHaveBeenCalled();
+    await settle();
+    expect((document.activeElement as HTMLElement).dataset.itemIndex).toBe(String(draft.playableCharacters.length));
+  });
+
+  it("can delete a world that was just renamed, and leaves without a question about unsaved changes", async () => {
+    const { document, root, window } = editorFixture(), navigate = vi.fn(), remove = vi.fn().mockResolvedValue(null);
+    installDialogs(document);
+    mountWorldEditorPage(root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue(world), navigate, worldApi: { ...worldApi, remove, shares: vi.fn().mockResolvedValue([]), coverJob: vi.fn().mockResolvedValue(null) },
+      saveWorldDraft: vi.fn(async (_id: string, _revision: number, content: EditableWorldDraft) => savedResponse(content))
+    });
+    await settle();
+    const title = document.querySelector<HTMLInputElement>('[name="world.title"]')!, rename = (value: string) => { title.value = value; title.dispatchEvent(new window.Event("input", { bubbles: true })); };
+    rename("The Quiet Observatory");
+    document.querySelector<HTMLElement>('[data-action="save-draft"]')!.click();
+    await settle();
+    expect(document.querySelector("h1")!.textContent).toBe("The Quiet Observatory");
+    rename("Not saved");
+    document.querySelector<HTMLElement>('[data-section-index] [data-section-target="publish"]')!.click();
+    document.querySelector<HTMLElement>('[data-action="delete-world"]')!.click();
+    const question = document.querySelector<HTMLElement>("dialog[open]")!, typed = question.querySelector<HTMLInputElement>("wa-input")!;
+    typed.value = "The Quiet Observatory";
+    typed.dispatchEvent(new window.Event("input", { bubbles: true }));
+    [...question.querySelectorAll<HTMLElement>("wa-button")].find((button) => button.textContent === "Delete world")!.click();
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith("/app/worlds"));
+    expect(remove).toHaveBeenCalledWith(worldId, "The Quiet Observatory");
+    const leaving = new window.Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(false);
   });
 
   it("edits root and world extras without exposing or mutating known schema fields", async () => {

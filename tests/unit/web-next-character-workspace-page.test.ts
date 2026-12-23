@@ -388,8 +388,34 @@ describe("Character Workspace page", () => {
     resolve({ character: { ...generatedCharacter, name: "Replacement Hero" } });
     await settle();
     expect(confirm).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(root.textContent).toContain("The generated character was not used."));
     click(document, '[data-action="continue-character"]');
     expect(document.querySelector<HTMLInputElement>('[name="candidate.name"]')?.value ?? "").toBe("Ilyra Venn");
+  });
+
+  it("keeps a finished character while the question about replacing is open", async () => {
+    vi.useFakeTimers();
+    try {
+      const { document, window, root } = fixture(), preview = deferred<{ character: PlayableCharacter }>(), answer = deferred<boolean>(), late = deferred<never>();
+      const finished = { status: "completed", phase: "completed", progressPercent: 100, message: "Ready" };
+      mountCharacterWorkspacePage(root, "opaque-key", {
+        sessionStore: store(session(generatedCharacter)), generateCharacterPreview: vi.fn(() => preview.promise), confirmGeneratedReplacement: () => answer.promise,
+        loadGenerationProgress: vi.fn().mockReturnValue(late.promise), generationPollIntervalMs: 1, generationCompletionTimeoutMs: 5
+      });
+      click(document, '[data-character-stage="method"]');
+      chooseMethod(document, window as unknown as Window, "ai");
+      input(document, window, '[data-prompt="compact"]', "Create a guide");
+      click(document, '[data-action="generate-character"]');
+      preview.resolve({ character: { ...generatedCharacter, name: "Replacement Hero" } });
+      await vi.advanceTimersByTimeAsync(1);
+      // The last progress answer comes in after the character itself.
+      late.resolve(finished as never);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(root.textContent).not.toContain("its preview did not arrive");
+      answer.resolve(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(document.querySelector("[data-character-review]")!.textContent).toContain("Replacement Hero");
+    } finally { vi.useRealTimers(); }
   });
 
   it("focuses the exact invalid field and keeps the generated ID read-only", () => {

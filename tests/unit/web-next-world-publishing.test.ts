@@ -31,7 +31,7 @@ function publishing(view: Partial<WorldPublishingView> = {}, api: Partial<WorldA
   const { document, window, browser } = page();
   const ports = {
     api: { ...worldApi, shares: vi.fn().mockResolvedValue([]), ...api }, createCampaign: vi.fn(),
-    refresh: vi.fn().mockResolvedValue(undefined), say: vi.fn(), go: vi.fn()
+    refresh: vi.fn().mockResolvedValue(undefined), say: vi.fn(), go: vi.fn(), deleted: vi.fn()
   };
   const section = mountWorldPublishing(document, ports);
   document.body.append(section.element);
@@ -142,11 +142,11 @@ describe("published versions", () => {
   });
 
   it("names what keeps a version when the server refuses to delete it", async () => {
-    const removeVersion = vi.fn().mockRejectedValue(new WorldEditorApiError("conflict", "The resource cannot be deleted while dependent records remain.", 409, { blockers: { currentCampaigns: 1 } }));
+    const removeVersion = vi.fn().mockRejectedValue(new WorldEditorApiError("conflict", "The resource cannot be deleted while dependent records remain.", 409, { code: "deletion_blocked", blockers: ["current_campaigns:1", "cast_seed_evidence:2"] }));
     const { ports, pick, confirm } = publishing({}, { removeVersion });
     pick(1, "delete");
     confirm("Delete version", "Version 1");
-    await vi.waitFor(() => expect(ports.say).toHaveBeenCalledWith("Version 1 is in use by 1 campaign and cannot be deleted."));
+    await vi.waitFor(() => expect(ports.say).toHaveBeenCalledWith("Version 1 is in use by 1 campaign, 2 records of starting casts and cannot be deleted."));
   });
 
   it("exports a version as a download", () => {
@@ -163,7 +163,7 @@ describe("share links", () => {
 
   it("shows a new link once, offers to copy it and lists what is active", async () => {
     const shares = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([share, { ...share, id: "old", expiresAt: "2020-01-01T00:00:00.000Z" }, { ...share, id: "gone", revokedAt: "2026-01-01T00:00:00.000Z" }]);
-    const { document, browser, ports, pick, button } = publishing({}, { shares, share: vi.fn().mockResolvedValue({ token: "secret", expiresAt: share.expiresAt }), revokeShare: vi.fn().mockResolvedValue(null) });
+    const { document, browser, ports, pick, button } = publishing({}, { shares, share: vi.fn().mockResolvedValue({ id: "s1", token: "secret", expiresAt: share.expiresAt }), revokeShare: vi.fn().mockResolvedValue(null) });
     await vi.waitFor(() => expect(document.querySelector(".world-share-list")!.textContent).toBe("There are no active share links."));
     expect(document.querySelector<HTMLElement>(".world-share-new")!.hidden).toBe(true);
     pick(2, "share");
@@ -181,10 +181,27 @@ describe("share links", () => {
     await vi.waitFor(() => expect(ports.say).toHaveBeenLastCalledWith("Share link copied."));
     expect(writeText).toHaveBeenCalledWith(link.value);
 
-    button("Revoke").click();
+    // Only the end of its own link takes the address away.
+    shares.mockResolvedValue([share, { ...share, id: "s2" }]);
+    pick(2, "share");
+    await vi.waitFor(() => expect(document.querySelectorAll(".world-share-list li")).toHaveLength(2));
+    shares.mockResolvedValue([share]);
+    button("Revoke", document.querySelectorAll(".world-share-list li")[1]!).click();
     await vi.waitFor(() => expect(ports.say).toHaveBeenLastCalledWith("Share link revoked."));
-    expect(ports.api.revokeShare).toHaveBeenCalledWith("world", "s1");
-    expect(document.querySelector<HTMLElement>(".world-share-new")!.hidden).toBe(true);
+    expect(ports.api.revokeShare).toHaveBeenLastCalledWith("world", "s2");
+    expect(document.querySelector<HTMLElement>(".world-share-new")!.hidden).toBe(false);
+    shares.mockResolvedValue([]);
+    button("Revoke").click();
+    await vi.waitFor(() => expect(ports.api.revokeShare).toHaveBeenLastCalledWith("world", "s1"));
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>(".world-share-new")!.hidden).toBe(true));
+    expect(link.value).toBe("");
+  });
+
+  it("reads the links again when a version is gone", async () => {
+    const shares = vi.fn().mockResolvedValueOnce([share]).mockResolvedValue([]), { document, show } = publishing({}, { shares });
+    await vi.waitFor(() => expect(document.querySelector(".world-share-list")!.textContent).toContain("Version 2"));
+    show({ world: world({ versions: [version(1)] }) });
+    await vi.waitFor(() => expect(document.querySelector(".world-share-list")!.textContent).toBe("There are no active share links."));
   });
 
   it("shows the server's reason when sharing is switched off", async () => {
@@ -203,6 +220,7 @@ describe("archiving and deleting a world", () => {
     button("Archive world").click();
     confirm("Archive world");
     await vi.waitFor(() => expect(setStatus).toHaveBeenLastCalledWith("world", "archived"));
+    await vi.waitFor(() => expect(button("Archive world").disabled).toBe(false));
     await vi.waitFor(() => expect(ports.refresh).toHaveBeenCalled());
     show({ world: world({ status: "archived", versions: [] }) });
     button("Restore world").click();
@@ -215,13 +233,21 @@ describe("archiving and deleting a world", () => {
   });
 
   it("deletes a world after its title is typed, and never one that has campaigns", async () => {
-    const remove = vi.fn().mockResolvedValue({}), { document, ports, show, button, confirm } = publishing({ world: world({ campaigns: [{ worldVersionId: "v1" }] as never }) }, { remove });
+    const refusal = new WorldEditorApiError("conflict", "The resource cannot be deleted while dependent records remain.", 409, { code: "deletion_blocked", blockers: ["active_cover_jobs:1"] });
+    const remove = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(null), { document, ports, show, button, confirm } = publishing({ world: world({ campaigns: [{ worldVersionId: "v1" }] as never }) }, { remove });
     expect(button("Delete world").disabled).toBe(true);
     expect(document.body.textContent).toContain("1 campaign plays in this world. Delete it before you delete the world.");
     show({ world: world() });
     button("Delete world").click();
+    // The question gives the focus back, so the button has to be usable while it is open.
+    expect(button("Delete world").disabled).toBe(false);
     confirm("Delete world", "Glass Observatory");
-    await vi.waitFor(() => expect(ports.go).toHaveBeenCalledWith("/app/worlds"));
+    await vi.waitFor(() => expect(ports.say).toHaveBeenCalledWith("This world is in use by 1 cover that is being generated and cannot be deleted."));
+    expect(ports.deleted).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(button("Delete world").disabled).toBe(false));
+    button("Delete world").click();
+    confirm("Delete world", "Glass Observatory");
+    await vi.waitFor(() => expect(ports.deleted).toHaveBeenCalled());
     expect(remove).toHaveBeenCalledWith("world", "Glass Observatory");
   });
 });
@@ -260,7 +286,7 @@ describe("the cover of a world", () => {
     submit();
     expect(button("choose-cover").disabled).toBe(true);
     await vi.waitFor(() => expect(status()).toBe("The new cover is ready. It is also in the image library."));
-    expect(ports.generateCover).toHaveBeenCalledWith("world", "A glass dome", true);
+    expect(ports.generateCover).toHaveBeenCalledWith("world", "A glass dome");
     expect(document.querySelector("[data-cover-art]")!.getAttribute("src")).toBe("/new");
     expect(button("choose-cover").disabled).toBe(false);
   });
@@ -297,15 +323,25 @@ it("asks for a world's share links and reads the answers without a body or with 
     .mockResolvedValueOnce(new Response(JSON.stringify({ shares: [{ id: "one" }] }), { headers: { "Content-Type": "application/json" } }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ error: "World sharing is disabled." }), { status: 404 }))
-    .mockResolvedValueOnce(new Response("", { status: 200 }));
+    .mockResolvedValueOnce(new Response("", { status: 200 }))
+    // The answer to a deletion has no content, although its status is 200.
+    .mockResolvedValueOnce(new Response("", { status: 200 }))
+    .mockImplementation(async () => new Response(JSON.stringify({ assetUrl: "/one" })));
   vi.stubGlobal("fetch", fetch);
   try {
     expect(await worldApi.shares("a/b")).toEqual([{ id: "one" }]);
     expect(await worldApi.revokeShare("a/b", "one")).toBeNull();
     await expect(worldApi.shares("a/b")).rejects.toThrow("World sharing is disabled.");
     expect(await worldApi.coverJob("a/b")).toBeNull();
-    expect(fetch.mock.calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
-      "GET /api/v1/worlds/a%2Fb/share-links", "DELETE /api/v1/worlds/a%2Fb/share-links/one", "GET /api/v1/worlds/a%2Fb/share-links", "GET /api/v1/worlds/a%2Fb/cover-job"
+    expect(await worldApi.remove("a/b", "Glass")).toBeNull();
+    // The same picture can be chosen again after another one, so every choice needs its own key.
+    expect([await worldApi.setCover("a", "one"), await worldApi.setCover("a", "one")]).toEqual(["/one", "/one"]);
+    const keys = fetch.mock.calls.slice(-2).map(([, init]) => init.headers["Idempotency-Key"] as string);
+    expect(new Set(keys.filter(Boolean)).size).toBe(2);
+    await worldApi.generateCover("a", "A dome");
+    expect(JSON.parse(fetch.mock.calls.at(-1)![1].body as string)).toMatchObject({ prompt: "A dome", replace: true });
+    expect(fetch.mock.calls.slice(0, 5).map(([url, init]) => `${init.method} ${url}`)).toEqual([
+      "GET /api/v1/worlds/a%2Fb/share-links", "DELETE /api/v1/worlds/a%2Fb/share-links/one", "GET /api/v1/worlds/a%2Fb/share-links", "GET /api/v1/worlds/a%2Fb/cover-job", "DELETE /api/v1/worlds/a%2Fb"
     ]);
   } finally { vi.unstubAllGlobals(); }
 });

@@ -74,7 +74,8 @@ export {
   createBrowserDelayScheduler
 } from "./platform/delay.js";
 export {
-  createBrowserIdFactory
+  createBrowserIdFactory,
+  uuidFromSecureRandomBytes
 } from "./platform/ids.js";
 export {
   createDocumentVisibilitySource

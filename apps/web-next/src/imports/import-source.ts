@@ -15,8 +15,11 @@ export type RecognizedText =
   /** The server tells the formats of the other services apart. */
   | { readonly type: "external"; readonly sourceKind: SourceKind };
 
-/** A name that only a backup from this application has. Everything in it is read by the server. */
-export const mayBeArchive = (source: Pick<ImportSource, "file" | "name">): boolean => source.file !== null && /\.(?:zip|story)$/iu.test(source.name);
+/** A campaign backup is a zip file, whatever its name says. Only the server reads what is in it. */
+export async function isZip(file: File): Promise<boolean> {
+  const [first, second] = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  return first === 0x50 && second === 0x4b;
+}
 
 /** JSON, also between the marks that a chat puts around code. */
 function parseJson(text: string): Record<string, unknown> | null {
@@ -29,7 +32,9 @@ function parseJson(text: string): Record<string, unknown> | null {
 
 export function recognizeText({ kind, text }: Pick<ImportSource, "kind" | "text">): RecognizedText {
   if (!text.trim()) throw new Error("There is no text in it.");
+  if (text.includes("\0")) throw new Error("This file has no text that can be read.");
   if (kind !== "auto") return { type: "external", sourceKind: kind };
+  if (/--\s*Turn\s+\d+\s*--/iu.test(text)) return { type: "external", sourceKind: "story_text" };
   const parsed = parseJson(text);
   if (!parsed) {
     if (/^\s*\{\s*"/u.test(text)) throw new Error("This looks like JSON, but it cannot be read. A part may be missing at the end.");

@@ -149,8 +149,11 @@ wa-dropdown > [slot="trigger"] {
   min-height: var(--control-min-height);
 }
 
+/* A field grows with its text, but never so far that the rest of the page is out of reach. */
 wa-textarea::part(textarea) {
   min-height: var(--control-min-height);
+  max-height: 70dvh;
+  overflow-y: auto;
 }
 
 /* `createRadioGroup` explains a choice below its name. */

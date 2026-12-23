@@ -5,6 +5,7 @@ import {
 import { createCampaignCastApi, createNexusApiClient, createNoopSessionPort, type NexusApiClient } from "@infinite-quest/client-web";
 import type { CastNarratorState } from "@infinite-quest/contracts";
 import { campaignEditorPath } from "../campaign-editor-model.js";
+import { leaveFor } from "../navigation/leave.js";
 import { storyPlayerPath } from "../story-route.js";
 import { loadUserProfile } from "../user-profile-api.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
@@ -42,7 +43,7 @@ export function createCampaignPorts(document: Document): CreateCampaignPorts {
     },
     defaultPlayMode: async (signal) => (await loadUserProfile(signal)).settings.defaultTurnControlStyle,
     narratorState: async (campaignId) => (await createCampaignCastApi().workspaceStatus(campaignId)).narratorState,
-    go: (path) => { document.defaultView!.location.href = path; }
+    go: (path) => leaveFor(document, path)
   };
 }
 
@@ -225,7 +226,9 @@ export function openCreateCampaign(document: Document, versions: readonly Campai
     story.focus();
   }
 
-  form.addEventListener("submit", (event) => { event.preventDefault(); void submit(true); });
+  form.addEventListener("submit", (event) => event.preventDefault());
+  // The buttons are in the footer of the dialog, so Enter reaches none of them by itself.
+  title.addEventListener("keydown", (event) => { const { key, isComposing } = event as KeyboardEvent; if (key === "Enter" && !isComposing) { event.preventDefault(); void submit(true); } });
   title.addEventListener("input", () => { touched = true; if (title.value.trim()) setFieldError(title, ""); });
   world.addEventListener("change", () => { touched = true; void loadCharacters(); });
   character.addEventListener("change", () => { touched = true; setFieldError(character, ""); cast.setMainCharacter(character.value ?? ""); });

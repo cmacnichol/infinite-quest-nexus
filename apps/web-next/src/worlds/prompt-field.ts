@@ -1,4 +1,4 @@
-import { createButton, createField, readCursor, type FieldControl } from "../ui/controls.js";
+import { createButton, createField, readCursor, restoreCursor, type FieldControl } from "../ui/controls.js";
 import { mountDialog } from "../ui/dialog.js";
 import "./prompt-field.css";
 
@@ -43,10 +43,15 @@ export function mountPromptField(document: Document, options: PromptFieldOptions
       catch { announce("The browser did not allow copying. Select the text and copy it with the keyboard."); }
     } });
     const paste = createButton(document, "Paste", { kind: "quiet", onClick: async () => {
-      const cursor = readCursor(field), start = cursor?.start ?? value.length, end = cursor?.end ?? start;
+      const cursor = readCursor(field), start = cursor?.start ?? value.length, end = cursor?.end ?? start, focused = document.activeElement;
       try {
         const pasted = await options.read();
         change(`${field.value.slice(0, start)}${pasted}${field.value.slice(end)}`);
+        // The player may have gone on to something else while the browser asked for permission.
+        if (document.activeElement !== focused) { announce("The text is pasted."); return; }
+        await (field as { updateComplete?: Promise<unknown> }).updateComplete;
+        field.focus();
+        restoreCursor(field, { start: start + pasted.length, end: start + pasted.length, direction: undefined, scrollTop: cursor?.scrollTop ?? 0 });
         announce("The text is pasted.");
       } catch { announce("The browser did not allow pasting. Paste into the field with the keyboard."); }
     } });
