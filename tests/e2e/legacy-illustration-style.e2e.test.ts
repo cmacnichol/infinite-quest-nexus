@@ -68,7 +68,7 @@ async function openIllustrationSettings(page: Page) {
   await expect(page.locator("#campaignTabIllustrations")).toBeEnabled();
   await page.locator("#campaignTabIllustrations").click();
   await page.locator('#campaignPanelIllustrations a[data-campaign-settings-group]').click();
-  await expect(page.getByLabel("Art style",{exact:true})).toHaveValue("Ink and watercolor storybook, muted palette");
+  await expect(page.getByRole("textbox", { name: "Art style", exact: true })).toHaveValue("Ink and watercolor storybook, muted palette");
 }
 
 test("illustrating earlier turns shows the number of paid requests and queues nothing until confirmed", async ({ page }) => {
@@ -107,12 +107,11 @@ test("legacy illustration settings edit the art style and exclusions and send bo
   const api = await installApi(page);
   await page.setViewportSize({ width: 1440, height: 1100 });
   await openIllustrationSettings(page);
-  await expect(page.locator("#illustrations")).toBeVisible();
-  await expect(page.getByLabel("Exclude from images")).toHaveValue("text, captions, watermark");
+  await expect(page.getByRole("textbox", { name: "Keep out of pictures", exact: true })).toHaveValue("text, captions, watermark");
 
-  await page.getByLabel("Exclude from images").fill("text, captions, watermark, picture frame");
-  await captureEvidence(page.locator("#illustrations"), { path: `${screenshots}/legacy-illustration-style-desktop.png` });
-  await page.getByRole("button",{name:"Save illustration settings"}).click();
+  await page.getByRole("textbox", { name: "Keep out of pictures", exact: true }).fill("text, captions, watermark, picture frame");
+  await captureEvidence(page.locator("#campaign-section"), { path: `${screenshots}/legacy-illustration-style-desktop.png` });
+  await page.getByRole("button",{name:"Save picture settings"}).click();
 
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.writes[0]).toMatchObject({
@@ -121,14 +120,14 @@ test("legacy illustration settings edit the art style and exclusions and send bo
   });
 
   await page.reload();
-  await expect(page.getByLabel("Exclude from images")).toHaveValue("text, captions, watermark, picture frame");
+  await expect(page.getByRole("textbox", { name: "Keep out of pictures", exact: true })).toHaveValue("text, captions, watermark, picture frame");
 });
 
 test("legacy illustration style settings fit a phone-width panel", async ({ page }) => {
   await installApi(page);
   await page.setViewportSize({ width: 390, height: 900 });
   await openIllustrationSettings(page);
-  const group = page.locator("#illustrations");
+  const group = page.locator("#campaign-section");
   await group.scrollIntoViewIfNeeded();
   const box = await group.boundingBox();
   expect(box!.width).toBeLessThanOrEqual(390);

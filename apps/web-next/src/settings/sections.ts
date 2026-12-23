@@ -27,10 +27,10 @@ export function parseSettingsRoute(url: URL): SettingsRoute | null {
   return { section: known && known !== "transfer" ? known : "providers" };
 }
 
-/** What the groups of the former campaign settings became. */
-const FORMER_GROUPS: Readonly<Record<string, readonly [section: CampaignSection, hash?: string]>> = {
-  story: ["story"], memory: ["story", "#memory"], assignments: ["story"], characters: ["characters"], chronicle: ["chronicle"], illustrations: ["illustrations"]
-};
+/** What the groups of the former campaign settings became. All others are on the Story page. */
+const FORMER_GROUPS = new Map<string, readonly [section: CampaignSection, hash?: string]>([
+  ["memory", ["story", "#memory"]], ["characters", ["characters"]], ["chronicle", ["chronicle"]], ["illustrations", ["illustrations"]]
+]);
 
 /** The settings of a campaign were once a part of Settings. Links to them lead to the page of that campaign. */
 export function movedSettingsPath(url: URL): string | null {
@@ -39,7 +39,7 @@ export function movedSettingsPath(url: URL): string | null {
   if (section === "transfer") return settingsPath("transfer");
   if (section !== "campaign" && !prompts) return null;
   if (!campaignId || !UUID.test(campaignId)) return campaignEditorPath();
-  const [target, hash = ""]: readonly [CampaignSection, string?] = prompts ? ["prompts"] : FORMER_GROUPS[url.hash.slice(1)] ?? ["story"];
+  const [target, hash = ""]: readonly [CampaignSection, string?] = prompts ? ["prompts"] : FORMER_GROUPS.get(url.hash.slice(1)) ?? ["story"];
   const query = new URLSearchParams(), prompt = url.searchParams.get("prompt"), returnTo = safeReturnTo(url.searchParams.get("returnTo"));
   if (prompts && prompt) query.set("prompt", prompt);
   if (returnTo) query.set("returnTo", returnTo);

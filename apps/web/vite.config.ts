@@ -1,3 +1,4 @@
+import { Agent } from "node:http";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
@@ -5,8 +6,9 @@ export default defineConfig({
   base: "/nexus/",
   publicDir: "public",
   // Playwright serves the two clients on separate ports. Match their shared production origin.
+  // Without an agent the proxy opens two connections for every file, and a long test run uses up all ports of the computer.
   ...(process.env.PLAYWRIGHT_WEB_NEXT_PORT ? {server: {proxy: {
-    "/app": `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_WEB_NEXT_PORT)}`
+    "/app": {target: `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_WEB_NEXT_PORT)}`, agent: new Agent({keepAlive: true})}
   }}} : {}),
   plugins: [{
     name: "legacy-management-development-entry",

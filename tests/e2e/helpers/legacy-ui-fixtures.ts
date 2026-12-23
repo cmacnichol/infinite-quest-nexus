@@ -122,6 +122,7 @@ export function legacyUiFixture(options: LegacyUiFixtureOptions = {}): LegacyUiF
   }));
   const syncStatus = {
     ...base.syncStatus,
+    id: campaignId,
     campaign: {
       ...base.syncStatus.campaign,
       id: campaignId,

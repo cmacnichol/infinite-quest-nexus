@@ -9,6 +9,8 @@ const legacy = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"
 const folder = "test-results/review-assets/settings-panel";
 const fixture = quietLeafApiPayloads();
 const template = { ...PROMPT_TEMPLATE_CATALOG.story_system, effectiveSource: "shipped", effectiveContent: "Fixture instructions." };
+const instructions = (page: Page) => page.getByRole("textbox", {name:"Instructions"});
+const promptStatus = (page: Page) => page.locator(".prompt-editor-status");
 async function selectCustomModel(page: Page, model: string) {
   await page.locator("#providerDefaultModel").click();
   await expect(page.locator("#providerModelFilter input")).toBeFocused();
@@ -107,37 +109,36 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     expect(requests.some(path=>path.includes("/settings/instance"))).toBe(false);
   });
 }
-test("authorizes campaign prompt selection, validates and previews on demand", async ({page}) => {
-  const {requests,writes} = await api(page);
-  const foreign = "99999999-9999-4999-8999-999999999999";
-  await page.goto(base + "/app/settings?section=prompts&campaignId="+foreign);
-  await expect(page.locator("#promptLibraryStatus")).toContainText("Select a campaign");
+test("a campaign has prompts of its own, which are checked before they are sent and previewed on demand", async ({page}) => {
+  const {requests,writes} = await api(page), foreign = "99999999-9999-4999-8999-999999999999", campaign = `/app/campaigns/${fixture.campaignId}/prompts`;
+  await page.goto(`${base}/app/campaigns/${foreign}/prompts`);
+  await expect(page.getByRole("heading",{name:"This campaign could not be loaded"})).toBeVisible();
   expect(requests.some(path=>path.includes(foreign))).toBe(false);
-  await page.locator("#promptLibraryCampaign").selectOption(fixture.campaignId);
-  await expect(page.locator("#promptLibraryContent")).toHaveValue(template.effectiveContent);
+  await page.goto(`${base}/app/settings?section=prompts&campaignId=${fixture.campaignId}`);
+  await expect(page).toHaveURL(base + campaign);
+  await expect(instructions(page)).toHaveValue(template.effectiveContent);
   expect(requests.some(path=>path.includes("/preview"))).toBe(false);
-  await page.locator("#promptLibraryPreview").click();
-  await expect(page.locator("#promptLibraryPreviewContent")).toContainText("<unsafe-preview>");
+  await page.getByRole("button",{name:"Preview sample request"}).click();
+  const sample = page.getByRole("region",{name:"Sample request"});
+  await expect(sample).toContainText("<unsafe-preview>");
   await expect(page.locator("unsafe-preview")).toHaveCount(0);
-  await page.locator("#promptLibraryContent").fill("{{unknown_variable}}");
+  await instructions(page).fill("{{unknown_variable}}");
   await page.getByRole("button",{name:"Save prompt"}).click();
-  await expect(page.locator("#promptLibraryStatus")).toContainText("Unknown prompt variables");
+  await expect(promptStatus(page)).toHaveText("Unknown prompt variables: {{unknown_variable}}.");
   expect(writes).toHaveLength(0);
-  await page.locator("#promptLibraryContent").fill("Campaign-scoped instructions.");
+  await instructions(page).fill("Campaign-scoped instructions.");
   await page.getByRole("button",{name:"Save prompt"}).click();
   await expect.poll(()=>writes.length).toBe(1);
-  expect(writes[0]).toMatchObject({scope:"campaign",campaignId:fixture.campaignId});
+  expect(writes[0]).toEqual({key:template.key,scope:"campaign",campaignId:fixture.campaignId,content:"Campaign-scoped instructions."});
   await captureEvidence(page, {path:`${folder}/prompts-campaign.png`,fullPage:true});
-  await page.evaluate(() => window.dispatchEvent(new Event("app-identity-changed")));
-  await expect(page.locator("#promptLibraryContent")).toHaveCount(0);
 });
 test("legacy bookmarks retain the section and campaign", async ({page}) => {
   await api(page);
   await page.goto(legacy+"/nexus/index.html#providers");
   await expect(page.getByRole("button",{name:"New provider profile"})).toBeVisible();
   await page.goto(legacy+"/nexus/index.html#prompt-library?campaignId="+fixture.campaignId);
-  await expect(page.locator("#promptLibraryCampaign")).toHaveValue(fixture.campaignId);
-  await expect(page.locator("#promptLibraryContent")).toHaveValue(template.effectiveContent);
+  await expect(page).toHaveURL(new RegExp(`/app/campaigns/${fixture.campaignId}/prompts$`,"u"));
+  await expect(instructions(page)).toHaveValue(template.effectiveContent);
 });
 
 test("keeps User Profile usable with blocked device storage and cancels the active owner's save", async ({page}) => {
@@ -398,75 +399,80 @@ test("prompt search and a delayed save keep the newer draft", async ({page}) => 
     await route.fulfill({json:{library:{templates:[{...template,effectiveContent:"Saved version"}]}}});
   });
   await page.goto(base + "/app/settings?section=prompts");
-  const content = page.locator("#promptLibraryContent");
+  const content = instructions(page);
   await expect(content).toHaveValue(template.effectiveContent);
   await content.fill("Saved version");
-  await page.locator("#promptLibraryFilter").fill("Story");
+  await page.getByRole("searchbox",{name:"Find a prompt"}).fill("nothing like this");
+  await expect(page.getByText("No prompt fits this search.")).toBeVisible();
+  await page.getByRole("searchbox",{name:"Find a prompt"}).fill("Story");
+  await expect(page.getByRole("navigation",{name:"Prompts"}).getByRole("link")).toHaveCount(1);
   await expect(content).toHaveValue("Saved version");
   await page.getByRole("button",{name:"Save prompt"}).click();
   await expect.poll(()=>started).toBe(true);
   await content.fill("Newer draft");
   release();
-  await expect(page.locator("#promptLibraryStatus")).toContainText("saved");
+  await expect(promptStatus(page)).toHaveText("Prompt saved. You have further unsaved changes.");
   await expect(content).toHaveValue("Newer draft");
-  await expect(page.locator("#promptLibraryDiscard")).toBeVisible();
-  await page.locator("#promptLibraryDiscard").click();
+  await page.getByRole("button",{name:"Discard edits"}).click();
   await expect(content).toHaveValue("Saved version");
 });
-test("invalid or empty campaign links require an owned campaign", async ({page}) => {
+test("old prompt links without a campaign lead to the campaigns", async ({page}) => {
   const {requests,writes} = await api(page);
   for (const invalid of ["","bad-id"]) {
     await page.goto(base + "/app/settings?section=prompts&campaignId="+invalid);
-    await expect(page.locator("#promptLibraryScope")).toHaveValue("campaign");
-    await expect(page.locator("#promptLibraryStatus")).toContainText("Select a campaign");
-    await expect(page.getByRole("button",{name:"Save prompt"})).toBeHidden();
+    await expect(page).toHaveURL(base + "/app/campaigns");
+    await expect(page.getByRole("button",{name:"Save prompt"})).toHaveCount(0);
   }
-  expect(requests).not.toContain("GET /api/v1/prompt-library");
+  expect(requests.some(path=>path.includes("prompt-library"))).toBe(false);
   expect(writes).toHaveLength(0);
 });
-test("stalled optional identity at the app entry still opens World Library", async ({page}) => {
+test("stalled optional identity at the app entry still opens Home", async ({page}) => {
   await api(page);
   let release!: () => void;
   const held = new Promise<void>(resolve => {release=resolve;});
   await page.route("**/api/v1/session", async route => {await held; await route.fulfill({json:fixture.session}).catch(()=>undefined);});
   try {
     await page.goto(base + "/app/");
-    await expect(page.getByRole("heading",{name:"World Library",exact:true})).toBeVisible({timeout:5000});
+    await expect(page.getByRole("heading",{name:"Home",exact:true})).toBeVisible({timeout:5000});
   } finally { release(); }
   await expect(page).toHaveURL(/\/app\/?$/);
 });
-for (const switchPrompt of [false, true]) {
-  test(`delayed reset retains edits to ${switchPrompt ? "another" : "the same"} prompt`, async ({page}) => {
-    await api(page);
-    const override = {...template, effectiveSource: "application", effectiveContent: "Saved override."};
-    const other = {...PROMPT_TEMPLATE_CATALOG.story_recovery_schema, effectiveSource: "shipped", effectiveContent: "Other prompt."};
-    await page.route("**/api/v1/prompt-library", route => route.fulfill({json:{templates:[override, other]}}));
-    let release!: () => void;
-    const held = new Promise<void>(resolve => {release = resolve;});
-    let started = false;
-    await page.route("**/api/v1/prompt-library/overrides", async route => {
-      started = true;
-      await held;
-      await route.fulfill({json:{library:{templates:[template, other]}}});
-    });
-    await page.goto(base + "/app/settings?section=prompts");
-    const content = page.locator("#promptLibraryContent");
-    await expect(content).toHaveValue(override.effectiveContent);
-    await page.locator("#promptLibraryReset").click();
-    try {
-      await expect.poll(() => started).toBe(true);
-      if (switchPrompt) await page.locator(`[data-prompt-key="${other.key}"]`).click();
-      await content.fill("Keep this newer draft.");
-      await expect(page.getByRole("button", {name:"Save prompt"})).toBeDisabled();
-      await expect(page.locator("#promptLibraryResetCampaigns")).toBeDisabled();
-    } finally { release(); }
-    await expect(page.getByRole("button", {name:"Save prompt"})).toBeEnabled();
-    await expect(content).toHaveValue("Keep this newer draft.");
-    if (switchPrompt) await captureEvidence(page, {path:`${folder}/retained-prompt-draft.png`});
-    await page.locator("#promptLibraryDiscard").click();
-    await expect(content).toHaveValue(switchPrompt ? other.effectiveContent : template.effectiveContent);
-    if (switchPrompt) await page.locator(`[data-prompt-key="${template.key}"]`).click();
-    await expect(content).toHaveValue(template.effectiveContent);
-    await expect(page.locator("#promptLibraryReset")).toBeDisabled();
+test("a delayed reset keeps what was typed in the meantime", async ({page}) => {
+  await api(page);
+  const override = {...template, effectiveSource: "application", effectiveContent: "Saved override."};
+  const other = {...PROMPT_TEMPLATE_CATALOG.story_recovery_schema, effectiveSource: "shipped", effectiveContent: "Other prompt."};
+  await page.route("**/api/v1/prompt-library", route => route.fulfill({json:{templates:[override, other]}}));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  let started = false;
+  await page.route("**/api/v1/prompt-library/overrides", async route => {
+    started = true;
+    await held;
+    await route.fulfill({json:{library:{templates:[template, other]}}});
   });
-}
+  await page.goto(base + "/app/settings?section=prompts");
+  const content = instructions(page), save = page.getByRole("button", {name:"Save prompt"}), restore = page.getByRole("button", {name:"Restore shipped default"}), question = page.locator("dialog.confirm-action");
+  await expect(content).toHaveValue(override.effectiveContent);
+  await restore.click();
+  await question.getByRole("button", {name:"Restore",exact:true}).click();
+  try {
+    await expect.poll(() => started).toBe(true);
+    await content.fill("Keep this newer draft.");
+    await expect(save).toBeDisabled();
+    await expect(page.getByRole("button", {name:"Reset all campaigns to my default"})).toBeDisabled();
+  } finally { release(); }
+  await expect(save).toBeEnabled();
+  await expect(content).toHaveValue("Keep this newer draft.");
+  // Another prompt is opened only after the question about the unsaved text.
+  const link = page.locator(`[data-prompt-key="${other.key}"]`);
+  await link.click();
+  await captureEvidence(page, {path:`${folder}/retained-prompt-draft.png`});
+  await question.getByRole("button", {name:"Cancel",exact:true}).click();
+  await expect(content).toHaveValue("Keep this newer draft.");
+  await link.click();
+  await question.getByRole("button", {name:/^Discard/}).click();
+  await expect(content).toHaveValue(other.effectiveContent);
+  await page.locator(`[data-prompt-key="${template.key}"]`).click();
+  await expect(content).toHaveValue(template.effectiveContent);
+  await expect(restore).toBeDisabled();
+});

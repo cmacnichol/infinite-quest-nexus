@@ -27,7 +27,7 @@
 .model-field > p { margin: 0; color: var(--text-secondary); }
 .model-field > p:empty { display: none; }
 .embedding-model-notice { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; padding: 0.75rem 1rem; background: var(--accent-soft); }
-.embedding-model-notice[hidden] { display: none; }
+.embedding-model-notice:empty { display: none; }
 .embedding-model-notice p { flex: 1 1 18rem; margin: 0; overflow-wrap: anywhere; }
 
 .campaign-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 1.25rem; margin: 0; }
@@ -47,13 +47,11 @@
 .campaign-report :is(h4, h5, p) { margin: 0; }
 .campaign-report > p { max-width: 65ch; }
 .campaign-report summary { width: fit-content; padding-block: 0.5rem; color: var(--text-secondary); cursor: pointer; }
-.campaign-report pre { max-height: 28rem; margin: 0; padding: 1rem; overflow: auto; border: 1px solid var(--rule); background: var(--surface-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .story-plan-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 2rem; }
 .story-plan-comparison article { display: grid; align-content: start; gap: 0.75rem; min-width: 0; }
 .story-cache { display: grid; gap: 0.25rem; }
 .retrieval-memories { display: grid; gap: 1rem; margin: 0; padding: 0; list-style: none; }
 .retrieval-memories > li { display: grid; gap: 0.25rem; padding-top: 1rem; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
-.retrieval-memories small { color: var(--text-secondary); }
 
 .turn-ledger { display: grid; border-top: 1px solid var(--rule); }
 .turn-ledger:empty { display: none; }

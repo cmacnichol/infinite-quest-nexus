@@ -12,7 +12,6 @@ export interface SettingsForm<V extends Values> {
   inherit(key: keyof V, change: () => void): void;
   /** Keeps Save away while something else needs the saved settings. */
   hold(held: boolean): void;
-  say(text: string): void;
 }
 
 /** A `details` with fields that few players need. It opens when one of them has a mistake. */
@@ -92,7 +91,7 @@ export function createSettingsForm<V extends Values>(document: Document, options
   });
   update();
   return {
-    element, settle, say,
+    element, settle,
     inherit: (key, change) => { if (options.read()[key] === saved[key]) settle(key, change); },
     hold(next) { held = next; update(); }
   };

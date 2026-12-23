@@ -1357,7 +1357,7 @@ describe("World Creation authoritative creation", () => {
     state = editCreationDraft(state, ["entities"], [{ id: "city", name: "Glass City", type: "place", description: "It follows the star." }]);
     state = editCreationDraft(state, ["relationships"], [{ source: "city", target: "star" }]);
     state = editCreationDraft(state, ["rpgStats"], [{ name: "Resolve", value: 3 }]);
-    state = editCreationDraft(state, ["defaultTriggers"], [{ name: "Dusk" }]);
+    state = editCreationDraft(state, ["defaultTriggers"], [{ name: "Dusk", value: "4" }]);
     state = editCreationDraft(state, ["eventTriggers"], [{ name: "Alarm", condition: "The star sets.", effect: "The gates close." }]);
     state = editCreationDraft(state, ["assets"], [{ id: "atlas-map" }]);
     state = editCreationDraft(state, ["defaults"], { difficulty: "heroic" });
@@ -1377,7 +1377,7 @@ describe("World Creation authoritative creation", () => {
     expect(document.querySelector('[data-review-provenance]')?.textContent).toContain("AI-assisted");
     expect([...document.querySelectorAll(".draft-summary dt, .draft-summary dd")].map((part) => part.textContent)).toEqual(["Title", "Glass Atlas", "Genre", "Science fantasy", "Premise", "A city follows a migrating star."]);
     expect([...document.querySelectorAll(".draft-summary details")].map((part) => [...part.children].map((child) => child.textContent))).toEqual([
-      ["Entities (1)", "Glass City (place) — It follows the star."], ["Relationships (1)", "Glass City → star"], ["Stats (1)", "Resolve (3)"], ["Default trackers (1)", "Dusk"],
+      ["Entities (1)", "Glass City (place) — It follows the star."], ["Relationships (1)", "Glass City → star"], ["Stats (1)", "Resolve (3)"], ["Default trackers (1)", "Dusk (4)"],
       ["Event triggers (1)", "Alarm — The star sets. → The gates close."], ["Assets (1)", "atlas-map"], ["Defaults (1)", "difficulty: heroic"]
     ]);
     expect(document.querySelector<HTMLButtonElement>('[data-action="create-world"]')?.disabled).toBe(false);

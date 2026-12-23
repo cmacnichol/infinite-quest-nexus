@@ -17,7 +17,7 @@ import type { MountedPage } from "../world-library-page.js";
 import { installArtworkFallback, safeArtworkUrl } from "../world-library.js";
 import "./home.css";
 
-const RECENT = 5;
+const RECENT = 5, HINT_WAIT_MS = 3000;
 
 /** What all of the player's worlds and campaigns add up to. */
 export interface LibraryFigures {
@@ -72,7 +72,9 @@ export function mountHomePage(root: HTMLElement, options: Partial<HomePorts> = {
   };
   const worlds = once(() => ports.worlds(signal));
   const campaigns = once(async () => {
-    const [all, last] = await Promise.all([ports.campaigns(signal), ports.lastRead(signal).catch(() => null)]);
+    // Which story was read last is only a hint. The campaigns do not wait long for it.
+    const hint = Promise.race([ports.lastRead(signal).catch(() => null), new Promise<null>((resolve) => { view.setTimeout(() => resolve(null), HINT_WAIT_MS); })]);
+    const [all, last] = await Promise.all([ports.campaigns(signal), hint]);
     const active = filterSortCampaigns(all), next = nextStory(last, active);
     return { all, next, others: active.filter((campaign) => campaign !== next) };
   });

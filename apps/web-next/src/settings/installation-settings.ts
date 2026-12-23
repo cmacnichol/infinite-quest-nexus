@@ -76,8 +76,7 @@ export function mountInstallationSettings(root: HTMLElement, { section, api, met
         update();
       } catch (error) {
         problems = [`${label}: ${error instanceof Error ? error.message : "Invalid value."}`];
-        render();
-        root.querySelector<HTMLElement>(".settings-validation")?.focus();
+        render(".settings-validation");
       }
     };
     let control: HTMLElement;
@@ -160,7 +159,7 @@ export function mountInstallationSettings(root: HTMLElement, { section, api, met
     why.dataset.focus = "reason";
     save = createButton(document, "", { kind: "primary", onClick: () => {
       if (save.disabled) return;
-      if (!reason.trim()) { problems = [MISSING_REASON]; render(); root.querySelector<HTMLElement>(".settings-validation")?.focus(); return; }
+      if (!reason.trim()) { problems = [MISSING_REASON]; render(".settings-validation"); return; }
       if (!review && (section === "sharing" || section === "performance")) { review = true; render(); root.querySelector<HTMLElement>(".settings-review")?.focus(); return; }
       review = false;
       void session.save(keys, reason);
@@ -200,7 +199,8 @@ export function mountInstallationSettings(root: HTMLElement, { section, api, met
     return parts;
   }
 
-  function render(): void {
+  /** `next` gets the focus. Without it, the control that has the focus gets it again. */
+  function render(next?: string): void {
     if (disposed) return;
     const focus = (document.activeElement as HTMLElement | null)?.dataset?.focus, state = session.state, parts: Node[] = [];
     typing = false;
@@ -220,7 +220,7 @@ export function mountInstallationSettings(root: HTMLElement, { section, api, met
       else parts.push(text("p", state.busy ? "Loading installation settings…" : "Installation values are unavailable."));
     }
     root.replaceChildren(...parts);
-    const again = focus ? root.querySelector<HTMLElement>(`[data-focus="${focus}"]`) : null;
+    const selector = next ?? (focus && `[data-focus="${focus}"]`), again = selector ? root.querySelector<HTMLElement>(selector) : null;
     if (again) void focusWhenReady(again);
   }
 

@@ -29,11 +29,12 @@ try {
     assert.ok(process.env.SETTINGS_PROOF_DIRECT_HTTP);
     assert.equal((await context.request.get(`${process.env.SETTINGS_PROOF_DIRECT_HTTP}/api/v1/settings/operator-session`)).status(), 403);
   }
-  const level = page.getByLabel("Log level", { exact: true });
+  const level = page.getByRole("combobox", { name: "Log level", exact: true });
   await level.waitFor();
   const before = await page.evaluate(async () => (await fetch('/api/v1/settings/instance')).json());
   const desired = before.requested.logLevel === "debug" ? "info" : "debug";
-  await level.selectOption(desired);
+  await level.click();
+  await page.getByRole("option", { name: desired, exact: true }).click();
   await page.getByLabel("Reason for this change").fill("Disposable Docker verification");
   await page.getByRole("button", { name: "Save section", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "Saved — restart required" }).waitFor();

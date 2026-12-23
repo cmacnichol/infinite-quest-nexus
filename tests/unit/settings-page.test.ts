@@ -10,7 +10,7 @@ it("opens only the sections that Settings has, and Providers without one", () =>
 });
 it.each([
   [`section=campaign&campaignId=${id}`, `/app/campaigns/${id}/story`], [`section=campaign&campaignId=${id}#memory`, `/app/campaigns/${id}/story#memory`], [`section=campaign&campaignId=${id}#assignments`, `/app/campaigns/${id}/story`],
-  [`section=campaign&campaignId=${id}#chronicle`, `/app/campaigns/${id}/chronicle`], [`section=campaign&campaignId=${id}#unknown`, `/app/campaigns/${id}/story`],
+  [`section=campaign&campaignId=${id}#chronicle`, `/app/campaigns/${id}/chronicle`], [`section=campaign&campaignId=${id}#unknown`, `/app/campaigns/${id}/story`], [`section=campaign&campaignId=${id}#constructor`, `/app/campaigns/${id}/story`],
   [`section=campaign&campaignId=${id}&returnTo=${encodeURIComponent(story)}#characters`, `/app/campaigns/${id}/characters?${new URLSearchParams({ returnTo: story })}`],
   [`section=campaign&campaignId=${id}&returnTo=//elsewhere.example`, `/app/campaigns/${id}/story`],
   [`section=prompts&campaignId=${id}&prompt=story_system`, `/app/campaigns/${id}/prompts?prompt=story_system`],

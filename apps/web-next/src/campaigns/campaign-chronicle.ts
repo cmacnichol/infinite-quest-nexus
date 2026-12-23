@@ -21,9 +21,9 @@ const JOB_STATES: Readonly<Record<string, string>> = { queued: "waiting", runnin
 async function chronicleParts(context: CampaignSettingsContext, ports: CampaignChroniclePorts): Promise<Node> {
   const { document, campaign, signal, message } = context;
   const readMetrics = () => campaignApi.get<JsonRecord>(campaign.id, "/memory/metrics", signal);
-  const [firstMetrics, raw, providers] = await Promise.all([readMetrics(), campaignApi.get<JsonRecord>(campaign.id, "/memory/embedding-config", signal), ports.providers().catch(() => [])]);
+  const [firstMetrics, raw, providers] = await Promise.all([readMetrics(), campaignApi.get<JsonRecord>(campaign.id, "/memory/embedding-config", signal), ports.providers()]);
   if (typeof raw.enabled !== "boolean" || typeof raw.retrievalImplementation !== "string") throw new Error("Reload the page to read the saved settings again.");
-  let config = campaignEmbeddingConfigResponseSchema.parse(raw), metrics = record(firstMetrics), working = false;
+  let config = campaignEmbeddingConfigResponseSchema.parse(raw), metrics = record(firstMetrics), working = false, saving = false;
   const fragment = document.createDocumentFragment();
 
   const status = document.createElement("div");
@@ -87,7 +87,9 @@ async function chronicleParts(context: CampaignSettingsContext, ports: CampaignC
       if (values.enabled && !values.model) throw new Error("Choose an embedding model.");
       const result = campaignEmbeddingConfigSchema.safeParse({ ...values, providerProfileId: values.providerProfileId || null, documentPrefix: values.documentPrefix || null, queryPrefix: values.queryPrefix || null });
       if (!result.success) throw new Error(result.error.issues[0]!.message);
-      const { jobId } = await campaignApi.saveSettings<{ jobId: string | null }>(campaign.id, "chronicle", result.data, signal);
+      saving = true;
+      enable();
+      const { jobId } = await campaignApi.saveSettings<{ jobId: string | null }>(campaign.id, "chronicle", result.data, signal).finally(() => { saving = false; enable(); });
       config = campaignEmbeddingConfigResponseSchema.parse(result.data);
       showWarning();
       if (jobId) void work("Indexing", async () => jobId);
@@ -99,8 +101,9 @@ async function chronicleParts(context: CampaignSettingsContext, ports: CampaignC
   const rebuild = createButton(document, "Rebuild memory", { onClick: () => { void work("The rebuild", async () => (await campaignApi.post<{ jobId?: unknown }>(campaign.id, "/memory/reindex")).jobId, rebuild); } });
   const reindex = createButton(document, "Index again", { onClick: () => { void work("Indexing", async () => (await campaignApi.post<{ jobId?: unknown }>(campaign.id, "/memory/embeddings/reindex")).jobId, reindex); } });
   const enable = () => {
-    rebuild.disabled = working;
-    reindex.disabled = working || !canReindexChronicle(config, record(metrics.semanticHealth));
+    // Saving can start a job of its own.
+    rebuild.disabled = working || saving;
+    reindex.disabled = working || saving || !canReindexChronicle(config, record(metrics.semanticHealth));
     form.hold(working);
   };
   /** `job` is newer than what the figures say about it. */
@@ -163,7 +166,7 @@ function contextPreview(context: CampaignSettingsContext): HTMLElement {
       const content = draw(await load());
       if (!live()) return;
       report.replaceChildren(content);
-      status.textContent = "";
+      status.textContent = "The preview is ready.";
     } catch (error) { if (live()) { report.replaceChildren(); status.textContent = problemText(error); } }
     finally { if (live()) estimate.disabled = search.disabled = false; }
   };

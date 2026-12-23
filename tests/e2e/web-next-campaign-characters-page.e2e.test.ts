@@ -10,8 +10,8 @@ import { webNextStory } from "./helpers/web-next-story.js";
 
 /**
  * Phase 5's Characters journeys, run in web-next's story view (/app/story/{id}). The header's Characters button
- * opens the shared Characters panel; each origin's page edits one section, saves and undoes. The folio Character
- * tab and the #characters/starting deep link open the Starting Character's page. No second editor is reachable.
+ * opens the shared Characters panel; each origin's page edits one section, saves and undoes. The campaign's
+ * Characters page and the #characters/starting deep link open the Starting Character's page. No second editor is reachable.
  */
 const appOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 const storyPath = `/app/story/${campaignId}`;
@@ -219,13 +219,14 @@ for (const origin of ["startingCast", "discovered", "added"] as const) test(`Ava
   expect(errors).toEqual([]);
 });
 
-test("the folio Character tab links to the Starting Character's page", async ({ page }) => {
+test("the campaign's Characters page links to the workspace and to the Starting Character", async ({ page }) => {
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   await fixture(page, { path: `/app/campaigns/${campaignId}/character` });
-  const link = page.getByRole("link", { name: "Open the Starting Character's page", exact: true });
+  const link = page.getByRole("link", { name: "Open the Starting Character", exact: true });
   await expect(link).toHaveAttribute("href", `${storyPath}#characters/starting`);
-  // The tab no longer edits a profile inline.
-  await expect(page.locator("#campaign-section").locator("input, textarea, select")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open Characters", exact: true })).toHaveAttribute("href", `${storyPath}#characters`);
+  // The page has the settings. A profile is not edited there.
+  await expect(page.locator("#campaign-section").locator("wa-input, wa-textarea, input, textarea")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(/main character/iu);
   await link.click();
   await expect(page).toHaveURL(`${appOrigin}${storyPath}#characters/starting`);

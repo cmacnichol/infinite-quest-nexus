@@ -100,6 +100,15 @@ describe("the current state of a campaign", () => {
     page.mounted.dispose();
   });
 
+  it("says why the server did not take the text", async () => {
+    const page = await openState({ "PATCH /state": failure(400, { message: "A fact is too long." }) });
+    page.set(page.scratchpad(), "Local correction.");
+    page.save().click();
+    await page.says("Current state could not be saved. Your edits are preserved. A fact is too long.");
+    expect([page.scratchpad().value, page.save().disabled]).toEqual(["Local correction.", false]);
+    page.mounted.dispose();
+  });
+
   it.each([
     ["is being written", { ...idle, pendingGeneration: { id: "job-1", status: "running" } }],
     ["needs attention", { ...idle, generationRecovery: { id: "recovery-1", status: "recoverable" } }]
@@ -138,6 +147,8 @@ describe("the current state of a campaign", () => {
     const page = await openState();
     expect(page.find(".tracker-editor h4")!.textContent).toBe("Game trackers");
     expect(page.find("[data-game-data-note]")).toBeNull();
+    // A value can have several lines.
+    expect([page.tracker("name").localName, page.tracker("value").localName]).toEqual(["wa-input", "wa-textarea"]);
     expect(page.find(".state-editor-game-data")!.textContent).toContain("Resolve: 61 — Steady.");
     expect(page.find(".state-editor-game-data")!.textContent).toContain("Lens lit (after): The lens is lit. — Reveal the sea road.");
 

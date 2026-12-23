@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { chooseOption } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 const phase = process.env.SETTINGS_RELEASE_PHASE;
@@ -12,7 +13,7 @@ test("checks the staged or restarted Settings revision through the packaged HTTP
   await page.goto(origin + "/app/settings?section=diagnostics");
   await page.getByLabel("Operator management key").fill((await readFile(process.env.SETTINGS_RELEASE_TEST_KEY_FILE!, "utf8")).trim());
   await page.getByRole("button", { name: "Unlock installation settings" }).click();
-  const level = page.getByLabel("Log level", { exact: true });
+  const level = page.getByRole("combobox", { name: "Log level", exact: true });
   await expect(level).toBeVisible();
   const cookie = (await context.cookies()).find(c => c.name === "iq_settings_operator");
   expect([cookie?.httpOnly, cookie?.secure, cookie?.sameSite, cookie?.path]).toEqual([true, true, "Strict", "/api/v1/settings"]);
@@ -24,7 +25,7 @@ test("checks the staged or restarted Settings revision through the packaged HTTP
       body: JSON.stringify({ expectedRequestedRevision: "1", changes: { logLevel: "warn" }, reason: "Fixture missing CSRF" })
     })).status);
     expect(rejected).toBe(403);
-    await level.selectOption("warn");
+    await chooseOption(level, "warn");
     await page.getByLabel("Reason for this change").fill("Rehearse log level restart");
     await page.getByRole("button", { name: "Save section", exact: true }).click();
     const confirm = page.getByRole("button", { name: "Confirm staged Save" });

@@ -6,7 +6,6 @@ export interface ResumeCandidate {
 export interface StoryResumeStore {
   read(): string | null;
   remember(campaignId: string): void;
-  forget(): void;
 }
 
 export const STORY_RESUME_STORAGE_KEY = "infinite-quest.story-resume.v1";
@@ -37,7 +36,7 @@ function parseMarker(value: string | null): string | null {
 }
 
 export function createStoryResumeStore(
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null
+  storage: Pick<Storage, "getItem" | "setItem"> | null
 ): StoryResumeStore {
   return {
     read() {
@@ -53,13 +52,6 @@ export function createStoryResumeStore(
         storage?.setItem(STORY_RESUME_STORAGE_KEY, JSON.stringify({ version: 1, campaignId }));
       } catch {
         // Resume navigation remains optional when browser storage is unavailable.
-      }
-    },
-    forget() {
-      try {
-        storage?.removeItem(STORY_RESUME_STORAGE_KEY);
-      } catch {
-        // A stale marker is harmless because it only counts for a campaign that the server lists.
       }
     }
   };

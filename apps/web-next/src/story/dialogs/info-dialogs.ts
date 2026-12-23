@@ -1,7 +1,7 @@
 import type { CampaignProjection } from "@infinite-quest/client-core";
 import type { MetaResponse } from "@infinite-quest/contracts";
 import type { StoryActivityRecord } from "../../story-player-tools.js";
-import type { ButtonControl } from "../../ui/controls.js";
+import { focusWhenReady, type ButtonControl } from "../../ui/controls.js";
 import { actionButton, make } from "../dom.js";
 import { openToolDialog, type ToolDialog } from "./tool-dialog.js";
 
@@ -86,7 +86,11 @@ export function openRestartDialog(slot: HTMLElement, opener: HTMLElement | null,
       if (button.disabled) return;
       busy = true;
       update();
-      void options.restart(operation).then((done) => { if (done) dialog.close(); }, () => undefined).finally(() => { busy = false; update(); });
+      void options.restart(operation).catch(() => false).then((done) => {
+        busy = false;
+        update();
+        if (done) dialog.close(); else void focusWhenReady(button);
+      });
     });
     const section = make(document, "section", "story-restart-choice");
     section.append(make(document, "p", "", text), button);

@@ -73,38 +73,40 @@ async function installApi(page: Page) {
 test("new Campaign State saves individual facts and retains the draft on conflict", async ({ page }) => {
   const api = await installApi(page);
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/campaigns/${campaignId}/state`);
+  const save = page.getByRole("button", { name: "Save current state", exact: true }), reload = page.getByRole("button", { name: "Reload current state", exact: true }), question = page.locator("dialog.confirm-action");
   await page.locator("[data-scratchpad] textarea").fill("The keeper remembers the visitor.");
   await page.locator("[data-continuity-summary] textarea").fill("The corrected current harbor.");
   await page.locator("[data-thread-content] textarea").fill("Find the repaired chart.");
   await page.getByRole("button", { name: "Add canonical fact", exact: true }).click();
   await page.getByRole("textbox", { name: "Canonical fact 2", exact: true }).fill("The bell is silver.\nIt hangs above the harbor.");
   api.rejectNextSave();
-  await page.locator("#state-form button[type=submit]").click();
+  await save.click();
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.writes[0]).toMatchObject({ expectedTurnNumber: 2, effectiveTurnNumber: 2, expectedRevision: 7,
     canonicalFacts: [initial.canonicalFacts[0], { id: null, content: "The bell is silver.\nIt hangs above the harbor." }] });
   await expect(page.locator("[data-scratchpad] textarea")).toHaveValue("The keeper remembers the visitor.");
-  await expect(page.locator("#state-form button[type=submit]")).toBeDisabled();
+  await expect(save).toBeDisabled();
   await expect(page.getByText(/Reload before saving/)).toBeVisible();
-  // Even a synthetic duplicate submit must not issue another stale PATCH.
-  await page.locator("#state-form").dispatchEvent("submit");
+  // Even a click that a script makes must not issue another stale PATCH.
+  await save.dispatchEvent("click");
   expect(api.writes).toHaveLength(1);
-  page.once("dialog", (dialog) => dialog.dismiss());
-  await page.getByRole("button", { name: "Reload current state", exact: true }).click();
+  await reload.click();
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toHaveCount(0);
   await expect(page.locator("[data-scratchpad] textarea")).toHaveValue("The keeper remembers the visitor.");
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Reload current state", exact: true }).click();
-  await expect(page.locator("#state-form button[type=submit]")).toBeEnabled();
+  await reload.click();
+  await question.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await expect(save).toBeEnabled();
   await page.locator("[data-continuity-summary] textarea").fill("The corrected current harbor.");
   await page.locator("[data-scratchpad] textarea").fill("The keeper remembers the visitor.");
   await page.locator("[data-thread-content] textarea").fill("Find the repaired chart.");
   await page.locator("[data-fact-content] textarea").fill("The lens is silver glass.");
-  await page.locator("#state-form button[type=submit]").click();
+  await save.click();
   await expect.poll(() => api.writes.length).toBe(2);
   expect(api.writes[1]).toMatchObject({ expectedRevision: 8, continuitySummary: "The corrected current harbor.",
     scratchpad: "The keeper remembers the visitor.", openThreads: ["Find the repaired chart."],
     canonicalFacts: [{ id: initial.canonicalFacts[0]!.id, content: "The lens is silver glass." }] });
-  await expect(page.locator("#state-form button[type=submit]")).toBeEnabled();
+  await expect(save).toBeEnabled();
   await page.reload();
   await expect(page.locator("[data-fact-content] textarea")).toHaveValue("The lens is silver glass.");
   await captureEvidence(page, { path: "test-results/current-state-campaign.png", fullPage: true });
@@ -132,8 +134,8 @@ test("new Story editor targets current state while reading an earlier turn", asy
   await expect(page.getByText(/Reload before saving/)).toBeVisible();
   await page.locator("[data-action=save-current-state]").dispatchEvent("click");
   expect(api.writes).toHaveLength(1);
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reload current state", exact: true }).click();
+  await page.locator("dialog.confirm-action").getByRole("button", { name: "Discard changes", exact: true }).click();
   await expect(page.locator("[data-action=save-current-state] button")).toBeEnabled();
   await page.locator("[data-continuity-summary] textarea").fill("The corrected current harbor.");
   await page.locator("[data-scratchpad] textarea").fill("The visitor has returned.");

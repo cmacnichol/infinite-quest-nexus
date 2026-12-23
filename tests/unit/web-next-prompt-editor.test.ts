@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
+import { promptTemplateOverrideSchema } from "../../packages/contracts/src/index.js";
 import { mountPromptEditor } from "../../apps/web-next/src/settings/prompt-editor.js";
 import type { PromptSettingsApi } from "../../apps/web-next/src/settings/owner-settings-api.js";
 import { installDialogs, openQuestion } from "../helpers/dialogs.js";
@@ -42,9 +43,17 @@ async function openEditor(changes: Partial<Record<keyof PromptSettingsApi, unkno
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("prompt editor", () => {
+  it("says in words why a prompt was refused before it was sent", async () => {
+    const page = await openEditor({ save: vi.fn(async ({ content }: { content: string }) => { promptTemplateOverrideSchema.parse({ key: "story_system", scope: "application", content }); }) });
+    page.type("Write for {{hero}}.");
+    page.submit();
+    await vi.waitFor(() => expect(page.status()).toBe("Unknown prompt variables: {{hero}}."));
+    expect(page.text().value).toBe("Write for {{hero}}.");
+  });
+
   it("lists the prompts by what they are for, and opens the one of the address", async () => {
     const page = await openEditor({}, { promptKey: "image_prompt" });
-    expect([...page.root.querySelectorAll("nav h4")].map((heading) => heading.textContent)).toEqual(["Story Engine", "Illustrations", "Imports"]);
+    expect([...page.root.querySelectorAll("nav h3")].map((heading) => heading.textContent)).toEqual(["Story Engine", "Illustrations", "Imports"]);
     expect(page.open()).toBe("Prompt image_prompt");
     expect(page.link("image_prompt").getAttribute("aria-current")).toBe("true");
     expect([page.text().value, page.find(".prompt-editor-warning").hidden, page.find("form details").hidden]).toEqual(["Text of image_prompt", true, true]);
@@ -137,6 +146,7 @@ describe("prompt editor", () => {
   });
 
   it("edits only what a campaign may have of its own", async () => {
+    // The server answers a change with all prompts, also with those that a campaign cannot have.
     const campaignId = "11111111-1111-4111-8111-111111111111", page = await openEditor({}, { campaignId });
     expect(page.ports.list).toHaveBeenCalledWith(campaignId, expect.any(AbortSignal));
     expect(page.listed()).toEqual(["story_system", "image_prompt"]);
@@ -144,6 +154,7 @@ describe("prompt editor", () => {
     page.type("For this one");
     page.submit();
     await vi.waitFor(() => expect(page.link("story_system").textContent).toContain("Only this campaign"));
+    expect(page.listed()).toEqual(["story_system", "image_prompt"]);
     expect(page.ports.save).toHaveBeenCalledWith({ key: "story_system", scope: "campaign", campaignId, content: "For this one" }, expect.any(AbortSignal));
     page.button("Preview sample request").click();
     await vi.waitFor(() => expect(page.find(".prompt-editor-preview h5")).not.toBeNull());
@@ -152,6 +163,15 @@ describe("prompt editor", () => {
     page.question()!.confirm();
     await vi.waitFor(() => expect(page.status()).toBe("This campaign now uses your default."));
     page.editor.dispose();
+  });
+
+  it("takes its open question away with it", async () => {
+    const page = await openEditor();
+    page.button("Reset all campaigns to my default").click();
+    expect(page.question()!.title).toBe("Reset “Prompt story_system” in all campaigns?");
+    page.editor.dispose();
+    expect(page.question()).toBeNull();
+    expect(page.ports.reset).not.toHaveBeenCalled();
   });
 
   it("shows a sample request, and follows the text", async () => {

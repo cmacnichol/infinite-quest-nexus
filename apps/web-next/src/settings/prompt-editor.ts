@@ -47,12 +47,14 @@ export function mountPromptEditor(root: HTMLElement, ports: Pick<PromptSettingsA
   shape.append(node("summary", "", "Rules that are added to it"), node("p", "", "The application adds these rules for the form of the answer. They cannot be changed."), shapeText);
   const content = createField(document, "Instructions", { rows: 14, required: true });
   const save = createButton(document, "Save prompt", { kind: "primary", submit: true });
-  const discard = createButton(document, "Discard edits", { onClick: () => { content.value = saved; edited(); } });
+  const discard = createButton(document, "Discard edits", { onClick: () => { content.value = saved; edited(); content.focus(); } });
   const reset = createButton(document, campaignId ? "Use my default" : "Restore shipped default", { onClick: () => { void restore(); } });
   const resetCampaigns = createButton(document, "Reset all campaigns to my default", { kind: "quiet", onClick: () => { void restoreCampaigns(); } });
   const showPreview = createButton(document, "", { onClick: () => { previewShown = !previewShown; drawPreview(); } });
-  const preview = node("section", "prompt-editor-preview");
+  const preview = node("section", "prompt-editor-preview"), previewFacts = node("p"), previewText = node("div");
   preview.setAttribute("aria-label", "Sample request");
+  previewFacts.setAttribute("role", "status");
+  preview.append(node("h4", "", "Sample request"), previewFacts, previewText);
   const actions = node("div", "prompt-editor-actions");
   actions.append(save, discard, reset, resetCampaigns, showPreview);
   form.append(title, description, facts, warning, content, shape, actions, preview);
@@ -64,6 +66,8 @@ export function mountPromptEditor(root: HTMLElement, ports: Pick<PromptSettingsA
   form.hidden = true;
   element.insertBefore(status, columns);
 
+  /** The server always answers with all of them. */
+  const usable = (all: readonly Template[]) => campaignId ? all.filter((template) => template.campaignOverrideAllowed) : all;
   const current = () => library.find((template) => template.key === selected);
   const changed = () => Boolean(current()) && content.value !== saved;
   const enable = () => {
@@ -87,7 +91,7 @@ export function mountPromptEditor(root: HTMLElement, ports: Pick<PromptSettingsA
     const words = search.value.trim().toLowerCase(), shown = library.filter((template) => !words || `${template.title} ${template.category} ${template.description}`.toLowerCase().includes(words));
     const groups = [...new Set(shown.map((template) => template.category))].map((category) => {
       const group = node("section");
-      group.append(node("h4", "", category), ...shown.filter((template) => template.category === category).map((template) => {
+      group.append(node("h3", "", category), ...shown.filter((template) => template.category === category).map((template) => {
         const link = node("a"), address = new URL(view.location.href);
         address.searchParams.set("prompt", template.key);
         link.href = `${address.pathname}${address.search}`;
@@ -138,7 +142,7 @@ export function mountPromptEditor(root: HTMLElement, ports: Pick<PromptSettingsA
 
   /** The server answers with all prompts. What was typed in the meantime stays. */
   function accept(next: Library, sent: string): void {
-    library = next.templates;
+    library = usable(next.templates);
     const typed = content.value !== sent;
     draw(!typed);
     if (typed) { saved = current()?.effectiveContent ?? sent; edited(); }
@@ -202,20 +206,18 @@ export function mountPromptEditor(root: HTMLElement, ports: Pick<PromptSettingsA
   async function loadPreview(): Promise<void> {
     const template = current(), request = ++previewRequest, live = () => !signal.aborted && request === previewRequest;
     if (!template) return;
-    preview.replaceChildren(node("p", "", "Building the sample request…"));
+    previewFacts.textContent = "Building the sample request…";
     try {
       const result = await ports.preview({ key: template.key as PromptKey, content: content.value, ...(campaignId ? { campaignId } : {}) }, signal);
       if (!live()) return;
       const unknown = result.unresolvedVariables;
-      preview.replaceChildren(
-        node("h4", "", "Sample request"),
-        node("p", "", `About ${result.estimatedTokens.toLocaleString()} tokens, with sample data. It is not sent to a provider.${unknown.length ? ` These names are not known: ${unknown.map((name) => `{{${name}}}`).join(", ")}.` : ""}`),
-        ...result.sections.flatMap((section) => {
-          const text = node("pre", "", section.content);
-          text.tabIndex = 0;
-          return [node("h5", "", `${section.label} (${section.role})`), text];
-        }));
-    } catch (error) { if (live()) preview.replaceChildren(node("p", "", problemText(error))); }
+      previewFacts.textContent = `About ${result.estimatedTokens.toLocaleString()} tokens, with sample data. It is not sent to a provider.${unknown.length ? ` These names are not known: ${unknown.map((name) => `{{${name}}}`).join(", ")}.` : ""}`;
+      previewText.replaceChildren(...result.sections.flatMap((section) => {
+        const text = node("pre", "", section.content);
+        text.tabIndex = 0;
+        return [node("h5", "", `${section.label} (${section.role})`), text];
+      }));
+    } catch (error) { if (live()) { previewFacts.textContent = problemText(error); previewText.replaceChildren(); } }
   }
   drawPreview();
 
@@ -224,7 +226,7 @@ export function mountPromptEditor(root: HTMLElement, ports: Pick<PromptSettingsA
     try {
       const { templates } = await ports.list(campaignId ?? "", signal);
       if (signal.aborted) return;
-      library = campaignId ? templates.filter((template) => template.campaignOverrideAllowed) : templates;
+      library = usable(templates);
       if (!current()) selected = library[0]?.key ?? "";
       say("");
       draw(true);
@@ -238,6 +240,7 @@ export function mountPromptEditor(root: HTMLElement, ports: Pick<PromptSettingsA
   return {
     dispose() {
       controller.abort();
+      document.querySelector<HTMLDialogElement>("dialog.confirm-action[open]")?.close();
       view.clearTimeout(previewTimer);
       options.unsaved(element, false);
       root.replaceChildren();

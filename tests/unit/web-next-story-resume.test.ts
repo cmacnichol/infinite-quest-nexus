@@ -76,6 +76,5 @@ describe("Story resume navigation", () => {
 
     expect(store.read()).toBeNull();
     expect(() => store.remember("campaign-a")).not.toThrow();
-    expect(() => store.forget()).not.toThrow();
   });
 });

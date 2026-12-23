@@ -434,7 +434,7 @@ describe("legacy management served runtime bundle contract", () => {
       await providerDialog.waitFor({ state: "visible" });
       await captureRuntimeEvidence(page, "fastify-built-provider-add", {
         heading: await page.locator("#providerDialogTitle").textContent(),
-        profileName: await page.locator("#providerName").inputValue()
+        profileName: await page.locator("#providerName input").inputValue()
       });
       await page.locator("#cancelProviderEdit").click();
       await providerDialog.waitFor({ state: "hidden" });

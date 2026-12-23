@@ -9,7 +9,8 @@ function drawState(document: Document, state: CampaignRuntimeStateResponse, hide
   inspector.dataset.storyStateInspector = "";
   const text = (heading: string, value: string) => inspector.append(make(document, "h4", "", heading), make(document, "p", "", value));
   const lines = (heading: string, values: readonly string[]) => inspector.append(...stateLines(document, heading, values));
-  inspector.append(make(document, "h3", "", `Historical State — Turn ${state.viewedTurnNumber}`), make(document, "p", "", "Read-only historical state inspection."));
+  inspector.append(make(document, "h3", "", `${state.isCurrent ? "Current" : "Historical"} State — Turn ${state.viewedTurnNumber}`),
+    make(document, "p", "", state.isCurrent ? "What the story remembers now. It is changed on the State page of the campaign." : "What the story remembered after this turn. It cannot be changed."));
   text("Continuity", state.continuitySummary);
   lines("Open Threads", state.openThreads);
   lines("Canonical Facts", state.canonicalFacts.map((fact) => fact.content));

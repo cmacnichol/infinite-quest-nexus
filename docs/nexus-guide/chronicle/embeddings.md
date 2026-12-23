@@ -1,20 +1,20 @@
 # Configure semantic Chronicle retrieval
 
-New campaigns created from a world use the enabled default Chronicle embeddings profile and its configured model automatically. Changing the model on that profile also [moves the campaigns that use it](../providers/embeddings.md#change-the-embedding-model). Check indexing progress in **Settings → Campaign → Chronicle**. To configure a campaign manually, follow these steps.
+New campaigns created from a world use the enabled default Chronicle embeddings profile and its configured model automatically. Changing the model on that profile also [moves the campaigns that use it](../providers/embeddings.md#change-the-embedding-model). Check indexing progress on the campaign's **Chronicle** page. To configure a campaign manually, follow these steps.
 
 1. Create an enabled provider profile with the **Chronicle embeddings** role.
-2. Open **Settings → Campaign → Chronicle** for the intended campaign.
-3. Set **Semantic Retrieval** to **On**.
+2. Open **Campaigns**, then the campaign, then **Chronicle**.
+3. Turn on **Semantic Retrieval**.
 4. Select the **Embedding provider** and enter or choose the **Embedding model**.
 5. Review the optional **Document prefix** and **Query prefix**.
 6. Check the **Batch size** against the endpoint's limits.
 7. Review **Production implementation** and **Shadow comparison**. New campaigns created from a world default to **Chunked hybrid** with shadow comparison enabled. Existing settings are preserved.
-8. Select **Save & index** to persist the selected configuration. Chunked or shadow-enabled configuration queues `index_memory_chunks_v2`; legacy-only configuration uses legacy embedding work. Until the chunk readiness gate passes, chunked selection uses the complete legacy fallback.
+8. Select **Save and index** to persist the selected configuration. Chunked or shadow-enabled configuration queues `index_memory_chunks_v2`; legacy-only configuration uses legacy embedding work. Until the chunk readiness gate passes, chunked selection uses the complete legacy fallback.
 9. If staging an existing legacy campaign, select **Chunked hybrid** after the index is ready and shadow diagnostics are acceptable. A new campaign already configured for chunked retrieval begins using it when readiness passes; other existing campaigns are not converted.
 
-Production implementation, shadow comparison, prefixes, and batch size are under **Advanced retrieval**.
+Production implementation, shadow comparison, prefixes, and batch size are under **Indexing details**.
 
-**Shadow comparison** controls diagnostics in explicit Chronicle context previews. A preview honors the saved setting and can compare retrieval implementations without replacing the production context. Ordinary turn generation runs only the configured production implementation and its readiness/fallback path, even with Shadow comparison enabled. This does not change saved defaults or the chunk-index jobs queued by **Save & index**.
+**Shadow comparison** controls diagnostics in explicit Chronicle context previews. A preview honors the saved setting and can compare retrieval implementations without replacing the production context. Ordinary turn generation runs only the configured production implementation and its readiness/fallback path, even with Shadow comparison enabled. This does not change saved defaults or the chunk-index jobs queued by **Save and index**.
 
 Leave prefixes blank to use model-aware defaults when available. Override them only when the embedding model documents another instruction format.
 
@@ -55,7 +55,7 @@ one vector per requested document is always rejected rather than trusted.
 
 A skipped chunk always records one sanitized reason from the closed set `semantic_retrieval_disabled`, `chunk_exceeds_provider_capacity`, or `chunk_embedding_skipped`. Every member counts as terminal for the readiness gate, and provider text, endpoints, and credentials are never stored in the reason. `chunk_exceeds_provider_capacity` marks a chunk that could not fit one provider request; its sibling chunks still index normally.
 
-Disabling or losing the embedding provider does not block story generation. Chronicle uses lexical/entity, relevance, recency, and chronology signals and reports the degradation in health. Re-enable the provider and select **Save & index** to rebuild derived chunks; do not repair them by changing story history.
+Disabling or losing the embedding provider does not block story generation. Chronicle uses lexical/entity, relevance, recency, and chronology signals and reports the degradation in health. Re-enable the provider and select **Save and index** to rebuild derived chunks; do not repair them by changing story history.
 
 ## Turn-history retrieval audit
 

@@ -33,7 +33,12 @@ export function loadPart(document: Document, options: Readonly<{
       if (options.id && document.defaultView?.location.hash === `#${options.id}`) part.scrollIntoView?.();
     } catch (error) {
       if (!options.live()) return;
-      say(`Could not load ${options.name}. ${problemText(error)}`, createButton(document, "Try again", { onClick: () => { void load(); } }));
+      say(`Could not load ${options.name}. ${problemText(error)}`, createButton(document, "Try again", { onClick: () => {
+        // The button goes away. Without this the next Tab would start at the top of the page.
+        part.tabIndex = -1;
+        part.focus();
+        void load();
+      } }));
     }
     part.setAttribute("aria-busy", "false");
   };

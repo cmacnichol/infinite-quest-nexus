@@ -23,10 +23,9 @@ const isLocked = (error: unknown): boolean => error instanceof CampaignEditorApi
 /** How the next turns are written: the play mode, the length, the provider and how much of the story it reads. */
 async function storyForm(context: CampaignSettingsContext, ports: CampaignStoryPorts): Promise<HTMLElement> {
   const { document, campaign, signal } = context;
-  const [state, providers] = await Promise.all([
-    campaignApi.get<{ revision: number }>(campaign.id, "/state", signal).then((value) => Number.isSafeInteger(value.revision) && value.revision >= 0 ? value : null, () => null),
-    ports.providers().catch(() => null)
-  ]);
+  const readState = () => campaignApi.get<{ revision: number }>(campaign.id, "/state", signal).then((value) => Number.isSafeInteger(value.revision) && value.revision >= 0 ? value : null, () => null);
+  const [firstState, providers] = await Promise.all([readState(), ports.providers().catch(() => null)]);
+  let state = firstState;
   const style = (): CampaignTurnControlStyle => campaign.turnControlStyle === "flexible_scene" || campaign.turnControlStyle === "action_only" ? campaign.turnControlStyle : "flexible_action";
 
   const mode = createSelect(document, PLAY_MODE_FIELD_LABEL, [], "");
@@ -37,16 +36,20 @@ async function storyForm(context: CampaignSettingsContext, ports: CampaignStoryP
     mode.toggleAttribute("data-locked", options.some((option) => option.disabled));
     mode.setAttribute("hint", !state ? "Play Mode cannot be changed now, because the campaign's state could not be read. Reload the page to try again."
       : [PLAY_MODE_NOTE, ...(mode.hasAttribute("data-locked") ? [PLAY_MODE_LOCKED_NOTE] : [])].join(" "));
+    mode.disabled = !state;
   };
   showMode();
-  mode.disabled = !state;
 
   const length = createSelect(document, "Response length", LENGTHS.map(([value, label]) => ({ value, label })), campaign.storyLengthProfile);
   length.dataset.setting = "response-length";
-  const sizes: { value: string; label: string }[] = CONTEXT_SIZES.map(([value, label]) => ({ value: String(value), label }));
-  if (!sizes.some((size) => size.value === String(campaign.storyContextBudgetTokens))) sizes.unshift({ value: String(campaign.storyContextBudgetTokens), label: campaign.storyContextBudgetTokens.toLocaleString() });
-  const budget = createSelect(document, "Story context", sizes, String(campaign.storyContextBudgetTokens), "How much of the story each turn is written with, in tokens. The provider's own limit still applies.");
+  const budget = createSelect(document, "Story context", [], "", "How much of the story each turn is written with, in tokens. The provider's own limit still applies.");
   budget.dataset.setting = "story-context";
+  const showBudget = () => {
+    const chosen = campaign.storyContextBudgetTokens, sizes = CONTEXT_SIZES.map(([value, label]) => ({ value: String(value), label: label as string }));
+    if (!sizes.some((size) => size.value === String(chosen))) sizes.unshift({ value: String(chosen), label: chosen.toLocaleString() });
+    setSelectOptions(budget, sizes, String(chosen));
+  };
+  showBudget();
   const provider = createSelect(document, "Text provider", providers ? providerChoices(providers, "text", campaign.textProviderProfileId, "Use my default provider") : [{ value: campaign.textProviderProfileId ?? "", label: "Saved provider" }],
     campaign.textProviderProfileId ?? "", providers ? "Writes this campaign's story." : "The providers could not be loaded. Reload the page to choose another one.");
   provider.dataset.setting = "text-provider";
@@ -74,8 +77,14 @@ async function storyForm(context: CampaignSettingsContext, ports: CampaignStoryP
           ? { ...changes, expectedTurnControlStyle: campaign.turnControlStyle, expectedActiveTurnNumber: campaign.activeTurnNumber, expectedStateRevision: state.revision } : changes, signal);
       } catch (error) {
         if (!isLocked(error)) throw error;
-        Object.assign(campaign, await loadCampaign(campaign.id, signal));
-        if (context.live()) form.settle("style", showMode);
+        // The story went on somewhere else, where these settings may have changed too. What was chosen here stays.
+        const [current, currentState] = await Promise.all([loadCampaign(campaign.id, signal), readState()]);
+        Object.assign(campaign, current);
+        state = currentState;
+        form.settle("style", showMode);
+        form.inherit("length", () => { length.value = campaign.storyLengthProfile; });
+        form.inherit("budget", showBudget);
+        form.inherit("provider", () => { provider.value = campaign.textProviderProfileId ?? ""; });
         throw new Error(PLAY_MODE_LOCKED_NOTE);
       }
       Object.assign(campaign, changes);
@@ -116,6 +125,7 @@ async function memoryForm(context: CampaignSettingsContext, memory: CampaignStor
       if (!next) throw new Error("This memory level is unavailable.");
       settings = await memory.update(campaign.id, { level: next, continuityReviewEnabled: next === "max" && values.review }, signal);
       review.setAttribute("hint", reviewHint(settings));
+      setSelectOptions(level, options(), level.value ?? settings.level);
       return "Campaign memory saved.";
     }
   }).element;

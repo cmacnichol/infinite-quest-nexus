@@ -56,7 +56,7 @@ export function createTrackerEditor(document: Document, initial: readonly Campai
         onChange();
       } });
       remove.setAttribute("aria-label", `Remove tracker ${index + 1}`);
-      row.append(name, field("value", "Value now", { maxLength: 10_000 }), remove, field("rules", "When it changes", { rows: 2, maxLength: 4000 }));
+      row.append(name, field("value", "Value now", { rows: 1, maxLength: 10_000 }), remove, field("rules", "When it changes", { rows: 2, maxLength: 4000 }));
       return row;
     }));
     enable();

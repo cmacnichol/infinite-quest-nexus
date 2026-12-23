@@ -41,6 +41,20 @@ describe("Home", () => {
     page.mounted.dispose();
   });
 
+  it("does not wait long for the story that was read last", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const { document, window } = parseHTML("<html><body><div id=app></div></body></html>"), root = document.querySelector<HTMLElement>("#app")!;
+      Object.defineProperty(window, "location", { configurable: true, value: new URL("https://nexus.test/app/") });
+      const mounted = mountHomePage(root, { campaigns: async () => [older, newest], worlds: async () => [], figures: async () => figures, lastRead: () => new Promise<null>(() => undefined) });
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(root.querySelector(".home-story")).toBeNull();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(root.querySelector(".home-story h2")!.textContent).toBe("Story new");
+      mounted.dispose();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("begins a campaign that has no turn yet", async () => {
     const page = await openHome({ campaigns: async () => [campaign("fresh", "2026-12-20T10:00:00.000Z", { activeTurnNumber: 0, selectedCharacterName: null })] });
     expect(page.story().querySelector(".home-continue")!.textContent).toBe("Begin this story");

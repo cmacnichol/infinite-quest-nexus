@@ -182,6 +182,25 @@ describe("campaign story settings", () => {
     });
   }
 
+  it("goes on from what the server holds after the lock, so a later save overwrites nothing", async () => {
+    let turns = 0;
+    const server = { ...campaign, turnControlStyle: "flexible_action", activeTurnNumber: 0 }, patch = vi.fn().mockReturnValueOnce(failure(409, { message: "Locked.", details: { code: "play_mode_locked" } })).mockReturnValue({});
+    const page = await openSection("story", {
+      "GET /api/v1/campaigns": () => ({ campaigns: [turns++ ? { ...server, activeTurnNumber: 1, storyLengthProfile: "long", storyContextBudgetTokens: 128_000 } : server] }),
+      "GET /state": () => ({ revision: turns > 1 ? 9 : 4 }), "PATCH ": patch
+    });
+    const mode = await page.loaded('[data-setting="play-mode"]');
+    page.set(mode, "flexible_scene");
+    page.submit(mode);
+    await page.says(PLAY_MODE_LOCKED_NOTE);
+    expect([page.find('[data-setting="response-length"]')!.value, page.find('[data-setting="story-context"]')!.value, page.button("Save story behavior").disabled]).toEqual(["long", "128000", true]);
+    page.set(mode, "action_only");
+    page.submit(mode);
+    await page.says("Story behavior saved.");
+    expect(page.requests.at(-1)!.body).toEqual({ turnControlStyle: "action_only", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 1, expectedStateRevision: 9 });
+    page.mounted.dispose();
+  });
+
   it("does not take a similar message without that code for the lock", async () => {
     const page = await openSection("story", { "PATCH ": failure(409, { message: PLAY_MODE_LOCKED_NOTE }) }, { campaign: { activeTurnNumber: 0, turnControlStyle: "flexible_action" } });
     const mode = await page.loaded('[data-setting="play-mode"]');
@@ -224,6 +243,13 @@ describe("campaign character settings", () => {
     page.set(picker(), local.id);
     await vi.waitFor(() => expect(page.requests.map((request) => request.body)).toEqual([{ characterTrackingProviderProfileId: local.id }]));
     await vi.waitFor(() => expect(page.find('[data-result="tracking-provider"]')!.textContent).toBe("Tracking provider saved. It applies to turns from now on."));
+    page.mounted.dispose();
+  });
+
+  it("says that the text profiles could not be read, and calls no provider unavailable", async () => {
+    const page = await openSection("characters", { ...rules, "GET /api/v1/providers": failure(503, { error: "Unavailable", message: "The profiles are away." }) }, { campaign: { characterTracking: "track", characterMatching: null, characterTrackingProviderProfileId: "11111111-1111-4111-8111-111111111111" } });
+    await page.says("The Tracking provider cannot be shown now. The profiles are away.");
+    expect(page.find('[data-setting="tracking-provider"]')).toBeNull();
     page.mounted.dispose();
   });
 
@@ -359,6 +385,33 @@ describe("campaign Chronicle", () => {
     page.submit(enabled);
     await page.says("Semantic Retrieval saved.");
     expect(page.requests).toEqual([{ method: "PUT", path: "/memory/embedding-config", body: { ...saved, batchSize: 24, queryPrefix: "query: " } }]);
+    page.mounted.dispose();
+  });
+
+  it("shows no settings while the providers cannot be read, so that none can be lost", async () => {
+    const providers = vi.fn().mockReturnValueOnce(failure(503, { error: "Unavailable", message: "The profiles are away." })).mockReturnValue({ providers: [embedding] });
+    const page = await openSection("chronicle", { "GET /api/v1/providers": providers, "GET /memory/metrics": metrics({}), "GET /memory/embedding-config": saved });
+    await page.says("Could not load the Chronicle. The profiles are away.");
+    expect(page.button("Save and index")).toBeUndefined();
+    page.button("Try again").click();
+    expect((await page.loaded('[data-setting="embedding-provider"]')).value).toBe(saved.providerProfileId);
+    page.mounted.dispose();
+  });
+
+  it("starts no other job while the settings are being saved", async () => {
+    let answer: ((value: unknown) => void) | null = null;
+    const page = await openSection("chronicle", {
+      "GET /api/v1/providers": { providers: [embedding] }, "GET /memory/metrics": metrics({}), "GET /memory/embedding-config": saved, "PUT /memory/embedding-config": () => new Promise((resolve) => { answer = resolve; })
+    });
+    const batch = await page.loaded('[label="Batch size"]'), rebuild = page.button("Rebuild memory");
+    expect(rebuild.disabled).toBe(false);
+    page.set(batch, "24");
+    page.submit(batch);
+    await vi.waitFor(() => expect(answer).toBeTruthy());
+    expect([rebuild.disabled, page.button("Index again").disabled]).toEqual([true, true]);
+    answer!({ jobId: null });
+    await page.says("Semantic Retrieval saved.");
+    expect(rebuild.disabled).toBe(false);
     page.mounted.dispose();
   });
 

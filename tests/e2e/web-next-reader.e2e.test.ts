@@ -482,7 +482,7 @@ test.describe("a turn that is written", () => {
 
 test("Campaign Tools opens the dialogs on a phone without anything beside the screen", async ({ page }) => {
   await open(page, { size: phone });
-  for (const [tool, name] of [["open-campaign-history", "Turn History & State"], ["edit-campaign-state", /Campaign State/u], ["edit-story-memory", "Campaign Memory"]] as const) {
+  for (const [tool, name] of [["open-campaign-history", "Turn History & State"], ["edit-campaign-state", /Campaign State/u]] as const) {
     await chooseStoryTool(page, tool);
     const dialog = page.getByRole("dialog", { name, exact: typeof name === "string" });
     await expect(dialog).toBeVisible();

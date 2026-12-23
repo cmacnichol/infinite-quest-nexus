@@ -2,6 +2,7 @@ import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NexusApiError, type CampaignProjection } from "../../packages/client-core/src/index.js";
 import type { AcceptedTurnCorrectionView, CampaignRuntimeStateResponse, ReaderHistoryResponse } from "../../packages/contracts/src/index.js";
+import { CampaignEditorApiError } from "../../apps/web-next/src/campaign-editor-api.js";
 import { openCorrectionDialog } from "../../apps/web-next/src/story/dialogs/correction-dialog.js";
 import { mountHistoryDialog } from "../../apps/web-next/src/story/dialogs/history-dialog.js";
 import { openAboutDialog, openActivityDialog, openRestartDialog, openWorldDialog } from "../../apps/web-next/src/story/dialogs/info-dialogs.js";
@@ -257,6 +258,19 @@ describe("correcting the text of the latest turn", () => {
     expect(dialog.question()).toBeNull();
   });
 
+  it.each([
+    ["the story", new NexusApiError("Request failed with HTTP 409.", { statusCode: 409, errorName: "active_turn_changed" }), "The story went on in the meantime. Copy your text, reload the page and try again."],
+    ["the campaign page", new CampaignEditorApiError("mechanics_leak", 400), "The text speaks of rolls, stats or other rules of the game. Take that out and save again."]
+  ])("says in %s why the server refused a text", async (_place, refused, copy) => {
+    const dialog = open({ save: vi.fn().mockRejectedValue(refused) });
+    await settle();
+    dialog.fill("[data-correction-narration]", "A new text.");
+    dialog.click("[data-action='save-narration-correction']");
+    await settle();
+    expect(dialog.says()).toBe(copy);
+    expect(dialog.find("[data-correction-narration]")!.value).toBe("A new text.");
+  });
+
   it("asks before it drops a changed text, and keeps it when saving fails", async () => {
     const dialog = open({ save: vi.fn().mockRejectedValue(new Error("offline")) });
     await settle();
@@ -318,10 +332,13 @@ describe("the state after a turn", () => {
   it("shows what the story knew, with game data only in a game", async () => {
     const base = fixture();
     let hides = false;
-    const dialog = mountStateDialog(base.slot, { load: async (turnNumber) => runtime(turnNumber), hidesGameData: () => hides });
+    const dialog = mountStateDialog(base.slot, { load: async (turnNumber) => runtime(turnNumber, { isCurrent: turnNumber === 5 }), hidesGameData: () => hides });
+    await dialog.open(5, base.opener);
+    expect(base.dialog()?.textContent).toContain("Current State — Turn 5");
     await dialog.open(3, base.opener);
     expect(base.dialog()?.textContent).toContain("Historical State — Turn 3");
     for (const text of ["After 3.", "Find the key.", "The key is brass.", "No scratchpad entry.", "Moon: Waxing", "Courage: 9 / 12 (success)", "modifier +4"]) expect(base.dialog()?.textContent).toContain(text);
+    expect(base.dialog()?.textContent).toContain("It cannot be changed.");
     hides = true;
     await dialog.open(4, base.opener);
     expect(base.dialog()?.textContent).toContain("After 4.");

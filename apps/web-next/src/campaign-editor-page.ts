@@ -112,7 +112,13 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
       live: () => !drawn.signal.aborted,
       go: (path) => { unsaved.clear(); leaveFor(document, path); },
       unsaved: unsaved.mark,
-      refresh: (text) => show(id, text).catch((error: unknown) => { if (!disposed) message(problemText(error), true); }),
+      // The section is drawn again, and with it goes the control that had the focus.
+      refresh: (text) => show(id, text).then(() => {
+        const heading = root.querySelector<HTMLElement>("#campaign-section h2");
+        if (disposed || !heading) return;
+        heading.tabIndex = -1;
+        heading.focus();
+      }).catch((error: unknown) => { if (!disposed) message(problemText(error), true); }),
       path: (name) => campaignEditorPath(id, name) + query
     });
     if ("dispose" in content) section = content;

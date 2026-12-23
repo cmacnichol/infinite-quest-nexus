@@ -2,6 +2,7 @@ import { GAME_DATA_KEPT_NOTE, buildCurrentStateUpdate, campaignHidesGameData, cr
 import type { CampaignRuntimeStateResponse, CampaignRuntimeStateUpdate } from "@infinite-quest/contracts";
 import { createCampaignContinuityEditor, type CampaignContinuityEditor } from "../campaign-continuity-editor.js";
 import { actionButton, make, setText } from "../story/dom.js";
+import { problemText } from "../ui/blocks.js";
 import { confirmDiscard } from "../ui/confirm-dialog.js";
 import type { ButtonControl } from "../ui/controls.js";
 import { gameDataLines } from "./state-lines.js";
@@ -33,9 +34,10 @@ export interface StateEditor {
   dispose(): void;
 }
 
-const isConflict = (error: unknown): boolean => {
+/** The number with which the server refused a request. */
+const refusal = (error: unknown): unknown => {
   const { status, statusCode } = (error ?? {}) as { status?: unknown; statusCode?: unknown };
-  return status === 409 || statusCode === 409;
+  return status ?? statusCode;
 };
 
 /** Corrects what the story remembers now. Earlier turns keep the state they had. The Story page and the campaign page use the same one. */
@@ -90,8 +92,8 @@ export function mountStateEditor(document: Document, options: StateEditorOptions
     error = "";
     update();
     try { await work(); } catch (caught) {
-      stale ||= isConflict(caught);
-      error = failure;
+      stale ||= refusal(caught) === 409;
+      error = refusal(caught) === 400 ? `${failure} ${problemText(caught)}` : failure;
     }
     busy = false;
     update();

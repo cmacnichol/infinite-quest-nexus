@@ -156,6 +156,9 @@ wa-textarea::part(textarea) {
   overflow-y: auto;
 }
 
+/* The control keeps the place of its text with this part. Without the same limit, a long text leaves a gap below the field, and the page jumps when the gap closes. */
+wa-textarea::part(textarea-adjuster) { max-height: 70dvh; }
+
 /* `createRadioGroup` explains a choice below its name. */
 wa-radio > small { display: block; color: var(--text-secondary); font-size: 0.9rem; }
 
