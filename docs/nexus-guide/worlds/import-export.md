@@ -39,6 +39,8 @@ World JSON imports one world snapshot only. Matching story TXT is a separate cam
 
 Optional import controls can select a character, generate missing final-turn choices, or queue an illustration for the latest imported turn. Text conversion and image work remain independent provider operations.
 
+Importing the same story TXT again, with the same file name, character, and world version, selects the campaign that already exists. A different file name, character, or version creates a new campaign. So does an import that generates final-turn choices, because the provider writes a new answer each time.
+
 Imports are content-addressed or idempotent where the format supports it. Provider credentials are removed, and the imported records belong to the receiving server's current user. Treat every imported file and pasted value as untrusted input.
 
 ## Infinite Worlds world JSON

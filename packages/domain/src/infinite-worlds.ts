@@ -392,8 +392,8 @@ export function infiniteWorldsStoryToLegacyStory(parsed: InfiniteWorldsStory, wo
     narration: stripMechanicsLeakage(turn.outcome).text,
     choices: (turn.choices.length ? turn.choices : parsed.turns[index + 1]?.action ? [parsed.turns[index + 1]!.action] : []).map((choice) => stripMechanicsLeakage(choice).text).filter(Boolean),
     imagePrompt: stripMechanicsLeakage(turn.imagePrompt).text,
-    importedFrom: { source: "Infinite Worlds", sourceFileName: sourceName, sourceTurnNumber: turn.turnNumber },
-    createdAt: new Date().toISOString()
+    importedFrom: { source: "Infinite Worlds", sourceFileName: sourceName, sourceTurnNumber: turn.turnNumber }
+    // No createdAt: the TXT has no dates, and the import fingerprint covers the story, so a clock value would hide a repeat.
   }));
   return {
     world: overview,
