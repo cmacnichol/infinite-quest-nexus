@@ -9,6 +9,7 @@ import {
   type WorldVersionScope
 } from "../../../packages/application/src/world-campaign/index.js";
 import type { OwnerScope } from "../../../packages/application/src/index.js";
+import { campaignEventRuleMessage } from "../../../packages/contracts/src/campaign-event-triggers.js";
 
 export type WorldCampaignHttpError = Error & {
   statusCode: number;
@@ -24,13 +25,23 @@ export type WorldCampaignApplicationAdapter = Readonly<{
   run<T>(operation: () => Promise<T>): Promise<T>;
 }>;
 
+const EVENT_RULE_FIELDS = ["id", "label", "timing", "condition", "effect", "addTextAfter", "triggeredCount", "lastTriggeredTurn", "lastTriggeredAt"];
+
+/** Keep only the bounded position, known field name and lengths of an event rule issue. */
+function safeEventRuleDetails(issue: Readonly<{ eventIndex?: number; field?: string; length?: number; maximum?: number }>) {
+  const { eventIndex, field, length, maximum } = issue;
+  return {
+    ...(typeof eventIndex === "number" && eventIndex >= 0 && eventIndex < 200 ? { eventIndex } : {}),
+    ...(field !== undefined && EVENT_RULE_FIELDS.includes(field) ? { field } : {}),
+    ...(Number.isSafeInteger(length) && Number.isSafeInteger(maximum) ? { length: length!, maximum: maximum! } : {})
+  };
+}
+
 function applicationErrorMessage(error: WorldCampaignApplicationError): string {
   if (error.reason === "invalid_transition") {
     const issue = error.details.issues?.[0];
     const index = typeof issue?.characterIndex === "number" && issue.characterIndex >= 0 && issue.characterIndex < 10_000
       ? issue.characterIndex + 1 : null;
-    const eventIndex = typeof issue?.eventIndex === "number" && issue.eventIndex >= 0 && issue.eventIndex < 200
-      ? issue.eventIndex + 1 : null;
     if (issue?.code === "no-playable-characters") return "This world version has no playable characters.";
     if (issue?.code === "no-selectable-characters") return "This world version has no selectable characters.";
     if (issue?.code === "missing-character-id" && index) return `Character ${index} is missing an ID.`;
@@ -38,14 +49,7 @@ function applicationErrorMessage(error: WorldCampaignApplicationError): string {
     if (issue?.code === "missing-character-name" && index) return `Character ${index} is missing a name.`;
     if (issue?.code === "missing-character-text" && index) return `Character ${index} is missing character guidance.`;
     if (issue?.code === "photo_unavailable" && index) return `Character ${index}'s photo cannot be changed or removed in this version.`;
-    if (issue?.code === "invalid-event-rule") {
-      if (eventIndex) {
-        const field = ["id", "label", "timing", "condition", "effect", "addTextAfter", "triggeredCount", "lastTriggeredTurn", "lastTriggeredAt"].includes(issue.field ?? "")
-          ? issue.field : null;
-        return `Event rule ${eventIndex}${field ? ` needs a valid ${field}` : " is invalid"}.`;
-      }
-      return "This world version has too many event rules (maximum 200).";
-    }
+    if (issue?.code === "invalid-event-rule") return campaignEventRuleMessage(safeEventRuleDetails(issue));
     if (error.details.selectionIssue === "required") return "Select a playable character for this campaign.";
     if (error.details.selectionIssue === "unknown") return "The selected playable character does not belong to this world version.";
   }
@@ -98,12 +102,11 @@ export function mapWorldCampaignApplicationError(
   const safeIssues = error.details.issues?.slice(0, 5).flatMap((issue) => {
     const codes = ["no-playable-characters", "no-selectable-characters", "missing-character-id", "duplicate-character-id", "missing-character-name", "missing-character-text", "invalid-event-rule", "photo_unavailable"];
     if (!codes.includes(issue.code)) return [];
-    const fields = ["photoAssetId", "id","label", "timing", "condition", "effect", "addTextAfter", "triggeredCount", "lastTriggeredTurn", "lastTriggeredAt"];
     return [{
       code: issue.code,
       ...(typeof issue.characterIndex === "number" && issue.characterIndex >= 0 && issue.characterIndex < 10_000 ? { characterIndex: issue.characterIndex } : {}),
-      ...(typeof issue.eventIndex === "number" && issue.eventIndex >= 0 && issue.eventIndex < 200 ? { eventIndex: issue.eventIndex } : {}),
-      ...(fields.includes(issue.field ?? "") ? { field: issue.field } : {})
+      ...(issue.field === "photoAssetId" ? { field: issue.field } : {}),
+      ...safeEventRuleDetails(issue)
     }];
   });
   return Object.assign(new Error(applicationErrorMessage(error)), {

@@ -36,6 +36,8 @@ export type WorldCampaignReadinessIssue = {
   characterId?: string;
   eventIndex?: number;
   field?: string;
+  length?: number;
+  maximum?: number;
 };
 
 export type WorldCampaignReadinessAssessment = {

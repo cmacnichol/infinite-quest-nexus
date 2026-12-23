@@ -3,7 +3,7 @@ import {
   type EditableWorldDraft,
   type WorldAggregate
 } from "./world-editor-model";
-import { MAX_CAMPAIGN_EVENT_RULES, TOO_MANY_EVENT_RULES_MESSAGE, validateCampaignEventTriggers } from "../../../packages/contracts/src/campaign-event-triggers.js";
+import { MAX_CAMPAIGN_EVENT_RULES, TOO_MANY_EVENT_RULES_MESSAGE, campaignEventRuleLengthText, validateCampaignEventTriggers } from "../../../packages/contracts/src/campaign-event-triggers.js";
 
 export type WorldEditorStatus = "saved" | "unsaved" | "saving" | "error";
 export type DraftCollectionName =
@@ -324,11 +324,15 @@ const EVENT_RULE_FIELD_LABELS: Readonly<Record<string, string>> = { label: "name
 function eventRuleIssues(rules: readonly unknown[]): string[] {
   const listIssues = rules.length > MAX_CAMPAIGN_EVENT_RULES ? [TOO_MANY_EVENT_RULES_MESSAGE] : [];
   return [...listIssues, ...rules.flatMap((rule, index) => {
-    const fields = validateCampaignEventTriggers([rule]).issues.map(({ field }) => field ?? "");
-    if (!fields.length) return [];
+    const issues = validateCampaignEventTriggers([rule]).issues;
+    if (!issues.length) return [];
+    const tooLong = issues.flatMap(({ field, length, maximum }) => field && length !== undefined && maximum !== undefined
+      ? [`${EVENT_RULE_FIELD_LABELS[field] ?? field} ${campaignEventRuleLengthText(length, maximum)}.`] : []);
+    const fields = issues.filter(({ length }) => length === undefined).map(({ field }) => field ?? "");
     const editable = fields.flatMap((field) => EVENT_RULE_FIELD_LABELS[field] ?? []);
     const named = editable.length ? editable.join(", ") : fields[0];
-    return [`Event rule ${index + 1} ${named ? `needs a valid ${named}` : "is invalid"}.`];
+    const needs = fields.length ? [`Event rule ${index + 1} ${named ? `needs a valid ${named}` : "is invalid"}.`] : [];
+    return [[...needs, ...tooLong.map((text, position) => `${position || needs.length ? "Its" : `Event rule ${index + 1}'s`} ${text}`)].join(" ")];
   })];
 }
 

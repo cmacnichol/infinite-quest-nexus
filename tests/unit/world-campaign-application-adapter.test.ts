@@ -33,6 +33,18 @@ describe("owner-bound portable world application", () => {
     expect(error.message).toBe("Event rule 1 needs a valid condition.");
     expect(JSON.stringify(error)).not.toContain("PRIVATE_WORLD_CONTENT");
   });
+  it("says how long an event rule field is, using only safe numbers and field names", () => {
+    const map = (issue: object) => mapWorldCampaignApplicationError(new WorldCampaignApplicationError(
+      "invalid_request", "invalid_transition", { issues: [{ code: "invalid-event-rule", message: "PRIVATE_RULE_TEXT", eventIndex: 0, ...issue }] }
+    ));
+    const long = map({ field: "effect", length: 4649, maximum: 4000 });
+    expect(long.message).toBe("Event rule 1's effect is 4,649 characters; the limit is 4,000.");
+    expect(long.details.issues).toEqual([{ code: "invalid-event-rule", eventIndex: 0, field: "effect", length: 4649, maximum: 4000 }]);
+
+    const unsafe = [map({ field: "effect", length: "PRIVATE_RULE_TEXT", maximum: 4000 }), map({ field: "PRIVATE_RULE_TEXT", length: 4649, maximum: 4000 })];
+    expect(unsafe.map(({ message }) => message)).toEqual(["Event rule 1 needs a valid effect.", "Event rule 1 is invalid."]);
+    for (const error of [long, ...unsafe]) expect(JSON.stringify([error.message, error.details])).not.toContain("PRIVATE_RULE_TEXT");
+  });
   it("distinguishes an unsupported character photo change from a generic draft failure", () => {
     const error = mapWorldCampaignApplicationError(new WorldCampaignApplicationError(
       "invalid_request", "invalid_transition", {

@@ -76,6 +76,26 @@ describe("campaign event trigger compatibility", () => {
     }
   });
 
+  it("says how long a field is when it is over the limit, and keeps the wording for a missing one", () => {
+    const rule = { id: "arrival", label: "Arrival", timing: "before", condition: "The gate opens.", effect: "The keeper waves." };
+    const messages = (invalid: unknown) => validateCampaignEventTriggers([invalid]).issues.map(({ message }) => message);
+    expect(validateCampaignEventTriggers([{ ...rule, effect: `  ${"x".repeat(4649)}\n` }]).issues).toEqual([{
+      code: "invalid-event-rule", message: "Event rule 1's effect is 4,649 characters; the limit is 4,000.",
+      eventIndex: 0, field: "effect", length: 4649, maximum: 4000
+    }]);
+    expect(messages({ ...rule, label: "x".repeat(301), condition: "x".repeat(4001) })).toEqual([
+      "Event rule 1's label is 301 characters; the limit is 300.", "Event rule 1's condition is 4,001 characters; the limit is 4,000."
+    ]);
+    expect(messages({ ...rule, effect: undefined, action: "x".repeat(4001) })).toEqual(["Event rule 1's effect is 4,001 characters; the limit is 4,000."]);
+    expect(messages({ ...rule, effect: " " })).toEqual(["Event rule 1 needs a valid effect."]);
+    expect(messages({ ...rule, triggeredCount: 1_000_000 })).toEqual(["Event rule 1 needs a valid triggeredCount."]);
+    expect(messages(null)).toEqual(["Event rule 1 is invalid."]);
+    expect(validateCampaignEventTriggers([{ ...rule, effect: `${"x".repeat(4000)}  ` }]).issues).toEqual([]);
+    expect(validateCampaignEventTriggers(Array(201).fill(rule)).issues).toEqual([
+      { code: "invalid-event-rule", message: "This world version has too many event rules (maximum 200)." }
+    ]);
+  });
+
   it("does not silently erase unsupported or oversized authored rules", () => {
     const invalid = [null, 42, { condition: "Incomplete rule" }, "", "x".repeat(4001)];
     const result = normalizeCampaignEventTriggers(invalid);
