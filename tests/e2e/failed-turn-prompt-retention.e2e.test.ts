@@ -28,7 +28,8 @@ function selectors(surface: Surface) {
     draft: surface === "legacy" ? "#freeAction" : webNextStory.draft,
     submit: surface === "legacy" ? "#btnTakeAction" : webNextStory.submit,
     discard: surface === "legacy" ? "#btnDiscardGenerationRecovery" : "[data-action='discard-generation']",
-    recovery: surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]"
+    recovery: surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]",
+    saved: surface === "legacy" ? "#autosaveStatus" : ".story-draft-saved"
   };
 }
 
@@ -198,6 +199,8 @@ for (const surface of ["legacy", "web-next"] as const) {
     await page.locator(ui.discard).click();
     await expect(page.locator(ui.draft)).toHaveValue("Send this for review.");
     await page.locator(ui.draft).fill("A newer manual draft.");
+    // A browser asks before it leaves while the draft is being saved. This one answers at once, so the save must be done.
+    await expect(page.locator(ui.saved)).toContainText("Draft saved");
     await page.reload();
     await expect(page.locator(ui.draft)).not.toHaveValue("Send this for review.");
     expect(api.writes).toHaveLength(1);
