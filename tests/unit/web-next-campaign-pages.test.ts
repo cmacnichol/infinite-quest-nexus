@@ -164,6 +164,19 @@ describe("a campaign's world", () => {
     expect(commit.disabled).toBe(true);
   });
 
+  it("does not check anything while the versions of the world are still loading", async () => {
+    const view = page();
+    view.main.append(renderCampaignWorld(view.context, versions, { ...targets, versions: () => new Promise(() => undefined) }));
+    const form = view.main.querySelector<HTMLFormElement>('[data-campaign-world="transfer"]')!, target = form.querySelector<Control>("wa-select")!;
+    target.value = "forest"; view.send(target, "change");
+    // Enter in the title sends the form although the button cannot be used yet.
+    view.send(form, "submit");
+    await Promise.resolve();
+    expect(view.fetch).not.toHaveBeenCalled();
+    expect(form.textContent).not.toContain("Checking…");
+    expect(view.button("Check the other world", form).disabled).toBe(true);
+  });
+
   it("lets the world be chosen again when its versions cannot be loaded", async () => {
     const view = page(), { form, target, version, check } = await transfer(view, { ...targets, versions: async () => { throw new Error("Connection lost."); } });
     expect([target.value, version.hidden]).toEqual([null, true]);

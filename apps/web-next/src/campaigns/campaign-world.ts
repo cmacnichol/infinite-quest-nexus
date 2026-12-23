@@ -89,6 +89,8 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
       setFieldError(title, title.value.trim() ? "" : "Give the copy a title.");
       const wrong = [target, title].find((control) => control.hasAttribute("aria-invalid"));
       if (wrong) { wrong.focus(); return; }
+      // The versions of the chosen world are still on their way.
+      if (!targetVersion.value) return;
       forget();
       const request = requests;
       check.disabled = true;
