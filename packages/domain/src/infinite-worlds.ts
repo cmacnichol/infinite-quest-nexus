@@ -5,6 +5,7 @@ import {
   type PlayableCharacter,
   type WorldContent
 } from "../../contracts/src/world-library.js";
+import { fitText, readableSource } from "./infinite-worlds-mapping.js";
 import { stripMechanicsLeakage } from "./text.js";
 import { campaignCharacterSeed, characterLegacyText, characterSnapshot } from "./world-characters.js";
 
@@ -50,9 +51,21 @@ function titled(title: string, value: unknown): string {
   return body ? `${title}\n${body}` : "";
 }
 
-function compact(value: unknown): string {
-  try { return JSON.stringify(value, null, 2); } catch { return text(value); }
-}
+/** What the import did with the source. It stays outside the world, whose schema drops unknown keys. */
+export type InfiniteWorldsImportReport = Readonly<{ warnings: readonly string[] }>;
+
+export type InfiniteWorldsPortableWorld = { format: "infinite-quest-world"; formatVersion: 1; title: string; content: WorldContent };
+
+/** Fits one value to its limit and records a warning when text was cut. */
+type Fit = (value: string, maximum: number, label: string) => string;
+
+const MAX_NAME = 200;
+const MAX_SHORT_TEXT = 2_000;
+const MAX_LONG_TEXT = 200_000;
+/** The campaign's own limits for event rules (`playerEventTriggerSchema`). A longer rule imports, then blocks every new campaign. */
+const MAX_EVENT_RULES = 200;
+const MAX_RULE_LABEL = 300;
+const MAX_RULE_TEXT = 4_000;
 
 export function isInfiniteWorldsWorld(value: unknown): value is JsonObject {
   const source = object(value);
@@ -114,46 +127,57 @@ function trackers(items: unknown, ownerName: string): JsonObject[] {
       id: identifier("iw-tracker", name, index),
       name,
       rules: text(row.updateRules ?? row.update_rules ?? row.whenToUpdate ?? row.when_to_update ?? row.rules) || description || `Track this item${ownerName ? ` for ${ownerName}` : ""} whenever it changes.`,
-      value: text(row.value ?? row.initialValue ?? row.initial_value ?? row.currentValue ?? row.current_value ?? row.startingValue ?? row.starting_value) || description || "Not yet established."
+      value: readableSource(row.value ?? row.initialValue ?? row.initial_value ?? row.currentValue ?? row.current_value ?? row.startingValue ?? row.starting_value) || description || "Not yet established."
     };
   });
 }
 
-function eventTriggers(events: unknown): JsonObject[] {
-  return (Array.isArray(events) ? events : []).map((item, index) => {
+function eventRule(id: string, label: string, timing: "before" | "after", condition: string, effect: string, fit: Fit): JsonObject {
+  const shortLabel = fitText(label, 80).text;
+  return {
+    id,
+    label: fit(label, MAX_RULE_LABEL, `The name of “${shortLabel}”`),
+    timing,
+    condition: fit(condition, MAX_RULE_TEXT, `The condition of “${shortLabel}”`),
+    effect: fit(effect, MAX_RULE_TEXT, `The text of “${shortLabel}”`),
+    addTextAfter: timing === "after",
+    triggeredCount: 0,
+    lastTriggeredTurn: null,
+    lastTriggeredAt: null
+  };
+}
+
+function eventTriggers(events: unknown, fit: Fit): JsonObject[] {
+  return (Array.isArray(events) ? events : []).flatMap((item, index) => {
     const event = object(item);
     const name = text(event.name ?? event.title) || `Infinite Worlds Trigger ${index + 1}`;
     const conditions = Array.isArray(event.triggerConditions) ? event.triggerConditions.map((condition) => {
       const row = object(condition);
-      return typeof condition === "string" ? condition : text(row.text ?? row.condition ?? row.data) || compact(condition);
+      return typeof condition === "string" ? condition : text(row.text ?? row.condition ?? row.data) || readableSource(condition);
     }).filter(Boolean) : [];
     const effects = Array.isArray(event.triggerEffects) ? event.triggerEffects.map((effect) => {
       const row = object(effect);
-      return typeof effect === "string" ? effect : text(row.data ?? row.text ?? row.effect ?? row.instructions) || compact(effect);
+      return typeof effect === "string" ? effect : text(row.data ?? row.text ?? row.effect ?? row.instructions) || readableSource(effect);
     }).filter(Boolean) : [];
-    return {
-      id: identifier("iw-trigger", name, index),
-      label: name,
-      timing: "before",
-      condition: `${name}: ${event.triggerOnStartOfGame ? "At the start of the adventure. " : ""}${conditions.join("\n") || `When the “${name}” trigger should fire.`}`.trim(),
-      effect: effects.join("\n\n") || text(event.effect ?? event.instructions ?? event.data) || compact(event),
-      addTextAfter: false,
-      triggeredCount: 0,
-      lastTriggeredTurn: null,
-      lastTriggeredAt: null
-    };
-  }).filter((trigger) => text(trigger.effect));
+    const condition = `${name}: ${event.triggerOnStartOfGame ? "At the start of the adventure. " : ""}${conditions.join("\n") || `When the “${name}” trigger should fire.`}`;
+    const effect = effects.join("\n\n") || text(event.effect ?? event.instructions ?? event.data) || readableSource(event);
+    return effect ? [eventRule(identifier("iw-trigger", name, index), name, "before", condition, effect, fit)] : [];
+  });
 }
 
-function conditionTrigger(value: unknown, label: string, id: string): JsonObject | null {
-  if (!value) return null;
+function conditionTrigger(value: unknown, label: string, id: string, fit: Fit): JsonObject[] {
   const row = object(value);
-  const condition = typeof value === "string" ? value : text(row.condition ?? row.when ?? row.text ?? row.name) || compact(value);
-  const effect = typeof value === "string" ? `Resolve the ${label.toLowerCase()} according to the imported source.` : text(row.effect ?? row.result ?? row.outcome ?? row.data ?? row.text);
-  return { id, label, timing: "after", condition: `${label}: ${condition}`, effect: effect || `Resolve the ${label.toLowerCase()} according to the imported source.`, addTextAfter: true, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null };
+  const condition = typeof value === "string" ? value.trim() : readableSource(row.condition ?? row.when ?? row.name);
+  const effect = typeof value === "string" ? "" : readableSource(row.effect ?? row.result ?? row.outcome ?? row.data ?? row.text);
+  // Exports carry both endings even when the author left them empty.
+  if (!condition && !effect) return [];
+  return [eventRule(id, label, "after", `${label}: ${condition || `When the ${label.toLowerCase()} is met.`}`,
+    effect || `Resolve the ${label.toLowerCase()} according to the imported source.`, fit)];
 }
 
-function inferGenre(source: JsonObject): string {
+function sourceGenre(source: JsonObject): string {
+  const stated = text(object(source.imagePromptDetails).illustrGenre);
+  if (stated) return stated;
   const material = sections(text(source.title), text(source.background), text(source.instructions), text(source.objective)).toLowerCase();
   const values: string[] = [];
   if (/\b(software|computer|interface|program|reality)\b/.test(material)) values.push("contemporary science fiction");
@@ -161,15 +185,15 @@ function inferGenre(source: JsonObject): string {
   if (/\b(murder|mystery|detective|investigat)/.test(material)) values.push("mystery");
   if (/\b(cyberpunk|megacorp|hacker|neon)\b/.test(material)) values.push("cyberpunk");
   if (/\b(zombie|undead|outbreak)\b/.test(material)) values.push("survival horror");
-  return [...new Set(values)].join(", ") || "Imported Infinite Worlds adventure";
+  return [...new Set(values)].join(", ");
 }
 
-function playableCharacter(character: InfiniteWorldsCharacter, index: number): PlayableCharacter {
-  const name = text(character.name) || `Character ${index + 1}`;
+function playableCharacter(character: InfiniteWorldsCharacter, index: number, fit: Fit): PlayableCharacter {
+  const name = fit(text(character.name), MAX_NAME, `The name of character ${index + 1}`) || `Character ${index + 1}`;
   return {
     id: identifier("iw-character", name, index),
     name,
-    characterText: sections(name, text(character.description), Array.isArray(character.initialTrackedItemValues) ? titled("Initial tracked item values", compact(character.initialTrackedItemValues)) : ""),
+    characterText: fit(text(character.description), MAX_LONG_TEXT, `The description of “${name}”`),
     campaignUse: "playable",
     startingCastDefault: true,
     alwaysInContext: false,
@@ -179,7 +203,11 @@ function playableCharacter(character: InfiniteWorldsCharacter, index: number): P
   };
 }
 
-export function convertInfiniteWorldsWorld(value: unknown): { format: "infinite-quest-world"; formatVersion: 1; title: string; content: WorldContent } {
+export function convertInfiniteWorldsWorld(value: unknown): InfiniteWorldsPortableWorld {
+  return importInfiniteWorldsWorld(value).world;
+}
+
+export function importInfiniteWorldsWorld(value: unknown): { world: InfiniteWorldsPortableWorld; report: InfiniteWorldsImportReport } {
   if (!isInfiniteWorldsWorld(value)) throw new Error("The JSON does not look like an Infinite Worlds world export.");
   const source = object(value);
   const characters = infiniteWorldsCharacters(source);
@@ -189,28 +217,41 @@ export function convertInfiniteWorldsWorld(value: unknown): { format: "infinite-
       { statusCode: 400 }
     );
   }
-  const playableCharacters = characters.map(playableCharacter);
+  const warnings: string[] = [];
+  const fit: Fit = (candidate, maximum, label) => {
+    const fitted = fitText(candidate, maximum);
+    if (fitted.shortened) warnings.push(`${label} was shortened to ${maximum} characters.`);
+    return fitted.text;
+  };
+  const title = fit(text(source.title ?? source.name), MAX_NAME, "The title") || "Imported Infinite Worlds Adventure";
+  const playableCharacters = characters.map((character, index) => playableCharacter(character, index, fit));
   const defaultCharacter = playableCharacters[0];
-  const title = text(source.title ?? source.name) || "Imported Infinite Worlds Adventure";
   const defaultTriggers: JsonObject[] = text(source.summaryRequest) ? [{ name: "Continuity / source summary request", rules: "Update whenever source-important continuity changes occur.", value: text(source.summaryRequest) }] : [];
-  const triggers = eventTriggers(source.triggerEvents);
-  const victory = conditionTrigger(source.victoryCondition, "Victory condition", "iw-victory-condition");
-  const defeat = conditionTrigger(source.defeatCondition, "Defeat condition", "iw-defeat-condition");
-  if (victory) triggers.push(victory);
-  if (defeat) triggers.push(defeat);
+  const endings = [
+    ...conditionTrigger(source.victoryCondition, "Victory condition", "iw-victory-condition", fit),
+    ...conditionTrigger(source.defeatCondition, "Defeat condition", "iw-defeat-condition", fit)
+  ];
+  const events = eventTriggers(source.triggerEvents, fit);
+  const triggers = [...events.slice(0, MAX_EVENT_RULES - endings.length), ...endings];
+  const omitted = events.length + endings.length - triggers.length;
+  if (omitted) warnings.push(`Only ${MAX_EVENT_RULES} event rules fit. ${omitted} ${omitted === 1 ? "trigger was" : "triggers were"} left out.`);
   const instructionBlocks = Array.isArray(source.instructionBlocks)
     ? source.instructionBlocks.map((item, index) => { const row = object(item); return titled(text(row.name) || `Instruction Block ${index + 1}`, row.content ?? row.text ?? row.instructions); }).filter(Boolean).join("\n\n")
     : "";
+  const authorStyle = text(source.authorStyle);
+  const tone = fitText(authorStyle, MAX_SHORT_TEXT);
   const content = canonicalizeWorldContent({
     schemaVersion: WORLD_CONTENT_SCHEMA_VERSION,
     world: {
       title,
-      genre: inferGenre(source),
-      tone: text(source.authorStyle) || "Interactive fiction adapted from Infinite Worlds",
-      backgroundStory: text(source.background),
-      premise: sections(titled("Description", source.description), titled("Objective", source.objective)),
-      firstAction: text(source.firstInput),
-      rules: sections(titled("Main Infinite Worlds instructions", source.instructions), titled("Summary request", source.summaryRequest), instructionBlocks)
+      genre: fit(sourceGenre(source), MAX_SHORT_TEXT, "The genre"),
+      tone: tone.text,
+      backgroundStory: fit(text(source.background), MAX_LONG_TEXT, "The background"),
+      premise: fit(sections(titled("Description", source.description), titled("Objective", source.objective)), MAX_LONG_TEXT, "The premise"),
+      firstAction: fit(text(source.firstInput), MAX_LONG_TEXT, "The first action"),
+      // A style too long for the tone is still an instruction, so it moves here whole.
+      rules: fit(sections(titled("Main Infinite Worlds instructions", source.instructions), titled("Summary request", source.summaryRequest), instructionBlocks,
+        tone.shortened ? titled("Full author style", authorStyle) : ""), MAX_LONG_TEXT, "The rules text")
     },
     playableCharacters,
     entities: [],
@@ -225,7 +266,7 @@ export function convertInfiniteWorldsWorld(value: unknown): { format: "infinite-
       useRpgStats: playableCharacters.some((character) => character.rpgStats.length > 0)
     }
   });
-  return { format: "infinite-quest-world", formatVersion: 1, title, content };
+  return { world: { format: "infinite-quest-world", formatVersion: 1, title, content }, report: { warnings } };
 }
 
 function escapeRegExp(value: string): string {

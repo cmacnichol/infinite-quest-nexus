@@ -1,11 +1,14 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   convertInfiniteWorldsWorld,
+  importInfiniteWorldsWorld,
   infiniteWorldsStoryToLegacyStory,
   parseInfiniteWorldsStory
 } from "../../packages/domain/src/infinite-worlds.js";
 import { infiniteWorldsImportRequestSchema } from "../../packages/contracts/src/imports.js";
-import { WORLD_CONTENT_SCHEMA_VERSION } from "../../packages/contracts/src/world-library.js";
+import { WORLD_CONTENT_SCHEMA_VERSION, worldImportRequestSchema } from "../../packages/contracts/src/world-library.js";
+import { assessWorldCampaignReadiness } from "../../packages/domain/src/world-characters.js";
 import { previewInfiniteWorldsImport } from "../legacy-api/src/infinite-worlds-import-service.js";
 
 const unusedPortableWorld = {
@@ -19,6 +22,12 @@ const unusedPortableWorld = {
     throw new Error("Portable-world import should not be called during preview.");
   }
 };
+
+type ExportFixture = Record<string, unknown> & { possibleCharacters: Record<string, unknown>[] };
+/** An invented export that fills every known field. Each call gives a fresh copy. */
+const exportFixture = (): ExportFixture => JSON.parse(readFileSync("tests/fixtures/infinite-worlds-export.json", "utf8")) as ExportFixture;
+const importable = (world: unknown) => worldImportRequestSchema.safeParse({ sourceName: "fixture.json", worldExport: world }).success;
+const oneCharacter = { background: "A test setting.", possibleCharacters: [{ name: "Ansel" }] };
 
 describe("Infinite Worlds import conversion", () => {
   it("retains every character with isolated percentile skills and trackers", () => {
@@ -131,5 +140,81 @@ The gate opens into a quiet courtyard.`);
     expect(story.rpgStats).toContainEqual(expect.objectContaining({ name: "SecondSkill", value: 80 }));
     expect(JSON.stringify(story.rpgStats)).not.toContain("FirstSkill");
     expect(story.storyImportProvenance).toMatchObject({ selectedCharacterId: second.id, selectedCharacterName: "Second" });
+  });
+});
+
+describe("Infinite Worlds values that do not fit", () => {
+  it("accepts an export that fills every known field", () => {
+    const { world } = importInfiniteWorldsWorld(exportFixture());
+    expect(importable(world)).toBe(true);
+    expect(assessWorldCampaignReadiness(world.content)).toMatchObject({ ready: true });
+  });
+
+  it("shortens a long title and character name and says so", () => {
+    const { world, report } = importInfiniteWorldsWorld({ ...oneCharacter, title: "Canal ".repeat(45), possibleCharacters: [{ name: "Mira ".repeat(50) }] });
+    expect(importable(world)).toBe(true);
+    expect(world.title.length).toBeLessThanOrEqual(200);
+    expect(world.content.world.title).toBe(world.title);
+    expect(world.content.playableCharacters[0]!.name.length).toBeLessThanOrEqual(200);
+    expect(report.warnings).toEqual([expect.stringMatching(/^The title was shortened/u), expect.stringMatching(/^The name of character 1 was shortened/u)]);
+  });
+
+  it("keeps a long author style whole in the rules", () => {
+    const authorStyle = `${"Quiet and precise. ".repeat(140)}END-OF-STYLE`;
+    const { world } = importInfiniteWorldsWorld({ ...oneCharacter, title: "Style", authorStyle, instructions: "Lanterns matter." });
+    expect(importable(world)).toBe(true);
+    expect(world.content.world.tone.length).toBeLessThanOrEqual(2_000);
+    expect(world.content.world.rules).toContain(`Full author style\n${authorStyle}`);
+    expect(importInfiniteWorldsWorld({ ...oneCharacter, title: "Style", authorStyle: "Quiet." }).world.content.world.rules).toBe("");
+  });
+
+  it("imports long endings and triggers as rules a campaign can use", () => {
+    const { world, report } = importInfiniteWorldsWorld({
+      ...oneCharacter, title: "Long",
+      triggerEvents: [{ name: "Fog ".repeat(80), triggerConditions: ["c".repeat(3_990)], triggerEffects: ["e".repeat(4_100)] }],
+      victoryCondition: { condition: "c".repeat(3_995), text: "Light. ".repeat(700) }
+    });
+    expect(assessWorldCampaignReadiness(world.content)).toMatchObject({ ready: true, issues: [] });
+    expect(world.content.eventTriggers).toHaveLength(2);
+    expect(report.warnings).toHaveLength(5);
+  });
+
+  it("keeps both endings when an export has too many triggers", () => {
+    const { world, report } = importInfiniteWorldsWorld({
+      ...oneCharacter, title: "Many",
+      triggerEvents: Array.from({ length: 201 }, (_, index) => ({ name: `Bell ${index}`, triggerEffects: ["It rings."] })),
+      victoryCondition: { condition: "Every lantern burns", text: "Light." }, defeatCondition: { condition: "All are dark", text: "Dark." }
+    });
+    const labels = world.content.eventTriggers.map((trigger) => (trigger as { label: string }).label);
+    expect(assessWorldCampaignReadiness(world.content)).toMatchObject({ ready: true });
+    expect(labels).toHaveLength(200);
+    expect(labels.slice(-2)).toEqual(["Victory condition", "Defeat condition"]);
+    expect(report.warnings).toEqual(["Only 200 event rules fit. 3 triggers were left out."]);
+  });
+
+  it("writes source objects as words, never as raw JSON", () => {
+    const { world } = importInfiniteWorldsWorld({
+      ...oneCharacter, title: "Objects",
+      triggerEvents: [
+        { name: "Lamp", triggerConditions: [{ itemName: "Lamp", isLit: true }], triggerEffects: [{ setItem: { itemName: "Fog", level: 3 } }] },
+        { name: "Bare", canTriggerMoreThanOnce: false }
+      ]
+    });
+    const rules = JSON.stringify(world.content.eventTriggers.map((trigger) => [(trigger as { condition: string }).condition, (trigger as { effect: string }).effect]));
+    expect(rules).toContain("item name: Lamp; is lit: true");
+    expect(rules).toContain("set item: item name: Fog; level: 3");
+    expect(rules).not.toMatch(/\{|\}/u);
+  });
+
+  it("makes no rule from an ending the author left empty", () => {
+    const empty = { condition: "", text: "", alreadyFired: false };
+    expect(importInfiniteWorldsWorld({ ...oneCharacter, title: "Open", victoryCondition: empty, defeatCondition: empty }).world.content.eventTriggers).toEqual([]);
+  });
+
+  it("never invents a genre, a tone or tracked-item text", () => {
+    const plain = importInfiniteWorldsWorld({ title: "Plain", possibleCharacters: [{ name: "Ansel", description: "A clerk.", initialTrackedItemValues: [] }] }).world.content;
+    expect(plain.world).toMatchObject({ genre: "", tone: "" });
+    expect(JSON.stringify(plain)).not.toContain("Initial tracked item values");
+    expect(importInfiniteWorldsWorld(exportFixture()).world.content.world.genre).toBe("gaslamp mystery");
   });
 });
