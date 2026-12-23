@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 export const REMAINING_PLAIN_CONTROLS = {
   "campaign-editor-model.ts": 5,
   "campaign-editor-page.ts": 13,
-  "data-transfer-page.ts": 10,
   "settings/campaign-editor.ts": 4,
   "settings/campaign-fields.ts": 43,
   "settings/page.ts": 6,

@@ -1,5 +1,5 @@
 import { parseHTML } from "linkedom";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
 const mocked = vi.hoisted(() => ({
   loader: (() => Promise.resolve()) as () => Promise<void>,
@@ -36,6 +36,8 @@ async function boot(loader: () => Promise<void>) {
   } };
 }
 
+// The first start reads the whole application from disk. That takes seconds on a busy computer and is not what the tests measure.
+beforeAll(async () => { (await boot(() => new Promise(() => undefined))).restore(); }, 30_000);
 afterEach(() => { vi.resetModules(); });
 
 it("does not mount after non-persisted pagehide while Core loading is pending", async () => {

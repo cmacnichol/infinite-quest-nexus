@@ -16,18 +16,22 @@ export class WorldEditorApiError extends Error {
   readonly kind: WorldEditorApiErrorKind;
   readonly status: number | null;
   readonly details: unknown;
+  /** The server's short name for the problem. Empty when it gave none. */
+  readonly code: string;
 
   constructor(
     kind: WorldEditorApiErrorKind,
     message: string,
     status: number | null,
-    details?: unknown
+    details?: unknown,
+    code = ""
   ) {
     super(message);
     this.name = "WorldEditorApiError";
     this.kind = kind;
     this.status = status;
     this.details = details;
+    this.code = code;
   }
 }
 
@@ -130,7 +134,8 @@ export async function fetchJson(url: string, init: RequestInit): Promise<{ respo
       kind,
       typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : `Request failed with status ${response.status}.`,
       response.status,
-      body.details
+      body.details,
+      typeof body.code === "string" ? body.code : ""
     );
   }
 

@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { systemArchiveImportCommitRequestSchema } from "../../packages/contracts/src/system-archives.js";
+import { tick } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -361,13 +362,13 @@ const surfaces = [
   {
     name: "replacement",
     url: `${webNextOrigin}/app/data-transfer`,
-    file: "#system-archive-file",
+    file: "[data-system-file] input",
     preview: '[data-system-preview="ready"]',
-    commit: '[data-action="commit-system-import"]',
+    commit: '[data-action="commit-system-import"] button',
     report: '[data-system-import-state="completed"]',
     acknowledgements: '[data-system-acknowledgements] input[type="checkbox"]',
-    createExport: '[data-action="create-system-export"]',
-    cancel: '[data-action="cancel-system-operation"]',
+    createExport: '[data-action="create-system-export"] button',
+    cancel: '[data-action="cancel-system-operation"] button',
     download: "[data-system-download]",
     progress: "[data-system-progress]",
     error: "[data-system-error]"
@@ -465,7 +466,7 @@ for (const surface of surfaces) {
     await page.locator(surface.commit).click();
     await expect(page.getByRole("alert")).toContainText("Review every acknowledgement");
     await expect(page.locator(surface.acknowledgements).first()).toBeFocused();
-    for (const checkbox of await page.locator(surface.acknowledgements).all()) await checkbox.check();
+    for (const checkbox of await page.locator(surface.acknowledgements).all()) await tick(checkbox, true);
     await page.locator(surface.commit).click();
     await expect(page.locator(surface.report)).toBeVisible();
     await expect(page.getByText("Integrity verified", { exact: true })).toBeVisible();
@@ -543,7 +544,7 @@ for (const surface of surfaces) {
           throw new Error("Expected the Data Transfer cancel control to be an HTML element.");
         }
         element.click();
-        element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        element.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
       });
       await expect(page.locator(surface.cancel)).toBeDisabled();
       await expect.poll(() => evidence.exportCancelRequests).toBe(1);
@@ -637,7 +638,7 @@ for (const surface of surfaces) {
       buffer: Buffer.from("system"),
     });
     await expect(page.locator(surface.preview)).toBeVisible();
-    for (const checkbox of await page.locator(surface.acknowledgements).all()) await checkbox.check();
+    for (const checkbox of await page.locator(surface.acknowledgements).all()) await tick(checkbox, true);
     await page.locator(surface.commit).click();
     await expect(page.locator(surface.report)).toBeVisible();
     const newerStored = await page.evaluate((ownerId) => JSON.parse(
@@ -666,7 +667,7 @@ for (const surface of surfaces) {
       buffer: Buffer.from("system")
     });
     await expect(page.locator(surface.preview)).toBeVisible();
-    for (const checkbox of await page.locator(surface.acknowledgements).all()) await checkbox.check();
+    for (const checkbox of await page.locator(surface.acknowledgements).all()) await tick(checkbox, true);
     await page.locator(surface.commit).click();
     await expect(page.locator(surface.error)).toBeVisible();
     await expect(page.locator(surface.preview)).toBeHidden();
@@ -702,7 +703,7 @@ for (const surface of surfaces) {
       buffer: Buffer.from("system")
     });
     await expect(page.locator(surface.preview)).toBeVisible();
-    for (const checkbox of await page.locator(surface.acknowledgements).all()) await checkbox.check();
+    for (const checkbox of await page.locator(surface.acknowledgements).all()) await tick(checkbox, true);
     await page.locator(surface.commit).click();
     await expect(page.locator(surface.error)).toBeVisible();
     await expect(page.locator(surface.preview)).toBeHidden();

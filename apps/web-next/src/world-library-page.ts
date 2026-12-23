@@ -41,6 +41,7 @@ const libraryMarkup = `
 
     <section class="library-tools" aria-label="Find or create a world">
       <p id="result-count" class="result-count" aria-live="polite">Loading worlds…</p>
+      <a class="library-import-action" href="/app/data-transfer#import">Import</a>
       <a class="library-create-action" href="${worldCreationPath()}">
         <span>Create world</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
@@ -62,7 +63,7 @@ const libraryMarkup = `
 `;
 
 const FILTERS: readonly { value: WorldFilter; label: string }[] = [
-  { value: "current", label: "All but archived" }, { value: "active", label: "Published" }, { value: "draft", label: "Not published" }, { value: "archived", label: "Archived" }
+  { value: "current", label: "Not archived" }, { value: "active", label: "Published" }, { value: "draft", label: "Not published" }, { value: "archived", label: "Archived" }
 ];
 
 function campaignLabel(count: number): string {

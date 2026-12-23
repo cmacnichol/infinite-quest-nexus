@@ -381,6 +381,14 @@ h1 span:last-child {
   text-transform: uppercase;
 }
 
+.library-import-action {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  color: var(--accent-hover);
+}
+
 .library-create-action:hover {
   color: var(--text-on-accent);
   background: var(--accent-hover);
@@ -800,9 +808,15 @@ h1 span:last-child {
 
   .library-tools {
     min-height: 128px;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-content: center;
     gap: 14px;
+    padding-block: 14px;
+  }
+
+  .library-tools > wa-input,
+  .library-create-action {
+    grid-column: 1 / -1;
   }
 
   .results-label {
@@ -1126,62 +1140,9 @@ h1 span:last-child {
   line-height: 1.55;
 }
 
-.data-transfer-page button,
-.system-file-field input {
-  font: inherit;
-}
-
-.data-transfer-page button {
-  min-height: 44px;
-  padding: 10px 14px;
-  border: 1px solid var(--rule-strong);
-  color: var(--text-primary);
-  background: transparent;
-  cursor: pointer;
-}
-
-.data-transfer-page button:hover:not(:disabled),
-.data-transfer-page button:focus-visible {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.data-transfer-page button:disabled,
-.system-file-field input:disabled {
-  cursor: not-allowed;
-  opacity: 0.48;
-}
-
-.data-transfer-page .data-transfer-primary {
-  color: var(--text-on-accent);
-  border-color: var(--accent);
-  background: var(--accent);
-  font-weight: 600;
-}
-
-.data-transfer-page .data-transfer-primary:hover:not(:disabled),
-.data-transfer-page .data-transfer-primary:focus-visible {
-  color: var(--text-on-accent);
-}
-
-.system-file-field {
-  display: grid;
-  gap: 8px;
-  color: var(--text-secondary);
-  font: 500 0.78rem/1.3 "Geologica", sans-serif;
-}
-
-.system-file-field input {
-  width: 100%;
-  padding: 12px;
-  border: 1px solid var(--rule-strong);
-  color: var(--text-primary);
-  background: var(--surface-entry);
-}
-
 .system-upload-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -1280,29 +1241,12 @@ h1 span:last-child {
   text-transform: uppercase;
 }
 
-.system-acknowledgements label {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  color: var(--text-secondary);
-  font-size: 0.82rem;
-  line-height: 1.45;
-}
-
-.system-acknowledgements input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-.system-acknowledgements input[aria-invalid="true"] {
+.system-acknowledgements wa-checkbox[aria-invalid="true"] {
   outline: 2px solid var(--status-error);
-  outline-offset: 2px;
+  outline-offset: 4px;
 }
 
-.system-import-preview > .data-transfer-primary {
+.system-import-commit {
   margin: 20px 24px;
 }
 
@@ -1350,10 +1294,6 @@ h1 span:last-child {
   .system-operation + .system-operation {
     border-top: 1px solid var(--rule-strong);
     border-left: 0;
-  }
-
-  .system-upload-actions {
-    grid-template-columns: 1fr;
   }
 
   .preview-summary-grid > div,
