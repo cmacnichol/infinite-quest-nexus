@@ -444,8 +444,10 @@ test.describe("a turn that is written", () => {
     await page.locator(webNextStory.retry).click();
     await expect(dialog.getByRole("textbox")).toHaveValue("Ask about the letter first.");
     await dialog.getByRole("textbox").fill("Say nothing.");
-    page.once("dialog", (question) => void question.dismiss());
     await page.keyboard.press("Escape");
+    const question = page.locator("dialog.confirm-action");
+    await question.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(question).toHaveCount(0);
     await expect(dialog.getByRole("textbox")).toHaveValue("Say nothing.");
   });
 

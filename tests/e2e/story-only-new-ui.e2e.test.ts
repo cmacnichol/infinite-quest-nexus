@@ -182,11 +182,13 @@ test("the server refuses a Game to Storyteller change with play_mode_locked afte
   expect(result.body.message).toContain(PLAY_MODE_LOCKED_MESSAGE);
 });
 
-test("new action-only campaign keeps Action locked", async ({ page }) => {
+test("new action-only campaign keeps Action locked", async ({ page }, testInfo) => {
+  // Both viewports use one campaign, and only a changed title can be saved.
+  const title = `Action-only title ${testInfo.project.name}`;
   await page.goto(`/app/campaigns/${actionOnlyCampaignId}/overview`);
-  await page.getByRole("textbox", { name: "Campaign title", exact: true }).fill("Action-only title save");
+  await page.getByRole("textbox", { name: "Campaign title" }).fill(title);
   await page.getByRole("button", { name: "Save title", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Action-only title save");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
   await page.goto(`/app/campaigns/${actionOnlyCampaignId}/story`);
   await expect(playMode(page)).toHaveJSProperty("value", "action_only");
   await expect(playMode(page)).toContainText(PLAY_MODE_LOCKED_MESSAGE);
