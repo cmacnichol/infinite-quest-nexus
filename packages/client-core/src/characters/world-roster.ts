@@ -1,4 +1,4 @@
-import type { PlayableCharacter } from "@infinite-quest/contracts";
+import { characterGuidanceText, type PlayableCharacter } from "@infinite-quest/contracts";
 import { WORLD_PROFILE_FIELDS } from "./profile-fields.js";
 
 export type WorldRosterList = "canStartAs" | "startsInStory" | "availableToStory";
@@ -67,7 +67,7 @@ export function placementNotes(before: RosterPlacement, after: RosterPlacement):
 }
 
 export function isThinWorldCharacter(entry: PlayableCharacter): boolean {
-  return Boolean(String(entry.name || "").trim()) && !String(entry.characterText || "").trim() && !profileHasGuidance(entry.profile || {});
+  return Boolean(String(entry.name || "").trim()) && !characterGuidanceText(entry) && !profileHasGuidance(entry.profile || {});
 }
 
 export function duplicateNameOf(characters: PlayableCharacter[], name: string, exceptId?: string): PlayableCharacter | null {

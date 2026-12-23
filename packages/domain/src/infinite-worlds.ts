@@ -1,11 +1,13 @@
 import type { LegacyStory } from "../../contracts/src/imports.js";
 import {
   canonicalizeWorldContent,
+  characterProfileSchema,
   WORLD_CONTENT_SCHEMA_VERSION,
+  type CharacterProfile,
   type PlayableCharacter,
   type WorldContent
 } from "../../contracts/src/world-library.js";
-import { fitText, readableSource } from "./infinite-worlds-mapping.js";
+import { fitText, parentheticalAliases, portraitAppearance, readableSource } from "./infinite-worlds-mapping.js";
 import { stripMechanicsLeakage } from "./text.js";
 import { campaignCharacterSeed, characterLegacyText, characterSnapshot } from "./world-characters.js";
 
@@ -16,6 +18,7 @@ export type InfiniteWorldsCharacter = JsonObject & {
   description?: unknown;
   skills?: unknown;
   initialTrackedItemValues?: unknown;
+  portraitPromptDetails?: unknown;
 };
 
 export type InfiniteWorldsStoryTurn = {
@@ -62,6 +65,9 @@ type Fit = (value: string, maximum: number, label: string) => string;
 const MAX_NAME = 200;
 const MAX_SHORT_TEXT = 2_000;
 const MAX_LONG_TEXT = 200_000;
+const MAX_PROFILE_TEXT = 20_000;
+/** Appearance fields that hold a sentence. The others hold a few words (`characterProfileSchema`). */
+const LONG_APPEARANCE_FIELDS = new Set(["hair", "clothing", "otherVisualDetails"]);
 /** The campaign's own limits for event rules (`playerEventTriggerSchema`). A longer rule imports, then blocks every new campaign. */
 const MAX_EVENT_RULES = 200;
 const MAX_RULE_LABEL = 300;
@@ -188,12 +194,36 @@ function sourceGenre(source: JsonObject): string {
   return [...new Set(values)].join(", ");
 }
 
+/**
+ * The description moves into the profile, because a story reads only the profile once a character has one.
+ * Pose, setting and picture genre stay out: as character facts they would shape every later picture.
+ */
+function characterProfile(character: InfiniteWorldsCharacter, name: string, fit: Fit): CharacterProfile | undefined {
+  const description = text(character.description);
+  const portrait = object(character.portraitPromptDetails);
+  const visual: Record<string, string> = portrait.illustrIsCharacter === false ? {}
+    : { ...portraitAppearance(text(portrait.illustrAppearance)), clothing: text(portrait.illustrClothes) };
+  const appearance = Object.fromEntries(Object.entries(visual).filter(([, value]) => value)
+    .map(([field, value]) => [field, fit(value, LONG_APPEARANCE_FIELDS.has(field) ? MAX_PROFILE_TEXT : MAX_SHORT_TEXT, `The appearance of “${name}”`)]));
+  const aliases = parentheticalAliases(name);
+  if (!description && !aliases.length && !Object.keys(appearance).length) return undefined;
+  const fits = description.length <= MAX_PROFILE_TEXT;
+  return characterProfileSchema.parse({
+    identity: { aliases },
+    story: { background: fits ? description : "" },
+    appearance,
+    unclassifiedNotes: fits ? "" : fit(description, MAX_LONG_TEXT, `The description of “${name}”`)
+  });
+}
+
 function playableCharacter(character: InfiniteWorldsCharacter, index: number, fit: Fit): PlayableCharacter {
   const name = fit(text(character.name), MAX_NAME, `The name of character ${index + 1}`) || `Character ${index + 1}`;
+  const profile = characterProfile(character, name, fit);
   return {
     id: identifier("iw-character", name, index),
     name,
-    characterText: fit(text(character.description), MAX_LONG_TEXT, `The description of “${name}”`),
+    characterText: "",
+    ...(profile ? { profile } : {}),
     campaignUse: "playable",
     startingCastDefault: true,
     alwaysInContext: false,

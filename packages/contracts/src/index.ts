@@ -33,6 +33,7 @@ export * from "./prompt-library.js";
 export * from "./story-prompt.js";
 export * from "./story-writer-request.js";
 export * from "./world-library.js";
+export * from "./character-completeness.js";
 export * from "./source-authoring.js";
 export * from "./authoring.js";
 export * from "./authoring-error-projection.js";

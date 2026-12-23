@@ -8,7 +8,9 @@ import {
 } from "../../packages/domain/src/infinite-worlds.js";
 import { infiniteWorldsImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { WORLD_CONTENT_SCHEMA_VERSION, worldImportRequestSchema } from "../../packages/contracts/src/world-library.js";
-import { assessWorldCampaignReadiness } from "../../packages/domain/src/world-characters.js";
+import { characterFictionAuthority } from "../../packages/domain/src/character-fiction-authority.js";
+import { parentheticalAliases, portraitAppearance } from "../../packages/domain/src/infinite-worlds-mapping.js";
+import { assessWorldCampaignReadiness, characterVisualReference } from "../../packages/domain/src/world-characters.js";
 import { previewInfiniteWorldsImport } from "../legacy-api/src/infinite-worlds-import-service.js";
 
 const unusedPortableWorld = {
@@ -217,4 +219,68 @@ describe("Infinite Worlds values that do not fit", () => {
     expect(JSON.stringify(plain)).not.toContain("Initial tracked item values");
     expect(importInfiniteWorldsWorld(exportFixture()).world.content.world.genre).toBe("gaslamp mystery");
   });
+});
+
+describe("Infinite Worlds character profiles", () => {
+  const roster = () => importInfiniteWorldsWorld(exportFixture()).world.content.playableCharacters;
+  const described = (description: string) => importInfiniteWorldsWorld({ title: "T", possibleCharacters: [{ name: "Ansel", description }] }).world.content.playableCharacters[0]!;
+
+  it("fills the profile from the description and the portrait details", () => {
+    const mira = roster()[0]!, description = exportFixture().possibleCharacters[0]!.description;
+    expect(mira.characterText).toBe("");
+    expect(mira.profile).toMatchObject({
+      identity: { aliases: [], pronouns: "" },
+      story: { background: description, personality: "", motivations: "" },
+      appearance: {
+        apparentAge: "34 years old", genderPresentation: "female", eyes: "grey eyes", hair: "short copper hair",
+        skinOrComplexion: "freckled skin", clothing: "a long oilskin coat over a wool jersey", otherVisualDetails: "canal pilot"
+      }
+    });
+  });
+
+  it("gives the description to the story and the appearance to pictures", () => {
+    const mira = roster()[0]!;
+    expect(characterFictionAuthority(null, mira).profile?.story.background).toBe(exportFixture().possibleCharacters[0]!.description);
+    const visual = characterVisualReference(null, mira);
+    expect(visual).toContain("grey eyes");
+    expect(visual).toContain("oilskin coat");
+    expect(visual.match(/Mira Vale/gu)).toHaveLength(1);
+  });
+
+  it("leaves pose, setting and picture genre out of the profile", () => {
+    expect(JSON.stringify(roster()[0]!.profile)).not.toMatch(/watchful|narrow boat|gaslamp/u);
+  });
+
+  it("keeps the source name and adds both names as aliases", () => {
+    const tobin = roster()[1]!;
+    expect(tobin.name).toBe("Tobin Reed (Ferryman)");
+    expect(tobin.profile?.identity.aliases).toEqual(["Tobin Reed", "Ferryman"]);
+    expect(tobin.profile?.appearance.otherVisualDetails).toBe("a broad old man, one hand always on the rail");
+  });
+
+  it("gives a character with only a name no profile and no text", () => {
+    expect(roster()[2]).toMatchObject({ name: "Ansel", characterText: "" });
+    expect(roster()[2]).not.toHaveProperty("profile");
+  });
+
+  it("keeps a description that is too long for the background whole", () => {
+    const long = `${"She counts lanterns. ".repeat(1_000)}END`;
+    expect(described(long).profile).toMatchObject({ story: { background: "" }, unclassifiedNotes: long });
+    expect(described("A clerk.").profile).toMatchObject({ story: { background: "A clerk." }, unclassifiedNotes: "" });
+  });
+
+  it("ignores portrait details of a picture that is not of a character", () => {
+    const source = exportFixture();
+    (source.possibleCharacters[0]!.portraitPromptDetails as Record<string, unknown>).illustrIsCharacter = false;
+    expect(importInfiniteWorldsWorld(source).world.content.playableCharacters[0]!.profile?.appearance.eyes).toBe("");
+  });
+
+  it.each([
+    ["a 40 year old male soldier with a scar across one eye, short black hair and blue eyes", { apparentAge: "40 years old", genderPresentation: "male", otherVisualDetails: "soldier; a scar across one eye", hair: "short black hair", eyes: "blue eyes" }],
+    ["a 19-year-old woman with red hair", { apparentAge: "19 years old", genderPresentation: "woman", hair: "red hair" }],
+    ["a tall android with chrome plating", { otherVisualDetails: "a tall android with chrome plating" }],
+    ["  ", {}]
+  ])("reads the portrait line %j", (line, expected) => { expect(portraitAppearance(line)).toEqual(expected); });
+
+  it.each([["Bob (age 12)"], ["Sarah (female)"], ["Unit (AI)"], ["Ansel"]])("finds no alias in %j", (name) => { expect(parentheticalAliases(name)).toEqual([]); });
 });
