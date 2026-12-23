@@ -1,5 +1,6 @@
 import type {
   CampaignArchivePreviewResponse,
+  CharacterCompleteness,
   InfiniteWorldsImportRequest,
   ImportProgressReport,
   ImportProgressNotFoundResponse,
@@ -750,14 +751,16 @@ function mapLegacyStoryPreview(projection: LegacyStoryPreviewProjection): Legacy
 function mapWorldJsonPreview(
   projection: InfiniteWorldsJsonPreviewProjection,
 ): InfiniteWorldsJsonPreviewProjection {
+  const { source } = projection.valid ? projection : { source: undefined };
   const common = {
     kind: projection.kind,
     valid: projection.valid,
     duplicate: projection.duplicate,
     existingWorldId: projection.existingWorldId,
-    characters: projection.characters.map((character) => ({
+    characters: projection.characters.map((character: Readonly<{ index: number; name: string; completeness?: CharacterCompleteness }>) => ({
       index: character.index,
-      name: character.name
+      name: character.name,
+      ...(character.completeness ? { completeness: { level: character.completeness.level, missing: [...character.completeness.missing] } } : {})
     })),
     counts: {
       entities: projection.counts.entities,
@@ -767,7 +770,10 @@ function mapWorldJsonPreview(
     warnings: [...projection.warnings]
   };
   return projection.valid
-    ? { ...common, valid: true, title: projection.title }
+    ? {
+        ...common, valid: true, title: projection.title,
+        ...(source ? { source: { original: source.original, kept: [...source.kept], unknown: [...source.unknown] } } : {})
+      }
     : { ...common, valid: false, duplicate: false, existingWorldId: null };
 }
 

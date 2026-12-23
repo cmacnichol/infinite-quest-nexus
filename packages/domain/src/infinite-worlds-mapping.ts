@@ -49,3 +49,8 @@ export function parentheticalAliases(name: string): string[] {
   const isName = inner.length >= 3 && /^\p{Lu}[\p{L}'’.-]*(?:\s+(?:(?:the|of|de|von|van)\s+)?\p{Lu}[\p{L}'’.-]*){0,3}$/u.test(inner);
   return isName ? [match[1]!.trim(), inner] : [];
 }
+
+const OTHER_NARRATION = /\b(?:in|use|using|maintain|keep)\s+(?:the\s+|a\s+)?(?:first|third)[- ]person\b(?!\s+(?:who|that|to|they|he|she|you|i|we|in|on|at)\b)|\b(?:first|third)[- ]person\s+(?:perspective|narrat\w*|point of view|pov|voice|view|present|past|limited|omniscient)\b|\bas\s+['"‘“]I['"’”]/iu;
+
+/** Whether rules ask for first or third person. The import only warns about it and never changes the rules. */
+export const asksForOtherNarration = (rules: string): boolean => OTHER_NARRATION.test(rules);

@@ -1,4 +1,6 @@
 import { archivePolicySnapshotSchema, type ArchivePolicySnapshot } from "../../contracts/src/archive-policy.js";
+import { isCharacterCompleteness } from "../../contracts/src/character-completeness.js";
+import { INFINITE_WORLDS_ORIGINAL_STATES, type InfiniteWorldsSourceReport } from "../../contracts/src/source-authoring.js";
 import { createHash, randomBytes } from "node:crypto";
 import {
   toPortableArchiveExportRetrieval,
@@ -657,6 +659,13 @@ function validLegacyStoryPreview(value: JsonRecord): boolean {
     && isStringArray(value.warnings);
 }
 
+function isInfiniteWorldsSourceReport(value: unknown): boolean {
+  return isRecord(value)
+    && INFINITE_WORLDS_ORIGINAL_STATES.some((state) => state === value.original)
+    && isStringArray(value.kept)
+    && isStringArray(value.unknown);
+}
+
 function validWorldJsonPreview(value: JsonRecord): boolean {
   return value.kind === "world_json"
     && typeof value.valid === "boolean"
@@ -666,6 +675,8 @@ function validWorldJsonPreview(value: JsonRecord): boolean {
     && typeof value.duplicate === "boolean"
     && isNullableString(value.existingWorldId)
     && isCharacterArray(value.characters, "index")
+    && (value.characters as JsonRecord[]).every(({ completeness }) => completeness === undefined || isCharacterCompleteness(completeness))
+    && (value.source === undefined || isInfiniteWorldsSourceReport(value.source))
     && hasWorldCounts(value.counts)
     && isStringArray(value.warnings);
 }
@@ -856,6 +867,7 @@ function projectionFor<Kind extends PortableImportKind>(kind: Kind, value: unkno
     case "infinite_worlds":
     case "world_json": {
       const counts = value.counts as JsonRecord;
+      const source = value.source as InfiniteWorldsSourceReport | undefined;
       projection = {
         kind: "world_json",
         valid: value.valid,
@@ -864,8 +876,12 @@ function projectionFor<Kind extends PortableImportKind>(kind: Kind, value: unkno
         existingWorldId: value.existingWorldId,
         characters: (value.characters as JsonRecord[]).map((character) => ({
           index: character.index,
-          name: character.name
+          name: character.name,
+          ...(isCharacterCompleteness(character.completeness)
+            ? { completeness: { level: character.completeness.level, missing: character.completeness.missing } }
+            : {})
         })),
+        ...(source ? { source: { original: source.original, kept: source.kept, unknown: source.unknown } } : {}),
         counts: {
           entities: counts.entities,
           relationships: counts.relationships,

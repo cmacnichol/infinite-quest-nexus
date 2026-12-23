@@ -13,6 +13,7 @@ import {
   archiveManifestSchema,
   canonicalArchiveJson,
   canonicalizeWorldContent,
+  characterCompleteness,
   legacyStorySchema,
   portableWorldSchema,
   portableAcceptedGenerationPolicyProvenanceSchema,
@@ -23,7 +24,7 @@ import {
 } from "../../../packages/contracts/src/index.js";
 import { calculateContentFingerprint } from "../../../packages/contracts/src/archives-node.js";
 import {
-  convertInfiniteWorldsWorld,
+  importInfiniteWorldsWorld,
   infiniteWorldsStoryToLegacyStory,
   parseInfiniteWorldsStory
 } from "../../../packages/domain/src/infinite-worlds.js";
@@ -216,9 +217,9 @@ function worldCounts(content: WorldContent): Readonly<{ entities: number; relati
   };
 }
 
-function worldProjection(world: Readonly<{ title: string; content: WorldContent }>) {
+function worldProjection(world: Readonly<{ title: string; content: WorldContent }>, warnings: readonly string[] = []) {
   const characters = Array.isArray(world.content.playableCharacters)
-    ? world.content.playableCharacters.map((character, index) => ({ index, name: character.name }))
+    ? world.content.playableCharacters.map((character, index) => ({ index, name: character.name, completeness: characterCompleteness(character) }))
     : [];
   return {
     kind: "world_json" as const,
@@ -228,7 +229,7 @@ function worldProjection(world: Readonly<{ title: string; content: WorldContent 
     existingWorldId: null,
     characters,
     counts: worldCounts(world.content),
-    warnings: [] as string[]
+    warnings: [...warnings]
   };
 }
 
@@ -1509,11 +1510,11 @@ export function createPortableFamilyPreviewAdapter(
       };
     },
     async previewInfiniteWorlds(source, command) {
-      const world = convertInfiniteWorldsWorld(jsonText(await boundedBytes(source, MAX_JSON_BYTES)));
+      const { world, report } = importInfiniteWorldsWorld(jsonText(await boundedBytes(source, MAX_JSON_BYTES)));
       const request = worldImportRequestSchema.parse({ sourceName: command.sourceName ?? "infinite-worlds.json", worldExport: world });
       return {
         authority: authority(command, { worldImportRequest: asJson(request) }),
-        projection: worldProjection(world)
+        projection: { ...worldProjection(world, report.warnings), source: { original: report.original, kept: report.kept, unknown: report.unknown } }
       };
     },
     async previewCyoa(source, command) {

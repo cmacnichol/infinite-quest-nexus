@@ -1,7 +1,8 @@
 import type { PlayableCharacter } from "./world-library.js";
 
 export type CharacterSection = "background" | "personality" | "motivation" | "appearance";
-export type CharacterCompleteness = Readonly<{ level: "complete" | "needs_expansion" | "name_only"; missing: readonly CharacterSection[] }>;
+const COMPLETENESS_LEVELS = ["complete", "needs_expansion", "name_only"] as const;
+export type CharacterCompleteness = Readonly<{ level: (typeof COMPLETENESS_LEVELS)[number]; missing: readonly CharacterSection[] }>;
 
 const SECTION_FIELDS: Readonly<Record<CharacterSection, readonly (readonly ["story" | "appearance", string])[]>> = {
   background: [["story", "role"], ["story", "background"]],
@@ -26,4 +27,12 @@ export function characterCompleteness(entry: Partial<Pick<PlayableCharacter, "na
   if (!missing.length) return { level: "complete", missing };
   const hasText = filled(entry.profile?.unclassifiedNotes) || Boolean(characterGuidanceText(entry));
   return { level: missing.length === CHARACTER_SECTIONS.length && !hasText ? "name_only" : "needs_expansion", missing };
+}
+
+/** Checks a rating that was stored with an import preview. */
+export function isCharacterCompleteness(value: unknown): value is CharacterCompleteness {
+  if (typeof value !== "object" || value === null) return false;
+  const { level, missing } = value as Record<string, unknown>;
+  return COMPLETENESS_LEVELS.some((known) => known === level)
+    && Array.isArray(missing) && missing.every((section) => CHARACTER_SECTIONS.includes(section));
 }

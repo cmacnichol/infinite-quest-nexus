@@ -40,7 +40,7 @@ describe("the stored Infinite Worlds original", () => {
 
   it("stores less when the export is large, and says what is lost", () => {
     const pretty = imported({ ...exportFixture(), bells: Array.from({ length: 30_000 }, () => 1) });
-    expect(pretty.report).toMatchObject({ original: "whole", warnings: [] });
+    expect(pretty.report).toMatchObject({ original: "whole", warnings: [expect.stringContaining("narration")] });
 
     const large = { ...exportFixture(), background: "Water. ".repeat(28_000), instructions: "Light. ".repeat(20_000) };
     expect(imported(large).report).toMatchObject({ original: "unused_parts", warnings: ["The original file is too large to keep with the world. Only the parts that stories do not use were kept."] });

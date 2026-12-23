@@ -283,4 +283,24 @@ describe("Infinite Worlds character profiles", () => {
   ])("reads the portrait line %j", (line, expected) => { expect(portraitAppearance(line)).toEqual(expected); });
 
   it.each([["Bob (age 12)"], ["Sarah (female)"], ["Unit (AI)"], ["Ansel"]])("finds no alias in %j", (name) => { expect(parentheticalAliases(name)).toEqual([]); });
+
+  it.each([
+    ["Refer to the player as 'I'. Maintain first-person perspective.", true],
+    ["Write in third person.", true],
+    ["Use the third-person limited point of view.", true],
+    ["The first person who touches the lantern goes blind.", false],
+    ["Keep the third person in the queue waiting.", false],
+    ["Write to the player as you.", false]
+  ])("warns about rules that ask for another narration: %s", (instructions, warned) => {
+    const { world, report } = importInfiniteWorldsWorld({ title: "Lanterns", instructions, possibleCharacters: [{ name: "Mira" }] });
+    expect(world.content.world.rules).toContain(instructions);
+    expect(report.warnings.some((warning) => warning.includes("narration"))).toBe(warned);
+  });
+
+  it("says when a credential was left out, and does not call it kept", () => {
+    const { world, report } = importInfiniteWorldsWorld({ title: "Lanterns", apiKey: "not-a-real-key", possibleCharacters: [{ name: "Mira" }] });
+    expect(JSON.stringify(world)).not.toContain("not-a-real-key");
+    expect(report.unknown).toEqual([]);
+    expect(report.warnings).toEqual([expect.stringMatching(/passwords or access keys were not stored/u)]);
+  });
 });

@@ -1,4 +1,5 @@
 import type { LegacyStory } from "../../contracts/src/imports.js";
+import type { InfiniteWorldsSourceReport } from "../../contracts/src/source-authoring.js";
 import {
   canonicalizeWorldContent,
   characterProfileSchema,
@@ -7,8 +8,9 @@ import {
   type PlayableCharacter,
   type WorldContent
 } from "../../contracts/src/world-library.js";
-import { fitText, parentheticalAliases, portraitAppearance, readableSource } from "./infinite-worlds-mapping.js";
-import { capped, infiniteWorldsSourceMaterial, infiniteWorldsUnusedFields, type InfiniteWorldsOriginal } from "./infinite-worlds-original.js";
+import { withoutSensitiveKeys } from "../../contracts/src/sensitive-keys.js";
+import { asksForOtherNarration, fitText, parentheticalAliases, portraitAppearance, readableSource } from "./infinite-worlds-mapping.js";
+import { capped, infiniteWorldsSourceMaterial, infiniteWorldsUnusedFields } from "./infinite-worlds-original.js";
 import { stripMechanicsLeakage } from "./text.js";
 import { campaignCharacterSeed, characterLegacyText, characterSnapshot } from "./world-characters.js";
 
@@ -56,14 +58,7 @@ function titled(title: string, value: unknown): string {
 }
 
 /** What the import did with the source. It stays outside the world, whose schema drops unknown keys. */
-export type InfiniteWorldsImportReport = Readonly<{
-  /** Known parts that hold something and are stored but not used by stories. */
-  kept: readonly string[];
-  /** Source fields this importer does not know. */
-  unknown: readonly string[];
-  original: InfiniteWorldsOriginal;
-  warnings: readonly string[];
-}>;
+export type InfiniteWorldsImportReport = InfiniteWorldsSourceReport & Readonly<{ warnings: readonly string[] }>;
 
 export type InfiniteWorldsPortableWorld = { format: "infinite-quest-world"; formatVersion: 1; title: string; content: WorldContent };
 
@@ -306,12 +301,18 @@ export function importInfiniteWorldsWorld(value: unknown): { world: InfiniteWorl
       useRpgStats: playableCharacters.some((character) => character.rpgStats.length > 0)
     }
   });
+  const textLost = warnings.length > 0;
+  const stored = object(withoutSensitiveKeys(source));
+  if (JSON.stringify(stored) !== JSON.stringify(source)) warnings.push("Values that look like passwords or access keys were not stored in the original file.");
+  if (asksForOtherNarration(content.world.rules)) {
+    warnings.push("The rules ask for first-person or third-person narration. Infinite Quest tells the story to \"you\", so the two can conflict. The rules were kept as written.");
+  }
   if (original !== "whole") {
-    warnings.push(`The original file is too large to keep with the world. ${original === "none" ? "What stories do not use is lost." : "Only the parts that stories do not use were kept."}${warnings.length ? " Shortened or left-out text is lost." : ""}`);
+    warnings.push(`The original file is too large to keep with the world. ${original === "none" ? "What stories do not use is lost." : "Only the parts that stories do not use were kept."}${textLost ? " Shortened or left-out text is lost." : ""}`);
   }
   return {
     world: { format: "infinite-quest-world", formatVersion: 1, title, content },
-    report: { ...infiniteWorldsUnusedFields(source), original, warnings: capped(warnings) }
+    report: { ...infiniteWorldsUnusedFields(stored), original, warnings: capped(warnings) }
   };
 }
 

@@ -5,6 +5,17 @@ export const MAX_SOURCE_DOCUMENT_CODE_POINTS = 200_000;
 export const MAX_SOURCE_INSTRUCTIONS_CODE_POINTS = 20_000;
 /** Source material with this id is an imported Infinite Worlds export, stored as JSON text (ADR 0055). */
 export const INFINITE_WORLDS_SOURCE_DOCUMENT_ID = "infinite-worlds-json";
+/** How much of an Infinite Worlds export is stored with the world. `unused_parts` holds only what the world has no place for. */
+export const INFINITE_WORLDS_ORIGINAL_STATES = ["whole", "unused_parts", "none"] as const;
+export type InfiniteWorldsOriginal = (typeof INFINITE_WORLDS_ORIGINAL_STATES)[number];
+/** What an import did with the parts of the export that stories do not use. */
+export type InfiniteWorldsSourceReport = Readonly<{
+  original: InfiniteWorldsOriginal;
+  /** Known parts that hold something but are not used by stories. */
+  kept: readonly string[];
+  /** Source fields the importer does not know. */
+  unknown: readonly string[];
+}>;
 
 export const sourceDocumentIdSchema = z.string().trim().min(1).max(200);
 export const sourceDocumentNameSchema = z.string().superRefine((value, context) => {

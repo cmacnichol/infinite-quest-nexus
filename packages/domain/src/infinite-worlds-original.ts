@@ -1,13 +1,10 @@
 import { withoutSensitiveKeys } from "../../contracts/src/sensitive-keys.js";
-import { INFINITE_WORLDS_SOURCE_DOCUMENT_ID, sourceIntakeTextSchema } from "../../contracts/src/source-authoring.js";
+import { INFINITE_WORLDS_SOURCE_DOCUMENT_ID, sourceIntakeTextSchema, type InfiniteWorldsOriginal } from "../../contracts/src/source-authoring.js";
 import type { WorldSourceMaterial } from "../../contracts/src/world-library.js";
 import { fitText } from "./infinite-worlds-mapping.js";
 import { buildWorldSourceMaterial, normalizeSourceDocument } from "./source-authoring.js";
 
 type JsonObject = Record<string, unknown>;
-
-/** How much of the export is stored with the world. `unused_parts` holds only what the world has no place for. */
-export type InfiniteWorldsOriginal = "whole" | "unused_parts" | "none";
 
 /** The preview is stored, and a source can hold any number of odd fields. The last entry carries the most general message. */
 export function capped(entries: readonly string[], maximum = 50): readonly string[] {
