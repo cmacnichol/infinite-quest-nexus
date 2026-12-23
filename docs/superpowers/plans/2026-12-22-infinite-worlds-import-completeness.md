@@ -26,6 +26,8 @@
 - The campaign setup view reads a character's role and background from `profile.story`. It read a path that does not exist, so the summary was empty once the description moved.
 - Not done from Task 8, Step 3: no turn was played with a real text provider.
 
+**Found during Release 1, not fixed here:** a story TXT attached to an imported world makes a campaign without a selected character. `previewStoryText` in `portable-import-export-composition.ts` does not pass `normalizedCampaign`, so the commit stores no character and no snapshot. The unchanged base commit does the same.
+
 ## Releases
 
 | Release | Result | AI calls | Network | Migration | Rollback boundary |

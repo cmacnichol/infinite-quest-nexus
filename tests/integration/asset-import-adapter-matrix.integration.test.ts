@@ -348,7 +348,8 @@ integration("additive adapter contract matrix", () => {
     const content = convertInfiniteWorldsWorld({
       title: "Task 14e2c target world",
       background: "A test-only world used to validate import composition.",
-      possibleCharacters: [{ name: "Test Character", description: "A deterministic test character." }]
+      // A name alone gets no profile. This file stops at an older schema that has no tables for a campaign's profile.
+      possibleCharacters: [{ name: "Test Character" }]
     }).content;
     const world = await pool.query<{ id: string }>(
       "INSERT INTO worlds (owner_user_id,title) VALUES ($1,$2) RETURNING id",
