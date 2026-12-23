@@ -1,7 +1,7 @@
 import { playModeForTurnControl, type CurrentPointOfView } from "@infinite-quest/client-core";
 import { createCampaignCastApi, type CampaignCastApi, type NexusApiClient } from "@infinite-quest/client-web";
 import type { CampaignTurnControlStyle } from "@infinite-quest/contracts";
-import { createLegacyCastPanel } from "../../web/src/campaign-cast-panel.js";
+import { createCastPanel } from "./characters/campaign-cast-panel.js";
 
 export type CampaignCharactersOptions = {
   /** The story player's API client (`composition.api`). */
@@ -24,12 +24,11 @@ function turnControlStyle(value: unknown): CampaignTurnControlStyle {
 }
 
 /**
- * Web-next's host for the shared Characters panel. Like story, it passes `checkLock` and no `campaignPage`,
- * so the panel polls the generation lock while a character page is open. The cast list's capability decides cast editing.
+ * The host of the Characters panel. With `checkLock` the panel polls the generation lock while a character page is open. The cast list's capability decides cast editing.
  */
 export function createCampaignCharacters(options: CampaignCharactersOptions) {
   const { api } = options;
-  const panel = createLegacyCastPanel({
+  const panel = createCastPanel({
     api: options.cast ?? createCampaignCastApi(),
     campaignId: options.campaignId,
     generationActive: options.generationActive,

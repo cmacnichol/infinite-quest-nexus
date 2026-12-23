@@ -1,7 +1,7 @@
 import { campaignEmbeddingConfigResponseSchema, campaignEmbeddingConfigSchema, illustrationConfigResponseSchema, illustrationConfigSchema, type CampaignSummary } from "@infinite-quest/contracts";
 import { createCampaignCastApi, createStoryMemoryApi } from "@infinite-quest/client-web";
 import { PLAY_MODE_LOCKED_NOTE } from "@infinite-quest/client-core";
-import { mountCharacterSettings } from "../../../web/src/character-editor/character-settings-view.js";
+import { mountCharacterSettings } from "../characters/character-settings-view.js";
 import { campaignApi, CampaignEditorApiError, createCampaignSettingsScope, type CampaignSettingsContext } from "../campaign-editor-api";
 import { chronicleEmbeddingConfigPayload, chronicleFields, illustrationFields, illustrationPayload, providerOptions, storyBehaviorFields, storyMemorySettingsMarkup, storyMemoryGuidance } from "./campaign-fields";
 import { createOwnerSettingsApis } from "./owner-settings-api";

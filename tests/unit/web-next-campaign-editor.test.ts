@@ -983,10 +983,10 @@ describe("web-next campaign settings Play Mode", () => {
 
   it("keeps Character tracking out of the Story behavior form and its payload, in a section of its own that saves at once", async () => {
     const { host, win, patches } = await mountStory({ ...base, characterTracking: "track", characterMatching: null } as typeof base);
-    const section = host.querySelector<HTMLElement>("section#characters")!, tracking = section.querySelector("select")!;
+    const section = host.querySelector<HTMLElement>("section#characters")!, tracking = section.querySelector<HTMLElement & { value: string }>("wa-select")!;
     expect(section.querySelector("h3")?.textContent).toBe("Character tracking and matching");
     expect(section.querySelector("form")).toBeNull();
-    expect(tracking.closest("label")?.textContent).toContain("Character tracking");
+    expect(tracking.getAttribute("label")).toBe("Character tracking");
     const form = host.querySelector<HTMLFormElement>("#story form")!;
     expect(form.textContent).not.toContain("Character tracking");
     expect(form.querySelector("[name=characterTracking]")).toBeNull();
@@ -1010,8 +1010,8 @@ describe("web-next campaign settings Play Mode", () => {
     const providers = [profile("11111111-1111-4111-8111-111111111111", "Local model", "text", "openai_compatible"),
       profile("22222222-2222-4222-8222-222222222222", "Pictures", "image", "sogni")];
     const { host, win, patches } = await mountStory({ ...base, characterTracking: "track", characterMatching: null, characterTrackingProviderProfileId: null } as typeof base, undefined, undefined, providers);
-    const picker = () => host.querySelector<HTMLSelectElement>('section#characters select[data-setting="tracking-provider"]')!;
-    await vi.waitFor(() => expect([...picker().querySelectorAll("option")].map(option => option.textContent)).toEqual(["Story provider", "Local model"]));
+    const picker = () => host.querySelector<HTMLElement & { value: string }>('section#characters wa-select[data-setting="tracking-provider"]')!;
+    await vi.waitFor(() => expect([...picker().querySelectorAll("wa-option")].map(option => option.textContent)).toEqual(["Story provider", "Local model"]));
     picker().value = providers[0]!.id;
     picker().dispatchEvent(new win.Event("change", { bubbles: true }));
     await vi.waitFor(() => expect(patches).toEqual([{ characterTrackingProviderProfileId: providers[0]!.id }]));
@@ -1019,7 +1019,7 @@ describe("web-next campaign settings Play Mode", () => {
   });
   it("does not offer a Tracking provider for a campaign from a server without the setting", async () => {
     const { host } = await mountStory({ ...base, characterTracking: "track", characterMatching: null } as typeof base, undefined, undefined, []);
-    expect(host.querySelector('select[data-setting="tracking-provider"]')).toBeNull();
+    expect(host.querySelector('[data-setting="tracking-provider"]')).toBeNull();
   });
 
   it("reads the character settings again when Back restores the page, and keeps unsaved Story behavior edits", async () => {
