@@ -256,6 +256,24 @@ test.describe("continuous reading", () => {
     await expect(scene(page, 41)).toContainText("The boat turns.");
   });
 
+  test("stays at the scene that is being read when it is turned off", async ({ page }) => {
+    await open(page, { turnCount: 120, turn: 30, settings: { continuousReading: true } });
+    await page.getByRole("button", { name: "Load older scenes", exact: true }).click();
+    await expect(scene(page, 21)).toBeAttached();
+    // The menu is at the top of the page, so the first scene is the one being read there.
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect(context(page)).toHaveText("Turn 21 of 120");
+    await page.getByRole("button", { name: "Profile", exact: true }).click();
+    await page.getByRole("menuitem", { name: "User Profile", exact: true }).click();
+    const profile = page.getByRole("dialog", { name: "User Profile", exact: true });
+    const saved = page.waitForResponse((response) => response.url().endsWith("/users/me/profile") && response.request().method() === "PATCH");
+    await profile.locator("[data-profile='continuous-reading']").click();
+    await saved;
+    await expect(page.locator("[data-story-leaf]")).toHaveCount(1);
+    await expect(context(page)).toHaveText("Turn 21 of 120");
+    await expect(scene(page, 21)).toContainText("scene 21 burn low");
+  });
+
   test("shows the state of any turn on the page, and offers to restart from it", async ({ page }) => {
     await open(page, { turnCount: 120, turn: 17, settings: { continuousReading: true } });
     await page.getByRole("button", { name: "Load newer scenes", exact: true }).click();

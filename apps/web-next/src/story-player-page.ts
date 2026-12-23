@@ -904,7 +904,12 @@ export function mountStoryPlayerPage(
     const reads = settings?.continuousReading === true;
     if (reads === ui.get().continuousReading) return;
     const turn = currentTurn();
-    if (reads && turn && opened) continuous.start(projection, turn); else continuous.stop();
+    if (reads && turn && opened) continuous.start(projection, turn);
+    else {
+      // Scenes that were loaded in groups are only there. The one being read stays on the page.
+      if (turn) history.keep(turn);
+      continuous.stop();
+    }
     ui.setContinuousReading(reads);
   };
   const unsubscribeProfile = shell.onProfile((user) => { if (opened) keepingPlace(() => { applyProfile(user); render(); }); });

@@ -15,6 +15,8 @@ export interface StoryHistoryController {
   turns(): readonly Turn[];
   /** Shows any accepted turn. False when it does not exist, could not be read or another one was asked for since. */
   open(turnNumber: number): Promise<boolean>;
+  /** Keeps an older turn that was read elsewhere, so it can be shown on its own. */
+  keep(turn: Turn): void;
   /** Another turn is shown now, so the one that is still being fetched must not come up. */
   cancelOpening(): void;
   /** Loads all turns, for an export of the whole story. */
@@ -184,6 +186,7 @@ export function createStoryHistoryController(options: StoryHistoryControllerOpti
     turn,
     turns: () => sortedTurns([...projection.turns, ...[...opened.values()].filter((item) => !projection.turns.some((candidate) => candidate.turnNumber === item.turnNumber))]),
     open,
+    keep: (read) => { if (!projection.turns.some((candidate) => candidate.turnNumber === read.turnNumber)) opened.set(read.turnNumber, read); },
     cancelOpening,
     complete,
     dispose() {

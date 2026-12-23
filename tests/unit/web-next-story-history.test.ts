@@ -126,6 +126,19 @@ describe("Story history controller", () => {
     expect(ui.get()).toMatchObject({ openingTurnNumber: null, viewTurnNumber: 4 });
   });
 
+  it("keeps a turn that was read elsewhere, but not in place of a recent one", async () => {
+    const { controller, getTurn, load, numbers, ui } = setup([turn(9), turn(10)], "before-9");
+    controller.keep(turn(4));
+    controller.keep({ ...turn(10), narration: "An old text." });
+    expect(numbers()).toEqual([4, 9, 10]);
+    expect(controller.turn(10)?.narration).toBe("Narration 10.");
+    await expect(controller.open(4)).resolves.toBe(true);
+    expect(getTurn).not.toHaveBeenCalled();
+    expect(ui.get().viewTurnNumber).toBe(4);
+    load(sync([turn(5), turn(6)], "before-5", "sync-2"));
+    expect(controller.turn(4)).toBeNull();
+  });
+
   it("drops a turn that is still being fetched once another one is shown", async () => {
     const { controller, getTurn, ui } = setup([turn(9), turn(10)], "before-9");
     const slow = deferred<{ campaignId: string; turn: TurnSummary }>();
