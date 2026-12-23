@@ -243,6 +243,12 @@ for (const width of [1280, 390]) test(`publishing fits at ${width}px`, async ({ 
   await section(page, "publish");
   await more(page, 2, "Create a share link");
   await expect(page.getByRole("textbox", { name: "New share link" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeFocused();
+  // The bar with the state of the draft lies over the end of the page and must not hide the new link.
+  await expect.poll(() => page.evaluate(() => {
+    const link = document.querySelector(".world-share-new")!.getBoundingClientRect(), bar = document.querySelector(".draft-ledger")!.getBoundingClientRect();
+    return link.top >= 0 && link.bottom <= bar.top;
+  })).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureEvidence(page, { path: `${evidence}/publish-${width}.png`, fullPage: true });
 });

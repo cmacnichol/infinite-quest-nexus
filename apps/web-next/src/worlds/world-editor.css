@@ -100,6 +100,8 @@
 
 /* The state of the draft and the way to save it, always in sight. */
 .draft-ledger { position: sticky; z-index: 4; bottom: 0; border-top: 1px solid var(--rule-strong); }
+/* What the page scrolls to, such as the control with the focus, stops above that bar, also on a phone, where the bar is taller. */
+html:has(.draft-ledger, .stage-actions) { scroll-padding-bottom: 10rem; }
 /* Two layers, because the color of an entry lets a little of what is below shine through. */
 .draft-ledger, .stage-actions { background: linear-gradient(var(--surface-entry), var(--surface-entry)), var(--surface-page); }
 .save-announcement { margin: 0; padding: 0.6rem 1.1rem 0; }
