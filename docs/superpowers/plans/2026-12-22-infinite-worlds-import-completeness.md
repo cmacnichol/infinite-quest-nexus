@@ -13,7 +13,18 @@
 
 **Tech Stack:** TypeScript ESM, Zod v4 contracts, PostgreSQL, Fastify routes, Vitest unit and integration suites, Playwright, VitePress docs.
 
-**Status:** Draft for review. No code has been written.
+**Status:** Release 1 is implemented on `feat/infinite-worlds-import-completeness`. Releases 2 and 3 have not started and need approval.
+
+**Release 1 differs from the text below in these points:**
+
+- `source.original` is `whole`, `unused_parts` or `none`. It replaces `originalKept`, which could not say that only part of the file was stored.
+- The field table is in `packages/contracts/src/infinite-worlds-source.ts`, because the import and both editors use it. The reader and the view of the original are in `apps/shared-ui/world/infinite-worlds-original.ts`, not in `client-core`.
+- Task 6 changes five places, not four. `import-repository.ts` also rebuilds a stored preview from a list of fields.
+- Release 1 only detects a narration instruction (`asksForOtherNarration`). `splitNarrationInstructions` belongs to Task 15.
+- An export without `authorStyle` gets an empty tone. The importer no longer writes a tone of its own.
+- A character with only unsorted notes no longer counts as *Only a name so far*, because those notes reach the story.
+- The campaign setup view reads a character's role and background from `profile.story`. It read a path that does not exist, so the summary was empty once the description moved.
+- Not done from Task 8, Step 3: no turn was played with a real text provider.
 
 ## Releases
 
@@ -181,16 +192,16 @@ Work can start on the defaults. Only decision 1 affects Release 1.
 - Create: `tests/fixtures/infinite-worlds-export.json`
 - Modify: `tests/unit/infinite-worlds-import.test.ts`
 
-- [ ] **Step 1: Write the fixture.** Invent a small world, for example a canal town called *The Lantern Canal*. Give it every field in the table above, in the same shape: `schemaVersion: 2.6`, both conditions as `{ condition, text, alreadyFired }`, `skills` as an array at the top and as an object on each character. Use `https://images.example.test/…` for pictures. Include:
+- [x] **Step 1: Write the fixture.** Invent a small world, for example a canal town called *The Lantern Canal*. Give it every field in the table above, in the same shape: `schemaVersion: 2.6`, both conditions as `{ condition, text, alreadyFired }`, `skills` as an array at the top and as an object on each character. Use `https://images.example.test/…` for pictures. Include:
   - *Mira Vale*, with a description and a full portrait line;
   - *Tobin Reed (Ferryman)*, for the alias rule;
   - *Ansel*, with a name and nothing else;
   - one paragraph of instructions that asks for first-person narration;
   - design notes that contain the marker `DESIGN-NOTE-MARKER`;
   - one unknown top-level field, `harbourBells`.
-- [ ] **Step 2: Add a test that the converter accepts the fixture** and that `worldImportRequestSchema` parses the result. It passes today and protects the later tasks.
-- [ ] **Step 3: Run** `pnpm vitest run tests/unit/infinite-worlds-import.test.ts` and `pnpm check:data`. Expected: both pass.
-- [ ] **Step 4: Commit.**
+- [x] **Step 2: Add a test that the converter accepts the fixture** and that `worldImportRequestSchema` parses the result. It passes today and protects the later tasks.
+- [x] **Step 3: Run** `pnpm vitest run tests/unit/infinite-worlds-import.test.ts` and `pnpm check:data`. Expected: both pass.
+- [x] **Step 4: Commit.**
 
 ### Task 2: Every source value fits
 
@@ -215,7 +226,7 @@ export type InfiniteWorldsImportReport = Readonly<{
 
 - `convertInfiniteWorldsWorld(value)` stays and returns `importInfiniteWorldsWorld(value).world`, so its other callers do not change. The report must stay outside the world: `portableWorldSchema` drops unknown keys.
 
-- [ ] **Step 1: Write the failing tests**, one per row:
+- [x] **Step 1: Write the failing tests**, one per row:
 
 | Input | Expected |
 | --- | --- |
@@ -229,8 +240,8 @@ export type InfiniteWorldsImportReport = Readonly<{
 | `illustrGenre` present | It is the genre |
 | No genre hint at all | Genre is empty, not a made-up label |
 
-- [ ] **Step 2: Run them.** Expected: every row fails, some with a thrown Zod error.
-- [ ] **Step 3: Add the helpers.**
+- [x] **Step 2: Run them.** Expected: every row fails, some with a thrown Zod error.
+- [x] **Step 3: Add the helpers.**
 
 ```ts
 /** Shortens at a word boundary. The full text stays in the original file. */
@@ -254,13 +265,13 @@ export function readableSource(value: unknown): string {
 }
 ```
 
-- [ ] **Step 4: Use them in the converter.**
+- [x] **Step 4: Use them in the converter.**
   - Replace `compact(...)` with `readableSource(...)` in `eventTriggers` and `conditionTrigger`.
   - Fit the finished condition, which includes its label prefix, not only the source text.
   - Keep the first `200 − endings` triggers, then the endings.
   - Genre is `illustrGenre`, else the keyword guess, else empty.
-- [ ] **Step 5: Run the file again.** Expected: pass. Update an older assertion only when it states a behaviour this plan changes, and say so in the commit.
-- [ ] **Step 6: Commit.**
+- [x] **Step 5: Run the file again.** Expected: pass. Update an older assertion only when it states a behaviour this plan changes, and say so in the commit.
+- [x] **Step 6: Commit.**
 
 ### Task 3: Characters filled in from the source
 
@@ -268,7 +279,7 @@ export function readableSource(value: unknown): string {
 - Modify: `packages/domain/src/infinite-worlds-mapping.ts`, `packages/domain/src/infinite-worlds.ts` (`playableCharacter`)
 - Test: `tests/unit/infinite-worlds-import.test.ts`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - *Mira Vale*: the description is in `profile.story.background`, `characterText` is empty, and eyes, hair, skin, age and clothing are in their fields.
   - The description reaches the story: `characterFictionAuthority(null, character).profile.story.background` equals it.
   - `characterVisualReference` contains the eyes and the clothing, and the name once.
@@ -276,8 +287,8 @@ export function readableSource(value: unknown): string {
   - *Ansel*: no profile and empty `characterText`.
   - A description of 21,000 characters is whole in `unclassifiedNotes`.
   - Pronouns are empty for every character.
-- [ ] **Step 2: Run them.** Expected: fail, because no profile exists.
-- [ ] **Step 3: Add the portrait line and alias rules.**
+- [x] **Step 2: Run them.** Expected: fail, because no profile exists.
+- [x] **Step 3: Add the portrait line and alias rules.**
 
 ```ts
 const PORTRAIT_LINE = /^(?:an?\s+)?(\d{1,4})[- ]years?[- ]old\s+(male|female|man|woman|boy|girl|non-?binary|androgynous)\b\s*(.*?)\s*\bwith\s+(.+)$/isu;
@@ -311,9 +322,9 @@ export function parentheticalAliases(name: string): string[] {
 }
 ```
 
-- [ ] **Step 4: Build the profile in `playableCharacter`.** Add a profile only when at least one field has a value. Fit each appearance field to its own limit.
-- [ ] **Step 5: Run the tests.** Expected: pass. Also run `tests/unit/world-library.test.ts` and `tests/unit/portable-import-export-composition.test.ts`.
-- [ ] **Step 6: Commit.**
+- [x] **Step 4: Build the profile in `playableCharacter`.** Add a profile only when at least one field has a value. Fit each appearance field to its own limit.
+- [x] **Step 5: Run the tests.** Expected: pass. Also run `tests/unit/world-library.test.ts` and `tests/unit/portable-import-export-composition.test.ts`.
+- [x] **Step 6: Commit.**
 
 ### Task 4: One rule for what a character still needs
 
@@ -324,9 +335,9 @@ export function parentheticalAliases(name: string): string[] {
 
 It lives in `contracts` because the server preview and both web apps need it, and `client-core` may not import `domain`.
 
-- [ ] **Step 1: Write the failing tests.** Name only, name repeated as text, and an empty profile give `name_only`. Text only and notes only give `needs_expansion` with all four sections missing. Background and appearance give `needs_expansion` with `personality` and `motivation` missing. All four give `complete`.
-- [ ] **Step 2: Run them.** Expected: fail, module not found.
-- [ ] **Step 3: Add the rule.**
+- [x] **Step 1: Write the failing tests.** Name only, name repeated as text, and an empty profile give `name_only`. Text only and notes only give `needs_expansion` with all four sections missing. Background and appearance give `needs_expansion` with `personality` and `motivation` missing. All four give `complete`.
+- [x] **Step 2: Run them.** Expected: fail, module not found.
+- [x] **Step 3: Add the rule.**
 
 ```ts
 import type { PlayableCharacter } from "./world-library.js";
@@ -356,9 +367,9 @@ export function characterCompleteness(entry: Pick<PlayableCharacter, "name" | "c
 }
 ```
 
-- [ ] **Step 4: Make `isThinWorldCharacter` ignore text that only repeats the name.** Change nothing else there. It still counts an appearance-only character as thin, and it still drives *Only a name so far*, which several tests and screens use.
-- [ ] **Step 5: Run both files and** `pnpm check:client-boundaries`. Expected: pass.
-- [ ] **Step 6: Commit.**
+- [x] **Step 4: Make `isThinWorldCharacter` ignore text that only repeats the name.** Change nothing else there. It still counts an appearance-only character as thin, and it still drives *Only a name so far*, which several tests and screens use.
+- [x] **Step 5: Run both files and** `pnpm check:client-boundaries`. Expected: pass.
+- [x] **Step 6: Commit.**
 
 ### Task 5: Keep the original file
 
@@ -367,15 +378,15 @@ export function characterCompleteness(entry: Pick<PlayableCharacter, "name" | "c
 - Modify: `packages/domain/src/infinite-worlds.ts`, `packages/database/src/world-repository.ts` (`SENSITIVE_WORLD_KEYS` moves to contracts)
 - Test: create `tests/unit/infinite-worlds-original.test.ts`; extend `tests/integration/source-world-portability.integration.test.ts` and `source-world-system-archive-portability.integration.test.ts`
 
-- [ ] **Step 1: Write ADR 0055.** Record rulings 1 and 2, the wider meaning of `sourceMaterial`, the limits, and that it amends 0027 without contradicting it.
-- [ ] **Step 2: Write the failing unit tests.**
+- [x] **Step 1: Write ADR 0055.** Record rulings 1 and 2, the wider meaning of `sourceMaterial`, the limits, and that it amends 0027 without contradicting it.
+- [x] **Step 2: Write the failing unit tests.**
   - The stored text parses back to the fixture.
   - `apiKey` and `accessToken` keys are gone at any depth.
   - A picture address with a query string or a login part keeps only its plain address, because a signed link is a credential.
   - An export above the limit is stored compact; above that, only the fields the world does not use; above that, nothing, with `originalKept: false` and a warning. The import succeeds each time.
   - `kept` lists non-empty known fields, `unknown` lists `harbourBells`, and neither lists empty values.
-- [ ] **Step 3: Run them.** Expected: fail.
-- [ ] **Step 4: Implement.** Redact the parsed object first, then serialise it. Build the field with the existing functions:
+- [x] **Step 3: Run them.** Expected: fail.
+- [x] **Step 4: Implement.** Redact the parsed object first, then serialise it. Build the field with the existing functions:
 
 ```ts
 const source = normalizeSourceDocument("Infinite Worlds world export", text, INFINITE_WORLDS_SOURCE_DOCUMENT_ID);
@@ -383,10 +394,10 @@ return buildWorldSourceMaterial({ source, boundaryParagraphId: source.paragraphs
 ```
 
   Export `INFINITE_WORLDS_SOURCE_DOCUMENT_ID = "infinite-worlds-json"` from `contracts`. Use the fixed document name above: a file name can contain personal details.
-- [ ] **Step 5: Add the prompt guard.** Build the story, choices, tracking, cover and segment requests for a campaign of the fixture world. Assert that `DESIGN-NOTE-MARKER` is in none of them.
-- [ ] **Step 6: Add the round trips.** Export and import the fixture world as World JSON, Campaign Archive and System Archive. The stored original and the profiles are identical each time.
-- [ ] **Step 7: Save the world from each editor** with one changed field. The original must survive. `worldContentFromForm` in Nexus spreads the current content; check the Web-Next save path as well.
-- [ ] **Step 8: Run the tests and commit.**
+- [x] **Step 5: Add the prompt guard.** Build the story, choices, tracking, cover and segment requests for a campaign of the fixture world. Assert that `DESIGN-NOTE-MARKER` is in none of them.
+- [x] **Step 6: Add the round trips.** Export and import the fixture world as World JSON, Campaign Archive and System Archive. The stored original and the profiles are identical each time.
+- [x] **Step 7: Save the world from each editor** with one changed field. The original must survive. `worldContentFromForm` in Nexus spreads the current content; check the Web-Next save path as well.
+- [x] **Step 8: Run the tests and commit.**
 
 ### Task 6: A preview that tells the truth
 
@@ -401,9 +412,9 @@ characters: readonly Readonly<{ index: number; name: string; completeness?: Char
 source?: Readonly<{ originalKept: boolean; kept: readonly string[]; unknown: readonly string[] }>;
 ```
 
-- [ ] **Step 1: Write the failing tests.** The route's preview of the fixture returns the three levels, `kept`, `unknown` and the narration warning. A stored preview without the new fields is still valid. A stored preview with a wrong level is refused.
-- [ ] **Step 2: Extend all four places.** `mapWorldJsonPreview` copies known fields only, so a field missed there disappears without an error.
-- [ ] **Step 3: Add the narration check** and warn when it finds something. Release 1 never changes the rules text.
+- [x] **Step 1: Write the failing tests.** The route's preview of the fixture returns the three levels, `kept`, `unknown` and the narration warning. A stored preview without the new fields is still valid. A stored preview with a wrong level is refused.
+- [x] **Step 2: Extend all four places.** `mapWorldJsonPreview` copies known fields only, so a field missed there disappears without an error.
+- [x] **Step 3: Add the narration check** and warn when it finds something. Release 1 never changes the rules text.
 
 ```ts
 const OTHER_PERSON = /\b(?:in|use|using|maintain|keep)\s+(?:the\s+|a\s+)?(?:first|third)[- ]person\b(?!\s+(?:who|that|to|they|he|she|you|i|we|in|on|at)\b)|\b(?:first|third)[- ]person\s+(?:perspective|narrat\w*|point of view|pov|voice|view|present|past|limited|omniscient)\b|\bas\s+['"‘“]I['"’”]/iu;
@@ -423,15 +434,15 @@ export function splitNarrationInstructions(instructions: string): { kept: string
 }
 ```
 
-- [ ] **Step 4: Show it in Nexus.** Keep today's first line, which a browser test reads. Below it add, each only when it has content:
+- [x] **Step 4: Show it in Nexus.** Keep today's first line, which a browser test reads. Below it add, each only when it has content:
   - one line per character: `Tobin Reed (Ferryman): needs expansion (personality, motivation)`;
   - `Kept with the world, not used by stories: design notes, art style`;
   - `Not recognised, kept with the world: harbourBells`;
   - the warnings.
 
   With more than 10 characters, show the count per level and list the names behind a disclosure. Build elements with `textContent`.
-- [ ] **Step 5: Change the success message** so that it says how many characters need expansion and where to find them.
-- [ ] **Step 6: Run the tests and commit.**
+- [x] **Step 5: Change the success message** so that it says how many characters need expansion and where to find them.
+- [x] **Step 6: Run the tests and commit.**
 
 ### Task 7: Marks and the original file in the editors
 
@@ -440,22 +451,22 @@ export function splitNarrationInstructions(instructions: string): { kept: string
 - Modify: `apps/web/src/character-editor/world-roster-lists.ts`, `apps/web/src/nexus.js`, `apps/web-next/src/world-editor-page.ts`, `apps/web-next/src/character-workspace-model.ts`
 - Test: `tests/unit/nexus-world-roster-lists.test.ts`, `tests/unit/web-next-world-library.test.ts`, one browser test in `tests/e2e/legacy-ui-world-readiness.e2e.test.ts`
 
-- [ ] **Step 1: Check the risk first.** `apps/web-next` pages have a long bug-fix history. Run `get_risk` on the two files.
-- [ ] **Step 2: Write the failing tests** for the roster label. *Mira Vale* reads `Needs expansion: personality, motivation`. *Ansel* keeps `Only a name so far`. A complete character has no label.
-- [ ] **Step 3: Add the label** to the card's detail line in both apps, in muted text. It is information, not an error.
-- [ ] **Step 4: Add a closed section, *From the original file*,** to both world editors. Show it only when the world has this document. List the design notes first, then the other kept fields, read-only and as plain text. `readInfiniteWorldsOriginal(content)` returns null for another document id or for text that does not parse.
-- [ ] **Step 5: Check it in a browser** at phone and desktop width, with keyboard only, and take the screenshots `AGENTS.md` asks for through `captureEvidence`.
-- [ ] **Step 6: Run the tests and commit.**
+- [x] **Step 1: Check the risk first.** `apps/web-next` pages have a long bug-fix history. Run `get_risk` on the two files.
+- [x] **Step 2: Write the failing tests** for the roster label. *Mira Vale* reads `Needs expansion: personality, motivation`. *Ansel* keeps `Only a name so far`. A complete character has no label.
+- [x] **Step 3: Add the label** to the card's detail line in both apps, in muted text. It is information, not an error.
+- [x] **Step 4: Add a closed section, *From the original file*,** to both world editors. Show it only when the world has this document. List the design notes first, then the other kept fields, read-only and as plain text. `readInfiniteWorldsOriginal(content)` returns null for another document id or for text that does not parse.
+- [x] **Step 5: Check it in a browser** at phone and desktop width, with keyboard only, and take the screenshots `AGENTS.md` asks for through `captureEvidence`.
+- [x] **Step 6: Run the tests and commit.**
 
 ### Task 8: Documentation and final checks
 
 **Files:**
 - Modify: `docs/nexus-guide/worlds/import-export.md`, `docs/reference/capabilities.md`, `docs/ui/API_UI_CONTRACTS.md`, `CONTEXT.md` (add **Character Completeness**; widen **Source Material** if it is defined by then)
 
-- [ ] **Step 1: Document** what is filled in, what is kept, what the three levels mean, that a re-import makes a new world, and that an exported world includes the original file.
-- [ ] **Step 2: Run** `pnpm check`, the unit suite, the import, archive and world integration files, and `pnpm --dir docs build`.
+- [x] **Step 1: Document** what is filled in, what is kept, what the three levels mean, that a re-import makes a new world, and that an exported world includes the original file.
+- [x] **Step 2: Run** `pnpm check`, the unit suite, the import, archive and world integration files, and `pnpm --dir docs build`.
 - [ ] **Step 3: Import a real export by hand** in a local instance. Create a campaign and play one turn. Do not commit that file.
-- [ ] **Step 4: Compare each row of the field table** with the result, and correct the table if it is wrong.
+- [x] **Step 4: Compare each row of the field table** with the result, and correct the table if it is wrong.
 
 ---
 

@@ -94,6 +94,10 @@ _Avoid_: Roster (reserved for a world's character list), NPC list
 A character on a world's roster that a new campaign can start as.
 _Avoid_: Player character, PC, main character option
 
+**Character Completeness**:
+How much of a world character's profile has text, judged on background, personality, motivation, and appearance. A character is complete, needs expansion, or has only a name. It is information and never blocks publishing or a campaign.
+_Avoid_: Readiness (reserved for whether a world can start a campaign), thin character
+
 **Starting Character**:
 The character a campaign began with, selected from its world's Playable Characters when the campaign starts. It never changes for that campaign.
 _Avoid_: Main Character, protagonist, player character, PC

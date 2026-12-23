@@ -52,6 +52,19 @@ retained illustration routes are isolated behind the named
 `legacy-illustration-api.ts` adapter; each has a concrete success schema and the
 same standard error/correlation behavior.
 
+## Infinite Worlds world preview
+
+`POST /api/v1/imports/infinite-worlds/preview` returns these optional fields for a valid world JSON. A client must also work without them.
+
+| Field | Meaning |
+|---|---|
+| `characters[].completeness` | `level` is `complete`, `needs_expansion`, or `name_only`. `missing` lists the empty sections: `background`, `personality`, `motivation`, `appearance`. |
+| `source.original` | How much of the file is stored with the world: `whole`, `unused_parts`, or `none`. |
+| `source.kept` | Labels of the parts that stories do not use. With `none`, these parts are lost. |
+| `source.unknown` | Names of fields that the importer does not recognise. |
+
+`warnings` holds complete sentences for the user. Names, labels, and warnings can contain text from the file, so show them as text and never as markup.
+
 ## Polling / streaming behavior
 
 | Job family | Mechanism | Endpoint(s) | Interval/limits | Notes |
