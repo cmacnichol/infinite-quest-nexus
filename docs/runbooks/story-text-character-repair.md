@@ -52,6 +52,6 @@ Look at three fields before you apply:
 
 The campaign gets the selected character, its snapshot and its first profile from the world version that the import used, also when the campaign has moved to a later version since. The Starting Character's cast row gets the character's id, name references in Chronicle are matched again, and active model chains end. Each repair writes a `story_text_character_repaired` activity event.
 
-Turns, campaign state, settings and memory text do not change. A new import also adds the world's stats and default triggers, and turns stats on when there are any. The repair does not, because that would change the rules of a story in progress. A player can set them in the campaign.
+Turns, campaign state, settings and memory text do not change. The campaign already has the world's stats, default triggers and event rules, because the older builds stored them. They did not turn stats on (`useRpgStats` in `campaigns.legacy_settings`), which a new import does when there are any. The repair leaves stats off, because turning them on changes the rules of a story in progress and adds a text provider call to each action. The clients have no control for this setting.
 
 A Campaign Archive that was exported from an affected campaign has no character either, and this command does not find a campaign imported from it. Repair the original campaign and export it again.
