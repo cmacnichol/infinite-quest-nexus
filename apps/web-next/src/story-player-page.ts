@@ -27,13 +27,12 @@ import { createStoryGenerationController } from "./story-player-generation";
 import { createStoryPointOfView } from "./story-point-of-view";
 import { createStoryUiModel, type StoryUiPhase } from "./story-player-model";
 import { createStoryHistoryController } from "./story-player-history";
-import { renderStoryDialogs, renderStoryPlayerView, type StoryPlayerViewState } from "./story-player-view";
+import { renderStoryDialogs, type StoryPlayerViewState } from "./story-player-view";
 import { createStoryIllustrationController } from "./story-player-illustrations";
-import { createStoryToolsController, installStoryToolsDisclosure, storyCampaignToolsMarkup } from "./story-player-tools";
+import { createStoryToolsController } from "./story-player-tools";
 import type { DisplayPreferencesStore } from "./preferences/display-preferences";
 import { createStoryResumeStore, type StoryResumeStore } from "./navigation/story-resume";
-import { uiImplementation, type UiImplementation } from "./ui/feature-policy";
-import { mountQuietLeafPresenter, type QuietLeafPresenter } from "./story/quiet-leaf-presenter";
+import { mountQuietLeafPresenter } from "./story/quiet-leaf-presenter";
 import type { ComposerActions } from "./story/ui/composer";
 import { createCampaignContinuityEditor, type CampaignContinuityEditor } from "./campaign-continuity-editor";
 import { charactersHashTarget, type StoryRoute } from "./story-route";
@@ -41,16 +40,21 @@ import type { MountedPage } from "./world-library-page";
 import "./story-player.css";
 import storyPrintCss from "./story-print.css?inline";
 
+const CAMPAIGN_MENU_TRIGGER = ".app-shell-campaign-menu wa-dropdown > wa-button";
+const CHARACTERS_BUTTON = '[data-shell-command="open-characters"]';
+
 const storyPlayerMarkup = `
   <main id="main-content" data-page="story-player" aria-busy="true">
-    <section class="story-command-row" aria-label="Story controls"></section>
-    <section class="story-foldout">
-      <section class="story-reader"></section>
-      <aside class="story-campaign-spine" aria-label="Campaign spine"></aside>
-      <aside class="story-illustration-wing" aria-label="Current turn illustration"></aside>
-    </section>
+    <section class="story-reader"></section>
+    <section data-story-dialog-slot></section>
   </main>
 `;
+
+function pageElement(root: HTMLElement, selector: string): HTMLElement {
+  const element = root.querySelector<HTMLElement>(selector);
+  if (!element) throw new Error("The Story Player interface could not be initialized.");
+  return element;
+}
 
 function errorPhase(error: unknown): StoryUiPhase {
   return typeof error === "object" && error !== null && "status" in error && error.status === 404
@@ -88,7 +92,6 @@ export interface PreparedStoryTurnSubmission {
 export interface StoryPlayerPageOptions {
   /** Test observer; production submission always uses the durable controller. */
   readonly onSubmit?: (submission: PreparedStoryTurnSubmission) => void | Promise<void>;
-  readonly uiImplementation?: UiImplementation;
   readonly displayPreferences?: DisplayPreferencesStore;
   /** Browser navigation preference, kept separate from campaign state. */
   readonly storyResumeStore?: StoryResumeStore;
@@ -141,17 +144,13 @@ export function mountStoryPlayerPage(
   composition: StoryPlayerComposition = createStoryPlayerComposition(),
   options: StoryPlayerPageOptions = {}
 ): MountedPage {
-  const selectedUiImplementation = options.uiImplementation ?? uiImplementation();
-  const shell = mountAppShell(root, storyPlayerMarkup, "story", {
-    uiImplementation: selectedUiImplementation,
-    displayPreferences: options.displayPreferences,
-    ...(selectedUiImplementation === "native" ? { headerToolsMarkup: storyCampaignToolsMarkup() } : {})
-  });
+  const shell = mountAppShell(root, storyPlayerMarkup, "story", { displayPreferences: options.displayPreferences });
+  const main = pageElement(root, 'main[data-page="story-player"]');
+  const presenterRoot = pageElement(root, ".story-reader");
+  const dialogSlot = pageElement(root, "[data-story-dialog-slot]");
   const theme = shell.theme;
   const displayPreferences = shell.display;
-  root.querySelector<HTMLElement>('main[data-page="story-player"]')?.setAttribute("data-ui-implementation", selectedUiImplementation);
   const ui = createStoryUiModel({ viewTurnNumber: route.turnNumber });
-  const unsubscribeWidth = displayPreferences.subscribe(state => ui.setReadingWidth(state.storyWidth === "comfortable" ? "narrow" : state.storyWidth === "full" ? "wide" : "standard"));
   const resumeStorage = browserDeviceStorage(root.ownerDocument.defaultView);
   const storyResumeStore = options.storyResumeStore ?? createStoryResumeStore(resumeStorage);
   let campaigns: readonly CampaignSummary[] = [];
@@ -192,11 +191,8 @@ export function mountStoryPlayerPage(
   let composerDraftEditRevision = 0;
   let programmaticFollowTarget: ViewportPosition | null = null;
   let illustrationRequestKey: string | null = null;
-  let quietLeaf: QuietLeafPresenter | null = null;
-  const toolsDisclosure = selectedUiImplementation === "native"
-    ? root.querySelector<HTMLDetailsElement>("[data-campaign-tools]")
-    : null;
-  const disposeToolsDisclosure = toolsDisclosure ? installStoryToolsDisclosure(toolsDisclosure) : () => undefined;
+  /** The control that opens the campaign menu. It stays in place while the page's content is replaced, so dialogs return focus to it. */
+  const campaignMenuTrigger = (): HTMLElement | null => root.querySelector<HTMLElement>(CAMPAIGN_MENU_TRIGGER);
   const illustrations = createStoryIllustrationController({
     illustrations: composition.illustrations,
     idFactory: composition.idFactory,
@@ -402,7 +398,7 @@ export function mountStoryPlayerPage(
   const openPendingCharacters = (): void => {
     const target = pendingCharactersTarget;
     if (disposed || target === null || !projection.campaign) return;
-    openCharacters(target === "starting" ? "starting" : null, charactersButton);
+    openCharacters(target === "starting" ? "starting" : null, root.querySelector<HTMLElement>(CHARACTERS_BUTTON));
   };
   const consumePendingCharacters = (): void => {
     if (pendingCharactersTarget === null) return;
@@ -418,9 +414,7 @@ export function mountStoryPlayerPage(
       : element.matches("[data-action='inspect-state']")
         ? "[data-story-reader] [data-action='inspect-state']"
         : element.closest(".app-shell-campaign-menu")
-          ? ".app-shell-campaign-menu wa-button"
-        : element.matches("summary")
-          ? "[data-campaign-tools] summary"
+          ? CAMPAIGN_MENU_TRIGGER
           : "[data-history]";
     return { element, selector };
   };
@@ -433,7 +427,8 @@ export function mountStoryPlayerPage(
   const restoreToolDialogFocus = () => {
     const opener = toolDialogOpener;
     toolDialogOpener = null;
-    if (opener?.isConnected) opener.focus();
+    // A dialog opened from the story has no opener left: the story was drawn again.
+    (opener?.isConnected ? opener : campaignMenuTrigger())?.focus();
   };
   const invalidateInspection = () => {
     inspectionRequestToken += 1;
@@ -499,7 +494,6 @@ export function mountStoryPlayerPage(
       }
       if (ui.get().activeDialog === "story-memory") storyMemoryRequestToken += 1;
       tools.closeActiveDialog();
-      toolsDisclosure?.querySelector<HTMLElement>("summary")?.focus();
       restoreToolDialogFocus();
     });
     for (const control of dialog.querySelectorAll<HTMLButtonElement>("[data-action='copy-activity-diagnostics']")) {
@@ -519,19 +513,15 @@ export function mountStoryPlayerPage(
     else dialog.querySelector<HTMLElement>("textarea, button:not([disabled])")?.focus();
     continuityFocus = null;
   };
-  const focusDraft = () => {
-    if (quietLeaf) quietLeaf.focusDraft();
-    else root.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.focus();
-  };
+  const focusDraft = () => { reader.focusDraft(); };
   const composerCampaign = () => projection.campaign !== null && selectedCampaign?.id === projection.campaign.id
     ? selectedCampaign : null;
   const canEditCurrentState = (): boolean => projection.campaign !== null && projection.generation === null;
-  const canWriteCurrentCampaign = (): boolean => {
-    const campaign = projection.campaign;
-    return campaign !== null
-      && projection.generation === null
-      && ui.get().viewTurnNumber === campaign.activeTurnNumber;
-  };
+  const viewsLatestTurn = (): boolean => projection.campaign !== null && ui.get().viewTurnNumber === projection.campaign.activeTurnNumber;
+  const canWriteCurrentCampaign = (): boolean => viewsLatestTurn() && projection.generation === null;
+  /** A failed or recovered generation blocks sending, not writing. */
+  const canWriteDraft = (): boolean => viewsLatestTurn()
+    && (projection.generation === null || projection.generation.origin === "hydrated_recovery" || projection.generation.result.state === "failed");
   const retainAppendDraft = (campaignId: string, expectedTurnNumber: number, generationId: string, action: string, requestedInputMode: "action" | "scene"): void => {
     if (!generationId || !action || !Number.isSafeInteger(expectedTurnNumber) || expectedTurnNumber < 1) return;
     retainedAppendDraft = { campaignId, expectedTurnNumber, generationId, action, requestedInputMode };
@@ -633,18 +623,6 @@ export function mountStoryPlayerPage(
     if (campaign === null) return;
     ui.syncComposer(campaign.id, campaign.activeTurnNumber, composerCampaign()?.turnControlStyle ?? "action_only");
   };
-  const updateComposerDraftDom = (textarea: HTMLTextAreaElement) => {
-    const composer = textarea.closest<HTMLElement>("[data-story-composer]");
-    if (!composer) return;
-    composer.querySelector<HTMLElement>("[data-story-character-count]")!.textContent = `${textarea.value.length.toLocaleString()} / 12,000`;
-    const clear = composer.querySelector<HTMLButtonElement>("[data-action='clear-story-draft']");
-    if (clear) clear.disabled = !textarea.value;
-    for (const choice of composer.querySelectorAll<HTMLButtonElement>("[data-story-choice]")) choice.setAttribute("aria-pressed", "false");
-  };
-  const selectInputMode = (mode: StoryTurnInputMode) => {
-    ui.setRequestedInputMode(mode);
-    root.querySelector<HTMLButtonElement>(`[data-input-mode="${mode}"]`)?.focus();
-  };
   const chooseStoryChoice = (index: number): void => {
     const turn = projection.turns.find((candidate) => candidate.turnNumber === projection.campaign?.activeTurnNumber);
     if (!Number.isSafeInteger(index) || index < 0 || !turn) return;
@@ -677,8 +655,7 @@ export function mountStoryPlayerPage(
   };
   const openStoryHistory = (opener: HTMLElement | null = null): void => {
     invalidateInspection();
-    historyDialogOpener = historyOpener(opener ?? root.querySelector<HTMLElement>("[data-history]")
-      ?? toolsDisclosure?.querySelector<HTMLElement>("summary") ?? null);
+    historyDialogOpener = historyOpener(opener ?? root.querySelector<HTMLElement>("[data-history]"));
     focusHistoryDialog = true;
     ui.setActiveDialog("history");
     void history.openCompleteHistory().catch(() => undefined);
@@ -688,29 +665,23 @@ export function mountStoryPlayerPage(
       composerDraftEditRevision += 1;
       forgetRetainedAppendDraft();
       ui.setComposerDraft(text);
-      if (quietLeaf) render();
+      render();
     },
     clearDraft: () => { composerDraftEditRevision += 1; forgetRetainedAppendDraft(); ui.clearComposerDraft(); focusDraft(); },
-    mode: (mode) => selectInputMode(mode),
+    mode: (mode) => ui.setRequestedInputMode(mode),
     choose: (index) => chooseStoryChoice(index),
     length: (profile) => ui.setStoryLengthProfileOverride(profile),
     continueStory: () => { void submitComposer(); },
     retryTurn: () => prepareRetryTurn(),
     history: () => openStoryHistory(root.querySelector<HTMLElement>("[data-history]"))
   };
-  if (selectedUiImplementation === "web-awesome") {
-    const presenterRoot = root.querySelector<HTMLElement>(".story-reader");
-    if (!presenterRoot) throw new Error("The Quiet Leaf Story root is missing.");
-    quietLeaf = mountQuietLeafPresenter(presenterRoot, displayPreferences, composerActions, () => {
-      if (quietLeaf) render();
-    });
-  }
+  const reader = mountQuietLeafPresenter(presenterRoot, displayPreferences, composerActions, () => render());
   // Rendering replaces the controls. A button replaced between press and release never receives its click.
   let buttonPressed = false;
   let renderDeferred = false;
   const onButtonPress = (event: Event) => {
     const target = event.target as Element | null;
-    if (typeof target?.closest === "function" && target.closest("button")) buttonPressed = true;
+    if (typeof target?.closest === "function" && target.closest("button, wa-button")) buttonPressed = true;
   };
   // Runs before the control's own click handler, so that handler renders normally.
   const onPressedClick = () => { buttonPressed = false; };
@@ -764,62 +735,38 @@ export function mountStoryPlayerPage(
     const activeCampaign = projection.campaign;
     const canWriteCampaign = canWriteCurrentCampaign();
     shell.setStoryContext(activeCampaign?.id ?? null);
-    if (selectedUiImplementation === "web-awesome" && quietLeaf) {
-      const main = root.querySelector<HTMLElement>('main[data-page="story-player"]');
-      const commandRow = root.querySelector<HTMLElement>(".story-command-row");
-      const spine = root.querySelector<HTMLElement>(".story-campaign-spine");
-      const illustration = root.querySelector<HTMLElement>(".story-illustration-wing");
-      if (!main || !commandRow || !spine || !illustration) throw new Error("The Quiet Leaf Story interface could not be initialized.");
-      let dialogSlot = root.querySelector<HTMLElement>("[data-story-dialog-slot]");
-      if (!dialogSlot) {
-        dialogSlot = root.ownerDocument.createElement("section");
-        dialogSlot.dataset.storyDialogSlot = "";
-        main.append(dialogSlot);
-      }
-      main.setAttribute("aria-busy", String(state.ui.phase === "loading"));
-      commandRow.hidden = true;
-      commandRow.replaceChildren();
-      spine.replaceChildren();
-      illustration.replaceChildren();
-      dialogSlot.replaceChildren(...renderStoryDialogs(root.ownerDocument, state));
-      quietLeaf.render(state, {
-        canContinue: canWriteCampaign,
-        canRetry: canWriteCampaign && projection.turns.some((turn) => turn.turnNumber === activeCampaign?.activeTurnNumber)
-      });
-    } else {
-      renderStoryPlayerView(root, state);
-    }
+    main.setAttribute("aria-busy", String(state.ui.phase === "loading"));
+    dialogSlot.replaceChildren(...renderStoryDialogs(root.ownerDocument, state));
+    reader.render(state, {
+      canWrite: canWriteDraft(),
+      canContinue: canWriteCampaign,
+      canRetry: canWriteCampaign && projection.turns.some((turn) => turn.turnNumber === activeCampaign?.activeTurnNumber)
+    });
     if (recoveryFocusAction && ["retry-generation", "discard-generation", "resume-generation", "keep-generation-review", "retry-generation-review", "repair-format-generation-review"].includes(recoveryFocusAction)) {
       root.querySelector<HTMLElement>(`[data-story-recovery] [data-action="${recoveryFocusAction}"]`)?.focus({ preventScroll: true });
     }
-    const editState = toolsDisclosure?.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']");
-    if (editState) editState.disabled = !canEditCurrentState();
-    const charactersControl = root.querySelector<HTMLButtonElement>("[data-story-characters]");
-    if (charactersControl) charactersControl.disabled = activeCampaign === null;
-    const editMemory = toolsDisclosure?.querySelector<HTMLButtonElement>("[data-tool-action='edit-story-memory']");
-    if (editMemory) editMemory.disabled = activeCampaign === null;
     const selectedTurnNumber = ui.get().viewTurnNumber ?? projection.campaign?.activeTurnNumber ?? null;
     const selectedTurn = selectedTurnNumber === null ? null : projection.turns.find((turn) => turn.turnNumber === selectedTurnNumber) ?? null;
-    if (selectedUiImplementation === "web-awesome") {
-      shell.setCampaignCommands([
-        { id: "open-world-setup", label: "Current World Setup", disabled: activeCampaign === null },
-        { id: "edit-campaign-state", label: "Edit Campaign State", disabled: !canEditCurrentState() },
-        { id: "open-characters", label: "Characters", disabled: activeCampaign === null },
-        { id: "edit-story-memory", label: "Campaign Memory", disabled: activeCampaign === null },
-        { id: "open-campaign-history", label: "Turn History & State", disabled: activeCampaign === null },
-        { id: "open-activity", label: "Activity Log", disabled: activeCampaign === null },
-        { id: "open-about", label: "About", disabled: activeCampaign === null },
-        { id: "export-markdown", label: "Export Markdown", disabled: activeCampaign === null },
-        { id: "export-html", label: "Export HTML", disabled: activeCampaign === null },
-        { id: "export-pdf", label: "Print PDF + images", disabled: activeCampaign === null },
-        { id: "show-turn-artwork", label: "Show turn artwork", disabled: !activeCampaign || !selectedTurn },
-        { id: "hide-turn-artwork", label: "Hide turn artwork", disabled: !activeCampaign || !selectedTurn },
-        { id: "reset-turn-artwork", label: "Reset turn artwork", disabled: !activeCampaign || !selectedTurn }
-      ], (id) => {
-        runCampaignCommand(id);
-        root.querySelector<HTMLElement>(".app-shell-campaign-menu wa-button")?.focus();
-      });
-    }
+    shell.setCampaignCommands([
+      { id: "open-characters", label: "Characters", disabled: activeCampaign === null, ownButton: true },
+      { id: "open-world-setup", label: "Current World Setup", disabled: activeCampaign === null },
+      { id: "edit-campaign-state", label: "Edit Campaign State", disabled: !canEditCurrentState() },
+      { id: "edit-story-memory", label: "Campaign Memory", disabled: activeCampaign === null },
+      { id: "open-campaign-history", label: "Turn History & State", disabled: activeCampaign === null },
+      { id: "open-activity", label: "Activity Log", disabled: activeCampaign === null },
+      { id: "open-about", label: "About", disabled: activeCampaign === null },
+      { id: "export-markdown", label: "Export Markdown", disabled: activeCampaign === null },
+      { id: "export-html", label: "Export HTML", disabled: activeCampaign === null },
+      { id: "export-pdf", label: "Print PDF + images", disabled: activeCampaign === null },
+      { id: "show-turn-artwork", label: "Show turn artwork", disabled: !activeCampaign || !selectedTurn },
+      { id: "hide-turn-artwork", label: "Hide turn artwork", disabled: !activeCampaign || !selectedTurn },
+      { id: "reset-turn-artwork", label: "Reset turn artwork", disabled: !activeCampaign || !selectedTurn }
+    ], (id) => {
+      // The Characters panel returns focus to its own button.
+      if (id === "open-characters") { openCharacters(null, root.querySelector<HTMLElement>(CHARACTERS_BUTTON)); return; }
+      runCampaignCommand(id);
+      campaignMenuTrigger()?.focus();
+    });
     if (typeof composition.illustrations.config === "function" && projection.campaign && selectedTurn) {
       const requestKey = `${projection.campaign.id}:${selectedTurn.id}`;
       if (requestKey !== illustrationRequestKey) {
@@ -930,11 +877,6 @@ export function mountStoryPlayerPage(
             render();
           }
         }).catch(() => undefined);
-      });
-    }
-    for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='retry-latest-generation']")) {
-      control.addEventListener("click", () => {
-        prepareRetryTurn();
       });
     }
     for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='undo-latest']")) {
@@ -1096,64 +1038,8 @@ export function mountStoryPlayerPage(
         }
         if (ui.get().activeDialog === "story-memory") storyMemoryRequestToken += 1;
         tools.closeActiveDialog();
-        toolsDisclosure?.querySelector<HTMLElement>("summary")?.focus();
         restoreToolDialogFocus();
       });
-    }
-    for (const control of root.querySelectorAll<HTMLButtonElement>("[data-input-mode]")) {
-      control.addEventListener("click", () => {
-        const mode = control.dataset.inputMode;
-        if (mode === "action" || mode === "scene") selectInputMode(mode);
-      });
-      control.addEventListener("keydown", (event) => {
-        const modes = [...root.querySelectorAll<HTMLButtonElement>("[data-input-mode]")];
-        const currentIndex = modes.indexOf(control);
-        if (currentIndex < 0) return;
-        const nextIndex = event.key === "Home" ? 0
-          : event.key === "End" ? modes.length - 1
-            : event.key === "ArrowRight" || event.key === "ArrowDown" ? (currentIndex + 1) % modes.length
-              : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (currentIndex - 1 + modes.length) % modes.length
-                : -1;
-        const mode = modes[nextIndex]?.dataset.inputMode;
-        if (nextIndex < 0 || (mode !== "action" && mode !== "scene")) return;
-        event.preventDefault();
-        selectInputMode(mode as StoryTurnInputMode);
-      });
-    }
-    for (const control of root.querySelectorAll<HTMLSelectElement>("[data-story-length-profile]")) {
-      control.addEventListener("change", () => {
-        const profile = control.value;
-        ui.setStoryLengthProfileOverride(profile === "brief" || profile === "standard" || profile === "long" || profile === "extended"
-          ? profile
-          : null);
-      });
-    }
-    for (const textarea of root.querySelectorAll<HTMLTextAreaElement>("[data-story-draft]")) {
-      // The native view retains this node across same-owner refreshes.
-      // Replace the handler rather than accumulating listeners on that node.
-      textarea.oninput = () => {
-        composerDraftEditRevision += 1;
-        forgetRetainedAppendDraft();
-        ui.setComposerDraft(textarea.value);
-        updateComposerDraftDom(textarea);
-      };
-    }
-    for (const control of root.querySelectorAll<HTMLButtonElement>("[data-story-choice]")) {
-      control.addEventListener("click", () => {
-        const index = Number(control.dataset.choiceIndex);
-        chooseStoryChoice(index);
-      });
-    }
-    for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='clear-story-draft']")) {
-      control.addEventListener("click", () => {
-        composerDraftEditRevision += 1;
-        forgetRetainedAppendDraft();
-        ui.clearComposerDraft();
-        focusDraft();
-      });
-    }
-    for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='continue-story']")) {
-      control.addEventListener("click", () => { void submitComposer(); });
     }
     for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='begin-story']")) {
       control.addEventListener("click", () => {
@@ -1369,14 +1255,6 @@ export function mountStoryPlayerPage(
     const target = event.target;
     if (!target || typeof (target as Element).closest !== "function") return;
     const actionTarget = target as Element;
-    const width = actionTarget.closest<HTMLButtonElement>("[data-reading-width]")?.dataset.readingWidth;
-    if (width === "narrow" || width === "standard" || width === "wide") {
-      displayPreferences.setStoryWidth(width === "narrow" ? "comfortable" : width === "wide" ? "full" : "wide");
-      const activated = root.querySelector<HTMLButtonElement>(`[data-reading-width="${width}"]`);
-      root.querySelector<HTMLElement>("[data-reading-width-status]")!.textContent = `Reading width set to ${width[0].toUpperCase() + width.slice(1)}.`;
-      activated?.focus();
-      return;
-    }
     const action = actionTarget.closest<HTMLElement>("[data-action]")?.dataset.action;
     if (action === "previous-turn") {
       void history.previous();
@@ -1389,7 +1267,6 @@ export function mountStoryPlayerPage(
     const turnNumber = Number(actionTarget.closest<HTMLElement>("[data-turn-number]")?.dataset.turnNumber);
     if (Number.isSafeInteger(turnNumber) && turnNumber > 0) history.jump(turnNumber);
   };
-  const charactersButton = root.querySelector<HTMLButtonElement>("[data-story-characters]");
   /** The shared Characters panel, created on first open so a page that never opens it adds no dialog, listener or poll. */
   let characters: ReturnType<typeof createCampaignCharacters> | null = null;
   const openCharacters = (target: "starting" | string | null, opener: HTMLElement | null, fleshOut = false): void => {
@@ -1412,19 +1289,10 @@ export function mountStoryPlayerPage(
     const campaign = projection.campaign;
     const turnNumber = ui.get().viewTurnNumber ?? campaign?.activeTurnNumber ?? null;
     const turn = turnNumber === null ? null : projection.turns.find((candidate) => candidate.turnNumber === turnNumber) ?? null;
-    if (selectedUiImplementation === "web-awesome") {
-      toolDialogOpener = root.querySelector<HTMLElement>(".app-shell-campaign-menu wa-button");
-    }
+    toolDialogOpener = campaignMenuTrigger();
     if (action === "show-turn-artwork" || action === "hide-turn-artwork" || action === "reset-turn-artwork") {
       if (!campaign || !turn) return;
       displayPreferences.setTurnArtwork(campaign.id, turn.id, action === "show-turn-artwork" ? true : action === "hide-turn-artwork" ? false : null);
-      return;
-    }
-    if (action === "open-characters") {
-      // The panel owns its own focus return; leaving toolDialogOpener set would let another dialog steal it later.
-      const opener = toolDialogOpener;
-      toolDialogOpener = null;
-      openCharacters(null, opener);
       return;
     }
     if (action === "edit-campaign-state" && !canEditCurrentState()) return;
@@ -1478,7 +1346,7 @@ export function mountStoryPlayerPage(
       return;
     }
     if (action === "open-campaign-history") {
-      openStoryHistory(root.querySelector<HTMLElement>(".app-shell-campaign-menu wa-button"));
+      openStoryHistory(campaignMenuTrigger());
       return;
     }
     if (action === "open-activity") {
@@ -1519,26 +1387,11 @@ export function mountStoryPlayerPage(
       });
     }
   };
-  const onCharactersClick = () => { openCharacters(null, charactersButton); };
-  const onToolsClick = (event: Event) => {
-    const target = event.target;
-    if (!target || typeof (target as Element).closest !== "function") return;
-    const action = (target as Element).closest<HTMLElement>("[data-tool-action]")?.dataset.toolAction;
-    if (!action) return;
-    event.preventDefault();
-    toolsDisclosure!.open = false;
-    if (action === "export-markdown" || action === "export-html" || action === "export-pdf") {
-      toolsDisclosure!.querySelector<HTMLElement>("summary")?.focus();
-    }
-    runCampaignCommand(action);
-  };
   root.addEventListener("pointerdown", onButtonPress, true);
   root.addEventListener("click", onPressedClick, true);
   root.ownerDocument.addEventListener("pointerup", onButtonRelease);
   root.ownerDocument.addEventListener("pointercancel", onButtonRelease);
   root.addEventListener("click", onClick);
-  toolsDisclosure?.addEventListener("click", onToolsClick);
-  charactersButton?.addEventListener("click", onCharactersClick);
   render();
   void load().then(openPendingCharacters);
 
@@ -1556,18 +1409,14 @@ export function mountStoryPlayerPage(
       root.ownerDocument.removeEventListener("pointerup", onButtonRelease);
       root.ownerDocument.removeEventListener("pointercancel", onButtonRelease);
       root.removeEventListener("click", onClick);
-      toolsDisclosure?.removeEventListener("click", onToolsClick);
-      charactersButton?.removeEventListener("click", onCharactersClick);
       retryControl?.removeEventListener("click", onRetry);
       unsubscribeStore();
       unsubscribeUi();
       history.dispose();
       unsubscribeIllustrations();
       illustrations.dispose();
-      quietLeaf?.dispose();
-      disposeToolsDisclosure();
+      reader.dispose();
       tools.dispose();
-      unsubscribeWidth();
       ui.dispose();
       shell.dispose();
     }

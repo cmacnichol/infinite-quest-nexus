@@ -1,4 +1,5 @@
 import type { ThemeController } from "../theme.js";
+import { createCheckbox, createSelect, type CheckControl } from "../ui/controls.js";
 import { mountDialog } from "../ui/dialog.js";
 import type { DisplayPreferencesStore, StoryWidth } from "./display-preferences.js";
 import { mountProfileEditor, type ProfilePort } from "./profile-editor.js";
@@ -10,29 +11,11 @@ export interface PreferencesDialog {
   dispose(): void;
 }
 
-type ValueControl = HTMLElement & { value?: string | null; checked?: boolean };
-
-function setValue(control: ValueControl, value: string): void {
-  control.value = value;
-  control.setAttribute("value", value);
-}
-
-function selectedValue(control: ValueControl): string {
-  return typeof control.value === "string" ? control.value : control.getAttribute("value") ?? "";
-}
-
 function currentOpener(document: Document): HTMLElement | null {
   const candidate = document.activeElement;
   return candidate !== null && candidate !== undefined && candidate.nodeType === 1 && typeof (candidate as HTMLElement).focus === "function"
     ? candidate as HTMLElement
     : null;
-}
-
-function selectOption(document: Document, value: string, label: string): HTMLElement {
-  const option = document.createElement("wa-option");
-  option.setAttribute("value", value);
-  option.textContent = label;
-  return option;
 }
 
 export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
@@ -51,29 +34,21 @@ export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
   const heading = document.createElement("h2");
   heading.textContent = "On this device";
 
-  const theme = document.createElement("wa-select") as ValueControl;
-  theme.setAttribute("label", "Theme");
+  const theme = createSelect(document, "Theme", [{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }], options.theme.current());
   theme.dataset.preference = "theme";
-  theme.append(
-    selectOption(document, "light", "Light"),
-    selectOption(document, "dark", "Dark")
-  );
-  const width = document.createElement("wa-select") as ValueControl;
-  width.setAttribute("label", "Story width");
+  const width = createSelect(document, "Story width", [
+    { value: "auto", label: "Automatic" },
+    { value: "comfortable", label: "Comfortable" },
+    { value: "wide", label: "Wide" },
+    { value: "full", label: "Full width" }
+  ], options.display.get().storyWidth);
   width.dataset.preference = "story-width";
-  width.append(
-    selectOption(document, "auto", "Automatic"),
-    selectOption(document, "comfortable", "Comfortable"),
-    selectOption(document, "wide", "Wide"),
-    selectOption(document, "full", "Full width")
-  );
   browser.append(heading, theme, width);
 
-  let artwork: ValueControl | null = null;
+  let artwork: CheckControl | null = null;
   if (options.campaignId !== null) {
-    artwork = document.createElement("wa-checkbox") as ValueControl;
+    artwork = createCheckbox(document, "Show artwork in this campaign");
     artwork.dataset.preference = "campaign-artwork";
-    artwork.textContent = "Show artwork in this campaign";
     browser.append(artwork);
   }
 
@@ -81,27 +56,27 @@ export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
   dialog.body.append(browser, editor.element);
 
   const unsubscribeTheme = options.theme.subscribe((current) => {
-    setValue(theme, current);
+    theme.value = current;
   });
   const unsubscribeDisplay = options.display.subscribe((current) => {
-    setValue(width, current.storyWidth);
+    width.value = current.storyWidth;
     if (artwork && options.campaignId !== null) {
       artwork.checked = current.artworkByCampaign[options.campaignId] ?? true;
     }
   });
 
   theme.addEventListener("change", () => {
-    const selected = selectedValue(theme);
+    const selected = theme.value;
     if (selected === "light" || selected === "dark") options.theme.set(selected);
   });
   width.addEventListener("change", () => {
-    const selected = selectedValue(width);
+    const selected = width.value;
     if (selected === "auto" || selected === "comfortable" || selected === "wide" || selected === "full") {
       options.display.setStoryWidth(selected as StoryWidth);
     }
   });
   artwork?.addEventListener("change", () => {
-    if (options.campaignId !== null && artwork) options.display.setCampaignArtwork(options.campaignId, artwork.checked === true);
+    if (options.campaignId !== null && artwork) options.display.setCampaignArtwork(options.campaignId, artwork.checked);
   });
 
   let disposed = false;

@@ -22,16 +22,8 @@ const STORY_ONLY_POSTGRES_CONTAINER = "infinitequest-story-only-test";
 const STORY_ONLY_RESOURCE_LABEL = "io.infinitequest.story-only.resource-tag";
 const STORY_ONLY_COMPONENT_LABEL = "io.infinitequest.story-only.component";
 
-export type StoryOnlyRuntimeRenderer = "native" | "web-awesome";
-
-export function resolveStoryOnlyRuntimeRenderer(value: unknown): StoryOnlyRuntimeRenderer {
-  if (value === undefined) return "native";
-  if (value === "native" || value === "web-awesome") return value;
-  throw new Error("Unsupported story-only runtime renderer. Use native or web-awesome.");
-}
-
-export function storyOnlyRuntimeDockerBuildArgs(renderer: StoryOnlyRuntimeRenderer, dockerImage: string): string[] {
-  return ["build", "--build-arg", `VITE_UI_COMPONENTS=${renderer}`, "--file", "tests/helpers/story-only-runtime.Dockerfile", "--tag", dockerImage, "."];
+export function storyOnlyRuntimeDockerBuildArgs(dockerImage: string): string[] {
+  return ["build", "--file", "tests/helpers/story-only-runtime.Dockerfile", "--tag", dockerImage, "."];
 }
 
 export type StoryOnlyRuntimeTarget = Readonly<{ host: string; port: string; database: string; baseUrl: URL }>;
@@ -75,13 +67,11 @@ export function safeStoryOnlyRuntimeSummary(input: Readonly<{
   databaseUrl: string;
   provider: Awaited<ReturnType<StoryOnlySyntheticProvider["summary"]>>;
   runtimeBaseUrl: string;
-  renderer: StoryOnlyRuntimeRenderer;
 }>) {
   return Object.freeze({
     database: new URL(input.databaseUrl).pathname.replace(/^\//u, ""),
     providerOperations: input.provider.operations,
     providerRequestCount: input.provider.total,
-    renderer: input.renderer,
     runtimeBaseUrl: input.runtimeBaseUrl
   });
 }
@@ -96,7 +86,6 @@ export type StoryOnlyRuntimeFixture = Readonly<{
   actionOnlyCampaignId: string;
   storytellerCampaignId: string;
   databaseName: string;
-  renderer: StoryOnlyRuntimeRenderer;
   provider: StoryOnlySyntheticProvider;
   summary(): Promise<ReturnType<typeof safeStoryOnlyRuntimeSummary>>;
   close(): Promise<void>;
@@ -328,9 +317,8 @@ async function dropOwnedDatabase(target: StoryOnlyRuntimeTarget, databaseName: s
   } finally { await admin.end(); }
 }
 
-export async function startStoryOnlyRuntime(options: Readonly<{ databaseUrl: string; root?: string; port?: number; renderer?: unknown; postgresContainer?: unknown; signal?: AbortSignal }> ): Promise<StoryOnlyRuntimeFixture> {
+export async function startStoryOnlyRuntime(options: Readonly<{ databaseUrl: string; root?: string; port?: number; postgresContainer?: unknown; signal?: AbortSignal }> ): Promise<StoryOnlyRuntimeFixture> {
   if (options.signal?.aborted) throw new Error("Story-only runtime startup was cancelled.");
-  const renderer = resolveStoryOnlyRuntimeRenderer(options.renderer);
   const postgresContainer = resolveStoryOnlyRuntimePostgresContainer(options.postgresContainer);
   const target = assertStoryOnlyRuntimeTarget(options.databaseUrl);
   const root = resolve(options.root ?? process.cwd());
@@ -384,7 +372,7 @@ export async function startStoryOnlyRuntime(options: Readonly<{ databaseUrl: str
     pool = createDatabasePool(databaseUrl, 12);
     await migrateDatabase(pool, resolve(root, "database/migrations"));
     if (docker) {
-      await runCommand("docker", storyOnlyRuntimeDockerBuildArgs(renderer, dockerImage)); dockerImageBuilt = true;
+      await runCommand("docker", storyOnlyRuntimeDockerBuildArgs(dockerImage)); dockerImageBuilt = true;
       await runCommand("docker", ["network", "create", dockerNetwork]); dockerNetworkCreated = true;
       await runCommand("docker", ["network", "connect", dockerNetwork, postgresContainer]); postgresConnected = true;
       dockerProviderAttempted = true;
@@ -469,8 +457,8 @@ export async function startStoryOnlyRuntime(options: Readonly<{ databaseUrl: str
       async () => { await rm(resolve(root, "tmp/story-only-test/archives", databaseName), { recursive: true, force: true }); }
     ]);
     return Object.freeze({
-      baseUrl: runtimeBaseUrl, campaignId: imported.campaignId, emptyStoryCampaignId: emptyStory.campaignId, emptyStoryCampaignMobileId: emptyStoryMobile.campaignId, emptyNewUiStoryCampaignId: emptyNewUiStory.campaignId, emptyNewUiStoryCampaignMobileId: emptyNewUiStoryMobile.campaignId, actionOnlyCampaignId: actionOnly.campaignId, storytellerCampaignId: storyteller.campaignId, databaseName, renderer, provider: activeProvider,
-      summary: async () => safeStoryOnlyRuntimeSummary({ databaseUrl, provider: await activeProvider.summary(), renderer, runtimeBaseUrl }),
+      baseUrl: runtimeBaseUrl, campaignId: imported.campaignId, emptyStoryCampaignId: emptyStory.campaignId, emptyStoryCampaignMobileId: emptyStoryMobile.campaignId, emptyNewUiStoryCampaignId: emptyNewUiStory.campaignId, emptyNewUiStoryCampaignMobileId: emptyNewUiStoryMobile.campaignId, actionOnlyCampaignId: actionOnly.campaignId, storytellerCampaignId: storyteller.campaignId, databaseName, provider: activeProvider,
+      summary: async () => safeStoryOnlyRuntimeSummary({ databaseUrl, provider: await activeProvider.summary(), runtimeBaseUrl }),
       close
     });
   } catch (error) {

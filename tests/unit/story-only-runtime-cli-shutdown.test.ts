@@ -22,7 +22,7 @@ vi.mock("../helpers/story-only-runtime-fixture.js", async (importOriginal) => {
   return {
     ...actual,
     closeStoryOnlyRuntimeInput: vi.fn(),
-    startStoryOnlyRuntime: seams.startRuntime.mockImplementation(async (options: { renderer?: unknown }) => ({
+    startStoryOnlyRuntime: seams.startRuntime.mockImplementation(async () => ({
       baseUrl: "http://127.0.0.1:18081",
       campaignId: "campaign-1",
       emptyStoryCampaignId: "legacy-empty-desktop",
@@ -32,7 +32,6 @@ vi.mock("../helpers/story-only-runtime-fixture.js", async (importOriginal) => {
       actionOnlyCampaignId: "action-only-campaign",
       storytellerCampaignId: "storyteller-campaign",
       databaseName: "infinitequest_storyonly_cli",
-      renderer: options.renderer,
       close: seams.fixtureClose,
       summary: seams.summary
     }))
@@ -96,27 +95,18 @@ describe("story-only runtime CLI shutdown", () => {
     expect(seams.rm).toHaveBeenCalledWith(expect.stringMatching(/runtime\.json$/u), { force: true });
   });
 
-  it("passes the selected renderer into the fixture and publishes its isolated campaign IDs", async () => {
-    const originalRenderer = process.env.VITE_UI_COMPONENTS;
-    process.env.VITE_UI_COMPONENTS = "web-awesome";
+  it("publishes the fixture's isolated campaign IDs", async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 
-    try {
-      await startCli();
+    await startCli();
 
-      expect(seams.startRuntime).toHaveBeenCalledWith(expect.objectContaining({ renderer: "web-awesome" }));
-      expect(JSON.parse(seams.writeFile.mock.calls[0]![1] as string)).toMatchObject({
-        emptyStoryCampaignId: "legacy-empty-desktop",
-        emptyStoryCampaignMobileId: "legacy-empty-mobile",
-        emptyNewUiStoryCampaignId: "new-ui-empty-desktop",
-        emptyNewUiStoryCampaignMobileId: "new-ui-empty-mobile",
-        renderer: "web-awesome"
-      });
-    } finally {
-      if (originalRenderer === undefined) delete process.env.VITE_UI_COMPONENTS;
-      else process.env.VITE_UI_COMPONENTS = originalRenderer;
-    }
+    expect(JSON.parse(seams.writeFile.mock.calls[0]![1] as string)).toMatchObject({
+      emptyStoryCampaignId: "legacy-empty-desktop",
+      emptyStoryCampaignMobileId: "legacy-empty-mobile",
+      emptyNewUiStoryCampaignId: "new-ui-empty-desktop",
+      emptyNewUiStoryCampaignMobileId: "new-ui-empty-mobile"
+    });
   });
   it("forwards the explicit owned PostgreSQL container into the direct CLI fixture", async () => {
     const originalContainer = process.env.STORY_ONLY_RUNTIME_POSTGRES_CONTAINER;

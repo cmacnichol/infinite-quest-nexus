@@ -1,7 +1,7 @@
 import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE, campaignHidesGameData, generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation, generationReviewTechnicalDiagnosticMessage, type CampaignProjection } from "@infinite-quest/client-core";
 import type { AcceptedTurnCorrectionView, CampaignRuntimeStateResponse, CampaignSummary, MetaResponse, StoryLengthProfile, StoryMemorySettings } from "@infinite-quest/contracts";
 import { storyPlayerPath, type StoryRoute } from "./story-route";
-import type { ReadingWidth, StoryUiState } from "./story-player-model";
+import type { StoryUiState } from "./story-player-model";
 import { alignLatestSpine, latestCampaignSpine } from "./story-player-history";
 import { storyIllustrationCapabilities, type StoryIllustrationState } from "./story-player-illustrations";
 import type { StoryPointOfViewControl } from "./story-point-of-view";
@@ -68,20 +68,6 @@ function status(document: Document, message: string): HTMLElement {
   next.setAttribute("role", "status");
   next.setAttribute("aria-live", "polite");
   return next;
-}
-
-function widthControl(document: Document, current: ReadingWidth): HTMLElement {
-  const control = element(document, "div", "story-reading-width");
-  control.setAttribute("role", "group");
-  control.setAttribute("aria-label", "Reading width");
-  for (const width of ["narrow", "standard", "wide"] as const) {
-    const button = element(document, "button", undefined, width.charAt(0).toUpperCase() + width.slice(1));
-    button.type = "button";
-    button.dataset.readingWidth = width;
-    button.setAttribute("aria-pressed", String(current === width));
-    control.append(button);
-  }
-  return control;
 }
 
 function retryButton(document: Document): HTMLButtonElement {
@@ -276,11 +262,6 @@ function shouldRenderStreamingPreview(generation: CampaignProjection["generation
     && !(generation.origin === "hydrated_recovery" && generation.review?.summary.stage === "structure");
 }
 
-function viewingLabel(turnNumber: number | null, activeTurnNumber: number): string {
-  if (turnNumber === null) return "No accepted turns yet";
-  return turnNumber === activeTurnNumber ? "Viewing latest turn" : `Viewing turn ${turnNumber} of ${activeTurnNumber}`;
-}
-
 function resolvedRenderedTurn(state: StoryPlayerViewState): CampaignProjection["turns"][number] | null {
   const campaign = state.projection.campaign;
   if (campaign === null) return null;
@@ -288,150 +269,6 @@ function resolvedRenderedTurn(state: StoryPlayerViewState): CampaignProjection["
   return state.projection.turns.find((turn) => turn.turnNumber === requestedTurnNumber)
     ?? state.projection.turns[state.projection.turns.length - 1]
     ?? null;
-}
-
-function composerModeButtons(document: Document, turnControlStyle: string, current: StoryUiState["requestedInputMode"]): HTMLElement {
-  const group = element(document, "div", "story-input-mode-bar");
-  group.dataset.storyInputModes = "";
-  group.setAttribute("role", "radiogroup");
-  group.setAttribute("aria-label", "Interpret prompt as");
-  const modes = turnControlStyle === "flexible_scene"
-    ? [["scene", "Story Direction"]] as const
-    : turnControlStyle === "action_only"
-      ? [["action", "Action"]] as const
-      : [["action", "Action"], ["scene", "Story Direction"]] as const;
-  for (const [mode, label] of modes) {
-    const button = element(document, "button", "story-input-mode", label);
-    button.type = "button";
-    button.dataset.inputMode = mode;
-    button.setAttribute("role", "radio");
-    button.setAttribute("aria-checked", String(current === mode));
-    button.tabIndex = current === mode ? 0 : -1;
-    group.append(button);
-  }
-  return group;
-}
-
-function profileLabel(profile: StoryLengthProfile): string {
-  return profile[0]?.toUpperCase() + profile.slice(1);
-}
-
-function composerLengthSelect(
-  document: Document,
-  campaignProfile: StoryLengthProfile,
-  currentOverride: StoryLengthProfile | null
-): HTMLElement {
-  const wrapper = element(document, "label", "story-length-control");
-  wrapper.append(element(document, "span", undefined, "Turn length"));
-  const select = element(document, "select") as HTMLSelectElement;
-  select.dataset.storyLengthProfile = "";
-  for (const [value, label] of [
-    ["", `Campaign default — ${profileLabel(campaignProfile)}`],
-    ["brief", "Brief"], ["standard", "Standard"], ["long", "Long"], ["extended", "Extended"]
-  ] as const) {
-    const option = element(document, "option", undefined, label) as HTMLOptionElement;
-    option.value = value;
-    option.selected = value === (currentOverride ?? "");
-    select.append(option);
-  }
-  wrapper.append(select);
-  return wrapper;
-}
-
-function storyComposer(
-  document: Document,
-  state: StoryPlayerViewState,
-  choices: readonly string[],
-  turnControlStyle: string
-): HTMLElement {
-  const composer = element(document, "section", "story-composer");
-  composer.dataset.storyComposer = "";
-  const ui = state.ui;
-  const choiceList = element(document, "div", "story-choices");
-  choiceList.dataset.storyChoices = "";
-  const pointOfView = state.pointOfView ?? null;
-  // The choices were written for the character who led that turn.
-  const shownChoices = pointOfView?.view.choicesVisible === false ? [] : choices;
-  for (const [index, choice] of shownChoices.entries()) {
-    const button = element(document, "button", "story-choice", choice);
-    button.type = "button";
-    button.dataset.storyChoice = "";
-    button.dataset.choiceIndex = String(index);
-    button.setAttribute("aria-pressed", String(ui.choiceSelection.includes(index)));
-    button.disabled = state.projection.generation !== null;
-    choiceList.append(button);
-  }
-  if (shownChoices.length) composer.append(choiceList);
-  if (turnControlStyle !== "flexible_scene") composer.append(composerModeButtons(document, turnControlStyle, ui.requestedInputMode));
-  composer.append(composerLengthSelect(document, state.selectedCampaign?.storyLengthProfile ?? "standard", ui.storyLengthProfileOverride));
-  if (pointOfView) composer.append(pointOfView.element);
-
-  const field = element(document, "div", "story-draft-field");
-  const label = element(document, "label", "story-draft-label", "What happens next?");
-  label.htmlFor = "story-draft";
-  const textarea = element(document, "textarea", "story-draft") as HTMLTextAreaElement;
-  textarea.id = label.htmlFor;
-  textarea.dataset.storyDraft = "";
-  textarea.maxLength = 12_000;
-  textarea.value = ui.draft;
-  if (pointOfView) textarea.placeholder = pointOfView.view.placeholder;
-  textarea.setAttribute("aria-describedby", "story-draft-help story-draft-count");
-  const clear = element(document, "button", "story-clear-draft", "×");
-  clear.type = "button";
-  clear.dataset.action = "clear-story-draft";
-  clear.setAttribute("aria-label", "Clear story prompt");
-  clear.title = "Clear story prompt";
-  clear.disabled = !ui.draft;
-  const help = element(document, "p", "story-draft-help", "Choose a suggestion or describe the next moment.");
-  help.id = "story-draft-help";
-  const count = element(document, "p", "story-draft-count", `${ui.draft.length.toLocaleString()} / 12,000`);
-  count.id = "story-draft-count";
-  count.dataset.storyCharacterCount = "";
-  count.setAttribute("role", "status");
-  count.setAttribute("aria-live", "polite");
-  field.append(label, textarea, clear, help, count);
-  composer.append(field);
-
-  const secondary = element(document, "div", "story-composer-secondary-actions");
-  const history = element(document, "button", undefined, "Turn History");
-  history.type = "button";
-  history.dataset.action = "open-complete-history";
-  secondary.append(history);
-  const primary = element(document, "div", "story-composer-primary-action");
-  const submit = element(document, "button", "story-continue", "Continue Story");
-  submit.type = "button";
-  submit.dataset.action = "continue-story";
-  submit.disabled = state.projection.generation !== null;
-  primary.append(submit);
-  composer.append(secondary, primary);
-  if (ui.message !== null) {
-    const message = status(document, ui.message);
-    message.dataset.storyComposerStatus = "";
-    composer.append(message);
-  }
-  return composer;
-}
-
-export function renderStoryCommandRow(document: Document, state: StoryPlayerViewState): HTMLElement {
-  const row = element(document, "div", "story-command-content");
-  const campaign = state.projection.campaign;
-  const world = state.projection.world;
-  if (campaign && world) {
-    const viewed = resolvedRenderedTurn(state)?.turnNumber ?? null;
-    row.append(
-      element(document, "p", "story-command-campaign", campaign.title),
-      element(document, "p", "story-command-world", `${world.title} · Version ${world.versionNumber}`),
-      element(document, "p", "story-command-active", `Active turn ${campaign.activeTurnNumber}`),
-      element(document, "p", "story-command-view", viewingLabel(viewed, campaign.activeTurnNumber)),
-      element(document, "p", "story-command-engine", generationLabel(state.projection))
-    );
-  }
-  const widthStatus = element(document, "p", "story-reading-width-status");
-  widthStatus.dataset.readingWidthStatus = "";
-  widthStatus.setAttribute("role", "status");
-  widthStatus.setAttribute("aria-live", "polite");
-  row.append(widthControl(document, state.ui.readingWidth), widthStatus);
-  return row;
 }
 
 function narrationParagraphs(document: Document, narration: string): readonly HTMLElement[] {
@@ -448,27 +285,13 @@ function illustrationAlt(segmentText: string): string {
   return concise ? `Illustration of ${concise}` : "Campaign illustration";
 }
 
-function compactIllustrationPreview(document: Document, illustration: Readonly<StoryIllustrationState>): HTMLElement | null {
-  const variant = illustration.selectedVariant;
-  if (!variant) return null;
-  const preview = element(document, "figure", "story-compact-illustration-preview");
-  preview.dataset.storyCompactIllustrationPreview = "";
-  const image = element(document, "img") as HTMLImageElement;
-  image.src = variant.url;
-  image.alt = "";
-  image.setAttribute("aria-hidden", "true");
-  const caption = element(document, "figcaption", undefined, illustration.selectedSegment?.text || "Current illustration");
-  preview.append(image, caption);
-  return preview;
-}
-
 function formatReportedCost(turn: ReaderTurn): string | null {
   return turn.reportedCost === null ? null : `${turn.reportedCost.amount} ${turn.reportedCost.currency}`;
 }
 
 function recordAction(
   document: Document,
-  action: "edit-response" | "inspect-state" | "retry-latest-generation" | "undo-latest",
+  action: "edit-response" | "inspect-state" | "undo-latest",
   label: string
 ): HTMLButtonElement {
   const button = element(document, "button", undefined, label);
@@ -509,21 +332,13 @@ export function renderStoryTurn(
   turns: readonly ReaderTurn[],
   generationActive: boolean,
   canLoadPrevious = false,
-  contextual = true,
-  presentation: "native" | "quiet-leaf" = "native"
+  contextual = true
 ): HTMLElement {
   const leaf = element(document, "article", "story-leaf");
   leaf.dataset.storyLeaf = "";
   if (contextual && !generationActive) leaf.append(renderReaderToolbar(document, turns, turn.turnNumber, generationActive, canLoadPrevious));
-  if (presentation === "native") {
-    leaf.append(
-      element(document, "p", "story-turn-coordinate", `Turn ${turn.turnNumber}`),
-      element(document, "h1", "story-title", `Turn ${turn.turnNumber}`),
-      element(document, "p", "story-action", turn.action)
-    );
-  } else if (!contextual) {
-    leaf.append(element(document, "h2", "story-continuous-turn-title", `Turn ${turn.turnNumber}`));
-  }
+  if (!contextual) leaf.append(element(document, "h2", "story-continuous-turn-title", `Turn ${turn.turnNumber}`));
+  if (turn.action.trim()) leaf.append(element(document, "p", "story-action", turn.action));
   const cost = formatReportedCost(turn);
   if (cost !== null) leaf.append(element(document, "p", "story-reported-cost", cost));
   leaf.append(...narrationParagraphs(document, turn.narration));
@@ -533,91 +348,13 @@ export function renderStoryTurn(
     const edit = recordAction(document, "edit-response", "Edit Response");
     edit.disabled = generationActive || latest?.turnNumber !== turn.turnNumber;
     actions.append(edit, recordAction(document, "inspect-state", "Inspect State"));
-    if (!generationActive && latest?.turnNumber === turn.turnNumber) {
-      if (presentation === "native") actions.append(recordAction(document, "retry-latest-generation", "Retry Latest Generation"));
-      actions.append(recordAction(document, "undo-latest", "Undo Latest"));
-    }
+    if (!generationActive && latest?.turnNumber === turn.turnNumber) actions.append(recordAction(document, "undo-latest", "Undo Latest"));
     leaf.append(actions);
   }
   return leaf;
 }
 
-function campaignReader(document: Document, state: StoryPlayerViewState): HTMLElement {
-  const projection = state.projection;
-  const campaign = projection.campaign;
-  const world = projection.world;
-  const reader = element(document, "section", "story-reader");
-  reader.dataset.storyReader = "";
-  if (!campaign || !world) {
-    reader.append(status(document, "Loading Story…"));
-    return reader;
-  }
-
-  const selectedTurn = resolvedRenderedTurn(state);
-  if (selectedTurn) {
-    const preview = compactIllustrationPreview(document, state.illustrations);
-    if (preview) reader.append(preview);
-    if (state.ui.continuousReading) {
-      for (const turn of projection.turns) {
-        reader.append(renderStoryTurn(
-          document,
-          turn,
-          projection.turns,
-          projection.generation !== null,
-          projection.nextTurnsCursor !== null,
-          turn.turnNumber === selectedTurn.turnNumber
-        ));
-      }
-    } else {
-      reader.append(renderStoryTurn(document, selectedTurn, projection.turns, projection.generation !== null, projection.nextTurnsCursor !== null));
-    }
-    if (shouldRenderStreamingPreview(projection.generation)) {
-      const preview = element(document, "article", "story-leaf story-generation-preview");
-      preview.dataset.storyGenerationPreview = "";
-      preview.dataset.generationFollowing = String(state.ui.generationFollowing);
-      preview.append(element(document, "p", "story-generation-status", generationLabel(projection)));
-      if (projection.generation.narration) preview.append(...narrationParagraphs(document, projection.generation.narration));
-      if (projection.generation.transport.state === "degraded") {
-        preview.append(element(document, "p", "story-generation-degraded", "Connection is degraded; recovery monitoring remains active."));
-      }
-      if (!state.ui.generationFollowing) {
-        const resumeFollowing = element(document, "button", undefined, "Resume following");
-        resumeFollowing.type = "button";
-        resumeFollowing.dataset.action = "resume-generation-following";
-        preview.append(resumeFollowing);
-      }
-      reader.append(preview);
-    }
-    const isViewingLatest = selectedTurn.turnNumber === campaign.activeTurnNumber;
-    if (isViewingLatest && (projection.generation === null || projection.generation.origin === "hydrated_recovery" || projection.generation.result.state === "failed")) {
-      reader.append(storyComposer(document, state, selectedTurn.choices, state.selectedCampaign?.turnControlStyle ?? "action_only"));
-    }
-  } else {
-    const background = element(document, "p", "story-background", world.backgroundStory);
-    background.dataset.storyBackground = "";
-    const firstAction = element(document, "p", "story-first-action", world.firstAction);
-    firstAction.dataset.firstAction = "";
-    const begin = element(document, "button", "story-begin", "Begin Story");
-    begin.type = "button";
-    begin.dataset.action = "begin-story";
-    begin.disabled = projection.generation !== null || !state.canBeginStory;
-    reader.append(background, firstAction, begin);
-    if (!state.canBeginStory) {
-      const setup = element(document, "a", "story-setup", "Set up a text provider");
-      setup.href = "/app/settings?section=providers";
-      setup.dataset.storySetup = "";
-      reader.append(setup);
-    }
-  }
-  const recoveryView = recovery(document, state);
-  if (recoveryView) reader.append(recoveryView);
-  return reader;
-}
-
-/**
- * Provides the safe, read-only projection used by the Core Story presenter.
- * The native reader retains its composer and compact illustration preview.
- */
+/** The reading column: the campaign chooser, the opening, the accepted turns, the streamed preview and recovery. */
 export function renderStoryContent(document: Document, state: StoryPlayerViewState): readonly HTMLElement[] {
   if (state.ui.phase === "loading") return [status(document, "Loading Story…")];
   if (state.ui.phase === "error" || state.ui.phase === "not_found") {
@@ -634,10 +371,10 @@ export function renderStoryContent(document: Document, state: StoryPlayerViewSta
   if (selectedTurn) {
     if (state.ui.continuousReading) {
       for (const turn of state.projection.turns) {
-        content.push(renderStoryTurn(document, turn, state.projection.turns, state.projection.generation !== null, state.projection.nextTurnsCursor !== null, turn.turnNumber === selectedTurn.turnNumber, "quiet-leaf"));
+        content.push(renderStoryTurn(document, turn, state.projection.turns, state.projection.generation !== null, state.projection.nextTurnsCursor !== null, turn.turnNumber === selectedTurn.turnNumber));
       }
     } else {
-      content.push(renderStoryTurn(document, selectedTurn, state.projection.turns, state.projection.generation !== null, state.projection.nextTurnsCursor !== null, true, "quiet-leaf"));
+      content.push(renderStoryTurn(document, selectedTurn, state.projection.turns, state.projection.generation !== null, state.projection.nextTurnsCursor !== null));
     }
     if (shouldRenderStreamingPreview(state.projection.generation)) {
       const preview = element(document, "article", "story-leaf story-generation-preview");
@@ -1066,87 +803,4 @@ function toolDialog(document: Document, state: StoryPlayerViewState): HTMLDialog
 export function renderStoryDialogs(document: Document, state: StoryPlayerViewState): readonly HTMLElement[] {
   return [completeHistoryDialog(document, state), toolDialog(document, state)]
     .filter((dialog): dialog is HTMLDialogElement => dialog !== null) as unknown as readonly HTMLElement[];
-}
-
-export function applyReadingWidth(foldout: HTMLElement, width: ReadingWidth): void {
-  foldout.dataset.readingWidth = width;
-}
-
-const nativeComposerBindings = new WeakMap<HTMLTextAreaElement, { ownerKey: string | null; modeledDraft: string }>();
-
-export function renderStoryPlayerView(root: HTMLElement, state: StoryPlayerViewState): void {
-  const document = root.ownerDocument;
-  const main = root.querySelector<HTMLElement>('main[data-page="story-player"]');
-  const commandRow = root.querySelector<HTMLElement>(".story-command-row");
-  const foldout = root.querySelector<HTMLElement>(".story-foldout");
-  const reader = root.querySelector<HTMLElement>(".story-reader");
-  const spine = root.querySelector<HTMLElement>(".story-campaign-spine");
-  const illustration = root.querySelector<HTMLElement>(".story-illustration-wing");
-  if (!main || !commandRow || !foldout || !reader || !spine || !illustration) {
-    throw new Error("The Story Player interface could not be initialized.");
-  }
-
-  main.setAttribute("aria-busy", String(state.ui.phase === "loading"));
-  main.querySelector("[data-story-history]")?.remove();
-  main.querySelector("[data-story-tool-dialog]")?.remove();
-  applyReadingWidth(foldout, state.ui.readingWidth);
-  commandRow.replaceChildren(renderStoryCommandRow(document, state));
-  spine.replaceChildren();
-  illustration.replaceChildren(renderIllustrationWing(document, state.illustrations));
-
-  if (state.ui.phase === "loading") {
-    reader.replaceChildren(status(document, "Loading Story…"));
-    return;
-  }
-  if (state.ui.phase === "error" || state.ui.phase === "not_found") {
-    reader.replaceChildren(errorState(document, state.ui.phase === "not_found", state.ui.message));
-    return;
-  }
-  if (state.ui.phase === "chooser") {
-    reader.replaceChildren(chooser(document, state.campaigns));
-    return;
-  }
-
-  const previousDraft = reader.querySelector<HTMLTextAreaElement>("[data-story-draft]");
-  const previousBinding = previousDraft ? nativeComposerBindings.get(previousDraft) : undefined;
-  const wasFocused = previousDraft !== null && document.activeElement === previousDraft;
-  const selectionStart = previousDraft?.selectionStart;
-  const selectionEnd = previousDraft?.selectionEnd;
-  const activeElement = document.activeElement as HTMLElement | null;
-  const focusedPointOfView = state.pointOfView?.element.contains(activeElement) ? activeElement : null;
-  const content = campaignReader(document, state);
-  let nextDraft = content.querySelector<HTMLTextAreaElement>("[data-story-draft]");
-  if (previousDraft && nextDraft && state.ui.draftOwnerKey !== null
-    && previousBinding?.ownerKey === state.ui.draftOwnerKey) {
-    // Retain the native event target while background updates arrive. A value
-    // changed by the user before its input event must not be overwritten by
-    // the previously rendered model value. Explicit model edits still win.
-    for (const attribute of Array.from(previousDraft.attributes)) {
-      if (!nextDraft.hasAttribute(attribute.name)) previousDraft.removeAttribute(attribute.name);
-    }
-    for (const attribute of Array.from(nextDraft.attributes)) previousDraft.setAttribute(attribute.name, attribute.value);
-    previousDraft.disabled = nextDraft.disabled;
-    if (previousBinding.modeledDraft !== state.ui.draft) previousDraft.value = state.ui.draft;
-    nextDraft.replaceWith(previousDraft);
-    nextDraft = previousDraft;
-  }
-  if (nextDraft) {
-    if (!nativeComposerBindings.has(nextDraft)) {
-      const input = nextDraft;
-      input.addEventListener("input", () => {
-        const binding = nativeComposerBindings.get(input);
-        if (binding) binding.modeledDraft = input.value;
-      });
-    }
-    nativeComposerBindings.set(nextDraft, { ownerKey: state.ui.draftOwnerKey, modeledDraft: state.ui.draft });
-  }
-  reader.replaceChildren(content);
-  focusedPointOfView?.focus({ preventScroll: true });
-  if (wasFocused && nextDraft === previousDraft && !nextDraft.disabled) {
-    nextDraft.focus({ preventScroll: true });
-    if (typeof selectionStart === "number" && typeof selectionEnd === "number") nextDraft.setSelectionRange(selectionStart, selectionEnd);
-  }
-  const navigation = renderStoryNavigation(document, state);
-  if (navigation) spine.append(navigation);
-  main.append(...renderStoryDialogs(document, state));
 }

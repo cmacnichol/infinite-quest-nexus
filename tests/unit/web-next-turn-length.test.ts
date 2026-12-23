@@ -111,7 +111,7 @@ describe("Story turn-length control", () => {
     setValue(select, "extended", window.Event);
     details.dispatchEvent(new window.Event("click", { bubbles: true }));
     expect(onChange).not.toHaveBeenCalled();
-    expect(details.hasAttribute("disabled")).toBe(true);
+    expect((details as unknown as { disabled: boolean }).disabled).toBe(true);
     control.dispose();
   });
 });

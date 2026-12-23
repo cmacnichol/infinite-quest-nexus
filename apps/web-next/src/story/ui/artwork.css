@@ -19,12 +19,12 @@
   object-fit: cover;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate {
   overflow: visible;
   background: var(--surface-inverse);
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate :is(
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate :is(
   .story-illustration-caption,
   .story-illustration-status,
   .story-illustration-provenance,
@@ -33,11 +33,11 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-pl
   color: var(--text-inverse);
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-content {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-content {
   gap: 0.875rem;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate :is(
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate :is(
   .story-illustration-status,
   .story-illustration-provenance,
   .story-illustration-prompt-label
@@ -45,29 +45,29 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-pl
   margin-inline: 0.875rem;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-caption {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-caption {
   margin: 0;
   padding: 0 0.875rem 0.875rem;
   font: 400 0.82rem / 1.5 "Geologica", sans-serif;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-visible {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-visible {
   aspect-ratio: 29 / 27;
   overflow: hidden;
   background: var(--surface-muted);
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-visible img {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-visible img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details {
   border-top: 1px solid var(--rule-strong);
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details > summary {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details > summary {
   min-height: var(--control-min-height);
   display: flex;
   align-items: center;
@@ -79,28 +79,28 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-pl
   text-transform: uppercase;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details > summary:hover {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details > summary:hover {
   color: var(--accent);
   background: var(--surface-inverse);
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details > summary:focus-visible {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details > summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-navigation,
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details > button {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-navigation,
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-artwork-details > button {
   margin-inline: 0.875rem;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-navigation {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-navigation {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.375rem;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate :is(
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate :is(
   .story-illustration-navigation button,
   .story-artwork-details > button
 ) {
@@ -114,7 +114,7 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-pl
   text-transform: uppercase;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate :is(
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate :is(
   .story-illustration-navigation button,
   .story-artwork-details > button
 ):hover:not(:disabled) {
@@ -122,7 +122,7 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-pl
   background: var(--surface-inverse);
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate :is(
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate :is(
   .story-illustration-navigation button,
   .story-artwork-details > button
 ):focus-visible {
@@ -130,7 +130,7 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-pl
   outline-offset: 2px;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate :is(
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate :is(
   .story-illustration-navigation button,
   .story-artwork-details > button
 ):disabled {
@@ -138,7 +138,7 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-pl
   opacity: 0.55;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-prompt {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-prompt {
   width: calc(100% - 1.75rem);
   min-height: 6rem;
   margin: 0 0.875rem;
@@ -149,12 +149,12 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-pl
   background: transparent;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-prompt:focus-visible {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-prompt:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-main[data-ui-implementation="web-awesome"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-figure img {
+main[data-page="story-player"] .quiet-leaf-artwork .story-artwork-plate .story-illustration-figure img {
   aspect-ratio: auto;
   max-height: none;
   object-fit: contain;

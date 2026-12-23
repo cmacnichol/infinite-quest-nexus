@@ -11,6 +11,8 @@ import {
 } from "../../apps/web-next/src/world-library.js";
 import { mountWorldLibraryPage } from "../../apps/web-next/src/world-library-page.js";
 
+vi.mock("../../apps/web-next/src/ui/web-awesome", () => ({ ensureWebAwesome: () => Promise.resolve() }));
+
 const worlds: WorldSummary[] = [
   {
     id: "world-1",
@@ -103,7 +105,7 @@ describe("World Library overview", () => {
     try {
       vi.resetModules();
       await import("../../apps/web-next/src/bootstrap.js");
-      expect(window.document.querySelectorAll('[data-page="world-creation"]')).toHaveLength(1);
+      await vi.waitFor(() => expect(window.document.querySelectorAll('[data-page="world-creation"]')).toHaveLength(1));
       expect(window.document.querySelector('[data-page="world-editor"]')).toBeNull();
       expect(window.document.querySelector('[data-page="world-creation"] button:disabled')).not.toBeNull();
       expect(window.document.querySelector(".theme-toggle")).not.toBeNull();
@@ -137,7 +139,7 @@ describe("World Library overview", () => {
     try {
       vi.resetModules();
       await import("../../apps/web-next/src/bootstrap.js");
-      expect(window.document.querySelectorAll('[data-page="character-workspace-recovery"]')).toHaveLength(1);
+      await vi.waitFor(() => expect(window.document.querySelectorAll('[data-page="character-workspace-recovery"]')).toHaveLength(1));
       expect(window.document.querySelector('[data-page="world-library"], [data-page="world-editor"]')).toBeNull();
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(fetch).toHaveBeenCalledWith("/api/v1/session", expect.objectContaining({ signal: expect.any(AbortSignal) }));
@@ -172,7 +174,7 @@ describe("World Library overview", () => {
     try {
       vi.resetModules();
       await import("../../apps/web-next/src/bootstrap.js");
-      expect(window.document.querySelectorAll('[data-page="world-editor"]')).toHaveLength(1);
+      await vi.waitFor(() => expect(window.document.querySelectorAll('[data-page="world-editor"]')).toHaveLength(1));
       expect(window.document.querySelector('[data-page="world-library"]')).toBeNull();
 
       const persistedHide = new window.Event("pagehide");

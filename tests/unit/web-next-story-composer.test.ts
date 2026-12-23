@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoryPlayerComposition } from "../../apps/web-next/src/story-player-composition.js";
 import { mountStoryPlayerPage } from "../../apps/web-next/src/story-player-page.js";
 import * as storyPlayerPage from "../../apps/web-next/src/story-player-page.js";
+import { setStoryControl, STORY, storyControl, type StoryControl } from "../helpers/web-next-story.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const worldVersionId = "22222222-2222-4222-8222-222222222222";
@@ -133,27 +134,8 @@ async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function enter(page: ReturnType<typeof fixture>, text: string): HTMLTextAreaElement {
-  const textarea = page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]");
-  if (!textarea) throw new Error("Story composer textarea is missing.");
-  textarea.value = text;
-  textarea.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  return textarea;
-}
-
-function selectTurnLength(page: ReturnType<typeof fixture>, value: string): HTMLSelectElement {
-  const select = page.document.querySelector<HTMLSelectElement>("[data-story-length-profile]");
-  if (!select) throw new Error("Story length profile control is missing.");
-  for (const option of select.querySelectorAll<HTMLOptionElement>("option")) option.selected = option.value === value;
-  select.dispatchEvent(new page.window.Event("change", { bubbles: true }));
-  return select;
-}
-
-function keydown(page: ReturnType<typeof fixture>, target: HTMLElement, key: string): void {
-  const event = new page.window.Event("keydown", { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "key", { value: key });
-  target.dispatchEvent(event);
-}
+const enter = (page: ReturnType<typeof fixture>, text: string) => setStoryControl(page.document, "draft", text);
+const selectTurnLength = (page: ReturnType<typeof fixture>, value: string) => setStoryControl(page.document, "length", value);
 
 type SubmissionPreparer = (
   draft: string,
@@ -181,16 +163,16 @@ describe("Story continuation composer", () => {
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition(), { onSubmit: observer });
     await settle();
 
-    const select = page.document.querySelector<HTMLSelectElement>("[data-story-length-profile]");
-    expect([...select?.querySelectorAll("option") ?? []].map((option) => [option.getAttribute("value"), option.textContent]))
+    const select = page.document.querySelector<StoryControl>(STORY.length);
+    expect([...select?.querySelectorAll("wa-option") ?? []].map((option) => [option.getAttribute("value"), option.textContent]))
       .toEqual([["", "Campaign default — Standard"], ["brief", "Brief"], ["standard", "Standard"], ["long", "Long"], ["extended", "Extended"]]);
     selectTurnLength(page, "extended");
     enter(page, "Open the observatory.");
-    page.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")?.click();
+    page.document.querySelector<StoryControl>(STORY.submit)?.click();
     await settle();
 
     expect(observer).toHaveBeenCalledWith(expect.objectContaining({ storyLengthProfileOverride: "extended" }));
-    expect(page.document.querySelector<HTMLSelectElement>("[data-story-length-profile]")?.value).toBe("");
+    expect(page.document.querySelector<StoryControl>(STORY.length)?.value).toBe("");
     mounted.dispose();
   });
 
@@ -202,7 +184,7 @@ describe("Story continuation composer", () => {
 
     selectTurnLength(page, "extended");
     enter(page, "Describe the moment.");
-    page.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")?.click();
+    page.document.querySelector<StoryControl>(STORY.submit)?.click();
     await settle();
     expect(observer).toHaveBeenCalledWith(expect.objectContaining({ storyLengthProfileOverride: "extended", resolvedInputMode: "action" }));
     mounted.dispose();
@@ -217,10 +199,10 @@ describe("Story continuation composer", () => {
     await settle();
     selectTurnLength(rejectedPage, "extended");
     enter(rejectedPage, "Try the observatory.");
-    rejectedPage.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")?.click();
+    rejectedPage.document.querySelector<StoryControl>(STORY.submit)?.click();
     await settle();
 
-    expect(rejectedPage.document.querySelector<HTMLSelectElement>("[data-story-length-profile]")?.value).toBe("extended");
+    expect(rejectedPage.document.querySelector<StoryControl>(STORY.length)?.value).toBe("extended");
     rejectedMounted.dispose();
   });
 
@@ -245,18 +227,18 @@ describe("Story continuation composer", () => {
       });
     Object.assign(base.workflow as object, { submit, resume: vi.fn(async () => null) });
 
-    page.document.querySelector<HTMLButtonElement>("[data-action='retry-latest-generation']")?.click();
+    page.document.querySelector<StoryControl>(STORY.retry)?.click();
     await settle();
     selectTurnLength(page, "extended");
-    page.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")?.click();
+    page.document.querySelector<StoryControl>(STORY.submit)?.click();
     await settle();
 
     expect(submit).toHaveBeenCalledWith(campaignId, expect.objectContaining({
       operationKind: "replace_latest",
       request: expect.objectContaining({ storyLengthProfileOverride: "extended", expectedCurrentTurnNumber: 1 })
     }));
-    expect(page.document.querySelector<HTMLSelectElement>("[data-story-length-profile]")?.value).toBe("extended");
-    page.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")?.click();
+    expect(page.document.querySelector<StoryControl>(STORY.length)?.value).toBe("extended");
+    page.document.querySelector<StoryControl>(STORY.submit)?.click();
     await settle();
 
     expect(submit.mock.calls.map(([, request]) => (request as { operationKind: string }).operationKind))
@@ -271,15 +253,14 @@ describe("Story continuation composer", () => {
     const actionPage = fixture();
     const actionMounted = mountStoryPlayerPage(actionPage.root, { campaignId, turnNumber: 1 }, composition());
     await settle();
-    expect([...actionPage.document.querySelectorAll<HTMLButtonElement>("[data-input-mode]")].map((button) => button.textContent))
-      .toEqual(["Action"]);
+    expect([...actionPage.document.querySelectorAll(`${STORY.inputMode} wa-radio`)].map((choice) => choice.textContent))
+      .toEqual(["Story Action"]);
     actionMounted.dispose();
 
     const flexiblePage = fixture();
     const flexibleMounted = mountStoryPlayerPage(flexiblePage.root, { campaignId, turnNumber: 1 }, composition({ turnControlStyle: "flexible_scene" }));
     await settle();
-    expect(flexiblePage.document.querySelector("[data-story-input-modes]")).toBeNull();
-    expect(flexiblePage.document.querySelector("[data-input-mode]")).toBeNull();
+    expect(flexiblePage.document.querySelector<HTMLElement>(".story-input-mode-control")?.hidden ?? true).toBe(true);
     flexibleMounted.dispose();
   });
 
@@ -287,17 +268,17 @@ describe("Story continuation composer", () => {
     const page = fixture();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition());
     await settle();
-    const choices = [...page.document.querySelectorAll<HTMLButtonElement>("[data-story-choice]")];
+    const choices = [...page.document.querySelectorAll<StoryControl>(STORY.choice)];
     expect(choices).toHaveLength(2);
     choices[0]?.click();
-    page.document.querySelectorAll<HTMLButtonElement>("[data-story-choice]")[1]?.click();
-    expect([...page.document.querySelectorAll<HTMLButtonElement>("[data-story-choice]")].map((choice) => choice.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("Open the door\nOpen the door");
+    page.document.querySelectorAll<StoryControl>(STORY.choice)[1]?.click();
+    expect([...page.document.querySelectorAll<StoryControl>(STORY.choice)].map((choice) => choice.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("Open the door\nOpen the door");
 
     enter(page, "Write something else.");
-    expect([...page.document.querySelectorAll<HTMLButtonElement>("[data-story-choice]")].map((choice) => choice.getAttribute("aria-pressed")))
+    expect([...page.document.querySelectorAll<StoryControl>(STORY.choice)].map((choice) => choice.getAttribute("aria-pressed")))
       .toEqual(["false", "false"]);
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("Write something else.");
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("Write something else.");
     mounted.dispose();
   });
 
@@ -305,36 +286,32 @@ describe("Story continuation composer", () => {
     const page = fixture();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition());
     await settle();
-    const textarea = page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]");
+    const textarea = page.document.querySelector<StoryControl>(STORY.draft);
     if (!textarea) throw new Error("Story composer textarea is missing.");
 
     textarea.value = "A";
     textarea.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-    expect(page.document.querySelector("[data-story-draft]")).toBe(textarea);
+    expect(page.document.querySelector(STORY.draft)).toBe(textarea);
     textarea.value = "AB";
     textarea.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-    expect(page.document.querySelector("[data-story-draft]")).toBe(textarea);
-    const count = page.document.querySelector<HTMLElement>("[data-story-character-count]");
+    expect(page.document.querySelector(STORY.draft)).toBe(textarea);
+    const count = page.document.querySelector<HTMLElement>(STORY.draftCount);
     expect(count?.textContent).toBe("2 / 12,000");
     expect(count?.getAttribute("role")).toBe("status");
     expect(count?.getAttribute("aria-live")).toBe("polite");
     mounted.dispose();
   });
 
-  it("moves the compact interpretation radio selection with Arrow, Home, and End keys", async () => {
-    const page = fixture();
-    const focus = vi.spyOn(page.window.HTMLElement.prototype, "focus");
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ turnControlStyle: "flexible_action" }));
+  it("sends the chosen interpretation with the turn", async () => {
+    const page = fixture(), submit = vi.fn();
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ turnControlStyle: "flexible_action" }), { onSubmit: submit });
     await settle();
-    const action = page.document.querySelector<HTMLButtonElement>("[data-input-mode='action']");
-    if (!action) throw new Error("Action interpretation control is missing.");
-
-    keydown(page, action, "End");
-    const scene = page.document.querySelector<HTMLButtonElement>("[data-input-mode='scene']");
-    expect(scene?.getAttribute("aria-checked")).toBe("true");
-    if (!scene) throw new Error("Scene interpretation control is missing.");
-    keydown(page, scene, "Home");
-    expect(page.document.querySelector<HTMLButtonElement>("[data-input-mode='action']")?.getAttribute("aria-checked")).toBe("true");
+    expect(storyControl(page.document, "inputMode").value).toBe("action");
+    setStoryControl(page.document, "inputMode", "scene");
+    enter(page, "The lamps go out.");
+    storyControl(page.document, "submit").click();
+    await settle();
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ requestedInputMode: "scene", inputModeSource: "explicit" }));
     mounted.dispose();
   });
 
@@ -343,10 +320,10 @@ describe("Story continuation composer", () => {
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition());
     await settle();
     enter(page, "x".repeat(11_999));
-    page.document.querySelector<HTMLButtonElement>("[data-story-choice]")?.click();
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("x".repeat(11_999));
-    expect(page.document.querySelector<HTMLButtonElement>("[data-story-choice]")?.getAttribute("aria-pressed")).toBe("false");
-    expect(page.document.querySelector("[data-story-composer-status]")?.textContent).toContain("12,000");
+    page.document.querySelector<StoryControl>(STORY.choice)?.click();
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("x".repeat(11_999));
+    expect(page.document.querySelector<StoryControl>(STORY.choice)?.getAttribute("aria-pressed")).toBe("false");
+    expect(page.document.querySelector(STORY.status)?.textContent).toContain("12,000");
     mounted.dispose();
   });
 
@@ -356,15 +333,15 @@ describe("Story continuation composer", () => {
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition());
     await settle();
     enter(page, "A cautiously ambiguous prompt.");
-    page.document.querySelector<HTMLButtonElement>("[data-story-choice]")?.click();
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("A cautiously ambiguous prompt.\nOpen the door");
-    expect(page.document.querySelector<HTMLButtonElement>("[data-story-choice]")?.getAttribute("aria-pressed")).toBe("true");
-    page.document.querySelector<HTMLButtonElement>("[data-action='clear-story-draft']")?.click();
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("");
-    expect(page.document.querySelector("[data-story-character-count]")?.textContent).toContain("0 / 12,000");
+    page.document.querySelector<StoryControl>(STORY.choice)?.click();
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("A cautiously ambiguous prompt.\nOpen the door");
+    expect(page.document.querySelector<StoryControl>(STORY.choice)?.getAttribute("aria-pressed")).toBe("true");
+    page.document.querySelector<StoryControl>(STORY.clearDraft)?.click();
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("");
+    expect(page.document.querySelector(STORY.draftCount)?.textContent).toContain("0 / 12,000");
     expect(page.document.querySelector("[data-story-intent-confirmation]")).toBeNull();
-    expect([...page.document.querySelectorAll<HTMLButtonElement>("[data-story-choice]")].map((choice) => choice.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
-    expect(focus.mock.instances).toContain(page.document.querySelector("[data-story-draft]"));
+    expect([...page.document.querySelectorAll<StoryControl>(STORY.choice)].map((choice) => choice.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
+    expect(focus.mock.instances).toContain(page.document.querySelector(STORY.draft));
     mounted.dispose();
   });
 
@@ -375,10 +352,10 @@ describe("Story continuation composer", () => {
     const submit = vi.fn();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ turnControlStyle: "flexible_action", classifyTurnInput }), { onSubmit: submit });
     await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")?.click();
+    page.document.querySelector<StoryControl>(STORY.submit)?.click();
     expect(classifyTurnInput).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
-    expect(focus.mock.instances).toContain(page.document.querySelector("[data-story-draft]"));
+    expect(focus.mock.instances).toContain(page.document.querySelector(STORY.draft));
     mounted.dispose();
   });
 
@@ -396,7 +373,7 @@ describe("Story continuation composer", () => {
     await settle();
 
     enter(page, "Open the observatory.");
-    page.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")?.click();
+    page.document.querySelector<StoryControl>(STORY.submit)?.click();
     await settle();
     expect(observer).not.toHaveBeenCalled();
 
@@ -418,7 +395,7 @@ describe("Story continuation composer", () => {
     const disabledSubmit = vi.fn();
     const disabledMounted = mountStoryPlayerPage(disabledPage.root, { campaignId, turnNumber: 1 }, composition(), { onSubmit: disabledSubmit });
     await settle();
-    disabledPage.document.querySelector<HTMLButtonElement>("[data-story-choice]")?.click();
+    disabledPage.document.querySelector<StoryControl>(STORY.choice)?.click();
     expect(disabledSubmit).not.toHaveBeenCalled();
     disabledMounted.dispose();
 
@@ -426,7 +403,7 @@ describe("Story continuation composer", () => {
     const enabledSubmit = vi.fn();
     const enabledMounted = mountStoryPlayerPage(enabledPage.root, { campaignId, turnNumber: 1 }, composition({ autoSubmitTurnChoices: true }), { onSubmit: enabledSubmit });
     await settle();
-    enabledPage.document.querySelector<HTMLButtonElement>("[data-story-choice]")?.click();
+    enabledPage.document.querySelector<StoryControl>(STORY.choice)?.click();
     await settle();
     expect(enabledSubmit).toHaveBeenCalledWith(expect.objectContaining({
       action: "Open the door", requestedInputMode: "action", resolvedInputMode: "action", inputModeSource: "explicit"
@@ -442,7 +419,7 @@ describe("Story continuation composer", () => {
     await settle();
 
     enter(page, "Open the observatory.");
-    page.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")?.click();
+    page.document.querySelector<StoryControl>(STORY.submit)?.click();
     await settle();
 
     expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({

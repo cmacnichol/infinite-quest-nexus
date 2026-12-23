@@ -190,7 +190,7 @@ const creationMarkup = `
   <main id="main-content" class="editor-main creation-main" data-page="world-creation">
     <header class="editor-command-row creation-command-row">
       <div class="editor-identity">
-        <a href="/app/">Back to World Library</a>
+        <a href="/app/worlds">Back to World Library</a>
         <h1 id="creation-title">Create world</h1>
         <div class="editor-readonly-context" aria-label="Creation context">
           <p>New reusable world draft</p>
@@ -981,7 +981,7 @@ export function mountWorldCreationPage(
       error.tabIndex = -1;
       error.setAttribute("role", "alert");
       if (state.coverIntent.mode === "generated" && coverError instanceof WorldCreationApiError && coverError.kind === "unavailable") {
-        error.innerHTML = 'The world was created, but the image provider is unavailable. Check <a href="/nexus/?view=setup">Provider Setup</a> or retry the cover.';
+        error.innerHTML = 'The world was created, but the image provider is unavailable. Check <a href="/app/settings?section=providers">Provider settings</a> or retry the cover.';
       } else {
         error.textContent = "The world was created, but its cover could not be completed. Retry the cover or open the world.";
       }
@@ -1219,7 +1219,7 @@ export function mountWorldCreationPage(
         const setup = document.createElement("a");
         setup.dataset.generationProviderSetup = "";
         setup.href = "/app/settings?section=providers";
-        setup.textContent = "Provider Setup";
+        setup.textContent = "Provider settings";
         generationStatus.append(setup, ", then try again.");
       } else if (error instanceof WorldCreationApiError && error.authoringFailure) {
         generationStatus.textContent = authoringFailureText(error.authoringFailure);

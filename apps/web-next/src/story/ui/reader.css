@@ -146,15 +146,6 @@
 .quiet-leaf-footer {
   grid-area: footer;
   min-width: 0;
-  min-height: 0;
-  display: block;
-  padding: 0;
-  color: inherit;
-  background: transparent;
-  border-top: 0;
-  font-size: inherit;
-  letter-spacing: normal;
-  text-transform: none;
 }
 
 .quiet-leaf[data-has-artwork="true"] {
@@ -248,4 +239,8 @@
   .quiet-leaf-artwork {
     margin: clamp(1.25rem, 3vw, 2rem) clamp(1.25rem, 3vw, 2rem) 0;
   }
+}
+
+main[data-page="story-player"] :is(.quiet-leaf-composer, .quiet-leaf-footer)[hidden] {
+  display: none;
 }

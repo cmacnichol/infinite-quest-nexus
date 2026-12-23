@@ -1,4 +1,5 @@
 import type { StoryLengthProfile } from "@infinite-quest/contracts";
+import { createButton, createSelect, setSelectOptions, type SelectControl } from "../../ui/controls.js";
 import { mountDialog } from "../../ui/dialog.js";
 import "./turn-length.css";
 
@@ -15,8 +16,6 @@ export interface TurnLengthControl {
   dispose(): void;
 }
 
-type ValueControl = HTMLElement & { value: string; disabled: boolean };
-
 const profiles: readonly Readonly<{ value: StoryLengthProfile; label: string }>[] = [
   { value: "brief", label: "Brief" },
   { value: "standard", label: "Standard" },
@@ -29,66 +28,44 @@ export function parseTurnLength(value: unknown): StoryLengthProfile | null | und
   return value === "brief" || value === "standard" || value === "long" || value === "extended" ? value : undefined;
 }
 
-function option(document: Document, value: string, label: string): HTMLElement {
-  const element = document.createElement("wa-option");
-  element.setAttribute("value", value);
-  element.textContent = label;
-  return element;
+function lengthOptions(campaignDefault: StoryLengthProfile) {
+  const label = profiles.find((profile) => profile.value === campaignDefault)?.label ?? campaignDefault;
+  return [{ value: "", label: `Campaign default — ${label}` }, ...profiles];
 }
 
-function setDisabled(control: HTMLElement, disabled: boolean) {
-  (control as ValueControl).disabled = disabled;
-  control.toggleAttribute("disabled", disabled);
-}
-
-function renderOptions(document: Document, select: HTMLElement, campaignDefault: StoryLengthProfile) {
+/** Later updates change only the default's text, so an open list keeps its place. */
+function renderOptions(select: SelectControl, campaignDefault: StoryLengthProfile): void {
   const defaultOption = select.querySelector<HTMLElement>('wa-option[value=""]');
-  if (defaultOption) {
-    defaultOption.textContent = `Campaign default — ${profiles.find((profile) => profile.value === campaignDefault)?.label ?? campaignDefault}`;
-    return;
-  }
-  select.replaceChildren(
-    option(document, "", `Campaign default — ${profiles.find((profile) => profile.value === campaignDefault)?.label ?? campaignDefault}`),
-    ...profiles.map((profile) => option(document, profile.value, profile.label))
-  );
+  if (defaultOption) defaultOption.textContent = lengthOptions(campaignDefault)[0]!.label;
+  else setSelectOptions(select, lengthOptions(campaignDefault), "");
 }
 
 export function mountTurnLength(document: Document, onChange: (value: StoryLengthProfile | null) => void): TurnLengthControl {
   const element = document.createElement("section");
   element.className = "story-turn-length";
 
-  const select = document.createElement("wa-select") as ValueControl;
-  select.className = "story-turn-length__select";
+  const select = createSelect(document, "Turn length", [], "");
+  select.classList.add("story-turn-length__select");
   select.dataset.turnLengthSelect = "";
-  select.setAttribute("label", "Turn length");
 
-  const details = document.createElement("button");
-  details.type = "button";
-  details.className = "story-turn-length__details";
+  const details = createButton(document, "Details");
   details.dataset.turnLengthDetails = "";
-  details.textContent = "Turn length details";
+  details.setAttribute("aria-label", "Turn length details");
 
   const dialog = mountDialog(document, { label: "Turn length details" });
   dialog.element.classList.add("story-turn-length__dialog");
   const explanation = document.createElement("p");
   explanation.className = "story-turn-length__explanation";
   explanation.textContent = "Applies to your next submission; the campaign default is unchanged.";
-  const staged = document.createElement("wa-select") as ValueControl;
-  staged.className = "story-turn-length__staged";
+  const staged = createSelect(document, "Turn length for next submission", [], "");
+  staged.classList.add("story-turn-length__staged");
   staged.dataset.turnLengthStaged = "";
-  staged.setAttribute("label", "Turn length for next submission");
   dialog.body.append(explanation, staged);
 
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.className = "story-turn-length__cancel";
+  const cancel = createButton(document, "Cancel");
   cancel.dataset.turnLengthCancel = "";
-  cancel.textContent = "Cancel";
-  const apply = document.createElement("button");
-  apply.type = "button";
-  apply.className = "story-turn-length__apply";
+  const apply = createButton(document, "Apply", { kind: "primary" });
   apply.dataset.turnLengthApply = "";
-  apply.textContent = "Apply";
   dialog.footer.append(cancel, apply);
   element.append(select, details, dialog.element);
 
@@ -98,15 +75,11 @@ export function mountTurnLength(document: Document, onChange: (value: StoryLengt
   const currentValue = () => state?.override ?? "";
   const render = (resetStagedValue: boolean) => {
     if (!state) return;
-    renderOptions(document, select, state.campaignDefault);
-    renderOptions(document, staged, state.campaignDefault);
+    renderOptions(select, state.campaignDefault);
+    renderOptions(staged, state.campaignDefault);
     select.value = currentValue();
     if (resetStagedValue) staged.value = currentValue();
-    setDisabled(select, state.disabled);
-    setDisabled(staged, state.disabled);
-    setDisabled(details, state.disabled);
-    setDisabled(cancel, state.disabled);
-    setDisabled(apply, state.disabled);
+    for (const control of [select, staged, details, cancel, apply]) control.disabled = state.disabled;
   };
   const handleInlineChange = () => {
     if (disposed || !state || state.disabled) return;

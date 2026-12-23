@@ -1,3 +1,4 @@
+import { createButton } from "./controls.js";
 import "./dialog.css";
 
 export interface DialogHandle {
@@ -38,10 +39,8 @@ export function mountDialog(document: Document, options: Readonly<DialogOptions>
   heading.textContent = options.label;
   element.setAttribute("aria-labelledby", heading.id);
 
-  const closeButton = document.createElement("button");
-  closeButton.className = "app-dialog__close";
-  closeButton.type = "button";
-  closeButton.textContent = "Close";
+  const closeButton = createButton(document, "Close");
+  closeButton.classList.add("app-dialog__close");
   closeButton.setAttribute("aria-label", `Close ${options.label}`);
 
   const header = document.createElement("header");

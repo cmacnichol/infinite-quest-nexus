@@ -29,6 +29,16 @@
   --wa-color-brand-on-normal: var(--text-primary);
   --wa-color-brand-on-loud: var(--text-on-accent);
 
+  --wa-color-neutral-fill-quiet: var(--surface-entry-hover);
+  --wa-color-neutral-fill-normal: var(--surface-muted);
+  --wa-color-neutral-fill-loud: var(--surface-entry);
+  --wa-color-neutral-border-quiet: var(--rule);
+  --wa-color-neutral-border-normal: var(--rule-strong);
+  --wa-color-neutral-border-loud: var(--rule-strong);
+  --wa-color-neutral-on-quiet: var(--text-primary);
+  --wa-color-neutral-on-normal: var(--text-primary);
+  --wa-color-neutral-on-loud: var(--text-primary);
+
   --wa-color-danger-fill-quiet: var(--status-error-soft);
   --wa-color-danger-fill-normal: var(--status-error-soft);
   --wa-color-danger-fill-loud: var(--status-error);
@@ -46,9 +56,63 @@
   --wa-form-control-background-color: var(--surface-entry);
   --wa-form-control-border-color: var(--rule-strong);
   --wa-form-control-border-radius: 0;
+  --wa-focus-ring-width: 2px;
+  --wa-focus-ring-offset: 2px;
 }
 
-wa-button::part(button),
+/* Buttons. `ui/controls.ts` chooses the variant and appearance for each kind. */
+wa-button::part(button) {
+  height: auto;
+  min-height: var(--control-min-height);
+  padding: 0.5rem 1rem;
+  font: 500 0.95rem / 1.25 "Geologica", sans-serif;
+  text-align: center;
+  white-space: normal;
+}
+
+/* A button without a kind is an ordinary one. */
+wa-button:not([variant="brand"], [variant="danger"], [appearance="plain"])::part(button) {
+  border-color: var(--rule-strong);
+  background: var(--surface-entry);
+}
+
+wa-button:not([variant="brand"], [variant="danger"], [appearance="plain"])::part(button):hover {
+  background: var(--surface-entry-hover);
+}
+
+wa-button[variant="brand"]::part(button):hover {
+  background: var(--accent-hover);
+}
+
+wa-button[variant="danger"]::part(button) {
+  color: var(--status-error);
+}
+
+wa-button[aria-pressed="true"]::part(button) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Fields */
+:is(wa-input, wa-textarea, wa-select, wa-radio-group)::part(form-control-label) {
+  color: var(--text-primary);
+  font: 500 0.95rem / 1.35 "Geologica", sans-serif;
+}
+
+:is(wa-input, wa-textarea, wa-select, wa-radio-group)::part(hint) {
+  color: var(--text-secondary);
+}
+
+.label-hidden::part(form-control-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 wa-input::part(input-wrapper),
 wa-select::part(combobox),
 wa-dropdown > [slot="trigger"] {
@@ -56,5 +120,12 @@ wa-dropdown > [slot="trigger"] {
 }
 
 wa-textarea::part(textarea) {
-  min-height: var(--story-draft-min-height);
+  min-height: var(--control-min-height);
+}
+
+/* The whole line is the touch target, and the box stays beside the first line when there is an explanation below it. */
+wa-radio,
+wa-checkbox {
+  margin-block: 0;
+  padding-block: calc((var(--control-min-height) - 1lh) / 2);
 }

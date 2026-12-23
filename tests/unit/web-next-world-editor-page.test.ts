@@ -228,7 +228,7 @@ describe("World Editor Overview page", () => {
     mountWorldEditorPage(root, worldId, { loadWorld });
 
     expect(document.querySelector('[data-page="world-editor"]')).not.toBeNull();
-    expect(document.querySelector('a[href="/app/"]')?.textContent).toContain("World Library");
+    expect(document.querySelector('[data-page="world-editor"] a[href="/app/worlds"]')?.textContent).toContain("World Library");
     expect(document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.disabled).toBe(true);
     expect(document.querySelector('[data-editor-section="overview"]')).not.toBeNull();
     expect(document.querySelector('[data-draft-ledger]')).not.toBeNull();

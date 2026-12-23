@@ -113,65 +113,6 @@ export interface StoryToolsControllerOptions {
   readonly onError?: (error: unknown) => void;
 }
 
-/**
- * Deliberately static header markup. Campaign/world data is rendered into
- * dialogs with text nodes and must never be interpolated into this slot.
- */
-export function storyCampaignToolsMarkup(): string {
-  return `<button type="button" class="story-characters" data-story-characters disabled>Characters</button>
-  <details class="story-campaign-tools" data-campaign-tools>
-    <summary><span class="story-campaign-tools-desktop">Campaign Tools</span><span class="story-campaign-tools-mobile">Tools</span></summary>
-    <div class="story-campaign-tools-menu" role="group" aria-label="Campaign Tools">
-      <button type="button" data-tool-action="open-world-setup">Current World Setup</button>
-      <button type="button" data-tool-action="edit-campaign-state">Edit Campaign State</button>
-      <button type="button" data-tool-action="edit-story-memory">Campaign Memory</button>
-      <button type="button" data-tool-action="open-campaign-history">Turn History &amp; State</button>
-      <button type="button" data-tool-action="open-activity">Activity Log</button>
-      <button type="button" data-tool-action="open-about">About</button>
-      <button type="button" data-tool-action="export-markdown">Markdown</button>
-      <button type="button" data-tool-action="export-html">HTML</button>
-      <button type="button" data-tool-action="export-pdf">PDF + images</button>
-    </div>
-  </details>`;
-}
-
-/** Installs the native disclosure close contract without a second menu state. */
-export function installStoryToolsDisclosure(details: HTMLDetailsElement): () => void {
-  const document = details.ownerDocument;
-  const summary = details.querySelector<HTMLElement>("summary");
-  let disposed = false;
-  const close = (restoreFocus: boolean) => {
-    if (disposed || !details.open) return;
-    details.open = false;
-    if (restoreFocus) summary?.focus();
-  };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    close(true);
-  };
-  const onPointerDown = (event: Event) => {
-    const target = event.target;
-    if (target !== null && !details.contains(target as Node)) close(false);
-  };
-  const onFocusOut = (event: FocusEvent) => {
-    if (event.relatedTarget !== null && details.contains(event.relatedTarget as Node)) return;
-    queueMicrotask(() => {
-      if (!disposed && details.open && !details.contains(document.activeElement)) close(false);
-    });
-  };
-  details.addEventListener("keydown", onKeyDown);
-  details.addEventListener("focusout", onFocusOut);
-  document.addEventListener("pointerdown", onPointerDown);
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    details.removeEventListener("keydown", onKeyDown);
-    details.removeEventListener("focusout", onFocusOut);
-    document.removeEventListener("pointerdown", onPointerDown);
-  };
-}
-
 function isPositiveInteger(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
 }

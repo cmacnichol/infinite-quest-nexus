@@ -1,6 +1,6 @@
 import { createPointOfViewSession, type PointOfViewSelectorView } from "@infinite-quest/client-core";
 import type { PointOfViewSelection } from "@infinite-quest/contracts";
-import { mountPointOfViewSelector } from "../../web/src/point-of-view-selector.js";
+import { mountPointOfViewSelector } from "./characters/point-of-view-selector.js";
 
 /** What a Story presentation draws: the control to place beside the input, and what it shows. Null when the page has none. */
 export type StoryPointOfViewControl = Readonly<{ element: HTMLElement; view: PointOfViewSelectorView }> | null;
@@ -14,7 +14,7 @@ export interface StoryPointOfViewOptions {
 }
 
 /**
- * Web-next's host for the shared point-of-view control. The Story page replaces its content on every render, so
+ * The host of the point-of-view control. The Story page replaces its content on every render, so
  * the control lives in one element that each presentation puts back. Only Storyteller campaigns ask for the list.
  */
 export function createStoryPointOfView(document: Document, options: StoryPointOfViewOptions) {

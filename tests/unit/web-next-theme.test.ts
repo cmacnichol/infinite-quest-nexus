@@ -234,15 +234,19 @@ describe("web theme integration", () => {
     expect(lightRoot.classList.contains("wa-light")).toBe(true);
   });
 
+  it("gives every standard control the same touch height", () => {
+    const css = fs.readFileSync(path.join(webNextRoot, "src/ui/web-awesome-theme.css"), "utf8");
+    expect(cssRule(css, "wa-input::part(input-wrapper), wa-select::part(combobox), wa-dropdown > [slot=\"trigger\"]")).toMatch(/min-height:\s*var\(--control-min-height\)/);
+    expect(css).toMatch(/\nwa-radio,\s*wa-checkbox\s*\{[^}]*padding-block:\s*calc\(\(var\(--control-min-height\) - 1lh\) \/ 2\)/);
+  });
+
   it("gives the theme control a square touch target and one visible icon per theme", () => {
     const css = fs.readFileSync(path.join(webNextRoot, "src/styles.css"), "utf8");
-    const toggleRule = css.match(/\.theme-toggle,\s*\.user-profile-toggle\s*\{([^}]*)\}/)?.[1] ?? "";
+    const toggleRule = css.match(/\.theme-toggle\s*\{([^}]*)\}/)?.[1] ?? "";
     const iconRule = css.match(/\.theme-icon\s*\{([^}]*)\}/)?.[1] ?? "";
 
     expect(toggleRule).toMatch(/min-width:\s*44px/);
-    expect(toggleRule).toMatch(/min-height:\s*44px/);
-    expect(toggleRule).toMatch(/border-radius:\s*0/);
-    expect(css).toMatch(/\.theme-toggle:focus-visible,\s*\.user-profile-toggle:focus-visible\s*\{[^}]*outline:/);
+    expect(css).toMatch(/\.theme-toggle::part\(button\)\s*\{[^}]*min-height:\s*44px/);
     expect(iconRule).toMatch(/width:\s*20px/);
     expect(iconRule).toMatch(/height:\s*20px/);
     expect(visibleThemeIcons(css, "light")).toEqual(["theme-icon-sun"]);
@@ -258,7 +262,8 @@ describe("web theme integration", () => {
       "--surface-muted", "--surface-inverse", "--surface-atmosphere",
       "--text-primary", "--text-secondary", "--text-inverse", "--text-on-accent",
       "--rule", "--rule-strong", "--rule-grid", "--accent", "--accent-hover", "--accent-soft",
-      "--accent-grid", "--status-error", "--status-error-soft", "--focus-shadow", "--artwork-fallback", "--artwork-overlay"
+      "--accent-grid", "--status-error", "--status-error-soft", "--focus-shadow", "--artwork-fallback", "--artwork-overlay",
+      "--dialog-shadow"
     ];
 
     expect([...light.keys()].filter((token) => requiredTokens.includes(token))).toEqual(requiredTokens);
@@ -302,7 +307,7 @@ describe("web theme integration", () => {
         theme.get("--surface-inverse") ?? ""
       )).toBeGreaterThanOrEqual(4.5);
     }
-    expect(cssRule(css, "footer p:first-child")).toMatch(/color:\s*var\(--text-inverse\)/);
+    expect(cssRule(css, ".app-shell > footer p:first-child")).toMatch(/color:\s*var\(--text-inverse\)/);
   });
 
   it("keeps filled accent text readable in every theme and interaction state", () => {

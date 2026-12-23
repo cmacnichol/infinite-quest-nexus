@@ -84,10 +84,38 @@ body::after {
   clip-path: polygon(62% 0, 100% 0, 100% 44%, 86% 57%);
 }
 
-button,
-input,
-textarea {
+/* Plain controls on the pages that do not use the standard controls yet. `:where` lets any page rule win. */
+:where(button, input, select, textarea) {
   font: inherit;
+}
+
+:where(button, select, textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"])) {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: var(--control-min-height);
+  padding: 0.5rem 0.75rem;
+  color: var(--text-primary);
+  background: var(--surface-entry);
+  border: 1px solid var(--rule-strong);
+  border-radius: 0;
+}
+
+:where(button) {
+  font: 500 0.95rem / 1.25 "Geologica", sans-serif;
+  cursor: pointer;
+}
+
+:where(button:hover) {
+  background: var(--surface-entry-hover);
+}
+
+:where(button:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+:where(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--accent);
 }
 
 a {
@@ -244,192 +272,29 @@ svg {
   transform: translate(3px, -3px);
 }
 
-.theme-toggle,
-.user-profile-toggle {
+.theme-toggle {
   width: 48px;
   min-width: 44px;
-  min-height: 44px;
   align-self: stretch;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  color: var(--accent);
-  background: transparent;
-  border: 0;
   border-left: 1px solid var(--rule-strong);
-  border-radius: 0;
-  cursor: pointer;
 }
 
-.theme-toggle:hover,
-.user-profile-toggle:hover {
+.theme-toggle::part(button) {
+  height: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+}
+
+.theme-toggle::part(button):hover {
   color: var(--accent-hover);
   background: var(--accent-soft);
-}
-
-.theme-toggle:focus-visible,
-.user-profile-toggle:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: -3px;
 }
 
 .theme-icon {
   width: 20px;
   height: 20px;
-}
-
-.user-profile-toggle svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
-}
-
-.user-profile-dialog {
-  width: min(560px, calc(100% - (var(--edge) * 2)));
-  max-height: calc(100dvh - (var(--edge) * 2));
-  padding: 0;
-  color: var(--text-primary);
-  background: var(--surface-paper);
-  border: 1px solid var(--rule-strong);
-  border-radius: 0;
-}
-
-.user-profile-dialog::backdrop {
-  background: var(--artwork-overlay);
-}
-
-.user-profile-dialog form {
-  display: grid;
-}
-
-.user-profile-dialog header {
-  min-height: calc(var(--cell) * 2.5);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 60px;
-  border-bottom: 1px solid var(--rule-strong);
-}
-
-.user-profile-dialog header > div {
-  padding: calc(var(--cell) * 0.65) var(--cell);
-}
-
-.user-profile-dialog h2 {
-  margin: 0;
-  font-family: "Literata", Georgia, serif;
-  font-size: clamp(1.6rem, 3vw, 2.6rem);
-  line-height: 1;
-}
-
-.user-profile-dialog header p,
-.user-profile-status {
-  margin: 8px 0 0;
-  color: var(--text-secondary);
-  line-height: 1.45;
-}
-
-.user-profile-dialog header button {
-  display: grid;
-  place-items: center;
-  color: var(--accent);
-  background: transparent;
-  border: 0;
-  border-left: 1px solid var(--rule-strong);
-  border-radius: 0;
-  cursor: pointer;
-}
-
-.user-profile-dialog header button:hover {
-  color: var(--accent-hover);
-  background: var(--accent-soft);
-}
-
-.user-profile-dialog header button:focus-visible,
-.user-profile-field input:focus-visible,
-.user-profile-field select:focus-visible,
-.user-profile-check:has(input:focus-visible) {
-  outline: 3px solid var(--accent);
-  outline-offset: -3px;
-}
-
-.user-profile-dialog header svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-width: 1.8;
-}
-
-.user-profile-dialog fieldset {
-  display: grid;
-  gap: calc(var(--cell) * 0.65);
-  margin: 0;
-  padding: var(--cell);
-  border: 0;
-}
-
-.user-profile-field,
-.user-profile-check {
-  display: grid;
-  gap: 8px;
-  color: var(--text-primary);
-  font-family: "Chakra Petch", sans-serif;
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  line-height: 1;
-  text-transform: uppercase;
-}
-
-.user-profile-field input,
-.user-profile-field select {
-  min-height: 48px;
-  padding: 0 12px;
-  color: var(--text-primary);
-  background: var(--surface-entry);
-  border: 1px solid var(--rule-strong);
-  border-radius: 0;
-  font-family: "Geologica", sans-serif;
-  font-size: 1rem;
-  font-weight: 400;
-  letter-spacing: normal;
-  line-height: 1.55;
-  text-transform: none;
-}
-
-.user-profile-check {
-  grid-template-columns: 20px minmax(0, 1fr);
-  align-items: center;
-  min-height: 48px;
-  padding: 0 12px;
-  background: var(--surface-entry);
-  border: 1px solid var(--rule-strong);
-}
-
-.user-profile-check input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--accent);
-}
-
-.user-profile-field input[aria-invalid="true"] {
-  border-color: var(--status-error);
-}
-
-.user-profile-status {
-  min-height: 44px;
-  margin: 0;
-  padding: 12px var(--cell);
-  border-top: 1px solid var(--rule);
-}
-
-.user-profile-status[data-state="error"] {
-  color: var(--status-error);
-  background: var(--status-error-soft);
 }
 
 .theme-icon-moon,
@@ -845,7 +710,7 @@ h1 span:last-child {
   animation: loading-sweep 1.5s ease-in-out infinite;
 }
 
-footer {
+.app-shell > footer {
   min-height: calc(var(--cell) * 4);
   display: flex;
   justify-content: space-between;
@@ -859,11 +724,11 @@ footer {
   letter-spacing: 0.055em;
 }
 
-footer p {
+.app-shell > footer p {
   margin: 0;
 }
 
-footer p:first-child {
+.app-shell > footer p:first-child {
   color: var(--text-inverse);
   font-family: "Chakra Petch", sans-serif;
   font-weight: 600;
@@ -2675,7 +2540,7 @@ footer p:first-child {
     height: 20px;
   }
 
-  footer {
+  .app-shell > footer {
     min-height: 112px;
     align-items: flex-start;
     flex-direction: column;

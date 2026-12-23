@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mountStoryPlayerPage } from "../../apps/web-next/src/story-player-page.js";
 import type { PointOfViewSelection } from "../../packages/contracts/src/index.js";
 import { createStoryTestComposition, createStoryTestDom, settleStoryTest } from "../fixtures/quiet-leaf-story.js";
+import { setStoryControl, STORY, storyControl, type StoryControl } from "../helpers/web-next-story.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const iven = "a1111111-1111-4111-8111-111111111111", sera = "a2222222-2222-4222-8222-222222222222";
@@ -12,36 +13,26 @@ const list: PointOfViewSelection = {
     { characterId: sera, name: "Sera", startingCharacter: false, status: "alive", thin: false, lastKnownLocation: null }
   ]
 };
-const presentations = {
-  native: { draft: "[data-story-draft]", submit: "[data-action='continue-story']", retry: "[data-action='retry-latest-generation']", choice: "[data-story-choice]" },
-  "web-awesome": { draft: "wa-textarea", submit: "[data-continue-story]", retry: "[data-retry-turn]", choice: ".story-choices__inline [data-choice-index]" }
-} as const;
-
-async function open(uiImplementation: keyof typeof presentations, turnControlStyle: "flexible_scene" | "flexible_action" = "flexible_scene", offered = list, leader?: string) {
+async function open(turnControlStyle: "flexible_scene" | "flexible_action" = "flexible_scene", offered = list, leader?: string) {
   const dom = createStoryTestDom(), composition = createStoryTestComposition({ turnControlStyle, ...(leader ? { pointOfViewCharacterId: leader } : {}) });
   const pointOfView = vi.fn(async () => offered);
-  const mounted = mountStoryPlayerPage(dom.root, { campaignId, turnNumber: null }, composition, { uiImplementation, cast: { pointOfView } as never });
+  const mounted = mountStoryPlayerPage(dom.root, { campaignId, turnNumber: null }, composition, { cast: { pointOfView } as never });
   await settleStoryTest();
-  const ui = presentations[uiImplementation], one = <T extends HTMLElement>(css: string) => dom.root.querySelector<T>(css)!;
+  const select = () => dom.root.querySelector<StoryControl>("#pointOfViewSelect");
   return {
-    mounted, composition, pointOfView, one,
-    select: () => dom.root.querySelector<HTMLSelectElement>("#pointOfViewSelect"),
-    shown: () => [...dom.root.querySelectorAll<HTMLOptionElement>("#pointOfViewSelect option")].find((option) => option.selected)?.value,
-    choices: () => dom.root.querySelectorAll(ui.choice).length,
-    choose(id: string) {
-      const select = one<HTMLSelectElement>("#pointOfViewSelect");
-      for (const option of select.querySelectorAll("option")) option.selected = option.value === id;
-      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    },
-    draft: () => one<HTMLTextAreaElement>(ui.draft),
-    type(text: string) { const draft = one<HTMLTextAreaElement>(ui.draft); draft.value = text; draft.dispatchEvent(new dom.window.Event("input", { bubbles: true })); },
-    click: (control: "submit" | "retry") => one(ui[control]).dispatchEvent(new dom.window.Event("click", { bubbles: true }))
+    mounted, composition, pointOfView, select,
+    shown: () => select()?.value,
+    choices: () => dom.root.querySelectorAll(`.story-choices__inline ${STORY.choice}`).length,
+    choose(id: string) { select()!.value = id; select()!.dispatchEvent(new dom.window.Event("change", { bubbles: true })); },
+    draft: () => storyControl(dom.root, "draft"),
+    type: (text: string) => setStoryControl(dom.root, "draft", text),
+    click: (control: "submit" | "retry") => storyControl(dom.root, control).click()
   };
 }
 
-describe.each(["native", "web-awesome"] as const)("point of view in the %s Story page", (implementation) => {
+describe("point of view in the Story page", () => {
   it("sends the chosen character, names them in the placeholder and hides the other character's choices", async () => {
-    const page = await open(implementation);
+    const page = await open();
     expect(page.draft().getAttribute("placeholder")).toBe("What does Iven do?");
     expect(page.choices()).toBe(2);
     const control = page.select();
@@ -61,7 +52,7 @@ describe.each(["native", "web-awesome"] as const)("point of view in the %s Story
   });
 
   it("shows the turn's own character while that turn is being replaced", async () => {
-    const page = await open(implementation);
+    const page = await open();
     page.choose(sera);
     page.click("retry");
     expect(page.shown()).toBe(iven);
@@ -70,7 +61,7 @@ describe.each(["native", "web-awesome"] as const)("point of view in the %s Story
   });
 
   it("shows a replaced turn's character who is no longer available for new turns", async () => {
-    const page = await open(implementation, "flexible_scene", { ...list, candidates: list.candidates.slice(0, 1), fallback: { reason: "not_eligible", previousName: "Sera" } }, sera);
+    const page = await open("flexible_scene", { ...list, candidates: list.candidates.slice(0, 1), fallback: { reason: "not_eligible", previousName: "Sera" } }, sera);
     expect(page.shown()).toBe(iven);
     page.click("retry");
     expect(page.shown()).toBe(sera);
@@ -80,7 +71,7 @@ describe.each(["native", "web-awesome"] as const)("point of view in the %s Story
   });
 
   it("has no control and reads no list in a Game campaign", async () => {
-    const page = await open(implementation, "flexible_action");
+    const page = await open("flexible_action");
     expect(page.select()).toBeNull();
     expect(page.pointOfView).not.toHaveBeenCalled();
     page.mounted.dispose();

@@ -22,6 +22,7 @@
   --focus-shadow: rgba(35, 70, 168, 0.2);
   --artwork-fallback: #e1e7ec;
   --artwork-overlay: rgba(16, 20, 24, 0.18);
+  --dialog-shadow: 0 12px 32px rgba(16, 20, 24, 0.18);
   --cell: clamp(20px, 2.05vw, 32px);
   --edge: clamp(20px, 4vw, 64px);
   --control-min-height: 44px;
@@ -53,4 +54,5 @@
   --focus-shadow: rgba(142, 171, 255, 0.24);
   --artwork-fallback: #25313d;
   --artwork-overlay: rgba(16, 20, 24, 0.18);
+  --dialog-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }

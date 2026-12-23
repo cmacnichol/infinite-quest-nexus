@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createStoryToolsController, installStoryToolsDisclosure, storyCampaignToolsMarkup } from "../../apps/web-next/src/story-player-tools.js";
-import { renderAppShell } from "../../apps/web-next/src/app-shell.js";
+import { createStoryToolsController } from "../../apps/web-next/src/story-player-tools.js";
 import { parseHTML } from "linkedom";
 import { mountStoryPlayerPage } from "../../apps/web-next/src/story-player-page.js";
 import { createCampaignStore } from "../../packages/client-core/src/index.js";
+import { STORY, storyTools } from "../helpers/web-next-story.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const latestTurn = {
@@ -108,71 +108,11 @@ async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+/** Characters has a button of its own in the header. */
+const COMMANDS = ["Current World Setup", "Edit Campaign State", "Campaign Memory", "Turn History & State", "Activity Log", "About", "Export Markdown", "Export HTML", "Print PDF + images",
+  "Show turn artwork", "Hide turn artwork", "Reset turn artwork"];
+
 describe("Story campaign tools", () => {
-  it("Campaign Tools no longer lists Characters or Edit Character Profile", () => {
-    const markup = storyCampaignToolsMarkup();
-    const { document } = parseHTML(`<body>${markup}</body>`).window;
-    const menu = document.querySelector("[data-campaign-tools] .story-campaign-tools-menu");
-    const items = [...(menu?.querySelectorAll("button") ?? [])].map(button => button.textContent);
-    expect(items).not.toContain("Characters");
-    expect(items).not.toContain("Edit Character Profile");
-    expect(markup).not.toContain('data-tool-action="open-characters"');
-    expect(markup).not.toContain('data-tool-action="edit-character-profile"');
-  });
-  it("offers campaign memory settings from Campaign Tools", () => {
-    expect(storyCampaignToolsMarkup()).toContain('data-tool-action="edit-story-memory"');
-  });
-  it("renders Campaign Tools only through the optional Story header slot", () => {
-    const { document } = parseHTML("<body><div id=app></div></body>").window;
-    const root = document.querySelector<HTMLElement>("#app");
-    if (!root) throw new Error("Shell fixture is missing.");
-
-    renderAppShell(root, "<main>Story</main>", "story", {
-      headerToolsMarkup: '<details data-campaign-tools><summary>Campaign Tools</summary><button type="button">Current World Setup</button></details>'
-    });
-
-    expect(root.querySelector(".site-header [data-campaign-tools] summary")?.textContent).toBe("Campaign Tools");
-    expect(root.querySelector("[data-campaign-tools]")?.textContent).toContain("Current World Setup");
-    expect(root.querySelector("[data-story-tools-rail]")).toBeNull();
-  });
-
-  it("closes the native Campaign Tools disclosure on Escape and restores its trigger focus", () => {
-    const { document, Event } = parseHTML(`<body>${storyCampaignToolsMarkup()}</body>`).window;
-    const tools = document.querySelector<HTMLDetailsElement>("[data-campaign-tools]");
-    const summary = tools?.querySelector<HTMLElement>("summary");
-    if (!tools || !summary) throw new Error("Campaign tools fixture is missing.");
-    const focus = vi.spyOn(summary, "focus");
-    tools.open = true;
-    const dispose = installStoryToolsDisclosure(tools);
-
-    const escape = new Event("keydown", { bubbles: true, cancelable: true });
-    Object.defineProperty(escape, "key", { value: "Escape" });
-    tools.dispatchEvent(escape);
-
-    expect(tools.open).toBe(false);
-    expect(focus).toHaveBeenCalledTimes(1);
-    dispose();
-  });
-
-  it("closes the native Campaign Tools disclosure when focus leaves or a pointer lands outside", async () => {
-    const { document, Event } = parseHTML(`<body>${storyCampaignToolsMarkup()}<button id=outside>Outside</button></body>`).window;
-    const tools = document.querySelector<HTMLDetailsElement>("[data-campaign-tools]");
-    const outside = document.querySelector<HTMLElement>("#outside");
-    if (!tools || !outside) throw new Error("Campaign tools fixture is missing.");
-    const dispose = installStoryToolsDisclosure(tools);
-
-    tools.open = true;
-    document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    expect(tools.open).toBe(false);
-
-    tools.open = true;
-    Object.defineProperty(document, "activeElement", { configurable: true, value: outside });
-    tools.dispatchEvent(new Event("focusout", { bubbles: true }));
-    await settle();
-    expect(tools.open).toBe(false);
-    dispose();
-  });
-
   it("mounts every approved Campaign Tools command in the Story header only", async () => {
     const { document } = parseHTML("<body><div id=app></div></body>").window;
     const root = document.querySelector<HTMLElement>("#app");
@@ -180,14 +120,9 @@ describe("Story campaign tools", () => {
     const mounted = mountStoryPlayerPage(root, { campaignId, turnNumber: null }, storyComposition());
     await settle();
 
-    const tools = root.querySelector<HTMLElement>(".site-header [data-campaign-tools]");
-    expect(tools?.textContent).toContain("Current World Setup");
-    expect(tools?.textContent).not.toContain("Edit Character Profile");
-    expect(tools?.textContent).toContain("Edit Campaign State");
-    expect(tools?.textContent).toContain("Turn History & State");
-    expect(tools?.textContent).toContain("Activity Log");
-    expect(tools?.textContent).toContain("PDF + images");
-    expect(root.querySelector("[data-story-tools-rail]")).toBeNull();
+    expect(root.querySelector(`.site-header ${STORY.tools}`)?.textContent).toContain("Campaign Tools");
+    expect([...storyTools(root).values()].map((item) => item.textContent?.trim())).toEqual(COMMANDS);
+    expect(storyTools(root).has("edit-story-memory")).toBe(true);
     mounted.dispose();
   });
 

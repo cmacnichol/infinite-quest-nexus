@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import { mountChoices } from "../../apps/web-next/src/story/ui/choices.js";
+import type { StoryControl } from "../helpers/web-next-story.js";
 
 function fixture() {
   const { document, window } = parseHTML("<body></body>");
@@ -35,7 +36,7 @@ describe("indexed Story choices", () => {
 
     expect(control.element.querySelector("[data-inline-choice]")).toBeNull();
     expect(control.element.hidden).toBe(true);
-    expect(document.querySelector<HTMLElement>("[data-expand-choices]")?.hasAttribute("disabled")).toBe(true);
+    expect(document.querySelector<StoryControl>("[data-expand-choices]")?.disabled).toBe(true);
     control.dispose();
   });
 
@@ -83,7 +84,7 @@ describe("indexed Story choices", () => {
     expect(buttons[0]?.querySelector("img")).toBeNull();
     expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
     expect((buttons[0] as unknown as { disabled: boolean }).disabled).toBe(true);
-    expect(document.querySelector("[data-expand-choices]")?.hasAttribute("disabled")).toBe(true);
+    expect(document.querySelector<StoryControl>("[data-expand-choices]")?.disabled).toBe(true);
     buttons[0]?.dispatchEvent(new window.Event("click", { bubbles: true }));
     expect(choose).not.toHaveBeenCalled();
     control.dispose();

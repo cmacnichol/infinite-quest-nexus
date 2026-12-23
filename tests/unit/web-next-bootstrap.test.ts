@@ -6,7 +6,6 @@ const mocked = vi.hoisted(() => ({
   mount: vi.fn(() => ({ dispose: vi.fn() }))
 }));
 
-vi.mock("../../apps/web-next/src/ui/feature-policy", () => ({ uiImplementation: () => "web-awesome" }));
 vi.mock("../../apps/web-next/src/ui/web-awesome", () => ({ ensureWebAwesome: () => mocked.loader() }));
 vi.mock("../../apps/web-next/src/world-library-page", () => ({ mountWorldLibraryPage: (...args: unknown[]) => mocked.mount(...args) }));
 
