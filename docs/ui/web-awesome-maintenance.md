@@ -29,6 +29,8 @@ Runtime strings are data: set text with DOM text APIs or route them through exis
 
 Create controls with the functions in `src/ui/controls.ts`. Do not add a plain `<button>`, `<input>`, `<select>` or `<textarea>`: `pnpm check:web:controls` counts the plain controls that are left in each file, and fails when a count grows. When you convert a file, lower its count or remove its entry in `scripts/check-web-next-controls.mjs`.
 
+The same check refuses files of the Nexus interface (`apps/web` and `apps/shared-ui/profile`). Files in `apps/shared-ui/world` serve both interfaces and are allowed. `src/characters/` holds Web-Next's own copy of the Nexus character panels. Until Nexus is deleted, make a fix to one of these panels in both places.
+
 ## Build and catalogue workflow
 
 Build the application with `pnpm build:web:next`. From the repository root, strictly check and build the separate browser fixture (Vite is installed in the replacement app package):
