@@ -24,6 +24,9 @@ integration("story TXT character repair", () => {
   const characters = [
     { id: "ilsa", name: "Ilsa Fenn", characterText: "Keeps the harbor ledgers." },
     { id: "oren", name: "Oren Hale", characterText: "Reads the tides.", profile: { story: { personality: "Patient and exact." }, appearance: { hair: "Copper" } } },
+    { id: "nia", name: "Nia Vale", characterText: "Steers the ferry.", rpgStats: [{ id: "stat-navigation", name: "Navigation", value: 40 }] },
+    // A turn reads only a stat that has an id.
+    { id: "piet", name: "Piet Moor", characterText: "Mends the nets.", rpgStats: [{ name: "Patience", value: 60 }] },
   ];
 
   beforeAll(async () => {
@@ -99,6 +102,15 @@ integration("story TXT character repair", () => {
 
   const origin = async (campaignId: string) => (await pool.query("SELECT origin FROM campaign_cast_characters WHERE campaign_id=$1 AND origin->>'kind'='protagonist'", [campaignId])).rows[0]?.origin;
   const repair = (campaignId: string, apply = true) => repairStoryTextCharacters(pool, { ownerUserId, campaignId, apply });
+  const repairWithStats = (campaignId: string, apply = true) => repairStoryTextCharacters(pool, { ownerUserId, campaignId, apply, turnStatsOn: true });
+  const settings = async (campaignId: string) => (await pool.query("SELECT legacy_settings FROM campaigns WHERE id=$1", [campaignId])).rows[0].legacy_settings;
+  const statsEvents = async (campaignId: string) => (await pool.query("SELECT count(*)::int AS count FROM activity_events WHERE campaign_id=$1 AND event_type='story_text_stats_turned_on'", [campaignId])).rows[0].count;
+  async function queueGeneration(campaignId: string) {
+    const provider = await createProvider(pool, { name: `Text ${randomUUID()}`, providerType: "openai_compatible", providerRole: "text", baseUrl: "http://127.0.0.1:9/v1",
+      defaultModel: "fixture", contextWindow: 32_000, maxOutputTokens: 1_000 } as never, "story-text-repair-secret");
+    return (await pool.query(`INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status)
+      VALUES ($1,$2,$3,$4,3,'Wait.','queued') RETURNING id`, [ownerUserId, campaignId, provider.id, randomUUID()])).rows[0].id as string;
+  }
 
   it.each([["with a profile", "oren", "Oren Hale"], ["without a profile", "ilsa", "Ilsa Fenn"]])("gives back a character %s as a fixed import stores it", async (_label, id, name) => {
     const { campaignId } = await importStory(id);
@@ -153,10 +165,7 @@ integration("story TXT character repair", () => {
 
   it("skips a campaign with an unfinished generation and repairs it afterwards", async () => {
     const { campaignId } = await lostStory();
-    const provider = await createProvider(pool, { name: `Text ${randomUUID()}`, providerType: "openai_compatible", providerRole: "text", baseUrl: "http://127.0.0.1:9/v1",
-      defaultModel: "fixture", contextWindow: 32_000, maxOutputTokens: 1_000 } as never, "story-text-repair-secret");
-    const jobId = (await pool.query(`INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status)
-      VALUES ($1,$2,$3,$4,3,'Wait.','queued') RETURNING id`, [ownerUserId, campaignId, provider.id, randomUUID()])).rows[0].id;
+    const jobId = await queueGeneration(campaignId);
     for (const apply of [false, true]) expect(await repair(campaignId, apply)).toEqual([{ campaignId, title: expect.any(String), outcome: "skipped", reason: "generation_unfinished" }]);
     expect((await character(campaignId)).selected_character_id).toBeNull();
     await pool.query("DELETE FROM generation_jobs WHERE id=$1", [jobId]);
@@ -212,6 +221,65 @@ integration("story TXT character repair", () => {
     expect(await jobs()).toBe(0);
     expect(await repair(campaignId)).toEqual([expect.objectContaining({ outcome: "repaired", startsPortrait: true })]);
     expect(await jobs()).toBe(1);
+  });
+
+  it("leaves stats off and says so, unless they are asked for", async () => {
+    const { campaignId } = await importStory("nia");
+    const imported = await settings(campaignId);
+    expect(imported).toMatchObject({ useRpgStats: true });
+    await loseCharacter(campaignId);
+    const state = async () => (await story(campaignId)).state, before = await state();
+    expect(before.rpg_stats).toMatchObject([{ name: "Navigation", value: 40 }]);
+
+    expect(await repair(campaignId, false)).toEqual([expect.objectContaining({ outcome: "would_repair", stats: "off" })]);
+    expect(await repairWithStats(campaignId, false)).toEqual([expect.objectContaining({ outcome: "would_repair", stats: "on" })]);
+    expect(await settings(campaignId)).toEqual({});
+
+    expect(await repairWithStats(campaignId)).toEqual([expect.objectContaining({ outcome: "repaired", characterId: "nia", stats: "on" })]);
+    expect(await settings(campaignId)).toEqual({ useRpgStats: imported.useRpgStats });
+    expect(await state()).toEqual(before);
+    expect(await statsEvents(campaignId)).toBe(1);
+    expect(await repairWithStats(campaignId)).toEqual([]);
+  });
+
+  it("turns stats on in a campaign that was repaired before, and changes nothing else", async () => {
+    const { campaignId } = await lostStory("nia");
+    expect(await repair(campaignId)).toEqual([expect.objectContaining({ outcome: "repaired", stats: "off" })]);
+    expect(await settings(campaignId)).toEqual({});
+    const repaired = await character(campaignId), before = await story(campaignId), title = expect.any(String);
+    expect(await repair(campaignId)).toEqual([]);
+
+    const jobId = await queueGeneration(campaignId);
+    expect(await repairWithStats(campaignId)).toEqual([{ campaignId, title, outcome: "skipped", reason: "generation_unfinished" }]);
+    await pool.query("DELETE FROM generation_jobs WHERE id=$1", [jobId]);
+    expect(await repairWithStats(campaignId, false)).toEqual([{ campaignId, title, outcome: "would_turn_stats_on" }]);
+    expect(await story(campaignId)).toEqual(before);
+
+    expect(await repairWithStats(campaignId)).toEqual([{ campaignId, title, outcome: "stats_turned_on" }]);
+    expect(await character(campaignId)).toEqual(repaired);
+    expect(await story(campaignId)).toEqual({ ...before, legacy_settings: { useRpgStats: true } });
+    expect(await statsEvents(campaignId)).toBe(1);
+    expect(await repairWithStats(campaignId)).toEqual([]);
+  });
+
+  it("turns no stats on without a stat that a turn can read, or where the setting was chosen", async () => {
+    for (const id of ["oren", "piet"]) {
+      const { campaignId } = await lostStory(id);
+      expect(await repairWithStats(campaignId)).toEqual([expect.objectContaining({ outcome: "repaired", characterId: id, stats: "none" })]);
+      expect(await settings(campaignId)).toEqual({});
+      expect(await repairWithStats(campaignId)).toEqual([]);
+    }
+    const { campaignId } = await lostStory("nia");
+    await pool.query("UPDATE campaigns SET legacy_settings='{\"useRpgStats\":false}' WHERE id=$1", [campaignId]);
+    expect(await repairWithStats(campaignId)).toEqual([expect.objectContaining({ outcome: "repaired", stats: "off" })]);
+    expect(await repairWithStats(campaignId)).toEqual([]);
+    expect(await settings(campaignId)).toEqual({ useRpgStats: false });
+
+    // Not a story TXT import.
+    const other = (await lostStory("nia")).campaignId;
+    await pool.query("UPDATE campaign_state SET import_provenance='{}' WHERE campaign_id=$1", [other]);
+    expect(await repairWithStats(other)).toEqual([]);
+    expect(await settings(other)).toEqual({});
   });
 
   it("repairs every affected campaign of the owner and nothing else", async () => {
