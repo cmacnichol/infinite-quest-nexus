@@ -1,6 +1,6 @@
 # Configure semantic Chronicle retrieval
 
-New campaigns created from a world use the enabled default Chronicle embeddings profile and its configured model automatically. Check indexing progress in **Settings → Campaign → Chronicle**. To configure a campaign manually, follow these steps.
+New campaigns created from a world use the enabled default Chronicle embeddings profile and its configured model automatically. Changing the model on that profile also [moves the campaigns that use it](../providers/embeddings.md#change-the-embedding-model). Check indexing progress in **Settings → Campaign → Chronicle**. To configure a campaign manually, follow these steps.
 
 1. Create an enabled provider profile with the **Chronicle embeddings** role.
 2. Open **Settings → Campaign → Chronicle** for the intended campaign.

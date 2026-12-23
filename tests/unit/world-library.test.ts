@@ -652,14 +652,20 @@ describe("playable character campaign readiness", () => {
     const content = worldContentSchema.parse({
       world: { title: "Rules Test World" },
       playableCharacters: [{ id: "hero", name: "Hero", characterText: "Guidance" }],
-      eventTriggers: [{ id: "bad", name: "PRIVATE_RULE_NAME", trigger_condition: "   ", effect: "Open gate" }]
+      eventTriggers: [
+        { id: "bad", name: "PRIVATE_RULE_NAME", trigger_condition: "   ", effect: "Open gate" },
+        { id: "long", name: "PRIVATE_RULE_NAME", condition: "Gate opens", effect: "PRIVATE_RULE_TEXT".repeat(300) }
+      ]
     });
     const readiness = assessWorldCampaignReadiness(content);
     expect(readiness.ready).toBe(false);
     expect(readiness.issues).toContainEqual(expect.objectContaining({
       code: "invalid-event-rule", eventIndex: 0, field: "condition"
     }));
-    expect(JSON.stringify(readiness)).not.toContain("PRIVATE_RULE_NAME");
+    expect(readiness.issues).toContainEqual(expect.objectContaining({
+      eventIndex: 1, field: "effect", message: "Event rule 2's effect is 5,100 characters; the limit is 4,000."
+    }));
+    expect(JSON.stringify(readiness)).not.toMatch(/PRIVATE_RULE_(NAME|TEXT)/u);
   });
 });
 

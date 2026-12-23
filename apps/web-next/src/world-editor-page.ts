@@ -724,6 +724,12 @@ export function mountWorldEditorPage(
       row.textContent = `${section.section}: ${section.ready ? "ready" : "needs attention"}${section.issueCount ? ` · ${section.issueCount} issue${section.issueCount === 1 ? "" : "s"}` : ""}`;
       ledgerDetails.append(row);
     }
+    for (const issue of readiness.campaignIssues) {
+      const row = document.createElement("p");
+      row.dataset.campaignIssue = "";
+      row.textContent = `${issue} A campaign cannot start until this is fixed.`;
+      ledgerDetails.append(row);
+    }
   }
 
   function renderStatus(): void {

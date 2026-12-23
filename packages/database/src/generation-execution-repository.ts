@@ -120,7 +120,7 @@ import {
 } from "./generation-authority.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { readStartingProfile } from "./starting-profile-repository.js";
-import { normalizeCampaignEventTriggers } from "../../domain/src/campaign-event-triggers.js";
+import { normalizeCampaignEventTriggers } from "../../contracts/src/campaign-event-triggers.js";
 import { withTransaction } from "./pool.js";
 import { deriveTextExecutionPlan, textExecutionPlanSchema, textExecutionRouteBasisSchema, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
 import { continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";

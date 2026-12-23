@@ -1039,7 +1039,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerRoleNote.textContent = elements.providerRole.value === "image"
         ? "Illustration providers are independent from story text and use separate credentials."
         : elements.providerRole.value === "embedding"
-          ? "Embedding providers index Chronicle memory and do not generate narration."
+          ? "Embedding providers index Chronicle memory and do not generate narration. Changing the model also updates campaigns that use it and indexes them again."
           : "Story text providers generate narration.";
     elements.providerStreaming.disabled = sogni;
     if (sogni) elements.providerStreaming.checked = false;

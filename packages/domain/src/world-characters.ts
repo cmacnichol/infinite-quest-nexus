@@ -7,7 +7,7 @@ import {
   type WorldContent
 } from "../../contracts/src/world-library.js";
 import { stripMechanicsLeakage, truncateAtBoundary } from "./text.js";
-import { validateCampaignEventTriggers } from "./campaign-event-triggers.js";
+import { validateCampaignEventTriggers } from "../../contracts/src/campaign-event-triggers.js";
 import { castDiscoveryWorldIdentities } from "./campaign-cast-world-identities.js";
 export { characterFictionAuthority, completeCharacterFictionProfile, type CharacterFictionAuthority } from "./character-fiction-authority.js";
 
@@ -36,6 +36,8 @@ export type WorldCampaignReadinessIssue = {
   characterId?: string;
   eventIndex?: number;
   field?: string;
+  length?: number;
+  maximum?: number;
 };
 
 export type WorldCampaignReadinessAssessment = {

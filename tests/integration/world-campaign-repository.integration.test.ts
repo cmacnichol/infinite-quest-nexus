@@ -583,16 +583,18 @@ integration("PostgreSQL world campaign repository adapters", () => {
     const adapters = createAdapters();
     const authored = content("Historical opening rules", "Historical");
     const legacyRule = { id: "arrival", name: "Arrival", trigger_condition: "A traveler arrives.", effect: "Open the gate." };
-    authored.eventTriggers = [legacyRule];
+    const actionRule = { id: "alarm", name: "Alarm", condition: "The bell rings.", action: "The guards arrive.", cooldownTurns: 3 };
+    authored.eventTriggers = [legacyRule, actionRule];
     const world = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.createWorld(
       transaction, { ownerUserId }, { title: authored.world.title, content: authored }
     )));
     const version = await publishFixtureWorld(adapters, world.id, world.draftRevision, "Historical rules");
     const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Historical campaign");
     expect((await pool.query("SELECT event_triggers FROM campaign_state WHERE campaign_id=$1", [campaign.created.id])).rows[0].event_triggers)
-      .toMatchObject([{ id: "arrival", label: "Arrival", timing: "before", condition: "A traveler arrives.", effect: "Open the gate." }]);
+      .toMatchObject([{ id: "arrival", label: "Arrival", timing: "before", condition: "A traveler arrives.", effect: "Open the gate." },
+        { id: "alarm", label: "Alarm", timing: "before", condition: "The bell rings.", effect: "The guards arrive." }]);
     expect((await pool.query("SELECT content FROM world_versions WHERE id=$1", [version.worldVersionId])).rows[0].content.eventTriggers)
-      .toEqual([legacyRule]);
+      .toEqual([legacyRule, actionRule]);
   });
 
   it("creates and lists raw-Date worlds only inside the explicit owner scope", async () => {
