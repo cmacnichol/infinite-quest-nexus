@@ -32,6 +32,13 @@ function embeddingProviderOptions(eligible: ProviderSummary[], selectedId: strin
     + disabledOption(selectedId, label) + choices;
 }
 
+/** The model saved on an enabled embedding profile, or "" when it has none that can embed. */
+export function embeddingProfileModel(providers: ProviderSummary[], providerId: string): string {
+  const provider = providers.find(item => item.id === providerId && item.providerRole === "embedding" && item.enabled === true);
+  const model = String(provider?.defaultModel ?? "").trim();
+  return model.startsWith("@preset/") ? "" : model;
+}
+
 const STORY_MEMORY_LEVELS = ["off", "standard", "enhanced", "max"] as const;
 const STORY_MEMORY_LEVEL_LABELS: Record<(typeof STORY_MEMORY_LEVELS)[number], string> = {
   off: "Off",

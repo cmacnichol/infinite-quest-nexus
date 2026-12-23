@@ -3,7 +3,7 @@ import { createCampaignCastApi, createStoryMemoryApi } from "@infinite-quest/cli
 import { PLAY_MODE_LOCKED_NOTE } from "@infinite-quest/client-core";
 import { mountCharacterSettings } from "../../../web/src/character-editor/character-settings-view.js";
 import { campaignApi, CampaignEditorApiError, createCampaignSettingsScope, type CampaignSettingsContext } from "../campaign-editor-api";
-import { chronicleEmbeddingConfigPayload, chronicleFields, illustrationFields, illustrationPayload, providerOptions, storyBehaviorFields, storyMemorySettingsMarkup, storyMemoryGuidance } from "./campaign-fields";
+import { chronicleEmbeddingConfigPayload, chronicleFields, embeddingProfileModel, illustrationFields, illustrationPayload, providerOptions, storyBehaviorFields, storyMemorySettingsMarkup, storyMemoryGuidance } from "./campaign-fields";
 import { createOwnerSettingsApis } from "./owner-settings-api";
 import { safeSettingsReturn } from "./sections";
 
@@ -288,8 +288,32 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
       container.innerHTML = sectionForm("Chronicle",chronicleFields(config,list),"Save &amp; index");
       const provider = container.querySelector<HTMLSelectElement>("[name=providerProfileId]")!;
       const model = container.querySelector<HTMLInputElement>("[name=model]")!;
+      const notice = doc.createElement("div");
+      notice.className = "embedding-model-notice";
+      notice.setAttribute("role","status");
+      const noticeText = doc.createElement("p");
+      const useProfileModel = doc.createElement("button");
+      useProfileModel.type = "button";
+      useProfileModel.textContent = "Use this model";
+      model.closest(".campaign-field")!.after(notice);
       modelInventory(container,"embedding",() => provider.value || null);
-      provider.addEventListener("change", () => { model.value = ""; });
+      function syncModelNotice() {
+        const profileModel = embeddingProfileModel(list,provider.value);
+        if (!profileModel || profileModel === model.value.trim()) { notice.replaceChildren(); return; }
+        const message = `This provider's model is ${profileModel}. This campaign has a different one.`;
+        // Typing another model leaves the notice as it is, so a screen reader does not repeat it.
+        if (notice.hasChildNodes() && noticeText.textContent === message) return;
+        noticeText.textContent = message;
+        notice.replaceChildren(noticeText,useProfileModel);
+      }
+      provider.addEventListener("change", () => { model.value = embeddingProfileModel(list,provider.value); syncModelNotice(); });
+      model.addEventListener("input",syncModelNotice);
+      useProfileModel.addEventListener("click", () => {
+        model.value = embeddingProfileModel(list,provider.value);
+        model.focus();
+        model.dispatchEvent(new Event("input",{bubbles:true}));
+      });
+      syncModelNotice();
       return async values => {
         if (values.enabled === "true" && !values.providerProfileId) throw new Error("Choose an eligible embedding provider.");
         if (values.enabled === "true" && !values.model?.trim()) throw new Error("Choose an embedding model.");

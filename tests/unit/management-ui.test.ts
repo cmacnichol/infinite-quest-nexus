@@ -1558,7 +1558,7 @@ describe("Nexus management UI contracts", () => {
   });
 
   it("preserves a disabled configured embedding provider instead of selecting an enabled default", async () => {
-    const functionNames = ["providerTypeLabel", "enabledProviders", "defaultProvider", "effectiveCampaignProvider", "populateEmbeddingProviderSelect"];
+    const functionNames = ["providerTypeLabel", "enabledProviders", "embeddingProfileModel", "defaultProvider", "effectiveCampaignProvider", "populateEmbeddingProviderSelect"];
     const functionSource = functionNames.map((name) => {
       const start = managementScript.indexOf(`function ${name}(`);
       const end = managementScript.indexOf("\nfunction ", start + 1);
@@ -1632,6 +1632,13 @@ describe("Nexus management UI contracts", () => {
     }], elements, TestOption, async () => ({ ...config, providerProfileId: null }));
     expect(fresh.value).toBe("");
     expect(fresh.options.filter(item => item.value).map(item => item.value)).toEqual(["dedicated"]);
+
+    const dedicated = { id: "dedicated", name: "Chronicle", providerType: "openai_compatible", providerRole: "embedding", enabled: true, isDefault: true };
+    await run([{ ...dedicated, defaultModel: "new-model" }], elements, TestOption, async () => ({ ...config, providerProfileId: "dedicated" }));
+    expect(elements.embeddingModel.value).toBe("embed-model");
+    expect(elements.embeddingStatus.textContent).toContain("Chronicle is set to new-model");
+    await run([{ ...dedicated, defaultModel: "embed-model" }], elements, TestOption, async () => ({ ...config, providerProfileId: "dedicated" }));
+    expect(elements.embeddingStatus.textContent).not.toContain("is set to");
   });
 
   it("ignores a cost summary that completes after its captured section request is aborted", async () => {

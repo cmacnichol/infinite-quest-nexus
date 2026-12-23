@@ -666,46 +666,144 @@ integration("provider PostgreSQL adapters", () => {
     });
   });
 
-  it("invalidates Chronicle embeddings and queues campaign re-embedding after profile mutation", async () => {
-    const profile = await inTransaction((client) =>
-      createPostgresProviderRepositories(client).profiles.createProfile(
-        profileCommand(first.ownerUserId, `Chronicle ${crypto.randomUUID()}`, "embedding")
-      )
-    );
-    const campaign = await pool.query<{ world_version_id: string }>(
-      "SELECT world_version_id FROM campaigns WHERE id=$1 AND owner_user_id=$2",
-      [first.campaignId, first.ownerUserId]
-    );
-    const memory = await pool.query<{ id: string }>(
-      `INSERT INTO chronicle_memories(
-         owner_user_id,campaign_id,world_version_id,memory_kind,content,token_estimate,
-         embedding,embedding_provider_profile_id,embedding_model,embedding_dimensions,
-         embedding_content_hash,embedding_updated_at,embedding_provider_fingerprint
-       ) VALUES($1,$2,$3,'canonical_fact','A test fact.',3,'[0.1,0.2]',$4,'embed-model',2,'hash',now(),'fingerprint')
-       RETURNING id`,
-      [first.ownerUserId, first.campaignId, campaign.rows[0]!.world_version_id, profile.id]
-    );
-    await pool.query(
-      `INSERT INTO campaign_memory_configs(
-         campaign_id,owner_user_id,embedding_enabled,embedding_provider_profile_id,embedding_model
-       ) VALUES($1,$2,true,$3,'embed-model')`,
-      [first.campaignId, first.ownerUserId, profile.id]
-    );
+  describe("saving an embedding profile", () => {
+    /** One campaign with a vector, an embedded chunk and a skipped chunk, configured for the given profile. */
+    async function indexedCampaign(scope: Fixture, profileId: string, model: string, enabled = true): Promise<string> {
+      const campaign = await pool.query<{ id: string; world_version_id: string }>(
+        `INSERT INTO campaigns(owner_user_id,world_version_id,title)
+         SELECT owner_user_id,world_version_id,$3 FROM campaigns WHERE id=$1 AND owner_user_id=$2
+         RETURNING id,world_version_id`,
+        [scope.campaignId, scope.ownerUserId, `Indexed ${crypto.randomUUID()}`]
+      );
+      const { id: campaignId, world_version_id: worldVersionId } = campaign.rows[0]!;
+      await pool.query(
+        `INSERT INTO campaign_memory_configs(
+           campaign_id,owner_user_id,embedding_enabled,embedding_provider_profile_id,embedding_model
+         ) VALUES($1,$2,$3,$4,$5)`,
+        [campaignId, scope.ownerUserId, enabled, profileId, model]
+      );
+      const memory = await pool.query<{ id: string; content_hash: string }>(
+        `INSERT INTO chronicle_memories(
+           owner_user_id,campaign_id,world_version_id,memory_kind,content,token_estimate,
+           embedding,embedding_provider_profile_id,embedding_model,embedding_dimensions,
+           embedding_content_hash,embedding_updated_at,embedding_provider_fingerprint
+         ) VALUES($1,$2,$3,'canonical_fact','A test fact.',3,'[0.1,0.2]',$4,$5,2,'hash',now(),'fingerprint')
+         RETURNING id,content_hash`,
+        [scope.ownerUserId, campaignId, worldVersionId, profileId, model]
+      );
+      const parent = [scope.ownerUserId, campaignId, worldVersionId, memory.rows[0]!.id, memory.rows[0]!.content_hash];
+      await pool.query(
+        `INSERT INTO chronicle_memory_chunks
+           (owner_user_id,campaign_id,world_version_id,parent_memory_id,parent_content_hash,
+            chunking_protocol_version,chunk_ordinal,chunk_kind,content,token_estimate,
+            embedding,embedding_status,embedding_provider_profile_id,embedding_model,embedding_dimensions,
+            embedding_protocol_version,embedding_provider_fingerprint,embedding_content_hash,embedding_updated_at)
+         VALUES ($1,$2,$3,$4,$5,'chronicle-chunk-v1',0,'canonical_fact','A test fact.',3,
+                 '[0.1,0.2]'::vector,'embedded',$6,$7,2,'chronicle-embedding-v1','fingerprint',$5,now())`,
+        [...parent, profileId, model]
+      );
+      await pool.query(
+        `INSERT INTO chronicle_memory_chunks
+           (owner_user_id,campaign_id,world_version_id,parent_memory_id,parent_content_hash,
+            chunking_protocol_version,chunk_ordinal,chunk_kind,content,token_estimate,embedding_status,embedding_skip_reason)
+         VALUES ($1,$2,$3,$4,$5,'chronicle-chunk-v1',1,'canonical_fact','Too large.',3,'skipped','chunk_exceeds_provider_capacity')`,
+        parent
+      );
+      return campaignId;
+    }
 
-    await inTransaction((client) => createPostgresProviderRepositories(client).profiles.updateProfile({
-      ownerUserId: first.ownerUserId,
-      providerProfileId: profile.id,
-      changes: { defaultModel: "embed-model-v2" }
-    }));
+    async function indexState(campaignId: string) {
+      const state = await pool.query<{
+        model: string; vector: boolean; chunks: string[]; legacy_jobs: number; chunk_jobs: number;
+      }>(
+        `SELECT config.embedding_model AS model,
+                (SELECT bool_and(embedding IS NOT NULL) FROM chronicle_memories WHERE campaign_id=$1) AS vector,
+                (SELECT array_agg(embedding_status::text ORDER BY chunk_ordinal) FROM chronicle_memory_chunks WHERE campaign_id=$1) AS chunks,
+                (SELECT count(*)::int FROM chronicle_jobs WHERE campaign_id=$1 AND job_type='embed_campaign' AND status='queued') AS legacy_jobs,
+                (SELECT count(*)::int FROM chronicle_chunk_jobs WHERE campaign_id=$1 AND status='queued') AS chunk_jobs
+           FROM campaign_memory_configs config WHERE config.campaign_id=$1`,
+        [campaignId]
+      );
+      return state.rows[0];
+    }
 
-    const state = await pool.query<{ embedding: string | null; profile_id: string | null; queued: string }>(
-      `SELECT memory.embedding::text, memory.embedding_provider_profile_id AS profile_id,
-              (SELECT count(*)::text FROM chronicle_jobs job
-                WHERE job.owner_user_id=$1 AND job.campaign_id=$2 AND job.job_type='embed_campaign' AND job.status='queued') AS queued
-         FROM chronicle_memories memory WHERE memory.id=$3`,
-      [first.ownerUserId, first.campaignId, memory.rows[0]!.id]
-    );
-    expect(state.rows[0]).toEqual({ embedding: null, profile_id: null, queued: "1" });
+    async function embeddingProfile(scope: Fixture) {
+      return inTransaction((client) => createPostgresProviderRepositories(client).profiles.createProfile(
+        profileCommand(scope.ownerUserId, `Chronicle ${crypto.randomUUID()}`, "embedding")
+      ));
+    }
+
+    type Changes = Parameters<ReturnType<typeof createPostgresProviderRepositories>["profiles"]["updateProfile"]>[0]["changes"];
+    async function save(scope: Fixture, providerProfileId: string, changes: Changes) {
+      return inTransaction((client) => createPostgresProviderRepositories(client).profiles.updateProfile({
+        ownerUserId: scope.ownerUserId, providerProfileId, changes
+      }));
+    }
+
+    const kept = (model: string) => ({ model, vector: true, chunks: ["embedded", "skipped"], legacy_jobs: 1, chunk_jobs: 1 });
+    const cleared = (model: string) => ({ model, vector: false, chunks: ["pending", "pending"], legacy_jobs: 1, chunk_jobs: 1 });
+
+    it("moves campaigns from the previous model to the new one and leaves other choices alone", async () => {
+      const owner = await fixture("embedding-model-change");
+      const other = await fixture("embedding-model-change-other-owner");
+      const profile = await embeddingProfile(owner);
+      const sibling = await embeddingProfile(owner);
+      const foreign = await embeddingProfile(other);
+      const follower = await indexedCampaign(owner, profile.id, "embedding-model");
+      const off = await indexedCampaign(owner, profile.id, "embedding-model", false);
+      const ownChoice = await indexedCampaign(owner, profile.id, "chosen-model");
+      const siblingCampaign = await indexedCampaign(owner, sibling.id, "embedding-model");
+      const foreignCampaign = await indexedCampaign(other, foreign.id, "embedding-model");
+
+      await save(owner, profile.id, { defaultModel: "embedding-model-v2" });
+
+      expect(await indexState(follower)).toEqual(cleared("embedding-model-v2"));
+      // A campaign with Semantic Retrieval off keeps up with the model but queues no work.
+      expect(await indexState(off)).toEqual({ ...cleared("embedding-model-v2"), legacy_jobs: 0, chunk_jobs: 0 });
+      expect(await indexState(ownChoice)).toEqual(kept("chosen-model"));
+      expect(await indexState(siblingCampaign)).toEqual({ ...kept("embedding-model"), legacy_jobs: 0, chunk_jobs: 0 });
+      expect(await indexState(foreignCampaign)).toEqual({ ...kept("embedding-model"), legacy_jobs: 0, chunk_jobs: 0 });
+    });
+
+    it("keeps the campaign model when the profile's model is cleared", async () => {
+      const owner = await fixture("embedding-model-cleared");
+      const profile = await embeddingProfile(owner);
+      const campaign = await indexedCampaign(owner, profile.id, "embedding-model");
+      await save(owner, profile.id, { defaultModel: "" });
+      expect(await indexState(campaign)).toEqual(kept("embedding-model"));
+    });
+
+    it.each<[string, Changes]>([
+      ["name", { name: `Renamed ${crypto.randomUUID()}` }],
+      ["request timeout", { requestTimeoutMs: 90_000 }],
+      ["default flag", { isDefault: true }],
+      // The settings page sends every field on each save.
+      ["unchanged fields", {
+        baseUrl: "http://127.0.0.1:1234/v1/", defaultModel: "embedding-model", contextWindowTokens: 16_384,
+        configuration: toSafeProviderConfiguration({ streaming: true })
+      }]
+    ])("keeps vectors and queues only a check after saving: %s", async (_label, changes) => {
+      const owner = await fixture("embedding-vectors-kept");
+      const profile = await embeddingProfile(owner);
+      const campaign = await indexedCampaign(owner, profile.id, "embedding-model");
+      await save(owner, profile.id, changes);
+      expect(await indexState(campaign)).toEqual(kept("embedding-model"));
+    });
+
+    it.each<[string, Changes]>([
+      ["endpoint", { baseUrl: "http://127.0.0.1:4321/v1" }],
+      ["context window", { contextWindowTokens: 8_192 }],
+      ["configuration", { configuration: toSafeProviderConfiguration({ streaming: true, embeddingDimensions: 2 }) }]
+    ])("clears vectors for every model on the profile after changing: %s", async (_label, changes) => {
+      const owner = await fixture("embedding-vectors-cleared");
+      const profile = await embeddingProfile(owner);
+      const follower = await indexedCampaign(owner, profile.id, "embedding-model");
+      const ownChoice = await indexedCampaign(owner, profile.id, "chosen-model");
+      await save(owner, profile.id, changes);
+      for (const [campaign, model] of [[follower, "embedding-model"], [ownChoice, "chosen-model"]] as const) {
+        expect(await indexState(campaign)).toEqual({ ...cleared(model), chunks: ["pending", "skipped"] });
+      }
+    });
   });
 
   it("changes prompt protocol versions deterministically while preserving owner and campaign scope", async () => {

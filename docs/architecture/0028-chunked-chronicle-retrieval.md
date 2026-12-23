@@ -144,8 +144,29 @@ default, embeddings stay off. Story text assignments never authorize embeddings.
 
 As in [ADR 0006](0006-campaign-scoped-semantic-chronicle.md), retrieval uses
 the saved campaign selection and falls back to lexical retrieval when needed.
-Changing the default does not retarget existing campaigns. Branches and imports
-keep their own settings.
+Making another profile the default does not retarget existing campaigns.
+Branches and imports keep their own settings.
+
+### Model changes on an embedding profile (2026-12-22)
+
+A campaign stores its own copy of the profile's model. Before this change,
+saving a new model on the profile cleared the vectors and queued indexing for
+its campaigns, but left them on the previous model. They paid for a second
+index of the same model, or failed if the endpoint no longer served it.
+
+When a profile's model changes, the same transaction now moves each of the
+owner's campaigns that select that profile with its previous model, including
+campaigns with Semantic Retrieval off. It clears their vectors and queues
+indexing for the enabled ones. A campaign that names a different model keeps it
+and its vectors. The stored setting does not record how a model was chosen, so a
+campaign that deliberately selected the profile's previous model also moves. A
+blank or preset model on the profile moves nothing.
+
+Saving a profile clears the vectors of all its campaigns only when the
+endpoint, context window or configuration changes. Other saves, such as a new
+name, timeout or credential, keep the vectors and queue a check. That check
+embeds only what is missing, so correcting a credential still resumes failed
+work. Every save still clears the profile's cached query embeddings.
 
 ### Shadow execution placement (2026-10-03)
 
