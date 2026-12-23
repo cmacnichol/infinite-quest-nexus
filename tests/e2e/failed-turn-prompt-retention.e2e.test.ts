@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { storyInputMode, webNextStory } from "./helpers/web-next-story.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const webNextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -24,8 +25,8 @@ function routeFor(surface: Surface, campaignId: string): string {
 
 function selectors(surface: Surface) {
   return {
-    draft: surface === "legacy" ? "#freeAction" : "[data-story-draft]",
-    submit: surface === "legacy" ? "#btnTakeAction" : "[data-action='continue-story']",
+    draft: surface === "legacy" ? "#freeAction" : webNextStory.draft,
+    submit: surface === "legacy" ? "#btnTakeAction" : webNextStory.submit,
     discard: surface === "legacy" ? "#btnDiscardGenerationRecovery" : "[data-action='discard-generation']",
     recovery: surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]"
   };
@@ -157,7 +158,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await gotoStory(page, surface, api);
     if (surface === "legacy") await page.locator("[data-turn-input-mode='scene']").check();
-    else await page.locator("[data-input-mode='scene']").click();
+    else await storyInputMode(page, "scene").click();
     await page.locator(ui.draft).fill("Follow the blue lantern.");
     await page.locator(ui.submit).click();
     await expect.poll(() => api.writes.length).toBe(1);
@@ -172,7 +173,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     await captureEvidence(page, { path: `test-results/review-assets/failed-turn-prompt-retention/${surface}-failed-390.png`, fullPage: true });
     if (surface === "legacy") await expect(page.locator("[data-turn-input-mode='scene']")).toBeChecked();
-    else await expect(page.locator("[data-input-mode='scene']")).toHaveAttribute("aria-checked", "true");
+    else await expect(storyInputMode(page, "scene")).toHaveAttribute("aria-checked", "true");
     await page.locator(ui.discard).click();
     await expect(page.locator(ui.recovery)).toBeHidden();
     await page.locator(ui.submit).click();

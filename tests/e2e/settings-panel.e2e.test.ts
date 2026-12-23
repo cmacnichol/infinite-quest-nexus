@@ -6,7 +6,6 @@ import type { InstanceSettingsView } from "../../packages/contracts/src/instance
 import { captureEvidence } from "./helpers/evidence.js";
 import { phoneNightly } from "../helpers/test-scope.js";
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
-const mode = process.env.VITE_UI_COMPONENTS === "web-awesome" ? "web-awesome" : "native";
 async function api(page: Page, options: { conflict?: boolean; locked?: boolean } = {}) {
   let unlocked = !options.locked; let patches = 0; let lastChanges: unknown; const settings = settingsFixture(); settings.systemArchiveEnabled = false;
   let current: InstanceSettingsView = {
@@ -40,7 +39,7 @@ async function api(page: Page, options: { conflict?: boolean; locked?: boolean }
   return { patches: () => patches, lastChanges: () => lastChanges, settings };
 }
 for (const width of [1440, 390]) {
-  test(`${mode} Settings stage-only Save, review, units and keyboard at ${width}px`, async ({ page }) => {
+  test(`Settings stage-only Save, review, units and keyboard at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 }); const fixture = await api(page);
     await page.goto(`${base}/app/settings?section=performance`);
     const polling = page.getByRole("textbox", { name: "Queue polling interval", exact: true }); await expect(polling).toBeVisible();
@@ -55,11 +54,11 @@ for (const width of [1440, 390]) {
     await expect(page.locator(".settings-field").filter({ has: polling }).locator(".settings-comparison")).toContainText(`Active: ${fixture.settings.workerPollIntervalMs / 1000} seconds`);
     await expect(page.locator('nav[aria-label="Settings sections"] a[aria-current]')).toHaveText("Performance and Requests");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
-    await captureEvidence(page, { path: `test-results/review-assets/settings-panel/${mode}-performance-${width}.png`, fullPage: true });
+    await captureEvidence(page, { path: `test-results/review-assets/settings-panel/performance-${width}.png`, fullPage: true });
     await page.reload(); await expect(polling).toHaveValue("1.5");
   });
 }
-test(`${mode} guards installation drafts before leaving Settings`, async ({ page }) => {
+test("guards installation drafts before leaving Settings", async ({ page }) => {
   const fixture = await api(page);
   await page.goto(`${base}/app/settings?section=performance`);
   const polling = page.getByRole("textbox", { name: "Queue polling interval", exact: true });
@@ -78,24 +77,24 @@ test(`${mode} guards installation drafts before leaving Settings`, async ({ page
   await section.dismiss();
   await click;
   await expect(polling).toHaveValue("1.5");
-  await captureEvidence(page, { path: `test-results/review-assets/settings-panel/${mode}-retained-installation-draft.png` });
+  await captureEvidence(page, { path: `test-results/review-assets/settings-panel/retained-installation-draft.png` });
   await page.getByRole("button", { name: "Discard section draft" }).click();
   await diagnostics.click();
   await expect(page).toHaveURL(/section=diagnostics/);
   expect(fixture.patches()).toBe(0);
 });
-test(`${mode} exposes all 43 fields with dependencies and reset preview`, async ({ page }) => {
+test("exposes all 43 fields with dependencies and reset preview", async ({ page }) => {
   await api(page); let count = 0;
   for (const section of ["characters", "sharing", "performance", "diagnostics"]) {
     await page.goto(`${base}/app/settings?section=${section}`); await expect(page.getByRole("button", { name: "Preview safe defaults" })).toBeVisible();
     count += await page.locator(".settings-field").count();
     if (section === "sharing") await expect(page.getByText("Permitted: 1 byte – 20 GiB.", { exact: true })).toBeVisible();
-    if (section === "sharing") { await expect(page.getByRole("checkbox", { name: "System Archive", exact: true })).toBeDisabled(); await expect(page.getByText("Blocked by deployment policy.", { exact: false }).first()).toBeVisible(); await captureEvidence(page, { path: `test-results/review-assets/settings-panel/${mode}-sharing-desktop.png`, fullPage: true }); }
+    if (section === "sharing") { await expect(page.getByRole("checkbox", { name: "System Archive", exact: true })).toBeDisabled(); await expect(page.getByText("Blocked by deployment policy.", { exact: false }).first()).toBeVisible(); await captureEvidence(page, { path: `test-results/review-assets/settings-panel/sharing-desktop.png`, fullPage: true }); }
   }
   expect(count).toBe(43);
   await page.getByRole("button", { name: "Preview safe defaults" }).click(); await expect(page.getByRole("heading", { name: "Preview safe seeded defaults" })).toBeVisible();
 });
-test(`${mode} conflict keeps draft, operator logout clears it and key is cleared`, async ({ page }) => {
+test("conflict keeps draft, operator logout clears it and key is cleared", async ({ page }) => {
   await api(page, { locked: true, conflict: true });
   await page.goto(`${base}/app/settings?section=diagnostics`);
   await page.getByLabel("Operator management key").fill("fixture-key");
@@ -108,7 +107,7 @@ test(`${mode} conflict keeps draft, operator logout clears it and key is cleared
   await expect(page.getByLabel("Operator management key")).toHaveValue(""); await expect(page.getByLabel("Log level", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain("fixture-key");
 });
-test(`${mode} foreign campaign route cannot create an editor and blocked storage works`, async ({ page }) => {
+test("foreign campaign route cannot create an editor and blocked storage works", async ({ page }) => {
   await api(page);
   await page.addInitScript(() => { Object.defineProperty(window, "localStorage", { get() { throw new Error("blocked"); } }); });
   await page.goto(`${base}/app/settings?section=campaign&campaignId=99999999-9999-4999-8999-999999999999`);
@@ -117,7 +116,7 @@ test(`${mode} foreign campaign route cannot create an editor and blocked storage
   await expect(page.locator('.settings-content input[type="password"]')).toBeHidden();
 });
 
-test(`${mode} retention accepts arbitrary whole seconds from minute-aligned saved defaults`, async ({ page }) => {
+test("retention accepts arbitrary whole seconds from minute-aligned saved defaults", async ({ page }) => {
   await api(page);
   await page.goto(`${base}/app/settings?section=sharing`);
   const preview = page.getByRole("textbox", { name: "Import preview retention", exact: true });
@@ -131,9 +130,9 @@ test(`${mode} retention accepts arbitrary whole seconds from minute-aligned save
   await expect(page.getByRole("status")).toHaveText("Saved — restart required");
   await expect(page.locator(".settings-field").filter({ has: preview }).locator(".settings-comparison")).toContainText("Saved: 61 seconds");
   await expect(page.locator(".settings-field").filter({ has: download }).locator(".settings-comparison")).toContainText("Saved: 301 seconds");
-  await captureEvidence(page, { path: `test-results/review-assets/settings-panel/${mode}-retention-fix.png`, fullPage: true });
+  await captureEvidence(page, { path: `test-results/review-assets/settings-panel/retention-fix.png`, fullPage: true });
 });
-test(`${mode} identity change removes loaded campaign titles and editor links`, async ({ page }) => {
+test("identity change removes loaded campaign titles and editor links", async ({ page }) => {
   await api(page);
   const campaignId = quietLeafApiPayloads().campaigns.campaigns[0]!.id;
   await page.goto(`${base}/app/settings?section=campaign&campaignId=${campaignId}`);
@@ -142,9 +141,9 @@ test(`${mode} identity change removes loaded campaign titles and editor links`, 
   await expect(page.getByText("Your account changed. Reload Settings to continue.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Open campaign editor" })).toHaveCount(0);
   await expect(page.getByText("Fixture Story", { exact: true })).toHaveCount(0);
-  await captureEvidence(page, { path: `test-results/review-assets/settings-panel/${mode}-identity-fix.png` });
+  await captureEvidence(page, { path: `test-results/review-assets/settings-panel/identity-fix.png` });
 });
-test(`${mode} identity change ignores a late campaign response`, async ({ page }) => {
+test("identity change ignores a late campaign response", async ({ page }) => {
   await api(page);
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -162,7 +161,7 @@ test(`${mode} identity change ignores a late campaign response`, async ({ page }
   await expect(page.getByText("Fixture Story", { exact: true })).toHaveCount(0);
 });
 
-test(`${mode} save reason recovery preserves the draft and other validation`, async ({ page }) => {
+test("save reason recovery preserves the draft and other validation", async ({ page }) => {
   const fixture = await api(page);
   await page.goto(`${base}/app/settings?section=performance`);
   const polling = page.getByLabel("Queue polling interval", { exact: true });
@@ -183,7 +182,7 @@ test(`${mode} save reason recovery preserves the draft and other validation`, as
   await expect(reason).toBeFocused();
   await expect(polling).toHaveValue("1.5");
 
-  await captureEvidence(page.locator(".settings-actions"), { path: `test-results/review-assets/settings-panel/${mode}-save-reason-recovery.png` });
+  await captureEvidence(page.locator(".settings-actions"), { path: `test-results/review-assets/settings-panel/save-reason-recovery.png` });
   await capacity.fill("-1");
   await capacity.press("Tab");
   await reason.fill("Updated polling reason");
@@ -200,7 +199,7 @@ test(`${mode} save reason recovery preserves the draft and other validation`, as
 });
 
 for (const lockCause of ["expiry", "rejected save"] as const) {
-  test(`${mode} clears operator draft details after ${lockCause} and re-unlock`, async ({ page }) => {
+  test(`clears operator draft details after ${lockCause} and re-unlock`, async ({ page }) => {
     await api(page);
     await page.goto(`${base}/app/settings?section=performance`);
     const reason = page.getByLabel("Reason for this change");
@@ -229,7 +228,7 @@ for (const lockCause of ["expiry", "rejected save"] as const) {
 }
 
 for (const width of [1440, 390]) {
-  test(`${mode} stages character merging and context controls at ${width}px`, phoneNightly(width), async ({ page }) => {
+  test(`stages character merging and context controls at ${width}px`, phoneNightly(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const fixture = await api(page);
     await page.goto(`${base}/app/settings?section=characters`);
@@ -243,6 +242,6 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("status")).toHaveText("Saved — restart required");
     expect(fixture.patches()).toBe(1);
     expect(fixture.lastChanges()).toEqual({ castLifecycleEnabled: true, castContextWithoutDiscoveryEnabled: true });
-    await captureEvidence(page, { path: `test-results/review-assets/settings-panel/${mode}-character-options-${width}.png`, fullPage: true });
+    await captureEvidence(page, { path: `test-results/review-assets/settings-panel/character-options-${width}.png`, fullPage: true });
   });
 }

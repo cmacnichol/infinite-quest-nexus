@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { campaignId, openCard, routeCharactersApi, section } from "./campaign-characters-fixture.js";
 import { captureEvidence } from "./evidence.js";
+import { chooseOption, tick } from "./controls.js";
 
 export type FleshOutHost = { name: string; /** Opens the story of a Storyteller campaign. */ load(page: Page): Promise<void>; characters(page: Page): Locator };
 
@@ -31,7 +32,7 @@ export function fleshOutJourneys(host: FleshOutHost) {
     await expect(role.getByRole("checkbox")).toBeChecked(); await expect(role).toContainText("From the story"); await expect(role.getByText("Tobin, the smith, lowers his hammer.", { exact: true })).toBeVisible();
     await expect(motivations.getByRole("checkbox")).not.toBeChecked(); await expect(motivations).toContainText("Suggested");
     await motivations.getByRole("textbox").fill("Buy the forge"); await expect(motivations.getByRole("checkbox")).toBeChecked();
-    await eyes.getByRole("checkbox").check(); await role.getByRole("checkbox").uncheck();
+    await tick(eyes.getByRole("checkbox"), true); await tick(role.getByRole("checkbox"), false);
     expect(overrides[tobin]).toEqual({});
     await button(panel(dialog), "Save selected").click();
     await expect(panel(dialog)).toHaveCount(0);
@@ -60,7 +61,7 @@ export function fleshOutJourneys(host: FleshOutHost) {
 
   test(`${host.name}: the notice for a character with only a name opens Flesh out`, async ({ page }) => {
     const { dialog, sent, errors } = await load(page);
-    await page.locator("#pointOfViewSelect").selectOption({ label: "Tobin" });
+    await chooseOption(page.locator("#pointOfViewSelect"), { label: "Tobin" });
     await expect(page.locator("#pointOfViewNotice")).toHaveText("Only a name so far.");
     await button(page, "Flesh out").click();
     await expect(dialog.locator(".character-page h1")).toHaveText("Tobin"); await expect(panel(dialog)).toBeFocused();

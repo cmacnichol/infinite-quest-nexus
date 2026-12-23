@@ -10,6 +10,7 @@ import { projectGenerationReviewDetailResponse } from "../../services/api/src/ge
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 import { phoneNightly } from "../helpers/test-scope.js";
+import { webNextStory } from "./helpers/web-next-story.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const webNextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -250,11 +251,8 @@ async function streamedNarration(page: Page, surface: "legacy" | "web-next"): Pr
 }
 
 async function acceptedNarration(page: Page, surface: "legacy" | "web-next", turnNumber: number): Promise<string> {
-  const locator = surface === "legacy"
-    ? page.locator(`#scene-${turnNumber} .scene-narration .narration`)
-    : page.locator("[data-story-reader] .story-leaf")
-      .filter({ has: page.getByRole("heading", { name: `Turn ${turnNumber}`, exact: true }) })
-      .locator(".story-narration");
+  if (surface === "web-next") await expect(page.locator("[data-story-context]")).toHaveText(`Turn ${turnNumber}`);
+  const locator = page.locator(surface === "legacy" ? `#scene-${turnNumber} .scene-narration .narration` : "[data-story-reader] .story-leaf .story-narration");
   await expect(locator.first()).toBeVisible();
   return (await locator.allTextContents()).map((text) => text.trim()).filter(Boolean).join(" ");
 }
@@ -471,16 +469,16 @@ for (const surface of ["legacy", "web-next"] as const) {
     const preview = page.locator(surface === "legacy" ? "#streamingPreviewCard" : "[data-story-generation-preview]");
     const acceptedTurns = surface === "legacy"
       ? page.locator("#storyContainer [id^='scene-']")
-      : page.getByRole("heading", { name: /^Turn \d+$/u });
+      : page.locator("[data-story-reader] [data-story-leaf]");
     const activeTurn = surface === "legacy"
       ? page.locator("#turnPill")
-      : page.getByRole("region", { name: "Story controls", exact: true }).getByText("Active turn 1", { exact: true });
+      : page.locator("[data-story-context]");
     const turnTwo = surface === "legacy"
       ? page.locator("#scene-2")
-      : page.getByRole("heading", { name: "Turn 2", exact: true });
+      : page.locator("[data-story-context]").getByText("Turn 2", { exact: true });
     const acceptedBeforeDecision = await acceptedNarration(page, surface, 1);
     await expect(acceptedTurns).toHaveCount(1);
-    await expect(activeTurn).toHaveText(surface === "legacy" ? "Turn 1" : "Active turn 1");
+    await expect(activeTurn).toHaveText("Turn 1");
     await expect(turnTwo).toHaveCount(0);
     await expect(recovery).toContainText("invalid structure");
     await expect(recovery).toContainText("The response omitted canonical_fact_updates; an array is required.");
@@ -507,7 +505,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(await streamedNarration(page, surface)).toBe("");
     expect(await acceptedNarration(page, surface, 1)).toBe(acceptedBeforeDecision);
     await expect(acceptedTurns).toHaveCount(1);
-    await expect(activeTurn).toHaveText(surface === "legacy" ? "Turn 1" : "Active turn 1");
+    await expect(activeTurn).toHaveText("Turn 1");
     await expect(turnTwo).toHaveCount(0);
     expect(api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
   });
@@ -563,14 +561,8 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(recovery.getByRole("button", { name: "Keep this turn", exact: true })).toBeVisible();
     await expect(recovery.getByRole("button", { name: "Continue with retry", exact: true })).toBeVisible();
     await expect(recovery).toContainText("The lighthouse bell answered across the harbor.");
-    const webAwesome = surface === "web-next"
-      && await page.locator(".app-shell").getAttribute("data-ui-implementation") === "web-awesome";
-    const continuation = surface === "legacy"
-      ? page.locator("#btnTakeAction")
-      : webAwesome ? page.getByRole("button", { name: "Continue Story", exact: true }) : page.locator("[data-action='continue-story']");
-    const acceptedChoice = surface === "legacy"
-      ? page.locator("#choiceArea .choice").first()
-      : webAwesome ? page.getByRole("button", { name: "Cross the threshold", exact: true }).first() : page.locator("[data-story-choice]").first();
+    const continuation = page.locator(surface === "legacy" ? "#btnTakeAction" : webNextStory.submit);
+    const acceptedChoice = page.locator(surface === "legacy" ? "#choiceArea .choice" : webNextStory.choice).first();
     await expect(continuation).toBeDisabled();
     await expect(acceptedChoice).toBeDisabled();
     const keep = recovery.getByRole("button", { name: "Keep this turn", exact: true });

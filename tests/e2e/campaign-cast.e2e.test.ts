@@ -8,6 +8,8 @@ import { chromium, expect, test, type Page, type Route, type Locator } from "@pl
 import { resolve } from "node:path";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 import { phoneNightly } from "../helpers/test-scope.js";
+import { webNextStory } from "./helpers/web-next-story.js";
+import { chooseOption, chosenValue, optionsOf, tick } from "./helpers/controls.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const worldId = "33333333-3333-4333-8333-333333333333";
@@ -225,7 +227,7 @@ for (const width of [1280, 390]) test(`legacy filters handled identities from ma
   const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
   if (width === 390) {
-    await dialog.getByLabel("Existing character", { exact: true }).selectOption(protagonistId);
+    await chooseOption(dialog.getByLabel("Existing character", { exact: true }), protagonistId);
     await dialog.getByRole("button", { name: "Same as Iven", exact: true }).click();
   } else await dialog.getByRole("button", { name: "New character", exact: true }).click();
   await expect(dialog).toContainText("Proposed: gatekeeper");
@@ -244,7 +246,7 @@ test("legacy match targets are independent of the roster search", async ({ page 
   await openReview(dialog);
   const select = dialog.getByLabel("Existing character", { exact: true });
   await expect(select.locator(`option[value="${protagonistId}"]`)).toHaveCount(1);
-  await select.selectOption(protagonistId);
+  await chooseOption(select, protagonistId);
   await expect(dialog.getByRole("button", { name: "Same as Iven", exact: true })).toBeEnabled();
   if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/unfiltered-match-targets.png` });
 });
@@ -455,7 +457,7 @@ async function open(page: Page) {
 /** Web-next's story view: the header's Characters button opens the shared Characters workspace. */
 async function openNext(page: Page) {
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  const characters = page.locator("[data-story-characters]");
+  const characters = page.locator(webNextStory.characters);
   await expect(characters).toBeEnabled();
   await characters.click();
   await expect(page.locator("#campaignCastDialog")).toBeVisible();
@@ -601,7 +603,7 @@ for (const action of ["create", "attach"] as const) test(`legacy cast reviews a 
   await expect(dialog).toContainText("Mara waits at the gate.");
   if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/review-${action}.png` });
   if (action === "attach") {
-    await dialog.getByLabel("Existing character", { exact: true }).selectOption(protagonistId);
+    await chooseOption(dialog.getByLabel("Existing character", { exact: true }), protagonistId);
     await dialog.getByRole("button", { name: "Same as Iven", exact: true }).click();
   } else await dialog.getByRole("button", { name: "New character", exact: true }).click();
   await expect(dialog).toContainText("Nothing needs review.");
@@ -616,7 +618,7 @@ test("Nexus campaign editor displays a pending match and attaches it to an exist
   await expect(dialog).toContainText("identity matches: 1");
   await dialog.getByRole("button", { name: "Needs attention" }).click();
   await dialog.getByRole("region", { name: "Mara", exact: true }).getByRole("button", { name: "One at a time", exact: true }).click();
-  await dialog.getByLabel("Existing character", { exact: true }).selectOption(candidateId);
+  await chooseOption(dialog.getByLabel("Existing character", { exact: true }), candidateId);
   await captureEvidence(dialog, { path: info.outputPath("campaign-match.png") });
   api.setLock(true);
   await dialog.getByRole("button", { name: "Same as Mara", exact: true }).click();
@@ -768,7 +770,7 @@ test("legacy candidate review distinguishes same-name targets and previews their
   await openReview(dialog);
   const options = await dialog.getByLabel("Existing character", { exact: true }).locator("option").allTextContents();
   expect(new Set(options).size).toBe(options.length);
-  await dialog.getByLabel("Existing character", { exact: true }).selectOption("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  await chooseOption(dialog.getByLabel("Existing character", { exact: true }), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
   await expect(dialog).toContainText("Role: western guide");
 });
 test("legacy cast keeps characters available when tracking status fails", async ({ page }) => {
@@ -921,7 +923,7 @@ for (const surface of ["legacy", "next"] as const) test(`character accessibility
   if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/zoom-${surface}.png` });
   await dialog.getByRole("button", { name: "Close", exact: true }).click(); await expect(dialog).not.toBeVisible();
   if (surface === "legacy") await expect(page.locator("#storyContainer").getByRole("button", { name: "Characters", exact: true })).toBeFocused();
-  else await expect(page.locator("[data-story-characters]")).toBeFocused();
+  else await expect(page.locator(webNextStory.characters)).toBeFocused();
 });
 
 for (const surface of ["legacy", "next"] as const) test(`conflict field can be corrected ${surface}`, async ({ page }) => {
@@ -1099,7 +1101,7 @@ test("replacement character tools ignore a scan response after closing and reope
   let scanReads = 0;
   await page.route("**/cast/scans**", async route => { if (++scanReads === 2) { started(); await gate; } return route.fulfill({ contentType: "application/json", body: JSON.stringify({ scan: null, capabilities: { castBackfill: true } }) }); });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  const openWorkspace = async () => { await expect(page.locator("[data-story-characters]")).toBeEnabled(); await page.locator("[data-story-characters]").click(); };
+  const openWorkspace = async () => { await expect(page.locator(webNextStory.characters)).toBeEnabled(); await page.locator(webNextStory.characters).click(); };
   await openWorkspace(); const dialog = page.locator("#campaignCastDialog");
   await openTrackingTools(dialog);
   await dialog.getByRole("button", { name: "Scan earlier story", exact: true }).click(); await received;
@@ -1119,7 +1121,7 @@ for (const surface of ["legacy", "next"] as const) for (const suggested of [true
   if (surface === "legacy") await open(page); else await openNext(page);
   const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
-  await expect(dialog.getByLabel("Existing character", { exact: true })).toHaveValue(suggested ? targetId : "");
+  await expect.poll(() => chosenValue(dialog.getByLabel("Existing character", { exact: true }))).toBe(suggested ? targetId : "");
   if (suggested) await expect(dialog.getByRole("button", { name: "Same as Mara", exact: true })).toBeEnabled();
   else await expect(dialog.getByRole("button", { name: "Same as…", exact: true })).toBeDisabled();
 });
@@ -1218,7 +1220,7 @@ for (const width of [1440, 390]) test(`Add from world refreshes a stale preview 
   await fixture(page, false, false, true); await open(page);
   const dialog = page.locator("#campaignCastDialog");
   await dialog.getByRole("button", { name: "Add from world" }).click();
-  await dialog.getByLabel("World character").selectOption("world-scout");
+  await chooseOption(dialog.getByLabel("World character"), "world-scout");
   await expect(dialog).toContainText("Campaign identity: Scout");
   if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/world-add-preview-${width}.png` });
   await dialog.getByRole("button", { name: "Add to campaign" }).click();
@@ -1232,7 +1234,7 @@ test("Apply world profile requires a fresh preview after a conflict", async ({ p
   await fixture(page, false, true, true, true); await open(page);
   const dialog = page.locator("#campaignCastDialog");
   await dialog.getByRole("button", { name: "Add from world" }).click();
-  await dialog.getByLabel("World character").selectOption("world-scout");
+  await chooseOption(dialog.getByLabel("World character"), "world-scout");
   await dialog.getByRole("button", { name: `Mara · ${candidateId}` }).click();
   await dialog.getByRole("button", { name: "Apply world profile to Mara" }).click();
   await expect(dialog).toContainText("Review a fresh preview");
@@ -1399,7 +1401,7 @@ for (const surface of ["Story", "Nexus"]) for (const seeded of [false, true]) te
   await draft.click();
   await expect(region.getByText(quote, { exact: true })).toBeVisible(); await expect(region.getByRole("button", { name: "Turn 1", exact: true }).first()).toBeVisible();
   await expect(region.getByText("From the story", { exact: true })).toBeVisible();
-  const tickSuggested = async () => { if (seeded) { const row = region.locator('[data-path="story.otherGuidance"]'); await expect(row).toContainText("Suggested"); await expect(row.getByRole("checkbox")).not.toBeChecked(); await row.getByRole("checkbox").check(); } };
+  const tickSuggested = async () => { if (seeded) { const row = region.locator('[data-path="story.otherGuidance"]'); await expect(row).toContainText("Suggested"); await expect(row.getByRole("checkbox")).not.toBeChecked(); await tick(row.getByRole("checkbox"), true); } };
   await tickSuggested();
   expect(previewBodies[0]).toEqual({ expectedCastRevision: 0, expectedBoundary: { turnNumber: 1, timelineRevision: 0 }, direction: "Early years" });
   await region.getByRole("button", { name: "Save selected" }).scrollIntoViewIfNeeded();
@@ -1407,7 +1409,7 @@ for (const surface of ["Story", "Nexus"]) for (const seeded of [false, true]) te
   await region.getByRole("button", { name: "Save selected" }).click();
   await expect(region).toContainText("The story or this character changed. Suggest details again.");
   expect(rejectedBodies[0].draftEvidenceFences).toEqual([fence]); expect(api.writes).toEqual([]);
-  if (seeded) await region.locator('[data-path="story.otherGuidance"]').getByRole("checkbox").uncheck();
+  if (seeded) await tick(region.locator('[data-path="story.otherGuidance"]').getByRole("checkbox"), false);
   await draft.click();
   await expect.poll(() => previews).toBe(2); await expect(region).toContainText("Choose what to keep.");
   await tickSuggested();
@@ -1510,7 +1512,7 @@ for (const width of [1280, 390]) test(`lifecycle review, merge, undo, remove and
   await expect(dialog.getByText("Aliases to keep")).toBeVisible(); await capture("merge");
   await dialog.getByRole("button", { name: "Confirm merge" }).click(); await expect(dialog).toContainText("Select at most 20 aliases"); await capture("merge-validation"); expect(writes).toHaveLength(0);
   await dialog.getByLabel("Alias 21").uncheck(); await dialog.getByRole("button", { name: "Confirm merge" }).click(); await expect(dialog).toContainText("Choose a value for"); expect(writes).toHaveLength(0);
-  await dialog.locator("select").selectOption("source"); await dialog.getByRole("button", { name: "Confirm merge" }).click();
+  await chooseOption(dialog.locator("select, wa-select"), "source"); await dialog.getByRole("button", { name: "Confirm merge" }).click();
   await expect(dialog).toHaveCount(0); expect(writes.at(-1).input.reviewedAliases).toHaveLength(20); expect(writes.at(-1).input.choices["story.role"]).toBe("source");
   expect(writes.at(-1)).toMatchObject({ tail: `${candidateId}/merge`, input: { sourceCharacterId: sourceId } });
   await workspace.getByRole("button", { name: "Undo merge" }).click(); dialog = page.locator("dialog.cast-lifecycle"); await expect(dialog.getByText("Review undo merge")).toBeVisible(); await capture("undo");
@@ -1538,11 +1540,11 @@ for (const width of [1280, 390]) test(`lifecycle review, merge, undo, remove and
   await menuAction("Restore"); dialog = page.locator("dialog.cast-lifecycle"); await capture("restore"); await dialog.getByRole("button", { name: "Restore character" }).click(); await expect(dialog).toHaveCount(0);
   await expect(workspace.locator(".character-page h1")).toHaveText("Mara");
   await menuAction("Add to world draft"); dialog = page.locator("dialog.cast-lifecycle"); await dialog.getByRole("button", { name: "Review fields" }).click(); await expect(dialog.getByText("Review world draft fields")).toBeVisible();
-  await expect(dialog.getByLabel("Source for Other visual details").getByRole("option", { name: /Authored profile.*Brown coat/ })).toHaveCount(1);
-  await expect(dialog.getByLabel("Source for Other visual details").getByRole("option", { name: /Observed in story.*Blue coat/ })).toHaveCount(1);
+  await expect(optionsOf(dialog).filter({ hasText: /Authored profile.*Brown coat/ })).toHaveCount(1);
+  await expect(optionsOf(dialog).filter({ hasText: /Observed in story.*Blue coat/ })).toHaveCount(1);
   await expect(dialog).not.toContainText("observed.story.goals"); await capture("promote");
   await dialog.getByRole("button", { name: "Confirm draft change" }).click(); await expect(dialog).toContainText("changed"); await capture("promote-stale"); await dialog.getByRole("button", { name: "Refresh preview" }).click();
-  await dialog.getByLabel("Destination").selectOption("existing"); await dialog.getByLabel("Other visual details", { exact: true }).check(); await dialog.getByLabel("Source for Other visual details").selectOption("observed.appearance.description");
+  await chooseOption(dialog.getByLabel("Destination"), "existing"); await dialog.getByLabel("Other visual details", { exact: true }).check(); await chooseOption(dialog.getByLabel("Source for Other visual details"), "observed.appearance.description");
   await dialog.getByRole("button", { name: "Confirm draft change" }).click(); await expect(dialog).toHaveCount(0);
   expect(writes.at(-1).input).toMatchObject({ mode: "replace", targetCharacterId: "existing", selections: [{ destinationPath: "appearance.otherVisualDetails", sourcePath: "observed.appearance.description" }] });
   await menuAction("Add to world draft"); dialog = page.locator("dialog.cast-lifecycle");
@@ -2110,15 +2112,15 @@ for (const width of [1280, 390]) test(`web-next roster search and world picker a
   await expect(dialog.locator(".cast-roster-status")).toBeVisible();
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/web-next-roster-${width}.png` });
-  const search = dialog.locator("#cast-search");
+  const search = dialog.getByLabel("Search characters", { exact: true });
   await search.fill("Iven");
   await expect(dialog.locator(".cast-roster-row")).toHaveCount(1);
   await expect(search).toBeFocused();
   await search.fill("");
   await expect(dialog.locator(".cast-roster-row")).not.toHaveCount(0);
   await dialog.getByRole("button", { name: "Add from world" }).click();
-  await expect(dialog.getByLabel("World character")).toBeVisible();
-  await dialog.getByLabel("World character").selectOption("world-scout");
+  await expect(dialog.getByRole("combobox", { name: "World character" })).toBeVisible();
+  await chooseOption(dialog.getByLabel("World character"), "world-scout");
   await expect(dialog.getByRole("button", { name: "Add to campaign" })).toBeVisible();
   if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/web-next-world-picker-${width}.png` });
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);

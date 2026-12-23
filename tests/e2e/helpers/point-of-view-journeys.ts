@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { generationRequestSchema, pointOfViewSelectionSchema, type PointOfViewSelection } from "../../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence } from "./evidence.js";
+import { chooseOption, chosenValue } from "./controls.js";
+import { webNextStory } from "./web-next-story.js";
 
 export type Surface = "legacy" | "web-next";
 const origins = {
@@ -10,8 +12,8 @@ const origins = {
   "web-next": `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/story/`
 } as const;
 const controls = {
-  legacy: { draft: "#freeAction", submit: "#btnTakeAction", choice: "#choiceArea .choice", recovery: "#generationRecoveryPanel", discard: "#btnDiscardGenerationRecovery" },
-  "web-next": { draft: "[data-story-draft]", submit: "[data-action='continue-story']", choice: "[data-story-choice]", recovery: "[data-story-recovery]", discard: "[data-action='discard-generation']" }
+  legacy: { draft: "#freeAction", submit: "#btnTakeAction", choice: "#choiceArea .choice", list: "#pointOfViewSelect", detail: "#pointOfViewDetail", recovery: "#generationRecoveryPanel", discard: "#btnDiscardGenerationRecovery" },
+  "web-next": { draft: webNextStory.draft, submit: webNextStory.submit, choice: webNextStory.choice, list: "#pointOfViewSelect [part~='combobox']", detail: "#pointOfViewSelect [part~='hint']", recovery: "[data-story-recovery]", discard: "[data-action='discard-generation']" }
 } as const;
 
 const jobId = "55555555-5555-4555-8555-555555555555";
@@ -132,26 +134,26 @@ export function pointOfViewJourneys(surface: Surface): void {
 
   test("switching sends the chosen id and the placeholder names them", async ({ page }) => {
     const api = await openStory(page, surface);
-    await expect(selector(page)).toHaveValue(people.iven);
+    await expect.poll(() => chosenValue(selector(page))).toBe(people.iven);
     await expect(page.locator(ui.draft)).toHaveAttribute("placeholder", "What does Iven do?");
-    await selector(page).selectOption(people.sera);
+    await chooseOption(selector(page), people.sera);
     await expect(page.locator(ui.draft)).toHaveAttribute("placeholder", "What does Sera do?");
-    await expect(page.locator("#pointOfViewDetail")).toHaveText("Last seen: The lighthouse (turn 1)");
+    await expect(page.locator(ui.detail)).toHaveText("Last seen: The lighthouse (turn 1)");
     await page.locator(ui.draft).fill("She climbs the stairs.");
     await page.locator(ui.submit).click();
     await expect(page.getByText("Accepted fixture turn.", { exact: true }).first()).toBeVisible();
     expect(api.writes).toHaveLength(1);
     expect(api.writes[0]).toMatchObject({ action: "She climbs the stairs.", pointOfViewCharacterId: people.sera });
     // The new turn was written for Sera, so its choices are shown for Sera.
-    await expect(selector(page)).toHaveValue(people.sera);
-    await expect(page.locator("#pointOfViewDetail")).toContainText("Current");
+    await expect.poll(() => chosenValue(selector(page))).toBe(people.sera);
+    await expect(page.locator(ui.detail)).toContainText("Current");
     await expect(page.locator(ui.choice)).toHaveCount(1);
     expectClean(api);
   });
 
   test("a thin character shows the notice and can still be chosen", async ({ page }) => {
     const api = await openStory(page, surface);
-    await selector(page).selectOption(people.tobin);
+    await chooseOption(selector(page), people.tobin);
     await expect(page.locator("#pointOfViewNotice")).toHaveText("Only a name so far.");
     await expect(page.getByRole("button", { name: "Flesh out", exact: true })).toBeVisible();
     await page.locator(ui.draft).fill("He steps out of the crowd.");
@@ -164,10 +166,10 @@ export function pointOfViewJourneys(surface: Surface): void {
   test("a refused turn keeps the direction and reads the list again", async ({ page }) => {
     const api = await openStory(page, surface);
     api.next = "refused";
-    await selector(page).selectOption(people.sera);
+    await chooseOption(selector(page), people.sera);
     await page.locator(ui.draft).fill("She climbs the stairs.");
     await page.locator(ui.submit).click();
-    await expect(selector(page)).toHaveValue(people.iven);
+    await expect.poll(() => chosenValue(selector(page))).toBe(people.iven);
     await expect(page.locator("#pointOfViewNotice")).toHaveText("Sera is no longer available as point of view. The next turn follows Iven.");
     await expect(page.locator(ui.draft)).toHaveValue("She climbs the stairs.");
     expect(api.writes).toHaveLength(1);
@@ -177,7 +179,7 @@ export function pointOfViewJourneys(surface: Surface): void {
   test("a turn whose character became unavailable offers to choose again", async ({ page }) => {
     const api = await openStory(page, surface);
     api.next = "unavailable";
-    await selector(page).selectOption(people.sera);
+    await chooseOption(selector(page), people.sera);
     await page.locator(ui.draft).fill("She climbs the stairs.");
     await page.locator(ui.submit).click();
     await expect(page.locator(ui.recovery)).toContainText("The chosen point-of-view character can no longer lead this turn. Discard it, then choose again.");
@@ -185,7 +187,7 @@ export function pointOfViewJourneys(surface: Surface): void {
     await expect(page.locator(ui.discard)).toHaveText("Discard and choose again");
     await page.locator(ui.discard).click();
     await expect(page.locator(ui.draft)).toHaveValue("She climbs the stairs.");
-    await expect(selector(page)).toHaveValue(people.iven);
+    await expect.poll(() => chosenValue(selector(page))).toBe(people.iven);
     await expect(selector(page)).toBeEnabled();
     expectClean(api);
   });
@@ -210,18 +212,18 @@ export function pointOfViewJourneys(surface: Surface): void {
     await expect(page.locator(ui.choice)).toHaveCount(3);
     await page.locator(ui.draft).fill("A bell rings somewhere.");
     await selector(page).focus();
-    await selector(page).selectOption(people.sera);
+    await chooseOption(selector(page), people.sera);
     await expect(page.locator(ui.choice)).toHaveCount(0);
     await expect(page.locator(ui.draft)).toHaveValue("A bell rings somewhere.");
     await expect(selector(page)).toBeFocused();
-    await selector(page).selectOption(people.iven);
+    await chooseOption(selector(page), people.iven);
     await expect(page.locator(ui.choice)).toHaveCount(3);
     await expect(page.locator(ui.draft)).toHaveValue("A bell rings somewhere.");
     // A choice that was selected for Iven is not sent for Sera.
     await page.locator(ui.draft).fill("");
     await page.locator(ui.choice).last().click();
     await expect(page.locator(ui.draft)).toHaveValue("Wait for a signal");
-    await selector(page).selectOption(people.sera);
+    await chooseOption(selector(page), people.sera);
     await expect(page.locator(ui.draft)).toHaveValue("");
     expectClean(api);
   });
@@ -231,14 +233,14 @@ export function pointOfViewJourneys(surface: Surface): void {
     const api = await openStory(page, surface);
     api.list = selection({ candidates: api.list.candidates.map((person) => person.characterId === people.sera ? { ...person, name: "Seraphina of the Long Northern Lighthouse Road".padEnd(120, " Keeper") } : person) });
     await page.reload();
-    await selector(page).selectOption(people.sera);
+    await chooseOption(selector(page), people.sera);
     await selector(page).scrollIntoViewIfNeeded();
     for (const locator of [selector(page), page.locator(ui.draft)]) {
       const box = (await locator.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(390);
     }
-    expect((await selector(page).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await page.locator(ui.list).boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await captureEvidence(page, { path: `test-results/review-assets/point-of-view/${surface}-390.png` });
     expectClean(api);
@@ -247,18 +249,18 @@ export function pointOfViewJourneys(surface: Surface): void {
   test("a page reload during generation keeps the submitted character", async ({ page }) => {
     const api = await openStory(page, surface);
     api.next = "queued";
-    await selector(page).selectOption(people.sera);
+    await chooseOption(selector(page), people.sera);
     await page.locator(ui.draft).fill("She climbs the stairs.");
     await page.locator(ui.submit).click();
     await expect.poll(() => api.writes.length).toBe(1);
-    // Both clients hide the input while a turn is being written. It comes back when the turn needs attention.
-    await expect(selector(page)).toBeHidden();
+    // Nexus hides the input while a turn is being written, and Web-Next locks it. It comes back when the turn needs attention.
+    if (surface === "legacy") await expect(selector(page)).toBeHidden(); else await expect(selector(page)).toBeDisabled();
     await page.reload();
     await expect.poll(() => api.listReads).toBe(2);
     api.job = "unavailable";
     await expect(page.locator(ui.discard)).toHaveText("Discard and choose again");
     await page.locator(ui.discard).click();
-    await expect(selector(page)).toHaveValue(people.sera);
+    await expect.poll(() => chosenValue(selector(page))).toBe(people.sera);
     await expect(selector(page)).toBeEnabled();
     expect(api.writes).toHaveLength(1);
     expectClean(api);

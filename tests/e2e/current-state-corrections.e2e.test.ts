@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { currentStateFixture } from "../fixtures/current-state-corrections.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
+import { chooseStoryTool } from "./helpers/web-next-story.js";
 
 const initial = currentStateFixture({ activeTurnNumber: 2, viewedTurnNumber: 2 });
 const campaignId = initial.campaignId;
@@ -117,8 +118,7 @@ test("new Story editor targets current state while reading an earlier turn", asy
   const api = await installApi(page);
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/story/${campaignId}?turn=1`);
   await expect(page.locator("[data-page=story-player]")).toHaveAttribute("aria-busy", "false");
-  await page.getByText("Campaign Tools", { exact: true }).click();
-  await page.locator("[data-tool-action=edit-campaign-state]").click();
+  await chooseStoryTool(page, "edit-campaign-state");
   await expect(page.locator("[data-continuity-summary]")).toHaveValue(initial.continuitySummary);
   await captureEvidence(page, { path: "test-results/current-state-story-next.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -145,8 +145,7 @@ test("new Story editor targets current state while reading an earlier turn", asy
     continuitySummary: "The corrected current harbor.", scratchpad: "The visitor has returned.",
     openThreads: ["Repair the silver bell."], canonicalFacts: [{ id: initial.canonicalFacts[0]!.id, content: "The bell is silver." }] });
   await expect(page.locator("[data-story-tool-dialog]")).not.toBeVisible();
-  await page.getByText("Tools", { exact: true }).click();
-  await page.locator("[data-tool-action=edit-campaign-state]").click();
+  await chooseStoryTool(page, "edit-campaign-state");
   await expect(page.locator("[data-scratchpad]")).toHaveValue("The visitor has returned.");
   await expect(page.locator("[data-fact-content]")).toHaveValue("The bell is silver.");
 });

@@ -9,6 +9,7 @@ import {
 } from "../../../packages/contracts/src/index.js";
 import { createPhotoServer, type PhotoServer } from "./photo-server.js";
 import type { SuggestibleIdentity } from "../../../packages/domain/src/campaign-cast-name-matching.js";
+import { chooseOption, chosenValue, optionsOf, tick } from "./controls.js";
 
 /** The server's own matching rules. Playwright's loader cannot follow the domain package's imports, so tsx loads it. */
 const matchingRules = tsImport("../../../packages/domain/src/campaign-cast-name-matching.ts", import.meta.url) as Promise<typeof import("../../../packages/domain/src/campaign-cast-name-matching.js")>;
@@ -351,9 +352,9 @@ export async function expectMoreActions(dialog: Locator, expected: string[]) {
   if (!expected.length) { await expect(more).toHaveCount(0); return; }
   await more.click();
   await expect(more).toHaveAttribute("aria-expanded", "true");
-  await expect(dialog.getByRole("menu").getByRole("menuitem")).toHaveText(expected);
+  await expect(dialog.getByRole("menuitem")).toHaveText(expected);
   await more.click();
-  await expect(dialog.getByRole("menu")).toHaveCount(0);
+  await expect(dialog.getByRole("menuitem")).toHaveCount(0);
 }
 
 /** The selector, the **Point of view** badge and *Available as point of view* stay in step. Both Story pages run it. */
@@ -363,10 +364,10 @@ export async function pointOfViewInCharacters(page: Page, openCharacters: () => 
   const save = async (dialog: Locator, checked: boolean) => {
     const identity = dialog.locator('[data-section="Identity"]');
     await identity.getByRole("button", { name: "Edit", exact: true }).click();
-    await identity.getByLabel("Available as point of view", { exact: true }).setChecked(checked);
+    await tick(identity.getByRole("checkbox", { name: "Available as point of view", exact: true }), checked);
     await identity.getByRole("button", { name: "Save", exact: true }).click();
   };
-  await expect(selector.locator("option")).toHaveText([/^Iven/u]);
+  await expect(optionsOf(selector)).toHaveText([/^Iven/u]);
   let dialog = await openCharacters();
   await expect(badge(dialog, "starting")).toHaveCount(1);
   await dialog.locator(`.cast-roster-card[data-character-id="${ids.discovered}"] button`).first().click();
@@ -374,7 +375,7 @@ export async function pointOfViewInCharacters(page: Page, openCharacters: () => 
   await expect(dialog.locator('[data-section="Identity"]').getByRole("status")).toContainText("Saved Available as point of view.");
   await close(dialog);
   // Closing the panel reads the list again.
-  await selector.selectOption(ids.discovered);
+  await chooseOption(selector, ids.discovered);
   dialog = await openCharacters();
   await expect(badge(dialog, "discovered")).toHaveCount(1);
   await expect(badge(dialog, "starting")).toHaveCount(0);
@@ -386,7 +387,7 @@ export async function pointOfViewInCharacters(page: Page, openCharacters: () => 
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await expect(badge(dialog, "starting")).toHaveCount(1);
   await close(dialog);
-  await expect(selector).toHaveValue(ids.starting);
+  await expect.poll(() => chosenValue(selector)).toBe(ids.starting);
   await expect(page.locator("#pointOfViewNotice")).toHaveText("Mara is no longer available as point of view. The next turn follows Iven.");
 }
 
@@ -400,7 +401,7 @@ export async function statusAndDetailsInCharacters(api: Awaited<ReturnType<typeo
   await expect(status).toContainText("Dead");
   await expect(status).toContainText("“Mara waits at the gate.”");
   await story.getByRole("button", { name: "Edit", exact: true }).click();
-  await status.getByRole("combobox").selectOption("alive");
+  await chooseOption(status.getByRole("combobox"), "alive");
   await story.getByRole("button", { name: "Save", exact: true }).click();
   await expect(story.getByRole("status")).toContainText("Saved Status.");
   expect(api.writes.at(-1)!.body.setOverrides).toEqual({ "state.status": "alive" });

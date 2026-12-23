@@ -5,6 +5,8 @@ import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, o
 import { captureViewport, setZoom, zoomContext } from "./helpers/native-zoom.js";
 import { captureEvidence } from "./helpers/evidence.js";
 import { nightlyWhen } from "../helpers/test-scope.js";
+import { tick } from "./helpers/controls.js";
+import { webNextStory } from "./helpers/web-next-story.js";
 
 /**
  * Phase 5's Characters journeys, run in web-next's story view (/app/story/{id}). The header's Characters button
@@ -24,16 +26,16 @@ async function fixture(page: Page, { turnControlStyle = "flexible_action", theme
   if (delayCampaign) await page.route("**/api/v1/campaigns/*/sync-status", async route => { await new Promise(done => setTimeout(done, delayCampaign)); await route.fallback(); });
   await page.goto(`${appOrigin}${path}`);
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-  if (path === storyPath) await expect(page.locator("[data-story-characters]")).toBeEnabled();
+  if (path === storyPath) await expect(page.locator(webNextStory.characters)).toBeEnabled();
   return api;
 }
 
 /** The story header's own Characters button, outside Campaign Tools. */
 async function openCharacters(page: Page): Promise<Locator> {
-  const button = page.locator("[data-story-characters]");
-  await expect(button).toHaveText("Characters");
+  const button = page.locator(webNextStory.characters);
+  await expect(page.getByRole("button", { name: "Characters", exact: true })).toBeVisible();
   await expect(button).toBeVisible();
-  await expect(page.locator("[data-campaign-tools]").locator("[data-story-characters]")).toHaveCount(0);
+  await expect(page.locator("[data-shell-campaign-menu] wa-dropdown").locator(webNextStory.characters)).toHaveCount(0);
   await button.click();
   const dialog = page.locator("dialog.cast-dialog");
   await expect(dialog).toBeVisible();
@@ -46,7 +48,7 @@ async function openCharacters(page: Page): Promise<Locator> {
 /** No other editor for a campaign character exists or is offered anywhere in web-next's story view. */
 async function expectNoSecondEditor(page: Page) {
   await expect(page.locator("dialog.characters-workspace, .characters-workspace")).toHaveCount(0);
-  for (const action of ["open-characters", "edit-character-profile"]) await expect(page.locator(`[data-tool-action="${action}"]`)).toHaveCount(0);
+  for (const action of ["open-characters", "edit-character-profile"]) await expect(page.locator(`wa-dropdown-item[value="${action}"]`)).toHaveCount(0);
   for (const name of ["Edit main character", "Edit Character Profile", "Edit character"])
     await expect(page.getByRole("button", { name, exact: true, includeHidden: true })).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(/main character/iu);
@@ -54,12 +56,12 @@ async function expectNoSecondEditor(page: Page) {
 
 /** Campaign Tools no longer lists Characters or Edit Character Profile. */
 async function expectToolsWithoutCharacters(page: Page) {
-  const tools = page.locator("[data-campaign-tools]");
-  await tools.locator("summary").click();
-  const menu = tools.locator(".story-campaign-tools-menu");
-  await expect(menu).toBeVisible();
-  await expect(menu).not.toContainText(/Characters|Character Profile/u);
-  await tools.locator("summary").click();
+  const commands = page.locator("[data-shell-campaign-menu]").getByRole("menuitem");
+  await page.locator(webNextStory.tools).click();
+  await expect(commands.first()).toBeVisible();
+  expect((await commands.allTextContents()).filter(name => /Characters|Character Profile/u.test(name))).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(commands.first()).toBeHidden();
 }
 
 async function shoot(page: Page, name: string) {
@@ -67,15 +69,16 @@ async function shoot(page: Page, name: string) {
   await captureEvidence(page, { path: resolve(screenshotRoot, `${name}.png`), fullPage: true });
 }
 
-/** Characters, Campaign Tools, theme and profile share the header's top row without overlapping or overflowing it. */
+/** Nothing in the header overlaps or runs past its edge. On a narrower screen Characters and Campaign Tools have their own row. */
 async function expectHeaderFits(page: Page) {
-  const boxes = await Promise.all(["[data-story-characters]", "[data-campaign-tools] > summary", ".theme-toggle", ".user-profile-toggle"].map(selector => page.locator(selector).boundingBox()));
-  const [characters, tools, theme, profile] = boxes.map(box => box!);
-  const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
-  for (const box of [tools, theme, profile]) expect(Math.abs(middle(box!) - middle(characters!))).toBeLessThan(2);
-  expect(characters!.x + characters!.width).toBeLessThanOrEqual(tools!.x);
-  expect(tools!.x + tools!.width).toBeLessThanOrEqual(theme!.x);
-  await expect(page.locator("[data-campaign-tools] > summary")).toHaveText(/Tools/u);
+  await expect(page.getByRole("button", { name: "Campaign Tools", exact: true })).toBeVisible();
+  const overlaps = await page.locator(".site-header").evaluate(header => {
+    const parts = [...header.querySelectorAll<HTMLElement>(".brand, .site-nav, .theme-toggle, [data-shell-command], .command-menu__trigger")].map(element => ({ name: element.textContent!.trim(), box: element.getBoundingClientRect() }));
+    return parts.flatMap((one, index) => parts.slice(index + 1)
+      .filter(({ box }) => Math.min(one.box.right, box.right) - Math.max(one.box.left, box.left) > 1 && Math.min(one.box.bottom, box.bottom) - Math.max(one.box.top, box.top) > 1)
+      .map(other => `${one.name} / ${other.name}`));
+  });
+  expect(overlaps).toEqual([]);
   expect(await page.locator(".site-header").evaluate(header => header.scrollWidth <= header.clientWidth)).toBe(true);
 }
 
@@ -88,7 +91,7 @@ for (const width of [1366, 390]) {
     const api = await fixture(page);
     await expectToolsWithoutCharacters(page);
     // The story draft survives the workspace.
-    const draft = page.locator("[data-story-draft]");
+    const draft = page.locator(webNextStory.draft);
     await draft.fill("Walk to the coast.");
     const dialog = await openCharacters(page);
     await openCard(dialog, "starting");
@@ -193,25 +196,25 @@ for (const origin of ["startingCast", "discovered", "added"] as const) test(`Ava
   let dialog = await openCharacters(page);
   // The Starting Character's box is checked and locked.
   await openCard(dialog, "starting");
-  const startingBox = section(dialog, "Identity").getByLabel("Available as point of view", { exact: true });
+  const startingBox = section(dialog, "Identity").getByRole("checkbox", { name: "Available as point of view", exact: true });
   await expect(startingBox).toBeChecked(); await expect(startingBox).toBeDisabled();
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await openCard(dialog, origin);
   const identity = section(dialog, "Identity");
-  const box = identity.getByLabel("Available as point of view", { exact: true });
+  const box = identity.getByRole("checkbox", { name: "Available as point of view", exact: true });
   await expect(box).not.toBeChecked(); await expect(box).toBeDisabled();
   await identity.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(box).toBeEnabled();
-  await box.check();
+  await tick(box, true);
   await identity.getByRole("button", { name: "Save", exact: true }).click();
   await expect(identity.getByRole("status")).toContainText("Saved Available as point of view.");
   await expect(box).toBeChecked(); await expect(box).toBeDisabled();
   expect(api.writes.at(-1)).toMatchObject({ method: "PATCH", path: `/api/v1/campaigns/${campaignId}/cast/${ids[origin]}`, body: { pointOfViewEligible: true } });
   await page.reload();
-  await expect(page.locator("[data-story-characters]")).toBeEnabled();
+  await expect(page.locator(webNextStory.characters)).toBeEnabled();
   dialog = await openCharacters(page);
   await openCard(dialog, origin);
-  await expect(section(dialog, "Identity").getByLabel("Available as point of view", { exact: true })).toBeChecked();
+  await expect(section(dialog, "Identity").getByRole("checkbox", { name: "Available as point of view", exact: true })).toBeChecked();
   await expectNoSecondEditor(page);
   expect(errors).toEqual([]);
 });
@@ -266,12 +269,12 @@ test("#characters/starting stays in the address when the panel fails to open, so
   expect(api.writes).toEqual([]);
 });
 
-for (const width of [1081, 1200, 1300]) test(`the story header fits at ${width}px, and Characters and Campaign Tools can be clicked`, async ({ page }) => {
+for (const width of [1081, 1161, 1300, 1481]) test(`the story header fits at ${width}px, and Characters and Campaign Tools can be clicked`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await fixture(page);
   await expectHeaderFits(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  for (const selector of ["[data-story-characters]", "[data-campaign-tools] > summary"]) await expect(page.locator(selector)).toBeInViewport({ ratio: 1 });
+  for (const selector of [webNextStory.characters, webNextStory.tools]) await expect(page.locator(selector)).toBeInViewport({ ratio: 1 });
   await expectToolsWithoutCharacters(page);
   await openCharacters(page);
 });

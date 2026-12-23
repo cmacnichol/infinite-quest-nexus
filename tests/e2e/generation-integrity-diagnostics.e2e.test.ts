@@ -6,6 +6,7 @@ import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 import { startingCharacterCast } from "./helpers/starting-character-cast.js";
+import { webNextStory } from "./helpers/web-next-story.js";
 
 const PRIVATE_CANARY = "PRIVATE_PROMPT_AND_PROVIDER_ERROR_CANARY";
 const generationId = "55555555-5555-4555-8555-555555555555";
@@ -413,7 +414,7 @@ for (const surface of ["legacy", "web-next"] as const) {
       await page.goto(surface === "legacy" ? `${legacyOrigin}/story/${payloads.campaignId}` : `${webNextOrigin}/app/story/${payloads.campaignId}`);
       const recovery = page.locator(surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]");
       await expect(recovery).toBeVisible();
-      const draft = page.locator(surface === "legacy" ? "#freeAction" : "[data-story-draft]");
+      const draft = page.locator(surface === "legacy" ? "#freeAction" : webNextStory.draft);
       await draft.fill("Keep this unsent scene while I repair the profile.");
       await expect(draft).toHaveValue("Keep this unsent scene while I repair the profile.");
       const retry = recovery.getByRole("button", { name: surface === "legacy" ? "Retry generation job" : "Retry generation", exact: true });
@@ -580,12 +581,12 @@ for (const surface of ["legacy", "web-next"] as const) for (const operation of [
     const recovery = page.locator(surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]");
     await expect(recovery).toBeVisible();
     if (surface === "web-next") await expect(page.locator("[data-page=story-player]")).toHaveAttribute("aria-busy", "false");
-    const draft = page.locator(surface === "legacy" ? "#freeAction" : "[data-story-draft]");
+    const draft = page.locator(surface === "legacy" ? "#freeAction" : webNextStory.draft);
     await draft.fill("Remember the corrected harbor before continuing.");
     await expect(draft).toHaveValue("Remember the corrected harbor before continuing.");
-    const toolsToggle = surface === "legacy" ? page.getByRole("button", { name: "Setup", exact: true }) : page.locator("[data-campaign-tools] summary");
+    const toolsToggle = surface === "legacy" ? page.getByRole("button", { name: "Setup", exact: true }) : page.locator(webNextStory.tools);
     await toolsToggle.click();
-    const edit = page.locator(surface === "legacy" ? "#btnOpenEditState" : "[data-tool-action=edit-campaign-state]");
+    const edit = page.locator(surface === "legacy" ? "#btnOpenEditState" : "wa-dropdown-item[value='edit-campaign-state']");
     await expect(edit).toBeDisabled();
     await toolsToggle.click();
     await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
@@ -601,7 +602,7 @@ for (const surface of ["legacy", "web-next"] as const) for (const operation of [
     await expect.poll(() => api.writes.filter(write => write.path.endsWith("/state")).length).toBe(1);
     expect(api.writes[0]!.body).toMatchObject({ expectedTurnNumber: 1, expectedRevision: 1, effectiveTurnNumber: 1, continuitySummary: "The harbor authority is corrected." });
     await expect(draft).toHaveValue("Remember the corrected harbor before continuing.");
-    await page.locator(surface === "legacy" ? "#btnTakeAction" : "[data-action=continue-story]").click();
+    await page.locator(surface === "legacy" ? "#btnTakeAction" : webNextStory.submit).click();
     await expect.poll(() => api.writes.filter(write => write.path.endsWith("/generations")).length).toBe(1);
     expect(api.writes.at(-1)!.body).toMatchObject({ action: "Remember the corrected harbor before continuing." });
   });
@@ -614,9 +615,9 @@ for (const operation of ["append", "replace_latest"] as const) {
     await page.goto(`${webNextOrigin}/app/story/${api.campaignId}`);
     const recovery = page.locator("[data-story-recovery]");
     await expect(recovery).toBeVisible();
-    const draft = page.locator("[data-story-draft]");
+    const draft = page.locator(webNextStory.draft);
     await draft.fill("Keep this harbor profile repair with the new turn.");
-    const characters = page.locator("[data-story-characters]"), workspace = page.locator("dialog.cast-dialog");
+    const characters = page.locator(webNextStory.characters), workspace = page.locator("dialog.cast-dialog");
     const story = workspace.locator('.character-page-section[data-section="Identity"]');
     await characters.click();
     await expect(workspace.locator(".character-page h1")).toHaveText("Mira Vale");
@@ -646,7 +647,7 @@ for (const operation of ["append", "replace_latest"] as const) {
       profile: { story: { role: "Harbor warden", keyRelationships: "Trusts the lighthouse keeper." } } });
     await workspace.getByRole("button", { name: "Close", exact: true }).click();
     await expect(draft).toHaveValue("Keep this harbor profile repair with the new turn.");
-    await page.locator("[data-action=continue-story]").click();
+    await page.locator(webNextStory.submit).click();
     await expect.poll(() => api.writes.filter(write => write.path.endsWith("/generations")).length).toBe(1);
     expect(api.writes.at(-1)!.body).toMatchObject({ action: "Keep this harbor profile repair with the new turn." });
   });
@@ -707,11 +708,11 @@ test("web-next keeps the Starting Character's section edits and story draft thro
   await page.goto(`${webNextOrigin}/app/story/${api.campaignId}`);
   const recovery = page.locator("[data-story-recovery]");
   await expect(recovery).toBeVisible();
-  const draft = page.locator("[data-story-draft]");
+  const draft = page.locator(webNextStory.draft);
   await draft.fill("Keep this draft while the profile conflict is repaired.");
   await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
   await expect(recovery).toBeHidden();
-  await page.locator("[data-story-characters]").click();
+  await page.locator(webNextStory.characters).click();
   const workspace = page.locator("dialog.cast-dialog"), story = workspace.locator('.character-page-section[data-section="Identity"]');
   await story.getByRole("button", { name: "Edit", exact: true }).click();
   const role = story.getByLabel("Role", { exact: true }), name = story.getByLabel("Name", { exact: true });
@@ -734,7 +735,7 @@ test("web-next keeps the Starting Character's section edits and story draft thro
   expect(profileWrites[1]!.body).toMatchObject({ expectedProfileRevision: 5, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
   await workspace.getByRole("button", { name: "Close", exact: true }).click();
   await expect(draft).toHaveValue("Keep this draft while the profile conflict is repaired.");
-  await page.locator("[data-action=continue-story]").click();
+  await page.locator(webNextStory.submit).click();
   await expect.poll(() => api.writes.filter(write => write.path.endsWith("/generations")).length).toBe(1);
   expect(api.writes.at(-1)!.body).toMatchObject({ action: "Keep this draft while the profile conflict is repaired." });
 });

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { openCard, routeCharactersApi } from "./campaign-characters-fixture.js";
 import { captureEvidence } from "./evidence.js";
 import { createPhotoServer, libraryAssetId, photoFile, routePictures } from "./photo-server.js";
+import { chooseOption } from "./controls.js";
 
 export type PhotoHost = {
   name: string;
@@ -86,7 +87,7 @@ export function photoJourneys(host: PhotoHost) {
     // The card, and the selector on the Story page after the panel closes.
     await button(dialog, "Back to characters").click();
     await expect(dialog.locator(`.cast-roster-card[data-character-id="${mara.id}"] .character-avatar img`)).toHaveAttribute("src", `/api/v1/assets/${first}/thumbnail`);
-    await button(dialog, "Close").first().click(); await page.locator("#pointOfViewSelect").selectOption(mara.id);
+    await button(dialog, "Close").first().click(); await chooseOption(page.locator("#pointOfViewSelect"), mara.id);
     await expect(page.locator(".point-of-view-initials img")).toHaveAttribute("src", `/api/v1/assets/${first}/thumbnail`);
     await host.characters(page).click(); await openCard(dialog, "discovered"); await button(photoOf(dialog), "Remove photo").click();
     await expect(photoOf(dialog).getByRole("status")).toContainText("Photo removed."); await expect(shown(dialog)).toHaveCount(0); expect(mara.photo).toBeUndefined(); expect(errors).toEqual([]);
@@ -96,7 +97,7 @@ export function photoJourneys(host: PhotoHost) {
     const { dialog, characters, errors } = await open(page); await openCard(dialog, "added");
     await expect(button(photoOf(dialog), "Generate")).toBeDisabled(); await expect(photoOf(dialog)).toContainText("Set up an image provider in Settings to generate photos.");
     await button(photoOf(dialog), "Choose from library").click();
-    const library = page.getByRole("dialog", { name: "Image library", exact: true }); await expect(library.locator(".asset-library-item")).toHaveCount(1); await captureEvidence(page, { path: info.outputPath(`${host.name}-library.png`) });
+    const library = page.getByRole("dialog", { name: "Image library", exact: true }); await expect(library.locator(".asset-library-item, .image-library-item")).toHaveCount(1); await captureEvidence(page, { path: info.outputPath(`${host.name}-library.png`) });
     await library.getByRole("button", { name: "Use image", exact: true }).click();
     await expect(library).toBeHidden(); await expect(shown(dialog)).toHaveAttribute("src", `/api/v1/assets/${libraryAssetId}`);
     expect(Object.values(characters).find((person) => person.name === "Tobin")!.photo.assetId).toBe(libraryAssetId); expect(errors).toEqual([]);
@@ -109,7 +110,7 @@ export function photoJourneys(host: PhotoHost) {
     photos[mara.id]!.finish("dddddddd-0000-4000-8000-000000000002", true); await expect(photoOf(dialog).getByRole("status")).toHaveText("The picture is ready."); await expect(shown(dialog)).toHaveCount(1);
     for (const control of await photoOf(dialog).locator("button:visible, label:visible, summary:visible").all()) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-    await expect(dialog.getByLabel("Auto photo", { exact: true })).not.toBeChecked();
+    await expect(dialog.getByRole("checkbox", { name: "Auto photo", exact: true })).not.toBeChecked();
     expect(writes.filter((write) => write.path.endsWith("/photo/generate"))).toHaveLength(1);
     await captureEvidence(page, { path: info.outputPath(`${host.name}-photo-390.png`) }); expect(errors).toEqual([]);
   });
