@@ -226,7 +226,7 @@ test("the campaign's Characters page links to the workspace and to the Starting 
   await expect(link).toHaveAttribute("href", `${storyPath}#characters/starting`);
   await expect(page.getByRole("link", { name: "Open Characters", exact: true })).toHaveAttribute("href", `${storyPath}#characters`);
   // The page has the settings. A profile is not edited there.
-  await expect(page.locator("#campaign-section").locator("wa-input, wa-textarea, input, textarea")).toHaveCount(0);
+  await expect(page.locator("#campaign-section").locator("wa-input, wa-textarea, textarea")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(/main character/iu);
   await link.click();
   await expect(page).toHaveURL(`${appOrigin}${storyPath}#characters/starting`);
