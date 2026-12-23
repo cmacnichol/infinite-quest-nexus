@@ -1116,6 +1116,10 @@ describe("text provider adapters", () => {
     expect((await draw()).reportedCost).toBeNull();
     await expect(draw()).rejects.toThrow("did not contain image data");
     expect(answers).toEqual([]);
+
+    // A server that ignores the seed draws the same picture again. Another attempt would not help.
+    answers.push({ data: [{ b64_json: "YQ==" }] }, { data: [{ b64_json: "YQ==" }] });
+    await expect(draw()).rejects.toMatchObject({ code: "image_repeated", permanent: true, message: expect.stringContaining("Pictures per segment") });
   });
 
   it.each(["gpt-image-2.6-flare", "FLUX.2-klein-4B-4bit"])("leaves the size out when the provider chooses it (%s)", async (model) => {

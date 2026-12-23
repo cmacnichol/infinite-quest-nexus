@@ -710,7 +710,14 @@ export async function callImageProvider(
     const data = await send(missing);
     const images: any[] = Array.isArray(data.data) ? data.data.slice(0, missing) : [];
     if (!images.length) throw new Error("The image provider response did not contain image data.");
-    artifacts.push(...images.map((image) => returnedImage(image, request.outputFormat)));
+    for (const image of images) {
+      const artifact = returnedImage(image, request.outputFormat);
+      if (artifacts.some(({ base64 }) => base64 === artifact.base64)) {
+        // It ignores the seed, so asking once more would change nothing.
+        throw Object.assign(new Error("The image provider returned the same picture twice. Set \"Pictures per segment\" to 1 for this campaign."), { code: "image_repeated", permanent: true });
+      }
+      artifacts.push(artifact);
+    }
     responses.push(data);
   }
   const [data] = responses, first = artifacts[0]!;
