@@ -1,6 +1,8 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
+import { confirmAction } from "../../apps/web-next/src/ui/confirm-dialog.js";
 import { mountDialog } from "../../apps/web-next/src/ui/dialog.js";
+import { installDialogs, pressEscape } from "../helpers/dialogs.js";
 
 function fixture() {
   const { document, Event } = parseHTML("<html><body></body></html>").window;
@@ -102,5 +104,39 @@ describe("mountDialog", () => {
     expect(native.close).toHaveBeenCalledTimes(1);
     expect(native.showModal).toHaveBeenCalledTimes(1);
     expect(dialog.element.isConnected).toBe(false);
+  });
+});
+
+describe("confirmAction", () => {
+  type Control = HTMLElement & { value: string; disabled: boolean };
+  function ask(typed?: string) {
+    const { document, Event } = fixture();
+    installDialogs(document as unknown as Document);
+    const answer = confirmAction(document as unknown as Document, { title: "Delete world?", message: "It is gone.", details: ["<b>Two</b> versions"], confirm: "Delete", kind: "danger", ...(typed === undefined ? {} : { typed }) });
+    const dialog = document.querySelector<HTMLDialogElement>("dialog")!;
+    return { Event, answer, dialog, confirm: dialog.querySelector<Control>("[data-confirm-action]")!, field: dialog.querySelector<Control>("[data-confirm-text]") };
+  }
+
+  it("answers yes only for the named button", async () => {
+    const yes = ask();
+    expect([yes.dialog.querySelector("li")!.textContent, yes.confirm.textContent, yes.confirm.getAttribute("variant")]).toEqual(["<b>Two</b> versions", "Delete", "danger"]);
+    yes.confirm.click();
+    expect(await yes.answer).toBe(true);
+    expect(yes.dialog.isConnected).toBe(false);
+    const no = ask();
+    pressEscape(no.dialog);
+    expect(await no.answer).toBe(false);
+  });
+
+  it("waits until the asked text was typed", async () => {
+    const { Event, answer, confirm, field } = ask("Harbor ");
+    const enter = () => field!.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter" }));
+    enter();
+    expect(confirm.disabled).toBe(true);
+    field!.value = "harbor"; field!.dispatchEvent(new Event("input"));
+    expect(confirm.disabled).toBe(true);
+    field!.value = " Harbor"; field!.dispatchEvent(new Event("input"));
+    enter();
+    expect(await answer).toBe(true);
   });
 });

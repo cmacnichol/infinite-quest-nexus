@@ -47,13 +47,6 @@ dialog.device-profile-dialog {
   background: var(--surface-entry-hover);
 }
 
-.device-profile-dialog .app-dialog__header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface-entry-hover);
-}
-
 @media (max-width: 720px) {
   dialog.device-profile-dialog {
     width: 100%;

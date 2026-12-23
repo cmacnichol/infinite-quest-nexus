@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mountShellMenus } from "../../apps/web-next/src/app-shell-menus.js";
 import { mountPointOfViewSelector } from "../../apps/web-next/src/characters/point-of-view-selector.js";
 import {
-  BUTTON_SELECTOR, createButton, createCheckbox, createField, createRadioGroup, createSelect, holdControls, readCursor, restoreCursor, setRadioOption, setSelectOptions
+  BUTTON_SELECTOR, createButton, createCheckbox, createField, createRadioGroup, createSelect, fieldError, holdControls, readCursor, restoreCursor, setFieldError, setRadioOption, setSelectOptions
 } from "../../apps/web-next/src/ui/controls.js";
 
 function page() {
@@ -30,6 +30,15 @@ describe("standard controls", () => {
     const name = createField(document, "Name", { value: "Mara", maxLength: 200, required: true, hint: "As in the story." }), notes = createField(document, "Notes", { rows: 4 });
     expect([name.localName, name.getAttribute("label"), name.value, name.getAttribute("maxlength"), name.hasAttribute("required"), name.getAttribute("hint")]).toEqual(["wa-input", "Name", "Mara", "200", true, "As in the story."]);
     expect([notes.localName, notes.getAttribute("rows"), notes.getAttribute("resize"), notes.value]).toEqual(["wa-textarea", "4", "auto", ""]);
+  });
+
+  it("puts what is wrong with a field in the place of its hint, and takes it away again", () => {
+    const { document } = page(), name = createField(document, "Name", { hint: "As in the story." });
+    setFieldError(name, "Enter a name.");
+    setFieldError(name, "Too long.");
+    expect([fieldError(name), name.getAttribute("aria-invalid"), name.querySelectorAll('[slot="hint"]').length]).toEqual(["Too long.", "true", 1]);
+    setFieldError(name, "");
+    expect([fieldError(name), name.hasAttribute("aria-invalid"), name.getAttribute("hint")]).toEqual(["", false, "As in the story."]);
   });
 
   it("shows a choice that can no longer be made as the placeholder", () => {

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
  */
 export const REMAINING_PLAIN_CONTROLS = {
   "campaign-editor-model.ts": 5,
-  "campaign-editor-page.ts": 26,
+  "campaign-editor-page.ts": 13,
   "character-mechanics-table.ts": 6,
   "character-organize-panel.ts": 3,
   "character-proposal-list.ts": 3,

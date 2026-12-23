@@ -1,14 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { chooseOption, tick } from "./helpers/controls.js";
 
 test.use({ baseURL: `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}` });
 
 const jobId = "job-1";
 
-async function open(page: Page, section: string) {
+async function open(page: Page, section: string, change: (fixture: ReturnType<typeof legacyUiFixture>) => void = () => undefined) {
   const fixture = legacyUiFixture({ turnCount: 2, worldCount: 2, campaignCount: 1 });
   Object.assign(fixture.campaigns[0]!, { turnControlStyle: "action_only" });
+  change(fixture);
   const api = await installLegacyUiFixture(page, fixture);
   const campaign = `/api/v1/campaigns/${fixture.campaignId}`;
   const questions: string[] = [];
@@ -39,30 +41,47 @@ async function confirmed(page: Page, opened: Awaited<ReturnType<typeof open>>, n
   return { method: request.method(), body: request.postDataJSON() as unknown };
 }
 
-test("migrating a campaign asks first and sends the chosen version", async ({ page }) => {
-  const opened = await open(page, "world-transfer");
-  expect(await confirmed(page, opened, "Migrate version", /Migrate this campaign/u, `${opened.campaign}/migrate-world`))
-    .toEqual({ method: "POST", body: { worldVersionId: opened.fixture.worldVersionId, note: "" } });
+const question = (page: Page) => page.locator("dialog.confirm-action");
+const press = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true }).click();
+
+test("moving a campaign to a newer world version asks first and sends that version", async ({ page }) => {
+  const newer = "00000000-0000-4000-8000-000000000777";
+  const opened = await open(page, "world-transfer", (fixture) => {
+    const world = fixture.worldDetails.get(fixture.worldId) as { versions: object[] };
+    world.versions = [...world.versions, { id: newer, versionNumber: 2, releaseNotes: "A new pier", publishedAt: "2026-01-02T00:00:00Z" }];
+  });
+  await press(page, "Move campaign");
+  await expect(question(page)).toContainText("Move to version 2?");
+  await press(question(page), "Cancel");
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Move campaign" })).toBeFocused();
+  expect(opened.api.writes).toEqual([]);
+  await press(page, "Move campaign");
+  await press(question(page), "Move campaign");
+  await expect.poll(() => opened.api.writes).toEqual([{ method: "POST", path: `${opened.campaign}/migrate-world`, body: { worldVersionId: newer, note: "" } }]);
 });
 
-test("transferring a campaign needs a preview, asks first and sends the previewed revision", async ({ page }) => {
-  const opened = await open(page, "world-transfer");
-  const target = opened.fixture.worlds[1]!;
-  const preview = { expectedActiveTurnNumber: 2, expectedStateRevision: 7, sourceFingerprint: "fingerprint" };
-  await page.route(`**${opened.campaign}/transfer-world/preview`, route => route.fulfill({ json: preview }));
-
-  const choice = page.getByLabel("Target published world version");
+test("continuing in another world shows what the check found, and copies the campaign as it was checked", async ({ page }) => {
+  const opened = await open(page, "world-transfer"), target = opened.fixture.worlds[1]!, copy = opened.fixture.campaignId;
+  const base = { expectedActiveTurnNumber: 2, expectedStateRevision: 7, sourceFingerprint: "f".repeat(64) };
+  await page.route(`**${opened.campaign}/transfer-world/preview`, route => route.fulfill({ json: { ...base, allowed: true, counts: { turns: 2 }, findings: [{ code: "x", severity: "warning", scope: "character", message: "The Observer is not in that world." }] } }));
+  const sent: unknown[] = [];
+  await page.route(`**${opened.campaign}/transfer-world`, route => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 201, json: { targetCampaignId: copy } }); });
+  const form = page.locator('[data-campaign-world="transfer"]'), choice = form.locator("wa-select");
   // Worlds are offered by name. The campaign's own world is not a target.
-  await expect(choice.locator("option")).toHaveText(["Choose a world", /^Fixture World 2 · Version \d+$/u]);
-  await choice.selectOption(String(target.latestVersionId));
-  await page.getByRole("button", { name: "Transfer campaign" }).click();
-  await expect(page.locator("#campaign-message")).toHaveText("Preview compatibility before transferring this campaign.");
-  expect(opened.api.writes).toEqual([]);
-
-  await page.getByRole("button", { name: "Preview transfer" }).click();
-  await expect(page.locator("#transfer-preview")).toContainText("fingerprint");
-  expect(await confirmed(page, opened, "Transfer campaign", /Transfer this campaign/u, `${opened.campaign}/transfer-world`))
-    .toMatchObject({ method: "POST", body: { ...preview, targetWorldVersionId: target.latestVersionId, characterStrategy: "preserve_source" } });
+  await expect(choice.locator("wa-option:not([disabled])")).toHaveText([/^\s*Fixture World 2 · Version \d+\s*$/u]);
+  await press(form, "Check the other world");
+  await expect(form.getByText("Choose a world.")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Other world" })).toHaveAttribute("aria-invalid", "true");
+  await chooseOption(choice, String(target.latestVersionId));
+  await press(form, "Check the other world");
+  await expect(form.getByRole("status")).toContainText("Ready to copy 2 accepted turns.");
+  await expect(form.getByRole("status")).toContainText("The Observer is not in that world.");
+  await expect(form.getByRole("button", { name: "Create the copy" })).toBeDisabled();
+  await tick(form.getByRole("checkbox"), true);
+  await press(form, "Create the copy");
+  await expect(page).toHaveURL(new RegExp(`/app/campaigns/${copy}/overview$`, "u"));
+  expect(sent).toEqual([expect.objectContaining({ ...base, targetWorldVersionId: target.latestVersionId, characterStrategy: "preserve_source" })]);
 });
 
 test("history shows only the opening sentence of each turn", async ({ page }) => {
@@ -104,13 +123,34 @@ test("a narration correction sends the revision it was based on", async ({ page 
   expect(opened.api.writes).toEqual([{ method: "PATCH", path, body: { narration: "Corrected text.", expectedCorrectionRevision: 3, expectedActiveTurnNumber: 2, source: "user_edit" } }]);
 });
 
-test("deleting a campaign asks first, then returns to the campaign list", async ({ page }) => {
+test("deleting a campaign needs its title, then returns to the campaign list", async ({ page }) => {
   const opened = await open(page, "data");
   await expect(page.getByRole("link", { name: "Export Campaign Archive" })).toHaveAttribute("href", `${opened.campaign}/export`);
-  await expect(page.getByRole("link", { name: "Export readable story" })).toHaveAttribute("href", `${opened.campaign}/readable-export`);
-  expect(await confirmed(page, opened, "Delete campaign", /Permanently delete Fixture Campaign 1\?/u, opened.campaign))
-    .toEqual({ method: "DELETE", body: null });
+  await expect(page.getByRole("link", { name: "Export as web page" })).toHaveAttribute("href", `${opened.campaign}/readable-export?format=html`);
+  await expect(page.getByRole("link", { name: "Export as Markdown" })).toHaveAttribute("href", `${opened.campaign}/readable-export?format=markdown`);
+  await press(page, "Delete campaign");
+  const typed = question(page).getByRole("textbox"), confirm = question(page).getByRole("button", { name: "Delete campaign", exact: true });
+  await expect(typed).toBeFocused();
+  await expect(confirm).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(question(page)).toHaveCount(0);
+  expect(opened.api.writes).toEqual([]);
+  await press(page, "Delete campaign");
+  await typed.fill("Fixture Campaign 1");
+  await captureEvidence(page, { path: "artifacts/web-next-worlds-and-campaigns/delete-campaign.png" });
+  await confirm.click();
   await expect(page).toHaveURL(/\/app\/campaigns$/u);
+  expect(opened.api.writes).toEqual([{ method: "DELETE", path: opened.campaign, body: { confirmation: "DELETE", expectedTitle: "Fixture Campaign 1" } }]);
+});
+
+test("the overview adds up the reported costs without holding up the page", async ({ page }) => {
+  const opened = await open(page, "overview");
+  await expect(page.locator("[data-campaign-costs]")).toContainText("No provider has reported a cost");
+  await page.route(`**${opened.campaign}/cost-summary`, route => route.fulfill({ json: { hasReportedCosts: true, totals: [{ currency: "USD", amount: "1.5", byCategory: { story: "1.25", image: "0.25", memory: "0" }, historicalAndUnattributedOperations: "0.5" }] } }));
+  await page.reload();
+  await expect(page.getByRole("row", { name: "Total $1.50" })).toBeVisible();
+  await expect(page.getByRole("row", { name: "Illustrations $0.25" })).toBeVisible();
 });
 
 test("malformed Game trackers are reported beside the field and nothing is saved", async ({ page }) => {

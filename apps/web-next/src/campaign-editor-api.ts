@@ -46,7 +46,8 @@ export const campaignApi = {
   patch: <T>(campaignId: string, suffix: string, body: unknown, signal?: AbortSignal) => request<T>(`/api/v1/campaigns/${encodeURIComponent(campaignId)}${suffix}`, { signal: signal ?? null, method: "PATCH", body: JSON.stringify(body) }),
   put: <T>(campaignId: string, suffix: string, body: unknown, signal?: AbortSignal) => request<T>(`/api/v1/campaigns/${encodeURIComponent(campaignId)}${suffix}`, { signal: signal ?? null, method: "PUT", body: JSON.stringify(body) }),
   post: <T>(campaignId: string, suffix: string, body: unknown = {}) => request<T>(`/api/v1/campaigns/${encodeURIComponent(campaignId)}${suffix}`, { method: "POST", body: JSON.stringify(body) }),
-  delete: (campaignId: string) => request<void>(`/api/v1/campaigns/${encodeURIComponent(campaignId)}`, { method: "DELETE" }),
+  /** The server deletes only what the caller names. */
+  remove: (campaignId: string, expectedTitle: string) => request<void>(`/api/v1/campaigns/${encodeURIComponent(campaignId)}`, { method: "DELETE", body: JSON.stringify({ confirmation: "DELETE", expectedTitle }) }),
   general: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal: signal ?? null }),
   generalPost: <T>(path: string, body: unknown) => request<T>(path, { method: "POST", body: JSON.stringify(body) })
 };

@@ -1,0 +1,5 @@
+.confirm-action { width: min(34rem, calc(100vw - 2rem)); }
+.confirm-action .app-dialog__body { display: grid; gap: 0.9rem; }
+.confirm-action p, .confirm-action ul { margin: 0; }
+.confirm-action p, .confirm-action li { overflow-wrap: anywhere; }
+.confirm-action ul { display: grid; gap: 0.35rem; padding-left: 1.2rem; color: var(--text-secondary); }
