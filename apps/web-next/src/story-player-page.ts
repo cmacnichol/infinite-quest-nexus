@@ -31,7 +31,7 @@ import type { OpeningState } from "./story/reader/opening";
 import { mountStoryReader, type ReaderNotice } from "./story/reader/reader";
 import type { PictureAction } from "./story/reader/scene-pictures";
 import type { ScenePicturesAction, StoryTurn } from "./story/reader/scene";
-import { isWriting } from "./story/reader/stream-preview";
+import { isRewriting, isWriting } from "./story/reader/stream-preview";
 import { createStoryViewport } from "./story/reader/viewport";
 import { createReadingPositionController } from "./story/reading-position";
 import { applyReadingSettings } from "./story/reading-settings";
@@ -361,7 +361,8 @@ export function mountStoryPlayerPage(
       bar: readable ? { title: campaign.title, turnNumber: currentTurn()?.turnNumber ?? 0, latestTurnNumber: latest, openingTurnNumber: state.openingTurnNumber } : null,
       opening: openingState(),
       scenes: shown.map((turn) => ({
-        turn, latest: turn.turnNumber === latest, titled: state.continuousReading, locked: drawn !== null, illustrations: pictures,
+        turn, latest: turn.turnNumber === latest, titled: state.continuousReading, locked: drawn !== null,
+        rewriting: turn.turnNumber === latest && isRewriting(drawn), illustrations: pictures,
         picturesVisible: display.artworkVisible(campaign!.id, turn.id)
       })),
       pictureColumn: campaign !== null && pictures.segments.length > 0 && shown.some((turn) => display.artworkVisible(campaign.id, turn.id)),
@@ -876,6 +877,11 @@ export function mountStoryPlayerPage(
       if (inReader && lostFocus()) {
         if (began) reader.preview.focus({ preventScroll: true });
         else if (next.generation === null && composerShown()) composer.focusDraft();
+      }
+      // The saved version is back, either alone or with what went wrong below it.
+      if (opened && continues && isRewriting(before.generation) && !isRewriting(next.generation) && viewsLatest()) {
+        const back = next.generation === null ? reader.scene(latestTurnNumber()) : reader.recovery;
+        if (back) viewport.reveal(back);
       }
     }
     currentStateDialog?.update();

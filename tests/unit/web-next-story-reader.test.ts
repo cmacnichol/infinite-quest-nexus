@@ -5,6 +5,7 @@ import type { IllustrationConfigResponse, IllustrationSegment, TurnSummary } fro
 import type { StoryIllustrationState } from "../../apps/web-next/src/story-player-illustrations.js";
 import { mountStoryReader, type ReaderState } from "../../apps/web-next/src/story/reader/reader.js";
 import type { SceneState } from "../../apps/web-next/src/story/reader/scene.js";
+import { isRewriting } from "../../apps/web-next/src/story/reader/stream-preview.js";
 import { storyPassage as passage, storyTurn as turn } from "../helpers/story-turns.js";
 
 type Generation = NonNullable<CampaignProjection["generation"]>;
@@ -16,7 +17,7 @@ const pictures = (segments: readonly IllustrationSegment[] = [], changes: Partia
 const noPictures = pictures([], { status: "disabled", config: null });
 
 const scene = (shown: TurnSummary, changes: Partial<SceneState> = {}): SceneState =>
-  ({ turn: shown, latest: true, titled: false, locked: false, illustrations: noPictures, picturesVisible: true, ...changes });
+  ({ turn: shown, latest: true, titled: false, locked: false, rewriting: false, illustrations: noPictures, picturesVisible: true, ...changes });
 
 function generation(changes: Record<string, unknown> = {}): Generation {
   return {
@@ -244,6 +245,23 @@ describe("a turn that is being written", () => {
     expect(root.querySelectorAll("[data-story-generation-preview] .story-narration")).toHaveLength(0);
     write("Another", { jobId: "job-2" });
     expect(find("[data-story-generation-preview] .story-prose")?.textContent).toBe("Another");
+  });
+
+  it("stands in the place of the old version while a turn is written again", () => {
+    const { reader, find, root } = fixture();
+    const earlier = scene(turn(6), { latest: false }), latest = turn(7);
+    const rewriting = generation({ narration: "Another door", operation: { operationKind: "replace_latest", replacementTurnId: latest.id } });
+    const show = (written: Generation, rewrite: boolean) => reader.update(state({ scenes: [earlier, scene(latest, { rewriting: rewrite, locked: true })], preview: { generation: written, turnNumber: 7, following: true } }));
+    const old = () => root.querySelector<HTMLElement>('[data-story-leaf][data-turn-number="7"]')!;
+    show(rewriting, true);
+    expect(old().hidden).toBe(true);
+    expect(find(".story-generation-status")?.textContent).toBe("Writing Turn 7…");
+    expect(reader.scenes().map((element) => element.dataset.turnNumber)).toEqual(["6"]);
+    expect(reader.scene(7)).toBe(reader.preview);
+    show(generation({ ...rewriting, result: { state: "failed" } }), false);
+    expect(old().hidden).toBe(false);
+    expect(reader.scene(7)).toBe(old());
+    expect([isRewriting(rewriting), isRewriting(generation({ ...rewriting, result: { state: "failed" } })), isRewriting(generation()), isRewriting(null)]).toEqual([true, false, false, false]);
   });
 
   it("keeps its words while the finished turn is fetched", () => {

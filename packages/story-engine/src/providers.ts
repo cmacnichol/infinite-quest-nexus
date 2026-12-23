@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import type { TextDialectRevision } from "../../contracts/src/text-provider-capabilities.js";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
@@ -29,7 +30,7 @@ import {
   defaultProviderTransport,
   type ProviderTransport
 } from "./provider-transport.js";
-import { reportedProviderCost, reportedTokenCount } from "./provider-usage.js";
+import { combinedUsage, reportedProviderCost, reportedTokenCount } from "./provider-usage.js";
 import { EmbeddingBatchError } from "../../domain/src/chronicle-embedding-capabilities.js";
 import {
   cancelSogniGeneration,
@@ -641,7 +642,10 @@ export async function callEmbeddingProvider(
 
 function imageRequestOptions(profile: TextProviderProfile, request: ImageProviderRequest) {
   if (profile.providerType === "openrouter") return { aspect_ratio: request.aspectRatio };
-  if (profile.providerType !== "openai_compatible" || !isGptImageModel(profile.model)) return { response_format: "b64_json" };
+  if (profile.providerType !== "openai_compatible" || !isGptImageModel(profile.model)) {
+    // Some servers use the same seed whenever none is sent, and then draw the same picture for the same prompt.
+    return { response_format: "b64_json", seed: randomInt(2 ** 31) };
+  }
   const sizeProblem = imageSizeProblem(profile.model, request.size);
   if (sizeProblem) throw new Error(`Unsupported GPT Image size. ${sizeProblem}`);
   if (!["auto", "low", "medium", "high"].includes(request.quality)) throw new Error("Unsupported GPT Image quality.");
@@ -657,6 +661,20 @@ function signedMediaType(base64: string): ImageProviderResult["mimeType"] | null
   return start.startsWith("RIFF") && start.endsWith("WEBP") ? "image/webp" : null;
 }
 
+function returnedImage(image: any, outputFormat: ImageProviderRequest["outputFormat"]): Extract<ImageProviderArtifact, { source: "base64" }> {
+  const base64 = String(image?.b64_json || "").replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "").trim();
+  if (!base64) {
+    if (image?.url) throw new Error("The image provider returned only a temporary URL. Configure it to return base64 image data so Nexus can persist the asset safely.");
+    throw new Error("The image provider response did not contain base64 image data.");
+  }
+  // A server may return PNG whatever was asked for. The picture itself says so, when the response does not.
+  const mediaType = String(image?.media_type || signedMediaType(base64) || `image/${outputFormat}`).toLowerCase();
+  if (!(["image/png", "image/jpeg", "image/webp"] as const).includes(mediaType as "image/png" | "image/jpeg" | "image/webp")) {
+    throw new Error(`The image provider returned unsupported media type '${mediaType}'.`);
+  }
+  return { source: "base64", base64, mimeType: mediaType as ImageProviderResult["mimeType"] };
+}
+
 export async function callImageProvider(
   profile: TextProviderProfile,
   request: ImageProviderRequest,
@@ -668,44 +686,40 @@ export async function callImageProvider(
   // These endpoints have no negative-prompt field; their models follow a
   // plain-language exclusion, unlike diffusion models that draw what is named.
   const negativePrompt = request.negativePrompt?.trim().replace(/[.\s]+$/u, "");
-  const payload: Record<string, unknown> = {
-    model: profile.model,
-    prompt: negativePrompt ? `${request.prompt}\n\nAvoid: ${negativePrompt}.` : request.prompt,
-    n: request.imageCount ?? 1,
-    // Without a size the provider chooses one. Not every compatible server knows the word "auto".
-    ...(request.size === "auto" ? {} : { size: request.size }),
-    quality: request.quality,
-    output_format: request.outputFormat,
-    ...imageRequestOptions(profile, request)
-  };
-  const data = await checkedJson(await providerFetch(profile, "image generation", url, {
+  const send = async (count: number) => checkedJson(await providerFetch(profile, "image generation", url, {
     method: "POST",
     headers: headers(profile, url),
-    body: JSON.stringify(payload)
+    body: JSON.stringify({
+      model: profile.model,
+      prompt: negativePrompt ? `${request.prompt}\n\nAvoid: ${negativePrompt}.` : request.prompt,
+      n: count,
+      // Without a size the provider chooses one. Not every compatible server knows the word "auto".
+      ...(request.size === "auto" ? {} : { size: request.size }),
+      quality: request.quality,
+      output_format: request.outputFormat,
+      ...imageRequestOptions(profile, request)
+    })
   }, transport), profile, "image generation", url, MAX_IMAGE_PROVIDER_RESPONSE_BYTES);
-  const images = Array.isArray(data.data) ? data.data : [];
-  const artifacts = images.map((image): ImageProviderArtifact => {
-    const base64 = String(image?.b64_json || "").replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "").trim();
-    if (!base64) {
-      if (image?.url) throw new Error("The image provider returned only a temporary URL. Configure it to return base64 image data so Nexus can persist the asset safely.");
-      throw new Error("The image provider response did not contain base64 image data.");
-    }
-    // A server may return PNG whatever was asked for. The picture itself says so, when the response does not.
-    const mediaType = String(image?.media_type || signedMediaType(base64) || `image/${request.outputFormat}`).toLowerCase();
-    if (!(["image/png", "image/jpeg", "image/webp"] as const).includes(mediaType as "image/png" | "image/jpeg" | "image/webp")) {
-      throw new Error(`The image provider returned unsupported media type '${mediaType}'.`);
-    }
-    return { source: "base64", base64, mimeType: mediaType as ImageProviderResult["mimeType"] };
-  });
-  const first = artifacts[0];
-  if (!first || first.source !== "base64") throw new Error("The image provider response did not contain image data.");
+
+  const wanted = request.imageCount ?? 1;
+  const artifacts: Extract<ImageProviderArtifact, { source: "base64" }>[] = [];
+  const responses: any[] = [];
+  // Some servers make one picture for each request, whatever number was asked for. The missing ones are asked for again.
+  while (artifacts.length < wanted) {
+    const missing = wanted - artifacts.length;
+    const data = await send(missing);
+    const images: any[] = Array.isArray(data.data) ? data.data.slice(0, missing) : [];
+    if (!images.length) throw new Error("The image provider response did not contain image data.");
+    artifacts.push(...images.map((image) => returnedImage(image, request.outputFormat)));
+    responses.push(data);
+  }
+  const [data] = responses, first = artifacts[0]!;
   return {
     base64: first.base64,
     mimeType: first.mimeType,
     artifacts,
-    responseId: String(data.id || images[0]?.id || ""),
-    usage: typeof data.usage === "object" && data.usage ? data.usage : {},
-    reportedCost: reportedProviderCost(data.usage),
+    responseId: String(data.id || data.data[0]?.id || ""),
+    ...combinedUsage(responses.map(({ usage }) => usage && typeof usage === "object" ? usage : {})),
     rawMetadata: { created: data.created || null, provider: data.provider || "" }
   };
 }

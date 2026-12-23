@@ -41,6 +41,8 @@ Enter the address with the port, such as `http://192.0.2.10:8080/v1`. Nexus call
 - The model list shows the models whose row names `image` as a capability or output. mlx-serve reports this for every image model, loaded or not.
 - mlx-serve draws `1024x1024` when it gets no size, and uses the nearest size a model supports. A large size can need more memory than is free. Choose a smaller one if the picture fails.
 - Some servers, mlx-serve among them, return PNG whatever file format was requested. Nexus reads the type from the picture itself.
+- mlx-serve makes one picture for each request. When a campaign asks for two pictures per segment, Nexus sends a second request for the missing one, so the pictures take twice as long.
+- Nexus sends a random `seed` with each request, except to GPT Image models and OpenRouter. Without it, mlx-serve draws the same picture whenever the prompt is the same.
 
 ### llama-swap
 

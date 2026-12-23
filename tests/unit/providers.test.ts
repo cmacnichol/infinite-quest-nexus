@@ -1031,7 +1031,7 @@ describe("text provider adapters", () => {
         size: "1024x1024",
         quality: "high",
         output_format: "png",
-        ...(legacy ? { response_format: "b64_json" } : {})
+        ...(legacy ? { response_format: "b64_json", seed: expect.any(Number) } : {})
       });
       return new Response(JSON.stringify({ id: "image-1", data: [{ b64_json: "aW1hZ2U=" }], usage: { cost: 0.04 } }), { status: 200 });
     });
@@ -1077,6 +1077,45 @@ describe("text provider adapters", () => {
     await callImageProvider({ ...profile, providerType: "openai_compatible", model }, {
       prompt: "A harbor.", aspectRatio: "1:1", size, quality: "medium", outputFormat: "webp"
     }, createTestProviderTransport(fetcher as typeof fetch));
+  });
+
+  it("asks again when a server makes one picture for each request, each time with another seed", async () => {
+    // mlx-serve ignores `n`, and uses the same seed whenever none is sent.
+    const requests: { n: number; seed: number }[] = [];
+    const costs = [0.1, 0.2];
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ created: requests.length, data: [{ b64_json: `cGljdHVyZS0${requests.length}` }], usage: { images: 1, cost: costs[requests.length - 1], details: { steps: 4 } } });
+    });
+    const result = await callImageProvider({ ...profile, providerType: "openai_compatible", model: "Qwen-Image-2.1-Turbo" }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "1024x1024", quality: "auto", outputFormat: "png", imageCount: 2
+    }, createTestProviderTransport(fetcher as typeof fetch));
+    expect(requests.map(({ n }) => n)).toEqual([2, 1]);
+    expect(requests[0]!.seed).not.toBe(requests[1]!.seed);
+    expect(result.artifacts).toEqual([1, 2].map((number) => ({ source: "base64", base64: `cGljdHVyZS0${number}`, mimeType: "image/png" })));
+    expect(result.usage).toEqual({ images: 2, cost: expect.closeTo(0.3), details: { steps: 8 } });
+    expect(result.reportedCost).toEqual({ amount: "0.3", currency: "USD" });
+  });
+
+  it("asks once when both pictures come together, and leaves out what was not asked for", async () => {
+    const fetcher = vi.fn(async () => Response.json({ data: ["YQ==", "Yg==", "Yw=="].map((b64_json) => ({ b64_json })), usage: { cost: 0.08 } }));
+    const result = await callImageProvider({ ...profile, providerType: "openai_compatible", model: "gpt-image-2.6-flare" }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "1024x1024", quality: "auto", outputFormat: "png", imageCount: 2
+    }, createTestProviderTransport(fetcher as typeof fetch));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result.artifacts.map((artifact) => artifact.source === "base64" && artifact.base64)).toEqual(["YQ==", "Yg=="]);
+    expect(result.reportedCost).toEqual({ amount: "0.08", currency: "USD" });
+  });
+
+  it("does not name a cost when only one of two requests reported it, and gives up when a picture never comes", async () => {
+    const answers = [{ data: [{ b64_json: "YQ==" }], usage: { cost: 0.1 } }, { data: [{ b64_json: "Yg==" }] }, { data: [{ b64_json: "YQ==" }] }, { data: [] }];
+    const transport = createTestProviderTransport((async () => Response.json(answers.shift())) as typeof fetch);
+    const draw = () => callImageProvider({ ...profile, providerType: "openai_compatible", model: "house-renderer" }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "1024x1024", quality: "auto", outputFormat: "png", imageCount: 2
+    }, transport);
+    expect((await draw()).reportedCost).toBeNull();
+    await expect(draw()).rejects.toThrow("did not contain image data");
+    expect(answers).toEqual([]);
   });
 
   it.each(["gpt-image-2.6-flare", "FLUX.2-klein-4B-4bit"])("leaves the size out when the provider chooses it (%s)", async (model) => {

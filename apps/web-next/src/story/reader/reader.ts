@@ -38,8 +38,10 @@ export interface ReaderState {
 export interface StoryReader {
   readonly composerRoot: HTMLElement;
   readonly preview: HTMLElement;
+  readonly recovery: HTMLElement;
   update(state: ReaderState): void;
   scenes(): readonly HTMLElement[];
+  /** Where a turn is on the page. While it is written again, that is its new text. */
   scene(turnNumber: number): HTMLElement | null;
   inset(): number;
   flush(): void;
@@ -168,6 +170,7 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
   return {
     composerRoot,
     preview: preview.element,
+    recovery: recovery.element,
     update(state) {
       if (state.bar) {
         bar.update(state.bar);
@@ -185,8 +188,11 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
       earlier.hidden = state.earlierThan === null;
       composerRoot.hidden = !state.composerVisible;
     },
-    scenes: () => order.map((id) => shown.get(id)!.element),
-    scene: (turnNumber) => [...shown.values()].find(({ element }) => element.dataset.turnNumber === String(turnNumber))?.element ?? null,
+    scenes: () => order.map((id) => shown.get(id)!.element).filter((element) => !element.hidden),
+    scene(turnNumber) {
+      const found = [...shown.values()].find(({ element }) => element.dataset.turnNumber === String(turnNumber))?.element;
+      return found?.hidden ? preview.element : found ?? null;
+    },
     inset: () => bar.element.parentElement ? bar.inset() : 0,
     flush: preview.flush,
     async settled() {

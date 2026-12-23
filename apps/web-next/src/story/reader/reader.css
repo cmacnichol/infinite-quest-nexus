@@ -71,7 +71,8 @@
 }
 
 .story-page > * { grid-column: 1; min-width: 0; }
-.story-page [hidden] { display: none; }
+/* Also where a column of pictures gives the element a layout of its own. */
+.story-page [hidden] { display: none !important; }
 
 /* Text to read */
 .story-prose {
@@ -239,6 +240,8 @@
 
 /* The turn that is being written, and what needs a decision */
 .story-generation-preview { margin-block-start: 1.5rem; padding-block-start: 0.5rem; border-top: 1px solid var(--accent); }
+/* It stands alone while the only turn on the page is written again, so there is nothing to divide it from. */
+.story-scenes:has(> [hidden]:only-child) ~ .story-generation-preview { margin-block-start: 0; border-top: 0; }
 
 .story-generation-head {
   display: flex;

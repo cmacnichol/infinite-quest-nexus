@@ -44,6 +44,25 @@ export function reportedProviderCost(usage: unknown): ReportedProviderCost | nul
   return { amount, currency };
 }
 
+function added(left: unknown, right: unknown): unknown {
+  if (typeof left === "number" && typeof right === "number") return left + right;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object" || Array.isArray(left) || Array.isArray(right)) return left ?? right;
+  const sum: Record<string, unknown> = { ...left };
+  for (const [key, value] of Object.entries(right)) sum[key] = added(sum[key], value);
+  return sum;
+}
+
+/** The usage and the cost of several requests that did one piece of work. The cost is only known when each of them reported one. */
+export function combinedUsage(parts: readonly unknown[]): { usage: Record<string, unknown>; reportedCost: ReportedProviderCost | null } {
+  const usage = parts.reduce(added, {}) as Record<string, unknown>;
+  const costs = parts.map(reportedProviderCost);
+  const first = costs[0] ?? null;
+  if (costs.length === 1 || first === null) return { usage, reportedCost: first };
+  if (costs.some((cost) => cost?.currency !== first.currency)) return { usage, reportedCost: null };
+  const amount = providerCostAmount(Number(costs.reduce((sum, cost) => sum + Number(cost!.amount), 0).toFixed(12)));
+  return { usage, reportedCost: amount === null ? null : { amount, currency: first.currency } };
+}
+
 /**
  * The cache counts every adapter records, in the same shape for every provider type. `inputTokens` beside them is
  * always the whole prompt: tokens read from the cache, tokens written to it, and the rest. `cachedInputTokens` is

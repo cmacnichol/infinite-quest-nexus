@@ -14,6 +14,8 @@ export interface SceneState {
   readonly titled: boolean;
   /** A turn is being written, so nothing that changes the story is offered. */
   readonly locked: boolean;
+  /** A new version of this turn is being written and shown instead. */
+  readonly rewriting: boolean;
   readonly illustrations: Readonly<StoryIllustrationState>;
   readonly picturesVisible: boolean;
 }
@@ -82,6 +84,7 @@ export function mountScene(document: Document, actions: SceneActions): Scene {
     update(state) {
       const { turn, latest, titled, locked, illustrations } = state;
       turnId = turn.id;
+      element.hidden = state.rewriting;
       element.dataset.turnId = turn.id;
       element.dataset.turnNumber = String(turn.turnNumber);
       setText(title, `Turn ${turn.turnNumber}`);

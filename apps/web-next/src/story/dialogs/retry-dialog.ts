@@ -32,7 +32,7 @@ export function openRetryDialog(slot: HTMLElement, opener: HTMLElement | null, o
   const turnLength = mountTurnLength(document, (profile) => { length = profile; updateLength(); });
   const updateLength = () => turnLength.update({ campaignDefault: options.campaignLength, override: length, disabled: action.disabled });
   updateLength();
-  dialog.body.append(make(document, "p", "", `The turn is written again${options.leader ? ` for ${options.leader}` : ""}. It stays as it is until the new version is finished.`), action, turnLength.element);
+  dialog.body.append(make(document, "p", "", `The turn is written again${options.leader ? ` for ${options.leader}` : ""}. The new version takes the place of the old one. If you cancel or it cannot be finished, the old one comes back.`), action, turnLength.element);
   const submit = actionButton(document, "regenerate-turn", "Regenerate turn", "primary");
   dialog.footer.append(submit);
 

@@ -759,6 +759,19 @@ export async function runImageJob(
   return runImageJobThroughPorts(pool, workerId, leaseSeconds, ports, publication);
 }
 
+/** A slow provider can need more time than one lease lasts. Without this its picture would be thrown away and made again. */
+async function keepingImageLease<T>(pool: DatabasePool, jobId: string, workerId: string, leaseSeconds: number, work: () => Promise<T>): Promise<T> {
+  const timer = setInterval(() => {
+    // A renewal that fails is tried again before the lease ends. A lease that was lost stays lost.
+    void pool.query(
+      `UPDATE image_jobs SET lease_expires_at = now() + ($3::text || ' seconds')::interval
+        WHERE id = $1 AND lease_owner = $2 AND status = 'generating' AND lease_expires_at > clock_timestamp()`,
+      [jobId, workerId, leaseSeconds]
+    ).catch(() => undefined);
+  }, leaseSeconds * 1_000 / 3);
+  try { return await work(); } finally { clearInterval(timer); }
+}
+
 /** Executes the image lane only through the injected illustration/provider ports. */
 async function runImageJobThroughPorts(
   pool: DatabasePool,
@@ -792,7 +805,7 @@ async function runImageJobThroughPorts(
         permanent: true
       });
     }
-    const result = await ports.imageProvider.executeImage({
+    const result = await keepingImageLease(pool, job.id, workerId, leaseSeconds, () => ports.imageProvider.executeImage({
       ownerUserId: job.owner_user_id,
       jobId: job.id,
       providerProfileId: job.provider_profile_id,
@@ -807,7 +820,7 @@ async function runImageJobThroughPorts(
       outputFormat: job.output_format,
       negativePrompt: job.negative_prompt,
       remoteJobId: job.remote_job_id
-    });
+    }));
     if (result.status === "pending") {
       await persistPendingPortImageJob(pool, job, workerId, result);
       return true;
