@@ -8,7 +8,7 @@ const campaign = (id: string, updatedAt: string, changes: object = {}) => ({
 }) as unknown as CampaignSummary;
 const newest = campaign("new", "2026-12-20T10:00:00.000Z"), older = campaign("old", "2026-12-01T10:00:00.000Z"), archived = campaign("gone", "2026-12-22T10:00:00.000Z", { status: "archived" });
 const world = { id: "world-1", title: "Glass Harbor", status: "active", imageUrl: "/api/v1/assets/harbor", latestVersionId: "version-1", latestVersionNumber: 2 };
-const figures = { worlds: { available: 4, published: 3 }, campaigns: { open: 2, total: 3 }, turns: { accepted: 1240 }, providerCosts: { hasReportedCosts: true, totals: [{ currency: "USD", amount: "1.25" }, { currency: "USD", amount: 0.5 }] } };
+const figures = { worlds: { available: 4, published: 3 }, campaigns: { open: 2, archived: 1, total: 3 }, turns: { accepted: 1240 }, providerCosts: { hasReportedCosts: true, totals: [{ currency: "USD", amount: "1.25" }, { currency: "USD", amount: 0.5 }] } };
 
 async function openHome(changes: Partial<Record<keyof HomePorts, unknown>> = {}) {
   const { document, window } = parseHTML("<html><body><div id=app></div></body></html>");
@@ -95,11 +95,12 @@ describe("Home", () => {
   it("adds up the whole library", async () => {
     const page = await openHome();
     expect([...page.figures().querySelectorAll("dl > div")].map((item) => [...item.children].map((part) => part.textContent))).toEqual([
-      ["Worlds", "4", "3 published"], ["Campaigns", "2", "3 campaigns with the archived ones"], ["Accepted turns", (1240).toLocaleString(), "in all campaigns"], ["Reported costs", expect.stringContaining("1.75"), "from providers that report prices"]
+      ["Worlds", "4", "3 published"], ["Campaigns", "2", "1 archived"], ["Accepted turns", (1240).toLocaleString(), "in all campaigns"], ["Reported costs", expect.stringContaining("1.75"), "from providers that report prices"]
     ]);
     page.mounted.dispose();
     const free = await openHome({ figures: async () => ({ providerCosts: { hasReportedCosts: false, totals: [] } }) });
     expect(free.figures().textContent).toContain("Reported costsNone");
+    expect(free.figures().textContent).toContain("Campaigns0none archived");
     free.mounted.dispose();
   });
 

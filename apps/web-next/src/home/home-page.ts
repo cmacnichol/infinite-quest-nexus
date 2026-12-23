@@ -22,7 +22,7 @@ const RECENT = 5, HINT_WAIT_MS = 3000;
 /** What all of the player's worlds and campaigns add up to. */
 export interface LibraryFigures {
   readonly worlds?: Readonly<{ available?: number; published?: number; total?: number }>;
-  readonly campaigns?: Readonly<{ open?: number; total?: number }>;
+  readonly campaigns?: Readonly<{ open?: number; archived?: number; total?: number }>;
   readonly turns?: Readonly<{ accepted?: number }>;
   readonly providerCosts?: Readonly<{ hasReportedCosts?: boolean; totals?: readonly Readonly<{ currency: string; amount: string | number }>[] }>;
 }
@@ -144,7 +144,7 @@ export function mountHomePage(root: HTMLElement, options: Partial<HomePorts> = {
     for (const { currency, amount } of providerCosts?.hasReportedCosts === false ? [] : providerCosts?.totals ?? []) costs.set(currency, (costs.get(currency) ?? 0) + Number(amount));
     for (const [label, value, more] of [
       ["Worlds", (library?.available ?? 0).toLocaleString(), `${(library?.published ?? 0).toLocaleString()} published`],
-      ["Campaigns", (stories?.open ?? 0).toLocaleString(), `${count(stories?.total, "campaign", "campaigns")} with the archived ones`],
+      ["Campaigns", (stories?.open ?? 0).toLocaleString(), `${stories?.archived ? stories.archived.toLocaleString() : "none"} archived`],
       ["Accepted turns", (turns?.accepted ?? 0).toLocaleString(), "in all campaigns"],
       ["Reported costs", costs.size ? [...costs].map(([currency, amount]) => formatCost(amount, currency)).join(", ") : "None", "from providers that report prices"]
     ] as const) {

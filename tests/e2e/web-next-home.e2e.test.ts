@@ -5,7 +5,7 @@ import { webNextStory } from "./helpers/web-next-story.js";
 
 test.use({ baseURL: `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}` });
 const evidence = "test-results/review-assets/web-next-home-and-settings";
-const figures = { worlds: { available: 2, published: 2, total: 2 }, campaigns: { open: 3, total: 4 }, turns: { accepted: 1284 }, providerCosts: { hasReportedCosts: true, totals: [{ currency: "USD", amount: "14.2071" }] } };
+const figures = { worlds: { available: 2, published: 2, total: 2 }, campaigns: { open: 3, archived: 1, total: 4 }, turns: { accepted: 1284 }, providerCosts: { hasReportedCosts: true, totals: [{ currency: "USD", amount: "14.2071" }] } };
 
 async function open(page: Page, options: Parameters<typeof legacyUiFixture>[0] = { turnCount: 3, worldCount: 2, campaignCount: 3 }) {
   const fixture = legacyUiFixture(options), errors: string[] = [];
@@ -36,6 +36,7 @@ for (const width of [1280, 390]) test(`Home continues the story that was read la
   await expect(next(page).getByRole("heading")).toHaveText(first!.title);
   await expect(recent(page).getByRole("link", { name: second!.title, exact: true })).toBeVisible();
   await expect(page.locator(".home-figures")).toContainText("1,284");
+  await expect(page.locator(".home-figures")).toContainText("1 archived");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureEvidence(page, { path: `${evidence}/home-${width}.png`, fullPage: true });
 
