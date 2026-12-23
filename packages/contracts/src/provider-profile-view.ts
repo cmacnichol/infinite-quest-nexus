@@ -37,6 +37,15 @@ export function modelAdvisories(model: ModelAdvisories): ModelAdvisories {
   };
 }
 
+/** Why the server did not reach a provider when it asked for the models. None of them repeats the address or the list of allowed ones. */
+export const PROVIDER_CONNECTION_MESSAGES = {
+  provider_address_not_allowed: "This installation may not connect to that address. Add its host name or IP address to PROVIDER_NETWORK_ALLOWLIST and restart Nexus.",
+  provider_host_not_found: "The server does not know that host name. Check it, or use the IP address.",
+  provider_unreachable: "The server could not connect to that address. Check the address and the port, and that the provider is running and accepts connections from other computers.",
+  provider_no_answer: "The provider did not answer in time."
+} as const;
+export type ProviderConnectionProblem = keyof typeof PROVIDER_CONNECTION_MESSAGES;
+
 export const CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY = Object.freeze({
   schemaVersion: "story-native-v1",
   schemaHash: "10765575fa1c47721ba4f72f81d918edc2dbf6df288e952f84ae4f485bcc55d7"

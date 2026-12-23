@@ -93,6 +93,24 @@
           <wa-button id="loadMoreProviderPresets" variant="neutral" appearance="outlined" hidden>Load more</wa-button>
         </div>
       </fieldset>
+      <fieldset id="providerImageSettings" hidden>
+        <legend>Picture settings</legend>
+        <p class="provider-note">A campaign starts with these. Once it has saved its own picture settings, it keeps them when you change the ones here.</p>
+        <div class="provider-fields">
+          <div id="providerImageSize"></div>
+          <wa-select id="providerImageQuality" label="Quality" value="auto">
+            <wa-option value="auto">Automatic</wa-option>
+            <wa-option value="low">Low</wa-option>
+            <wa-option value="medium">Medium</wa-option>
+            <wa-option value="high">High</wa-option>
+          </wa-select>
+          <wa-select id="providerImageFormat" label="File format" value="png">
+            <wa-option value="png">PNG</wa-option>
+            <wa-option value="jpeg">JPEG</wa-option>
+            <wa-option value="webp">WebP</wa-option>
+          </wa-select>
+        </div>
+      </fieldset>
       <details id="providerAdvancedSettings" class="provider-details">
         <summary>Advanced model and provider settings</summary>
         <div class="provider-advanced-fields">

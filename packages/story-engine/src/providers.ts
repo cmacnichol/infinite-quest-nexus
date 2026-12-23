@@ -3,6 +3,7 @@ import type { ProviderType } from "../../contracts/src/generation.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
 import { logger } from "../../logger/src/index.js";
 import { ProviderDestinationNotAllowedError } from "../../security/src/provider-network-policy.js";
+import { imageSizeProblem, isGptImageModel } from "../../contracts/src/image-settings.js";
 import type { PreparedProviderRequest, ProviderOutputBudget } from "./provider-request.js";
 import {
   ProviderHttpError,
@@ -20,6 +21,7 @@ import {
 } from "./provider-http.js";
 import { discoverModels, ensureLmStudioModelLoaded, inventoryItems, inventoryRows } from "./provider-inventory.js";
 import { advertisedOutput } from "./model-outputs.js";
+import { openAiModelRows } from "./providers/text/openai-responses-models.js";
 import { MAX_IMAGE_PROVIDER_RESPONSE_BYTES, ProviderResponseTooLargeError } from "./provider-response.js";
 import {
   configureDefaultProviderTransport,
@@ -637,38 +639,22 @@ export async function callEmbeddingProvider(
   return { ...billing, embeddings, model: String(data.model || profile.model) };
 }
 
-// Keep compatible servers that expose older GPT Image IDs on the GPT Image wire, too.
-const FIXED_SIZE_GPT_IMAGE_MODELS = new Set([
-  "gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5", "gpt-image-1.5-2025-12-16", "chatgpt-image-latest"
-]);
-const CUSTOM_SIZE_GPT_IMAGE_MODELS = new Set([
-  "gpt-image-2", "gpt-image-2-2026-04-21",
-  "gpt-image-2.5-sunburst", "gpt-image-2.5-sunburst-2026-09-08", "gpt-image-2.5-flare", "gpt-image-2.5-flare-2026-09-08",
-  "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"
-]);
-
-function validCustomImageSize(size: string): boolean {
-  const dimensions = /^([1-9]\d{2,3})x([1-9]\d{2,3})$/.exec(size);
-  if (!dimensions) return false;
-  const width = Number(dimensions[1]), height = Number(dimensions[2]);
-  const pixels = width * height;
-  return width % 16 === 0 && height % 16 === 0 && Math.max(width, height) <= 3840
-    && Math.max(width, height) <= 3 * Math.min(width, height) && pixels >= 655_360 && pixels <= 8_294_400;
-}
-
 function imageRequestOptions(profile: TextProviderProfile, request: ImageProviderRequest) {
   if (profile.providerType === "openrouter") return { aspect_ratio: request.aspectRatio };
-  const customSize = CUSTOM_SIZE_GPT_IMAGE_MODELS.has(profile.model);
-  if (profile.providerType !== "openai_compatible" || (!customSize && !FIXED_SIZE_GPT_IMAGE_MODELS.has(profile.model))) {
-    return { response_format: "b64_json" };
-  }
-  const validSize = customSize ? validCustomImageSize(request.size)
-    : ["1024x1024", "1536x1024", "1024x1536"].includes(request.size);
-  if (!validSize) throw new Error("Unsupported GPT Image size for the selected model.");
+  if (profile.providerType !== "openai_compatible" || !isGptImageModel(profile.model)) return { response_format: "b64_json" };
+  const sizeProblem = imageSizeProblem(profile.model, request.size);
+  if (sizeProblem) throw new Error(`Unsupported GPT Image size. ${sizeProblem}`);
   if (!["auto", "low", "medium", "high"].includes(request.quality)) throw new Error("Unsupported GPT Image quality.");
   if (!["png", "jpeg", "webp"].includes(request.outputFormat)) throw new Error("Unsupported GPT Image raster format.");
   // GPT Image always returns base64 and refuses the legacy response_format option.
   return {};
+}
+
+function signedMediaType(base64: string): ImageProviderResult["mimeType"] | null {
+  const start = Buffer.from(base64.slice(0, 16), "base64").toString("latin1");
+  if (start.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
+  if (start.startsWith("\xff\xd8\xff")) return "image/jpeg";
+  return start.startsWith("RIFF") && start.endsWith("WEBP") ? "image/webp" : null;
 }
 
 export async function callImageProvider(
@@ -686,7 +672,8 @@ export async function callImageProvider(
     model: profile.model,
     prompt: negativePrompt ? `${request.prompt}\n\nAvoid: ${negativePrompt}.` : request.prompt,
     n: request.imageCount ?? 1,
-    size: request.size,
+    // Without a size the provider chooses one. Not every compatible server knows the word "auto".
+    ...(request.size === "auto" ? {} : { size: request.size }),
     quality: request.quality,
     output_format: request.outputFormat,
     ...imageRequestOptions(profile, request)
@@ -703,7 +690,8 @@ export async function callImageProvider(
       if (image?.url) throw new Error("The image provider returned only a temporary URL. Configure it to return base64 image data so Nexus can persist the asset safely.");
       throw new Error("The image provider response did not contain base64 image data.");
     }
-    const mediaType = String(image?.media_type || `image/${request.outputFormat === "jpeg" ? "jpeg" : request.outputFormat}`).toLowerCase();
+    // A server may return PNG whatever was asked for. The picture itself says so, when the response does not.
+    const mediaType = String(image?.media_type || signedMediaType(base64) || `image/${request.outputFormat}`).toLowerCase();
     if (!(["image/png", "image/jpeg", "image/webp"] as const).includes(mediaType as "image/png" | "image/jpeg" | "image/webp")) {
       throw new Error(`The image provider returned unsupported media type '${mediaType}'.`);
     }
@@ -994,7 +982,7 @@ function pricingEntries(value: unknown, provider?: string): Array<{ billable: st
 }
 
 
-const IMAGE_GENERATION_PATTERN = /(?:^|[^a-z])(?:image(?:[-_ ]generation)?|text[-_ ]to[-_ ]image|diffusion|stable[-_ ]diffusion|sdxl|flux|dall[-_ ]?e|gpt[-_ ]image|imagen|ideogram|seedream|qwen[-_ ]image|recraft|hidream)(?:$|[^a-z])/i;
+const IMAGE_GENERATION_PATTERN = /(?:^|[^a-z])(?:image(?:[-_ ]generation)?|text[-_ ]to[-_ ]image|diffusion|stable[-_ ]diffusion|sdxl|flux|dall[-_ ]?e|gpt[-_ ]image|imagen|ideogram|seedream|qwen[-_ ]image|recraft|hidream|krea|kolors|pixart|kandinsky|omnigen|cogview|hunyuan[-_ ]?image|mage[-_ ]flow)(?:$|[^a-z])/i;
 const NON_IMAGE_OUTPUT_PATTERN = /(?:^|[^a-z])(?:text|chat|completion|llm|language|embedding|rerank|audio|speech)(?:$|[^a-z])/i;
 
 function stringValues(value: unknown): string[] {
@@ -1034,9 +1022,9 @@ function imageInventoryRows(models: any[]): any[] {
     const identity = String(model?.id || model?.key || model?.name || model?.display_name || "");
     return { model, capability, nameMatch: capability === null && IMAGE_GENERATION_PATTERN.test(identity) };
   });
-  const hasUsableSignal = assessed.some(({ capability, nameMatch }) => capability !== null || nameMatch);
-  if (!hasUsableSignal) return models;
-  return assessed.filter(({ capability, nameMatch }) => capability === true || (capability === null && nameMatch)).map(({ model }) => model);
+  const imageModels = assessed.filter(({ capability, nameMatch }) => capability === true || nameMatch);
+  // Without a known image model, the ones that say nothing may be it. Only a model that says otherwise is left out.
+  return (imageModels.length ? imageModels : assessed.filter(({ capability }) => capability !== false)).map(({ model }) => model);
 }
 
 
@@ -1070,6 +1058,9 @@ export async function discoverImageModels(
     const url = "https://socket.sogni.ai/api/v1/models/list";
     const data = await checkedJson(await providerFetch(profile, "image model discovery", url, { headers: headers(profile, url) }, transport), profile, "image model discovery", url);
     return inventoryItems(inventoryRows(data).filter((model: any) => String(model?.media || "").toLowerCase() === "image"));
+  }
+  if (profile.providerType === "openai_compatible") {
+    return inventoryItems(imageInventoryRows(await openAiModelRows(profile, transport, "image model discovery")));
   }
   if (profile.providerType !== "openrouter") {
     const url = profile.providerType === "lmstudio"

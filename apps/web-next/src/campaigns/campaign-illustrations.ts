@@ -1,8 +1,9 @@
-import { illustrationConfigResponseSchema, illustrationConfigSchema, type IllustrationConfigResponse } from "@infinite-quest/contracts";
+import { illustrationConfigResponseSchema, illustrationConfigSchema, imageSizeProblem, providerImageDefaults, type IllustrationConfigResponse } from "@infinite-quest/contracts";
 import { campaignApi } from "../campaign-editor-api.js";
 import { block, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { createButton, createField, createSelect, focusWhenReady, type ButtonControl, type ChoiceOption } from "../ui/controls.js";
+import { createImageSizeField } from "../ui/image-size-field.js";
 import { loadPart } from "../ui/load-part.js";
 import { createSettingsForm, moreFields } from "../ui/settings-form.js";
 import { createModelField, providerChoices, type ProviderChoice } from "./provider-choices.js";
@@ -64,9 +65,8 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
   const model = createModelField(document, { label: "Image model", value: config.model, kind: "image", provider: () => providerInUse()?.id ?? null, load: ports.models, live: context.live });
   const artStyle = createField(document, "Art style", { value: config.artStyle, maxLength: 500, hint: "Added to every new picture." });
   const negativePrompt = createField(document, "Keep out of pictures", { value: config.negativePrompt, maxLength: 500, hint: "Only some image providers use this." });
-  const size = createField(document, "Size", { value: config.size, required: true, hint: "Width and height in pixels, such as 1024x1024." });
-  size.setAttribute("pattern", "\\d{2,5}x\\d{2,5}");
-  const aspectRatio = createField(document, "Aspect ratio", { value: config.aspectRatio, required: true, hint: "Such as 1:1 or 16:9." });
+  const size = createImageSizeField(document, "Size", config.size, "What a model can draw differs. Some servers use the nearest size they know.");
+  const aspectRatio = createField(document, "Aspect ratio", { value: config.aspectRatio, required: true, hint: "Such as 1:1 or 16:9. OpenRouter and Sogni go by it." });
   aspectRatio.setAttribute("pattern", "\\d{1,3}:\\d{1,3}");
   const quality = select("Quality", QUALITY, config.quality), format = select("File format", FORMATS, config.outputFormat);
   const words = number("Words per segment", config.segmentWordCount, 100, 5000, "A turn is divided into segments. Each one gets its own pictures.");
@@ -80,7 +80,7 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
     title: "Automatic pictures",
     submit: "Save picture settings",
     content: [source, provider, model.element, artStyle, negativePrompt,
-      moreFields(document, "Size, quality and prompt", size, aspectRatio, quality, format, words, count, prompt, attempts),
+      moreFields(document, "Size, quality and prompt", size.element, aspectRatio, quality, format, words, count, prompt, attempts),
       moreFields(document, "Pictures from the library", scope, confidence, repetition)],
     read: () => ({
       sourcePolicy: source.value ?? "off", providerProfileId: provider.value ?? "", model: model.field.value.trim(), artStyle: artStyle.value, negativePrompt: negativePrompt.value,
@@ -90,25 +90,40 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
     live: context.live,
     onChange: context.unsaved,
     async save(values) {
-      if (["generate_only", "library_then_generate"].includes(values.sourcePolicy) && !values.providerProfileId) throw new Error("Choose a provider for automatic pictures first.");
+      if (["generate_only", "library_then_generate"].includes(values.sourcePolicy)) {
+        if (!values.providerProfileId) throw new Error("Choose a provider for automatic pictures first.");
+        const problem = providerInUse()?.providerType === "openai_compatible" ? imageSizeProblem(values.model, values.size) : null;
+        if (problem) throw new Error(problem);
+      }
       // The refinement prompt has its own page. It is sent back as it was.
       const result = illustrationConfigSchema.safeParse({ ...values, providerProfileId: values.providerProfileId || null, refinementPrompt: config.refinementPrompt });
       if (!result.success) throw new Error(result.error.issues[0]!.message);
       await campaignApi.saveSettings(campaign.id, "illustrations", result.data, signal);
-      countIsSaved = true;
+      isSaved = true;
       return "Picture settings saved.";
     }
   });
-  let countIsSaved = config.updatedAt !== null, used = providerInUse()?.id;
-  /** Until these settings are saved once, the number of pictures is the one of the provider. */
-  const inheritCount = () => { if (!countIsSaved) pictures.inherit("imagesPerSegment", () => { count.value = providerInUse()?.configuration?.defaultImageCount === 2 ? "2" : "1"; }); };
+  let isSaved = config.updatedAt !== null, used = providerInUse()?.id;
+  /** Until these settings are saved once, the pictures are as the provider has them. The size of the provider can always be chosen. */
+  const useProviderSettings = () => {
+    const current = providerInUse(), settings = providerImageDefaults(current?.configuration);
+    size.providerSize(settings.size);
+    // A compatible server draws the size. It never gets an aspect ratio.
+    aspectRatio.hidden = current?.providerType === "openai_compatible";
+    if (isSaved) return;
+    pictures.inherit("imagesPerSegment", () => { count.value = current?.configuration?.defaultImageCount === 2 ? "2" : "1"; });
+    pictures.inherit("size", () => { size.value = settings.size ?? config.size; });
+    pictures.inherit("aspectRatio", () => { aspectRatio.value = settings.aspectRatio ?? config.aspectRatio; });
+    pictures.inherit("quality", () => { quality.value = settings.quality ?? config.quality; });
+    pictures.inherit("outputFormat", () => { format.value = settings.outputFormat ?? config.outputFormat; });
+  };
   function providerChanged(): void {
     if (used === providerInUse()?.id) return;
     used = providerInUse()?.id;
     model.providerChanged();
-    inheritCount();
+    useProviderSettings();
   }
-  inheritCount();
+  useProviderSettings();
   provider.addEventListener("change", providerChanged);
   const refinement = document.createElement("a");
   refinement.href = `${context.path("prompts")}${context.path("prompts").includes("?") ? "&" : "?"}prompt=illustration_refinement`;

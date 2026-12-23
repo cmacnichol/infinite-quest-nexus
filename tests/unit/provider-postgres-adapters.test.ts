@@ -382,10 +382,37 @@ describe("provider PostgreSQL adapter boundaries", () => {
       models: [{
         id: "openai/text-embedding-3-small",
         name: "Text Embedding 3 Small",
+        loaded: true,
         contextWindowTokens: 8_192
       }]
     });
     expect(health.recordHealth).toHaveBeenCalledWith(expect.objectContaining({ outcome: "healthy" }));
+  });
+
+  test("says why the server did not reach a provider, for every role and without the address", async () => {
+    const transport = { fetch: vi.fn(), validateSdkEndpoint: vi.fn(), close: vi.fn() };
+    const adapter = createRuntimeProviderAdapter({ database: { query: vi.fn() } as never, credentialSecret: "credential-encryption-secret", transport, health: { recordHealth: vi.fn() } });
+    const candidate = {
+      ownerUserId: "00000000-0000-4000-8000-000000000021", name: "Pictures", providerType: "openai_compatible" as const, baseUrl: "http://private-provider.test:8080/v1", defaultModel: "",
+      contextWindowTokens: 16_384, maxOutputTokens: 2_048, temperature: 0.5, requestTimeoutMs: 60_000, configuration: toSafeProviderConfiguration({}), enabled: true, isDefault: false
+    };
+    const refused = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED 10.1.2.3:8080"), { code: "ECONNREFUSED" }) });
+    const cases = [
+      [() => { throw new ProviderDestinationNotAllowedError("address"); }, "provider_address_not_allowed", /PROVIDER_NETWORK_ALLOWLIST/],
+      [() => { throw new ProviderDestinationNotAllowedError("dns"); }, "provider_host_not_found", /host name/],
+      [() => { throw refused; }, "provider_unreachable", /could not connect/],
+      [() => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); }, "provider_no_answer", /in time/]
+    ] as const;
+    for (const providerRole of ["image", "embedding", "text"] as const) {
+      for (const [answer, code, message] of cases) {
+        transport.fetch.mockImplementation(async () => answer());
+        const failure = await adapter.inventory.discoverCandidateModels({ ...candidate, providerRole }).catch((error: unknown) => error);
+        expect(failure).toMatchObject({ statusCode: 502, code, message: expect.stringMatching(message) });
+        expect(String(failure)).not.toMatch(/private-provider|10\.1\.2\.3/);
+      }
+      transport.fetch.mockImplementation(async () => Response.json({ error: { code: "invalid_api_key" } }, { status: 401 }));
+      await expect(adapter.inventory.discoverCandidateModels({ ...candidate, providerRole })).rejects.toMatchObject({ statusCode: 502, providerFailure: { rejection: { reason: "authentication" } } });
+    }
   });
 
   test("normalizes candidate inventory failures without exposing provider details", async () => {
@@ -423,7 +450,8 @@ describe("provider PostgreSQL adapter boundaries", () => {
       () => adapter.discoverCandidateModelsWithCredential(candidate, "bearer-token")
     ]) {
       await expect(inventoryCall()).rejects.toMatchObject({
-        message: "Provider model inventory is unavailable.",
+        message: expect.not.stringMatching(/secret|private-provider|bearer/),
+        code: "provider_unreachable",
         statusCode: 502
       });
     }

@@ -1079,6 +1079,31 @@ describe("text provider adapters", () => {
     }, createTestProviderTransport(fetcher as typeof fetch));
   });
 
+  it.each(["gpt-image-2.6-flare", "FLUX.2-klein-4B-4bit"])("leaves the size out when the provider chooses it (%s)", async (model) => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).not.toHaveProperty("size");
+      return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
+    });
+    await callImageProvider({ ...profile, providerType: "openai_compatible", model }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "auto", quality: "auto", outputFormat: "png"
+    }, createTestProviderTransport(fetcher as typeof fetch));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["image/png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1]],
+    ["image/jpeg", [0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1]],
+    ["image/webp", [0x52, 0x49, 0x46, 0x46, 8, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 1]]
+  ] as const)("takes the type %s from the picture, whatever format was asked for", async (mimeType, bytes) => {
+    const base64 = Buffer.from(bytes).toString("base64");
+    for (const outputFormat of ["png", "jpeg", "webp"] as const) {
+      const result = await callImageProvider({ ...profile, providerType: "openai_compatible", model: "FLUX.2-klein-4B-4bit" }, {
+        prompt: "A harbor.", aspectRatio: "1:1", size: "832x1216", quality: "auto", outputFormat
+      }, createTestProviderTransport((async () => Response.json({ created: 0, data: [{ b64_json: base64 }] })) as typeof fetch));
+      expect(result.mimeType).toBe(mimeType);
+    }
+  });
+
   it.each([
     [{ url: "https://images.test/temporary" }, /temporary URL/],
     [{ b64_json: "PHN2Zy8+", media_type: "image/svg+xml" }, /unsupported media type/]
@@ -1264,6 +1289,32 @@ describe("text provider adapters", () => {
       instanceId: "vendor/flux-image-v2",
       contextLength: 0
     }]);
+  });
+
+  it("lists the image models of a server that names what each model can do", async () => {
+    // The rows of mlx-serve: a loaded model has no `modality`, and a chat model that sees pictures is no image model.
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const row = (id: string, capabilities: string[], more: object = {}) => ({ id, object: "model", owned_by: "mlx-serve", loaded: false, state: "unloaded", capabilities, ...more });
+    const transport = createTestProviderTransport(async () => Response.json({ object: "list", data: [
+      row("Qwen3.5-9B-4bit", ["chat", "tool_use", "streaming", "json_schema", "vision"], { input_modalities: ["text", "image"] }),
+      row("bge-small", ["embeddings"]),
+      row("FLUX.2-klein-4B-4bit", ["image"], { loaded: true, state: "ready", input_modalities: ["text"] }),
+      row("Krea-3-Turbo-8bit", ["image"], { modality: "image" }),
+      row("LTX-2.3", ["video"], { modality: "video" })
+    ] }));
+    expect((await discoverImageModels(target, transport)).map(({ id, loaded }) => [id, loaded]))
+      .toEqual([["FLUX.2-klein-4B-4bit", true], ["Krea-3-Turbo-8bit", false]]);
+  });
+
+  it("does not hide a model that says nothing because the others say that they write text", async () => {
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const transport = createTestProviderTransport(async () => Response.json({ data: [{ id: "writer", type: "llm" }, { id: "house-renderer" }] }));
+    expect((await discoverImageModels(target, transport)).map((model) => model.id)).toEqual(["house-renderer"]);
+  });
+
+  it.each([[403, "model_list_forbidden"], [404, "model_list_not_found"]])("says that the list of image models is missing (HTTP %i)", async (status, code) => {
+    const transport = createTestProviderTransport(async () => new Response("private", { status }));
+    await expect(discoverImageModels({ ...profile, providerType: "openai_compatible" }, transport)).rejects.toMatchObject({ code });
   });
 
   it("preserves opaque compatible inventories when the endpoint exposes no capability signal", async () => {

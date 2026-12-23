@@ -494,6 +494,62 @@ describe("campaign illustrations", () => {
     expect([...page.root.querySelectorAll("#campaign-section a")].map((link) => link.getAttribute("href"))).toEqual(["/app/campaigns/campaign-1/prompts?prompt=illustration_refinement"]);
     page.mounted.dispose();
   });
+
+  const wide = profile("66666666-6666-4666-8666-666666666666", "Wide", "image", { isDefault: true, configuration: { defaultWidth: 832, defaultHeight: 1216, defaultQuality: "high", defaultOutputFormat: "webp" } });
+  const plain = profile("77777777-7777-4777-8777-777777777777", "Plain", "image", { providerType: "openrouter" });
+  const choices = (select: Element) => [...select.querySelectorAll("wa-option")].map((option) => `${option.getAttribute("value")}: ${option.textContent}`);
+
+  it("starts with the size, quality and format of the provider, until its own are saved", async () => {
+    const page = await openSection("illustrations", { "GET /api/v1/providers": { providers: [wide, plain] }, "GET /illustration-config": { ...stored, sourcePolicy: "off", providerProfileId: null, updatedAt: null }, "PUT /illustration-config": (body: unknown) => body });
+    await page.loaded('[data-setting="picture-source"]');
+    const size = page.field("Size"), provider = page.find('[data-setting="segment-provider"]')!;
+    expect([size.value, page.field("Quality").value, page.field("File format").value]).toEqual(["832x1216", "high", "webp"]);
+    expect(choices(size)[0]).toBe("832x1216: 832 × 1216 (set on the provider)");
+    expect(page.field("Aspect ratio").hidden).toBe(true);
+    expect(page.button("Save picture settings").disabled).toBe(true);
+    page.set(provider, plain.id);
+    expect([size.value, page.field("Quality").value, page.field("File format").value]).toEqual(["1024x1024", "auto", "png"]);
+    expect(page.field("Aspect ratio").hidden).toBe(false);
+    page.set(size, "1536x1024");
+    page.set(provider, wide.id);
+    expect([size.value, page.field("Quality").value]).toEqual(["1536x1024", "high"]);
+    page.submit(size);
+    await page.says("Picture settings saved.");
+    expect(page.requests[0]).toMatchObject({ body: { size: "1536x1024", quality: "high", outputFormat: "webp" } });
+    page.set(provider, "");
+    expect(size.value).toBe("1536x1024");
+    page.mounted.dispose();
+  });
+
+  it("keeps a saved size, offers the one of the provider, and takes any other", async () => {
+    const page = await openSection("illustrations", { "GET /api/v1/providers": { providers: [wide] }, "GET /illustration-config": { ...stored, providerProfileId: wide.id, size: "640x960" }, "PUT /illustration-config": (body: unknown) => body });
+    await page.loaded('[data-setting="picture-source"]');
+    const size = page.field("Size"), width = page.field("Width in pixels"), height = page.field("Height in pixels"), edges = page.find(".image-size-edges")!;
+    expect([size.value, width.value, height.value, edges.hidden, width.disabled]).toEqual(["custom", "640", "960", false, false]);
+    page.set(size, "832x1216");
+    expect([edges.hidden, width.disabled]).toEqual([true, true]);
+    page.set(size, "custom");
+    expect([width.value, height.value]).toEqual(["832", "1216"]);
+    page.set(width, "1216");
+    page.submit(size);
+    await page.says("Picture settings saved.");
+    expect(page.requests[0]).toMatchObject({ body: { size: "1216x1216" } });
+    page.set(size, "auto");
+    page.submit(size);
+    await vi.waitFor(() => expect(page.requests[1]).toMatchObject({ body: { size: "auto" } }));
+    page.mounted.dispose();
+  });
+
+  it("says when a GPT Image model cannot draw the size", async () => {
+    const page = await openSection("illustrations", { "GET /api/v1/providers": { providers: [wide] }, "GET /illustration-config": { ...stored, providerProfileId: wide.id, model: "gpt-image-1" }, "PUT /illustration-config": (body: unknown) => body });
+    const source = await page.loaded('[data-setting="picture-source"]');
+    page.set(source, "generate_only");
+    page.set(page.field("Size"), "832x1216");
+    page.submit(source);
+    await page.says("gpt-image-1 makes pictures of 1024x1024, 1536x1024 or 1024x1536 only.");
+    expect(page.requests).toEqual([]);
+    page.mounted.dispose();
+  });
 });
 
 describe("web-next campaign editor API", () => {

@@ -388,6 +388,64 @@ test("changing provider destinations clears credentials and previously discovere
   expect(discoveries[3]?.providerRole).toBe("embedding");
   expect(discoveries[3]).not.toHaveProperty("apiKey");
 });
+for (const [width,label] of [[1280,"desktop"],[390,"phone"]] as const) {
+  test(`an image profile on ${label} says why it has no models, and keeps the picture size`, async ({page}) => {
+    await page.setViewportSize({width,height:900});
+    const {writes} = await api(page);
+    let reached = false;
+    await page.route("**/api/v1/providers/discover-models", route => reached
+      ? route.fulfill({json:{models:[{id:"FLUX.2-klein-4B-4bit",displayName:"FLUX.2-klein-4B-4bit",loaded:true,contextLength:0},{id:"Krea-3-Turbo-8bit",displayName:"Krea-3-Turbo-8bit",loaded:false,contextLength:0}]}})
+      : route.fulfill({status:502,json:{error:"ProviderModelInventoryError",code:"provider_address_not_allowed",message:"Server text",correlationId:"fixture",details:{}}}));
+    await page.goto(base + "/app/settings?section=providers");
+    await page.locator("#newProviderButton").click();
+    const note = page.locator("#providerRoleNote"), settings = page.locator("#providerImageSettings");
+    await chooseOption(page.locator("#providerType"), "openai");
+    await expect(note).toContainText("For pictures from OpenAI, choose OpenAI-compatible");
+    await expect(settings).toBeHidden();
+    await chooseOption(page.locator("#providerType"), "openai_compatible");
+    await chooseOption(page.locator("#providerRole"), "image");
+    await expect(settings).toBeVisible();
+    await page.locator("#providerName input").fill("Pictures");
+    await page.locator("#providerBaseUrl input").fill("http://pictures.fixture.invalid:8080/v1");
+    await page.locator("#providerDefaultModel").click();
+    const status = page.locator("#providerModelPickerStatus");
+    await expect(status).toContainText("PROVIDER_NETWORK_ALLOWLIST");
+    reached = true;
+    await page.locator("#refreshProviderModelDialog").click();
+    await expect(status).toContainText("2 model entries found.");
+    await expect(page.getByRole("button",{name:/FLUX.2-klein-4B-4bit.*\bActive/})).toBeVisible();
+    await expect(page.locator("#providerModelPickerList")).not.toContainText("context");
+    await page.getByRole("button",{name:/Krea-3-Turbo-8bit/}).click();
+
+    const size = page.locator('#providerImageSize wa-select'), wide = page.getByLabel("Width in pixels"), high = page.getByLabel("Height in pixels");
+    await expect(wide).toBeHidden();
+    await chooseOption(size, "custom");
+    await wide.fill("832");
+    await high.fill("1216");
+    await chooseOption(page.locator("#providerImageFormat"), "webp");
+    await settings.scrollIntoViewIfNeeded();
+    expect(await page.locator("#providerDialog").evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
+    await captureEvidence(page, {path:`${folder}/image-provider-${label}.png`});
+    await page.locator("#saveProvider").click();
+    await expect.poll(()=>writes.length).toBe(1);
+    expect(writes[0]).toMatchObject({providerRole:"image",defaultModel:"Krea-3-Turbo-8bit",configuration:{defaultWidth:832,defaultHeight:1216,defaultOutputFormat:"webp"}});
+    expect(writes[0]!.configuration).not.toHaveProperty("defaultQuality");
+
+    await page.locator("#providerProfileList").getByRole("button",{name:/Edit/}).click();
+    await expect(wide).toHaveValue("832");
+    await expect(high).toHaveValue("1216");
+    await selectCustomModel(page, "gpt-image-1");
+    await page.locator("#saveProvider").click();
+    await expect(settings).toContainText("gpt-image-1 makes pictures of 1024x1024, 1536x1024 or 1024x1536 only.");
+    expect(writes).toHaveLength(1);
+    await chooseOption(size, "auto");
+    await expect(settings).not.toContainText("makes pictures of");
+    await page.locator("#saveProvider").click();
+    await expect.poll(()=>writes.length).toBe(2);
+    expect(writes[1]!.configuration).toMatchObject({defaultSizePreset:"auto",defaultOutputFormat:"webp"});
+    expect(writes[1]!.configuration).not.toHaveProperty("defaultWidth");
+  });
+}
 test("prompt search and a delayed save keep the newer draft", async ({page}) => {
   await api(page);
   let release!: () => void;

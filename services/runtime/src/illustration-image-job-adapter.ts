@@ -7,6 +7,7 @@ import {
   type IllustrationRequest,
   type WorldCoverRequest
 } from "../../../packages/contracts/src/generation.js";
+import { DEFAULT_IMAGE_SIZE, providerImageDefaults } from "../../../packages/contracts/src/image-settings.js";
 import type {
   IllustrationImageExecutionResult,
   IllustrationWorkerPorts
@@ -112,7 +113,7 @@ function publicConfig(row?: IllustrationConfigRow) {
     repetitionWindow: row?.repetition_window ?? 5,
     providerProfileId: row?.provider_profile_id ?? null,
     model: row?.model ?? "",
-    size: row?.size ?? "1024x1024",
+    size: row?.size ?? DEFAULT_IMAGE_SIZE,
     aspectRatio: row?.aspect_ratio ?? "1:1",
     quality: row?.quality ?? "auto",
     outputFormat: row?.output_format ?? "png",
@@ -443,11 +444,13 @@ export async function enqueueIllustration(
     config.providerProfileId = resolution.status === "resolved" ? resolution.providerProfileId : "";
     config.model = resolution.status === "resolved" ? resolution.model : "";
     if (!config.providerProfileId || !config.model) throw Object.assign(new Error("Configure an image provider and model before requesting an illustration."), { statusCode: 409 });
-    const provider = await client.query(
-      `SELECT id FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_role = 'image' AND enabled = true`,
+    const provider = await client.query<{ configuration: unknown }>(
+      `SELECT configuration FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_role = 'image' AND enabled = true`,
       [config.providerProfileId, ownerUserId]
     );
     if (!provider.rows[0]) throw Object.assign(new Error("Enabled image provider profile not found."), { statusCode: 400 });
+    // Until the campaign saves its own picture settings, the ones of the provider apply.
+    if (!configResult.rows[0]) Object.assign(config, providerImageDefaults(provider.rows[0].configuration));
     const promptSnapshot = await providers.prompts.loadIllustrationPromptSnapshot({
       ownerUserId,
       campaignId: turn.campaign_id

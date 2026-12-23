@@ -2,8 +2,10 @@ import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/c
 import { providerTokenDefaults, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
+import { DEFAULT_IMAGE_SIZE, imageSizeConfiguration, imageSizeProblem, PROVIDER_CONNECTION_MESSAGES, providerImageDefaults } from "@infinite-quest/contracts";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { CONTROL_SELECTOR, createButton, createField, holdControls, setFieldError, setSelectOptions } from "../ui/controls.js";
+import { createImageSizeField } from "../ui/image-size-field.js";
 import "../ui/dialog.css";
 import "./provider-editor.css";
 import markup from "./provider-editor.html?raw";
@@ -14,6 +16,9 @@ export function mountProviderEditor(root, ports) {
   const signal = controller.signal;
   root.innerHTML = markup;
   const elements = Object.fromEntries([...root.querySelectorAll("[id]")].map(element => [element.id, element]));
+  const imageSize = createImageSizeField(document, "Image size", DEFAULT_IMAGE_SIZE, "What a model can draw differs. Some servers use the nearest size they know.");
+  elements.providerImageSize.append(imageSize.element);
+  for (const type of ["input", "change"]) imageSize.element.addEventListener(type, () => setFieldError(imageSize.select, ""));
   // A field that was never filled has the value null.
   for (const field of root.querySelectorAll("wa-input")) field.value ??= "";
   let providers = [];
@@ -342,7 +347,7 @@ export function mountProviderEditor(root, ports) {
       case "model_list_forbidden": return "Access to the model list is forbidden (HTTP 403).";
       case "model_list_not_found": return "The model list endpoint was not found (HTTP 404).";
       case "invalid_model_list": return "The provider returned an invalid model list.";
-      default: return "";
+      default: return PROVIDER_CONNECTION_MESSAGES[error?.domainCode] ?? "";
     }
   }
 
@@ -829,6 +834,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerPromptCacheLifetime.value = "1h";
     renderModelPrices({});
     applySogniConfiguration(SOGNI_DEFAULT_CONFIGURATION);
+    applyImageConfiguration({});
     elements.providerAdvancedSettings.open = false;
     elements.providerStreaming.checked = false;
     elements.providerEnabled.checked = true;
@@ -1019,7 +1025,8 @@ export function mountProviderEditor(root, ports) {
         ? "Illustration providers are independent from story text and use separate credentials."
         : elements.providerRole.value === "embedding"
           ? "Embedding providers index Chronicle memory and do not generate narration. Changing the model also updates campaigns that use it and indexes them again."
-          : "Story text providers generate narration.";
+          : "Story text providers generate narration."
+            + (elements.providerType.value === "openai" ? " For pictures from OpenAI, choose OpenAI-compatible with the base URL https://api.openai.com/v1." : "");
     elements.providerStreaming.disabled = sogni;
     if (sogni) elements.providerStreaming.checked = false;
     elements.providerTrackingConcurrency.hidden = elements.providerRole.value !== "text";
@@ -1031,6 +1038,11 @@ export function mountProviderEditor(root, ports) {
     syncTemperatureField();
     elements.providerChatSettings.hidden = !compatibleChat();
     if (illustration) clearResponseFormatCapability();
+    const imageSettings = hasImageSettings();
+    elements.providerImageSettings.hidden = !imageSettings;
+    for (const control of elements.providerImageSettings.querySelectorAll(CONTROL_SELECTOR)) control.disabled = !imageSettings;
+    // The width and the height stay out of use until another size is chosen.
+    if (imageSettings) imageSize.value = imageSize.value;
     elements.providerSogniSettings.hidden = !sogni;
     for (const control of elements.providerSogniSettings.querySelectorAll(CONTROL_SELECTOR)) control.disabled = !sogni;
     elements.providerSogniSdkSettings.hidden = !sogniSdk;
@@ -1045,6 +1057,31 @@ export function mountProviderEditor(root, ports) {
 
   function isIllustrationProviderForm() {
     return elements.providerRole.value === "image";
+  }
+
+  /** Sogni has its own settings, and OpenRouter goes by the aspect ratio of the campaign. */
+  function hasImageSettings() {
+    return isIllustrationProviderForm() && !["sogni", "sogni_sdk", "openrouter"].includes(elements.providerType.value);
+  }
+
+  function applyImageConfiguration(configuration) {
+    const saved = providerImageDefaults(configuration);
+    setFieldError(imageSize.select, "");
+    imageSize.value = saved.size ?? DEFAULT_IMAGE_SIZE;
+    elements.providerImageQuality.value = saved.quality ?? "auto";
+    elements.providerImageFormat.value = saved.outputFormat ?? "png";
+  }
+
+  /** The usual size, quality and format are stored as no value, so a profile saved without a change keeps its configuration. */
+  function withImageConfiguration(configuration) {
+    const { defaultSizePreset, defaultWidth, defaultHeight, defaultQuality, defaultOutputFormat, ...others } = configuration;
+    const quality = elements.providerImageQuality.value, format = elements.providerImageFormat.value;
+    return {
+      ...others,
+      ...imageSizeConfiguration(imageSize.value),
+      ...(quality === "auto" ? {} : { defaultQuality: quality }),
+      ...(format === "png" ? {} : { defaultOutputFormat: format })
+    };
   }
 
   function applySogniConfiguration(configuration = {}, providerType = elements.providerType.value) {
@@ -1118,6 +1155,7 @@ export function mountProviderEditor(root, ports) {
       delete configuration.textResponseFormatPolicy;
     }
     const providerType = elements.providerType.value;
+    if (hasImageSettings()) return withImageConfiguration(configuration);
     if (providerType !== "sogni" && providerType !== "sogni_sdk") return configuration;
     const common = {
       ...configuration,
@@ -1261,6 +1299,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";
     renderModelPrices(provider.configuration);
     applySogniConfiguration(provider.configuration, provider.providerType);
+    applyImageConfiguration(provider.configuration);
     elements.providerStreaming.checked = providerStreamingEnabled(provider.configuration ?? {});
     elements.providerEnabled.checked = provider.enabled;
     elements.providerIsDefault.checked = provider.isDefault;
@@ -1290,6 +1329,14 @@ export function mountProviderEditor(root, ports) {
     if (savedProfile?.hasApiKey && !sameSavedDestination(savedProfile) && !suppliedCredential()) {
       providerMessage("Enter a new API key for the changed endpoint, or restore the saved endpoint.", "error");
       elements.providerApiKey.focus();
+      return;
+    }
+    const sizeProblem = hasImageSettings() && elements.providerType.value === "openai_compatible"
+      ? imageSizeProblem(elements.providerDefaultModel.value.trim(), imageSize.value) : null;
+    setFieldError(imageSize.select, sizeProblem ?? "");
+    if (sizeProblem) {
+      providerMessage(sizeProblem, "error");
+      imageSize.select.focus();
       return;
     }
     providerSaveBusy = true;
@@ -1428,6 +1475,7 @@ export function mountProviderEditor(root, ports) {
   }
   function chooseProviderModel(value) {
     elements.providerDefaultModel.value = value;
+    setFieldError(imageSize.select, "");
     if (providerSelectionEditor && providerSelectionEditor.mode === "model") {
       const policy = elements.providerType.value === "manifest" && value === "auto" ? "legacy"
         : elements.providerType.value === "manifest" || compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
@@ -1587,10 +1635,10 @@ export function mountProviderEditor(root, ports) {
       const meta = document.createElement("span");
       meta.className = "provider-note";
       const pricing = modelPricingLabel(model);
-      const capability = model.pricing?.category === "image"
-        ? "image generation"
-        : model.contextLength ? `${number(model.contextLength)} context` : "context not advertised";
-      meta.textContent = `${value} · ${capability}${pricing ? ` · ${pricing}` : ""}`;
+      const capability = model.pricing?.category === "image" ? "image generation"
+        : elements.providerRole.value === "image" ? ""
+          : model.contextLength ? `${number(model.contextLength)} context` : "context not advertised";
+      meta.textContent = [value, capability, pricing].filter(Boolean).join(" · ");
       details.append(name, meta);
       const date = model.shutdownDate;
       if (typeof date === "string" && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date))

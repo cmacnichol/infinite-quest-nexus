@@ -211,6 +211,8 @@ export type ProviderProfileMutationResult = Readonly<{
 export type ProviderModel = ModelAdvisories & Readonly<{
   id: string;
   name: string;
+  /** The server says that the model is in memory now. */
+  loaded?: true;
   contextWindowTokens?: number;
   responseFormatAdvertisement?: ModelParameterAdvertisement;
   /** OpenRouter: the listing gives the model a cache-write price, so it caches only when the request asks. */

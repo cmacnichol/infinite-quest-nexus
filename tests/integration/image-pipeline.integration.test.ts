@@ -3586,4 +3586,26 @@ integration("independent illustration pipeline", () => {
     expect(sogniRequests[0]?.idempotencyKey).toBe(`${queued.id}:0`);
     expect(JSON.stringify(sogniRequests[0]?.body)).not.toContain("synthetic-sogni-token");
   });
+
+  it("draws with the size, quality and format of the provider until the campaign saves its own", async () => {
+    const pictures = (await createProvider(pool, {
+      name: `Synthetic portraits ${crypto.randomUUID()}`, providerType: "openai_compatible", providerRole: "image", baseUrl, defaultModel: "FLUX.2-klein-4B-4bit",
+      contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, requestTimeoutMs: 30_000, apiKey: "synthetic-image-token", enabled: true,
+      configuration: { defaultWidth: 832, defaultHeight: 1216, defaultQuality: "high", defaultOutputFormat: "webp" }
+    }, credentialSecret)).id;
+    const imported = await campaign();
+    const turnId = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id = $1 ORDER BY turn_number DESC LIMIT 1", [imported.campaignId])).rows[0]!.id;
+    await pool.query("DELETE FROM campaign_illustration_configs WHERE campaign_id = $1", [imported.campaignId]);
+    const request = { providerProfileId: pictures, model: "", prompt: "A quiet violet sky above a luminous stone arch in an empty valley.", replace: true };
+    const first = await enqueueIllustration(pool, turnId, request);
+    expect(first).toMatchObject({ size: "832x1216", quality: "high", outputFormat: "webp", aspectRatio: "1:1" });
+    await pool.query("UPDATE image_jobs SET status = 'cancelled' WHERE id = $1", [first.id]);
+
+    const config = await getIllustrationConfig(pool, imported.campaignId);
+    await setIllustrationConfig(pool, imported.campaignId, { ...config, size: "auto", providerProfileId: null, quality: "low", outputFormat: "png" });
+    expect(await getIllustrationConfig(pool, imported.campaignId)).toMatchObject({ size: "auto", quality: "low", outputFormat: "png" });
+    const second = await enqueueIllustration(pool, turnId, request);
+    expect(second).toMatchObject({ size: "auto", quality: "low", outputFormat: "png" });
+    await pool.query("UPDATE image_jobs SET status = 'cancelled' WHERE id = $1", [second.id]);
+  });
 });
