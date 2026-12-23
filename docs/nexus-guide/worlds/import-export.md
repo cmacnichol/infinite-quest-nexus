@@ -41,7 +41,7 @@ Optional import controls can select a character, generate missing final-turn cho
 
 Importing the same story TXT again, with the same file name, character, and world version, selects the campaign that already exists. A different file name, character, or version creates a new campaign. So does an import that generates final-turn choices, because the provider writes a new answer each time.
 
-Imports are content-addressed or idempotent where the format supports it. Provider credentials are removed, and the imported records belong to the receiving server's current user. Treat every imported file and pasted value as untrusted input.
+Imports are content-addressed or idempotent where the format supports it. Importing the same World JSON again selects the existing world. If you deleted that world, or the version that the import created, the import creates a new world. Provider credentials are removed, and the imported records belong to the receiving server's current user. Treat every imported file and pasted value as untrusted input.
 
 ## Infinite Worlds world JSON
 

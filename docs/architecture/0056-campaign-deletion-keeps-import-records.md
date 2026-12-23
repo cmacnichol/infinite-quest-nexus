@@ -20,6 +20,8 @@ A record without a campaign is not a duplicate. The next import of the same file
 
 A file that brings its own World creates it again. The earlier World and its versions are not changed, and the World's import record names the new World. Reusing the earlier World would restore imported content over later changes by its owner, and the preview already promised a new World.
 
+World JSON imports follow the same rule. A record whose World was deleted, or only the World version it names, is not a duplicate. The next import of that file creates a new World and takes the record over, including the new source name. A World that lost only its version keeps its draft and is not changed.
+
 ## Consequences
 
 - An imported campaign can be deleted, and the same file can be imported again as a new campaign.
@@ -32,4 +34,4 @@ The change needs no migration. Rolling back the API restores the 500 response an
 
 ## Verification
 
-`tests/integration/production-import-export-routes.integration.test.ts` imports, deletes and imports again a story TXT, a legacy story, a legacy story with an image and a Campaign ZIP. It also checks the retained rows, repeated imports and other owners' records.
+`tests/integration/production-import-export-routes.integration.test.ts` imports, deletes and imports again a story TXT, a legacy story, a legacy story with an image and a Campaign ZIP. It also checks the retained rows, repeated imports and other owners' records, and does the same for a World JSON after its World or only its version was deleted. `tests/integration/world-delete-import-history.integration.test.ts` checks two simultaneous imports of a World JSON after its World was deleted.
