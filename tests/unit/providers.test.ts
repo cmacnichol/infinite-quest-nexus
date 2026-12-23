@@ -1306,6 +1306,20 @@ describe("text provider adapters", () => {
       .toEqual([["FLUX.2-klein-4B-4bit", true], ["Krea-3-Turbo-8bit", false]]);
   });
 
+  it("finds the image models of llama-swap by their ID, their name or what the operator configured", async () => {
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const row = (id: string, more: object = {}) => ({ id, object: "model", created: 1, owned_by: "llama-swap", status: { value: "unloaded" }, meta: { llamaswap: { type: "model" } }, ...more });
+    const transport = createTestProviderTransport(async () => Response.json({ object: "list", data: [
+      row("writer", { name: "Qwen3.5 9B", architecture: { input_modalities: ["text", "image"], output_modalities: ["text"], modality: "text+image->text" }, capabilities: { vision: true } }),
+      row("flux2-klein", { status: { value: "loaded" } }),
+      row("fast-pictures", { name: "Krea 3 Turbo" }),
+      row("house", { architecture: { input_modalities: ["text"], output_modalities: ["image"], modality: "text->image" }, capabilities: { image_generation: true } }),
+      row("plain-chat")
+    ] }));
+    expect((await discoverImageModels(target, transport)).map(({ id, displayName, loaded }) => [id, displayName, loaded]))
+      .toEqual([["flux2-klein", "flux2-klein", true], ["fast-pictures", "Krea 3 Turbo", false], ["house", "house", false]]);
+  });
+
   it("does not hide a model that says nothing because the others say that they write text", async () => {
     const target = { ...profile, providerType: "openai_compatible" as const };
     const transport = createTestProviderTransport(async () => Response.json({ data: [{ id: "writer", type: "llm" }, { id: "house-renderer" }] }));

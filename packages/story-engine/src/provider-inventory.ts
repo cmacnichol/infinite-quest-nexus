@@ -46,7 +46,8 @@ export function inventoryItems(models: any[], advertiseResponseFormat = false): 
     return [{
       id: String(model.id || model.key || ""),
       displayName: String(model.name || model.display_name || model.id || model.key || ""),
-      loaded: Boolean(model.loaded),
+      // llama-swap and llama-server say it as a status.
+      loaded: Boolean(model.loaded) || model.status?.value === "loaded",
       instanceId: String(model.instance_id || model.id || model.key || ""),
       contextLength: inventoryContextLength(model), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }];

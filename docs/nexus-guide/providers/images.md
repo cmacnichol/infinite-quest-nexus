@@ -42,6 +42,18 @@ Enter the address with the port, such as `http://192.0.2.10:8080/v1`. Nexus call
 - mlx-serve draws `1024x1024` when it gets no size, and uses the nearest size a model supports. A large size can need more memory than is free. Choose a smaller one if the picture fails.
 - Some servers, mlx-serve among them, return PNG whatever file format was requested. Nexus reads the type from the picture itself.
 
+### llama-swap
+
+llama-swap tells its clients what a model makes only when its configuration says so. Without that, Nexus lists the models whose ID or name contains a known image model family, such as `flux` or `krea`. To have any other image model listed, add this to the model in the llama-swap configuration, or enter its ID under **Custom model ID**:
+
+```yaml
+    capabilities:
+      in: [text]
+      out: [image]
+```
+
+If llama-swap requires an API key, enter it in the profile. Without it, the model list ends with HTTP 401.
+
 ### Style and exclusions
 
 The **Style** group appears when the campaign generates images.

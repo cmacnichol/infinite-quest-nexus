@@ -1019,7 +1019,8 @@ function explicitImageCapability(model: any): boolean | null {
 function imageInventoryRows(models: any[]): any[] {
   const assessed = models.map((model) => {
     const capability = explicitImageCapability(model);
-    const identity = String(model?.id || model?.key || model?.name || model?.display_name || "");
+    // The ID can be a short name of the operator's own, and the readable name say which model it is.
+    const identity = [model?.id, model?.key, model?.name, model?.display_name].flatMap(stringValues).join(" ");
     return { model, capability, nameMatch: capability === null && IMAGE_GENERATION_PATTERN.test(identity) };
   });
   const imageModels = assessed.filter(({ capability, nameMatch }) => capability === true || nameMatch);

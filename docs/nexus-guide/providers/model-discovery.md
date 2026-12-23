@@ -13,7 +13,7 @@ For Sogni illustration profiles, Nexus queries Sogni's media catalog at `/api/v1
 
 For OpenRouter illustration profiles, Nexus uses the dedicated image-model inventory and excludes entries that explicitly advertise a non-image output modality. Endpoint pricing is shown as image pricing with its reported billing unit and remains distinct from text-model input/output token pricing.
 
-For OpenAI-compatible and LM Studio illustration profiles, Nexus lists the models that report image output, or whose ID names a known image model family. Models that report another output are left out. If none is recognized, the list shows every model that does not say what it makes. Enter the ID of any other model under **Custom model ID**. An ID found this way is not proof that the server can draw with it.
+For OpenAI-compatible and LM Studio illustration profiles, Nexus lists the models that report image output, or whose ID or name contains a known image model family. Models that report another output are left out. If none is recognized, the list shows every model that does not say what it makes. Enter the ID of any other model under **Custom model ID**. An ID found this way is not proof that the server can draw with it.
 
 ## Why the model list is unavailable
 
