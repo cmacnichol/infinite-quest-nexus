@@ -410,6 +410,7 @@ for (const [width,label] of [[1280,"desktop"],[390,"phone"]] as const) {
     await page.locator("#providerDefaultModel").click();
     const status = page.locator("#providerModelPickerStatus");
     await expect(status).toContainText("PROVIDER_NETWORK_ALLOWLIST");
+    await captureEvidence(page, {path:`${folder}/image-models-unavailable-${label}.png`});
     reached = true;
     await page.locator("#refreshProviderModelDialog").click();
     await expect(status).toContainText("2 model entries found.");

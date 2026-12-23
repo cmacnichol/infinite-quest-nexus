@@ -504,7 +504,7 @@ describe("campaign illustrations", () => {
     await page.loaded('[data-setting="picture-source"]');
     const size = page.field("Size"), provider = page.find('[data-setting="segment-provider"]')!;
     expect([size.value, page.field("Quality").value, page.field("File format").value]).toEqual(["832x1216", "high", "webp"]);
-    expect(choices(size)[0]).toBe("832x1216: 832 × 1216 (set on the provider)");
+    expect(choices(size)[0]).toBe("832x1216: 832 × 1216 (provider)");
     expect(page.field("Aspect ratio").hidden).toBe(true);
     expect(page.button("Save picture settings").disabled).toBe(true);
     page.set(provider, plain.id);
@@ -518,13 +518,15 @@ describe("campaign illustrations", () => {
     expect(page.requests[0]).toMatchObject({ body: { size: "1536x1024", quality: "high", outputFormat: "webp" } });
     page.set(provider, "");
     expect(size.value).toBe("1536x1024");
+    expect(choices(size)).toEqual(["832x1216: 832 × 1216 (provider)", "1024x1024: Square, 1024 × 1024", "1536x1024: Landscape, 1536 × 1024", "1024x1536: Portrait, 1024 × 1536", "auto: Automatic, the provider chooses", "custom: Another size"]);
     page.mounted.dispose();
   });
 
   it("keeps a saved size, offers the one of the provider, and takes any other", async () => {
-    const page = await openSection("illustrations", { "GET /api/v1/providers": { providers: [wide] }, "GET /illustration-config": { ...stored, providerProfileId: wide.id, size: "640x960" }, "PUT /illustration-config": (body: unknown) => body });
+    const automatic = profile("88888888-8888-4888-8888-888888888888", "Automatic", "image", { configuration: { defaultSizePreset: "auto" } });
+    const page = await openSection("illustrations", { "GET /api/v1/providers": { providers: [wide, automatic] }, "GET /illustration-config": { ...stored, providerProfileId: wide.id, size: "640x960" }, "PUT /illustration-config": (body: unknown) => body });
     await page.loaded('[data-setting="picture-source"]');
-    const size = page.field("Size"), width = page.field("Width in pixels"), height = page.field("Height in pixels"), edges = page.find(".image-size-edges")!;
+    const size = page.field("Size"), provider = page.find('[data-setting="segment-provider"]')!, width = page.field("Width in pixels"), height = page.field("Height in pixels"), edges = page.find(".image-size-edges")!;
     expect([size.value, width.value, height.value, edges.hidden, width.disabled]).toEqual(["custom", "640", "960", false, false]);
     page.set(size, "832x1216");
     expect([edges.hidden, width.disabled]).toEqual([true, true]);
@@ -534,6 +536,9 @@ describe("campaign illustrations", () => {
     page.submit(size);
     await page.says("Picture settings saved.");
     expect(page.requests[0]).toMatchObject({ body: { size: "1216x1216" } });
+    page.set(provider, automatic.id);
+    expect(choices(size).filter((choice) => choice.includes("provider"))).toEqual(["auto: Automatic (provider)"]);
+    page.set(provider, wide.id);
     page.set(size, "auto");
     page.submit(size);
     await vi.waitFor(() => expect(page.requests[1]).toMatchObject({ body: { size: "auto" } }));

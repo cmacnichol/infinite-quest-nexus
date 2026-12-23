@@ -32,9 +32,10 @@ export function createImageSizeField(document: Document, label: string, value: s
   let ofProvider: string | undefined;
 
   const options = (): ChoiceOption[] => {
-    const usual = SIZES.map((option) => option.value === ofProvider ? { ...option, label: `${option.label} (set on the provider)` } : option);
+    const own = ofProvider && { value: ofProvider, label: `${ofProvider === "auto" ? "Automatic" : spoken(ofProvider)} (provider)` };
+    const usual = SIZES.map((option) => own && option.value === own.value ? own : option);
     return [
-      ...(ofProvider && !usual.some((option) => option.value === ofProvider) ? [{ value: ofProvider, label: `${spoken(ofProvider)} (set on the provider)` }] : []),
+      ...(own && !usual.includes(own) ? [own] : []),
       ...usual,
       { value: CUSTOM, label: "Another size" }
     ];

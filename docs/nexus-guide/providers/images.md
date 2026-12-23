@@ -53,7 +53,7 @@ Exclusions are kept out of the main prompt because diffusion models tend to draw
 
 Image provider defaults and campaign settings have different scopes. Campaigns own the selected profile, model, requested size, aspect ratio, quality, format, and attempt count. Sogni profiles additionally own image count, polling intervals, and the remote generation deadline. Only the Supernet SDK adapter exposes a content-filter override; Creative Workflow uses provider-default filtering.
 
-Until a campaign saves its picture settings, it uses the size, quality and file format of its image provider, both in the form and for a picture that you ask for in the story. Later profile edits do not silently rewrite saved campaign settings. To move such a campaign to the new size, choose the entry marked **set on the provider** in its size list. World covers are always requested in portrait format and character portraits as a square, whatever the profile says. Compatible endpoints get no aspect ratio, so the campaign form hides that field for them.
+Until a campaign saves its picture settings, it uses the size, quality and file format of its image provider, both in the form and for a picture that you ask for in the story. Later profile edits do not silently rewrite saved campaign settings. To move such a campaign to the new size, choose the entry marked **(provider)** in its size list. World covers are always requested in portrait format and character portraits as a square, whatever the profile says. Compatible endpoints get no aspect ratio, so the campaign form hides that field for them.
 
 For Sogni-specific profile defaults and troubleshooting, see [Configure Sogni](./sogni.md).
 
