@@ -91,7 +91,7 @@ function parseCoverAssetResponse(value: unknown): WorldCoverAssetResponse {
   return { assetUrl: value.assetUrl };
 }
 
-async function fetchJson(url: string, init: RequestInit): Promise<{ response: Response; value: unknown }> {
+export async function fetchJson(url: string, init: RequestInit): Promise<{ response: Response; value: unknown }> {
   let response: Response;
   try {
     response = await fetch(url, init);
@@ -104,6 +104,7 @@ async function fetchJson(url: string, init: RequestInit): Promise<{ response: Re
     );
   }
 
+  if (response.status === 204) return { response, value: null };
   let value: unknown;
   try {
     value = await response.json();
@@ -127,7 +128,7 @@ async function fetchJson(url: string, init: RequestInit): Promise<{ response: Re
         : "request_failed";
     throw new WorldEditorApiError(
       kind,
-      typeof body.message === "string" ? body.message : `Request failed with status ${response.status}.`,
+      typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : `Request failed with status ${response.status}.`,
       response.status,
       body.details
     );

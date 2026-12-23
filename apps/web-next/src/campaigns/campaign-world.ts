@@ -1,9 +1,10 @@
 import type { CampaignTransferFinding } from "@infinite-quest/contracts";
 import { CampaignEditorApiError, campaignApi } from "../campaign-editor-api.js";
 import { campaignEditorPath } from "../campaign-editor-model.js";
+import { block, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { createButton, createCheckbox, createField, createSelect, setFieldError } from "../ui/controls.js";
-import { block, problemText, sectionHeading, type CampaignSectionContext } from "./campaign-data.js";
+import { sectionHeading, type CampaignSectionContext } from "./campaign-data.js";
 
 export type PublishedVersion = Readonly<{ id: string; versionNumber: number; releaseNotes?: string | null }>;
 export type TransferTarget = Readonly<{ id: string; label: string }>;
@@ -25,7 +26,7 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
   const current = block(document, "Current world", `${campaign.worldTitle} · Version ${campaign.worldVersionNumber}. ${newer.length ? `Version ${newer[0]!.versionNumber} is available.` : "This is the latest published version."}`, world);
 
   const update = document.createElement("form");
-  update.className = "campaign-block campaign-world-form";
+  update.className = "action-block campaign-world-form";
   update.dataset.campaignWorld = "migrate";
   const updateHeading = document.createElement("h3"), updateCopy = document.createElement("p");
   updateHeading.textContent = "Move to a newer version";
@@ -47,7 +48,7 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
   });
 
   const transfer = document.createElement("form");
-  transfer.className = "campaign-block campaign-world-form";
+  transfer.className = "action-block campaign-world-form";
   transfer.dataset.campaignWorld = "transfer";
   transfer.noValidate = true;
   const heading = document.createElement("h3"), copy = document.createElement("p");
@@ -67,7 +68,7 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
     const check = createButton(document, "Check the other world", { onClick: () => void preview() });
     const commit = createButton(document, "Create the copy", { kind: "primary", submit: true, disabled: true });
     const actions = document.createElement("div");
-    actions.className = "campaign-block-actions";
+    actions.className = "action-block-actions";
     actions.append(check, commit);
     transfer.append(target, title, report, accept, actions);
 

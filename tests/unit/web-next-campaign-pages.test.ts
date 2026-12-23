@@ -194,6 +194,19 @@ describe("campaign list", () => {
     expect(view.main.querySelector("#campaign-index")!.textContent).toBe("No campaigns match this search.");
   });
 
+  it("shows the campaigns in play first and finds archived ones through the filter", async () => {
+    const second = { ...campaign, id: "campaign-2", title: "Ash Road", updatedAt: "2026-02-02T00:00:00Z" }, old = { ...campaign, id: "campaign-3", title: "Old Harbor", status: "archived" as const };
+    const view = await list([], [{ ...campaign, updatedAt: "2026-01-01T00:00:00Z" }, second, old]);
+    const titles = () => [...view.main.querySelectorAll("#campaign-index h2")].map((title) => title.textContent);
+    const choose = (label: string, value: string) => { const select = view.main.querySelector<Control>(`wa-select[label="${label}"]`)!; select.value = value; view.send(select, "change"); };
+    expect(titles()).toEqual(["Ash Road", "Glass Harbor"]);
+    choose("Sort by", "title");
+    choose("Show", "all");
+    expect(titles()).toEqual(["Ash Road", "Glass Harbor", "Old Harbor"]);
+    choose("Show", "archived");
+    expect(titles()).toEqual(["Old Harbor"]);
+  });
+
   it("opens the dialog with the startable worlds, and explains a library without one", async () => {
     const view = await list([world("a", "active", 2)]);
     view.button("New campaign").click();

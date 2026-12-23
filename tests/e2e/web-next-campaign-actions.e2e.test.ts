@@ -138,7 +138,7 @@ test("deleting a campaign needs its title, then returns to the campaign list", a
   expect(opened.api.writes).toEqual([]);
   await press(page, "Delete campaign");
   await typed.fill("Fixture Campaign 1");
-  await captureEvidence(page, { path: "artifacts/web-next-worlds-and-campaigns/delete-campaign.png" });
+  await captureEvidence(page, { path: "test-results/review-assets/web-next-worlds-and-campaigns/delete-campaign.png" });
   await confirm.click();
   await expect(page).toHaveURL(/\/app\/campaigns$/u);
   expect(opened.api.writes).toEqual([{ method: "DELETE", path: opened.campaign, body: { confirmation: "DELETE", expectedTitle: "Fixture Campaign 1" } }]);

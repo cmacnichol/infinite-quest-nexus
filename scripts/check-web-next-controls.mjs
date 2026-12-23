@@ -24,8 +24,6 @@ export const REMAINING_PLAIN_CONTROLS = {
   "source-authoring-panel.ts": 22,
   "world-creation-character-roster.ts": 1,
   "world-creation-page.ts": 43,
-  "world-editor-page.ts": 21,
-  "world-library-page.ts": 2
 };
 
 /** Plain controls that stay: a file can be chosen only with a native field, and the start page must work when Web Awesome does not load. */

@@ -1,0 +1,21 @@
+.world-publishing { display: grid; }
+.world-publishing > :first-child { border-top: 0; padding-top: 0; }
+.world-publishing [data-publish-notes] { max-width: 44rem; }
+.world-publish-note:empty { display: none; }
+
+.world-version-list, .world-share-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.world-version-list > li { display: grid; gap: 0.6rem; padding-block: 1.1rem; }
+.world-version-list > li + li, .world-share-list > li + li { border-top: 1px solid var(--rule); }
+.world-version-list h4 { margin: 0; font: 600 1rem/1.3 "Geologica", sans-serif; }
+.world-version-latest { margin-left: 0.4rem; color: var(--accent); font-weight: 400; }
+.world-versions .world-version-notes { color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.world-share-new { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; max-width: 44rem; }
+.world-share-new[hidden] { display: none; }
+.world-share-new wa-input { flex: 1 1 18rem; }
+.world-share-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.25rem; padding-block: 0.6rem; }
+.world-share-none { color: var(--text-secondary); }
+
+.world-copy-form { display: grid; gap: 1rem; }
+.world-copy-form p { margin: 0; color: var(--text-secondary); }
+.world-copy-form p:empty { display: none; }

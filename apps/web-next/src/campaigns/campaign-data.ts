@@ -1,4 +1,5 @@
 import { campaignApi, type CampaignSummary } from "../campaign-editor-api.js";
+import { block, downloadLink, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { createButton } from "../ui/controls.js";
 
@@ -9,8 +10,6 @@ export interface CampaignSectionContext {
   go(path: string): void;
 }
 
-export const problemText = (error: unknown): string => error instanceof Error && error.message ? error.message : "The request failed. Try again.";
-
 export function sectionHeading(document: Document, title: string, copy: string): HTMLElement {
   const header = document.createElement("header"), heading = document.createElement("h2"), text = document.createElement("p");
   header.className = "campaign-section-heading";
@@ -18,24 +17,6 @@ export function sectionHeading(document: Document, title: string, copy: string):
   text.textContent = copy;
   header.append(heading, text);
   return header;
-}
-
-export function block(document: Document, title: string, copy: string, ...content: Node[]): HTMLElement {
-  const section = document.createElement("section"), heading = document.createElement("h3"), text = document.createElement("p"), actions = document.createElement("div");
-  section.className = "campaign-block";
-  heading.textContent = title;
-  text.textContent = copy;
-  actions.className = "campaign-block-actions";
-  actions.append(...content);
-  section.append(heading, text, actions);
-  return section;
-}
-
-function download(document: Document, label: string, href: string): HTMLElement {
-  const link = document.createElement("a");
-  link.href = href;
-  link.textContent = label;
-  return link;
 }
 
 /** Everything that leaves with, sets aside or ends a campaign. */
@@ -80,9 +61,9 @@ export function renderCampaignData(context: CampaignSectionContext): DocumentFra
 
   fragment.append(
     sectionHeading(document, "Campaign data", "Take a copy of this campaign, set it aside, or delete it."),
-    block(document, "Campaign Archive", "One file with the story, the world version and the original images. You can import it again.", download(document, "Export Campaign Archive", `${base}/export`)),
+    block(document, "Campaign Archive", "One file with the story, the world version and the original images. You can import it again.", downloadLink(document, "Export Campaign Archive", `${base}/export`)),
     block(document, "Readable story", "The accepted story as text, for reading outside Infinite Quest.",
-      download(document, "Export as web page", `${base}/readable-export?format=html`), download(document, "Export as Markdown", `${base}/readable-export?format=markdown`)),
+      downloadLink(document, "Export as web page", `${base}/readable-export?format=html`), downloadLink(document, "Export as Markdown", `${base}/readable-export?format=markdown`)),
     statusBlock, danger
   );
   return fragment;

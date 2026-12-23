@@ -8,6 +8,7 @@ export interface CampaignSummary {
   characterTracking?: "off" | "track" | "track_and_use" | null;
   /** Null: the story provider tracks characters. Absent from an older server. */
   characterTrackingProviderProfileId?: string | null;
+  updatedAt?: string | Date;
 }
 
 export class CampaignEditorApiError extends Error {

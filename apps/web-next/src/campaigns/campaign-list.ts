@@ -1,8 +1,9 @@
+import { filterSortCampaigns, type CampaignCollectionOptions } from "@infinite-quest/client-core";
 import { createNexusApiClient, createNoopSessionPort } from "@infinite-quest/client-web";
 import type { WorldSummary } from "@infinite-quest/contracts";
 import type { CampaignSummary } from "../campaign-editor-api.js";
 import { campaignEditorPath } from "../campaign-editor-model.js";
-import { createButton, createField } from "../ui/controls.js";
+import { createButton, createField, createSelect } from "../ui/controls.js";
 import { openCreateCampaign, type CampaignWorldVersion } from "./create-campaign.js";
 
 export const campaignListMarkup = `<main id="main-content" data-page="campaign-library" class="campaign-library-page"><header class="campaign-library-heading"><div><h1>Campaigns</h1><p>Resume, inspect, or configure every durable adventure.</p></div></header><div class="campaign-library-tools"></div><p id="campaign-list-message" role="status"></p><section id="campaign-index" class="campaign-index" aria-live="polite"><p>Loading campaigns…</p></section></main>`;
@@ -25,6 +26,8 @@ export async function mountCampaignList(root: HTMLElement, signal: AbortSignal, 
   const document = root.ownerDocument, tools = root.querySelector<HTMLElement>(".campaign-library-tools")!;
   const list = root.querySelector<HTMLElement>("#campaign-index")!, message = root.querySelector<HTMLElement>("#campaign-list-message")!;
   const search = createField(document, "Find a campaign", { type: "search", placeholder: "Campaign, world, or character" });
+  const show = createSelect(document, "Show", [{ value: "active", label: "Active" }, { value: "archived", label: "Archived" }, { value: "all", label: "All" }], "active");
+  const sort = createSelect(document, "Sort by", [{ value: "updated-desc", label: "Last played" }, { value: "title", label: "Title" }], "updated-desc");
   search.id = "campaign-search";
   const start = createButton(document, "New campaign", { kind: "primary", onClick: async () => {
     start.disabled = true;
@@ -43,7 +46,7 @@ export async function mountCampaignList(root: HTMLElement, signal: AbortSignal, 
     } finally { start.disabled = false; }
   } });
   start.dataset.action = "new-campaign";
-  tools.append(search, start);
+  tools.append(search, show, sort, start);
 
   const items = await campaigns(signal);
   if (signal.aborted) return;
@@ -58,14 +61,15 @@ export async function mountCampaignList(root: HTMLElement, signal: AbortSignal, 
     return link;
   };
   const render = () => {
-    const query = search.value.trim().toLowerCase();
-    const shown = items.filter((campaign) => [campaign.title, campaign.worldTitle, campaign.selectedCharacterName].some((value) => (value ?? "").toLowerCase().includes(query)));
+    const shown = filterSortCampaigns(items, { query: search.value, status: show.value as CampaignCollectionOptions["status"], sort: sort.value as CampaignCollectionOptions["sort"] });
     if (shown.length) { list.replaceChildren(...shown.map(row)); return; }
     const empty = document.createElement("p");
     empty.className = "campaign-empty";
-    empty.textContent = items.length ? "No campaigns match this search." : "There are no campaigns yet. Start one from a published world.";
+    empty.textContent = items.length ? search.value.trim() ? "No campaigns match this search." : "There are no such campaigns. Choose another kind to see the rest." : "There are no campaigns yet. Start one from a published world.";
     list.replaceChildren(empty);
   };
   search.addEventListener("input", render);
+  show.addEventListener("change", render);
+  sort.addEventListener("change", render);
   render();
 }

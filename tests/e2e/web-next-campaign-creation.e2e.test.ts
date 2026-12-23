@@ -4,7 +4,7 @@ import { captureEvidence } from "./helpers/evidence.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 
 test.use({ baseURL: `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}` });
-const evidence = "artifacts/web-next-worlds-and-campaigns";
+const evidence = "test-results/review-assets/web-next-worlds-and-campaigns";
 const created = "00000000-0000-4000-8000-000000000900";
 const person = (id: string, name: string, extra: object = {}) => ({ id, name, campaignUse: "supporting", startingCastDefault: false, alwaysInContext: false, role: "", summary: "", ...extra });
 
