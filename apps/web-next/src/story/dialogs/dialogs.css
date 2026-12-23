@@ -1,0 +1,79 @@
+/* On a narrow screen every dialog is a sheet at the bottom, as wide as the screen. */
+@media (min-width: 721px) {
+  .story-dialog.app-dialog { width: min(40rem, calc(100% - (2 * var(--edge)))); }
+  .story-dialog.story-dialog-wide { width: min(56rem, calc(100% - (2 * var(--edge)))); }
+  .story-dialog.story-history-dialog { width: min(48rem, calc(100% - (2 * var(--edge)))); }
+}
+
+.story-dialog .app-dialog__body { display: grid; align-content: start; gap: 1rem; }
+.story-dialog .app-dialog__body > p { max-width: 70ch; margin: 0; }
+.story-dialog h3,
+.story-dialog h4 { margin: 0; font: 600 1rem / 1.35 "Geologica", sans-serif; }
+.story-dialog ul,
+.story-dialog ol { margin: 0; padding-inline-start: 1.25rem; }
+.story-dialog .app-dialog__footer { flex-wrap: wrap; gap: 0.5rem; }
+
+.story-dialog-note { color: var(--text-secondary); }
+.story-dialog-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.story-dialog-status {
+  margin: 0;
+  padding: 0 clamp(20px, 3vw, 32px) 1rem;
+  color: var(--text-secondary);
+}
+
+.story-dialog-status:empty { display: none; }
+
+.story-restart-choice { display: grid; justify-items: start; gap: 0.5rem; }
+.story-restart-choice > p { margin: 0; }
+.story-restart-choice + .story-restart-choice { padding-block-start: 1rem; border-top: 1px solid var(--rule); }
+
+.story-state-inspector { display: grid; gap: 0.5rem; }
+.story-state-inspector > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.story-state-inspector > h4 { margin-block-start: 0.5rem; }
+
+.story-activity-log { display: grid; gap: 0.75rem; }
+.story-activity-log p { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+
+/* The search and the buttons stay, only the turns scroll. */
+.story-history-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.story-history-dialog .app-dialog__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-block-start: 0; }
+
+.story-history-dialog .story-dialog-status { padding-block-start: 0.75rem; border-top: 1px solid var(--rule); }
+
+.story-history-tools {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1rem;
+  padding-block: 1rem 0.75rem;
+  background: var(--surface-entry-hover);
+}
+
+.story-history-jump { display: flex; align-items: end; gap: 0.5rem; }
+.story-history-jump > wa-input { width: 8rem; }
+
+.story-dialog .story-history-list { display: grid; gap: 0; padding: 0; list-style: none; }
+.story-history-list > li + li { border-top: 1px solid var(--rule); }
+.story-history-turn { width: 100%; }
+
+.story-history-turn::part(button) {
+  justify-content: flex-start;
+  padding-inline: 0.5rem;
+  font: 400 0.95rem / 1.45 "Geologica", sans-serif;
+  text-align: left;
+}
+
+.story-history-turn::part(label) { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 0.75rem; width: 100%; }
+.story-history-turn > strong { font-weight: 600; }
+.story-history-turn > span { color: var(--text-secondary); overflow-wrap: anywhere; }
+.story-history-turn[aria-pressed="true"]::part(button) { background: var(--accent-soft); }
+.story-history-dialog [data-history-more],
+.story-history-dialog [data-history-retry] { justify-self: center; }
+
+@media (max-width: 600px) {
+  .story-history-tools { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .story-history-jump > wa-input { flex: 1 1 auto; width: auto; }
+}

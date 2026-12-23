@@ -8,10 +8,19 @@ import {
   createNexusApiClient,
   createPendingSubmissionStore,
   createFailedTurnPromptStore,
+  createIndexedDbDraftDatabase,
+  createIndexedDbReaderPositionDatabase,
+  createNexusHttpClient,
+  createReaderHistoryApi,
+  createReaderPositionStore,
+  createStoryActionDraftStore,
   type FailedTurnPromptStore,
   type EventSourceFactory,
   type IllustrationApi,
-  type NexusApiClient
+  type NexusApiClient,
+  type ReaderHistoryApi,
+  type ReaderPositionStore,
+  type StoryActionDraftStore
 } from "@infinite-quest/client-web";
 import {
   createCampaignStore,
@@ -31,6 +40,11 @@ export interface StoryPlayerComposition {
   readonly pendingSubmissions: PendingSubmissionStore;
   readonly failedTurnPrompts: FailedTurnPromptStore;
   readonly illustrations: IllustrationApi;
+  /** Reads single turns, search results and groups of scenes. */
+  readonly readerHistory: ReaderHistoryApi;
+  /** Kept on this device, where the Nexus reader kept them too. */
+  readonly readerPositions: ReaderPositionStore;
+  readonly actionDrafts: StoryActionDraftStore;
   readonly idFactory: IdFactory;
   readonly clock: Clock;
   readonly delay: DelayScheduler;
@@ -78,6 +92,8 @@ export function createStoryPlayerComposition(
   });
   const pendingSubmissions = createPendingSubmissionStore(environment.storage);
   const failedTurnPrompts = createFailedTurnPromptStore(environment.storage);
+  const idFactory = createBrowserIdFactory();
+  const now = () => new Date(clock.now());
 
   return {
     api,
@@ -91,7 +107,10 @@ export function createStoryPlayerComposition(
     pendingSubmissions,
     failedTurnPrompts,
     illustrations: api.illustrations,
-    idFactory: createBrowserIdFactory(),
+    readerHistory: createReaderHistoryApi(createNexusHttpClient({ basePath: "/api/v1", session })),
+    readerPositions: createReaderPositionStore(createIndexedDbReaderPositionDatabase(), now),
+    actionDrafts: createStoryActionDraftStore(createIndexedDbDraftDatabase(), now, () => idFactory.create()),
+    idFactory,
     clock,
     delay
   };

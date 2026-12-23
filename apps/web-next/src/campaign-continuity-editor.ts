@@ -1,4 +1,5 @@
 import type { CampaignContinuityDraft } from "@infinite-quest/client-core";
+import { BUTTON_SELECTOR, FIELD_SELECTOR, createButton, createField, hideLabel, type ButtonControl, type FieldControl } from "./ui/controls.js";
 
 export interface CampaignContinuityEditor {
   readonly element: HTMLElement;
@@ -18,26 +19,6 @@ function cloneDraft(draft: CampaignContinuityDraft): CampaignContinuityDraft {
   };
 }
 
-function labelWithTextarea(
-  document: Document,
-  label: string,
-  value: string,
-  dataAttribute: string,
-  onInput: (value: string) => void
-): HTMLLabelElement {
-  const field = document.createElement("label");
-  field.className = "campaign-continuity-field";
-  const name = document.createElement("span");
-  name.textContent = label;
-  const textarea = document.createElement("textarea");
-  textarea.rows = 5;
-  textarea.value = value;
-  textarea.dataset[dataAttribute] = "";
-  textarea.addEventListener("input", () => onInput(textarea.value));
-  field.append(name, textarea);
-  return field;
-}
-
 export function createCampaignContinuityEditor(
   document: Document,
   initial: CampaignContinuityDraft,
@@ -55,7 +36,7 @@ export function createCampaignContinuityEditor(
   const notify = () => {
     if (!disposed) options.onChange();
   };
-  const controls = () => element.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea");
+  const controls = () => element.querySelectorAll<ButtonControl | FieldControl>(`${BUTTON_SELECTOR}, ${FIELD_SELECTOR}`);
   const syncDisabled = () => controls().forEach((control) => { control.disabled = disabled; });
 
   const renderRows = (kind: RowKind) => {
@@ -66,21 +47,15 @@ export function createCampaignContinuityEditor(
     rows.forEach((row, index) => {
       const item = document.createElement("div");
       item.className = "campaign-continuity-row";
-      const textarea = document.createElement("textarea");
-      textarea.rows = 3;
-      textarea.value = row.content;
-      if (kind === "thread") textarea.dataset.threadContent = "";
-      else textarea.dataset.factContent = "";
-      textarea.setAttribute("aria-label", kind === "thread" ? `Open thread ${index + 1}` : `Canonical fact ${index + 1}`);
-      textarea.addEventListener("input", () => {
+      const field = hideLabel(createField(document, kind === "thread" ? `Open thread ${index + 1}` : `Canonical fact ${index + 1}`, { rows: 2, value: row.content }));
+      if (kind === "thread") field.dataset.threadContent = "";
+      else field.dataset.factContent = "";
+      field.addEventListener("input", () => {
         const activeRows = kind === "thread" ? draft.openThreads : draft.canonicalFacts;
-        activeRows[index]!.content = textarea.value;
+        activeRows[index]!.content = field.value;
         notify();
       });
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "secondary-action";
-      remove.textContent = "Remove";
+      const remove = createButton(document, "Remove", { kind: "quiet" });
       remove.setAttribute("aria-label", kind === "thread" ? `Remove open thread ${index + 1}` : `Remove canonical fact ${index + 1}`);
       if (kind === "thread") remove.dataset.removeThread = "";
       else remove.dataset.removeFact = "";
@@ -89,27 +64,27 @@ export function createCampaignContinuityEditor(
         else draft.canonicalFacts.splice(index, 1);
         renderRows(kind);
         const rowIndex = Math.min(index, (kind === "thread" ? draft.openThreads : draft.canonicalFacts).length - 1);
-        const next = list.querySelectorAll<HTMLTextAreaElement>("textarea").item(rowIndex);
+        const next = list.querySelectorAll<HTMLElement>(FIELD_SELECTOR).item(rowIndex);
         if (next) next.focus();
-        else element.querySelector<HTMLButtonElement>(kind === "thread" ? "[data-add-thread]" : "[data-add-fact]")?.focus();
+        else element.querySelector<HTMLElement>(kind === "thread" ? "[data-add-thread]" : "[data-add-fact]")?.focus();
         notify();
       });
-      item.append(textarea, remove);
+      item.append(field, remove);
       list.append(item);
     });
     syncDisabled();
   };
 
-  const summary = labelWithTextarea(document, "Continuity summary", draft.continuitySummary, "continuitySummary", (value) => {
-    draft.continuitySummary = value;
-    notify();
-  });
-  summary.querySelector("textarea")!.id = `${options.idPrefix}-continuity-summary`;
-  const scratchpad = labelWithTextarea(document, "Private continuity scratchpad", draft.scratchpad, "scratchpad", (value) => {
-    draft.scratchpad = value;
-    notify();
-  });
-  scratchpad.querySelector("textarea")!.id = `${options.idPrefix}-scratchpad`;
+  const textField = (label: string, id: string, value: string, onInput: (value: string) => void): FieldControl => {
+    const field = createField(document, label, { rows: 4, value });
+    field.id = `${options.idPrefix}-${id}`;
+    field.addEventListener("input", () => { onInput(field.value); notify(); });
+    return field;
+  };
+  const summary = textField("Continuity summary", "continuity-summary", draft.continuitySummary, (value) => { draft.continuitySummary = value; });
+  summary.dataset.continuitySummary = "";
+  const scratchpad = textField("Private continuity scratchpad", "scratchpad", draft.scratchpad, (value) => { draft.scratchpad = value; });
+  scratchpad.dataset.scratchpad = "";
 
   const rowsSection = (title: string, kind: RowKind) => {
     const section = document.createElement("section");
@@ -119,18 +94,14 @@ export function createCampaignContinuityEditor(
     const list = document.createElement("div");
     if (kind === "thread") list.dataset.threadRows = "";
     else list.dataset.factRows = "";
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "secondary-action";
-    add.textContent = kind === "thread" ? "Add open thread" : "Add canonical fact";
+    const add = createButton(document, kind === "thread" ? "Add open thread" : "Add canonical fact");
     if (kind === "thread") add.dataset.addThread = "";
     else add.dataset.addFact = "";
     add.addEventListener("click", () => {
       if (kind === "thread") draft.openThreads.push({ key: `thread:${nextThreadKey++}`, content: "" });
       else draft.canonicalFacts.push({ key: `fact:new:${nextFactKey++}`, id: null, content: "" });
       renderRows(kind);
-      const newest = list.querySelectorAll<HTMLTextAreaElement>("textarea").item(list.querySelectorAll("textarea").length - 1);
-      newest?.focus();
+      [...list.querySelectorAll<HTMLElement>(FIELD_SELECTOR)].at(-1)?.focus();
       notify();
     });
     section.append(heading, list, add);

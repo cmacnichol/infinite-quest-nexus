@@ -1,12 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { createCampaignStore, recentTurnSpine } from "../../packages/client-core/src/index.js";
+import { createCampaignStore } from "../../packages/client-core/src/index.js";
 import type { CampaignSyncStatus, TurnListResponse, TurnSummary } from "../../packages/contracts/src/index.js";
 import { createStoryUiModel } from "../../apps/web-next/src/story-player-model.js";
-import {
-  alignLatestSpine,
-  createStoryHistoryController,
-  latestCampaignSpine
-} from "../../apps/web-next/src/story-player-history.js";
+import { createStoryHistoryController } from "../../apps/web-next/src/story-player-history.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const otherCampaignId = "22222222-2222-4222-8222-222222222222";
@@ -56,201 +52,198 @@ function setup(initialTurns = [turn(6), turn(7), turn(8), turn(9), turn(10)], ne
   const campaignStore = createCampaignStore();
   campaignStore.load(sync(initialTurns, nextCursor));
   const ui = createStoryUiModel({ viewTurnNumber: initialTurns.at(-1)?.turnNumber ?? null });
-  const turns = vi.fn<() => Promise<TurnListResponse>>();
-  const state = vi.fn();
-  const controller = createStoryHistoryController({
-    campaigns: { turns, state } as never,
-    campaignStore,
-    model: ui
-  });
+  const turns = vi.fn<(...input: unknown[]) => Promise<TurnListResponse>>();
+  const getTurn = vi.fn(async (_campaignId: string, turnNumber: number, _signal?: AbortSignal) => ({ campaignId, turn: turn(turnNumber) }));
+  const controller = createStoryHistoryController({ campaigns: { turns } as never, readerHistory: { getTurn } as never, campaignStore, model: ui });
   controller.sync(campaignStore.store.get());
-  return { campaignStore, controller, state, turns, ui };
+  const load = (status: CampaignSyncStatus) => { campaignStore.load(status); controller.sync(campaignStore.store.get()); };
+  const numbers = () => controller.turns().map((item) => item.turnNumber);
+  return { campaignStore, controller, getTurn, load, numbers, turns, ui };
 }
 
-describe("Story History controller", () => {
-  it("keeps the newest five persisted turns ascending while an older turn is selected", () => {
-    const turns = Array.from({ length: 9 }, (_, index) => turn(index + 1));
-    const { controller, ui } = setup(turns);
+function otherCampaign(status: CampaignSyncStatus): CampaignSyncStatus {
+  return { ...status, id: otherCampaignId, campaign: { ...status.campaign, id: otherCampaignId }, turns: { ...status.turns!, campaignId: otherCampaignId } } as CampaignSyncStatus;
+}
 
-    expect(latestCampaignSpine(turns).map((item) => item.turnNumber)).toEqual([5, 6, 7, 8, 9]);
-    controller.jump(2);
-    expect(ui.get().viewTurnNumber).toBe(2);
-    expect(latestCampaignSpine(turns).map((item) => item.turnNumber)).toEqual([5, 6, 7, 8, 9]);
-    expect(latestCampaignSpine).toBe(recentTurnSpine);
+describe("Story history controller", () => {
+  it("shows a turn that is here already without a request", async () => {
+    const { controller, getTurn, ui } = setup();
+    await expect(controller.open(7)).resolves.toBe(true);
+    expect(ui.get().viewTurnNumber).toBe(7);
+    expect(getTurn).not.toHaveBeenCalled();
   });
 
-  it("loads only as many bounded older pages as needed to resolve a deep-linked turn", async () => {
-    const { campaignStore, controller, turns, ui } = setup([turn(9), turn(10)], "before-9");
-    turns
-      .mockResolvedValueOnce({ campaignId, turns: [turn(5), turn(6), turn(7), turn(8)], nextCursor: "before-5" })
-      .mockResolvedValueOnce({ campaignId, turns: [turn(1), turn(2), turn(3), turn(4)], nextCursor: null });
+  it("reads one older turn, shows it and keeps it", async () => {
+    const { campaignStore, controller, getTurn, numbers, turns, ui } = setup([turn(9), turn(10)], "before-9");
+    const delayed = deferred<{ campaignId: string; turn: TurnSummary }>();
+    getTurn.mockReturnValueOnce(delayed.promise);
 
-    await expect(controller.loadTurn(2)).resolves.toBe(true);
+    const opening = controller.open(2);
+    expect(ui.get()).toMatchObject({ openingTurnNumber: 2, viewTurnNumber: 10 });
+    delayed.resolve({ campaignId, turn: turn(2) });
+    await expect(opening).resolves.toBe(true);
 
-    expect(turns).toHaveBeenCalledTimes(2);
-    expect(turns).toHaveBeenNthCalledWith(1, campaignId, { before: "before-9", limit: 200 }, undefined);
-    expect(turns).toHaveBeenNthCalledWith(2, campaignId, { before: "before-5", limit: 200 }, undefined);
-    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(ui.get().viewTurnNumber).toBe(2);
+    expect(getTurn).toHaveBeenCalledExactlyOnceWith(campaignId, 2, expect.any(AbortSignal));
+    expect(turns).not.toHaveBeenCalled();
+    expect(ui.get()).toMatchObject({ openingTurnNumber: null, viewTurnNumber: 2 });
+    expect(controller.turn(2)?.narration).toBe("Narration 2.");
+    expect(numbers()).toEqual([2, 9, 10]);
+    // The turns that everything else uses stay as they are.
+    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([9, 10]);
+    await controller.open(2);
+    expect(getTurn).toHaveBeenCalledOnce();
   });
 
-  it("rejects an absent deep-linked turn instead of selecting the latest loaded turn", async () => {
-    const { controller, turns, ui } = setup([turn(9)], "before-9");
-    turns.mockResolvedValue({ campaignId, turns: [turn(4), turn(5)], nextCursor: null });
-
-    await expect(controller.loadTurn(2)).resolves.toBe(false);
-
-    expect(ui.get().viewTurnNumber).toBe(9);
+  it.each([0, -1, 1.5, 11, Number.NaN])("does not ask for turn %s of a story with ten turns", async (turnNumber) => {
+    const { controller, getTurn, ui } = setup();
+    await expect(controller.open(turnNumber)).resolves.toBe(false);
+    expect(getTurn).not.toHaveBeenCalled();
+    expect(ui.get().viewTurnNumber).toBe(10);
   });
 
-  it("loads an older cursor page before selecting Previous across the window boundary", async () => {
+  it("stays where it is when the turn cannot be read or is another one", async () => {
+    const { controller, getTurn, ui } = setup([turn(9), turn(10)], "before-9");
+    getTurn.mockRejectedValueOnce(new Error("offline"));
+    await expect(controller.open(2)).resolves.toBe(false);
+    getTurn.mockResolvedValueOnce({ campaignId, turn: turn(3) });
+    await expect(controller.open(2)).resolves.toBe(false);
+    expect(ui.get()).toMatchObject({ openingTurnNumber: null, viewTurnNumber: 10 });
+    expect(controller.turn(2)).toBeNull();
+  });
+
+  it("shows the turn that was asked for last", async () => {
+    const { controller, getTurn, ui } = setup([turn(9), turn(10)], "before-9");
+    const slow = deferred<{ campaignId: string; turn: TurnSummary }>();
+    getTurn.mockReturnValueOnce(slow.promise);
+
+    const first = controller.open(2);
+    const signal = getTurn.mock.calls[0]![2]!;
+    await expect(controller.open(4)).resolves.toBe(true);
+    slow.resolve({ campaignId, turn: turn(2) });
+
+    await expect(first).resolves.toBe(false);
+    expect(signal.aborted).toBe(true);
+    expect(ui.get()).toMatchObject({ openingTurnNumber: null, viewTurnNumber: 4 });
+  });
+
+  it("drops a turn that is still being fetched once another one is shown", async () => {
+    const { controller, getTurn, ui } = setup([turn(9), turn(10)], "before-9");
+    const slow = deferred<{ campaignId: string; turn: TurnSummary }>();
+    getTurn.mockReturnValueOnce(slow.promise);
+    const opening = controller.open(2);
+    controller.cancelOpening();
+    expect(ui.get().openingTurnNumber).toBeNull();
+    slow.resolve({ campaignId, turn: turn(2) });
+    await expect(opening).resolves.toBe(false);
+    expect(ui.get().viewTurnNumber).toBe(10);
+  });
+
+  it("ignores a turn that arrives after the campaign changed", async () => {
+    const { controller, getTurn, load, ui } = setup([turn(9), turn(10)], "before-9");
+    const slow = deferred<{ campaignId: string; turn: TurnSummary }>();
+    getTurn.mockReturnValueOnce(slow.promise);
+    const opening = controller.open(2);
+    load(otherCampaign(sync([turn(1), turn(2), turn(3)])));
+    slow.resolve({ campaignId, turn: turn(2) });
+
+    await expect(opening).resolves.toBe(false);
+    expect(ui.get().viewTurnNumber).toBe(10);
+  });
+
+  it("keeps opened turns while the story goes on, and forgets them after a rewind", async () => {
+    const { controller, load, numbers } = setup([turn(9), turn(10)], "before-9");
+    await controller.open(2);
+    load(sync([turn(9), turn(10), turn(11)], "before-9", "sync-2"));
+    expect(numbers()).toEqual([2, 9, 10, 11]);
+    load(sync([turn(5), turn(6)], "before-5", "sync-3"));
+    expect(numbers()).toEqual([5, 6]);
+  });
+
+  it("keeps opened turns when only the latest one is written again or undone", async () => {
+    const { controller, load, numbers } = setup([turn(9), turn(10)], "before-9");
+    await controller.open(2);
+    const again = { ...turn(10), id: "00000000-0000-4000-8000-000000000910" };
+    load(sync([turn(9), again], "before-9", "sync-2"));
+    expect(numbers()).toEqual([2, 9, 10]);
+    expect(controller.turn(10)?.id).toBe(again.id);
+    load(sync([turn(8), turn(9)], "before-8", "sync-3"));
+    expect(numbers()).toEqual([2, 8, 9]);
+  });
+
+  it("reads the whole story also when the place to go on from is not known any more", async () => {
+    // Accepting a turn on this page leaves the recent turns without a cursor.
+    const { campaignStore, controller, turns } = setup([turn(4), turn(5), turn(6)], null);
+    turns.mockResolvedValueOnce({ campaignId, turns: [turn(3), turn(4), turn(5), turn(6)], nextCursor: "before-3" })
+      .mockResolvedValueOnce({ campaignId, turns: [turn(1), turn(2)], nextCursor: null });
+    const story = await controller.complete();
+    expect(story.turns.map((item) => item.turnNumber)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(turns.mock.calls.map(([, page]) => page)).toEqual([{ limit: 200 }, { before: "before-3", limit: 200 }]);
+    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("reads the whole story once for an export, page by page", async () => {
     const { campaignStore, controller, turns, ui } = setup([turn(6), turn(7)], "before-6");
-    ui.setViewTurnNumber(6);
-    turns.mockResolvedValue({ campaignId, turns: [turn(4), turn(5)], nextCursor: null });
-
-    await controller.previous();
-
-    expect(turns).toHaveBeenCalledWith(campaignId, { before: "before-6", limit: 200 }, undefined);
-    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([4, 5, 6, 7]);
-    expect(ui.get().viewTurnNumber).toBe(5);
-  });
-
-  it("does not navigate Next beyond the authoritative active turn", async () => {
-    const { controller, ui } = setup([turn(6), turn(7), turn(8)]);
-    ui.setViewTurnNumber(8);
-
-    await controller.next();
-
-    expect(ui.get().viewTurnNumber).toBe(8);
-  });
-
-  it("ignores a slow page when a later sync replaces the campaign window", async () => {
-    const { campaignStore, controller, turns, ui } = setup([turn(6), turn(7)], "before-6");
-    ui.setViewTurnNumber(6);
-    const delayed = deferred<TurnListResponse>();
-    turns.mockReturnValue(delayed.promise);
-    const loading = controller.previous();
-
-    campaignStore.load(sync([turn(8), turn(9), turn(10)], "before-8", "sync-2"));
-    controller.sync(campaignStore.store.get());
-    delayed.resolve({ campaignId, turns: [turn(4), turn(5)], nextCursor: null });
-    await loading;
-
-    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([8, 9, 10]);
-    expect(ui.get().viewTurnNumber).toBe(6);
-  });
-
-  it("walks complete history once, preserves the bounded window on failure, then retries from current authority", async () => {
-    const { campaignStore, controller, turns, ui } = setup([turn(6), turn(7)], "before-6");
-    turns.mockResolvedValueOnce({ campaignId, turns: [turn(4), turn(5)], nextCursor: "before-4" })
-      .mockRejectedValueOnce(new Error("provider unavailable"));
-
-    const first = controller.openCompleteHistory();
-    expect(controller.openCompleteHistory()).toBe(first);
-    await expect(first).rejects.toThrow("provider unavailable");
-    expect(ui.get().history).toBe("error");
-    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([6, 7]);
-
     turns.mockResolvedValueOnce({ campaignId, turns: [turn(4), turn(5)], nextCursor: "before-4" })
       .mockResolvedValueOnce({ campaignId, turns: [turn(1), turn(2), turn(3)], nextCursor: null });
-    await controller.retryCompleteHistory();
 
+    const first = controller.complete();
+    expect(controller.complete()).toBe(first);
+    const story = await first;
+
+    expect(story.nextCursor).toBeNull();
+    expect(story.turns.map((item) => item.turnNumber)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(turns.mock.calls).toEqual([
+      [campaignId, { before: "before-6", limit: 200 }, undefined],
+      [campaignId, { before: "before-4", limit: 200 }, undefined]
+    ]);
     expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(ui.get().history).toBe("idle");
+    expect(ui.get().viewTurnNumber).toBe(7);
   });
 
-  it("does not publish complete history after a campaign epoch changes", async () => {
+  it("keeps the recent turns when the whole story cannot be read, and can try again", async () => {
     const { campaignStore, controller, turns } = setup([turn(6), turn(7)], "before-6");
-    const delayed = deferred<TurnListResponse>();
-    turns.mockReturnValue(delayed.promise);
-    const loading = controller.openCompleteHistory();
+    turns.mockResolvedValueOnce({ campaignId, turns: [turn(4), turn(5)], nextCursor: "before-4" })
+      .mockRejectedValueOnce(new Error("offline"));
+    await expect(controller.complete()).rejects.toThrow("offline");
+    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([6, 7]);
 
-    campaignStore.load(sync([turn(8), turn(9)], "before-8", "sync-2"));
-    controller.sync(campaignStore.store.get());
-    delayed.resolve({ campaignId, turns: [turn(1)], nextCursor: null });
-    await expect(loading).resolves.toEqual({ campaignId, turns: [turn(8), turn(9)], nextCursor: "before-8" });
-    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([8, 9]);
+    turns.mockResolvedValueOnce({ campaignId, turns: [turn(1), turn(2), turn(3), turn(4), turn(5)], nextCursor: null });
+    await expect(controller.complete()).resolves.toMatchObject({ nextCursor: null });
+    expect(campaignStore.store.get().turns).toHaveLength(7);
   });
 
-  it("guards historical state reads by campaign and request epoch", async () => {
-    const { campaignStore, controller, state } = setup([turn(6), turn(7)]);
-    const delayed = deferred<unknown>();
-    state.mockReturnValue(delayed.promise);
-    const inspection = controller.inspect(6);
-    const switched = sync([turn(1)]);
-    campaignStore.load({
-      ...switched,
-      id: otherCampaignId,
-      campaign: { ...switched.campaign, id: otherCampaignId },
-      turns: { ...switched.turns!, campaignId: otherCampaignId }
-    } as CampaignSyncStatus);
-    controller.sync(campaignStore.store.get());
-    delayed.resolve({ campaignId, turnNumber: 6 });
-
-    await expect(inspection).resolves.toBeNull();
+  it("stops when the server sends the same page again", async () => {
+    const { controller, turns } = setup([turn(6), turn(7)], "before-6");
+    turns.mockResolvedValue({ campaignId, turns: [turn(5)], nextCursor: "before-6" });
+    await expect(controller.complete()).rejects.toThrow("did not advance");
+    expect(turns).toHaveBeenCalledOnce();
   });
 
-  it("does not publish a pending cursor page after the window cursor changes", async () => {
-    const { campaignStore, controller, turns, ui } = setup([turn(6), turn(7)], "before-6");
-    ui.setViewTurnNumber(6);
-    const delayed = deferred<TurnListResponse>();
-    turns.mockReturnValue(delayed.promise);
-    const previous = controller.previous();
+  it("does not mix pages into a story that changed meanwhile", async () => {
+    const { campaignStore, controller, load, turns } = setup([turn(6), turn(7)], "before-6");
+    const slow = deferred<TurnListResponse>();
+    turns.mockReturnValueOnce(slow.promise);
+    const old = controller.complete();
+    load(sync([turn(8), turn(9)], "before-8", "sync-2"));
+    slow.resolve({ campaignId, turns: [turn(1)], nextCursor: null });
+    // An unfinished result says so with its cursor, and nothing is exported from it.
+    await expect(old).resolves.toMatchObject({ nextCursor: "before-8" });
 
-    campaignStore.prependOlderTurns({ campaignId, turns: [turn(4), turn(5)], nextCursor: "before-4" });
-    controller.sync(campaignStore.store.get());
-    delayed.resolve({ campaignId, turns: [turn(2), turn(3)], nextCursor: null });
-    await previous;
-
-    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([4, 5, 6, 7]);
-    expect(ui.get().viewTurnNumber).toBe(6);
+    turns.mockResolvedValueOnce({ campaignId, turns: [turn(7)], nextCursor: null });
+    await expect(controller.complete()).resolves.toMatchObject({ nextCursor: null });
+    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([7, 8, 9]);
   });
 
-  it("keeps a newer shared complete walk owned after an obsolete walk finishes", async () => {
-    const { campaignStore, controller, turns, ui } = setup([turn(6), turn(7)], "before-6");
-    const firstPage = deferred<TurnListResponse>();
-    const secondPage = deferred<TurnListResponse>();
-    turns.mockReturnValueOnce(firstPage.promise).mockReturnValue(secondPage.promise);
-    const first = controller.openCompleteHistory();
-
-    campaignStore.load(sync([turn(8), turn(9)], "before-8", "sync-2"));
-    controller.sync(campaignStore.store.get());
-    const second = controller.openCompleteHistory();
-    firstPage.resolve({ campaignId, turns: [turn(1)], nextCursor: null });
-    await first;
-
-    const duplicate = controller.openCompleteHistory();
-    expect(duplicate).toBe(second);
-    expect(ui.get().history).toBe("loading");
-    secondPage.resolve({ campaignId, turns: [turn(1), turn(2)], nextCursor: null });
-    await Promise.all([second, duplicate]);
-    expect(ui.get().history).toBe("idle");
-    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([1, 2, 8, 9]);
-  });
-
-  it("allows inspect and Previous to complete without superseding a shared complete walk", async () => {
-    const { campaignStore, controller, state, turns, ui } = setup([turn(6), turn(7)], "before-6");
-    const completePage = deferred<TurnListResponse>();
-    const previousPage = deferred<TurnListResponse>();
-    turns.mockReturnValueOnce(completePage.promise).mockReturnValueOnce(previousPage.promise);
-    state.mockResolvedValue({ campaignId, turnNumber: 6 });
-    const complete = controller.openCompleteHistory();
-    const inspection = controller.inspect(6);
-    const previous = controller.previous();
-
-    await expect(inspection).resolves.toEqual({ campaignId, turnNumber: 6 });
-    completePage.resolve({ campaignId, turns: [turn(4), turn(5)], nextCursor: null });
-    previousPage.resolve({ campaignId, turns: [turn(4), turn(5)], nextCursor: null });
-    await Promise.all([complete, previous]);
-
-    expect(ui.get().history).toBe("idle");
-    expect(campaignStore.store.get().turns.map((item) => item.turnNumber)).toEqual([4, 5, 6, 7]);
-  });
-
-  it("latest-aligns the compact spine safely when test DOMs do not implement scrollTo", () => {
-    const scrollTo = vi.fn();
-    alignLatestSpine({ scrollWidth: 420, scrollTo } as unknown as HTMLElement, (callback) => callback());
-    expect(scrollTo).toHaveBeenCalledWith({ left: 420 });
-    expect(() => alignLatestSpine({ scrollWidth: 420 } as HTMLElement, (callback) => callback())).not.toThrow();
+  it("does nothing after it was disposed", async () => {
+    const { controller, getTurn, turns } = setup([turn(6), turn(7)], "before-6");
+    const slow = deferred<{ campaignId: string; turn: TurnSummary }>();
+    getTurn.mockReturnValueOnce(slow.promise);
+    const opening = controller.open(2);
+    controller.dispose();
+    slow.resolve({ campaignId, turn: turn(2) });
+    await expect(opening).resolves.toBe(false);
+    await expect(controller.open(6)).resolves.toBe(false);
+    await expect(controller.complete()).resolves.toMatchObject({ turns: [] });
+    expect(turns).not.toHaveBeenCalled();
   });
 });

@@ -253,8 +253,8 @@ export function pointOfViewJourneys(surface: Surface): void {
     await page.locator(ui.draft).fill("She climbs the stairs.");
     await page.locator(ui.submit).click();
     await expect.poll(() => api.writes.length).toBe(1);
-    // Nexus hides the input while a turn is being written, and Web-Next locks it. It comes back when the turn needs attention.
-    if (surface === "legacy") await expect(selector(page)).toBeHidden(); else await expect(selector(page)).toBeDisabled();
+    // The input is hidden while a turn is being written. It comes back when the turn needs attention.
+    await expect(selector(page)).toBeHidden();
     await page.reload();
     await expect.poll(() => api.listReads).toBe(2);
     api.job = "unavailable";

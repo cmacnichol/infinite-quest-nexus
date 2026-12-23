@@ -51,6 +51,7 @@
 @media (max-width: 720px) {
   .app-dialog {
     width: 100%;
+    max-width: none;
     max-height: min(78dvh, calc(100dvh - var(--edge)));
     margin: auto 0 0;
   }

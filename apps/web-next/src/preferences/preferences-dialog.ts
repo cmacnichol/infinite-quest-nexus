@@ -37,7 +37,7 @@ export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
   const theme = createSelect(document, "Theme", [{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }], options.theme.current());
   theme.dataset.preference = "theme";
   const width = createSelect(document, "Story width", [
-    { value: "auto", label: "Automatic" },
+    { value: "auto", label: "Use my reading settings" },
     { value: "comfortable", label: "Comfortable" },
     { value: "wide", label: "Wide" },
     { value: "full", label: "Full width" }

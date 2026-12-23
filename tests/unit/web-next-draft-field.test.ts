@@ -6,10 +6,15 @@ type DraftInput = HTMLElement & { value: string; disabled: boolean };
 
 function fixture() {
   const { document, window } = parseHTML("<body></body>");
-  const changed = vi.fn();
-  const field = mountDraftField(document, changed);
+  const actions = { input: vi.fn(), clear: vi.fn(), submit: vi.fn() };
+  const field = mountDraftField(document, actions);
   document.body.append(field.element);
-  return { document, window, changed, field };
+  /** Presses Enter. Returns whether the browser would still begin a new line. */
+  const enter = (keys: Partial<KeyboardEvent> = {}): boolean => {
+    const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter", ...keys });
+    return inputOf(document).dispatchEvent(event);
+  };
+  return { document, window, actions, changed: actions.input, field, enter };
 }
 
 function inputOf(root: ParentNode): DraftInput {
@@ -48,7 +53,7 @@ it("uses the current owner draft when the active turn changes", () => {
 
 it("keeps help and count descriptions distinct for simultaneous fields", () => {
   const { document, field } = fixture();
-  const second = mountDraftField(document, vi.fn());
+  const second = mountDraftField(document, { input: vi.fn(), clear: vi.fn(), submit: vi.fn() });
   document.body.append(second.element);
 
   const firstInput = inputOf(field.element);
@@ -65,32 +70,59 @@ it("keeps help and count descriptions distinct for simultaneous fields", () => {
   field.dispose();
 });
 
-it("clears locally, delegates model clearing, and restores editor focus", () => {
-  const { document, field } = fixture();
-  const cleared = vi.fn();
-  const withClear = mountDraftField(document, vi.fn(), cleared);
-  document.body.append(withClear.element);
-  withClear.update({ ownerKey: "campaign:turn", value: "Keep no text", disabled: false });
-  const input = inputOf(withClear.element);
+it("clears the text and goes back to the field", () => {
+  const { document, actions, field } = fixture();
+  field.update({ ownerKey: "campaign:turn", value: "Keep no text", disabled: false });
+  const input = inputOf(document);
+  const clear = document.querySelector<HTMLElement & { disabled: boolean }>(".story-clear-draft")!;
   const focused = vi.spyOn(input, "focus");
+  expect(clear.disabled).toBe(false);
 
-  withClear.clear();
+  clear.click();
 
   expect(input.value).toBe("");
-  expect(cleared).toHaveBeenCalledExactlyOnceWith();
+  expect(clear.disabled).toBe(true);
+  expect(actions.clear).toHaveBeenCalledExactlyOnceWith();
   expect(focused).toHaveBeenCalled();
-  withClear.dispose();
   field.dispose();
 });
 
-it("reports an empty draft when no model clear callback is supplied", () => {
-  const { document, changed, field } = fixture();
-  field.update({ ownerKey: "campaign:turn", value: "Retreat to the gate", disabled: false });
+it("sends with Enter and leaves every other combination to the field", () => {
+  const { actions, field, enter } = fixture();
+  field.update({ ownerKey: "campaign:turn", value: "Open the gate", disabled: false });
 
-  field.clear();
+  expect(enter()).toBe(false);
+  expect(actions.submit).toHaveBeenCalledOnce();
+  for (const keys of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { key: "a" }]) expect(enter(keys)).toBe(true);
+  expect(actions.submit).toHaveBeenCalledOnce();
 
-  expect(inputOf(document).value).toBe("");
-  expect(changed).toHaveBeenCalledExactlyOnceWith("");
+  field.update({ ownerKey: "campaign:turn", value: "Open the gate", disabled: true });
+  enter();
+  expect(actions.submit).toHaveBeenCalledOnce();
+  field.dispose();
+});
+
+it("does not send while an input method is choosing characters", () => {
+  const { document, window, actions, field, enter } = fixture();
+  field.update({ ownerKey: "campaign:turn", value: "", disabled: false });
+
+  inputOf(document).dispatchEvent(new window.Event("compositionstart", { bubbles: true }));
+  expect(enter()).toBe(true);
+  inputOf(document).dispatchEvent(new window.Event("compositionend", { bubbles: true }));
+  expect(enter({ isComposing: true })).toBe(true);
+  expect(enter({ keyCode: 229 })).toBe(true);
+  expect(actions.submit).not.toHaveBeenCalled();
+  enter();
+  expect(actions.submit).toHaveBeenCalledOnce();
+  field.dispose();
+});
+
+it("says whether the text is kept on this device", () => {
+  const { document, field } = fixture();
+  field.update({ ownerKey: "campaign:turn", value: "Wait", disabled: false, saved: "Draft saved on this device" });
+  expect(document.querySelector(".story-draft-saved[role='status']")?.textContent).toBe("Draft saved on this device");
+  field.update({ ownerKey: "campaign:turn", value: "", disabled: false });
+  expect(document.querySelector(".story-draft-saved")?.textContent).toBe("");
   field.dispose();
 });
 

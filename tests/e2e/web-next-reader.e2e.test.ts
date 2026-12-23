@@ -1,0 +1,476 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { chooseOption } from "./helpers/controls.js";
+import { captureEvidence } from "./helpers/evidence.js";
+import { tabTo } from "./helpers/keyboard.js";
+import { installStoryReader, sceneText, type StoryReaderOptions } from "./helpers/story-reader-fixture.js";
+import { chooseStoryTool, webNextStory } from "./helpers/web-next-story.js";
+
+const desktop = { width: 1440, height: 900 }, phone = { width: 390, height: 844 };
+
+const context = (page: Page) => page.locator("[data-story-context]");
+const bar = (page: Page) => page.locator("[data-story-reader-toolbar]");
+const scene = (page: Page, turnNumber: number) => page.locator(`[data-story-leaf][data-turn-number="${turnNumber}"]`);
+const draft = (page: Page) => page.locator(webNextStory.draft);
+const notice = (page: Page) => page.locator("[data-story-notice]");
+const preview = (page: Page) => page.locator("[data-story-generation-preview]");
+const go = (page: Page, name: string) => bar(page).getByRole("button", { name, exact: true }).click();
+const top = async (item: Locator) => (await item.boundingBox())!.y;
+const sent = (story: Awaited<ReturnType<typeof open>>) => story.writes.filter(({ path }) => /\/generations(?:\/retry-latest)?$/u.test(path));
+
+/** Goes to a turn through the history dialog. */
+async function openTurn(page: Page, turnNumber: number) {
+  await bar(page).getByRole("button", { name: "History", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Turn History & State", exact: true });
+  await dialog.getByRole("textbox", { name: /turn/iu }).last().fill(String(turnNumber));
+  await page.keyboard.press("Enter");
+  await expect(context(page)).toContainText(`Turn ${turnNumber} of`);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+}
+async function open(page: Page, options: StoryReaderOptions & { size?: typeof desktop; turn?: number } = {}) {
+  await page.setViewportSize(options.size ?? desktop);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const story = await installStoryReader(page, options);
+  await page.goto(story.url(options.turn));
+  await expect(page.locator(".story-narration").first()).toBeVisible();
+  await expect(page.locator("[data-page=story-player]")).toHaveAttribute("aria-busy", "false");
+  return { ...story, errors };
+}
+
+/** The paragraph below the bar and how far it is from it. */
+const readingPlace = (page: Page) => page.evaluate(() => {
+  const line = document.querySelector("[data-story-reader-toolbar]")!.getBoundingClientRect().bottom;
+  const paragraphs = [...document.querySelectorAll<HTMLElement>("[data-story-leaf] .story-narration")];
+  const index = paragraphs.findIndex((paragraph) => paragraph.getBoundingClientRect().bottom > line);
+  return { text: paragraphs[index]?.textContent, from: Math.round(paragraphs[index]!.getBoundingClientRect().top - line) };
+});
+
+test.describe("the page", () => {
+  // The Nexus reader began its text 346 pixels down on a desktop and 497 on a phone.
+  for (const [name, size, limit] of [["desktop", desktop, 346], ["phone", phone, 497]] as const) test(`puts the story near the top on a ${name}`, async ({ page }, info) => {
+    await open(page, { size });
+    const text = page.locator(".story-narration").first();
+    expect(await top(text)).toBeLessThan(limit);
+    await expect(text).toHaveCSS("font-size", "18px");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    if (name === "phone") for (const button of await page.locator("[data-story-reader] wa-button").all()) {
+      if (await button.isVisible()) expect((await button.boundingBox())!.height, await button.textContent() ?? "").toBeGreaterThanOrEqual(43.5);
+    }
+    await captureEvidence(page, { path: info.outputPath(`reader-${name}.png`) });
+  });
+
+  for (const [name, size] of [["desktop", desktop], ["phone", phone]] as const) test(`keeps the turn buttons in reach through a long scene on a ${name}`, async ({ page }) => {
+    await open(page, { size, settings: { readerPreferences: { fontSizePx: 22, lineHeight: 1.9 } } });
+    await page.mouse.move(size.width / 2, size.height / 2);
+    await page.mouse.wheel(0, 700);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(200);
+    await expect(bar(page)).toBeInViewport({ ratio: 1 });
+    await go(page, "Previous");
+    await expect(context(page)).toHaveText("Turn 11 of 12");
+    const { y, height } = (await bar(page).boundingBox())!;
+    // The new scene begins below the bar and near it.
+    await expect.poll(() => top(scene(page, 11))).toBeGreaterThanOrEqual(y + height - 1);
+    expect(await top(scene(page, 11))).toBeLessThan(size.height / 2);
+  });
+
+  test("follows the saved reading settings, also when they change while the story is open", async ({ page }, info) => {
+    await open(page, { settings: { readerPreferences: { theme: "sepia", fontSizePx: 20, areaWidth: "full", widthCh: "full" } } });
+    const text = page.locator(".story-narration").first();
+    await expect(text).toHaveCSS("font-size", "20px");
+    expect((await text.boundingBox())!.width).toBeGreaterThan(1_100);
+    const colors = () => page.locator(".story-reader").evaluate((element) => { const { color, backgroundColor } = getComputedStyle(element); return `${color} on ${backgroundColor}`; });
+    const sepia = await colors();
+    await captureEvidence(page, { path: info.outputPath("reader-sepia.png") });
+
+    await page.getByRole("button", { name: "Profile", exact: true }).click();
+    await page.getByRole("menuitem", { name: "User Profile", exact: true }).click();
+    const profile = page.getByRole("dialog", { name: "User Profile", exact: true });
+    await profile.getByText("Reading appearance", { exact: true }).click();
+    const saved = page.waitForResponse((response) => response.url().endsWith("/users/me/profile"));
+    await chooseOption(profile.locator("[data-reader-preference='theme']"), "dark");
+    await saved;
+    await expect.poll(colors).not.toBe(sepia);
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+  });
+
+  for (const theme of ["light", "sepia"] as const) test(`gives every text of a ${theme} reader enough contrast on a dark page`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await open(page, { settings: { readerPreferences: { theme } } });
+    await draft(page).fill("A draft with words.");
+    await page.mouse.move(2, 2);
+    const weak = () => page.locator(".story-reader").evaluate((reader) => {
+      const luminance = (color: string) => {
+        const [red, green, blue] = color.match(/[\d.]+/gu)!.slice(0, 3).map((part) => { const value = Number(part) / 255; return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+      };
+      const parent = (element: Element): Element | null => element.assignedSlot ?? element.parentElement ?? ((element.getRootNode() as ShadowRoot).host ?? null);
+      const behind = (element: Element | null): string => {
+        for (let current = element; current; current = parent(current)) {
+          const { backgroundColor } = getComputedStyle(current);
+          if (!/^rgba\(.+, 0\)$/u.test(backgroundColor)) return backgroundColor;
+        }
+        return "rgb(255, 255, 255)";
+      };
+      const found: string[] = [];
+      const visit = (root: ParentNode) => {
+        for (const element of root.querySelectorAll<HTMLElement>("*")) {
+          if (element.shadowRoot) visit(element.shadowRoot);
+          const field = element.matches("input:not([type=radio]), textarea") ? (element as HTMLInputElement).value : "";
+          const text = field || [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join("").trim();
+          if (!text || element.matches("style, script, :disabled, [disabled], [disabled] *") || (element.getRootNode() as ShadowRoot).host?.matches("[disabled]")) continue;
+          if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !element.getBoundingClientRect().width) continue;
+          const [one, other] = [luminance(getComputedStyle(element).color), luminance(behind(element))];
+          const contrast = (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
+          if (contrast < 4.5) found.push(`${text.slice(0, 40)}: ${contrast.toFixed(2)}`);
+        }
+      };
+      visit(reader);
+      return found;
+    });
+    await expect.poll(weak).toEqual([]);
+  });
+
+  test("puts pictures beside their passages, and between them on a phone", async ({ page }, info) => {
+    await open(page, { pictures: [12] });
+    const picture = page.locator("[data-story-leaf] img").first(), passage = page.locator(".story-narration").first();
+    await expect(picture).toBeVisible();
+    const [image, text] = [(await picture.boundingBox())!, (await passage.boundingBox())!];
+    expect(image.x).toBeGreaterThanOrEqual(text.x + text.width);
+    expect(Math.abs(image.y - text.y)).toBeLessThan(60);
+    await captureEvidence(page, { path: info.outputPath("reader-pictures.png") });
+
+    await page.setViewportSize(phone);
+    await expect.poll(async () => (await picture.boundingBox())!.x < 40).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  });
+});
+
+test.describe("going through the story", () => {
+  test("goes back and forth without sending anything or losing the draft", async ({ page }) => {
+    const story = await open(page);
+    await expect(bar(page).getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+    await draft(page).fill("Something for later.");
+    await go(page, "Previous");
+    await expect(scene(page, 11)).toBeVisible();
+    await expect(page.locator("[data-composer-root]")).toBeHidden();
+    await expect(page.locator("[data-story-earlier]")).toContainText("The story continues after Turn 12.");
+    await go(page, "Next");
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+    await expect(draft(page)).toHaveValue("Something for later.");
+    expect(sent(story)).toEqual([]);
+
+    await page.goto(story.url(1));
+    await expect(context(page)).toHaveText("Turn 1 of 12");
+    await expect(bar(page).getByRole("button", { name: "Previous", exact: true })).toBeDisabled();
+    await go(page, "Latest");
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+    // A reload stays at the turn that was read last, not at the one that the address once named.
+    expect(new URL(page.url()).search).toBe("");
+  });
+
+  test("finds an old turn by its words and opens it with the keyboard", async ({ page }, info) => {
+    const story = await open(page, { turnCount: 120 });
+    await draft(page).fill("Something for later.");
+    const opener = bar(page).getByRole("button", { name: "History", exact: true });
+    await tabTo(page, opener);
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Turn History & State", exact: true });
+    await expect(dialog).toContainText("Showing 50 of 120 turns.");
+    await dialog.getByRole("searchbox", { name: "Search all turns" }).fill("scene 17 ");
+    await expect(dialog).toContainText("Showing 1 matching turn.");
+    await captureEvidence(page, { path: info.outputPath("history-search.png") });
+    await tabTo(page, dialog.locator('.story-history-turn[data-turn-number="17"]'));
+    await page.keyboard.press("Enter");
+    await tabTo(page, dialog.getByRole("button", { name: "Read Turn 17", exact: true }));
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(scene(page, 17)).toBeVisible();
+    await expect(context(page)).toHaveText("Turn 17 of 120");
+
+    await opener.click();
+    await dialog.getByRole("textbox", { name: /turn/iu }).last().fill("999");
+    await page.keyboard.press("Enter");
+    await expect(dialog).toContainText("Enter a turn from 1 to 120.");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(context(page)).toHaveText("Turn 17 of 120");
+    await expect(opener).toBeFocused();
+    expect(sent(story)).toEqual([]);
+  });
+
+  test("opens where the reader left off, to the line", async ({ page }) => {
+    // The scene is longer than this window, as most are.
+    const story = await open(page, { turn: 5, size: { width: 1440, height: 560 }, settings: { readerPreferences: { fontSizePx: 22, lineHeight: 1.9 } } });
+    await page.mouse.move(700, 400);
+    await page.mouse.wheel(0, 280);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(280);
+    // The place is saved once the page has been still for a moment.
+    await page.waitForTimeout(500);
+    const left = await readingPlace(page);
+    await page.goto(story.url());
+    await expect(notice(page)).toContainText("Resumed reading at Turn 5.");
+    await expect.poll(() => readingPlace(page).then(({ text }) => text)).toBe(left.text);
+    expect(Math.abs((await readingPlace(page)).from - left.from)).toBeLessThanOrEqual(4);
+    await notice(page).getByRole("button", { name: "Go to the latest turn", exact: true }).click();
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+  });
+
+  test("reads ten scenes in one page and adds older ones above without moving the text", async ({ page }) => {
+    await open(page, { turnCount: 40, settings: { continuousReading: true } });
+    const scenes = page.locator("[data-story-leaf]");
+    await expect(scenes).toHaveCount(10);
+    await expect(context(page)).toHaveText("Turn 40 of 40");
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect(context(page)).toHaveText("Turn 31 of 40");
+    const load = page.getByRole("button", { name: "Load older scenes", exact: true });
+    await load.scrollIntoViewIfNeeded();
+    const first = scene(page, 31).locator(".story-narration").first();
+    const before = await top(first);
+    await load.click();
+    await expect(scene(page, 25)).toBeAttached();
+    expect(await scenes.count()).toBeLessThanOrEqual(20);
+    expect(Math.abs(await top(first) - before)).toBeLessThanOrEqual(4);
+    await expect(first).toBeInViewport();
+  });
+});
+
+test.describe("continuous reading", () => {
+  test("keeps the scene that is being read when a new turn comes", async ({ page }) => {
+    const story = await open(page, { turnCount: 40, settings: { continuousReading: true } });
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Enter");
+    await expect(page.locator("[data-story-generation-preview]")).toBeVisible();
+    await story.write("The boat turns.");
+    await page.mouse.move(700, 400);
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect(context(page)).toHaveText("Turn 31 of 40");
+    const first = scene(page, 31).locator(".story-narration").first();
+    const before = await top(first);
+    await story.accept();
+    await expect(notice(page)).toContainText("Turn 41 is ready.");
+    await expect(context(page)).toHaveText("Turn 31 of 41");
+    // The notice stands above the text and moves it by its own height at most.
+    expect(Math.abs(await top(first) - before)).toBeLessThanOrEqual(120);
+    await page.getByRole("button", { name: "Load newer scenes", exact: true }).click();
+    await expect(scene(page, 41)).toContainText("The boat turns.");
+  });
+
+  test("shows the state of any turn on the page, and offers to restart from it", async ({ page }) => {
+    await open(page, { turnCount: 120, turn: 17, settings: { continuousReading: true } });
+    await page.getByRole("button", { name: "Load newer scenes", exact: true }).click();
+    await scene(page, 18).getByRole("button", { name: "Inspect State", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Inspect State", exact: true })).toContainText("Historical State — Turn 18");
+  });
+});
+
+test.describe("a turn that is finished right after it was sent", () => {
+  for (const [device, size] of [["desktop", { width: 1280, height: 720 }], ["phone", { width: 393, height: 727 }]] as const) {
+    test(`opens on a ${device}, and its words never go away`, async ({ page }) => {
+      const story = await open(page, { size });
+      await draft(page).fill("Row toward the third cross.");
+      await draft(page).press("Enter");
+      await expect(page.locator("[data-story-generation-preview]")).toBeVisible();
+      await story.write("The boat turns.");
+      const words = page.locator("[data-story-generation-preview] .story-prose, [data-turn-number='13'] .story-prose, [data-turn-number='13'] .story-narration").filter({ hasText: "The boat turns." }).first();
+      await expect(words).toBeVisible();
+      await page.evaluate(() => {
+        const seen = window as unknown as { gone: number };
+        seen.gone = 0;
+        const look = () => { if (!document.querySelector("main")!.textContent!.includes("The boat turns.")) seen.gone += 1; requestAnimationFrame(look); };
+        look();
+      });
+      await story.accept();
+      await expect(context(page)).toHaveText("Turn 13 of 13");
+      await expect(page.locator("[data-story-composer]")).toBeVisible();
+      await expect(notice(page)).toBeHidden();
+      expect(await page.evaluate(() => (window as unknown as { gone: number }).gone)).toBe(0);
+    });
+  }
+});
+
+test.describe("a draft", () => {
+  test("is there again after a reload and gone once the turn is accepted", async ({ page }) => {
+    const story = await open(page);
+    await draft(page).fill("Row toward the third cross.");
+    await expect(page.locator(".story-draft-saved")).toHaveText("Draft saved on this device");
+    await page.reload();
+    await expect(draft(page)).toHaveValue("Row toward the third cross.");
+
+    await draft(page).press("Enter");
+    await expect.poll(() => sent(story).length).toBe(1);
+    await story.write(sceneText(13));
+    await story.accept();
+    await expect(context(page)).toHaveText("Turn 13 of 13");
+    await expect(draft(page)).toHaveValue("");
+    await page.reload();
+    await expect(context(page)).toHaveText("Turn 13 of 13");
+    await expect(draft(page)).toHaveValue("");
+    expect(sent(story)).toHaveLength(1);
+  });
+
+  test("keeps the words that were typed right before the page closed", async ({ page }) => {
+    await open(page);
+    await draft(page).fill("Row");
+    await expect(page.locator(".story-draft-saved")).toHaveText("Draft saved on this device");
+    await draft(page).pressSequentially(" toward the third cross.");
+    await page.reload();
+    await expect(draft(page)).toHaveValue("Row toward the third cross.");
+  });
+});
+
+test.describe("a turn that is written", () => {
+  test("goes with Enter, is followed to its end, and opens at its beginning when it is done", async ({ page }, info) => {
+    const story = await open(page);
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Shift+Enter");
+    expect(sent(story)).toEqual([]);
+    await draft(page).press("Enter");
+    await expect(preview(page)).toBeVisible();
+    await expect(page.locator("[data-composer-root]")).toBeHidden();
+    expect(sent(story)[0]!.body).toMatchObject({ action: "Row toward the third cross." });
+
+    const text = `${sceneText(13)}\n\n${sceneText(14)}`;
+    for (let end = 200; end < text.length + 200; end += 200) await story.write(text.slice(0, end));
+    await expect(preview(page)).toContainText("The boat has made up its mind");
+    const end = preview(page).locator(".story-narration").last();
+    await expect(end).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Follow live", exact: true })).toHaveCount(0);
+    await captureEvidence(page, { path: info.outputPath("reader-writing.png") });
+
+    await story.accept();
+    await expect(scene(page, 13)).toBeVisible();
+    await expect(preview(page)).toBeHidden();
+    await expect(scene(page, 13).locator(".story-narration").first()).toBeInViewport();
+    await expect(draft(page)).toHaveValue("");
+    await expect(page.locator("[data-composer-root]")).toBeVisible();
+    expect(story.errors).toEqual([]);
+  });
+
+  test("leaves a reader who scrolls back in peace, until they follow it again", async ({ page }) => {
+    const story = await open(page, { writing: true });
+    await story.write(`${sceneText(13)}\n\n${sceneText(14)}`);
+    await expect(preview(page).locator(".story-narration").last()).toBeInViewport();
+    await page.mouse.move(700, 450);
+    await page.mouse.wheel(0, -900);
+    const follow = page.getByRole("button", { name: "Follow live", exact: true });
+    await expect(follow).toBeAttached();
+    await expect.poll(async () => { const y = await page.evaluate(() => scrollY); await page.waitForTimeout(100); return y === await page.evaluate(() => scrollY); }).toBe(true);
+    const place = await readingPlace(page);
+    await story.write(`${sceneText(13)}\n\n${sceneText(14)}\n\n${sceneText(15)}`);
+    await expect(preview(page)).toContainText("scene 15");
+    expect(await readingPlace(page)).toEqual(place);
+
+    await follow.click();
+    await expect(preview(page).locator(".story-narration").last()).toBeInViewport();
+    await expect(follow).toHaveCount(0);
+  });
+
+  test("adds to the text that is there, and shows markup as text", async ({ page }) => {
+    const story = await open(page, { writing: true });
+    await story.write("The lantern goes out. <img src=x onerror=\"window.broken = true\">");
+    const line = preview(page).locator(".story-narration").first();
+    await expect(line).toContainText("<img src=x");
+    const element = await line.elementHandle();
+    await story.write("The lantern goes out. <img src=x onerror=\"window.broken = true\"> Someone laughs.");
+    await expect(line).toContainText("Someone laughs.");
+    expect(await line.evaluate((current, before) => current === before, element)).toBe(true);
+    expect(await page.evaluate(() => "broken" in window)).toBe(false);
+  });
+
+  test("is announced to a reader of an earlier turn, who stays there", async ({ page }) => {
+    const story = await open(page, { writing: true });
+    await go(page, "Previous");
+    await expect(notice(page)).toContainText("Turn 13 is being written.");
+    await story.write(sceneText(13));
+    await story.accept();
+    await expect(notice(page)).toContainText("Turn 13 is ready.");
+    await expect(context(page)).toHaveText("Turn 11 of 13");
+    await notice(page).getByRole("button", { name: "Read Turn 13", exact: true }).click();
+    await expect(scene(page, 13)).toBeVisible();
+    await expect(notice(page)).toBeHidden();
+  });
+
+  test("gives the text back when it fails for good", async ({ page }) => {
+    const story = await open(page);
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Enter");
+    await expect(preview(page)).toBeVisible();
+    await story.fail();
+    await expect(page.locator("[data-story-recovery]")).toContainText("Story generation needs attention");
+    await expect(draft(page)).toHaveValue("Row toward the third cross.");
+    await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await expect(page.locator("[data-story-recovery]")).toBeHidden();
+    await expect(draft(page)).toHaveValue("Row toward the third cross.");
+    await expect(scene(page, 12)).toBeVisible();
+
+    // Another turn that is finished in the meantime does not take it away.
+    await page.locator(webNextStory.retry).click();
+    await page.locator("[data-action='regenerate-turn']").click();
+    await expect(preview(page)).toBeVisible();
+    await story.write("A different answer.");
+    await story.accept();
+    await expect(scene(page, 12)).toContainText("A different answer.");
+    await expect(draft(page)).toHaveValue("Row toward the third cross.");
+  });
+
+  test("offers the text of a retry again when that did not work out", async ({ page }) => {
+    const story = await open(page);
+    const dialog = page.getByRole("dialog", { name: /Turn 12/u });
+    await page.locator(webNextStory.retry).click();
+    await dialog.getByRole("textbox").fill("Ask about the letter first.");
+    await dialog.locator("[data-action='regenerate-turn']").click();
+    await expect(preview(page)).toBeVisible();
+    await story.fail();
+    await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await page.locator(webNextStory.retry).click();
+    await expect(dialog.getByRole("textbox")).toHaveValue("Ask about the letter first.");
+    await dialog.getByRole("textbox").fill("Say nothing.");
+    page.once("dialog", (question) => void question.dismiss());
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByRole("textbox")).toHaveValue("Say nothing.");
+  });
+
+  test("leaves the reader at an old turn while the latest one is written again", async ({ page }) => {
+    const story = await open(page, { turnCount: 120 });
+    await page.locator(webNextStory.retry).click();
+    await page.locator("[data-action='regenerate-turn']").click();
+    await expect(preview(page)).toBeVisible();
+    await story.write("A different answer.");
+    await openTurn(page, 17);
+    await story.accept();
+    await expect(notice(page)).toContainText("Turn 120 is ready.");
+    await expect(context(page)).toHaveText("Turn 17 of 120");
+    await expect(scene(page, 17)).toBeVisible();
+  });
+
+  test("can be written again with another text, while the input keeps its own", async ({ page }) => {
+    const story = await open(page);
+    await draft(page).fill("Something for later.");
+    await page.locator(webNextStory.retry).click();
+    const dialog = page.getByRole("dialog", { name: /Turn 12/u });
+    await dialog.getByRole("textbox").fill("Ask about the letter first.");
+    await captureEvidence(page, { path: test.info().outputPath("reader-retry.png") });
+    await dialog.locator("[data-action='regenerate-turn']").click();
+    await expect(dialog).toBeHidden();
+    expect(sent(story)[0]).toMatchObject({ path: expect.stringMatching(/\/retry-latest$/u), body: { action: "Ask about the letter first." } });
+    await story.write("A different answer.");
+    await story.accept();
+    await expect(scene(page, 12)).toContainText("A different answer.");
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+    await expect(draft(page)).toHaveValue("Something for later.");
+  });
+});
+
+test("Campaign Tools opens the dialogs on a phone without anything beside the screen", async ({ page }) => {
+  await open(page, { size: phone });
+  for (const [tool, name] of [["open-campaign-history", "Turn History & State"], ["edit-campaign-state", /Campaign State/u], ["edit-story-memory", "Campaign Memory"]] as const) {
+    await chooseStoryTool(page, tool);
+    const dialog = page.getByRole("dialog", { name, exact: typeof name === "string" });
+    await expect(dialog).toBeVisible();
+    const box = (await dialog.boundingBox())!;
+    expect([box.x >= 0, box.x + box.width <= phone.width], String(name)).toEqual([true, true]);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+});

@@ -1,66 +1,11 @@
+/* The Story page around the reader. The reader has its own styles in `story/reader/reader.css`. */
 main[data-page="story-player"] {
-  display: grid;
-  gap: 0;
   min-width: 0;
   overflow-x: clip;
 }
 
-.story-reader {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: clamp(1.25rem, 2vw, 1.5rem);
-}
-
-.story-state,
-.story-recovery {
-  min-width: 0;
-  padding: var(--cell);
-  border: 1px solid var(--rule-strong);
-  background: var(--surface-paper);
-}
-
-.story-leaf {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.story-leaf + .story-leaf { margin-top: var(--cell); }
-
-.story-narration,
-.story-background,
-.story-first-action,
-.story-state p,
-.story-recovery p { max-width: 70ch; }
-
-.story-generation-actions,
-.story-reader-toolbar,
-.story-turn-record-actions,
-.story-illustration-navigation {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.story-turn-record-actions button,
-.story-reader-toolbar button,
-.story-illustration-navigation button { min-height: 44px; }
-
-/* What the player wrote for the turn, above the narration it led to. */
-.story-action {
-  margin: 1.25rem 0;
-  padding-inline-start: 0.9rem;
-  color: var(--text-secondary);
-  border-inline-start: 2px solid var(--accent);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.story-spine-turn[aria-current="step"] {
-  color: var(--text-primary);
-  background: var(--accent-soft);
-  box-shadow: inset 0 -3px 0 var(--accent);
-}
+/* While a turn is followed, the page moves by itself. The browser must not correct that. */
+main[data-following] { overflow-anchor: none; }
 
 .point-of-view-selector {
   display: grid;
@@ -90,187 +35,10 @@ main[data-page="story-player"] {
 .point-of-view-select { flex: 1; min-width: 0; }
 .point-of-view-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 
-.story-illustration-prompt-label {
-  font-family: "Chakra Petch", sans-serif;
-  font-size: .78rem;
-  font-weight: 600;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
-.story-illustration-prompt {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  color: var(--text-primary);
-  background: var(--surface-entry);
-  border: 1px solid var(--rule-strong);
-  overflow-wrap: anywhere;
-}
-
-.story-illustration-prompt:focus {
-  border-color: var(--accent);
-  box-shadow: 0 8px 24px var(--focus-shadow);
-}
-
-.story-generation-preview {
-  border-inline: 1px solid var(--accent);
-  background: var(--accent-soft);
-}
-
-.story-generation-status,
-.story-generation-degraded,
-.story-status,
-.story-state-error,
-.story-recovery { margin: 0; }
-
-.story-generation-degraded { font-size: .78rem; }
-.story-recovery-details { display: grid; gap: 4px; margin: 0; padding-left: 20px; color: var(--text-secondary); font-size: .86rem; line-height: 1.4; }
-
-.story-campaign-spine-content {
-  display: grid;
-  gap: 0;
-}
-
-.story-spine-turn {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 8px;
-  width: 100%;
-  min-width: 0;
-  padding: 10px 0;
-  color: var(--text-primary);
-  text-align: left;
-  border: 0;
-  border-bottom: 1px solid var(--rule);
-  background: transparent;
-  overflow-wrap: anywhere;
-}
-
-.story-spine-turn:hover { background: var(--surface-entry-hover); }
-
-.story-spine-meta,
-.story-spine-chronicle {
-  grid-column: 2;
-  min-width: 0;
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.story-illustration-content {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-}
-
-.story-illustration-figure { margin: 0; }
-
-.story-illustration-figure img {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  aspect-ratio: 3 / 2;
-  object-fit: cover;
-}
-
-.story-illustration-caption {
-  margin-top: 8px;
-  color: var(--text-secondary);
-  font-size: .78rem;
-  overflow-wrap: anywhere;
-}
-
-.story-illustration-prompt {
-  min-height: 5rem;
-  resize: vertical;
-}
-
-.story-history-dialog,
-.story-tool-dialog {
-  box-sizing: border-box;
-  width: min(860px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
-  margin: auto;
-  padding: var(--cell);
-  overflow: auto;
-  color: var(--text-primary);
-  border: 1px solid var(--rule-strong);
-  border-radius: 0;
-  background: var(--surface-entry-hover);
-  box-shadow: var(--dialog-shadow);
-}
-
-.story-history-dialog[open],
-.story-tool-dialog[open] {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 8px;
-}
-
-:is(.story-history-dialog, .story-tool-dialog) > :not(button) {
-  flex: 1 0 100%;
-  min-width: 0;
-  margin-block: 0;
-}
-
-.story-tool-field {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.story-history-list {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-}
-
-.story-history-dialog::backdrop,
-.story-tool-dialog::backdrop {
-  background: var(--artwork-overlay);
-}
-
-main[data-page="story-player"] :is(button, a, input, select, textarea, summary) {
-  box-sizing: border-box;
-  min-inline-size: 44px;
-  min-block-size: 44px;
-}
-
-main[data-page="story-player"] :is(button, a, input, select, textarea, summary):focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-}
-
-@media (max-width: 1180px) {
-  .story-illustration-content {
-    grid-template-columns: minmax(0, 1.2fr) minmax(172px, .8fr);
-    align-items: start;
-  }
-}
-
-@media (max-width: 1040px) {
-  .story-campaign-spine-content {
-    display: flex;
-    gap: 0;
-    max-width: 100%;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-  }
-
-  .story-spine-turn {
-    flex: 0 0 min(260px, 76vw);
-    scroll-snap-align: end;
-    border-right: 1px solid var(--rule);
-    border-bottom: 0;
-  }
-
-  .story-illustration-content { grid-template-columns: minmax(0, 1fr); }
-}
-
-@media (min-width: 320px) {
-  main[data-page="story-player"] :is(h1, h2, h3, p, small, strong, button, a, label, textarea) {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
+main[data-page="story-player"] a:focus-visible,
+main[data-page="story-player"] summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -281,15 +49,4 @@ main[data-page="story-player"] :is(button, a, input, select, textarea, summary):
     animation-duration: 1ms;
     animation-iteration-count: 1;
   }
-}
-
-/* Full width also lifts the reading measure, so the prose fills the leaf. */
-.quiet-leaf[data-story-width="full"] :is(
-  .story-narration,
-  .story-background,
-  .story-first-action,
-  .story-state p,
-  .story-recovery p
-) {
-  max-width: none;
 }

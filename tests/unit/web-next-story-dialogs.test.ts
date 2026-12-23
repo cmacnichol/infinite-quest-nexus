@@ -1,0 +1,449 @@
+import { parseHTML } from "linkedom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NexusApiError, type CampaignProjection } from "../../packages/client-core/src/index.js";
+import type { AcceptedTurnCorrectionView, CampaignRuntimeStateResponse, ReaderHistoryResponse, StoryMemorySettings } from "../../packages/contracts/src/index.js";
+import { openCorrectionDialog } from "../../apps/web-next/src/story/dialogs/correction-dialog.js";
+import { mountHistoryDialog } from "../../apps/web-next/src/story/dialogs/history-dialog.js";
+import { openAboutDialog, openActivityDialog, openRestartDialog, openWorldDialog } from "../../apps/web-next/src/story/dialogs/info-dialogs.js";
+import { openPictureDialog, pictureDescription } from "../../apps/web-next/src/story/dialogs/picture-dialog.js";
+import { openRetryDialog } from "../../apps/web-next/src/story/dialogs/retry-dialog.js";
+import { mountStateDialog } from "../../apps/web-next/src/story/dialogs/state-dialog.js";
+import { openStoryMemoryDialog } from "../../apps/web-next/src/story/dialogs/story-memory-dialog.js";
+import { sayInOpenDialog } from "../../apps/web-next/src/story/dialogs/tool-dialog.js";
+import { installDialogs, pressEscape } from "../helpers/dialogs.js";
+import { storyCampaignId as campaignId, storyPassage, storyTurn, storyTurnId } from "../helpers/story-turns.js";
+
+type Control = HTMLElement & { value: string; disabled: boolean };
+
+function fixture() {
+  const { document, window } = parseHTML("<body><button id=opener></button><div id=slot></div></body>");
+  installDialogs(document as unknown as Document);
+  const slot = document.querySelector("#slot")! as unknown as HTMLElement;
+  const opener = document.querySelector("#opener")! as unknown as HTMLElement;
+  const find = (selector: string) => slot.querySelector<Control>(selector);
+  return {
+    slot, opener, find,
+    dialog: () => [...slot.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1) ?? null,
+    says: () => [...slot.querySelectorAll("dialog[open] [data-story-status]")].at(-1)?.textContent ?? null,
+    click: (selector: string) => find(selector)!.click(),
+    fill: (selector: string, value: string) => { const field = find(selector)!; field.value = value; field.dispatchEvent(new window.Event("input", { bubbles: true }) as never); },
+    submit: (selector: string) => find(selector)!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never)
+  };
+}
+
+const settle = async () => { for (let step = 0; step < 20; step += 1) await Promise.resolve(); };
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe("turn history", () => {
+  const page = (first: number, last: number, nextCursor: string | null = null): ReaderHistoryResponse => ({
+    campaignId, nextCursor,
+    items: Array.from({ length: last - first + 1 }, (_, index) => ({ id: storyTurnId(last - index), turnNumber: last - index, excerpt: `Text of ${last - index}` }))
+  }) as unknown as ReaderHistoryResponse;
+
+  function open(answer: ReaderHistoryResponse = page(3, 5, "before-3")) {
+    vi.useFakeTimers();
+    const base = fixture();
+    const shown = { selected: 5 as number | null, latest: 5, locked: false };
+    const search = vi.fn(async (_query: string, _before: string | undefined, _signal: AbortSignal) => answer);
+    const choose = vi.fn(async (turnNumber: number) => { shown.selected = turnNumber; return true; });
+    const read = vi.fn(), inspect = vi.fn(), restart = vi.fn();
+    const history = mountHistoryDialog(base.slot, { search, choose, read, inspect, restart, selected: () => shown.selected, latest: () => shown.latest, locked: () => shown.locked });
+    history.open(base.opener);
+    const rows = () => [...base.slot.querySelectorAll<Control>(".story-history-turn")];
+    return { ...base, shown, search, choose, read, inspect, restart, history, rows, numbers: () => rows().map((row) => Number(row.dataset.turnNumber)) };
+  }
+
+  it("lists the newest turns first and adds older ones without repeating any", async () => {
+    const dialog = open();
+    expect(dialog.says()).toBe("Loading turns…");
+    await settle();
+    expect(dialog.numbers()).toEqual([5, 4, 3]);
+    expect(dialog.says()).toBe("Showing 3 of 5 turns.");
+    expect(dialog.rows()[1]!.textContent).toContain("Text of 4");
+    expect(dialog.rows().map((row) => row.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+
+    dialog.search.mockResolvedValueOnce(page(1, 3));
+    dialog.click("[data-history-more]");
+    await settle();
+    expect(dialog.search).toHaveBeenLastCalledWith("", "before-3", expect.any(AbortSignal));
+    expect(dialog.numbers()).toEqual([5, 4, 3, 2, 1]);
+    expect(dialog.find("[data-history-more]")!.hidden).toBe(true);
+  });
+
+  it("searches every turn once the player pauses, and drops the answer to an older question", async () => {
+    const dialog = open();
+    await settle();
+    const slow = deferred<ReaderHistoryResponse>();
+    dialog.search.mockReturnValueOnce(slow.promise);
+    dialog.fill("[data-history-search]", "lan");
+    await vi.advanceTimersByTimeAsync(250);
+    const signal = dialog.search.mock.lastCall![2];
+    dialog.search.mockResolvedValueOnce(page(2, 2));
+    dialog.fill("[data-history-search]", " lantern ");
+    await vi.advanceTimersByTimeAsync(249);
+    expect(dialog.search).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    slow.resolve(page(1, 5));
+    await settle();
+
+    expect(dialog.search).toHaveBeenLastCalledWith("lantern", undefined, expect.any(AbortSignal));
+    expect(signal.aborted).toBe(true);
+    expect(dialog.numbers()).toEqual([2]);
+    expect(dialog.says()).toBe("Showing 1 matching turn.");
+
+    dialog.search.mockResolvedValueOnce({ ...page(1, 1), items: [] });
+    dialog.fill("[data-history-search]", "dragon");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(dialog.says()).toBe("No matching turns.");
+  });
+
+  it.each([
+    [new Error("offline"), "The turns could not be loaded. Please retry."],
+    [new NexusApiError("changed", { statusCode: 409 }), "History changed while searching. Retry from the newest turn."]
+  ])("keeps its list after a failure and begins again on Retry", async (error, text) => {
+    const dialog = open();
+    await settle();
+    dialog.search.mockRejectedValueOnce(error);
+    dialog.click("[data-history-more]");
+    await settle();
+    expect(dialog.says()).toBe(text);
+    expect(dialog.numbers()).toEqual([5, 4, 3]);
+    dialog.click("[data-history-retry]");
+    await settle();
+    expect(dialog.search).toHaveBeenLastCalledWith("", undefined, expect.any(AbortSignal));
+    expect(dialog.find("[data-history-retry]")!.hidden).toBe(true);
+    expect(dialog.says()).toBe("Showing 3 of 5 turns.");
+  });
+
+  it.each([["", "Enter a positive whole turn number."], ["two", "Enter a positive whole turn number."], ["9", "Enter a turn from 1 to 5."]])("does not go to turn %j", async (value, text) => {
+    const dialog = open();
+    await settle();
+    dialog.fill("[data-history-jump]", value);
+    dialog.submit(".story-history-jump");
+    await settle();
+    expect(dialog.says()).toBe(text);
+    expect(dialog.choose).not.toHaveBeenCalled();
+  });
+
+  it("closes and reads the turn whose number was entered", async () => {
+    const dialog = open();
+    await settle();
+    dialog.fill("[data-history-jump]", "2");
+    dialog.submit(".story-history-jump");
+    await settle();
+    expect(dialog.choose).toHaveBeenCalledWith(2);
+    expect(dialog.history.isOpen()).toBe(false);
+    expect(dialog.read).toHaveBeenCalledExactlyOnceWith(2);
+  });
+
+  it("stays open when a turn cannot be opened, and does nothing for a turn that arrives after it closed", async () => {
+    const dialog = open();
+    await settle();
+    dialog.choose.mockResolvedValueOnce(false);
+    dialog.rows()[1]!.click();
+    await settle();
+    expect(dialog.says()).toBe("Could not open that turn. Your current scene is unchanged.");
+
+    const slow = deferred<boolean>();
+    dialog.choose.mockReturnValueOnce(slow.promise);
+    dialog.fill("[data-history-jump]", "2");
+    dialog.submit(".story-history-jump");
+    dialog.history.close();
+    slow.resolve(true);
+    await settle();
+    expect(dialog.read).not.toHaveBeenCalled();
+  });
+
+  it("offers what can be done with the chosen turn, and no restart while a turn is written", async () => {
+    const dialog = open();
+    await settle();
+    dialog.rows()[2]!.click();
+    await settle();
+    expect(dialog.find("[data-history-read]")!.textContent).toBe("Read Turn 3");
+    dialog.click("[data-history-inspect]");
+    dialog.click("[data-history-restart]");
+    expect(dialog.inspect).toHaveBeenCalledWith(3, dialog.find("[data-history-inspect]"));
+    expect(dialog.restart).toHaveBeenCalledWith(3, dialog.find("[data-history-restart]"));
+
+    dialog.shown.locked = true;
+    dialog.history.update();
+    expect([dialog.find("[data-history-restart]")!.disabled, dialog.find("[data-history-inspect]")!.disabled]).toEqual([true, false]);
+    dialog.shown.selected = null;
+    dialog.history.update();
+    expect(dialog.find("[data-history-read]")!.disabled).toBe(true);
+    dialog.history.dispose();
+    expect(dialog.slot.childElementCount).toBe(0);
+  });
+});
+
+describe("retrying the latest turn", () => {
+  function open(submit = vi.fn(async () => true), leader: string | null = null) {
+    const base = fixture();
+    const onClose = vi.fn(), confirm = vi.fn(() => false);
+    openRetryDialog(base.slot, base.opener, { turnNumber: 7, action: "Open the gate", leader, campaignLength: "long", submit, confirm, onClose });
+    return { ...base, submit, confirm, onClose };
+  }
+
+  it("sends the changed text and length, and closes once the turn is queued", async () => {
+    const dialog = open(undefined, "Mira");
+    expect(dialog.dialog()?.textContent).toContain("written again for Mira.");
+    expect(dialog.find("[data-retry-action]")!.value).toBe("Open the gate");
+    dialog.fill("[data-retry-action]", "Knock first");
+    dialog.click("[data-action='regenerate-turn']");
+    dialog.click("[data-action='regenerate-turn']");
+    await settle();
+    expect(dialog.submit).toHaveBeenCalledExactlyOnceWith("Knock first", null);
+    expect(dialog.slot.childElementCount).toBe(0);
+    expect(dialog.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("asks before it drops a changed text", () => {
+    const dialog = open();
+    dialog.fill("[data-retry-action]", "Knock first");
+    dialog.click(".app-dialog__close");
+    expect(dialog.confirm).toHaveBeenCalledExactlyOnceWith("Discard your changes to this turn?");
+    expect(dialog.dialog()).not.toBeNull();
+    dialog.fill("[data-retry-action]", "Open the gate");
+    dialog.click(".app-dialog__close");
+    expect(dialog.confirm).toHaveBeenCalledOnce();
+    expect(dialog.dialog()).toBeNull();
+  });
+
+  it("keeps the text when it is empty or could not be sent", async () => {
+    const dialog = open(vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(true));
+    dialog.fill("[data-retry-action]", " ");
+    dialog.click("[data-action='regenerate-turn']");
+    expect(dialog.says()).toBe("Write something for this turn first.");
+    expect(dialog.submit).not.toHaveBeenCalled();
+    dialog.fill("[data-retry-action]", "Knock first");
+    dialog.click("[data-action='regenerate-turn']");
+    await settle();
+    expect(dialog.says()).toContain("could not be sent");
+    expect(dialog.find("[data-retry-action]")).toMatchObject({ value: "Knock first", disabled: false });
+    dialog.click("[data-action='regenerate-turn']");
+    await settle();
+    expect(dialog.dialog()).toBeNull();
+  });
+});
+
+describe("correcting the text of the latest turn", () => {
+  const correction = { turnId: storyTurnId(7), effectiveNarration: "The door is red.", correctionRevision: 2 } as AcceptedTurnCorrectionView;
+  function open(changes: Partial<Parameters<typeof openCorrectionDialog>[2]> = {}) {
+    const base = fixture();
+    const options = { turnNumber: 7, load: vi.fn(async () => correction), save: vi.fn(async () => true), confirm: vi.fn(() => false), ...changes };
+    openCorrectionDialog(base.slot, base.opener, options);
+    return { ...base, options };
+  }
+
+  it("saves the new text against the text it was made from", async () => {
+    const dialog = open();
+    expect(dialog.says()).toBe("Loading the current response…");
+    await settle();
+    dialog.fill("[data-correction-narration]", " ");
+    dialog.click("[data-action='save-narration-correction']");
+    expect(dialog.says()).toBe("The text of a turn cannot be empty.");
+    dialog.fill("[data-correction-narration]", "The door is blue.");
+    dialog.click("[data-action='save-narration-correction']");
+    await settle();
+    expect(dialog.options.save).toHaveBeenCalledExactlyOnceWith(correction, "The door is blue.");
+    expect(dialog.dialog()).toBeNull();
+    expect(dialog.options.confirm).not.toHaveBeenCalled();
+  });
+
+  it("asks before it drops a changed text, and keeps it when saving fails", async () => {
+    const dialog = open({ save: vi.fn().mockRejectedValue(new Error("offline")) });
+    await settle();
+    dialog.fill("[data-correction-narration]", "The door is blue.");
+    dialog.click("[data-action='save-narration-correction']");
+    await settle();
+    expect(dialog.says()).toBe("The correction could not be saved. Your changes are still here.");
+    pressEscape(dialog.dialog()!);
+    expect(dialog.dialog()).not.toBeNull();
+    dialog.options.confirm.mockReturnValue(true);
+    pressEscape(dialog.dialog()!);
+    expect(dialog.dialog()).toBeNull();
+  });
+
+  it("says when there is nothing to correct", async () => {
+    const dialog = open({ load: vi.fn().mockRejectedValue(new Error("offline")) });
+    await settle();
+    expect(dialog.says()).toContain("could not be loaded");
+    expect(dialog.find("[data-correction-narration]")).toBeNull();
+  });
+});
+
+describe("describing one picture again", () => {
+  it("begins with the words of the picture that is shown", () => {
+    const passage = storyPassage(storyTurn(7), 0, "Rain.", 2);
+    expect(pictureDescription(passage, 1)).toBe("Picture 2 of: Rain.");
+    expect(pictureDescription({ ...passage, variants: [] })).toBe("Drawing of: Rain.");
+    expect(pictureDescription({ ...passage, variants: [], resolvedPrompt: "", directPrompt: "A wet roof" })).toBe("A wet roof");
+  });
+
+  it("closes once the request was sent, and keeps the words otherwise", async () => {
+    const base = fixture();
+    const submit = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    openPictureDialog(base.slot, base.opener, "Rain", submit);
+    base.fill("[data-picture-prompt]", "");
+    base.click("[data-action='regenerate-image']");
+    expect(submit).not.toHaveBeenCalled();
+    base.fill("[data-picture-prompt]", "Rain at night");
+    base.click("[data-action='regenerate-image']");
+    await settle();
+    expect(base.says()).toBe("The picture could not be made again. It is unchanged.");
+    expect(base.find("[data-picture-prompt]")!.value).toBe("Rain at night");
+    base.click("[data-action='regenerate-image']");
+    await settle();
+    expect(submit.mock.calls).toEqual([["Rain at night"], ["Rain at night"]]);
+    expect(base.dialog()).toBeNull();
+  });
+});
+
+describe("the state after a turn", () => {
+  const runtime = (viewedTurnNumber: number, changes: Record<string, unknown> = {}) => ({
+    viewedTurnNumber, continuitySummary: `After ${viewedTurnNumber}.`, openThreads: ["Find the key."], canonicalFacts: [{ id: null, content: "The key is brass." }], scratchpad: "",
+    trackers: [{ name: "Moon", value: "Waxing", rules: "" }], rpgStats: [], eventTriggers: [], pendingEventTriggers: [],
+    recordedResolution: { statName: "Courage", roll: 9, target: 12, success: true, base: 8, modifier: 4, difficultyLabel: "easy" }, ...changes
+  }) as unknown as CampaignRuntimeStateResponse;
+
+  it("shows what the story knew, with game data only in a game", async () => {
+    const base = fixture();
+    let hides = false;
+    const dialog = mountStateDialog(base.slot, { load: async (turnNumber) => runtime(turnNumber), hidesGameData: () => hides });
+    await dialog.open(3, base.opener);
+    expect(base.dialog()?.textContent).toContain("Historical State — Turn 3");
+    for (const text of ["After 3.", "Find the key.", "The key is brass.", "No scratchpad entry.", "Moon: Waxing", "Courage: 9 / 12 (success)", "modifier +4"]) expect(base.dialog()?.textContent).toContain(text);
+    hides = true;
+    await dialog.open(4, base.opener);
+    expect(base.dialog()?.textContent).toContain("After 4.");
+    expect(base.dialog()?.textContent).not.toContain("Courage");
+    dialog.dispose();
+  });
+
+  it("shows only the turn that was asked for last, and says when it cannot", async () => {
+    const base = fixture();
+    const slow = deferred<CampaignRuntimeStateResponse>();
+    const load = vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValueOnce(runtime(4)).mockResolvedValueOnce(runtime(9)).mockRejectedValueOnce(new Error("offline"));
+    const dialog = mountStateDialog(base.slot, { load, hidesGameData: () => false });
+    const first = dialog.open(3, base.opener);
+    await dialog.open(4, base.opener);
+    slow.resolve(runtime(3));
+    await first;
+    expect(base.dialog()?.textContent).toContain("After 4.");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await dialog.open(5, base.opener);
+      expect(base.says()).toBe("The state of this turn could not be loaded.");
+      expect(base.find("[data-story-state-inspector]")).toBeNull();
+    }
+  });
+});
+
+describe("campaign memory", () => {
+  const settings = { level: "standard", availableLevels: ["off", "standard", "max"], reviewMode: "enforce" } as unknown as StoryMemorySettings;
+  function open(changes: Partial<Parameters<typeof openStoryMemoryDialog>[2]> = {}) {
+    const base = fixture();
+    const options = { settingsHref: "/app/settings?section=campaign", load: vi.fn(async () => settings), save: vi.fn(async () => undefined as unknown), onSaved: vi.fn(), ...changes };
+    openStoryMemoryDialog(base.slot, base.opener, options);
+    return { ...base, options };
+  }
+
+  it("saves another level and says so on the page", async () => {
+    const dialog = open();
+    await settle();
+    const level = dialog.find("[data-story-memory-level]")!;
+    expect(level.value).toBe("standard");
+    expect(dialog.dialog()?.textContent).toContain("blocks unresolved conflicts");
+    level.value = "max";
+    dialog.click("[data-action='save-story-memory']");
+    await settle();
+    expect(dialog.options.save).toHaveBeenCalledExactlyOnceWith("max");
+    expect(dialog.options.onSaved).toHaveBeenCalledOnce();
+    expect(dialog.dialog()).toBeNull();
+  });
+
+  it("keeps the choice when saving fails, and says when nothing could be loaded", async () => {
+    const dialog = open({ save: vi.fn().mockRejectedValue(new Error("offline")) });
+    await settle();
+    dialog.find("[data-story-memory-level]")!.value = "off";
+    dialog.click("[data-action='save-story-memory']");
+    await settle();
+    expect(dialog.says()).toContain("could not be saved");
+    expect(dialog.find("[data-story-memory-level]")).toMatchObject({ value: "off", disabled: false });
+
+    const broken = open({ load: vi.fn().mockRejectedValue(new Error("offline")) });
+    await settle();
+    expect(broken.says()).toContain("could not be loaded");
+  });
+});
+
+describe("the smaller dialogs", () => {
+  it("show the world without the people who only play a part", () => {
+    const base = fixture();
+    const world = {
+      title: "Lantern Coast", versionNumber: 3, premise: "A coast without a moon.", rules: "Light is money.",
+      playableCharacters: [{ name: "Mira" }, { name: "The Ferryman", campaignUse: "supporting" }]
+    } as unknown as NonNullable<CampaignProjection["world"]>;
+    openWorldDialog(base.slot, base.opener, world);
+    for (const text of ["Lantern Coast", "Version 3", "A coast without a moon.", "Light is money.", "Mira"]) expect(base.dialog()?.textContent).toContain(text);
+    expect(base.dialog()?.textContent).not.toContain("Ferryman");
+    base.dialog()!.close();
+    openWorldDialog(base.slot, base.opener, null);
+    expect(base.dialog()?.textContent).toContain("World setup is unavailable.");
+  });
+
+  it("show the version of the application", async () => {
+    const base = fixture();
+    openAboutDialog(base.slot, base.opener, async () => ({ application: { name: "Infinite Quest Nexus", version: "2.0", commit: "abc", builtAt: null } }) as never);
+    await settle();
+    for (const text of ["Infinite Quest Nexus", "Version 2.0", "Commit abc", "Build time unavailable."]) expect(base.dialog()?.textContent).toContain(text);
+    base.dialog()!.close();
+    openAboutDialog(base.slot, base.opener, () => Promise.reject(new Error("offline")));
+    await settle();
+    expect(base.says()).toBe("Application information could not be loaded.");
+  });
+
+  it("show and clear the activity of this page", async () => {
+    const base = fixture();
+    let records = [{ title: "Turn accepted", detail: "Turn 7", category: "story", timestamp: "now" }] as never[];
+    const dialog = openActivityDialog(base.slot, base.opener, { records: () => records, copy: async () => true, clear: () => { records = []; dialog.update(); } });
+    expect(base.dialog()?.textContent).toContain("Turn accepted");
+    base.click("[data-action='copy-activity-diagnostics']");
+    await settle();
+    expect(base.says()).toBe("Activity diagnostics copied.");
+    base.click("[data-action='clear-activity']");
+    expect(base.dialog()?.textContent).toContain("No activity recorded this session.");
+    expect(base.find("[data-action='clear-activity']")!.disabled).toBe(true);
+  });
+
+  it("restart a story once, and stay open when that was declined", async () => {
+    const base = fixture();
+    const restart = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const onClose = vi.fn();
+    openRestartDialog(base.slot, base.opener, { turnNumber: 3, generating: () => false, restart, onClose });
+    const branch = "[data-action='branch-from-turn']", rewind = "[data-action='rewind-from-turn']";
+    base.click(rewind);
+    base.click(branch);
+    expect(base.find(branch)!.disabled).toBe(true);
+    await settle();
+    expect(restart).toHaveBeenCalledExactlyOnceWith("rewind");
+    expect(base.find(branch)!.disabled).toBe(false);
+    base.click(branch);
+    await settle();
+    expect(restart).toHaveBeenLastCalledWith("branch");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("carry a message of the page when one of them is open", () => {
+    const base = fixture();
+    expect(sayInOpenDialog(base.slot, "Not done.")).toBe(false);
+    openWorldDialog(base.slot, base.opener, null);
+    expect(sayInOpenDialog(base.slot, "Not done.")).toBe(true);
+    expect(base.says()).toBe("Not done.");
+  });
+});

@@ -78,11 +78,11 @@ test("a list shows its choice and offers every option after the options were rep
   }
 });
 
-test("Enter in the draft starts a new line, and the composer's controls do not overlap", async ({ page }) => {
+test("Shift and Enter in the draft start a new line, and the composer's controls do not overlap", async ({ page }) => {
   await openStory(page);
   const draft = page.locator(webNextStory.draft);
   await draft.fill("Walk to the gate.");
-  await draft.press("Enter");
+  await draft.press("Shift+Enter");
   await expect(draft).toHaveValue("Walk to the gate.\n");
   for (const width of [1280, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -108,7 +108,7 @@ test("a ticked box shows a tick", async ({ page }) => {
   await expect(box.locator("wa-icon svg path")).toHaveAttribute("d", drawing);
 });
 
-for (const [tool, name] of [["edit-story-memory", "Campaign Memory"], ["open-campaign-history", "Turn History"]] as const) test(`the ${name} dialog hides the page behind it and keeps its controls apart`, async ({ page }) => {
+for (const [tool, name] of [["edit-story-memory", "Campaign Memory"], ["open-campaign-history", "Turn History & State"]] as const) test(`the ${name} dialog hides the page behind it and keeps its controls apart`, async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await openStory(page);
   await chooseStoryTool(page, tool);
@@ -118,7 +118,7 @@ for (const [tool, name] of [["edit-story-memory", "Campaign Memory"], ["open-cam
   await expect(dialog).toHaveCSS("background-color", /^rgb\(/u);
   await expect(dialog.getByRole("button").nth(1)).toBeVisible();
   expect(await dialog.evaluate((element) => {
-    const boxes = [...element.querySelectorAll("button, select")].filter((control) => control.checkVisibility()).map((control) => control.getBoundingClientRect());
+    const boxes = [...element.querySelectorAll("wa-button, wa-select, wa-input")].filter((control) => control.checkVisibility()).map((control) => control.getBoundingClientRect());
     return boxes.flatMap((one, index) => boxes.slice(index + 1)).length > 0 && boxes.every((one, index) => boxes.slice(index + 1)
       .every((other) => other.left - one.right >= 4 || one.left - other.right >= 4 || other.top - one.bottom >= 4 || one.top - other.bottom >= 4));
   })).toBe(true);

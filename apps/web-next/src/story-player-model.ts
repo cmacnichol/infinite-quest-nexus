@@ -18,12 +18,10 @@ export interface StoryUiState {
   readonly draftOwnerTurnNumber: number | null;
   readonly requestedInputMode: StoryTurnInputMode;
   readonly storyLengthProfileOverride: StoryLengthProfile | null;
-  readonly activeDialog: string | null;
   readonly continuousReading: boolean;
   readonly generationFollowing: boolean;
-  readonly history: "idle" | "loading" | "error";
-  readonly illustration: "idle" | "loading" | "disabled" | "ready" | "unavailable";
-  readonly activity: "idle" | "generating" | "recoverable";
+  /** A turn that is being fetched, to be shown next. */
+  readonly openingTurnNumber: number | null;
   readonly message: string | null;
 }
 
@@ -31,11 +29,9 @@ export interface StoryUiModel {
   get(): Readonly<StoryUiState>;
   subscribe(listener: (state: Readonly<StoryUiState>) => void): () => void;
   setViewTurnNumber(turnNumber: number | null): void;
-  setHistory(status: StoryUiState["history"]): void;
-  setActiveDialog(dialog: string | null): void;
+  setOpeningTurnNumber(turnNumber: number | null): void;
   setContinuousReading(enabled: boolean): void;
   setGenerationFollowing(enabled: boolean): void;
-  setDraft(draft: string): void;
   syncComposer(campaignId: string, acceptedTurnNumber: number, turnControlStyle: unknown): void;
   setComposerDraft(draft: string): void;
   restoreComposerDraft(draft: string): void;
@@ -59,12 +55,9 @@ const DEFAULT_STATE: StoryUiState = {
   draftOwnerTurnNumber: null,
   requestedInputMode: "action",
   storyLengthProfileOverride: null,
-  activeDialog: null,
   continuousReading: false,
   generationFollowing: true,
-  history: "idle",
-  illustration: "idle",
-  activity: "idle",
+  openingTurnNumber: null,
   message: null
 };
 
@@ -91,17 +84,9 @@ function localInitialState(initial: Partial<StoryUiState>): StoryUiState {
     requestedInputMode: value.requestedInputMode === "scene" || value.requestedInputMode === "action"
       ? value.requestedInputMode : DEFAULT_STATE.requestedInputMode,
     storyLengthProfileOverride: isStoryLengthProfile(value.storyLengthProfileOverride) ? value.storyLengthProfileOverride : null,
-    activeDialog: typeof value.activeDialog === "string" || value.activeDialog === null
-      ? value.activeDialog : DEFAULT_STATE.activeDialog,
     continuousReading: value.continuousReading === true,
     generationFollowing: value.generationFollowing !== false,
-    history: value.history === "idle" || value.history === "loading" || value.history === "error"
-      ? value.history : DEFAULT_STATE.history,
-    illustration: value.illustration === "idle" || value.illustration === "loading" || value.illustration === "disabled"
-      || value.illustration === "ready" || value.illustration === "unavailable"
-      ? value.illustration : DEFAULT_STATE.illustration,
-    activity: value.activity === "idle" || value.activity === "generating" || value.activity === "recoverable"
-      ? value.activity : DEFAULT_STATE.activity,
+    openingTurnNumber: null,
     message: typeof value.message === "string" || value.message === null ? value.message : DEFAULT_STATE.message
   };
 }
@@ -132,11 +117,8 @@ export function createStoryUiModel(initial: Partial<StoryUiState> = {}): StoryUi
     setViewTurnNumber(viewTurnNumber) {
       if (state.viewTurnNumber !== viewTurnNumber) publish({ ...state, viewTurnNumber });
     },
-    setHistory(history) {
-      if (state.history !== history) publish({ ...state, history });
-    },
-    setActiveDialog(activeDialog) {
-      if (state.activeDialog !== activeDialog) publish({ ...state, activeDialog });
+    setOpeningTurnNumber(openingTurnNumber) {
+      if (state.openingTurnNumber !== openingTurnNumber) publish({ ...state, openingTurnNumber });
     },
     setContinuousReading(continuousReading) {
       if (typeof continuousReading === "boolean" && state.continuousReading !== continuousReading) {
@@ -147,9 +129,6 @@ export function createStoryUiModel(initial: Partial<StoryUiState> = {}): StoryUi
       if (typeof generationFollowing === "boolean" && state.generationFollowing !== generationFollowing) {
         publish({ ...state, generationFollowing });
       }
-    },
-    setDraft(draft) {
-      if (state.draft !== draft) publish({ ...state, draft });
     },
     syncComposer(campaignId, acceptedTurnNumber, turnControlStyle) {
       if (!campaignId || !Number.isSafeInteger(acceptedTurnNumber) || acceptedTurnNumber < 0) return;

@@ -1,312 +1,266 @@
 import type { IllustrationApi } from "@infinite-quest/client-web";
-import type {
-  IllustrationConfigResponse,
-  IllustrationResolutionResponse,
-  IllustrationSegment
-} from "@infinite-quest/contracts";
+import type { IllustrationConfigResponse, IllustrationSegment } from "@infinite-quest/contracts";
 import { ApiContractError } from "@infinite-quest/client-core";
-import type { Clock, DelayScheduler, IdFactory } from "@infinite-quest/client-core";
+import type { DelayScheduler, IdFactory } from "@infinite-quest/client-core";
 
 export type StoryIllustrationStatus = "idle" | "loading" | "disabled" | "ready" | "unavailable";
 export type StoryIllustrationAction = "regenerate" | "retry" | "generate_missing" | "rebuild" | "provenance" | "rematch";
-type IllustrationVariant = IllustrationSegment["variants"][number];
 
 export interface StoryIllustrationState {
   readonly status: StoryIllustrationStatus;
   readonly campaignId: string | null;
-  readonly turnId: string | null;
   readonly config: IllustrationConfigResponse | null;
+  /** The passages of every turn that has pictures. */
   readonly segments: readonly IllustrationSegment[];
-  readonly selectedSegmentIndex: number;
-  readonly selectedVariantIndex: number;
-  readonly selectedSegment: IllustrationSegment | null;
-  readonly selectedVariant: IllustrationVariant | null;
-  readonly prompt: string;
-  readonly provenance: IllustrationResolutionResponse | null;
-  readonly pendingAction: StoryIllustrationAction | null;
+  /** Which of its pictures a passage shows, by the passage's id. The first one when it is not named. */
+  readonly shown: Readonly<Record<string, number>>;
+  readonly pending: Readonly<{ action: StoryIllustrationAction; turnId: string }> | null;
   readonly message: string | null;
+  /** The turn that the message is about, or null when it is about all pictures. */
+  readonly messageTurnId: string | null;
 }
 
 export interface StoryIllustrationController {
   get(): Readonly<StoryIllustrationState>;
   subscribe(listener: (state: Readonly<StoryIllustrationState>) => void): () => void;
-  load(campaignId: string, turnId: string): Promise<void>;
-  selectPrevious(): void;
-  selectNext(): void;
-  editPrompt(prompt: string): Promise<void>;
-  regenerate(): Promise<void>;
-  retryJob(): Promise<void>;
-  generateMissing(): Promise<void>;
-  rebuild(): Promise<void>;
-  loadProvenance(): Promise<void>;
-  rematch(): Promise<void>;
+  load(campaignId: string): Promise<void>;
+  /** The turns on the page. Their unfinished pictures are asked for again until they are done. */
+  watch(turnIds: readonly string[]): void;
+  /** The pictures of a new turn can begin a moment after the turn itself. */
+  expect(turnId: string): void;
+  showVariant(segmentId: string, direction: -1 | 1): void;
+  regenerate(segmentId: string, prompt: string): Promise<boolean>;
+  retryJob(segmentId: string): Promise<boolean>;
+  generateMissing(turnId: string): Promise<boolean>;
+  rebuild(turnId: string): Promise<boolean>;
+  loadProvenance(turnId: string): Promise<boolean>;
+  rematch(turnId: string): Promise<boolean>;
   dispose(): void;
 }
 
 export interface StoryIllustrationControllerOptions {
   readonly illustrations: IllustrationApi;
   readonly idFactory: IdFactory;
-  readonly clock: Clock;
   readonly delay: DelayScheduler;
 }
 
 const INITIAL_STATE: StoryIllustrationState = {
-  status: "idle",
-  campaignId: null,
-  turnId: null,
-  config: null,
-  segments: [],
-  selectedSegmentIndex: 0,
-  selectedVariantIndex: 0,
-  selectedSegment: null,
-  selectedVariant: null,
-  prompt: "",
-  provenance: null,
-  pendingAction: null,
-  message: null
+  status: "idle", campaignId: null, config: null, segments: [], shown: {}, pending: null, message: null, messageTurnId: null
 };
+
+const POLL_INTERVAL_MS = 2_000;
+/** How often a new turn is asked for pictures that have not begun yet. */
+const EXPECTED_POLLS = 15;
 
 const ACTIVE_SEGMENT_STATUSES = new Set(["queued", "refining", "generating"]);
 const ACTIVE_IMAGE_JOB_STATUSES = new Set(["queued", "generating", "provider_pending", "downloading"]);
 const ACTIVE_PROMPT_JOB_STATUSES = new Set(["queued", "refining", "recoverable"]);
+const RETRYABLE_IMAGE_JOB_STATUSES = new Set(["recoverable", "failed", "cancelled", "expired"]);
 
-function activeStatus(status: string | null, activeStatuses: ReadonlySet<string>): boolean {
-  return status !== null && activeStatuses.has(status.toLowerCase());
+export function pictureIsActive(segment: IllustrationSegment): boolean {
+  return ACTIVE_SEGMENT_STATUSES.has(segment.status)
+    || (segment.imageJobStatus !== null && ACTIVE_IMAGE_JOB_STATUSES.has(segment.imageJobStatus))
+    || (segment.promptJobStatus !== null && ACTIVE_PROMPT_JOB_STATUSES.has(segment.promptJobStatus));
 }
 
-function workIsActive(segments: readonly IllustrationSegment[]): boolean {
-  return segments.some((segment) => activeStatus(segment.status, ACTIVE_SEGMENT_STATUSES)
-    || activeStatus(segment.imageJobStatus, ACTIVE_IMAGE_JOB_STATUSES)
-    || activeStatus(segment.promptJobStatus, ACTIVE_PROMPT_JOB_STATUSES));
+export function pictureCanBeRetried(segment: IllustrationSegment): boolean {
+  return segment.imageJobId !== null && segment.imageJobStatus !== null && RETRYABLE_IMAGE_JOB_STATUSES.has(segment.imageJobStatus);
 }
 
-function selected(state: StoryIllustrationState): Pick<StoryIllustrationState, "selectedSegment" | "selectedVariant" | "prompt"> {
-  const segment = state.segments[state.selectedSegmentIndex] ?? null;
-  const variant = segment?.variants[state.selectedVariantIndex] ?? null;
-  return { selectedSegment: segment, selectedVariant: variant, prompt: variant?.prompt ?? segment?.resolvedPrompt ?? "" };
-}
-
-function snapshot(state: StoryIllustrationState): StoryIllustrationState {
-  return { ...state, segments: [...state.segments] };
-}
-
-function unavailable(message: string): Pick<StoryIllustrationState, "status" | "message"> {
-  return { status: "unavailable", message: `Illustrations are unavailable. ${message}` };
-}
-
-function sourceSupportsGeneration(config: IllustrationConfigResponse | null): boolean {
-  return config?.sourcePolicy === "library_then_generate" || config?.sourcePolicy === "generate_only";
-}
-
-function sourceSupportsMatching(config: IllustrationConfigResponse | null): boolean {
-  return config?.sourcePolicy === "library_only" || config?.sourcePolicy === "library_then_generate";
-}
-
-function retryableImageJob(segment: IllustrationSegment | null): boolean {
-  return segment?.imageJobId !== null
-    && segment?.imageJobId !== undefined
-    && ["recoverable", "failed", "cancelled", "expired"].includes(segment.imageJobStatus ?? "");
-}
+const canGenerate = (config: IllustrationConfigResponse | null): boolean =>
+  config?.sourcePolicy === "library_then_generate" || config?.sourcePolicy === "generate_only";
+const canMatch = (config: IllustrationConfigResponse | null): boolean =>
+  config?.sourcePolicy === "library_only" || config?.sourcePolicy === "library_then_generate";
 
 export function storyIllustrationCapabilities(state: Readonly<StoryIllustrationState>) {
-  const canGenerate = state.status === "ready" && sourceSupportsGeneration(state.config);
-  const canMatch = state.status === "ready" && sourceSupportsMatching(state.config);
+  const ready = state.status === "ready" || (state.status === "loading" && state.config !== null);
   return {
-    busy: state.pendingAction !== null,
-    canGenerate,
-    canMatch,
-    canRegenerate: canGenerate && state.selectedSegment !== null,
-    canRetry: canGenerate && retryableImageJob(state.selectedSegment),
-    canInspectProvenance: canMatch && state.selectedSegment !== null
+    busy: state.pending !== null || state.status === "loading",
+    canGenerate: ready && canGenerate(state.config),
+    canMatch: ready && canMatch(state.config)
   } as const;
 }
 
+const PROVENANCE_TEXT: Readonly<Record<string, string>> = {
+  matched: "These pictures were found in your image library.",
+  no_match: "No picture in your image library matched this turn.",
+  generation_queued: "Nothing in your image library matched, so new pictures are being made.",
+  completed: "The search for these pictures has finished.",
+  queued: "The search for matching pictures has not begun yet.",
+  matching: "Your image library is being searched for this turn.",
+  failed: "The search for matching pictures failed.",
+  recoverable: "The search for matching pictures stopped and can be tried again.",
+  cancelled: "The search for matching pictures was cancelled."
+};
+
 /**
- * Browser-only illustration state. It never reads or writes campaign turns;
- * all image failures remain local presentation/recovery state.
+ * Holds what the page knows about the campaign's pictures. It never reads or writes turns,
+ * so a failure here leaves the story as it is.
  */
 export function createStoryIllustrationController(options: StoryIllustrationControllerOptions): StoryIllustrationController {
   const listeners = new Set<(state: Readonly<StoryIllustrationState>) => void>();
   let state = INITIAL_STATE;
   let disposed = false;
   let epoch = 0;
-  let requestController: AbortController | null = null;
-  let pollingController: AbortController | null = null;
+  let requests: AbortController | null = null;
+  let polling: AbortController | null = null;
+  let watched = new Set<string>();
+  const expected = new Map<string, number>();
 
   const publish = (next: StoryIllustrationState) => {
     if (disposed) return;
     state = next;
-    for (const listener of [...listeners]) listener(snapshot(state));
+    for (const listener of [...listeners]) listener(state);
   };
-  const currentSignal = () => requestController?.signal;
-  const isCurrent = (requestEpoch: number, campaignId: string, turnId: string) => !disposed
-    && requestEpoch === epoch && state.campaignId === campaignId && state.turnId === turnId;
-  const stopPolling = () => {
-    pollingController?.abort();
-    pollingController = null;
+  const isCurrent = (requestEpoch: number) => !disposed && requestEpoch === epoch;
+  const stopPolling = () => { polling?.abort(); polling = null; };
+
+  const workRemains = (): boolean => {
+    for (const turnId of [...expected.keys()]) {
+      if (state.segments.some((segment) => segment.turnId === turnId)) expected.delete(turnId);
+    }
+    return expected.size > 0 || state.segments.some((segment) => watched.has(segment.turnId) && pictureIsActive(segment));
   };
-  const startPolling = (campaignId: string, turnId: string, requestEpoch: number) => {
-    if (pollingController || !workIsActive(state.segments)) return;
+
+  const poll = (): void => {
+    const campaignId = state.campaignId;
+    if (disposed || polling || campaignId === null || state.status !== "ready" || !workRemains()) return;
     const controller = new AbortController();
-    pollingController = controller;
+    const requestEpoch = epoch;
+    polling = controller;
     void (async () => {
-      while (!controller.signal.aborted && isCurrent(requestEpoch, campaignId, turnId)) {
-        await options.delay.wait(2_000, controller.signal);
-        if (controller.signal.aborted || !isCurrent(requestEpoch, campaignId, turnId)) break;
+      while (!controller.signal.aborted && isCurrent(requestEpoch) && workRemains()) {
         try {
-          const response = await options.illustrations.segments(campaignId, controller.signal);
-          if (!isCurrent(requestEpoch, campaignId, turnId)) break;
-          const segments = response.segments.filter((segment) => segment.turnId === turnId);
-          const next = { ...state, segments };
-          publish({ ...next, ...selected(next) });
-          if (!workIsActive(segments)) break;
+          await options.delay.wait(POLL_INTERVAL_MS, controller.signal);
+          if (controller.signal.aborted || !isCurrent(requestEpoch)) break;
+          for (const [turnId, left] of expected) {
+            if (left > 1) expected.set(turnId, left - 1); else expected.delete(turnId);
+          }
+          const { segments } = await options.illustrations.segments(campaignId, controller.signal);
+          if (!controller.signal.aborted && isCurrent(requestEpoch)) publish({ ...state, segments });
         } catch {
-          if (controller.signal.aborted || !isCurrent(requestEpoch, campaignId, turnId)) break;
-          publish({ ...state, ...unavailable("Image status could not be refreshed.") });
+          if (!controller.signal.aborted && isCurrent(requestEpoch)) {
+            publish({ ...state, message: "The pictures could not be refreshed. Refresh them to try again.", messageTurnId: null });
+          }
           break;
         }
       }
-      if (pollingController === controller) pollingController = null;
+      if (polling === controller) polling = null;
     })();
   };
 
-  const load = async (campaignId: string, turnId: string): Promise<void> => {
+  const load = async (campaignId: string): Promise<void> => {
     if (disposed) return;
-    const previousSegmentId = state.selectedSegment?.id ?? null;
-    const previousVariantIndex = state.selectedVariant?.variantIndex ?? 0;
-    epoch += 1;
-    const requestEpoch = epoch;
-    requestController?.abort();
+    const requestEpoch = ++epoch;
+    requests?.abort();
     stopPolling();
     const controller = new AbortController();
-    requestController = controller;
-    publish({ ...INITIAL_STATE, status: "loading", campaignId, turnId });
+    requests = controller;
+    // What is shown stays in place while the same campaign is read again.
+    publish(state.campaignId === campaignId
+      ? { ...state, status: "loading", message: null, messageTurnId: null }
+      : { ...INITIAL_STATE, status: "loading", campaignId });
     try {
       const config = await options.illustrations.config(campaignId, controller.signal);
-      if (!isCurrent(requestEpoch, campaignId, turnId)) return;
+      if (!isCurrent(requestEpoch)) return;
       if (!config.enabled || config.sourcePolicy === "off") {
-        publish({ ...state, config, status: "disabled", message: "Illustrations are disabled for this campaign." });
+        publish({ ...state, config, segments: [], status: "disabled" });
         return;
       }
-      const response = await options.illustrations.segments(campaignId, controller.signal);
-      if (!isCurrent(requestEpoch, campaignId, turnId)) return;
-      const segments = response.segments.filter((segment) => segment.turnId === turnId);
-      const selectedSegmentIndex = Math.max(0, segments.findIndex((segment) => segment.id === previousSegmentId));
-      const selectedSegment = segments[selectedSegmentIndex] ?? null;
-      const selectedVariantIndex = Math.max(0, selectedSegment?.variants.findIndex((variant) => variant.variantIndex === previousVariantIndex) ?? 0);
-      const next = { ...state, config, status: "ready" as const, segments, selectedSegmentIndex, selectedVariantIndex };
-      publish({ ...next, ...selected(next) });
-      startPolling(campaignId, turnId, requestEpoch);
+      const { segments } = await options.illustrations.segments(campaignId, controller.signal);
+      if (!isCurrent(requestEpoch)) return;
+      publish({ ...state, config, segments, status: "ready" });
+      poll();
     } catch (error) {
-      if (controller.signal.aborted || !isCurrent(requestEpoch, campaignId, turnId)) return;
-      publish({ ...state, ...unavailable(error instanceof ApiContractError
-        ? "The server returned invalid illustration data. Refresh to try again."
-        : "Image status could not be loaded. Refresh to try again.") });
+      if (controller.signal.aborted || !isCurrent(requestEpoch)) return;
+      publish({
+        ...state, status: "unavailable", messageTurnId: null,
+        message: error instanceof ApiContractError
+          ? "Pictures are unavailable: the server sent data that cannot be read. Refresh them to try again."
+          : "Pictures are unavailable. Refresh them to try again."
+      });
     }
   };
 
-  const changeSelection = (direction: -1 | 1) => {
-    if (!state.segments.length) return;
-    const currentSegment = state.segments[state.selectedSegmentIndex] ?? state.segments[0]!;
-    const variantCount = currentSegment.variants.length;
-    let selectedSegmentIndex = state.selectedSegmentIndex;
-    let selectedVariantIndex = state.selectedVariantIndex + direction;
-    if (variantCount && selectedVariantIndex >= 0 && selectedVariantIndex < variantCount) {
-      const next = { ...state, selectedVariantIndex };
-      publish({ ...next, ...selected(next) });
-      return;
-    }
-    selectedSegmentIndex = (selectedSegmentIndex + direction + state.segments.length) % state.segments.length;
-    const nextSegment = state.segments[selectedSegmentIndex]!;
-    selectedVariantIndex = direction > 0 ? 0 : Math.max(0, nextSegment.variants.length - 1);
-    const next = { ...state, selectedSegmentIndex, selectedVariantIndex };
-    publish({ ...next, ...selected(next) });
-  };
-
-  const actionScope = (supported: (config: IllustrationConfigResponse | null) => boolean) => {
-    const signal = currentSignal();
-    if (
-      disposed
-      || state.campaignId === null
-      || state.turnId === null
-      || signal === undefined
-      || signal.aborted
-      || state.config === null
-      || !state.config.enabled
-      || state.config.sourcePolicy === "off"
-      || state.pendingAction !== null
-      || !supported(state.config)
-    ) return null;
-    return { campaignId: state.campaignId, turnId: state.turnId, epoch, signal };
-  };
-  const afterAction = async (
-    pendingAction: StoryIllustrationAction,
+  const act = async (
+    action: StoryIllustrationAction,
+    turnId: string,
     supported: (config: IllustrationConfigResponse | null) => boolean,
-    action: (scope: NonNullable<ReturnType<typeof actionScope>>) => Promise<unknown>,
+    request: (signal: AbortSignal) => Promise<string | null | void>,
     refresh = true
-  ) => {
-    const scope = actionScope(supported);
-    if (scope === null) return;
-    publish({ ...state, pendingAction, message: null });
+  ): Promise<boolean> => {
+    const { campaignId } = state;
+    const signal = requests?.signal;
+    if (disposed || campaignId === null || !signal || signal.aborted || state.status !== "ready" || state.pending !== null || !supported(state.config)) return false;
+    const requestEpoch = epoch;
+    publish({ ...state, pending: { action, turnId }, message: null, messageTurnId: null });
     try {
-      await action(scope);
-      if (!isCurrent(scope.epoch, scope.campaignId, scope.turnId)) return;
-      if (refresh) await load(scope.campaignId, scope.turnId);
-      else publish({ ...state, pendingAction: null });
+      const message = await request(signal) ?? null;
+      if (!isCurrent(requestEpoch)) return true;
+      publish({ ...state, pending: null, message, messageTurnId: message === null ? null : turnId });
+      if (refresh) await load(campaignId);
+      return true;
     } catch {
-      if (isCurrent(scope.epoch, scope.campaignId, scope.turnId)) {
-        publish({ ...state, pendingAction: null, ...unavailable("The requested image operation could not be completed.") });
+      if (isCurrent(requestEpoch)) {
+        publish({ ...state, pending: null, message: "That could not be done. The pictures are unchanged.", messageTurnId: turnId });
       }
+      return false;
     }
   };
+  const segmentById = (segmentId: string) => state.segments.find((segment) => segment.id === segmentId) ?? null;
 
   return {
-    get: () => snapshot(state),
+    get: () => state,
     subscribe(listener) {
       if (disposed) return () => undefined;
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     load,
-    selectPrevious: () => changeSelection(-1),
-    selectNext: () => changeSelection(1),
-    editPrompt: async (prompt) => {
-      if (disposed) return;
-      const next = { ...state, prompt };
-      publish(next);
+    watch(turnIds) {
+      watched = new Set(turnIds);
+      poll();
     },
-    regenerate: async () => {
-      const segment = state.selectedSegment;
-      if (!segment) return;
-      return afterAction("regenerate", sourceSupportsGeneration, async (scope) => {
-        await options.illustrations.regenerateSegmentImage(segment.id, { prompt: state.prompt, variantIndex: state.selectedVariant?.variantIndex ?? 0 }, scope.signal);
+    expect(turnId) {
+      expected.set(turnId, EXPECTED_POLLS);
+      poll();
+    },
+    showVariant(segmentId, direction) {
+      const count = segmentById(segmentId)?.variants.length ?? 0;
+      if (count < 2) return;
+      const current = Math.min(state.shown[segmentId] ?? 0, count - 1);
+      publish({ ...state, shown: { ...state.shown, [segmentId]: (current + direction + count) % count } });
+    },
+    async regenerate(segmentId, prompt) {
+      const segment = segmentById(segmentId);
+      if (!segment) return false;
+      const variantIndex = segment.variants[Math.min(state.shown[segmentId] ?? 0, Math.max(segment.variants.length - 1, 0))]?.variantIndex ?? 0;
+      return act("regenerate", segment.turnId, canGenerate, async (signal) => {
+        await options.illustrations.regenerateSegmentImage(segment.id, { prompt, variantIndex }, signal);
       });
     },
-    retryJob: async () => {
-      const jobId = state.selectedSegment?.imageJobId;
-      if (!jobId || !retryableImageJob(state.selectedSegment)) return;
-      return afterAction("retry", sourceSupportsGeneration, async (scope) => {
-        await options.illustrations.retryImageJob(jobId, scope.signal);
-      });
+    async retryJob(segmentId) {
+      const segment = segmentById(segmentId);
+      if (!segment?.imageJobId || !pictureCanBeRetried(segment)) return false;
+      const jobId = segment.imageJobId;
+      return act("retry", segment.turnId, canGenerate, async (signal) => { await options.illustrations.retryImageJob(jobId, signal); });
     },
-    generateMissing: async () => afterAction("generate_missing", sourceSupportsGeneration, async (scope) => {
-      await options.illustrations.generateTurnSegments(scope.turnId, { mode: "missing", idempotencyKey: options.idFactory.create() }, scope.signal);
+    generateMissing: (turnId) => act("generate_missing", turnId, canGenerate, async (signal) => {
+      await options.illustrations.generateTurnSegments(turnId, { mode: "missing", idempotencyKey: options.idFactory.create() }, signal);
     }),
-    rebuild: async () => afterAction("rebuild", sourceSupportsGeneration, async (scope) => {
-      await options.illustrations.generateTurnSegments(scope.turnId, { mode: "rebuild", idempotencyKey: options.idFactory.create() }, scope.signal);
+    rebuild: (turnId) => act("rebuild", turnId, canGenerate, async (signal) => {
+      await options.illustrations.generateTurnSegments(turnId, { mode: "rebuild", idempotencyKey: options.idFactory.create() }, signal);
     }),
-    loadProvenance: async () => afterAction("provenance", sourceSupportsMatching, async (scope) => {
-      const provenance = await options.illustrations.resolution(scope.turnId, scope.signal);
-      if (isCurrent(scope.epoch, scope.campaignId, scope.turnId)) publish({ ...state, provenance });
+    loadProvenance: (turnId) => act("provenance", turnId, canMatch, async (signal) => {
+      const { status } = await options.illustrations.resolution(turnId, signal);
+      return PROVENANCE_TEXT[status] ?? "Nothing is known about how these pictures were chosen.";
     }, false),
-    rematch: async () => afterAction("rematch", sourceSupportsMatching, async (scope) => {
-      await options.illustrations.rematch(scope.turnId, scope.signal);
-    }),
+    rematch: (turnId) => act("rematch", turnId, canMatch, async (signal) => { await options.illustrations.rematch(turnId, signal); }),
     dispose() {
       if (disposed) return;
       disposed = true;
       epoch += 1;
-      requestController?.abort();
+      requests?.abort();
       stopPolling();
       listeners.clear();
     }

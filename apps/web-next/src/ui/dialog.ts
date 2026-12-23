@@ -12,6 +12,8 @@ export interface DialogHandle {
 
 export interface DialogOptions {
   readonly label: string;
+  /** Asked when the player closes the dialog. False keeps it open, for unsaved changes. */
+  readonly mayClose?: () => boolean;
   readonly onClose?: () => void;
 }
 
@@ -75,16 +77,21 @@ export function mountDialog(document: Document, options: Readonly<DialogOptions>
     closeButton.focus();
   };
 
+  const closeByPlayer = () => { if (options.mayClose?.() ?? true) close(); };
+  const onCancel = (event: Event) => { if (event.target === element && options.mayClose?.() === false) event.preventDefault(); };
+
   const dispose = () => {
     if (disposed) return;
     close();
     disposed = true;
-    closeButton.removeEventListener("click", close);
+    closeButton.removeEventListener("click", closeByPlayer);
+    element.removeEventListener("cancel", onCancel);
     element.removeEventListener("close", restoreOpener);
     element.remove();
   };
 
-  closeButton.addEventListener("click", close);
+  closeButton.addEventListener("click", closeByPlayer);
+  element.addEventListener("cancel", onCancel);
   element.addEventListener("close", restoreOpener);
 
   return { element, body, footer, open, close, dispose };

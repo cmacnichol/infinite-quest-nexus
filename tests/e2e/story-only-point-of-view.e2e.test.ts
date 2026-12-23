@@ -48,9 +48,8 @@ async function replaceLatest(page: Page, client: Client): Promise<void> {
     return;
   }
   await page.locator(webNextStory.retry).click();
-  await page.locator(clients[client].draft).fill("She waits for the signal instead.");
-  page.once("dialog", (dialog) => void dialog.accept());
-  await page.locator(clients[client].submit).click();
+  await page.locator("[data-retry-action] textarea").fill("She waits for the signal instead.");
+  await page.locator("[data-action='regenerate-turn'] button").click();
 }
 
 async function undoLatest(page: Page, client: Client): Promise<void> {

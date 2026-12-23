@@ -1,0 +1,359 @@
+/*
+ * The reader. `reading-settings.ts` sets the `--story-*` variables from the reader's profile and this device.
+ * The page is one column of text. With pictures and enough room it gets a second column beside it.
+ */
+.story-reader {
+  container: story-reader / inline-size;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.story-reader[data-reader-theme="light"],
+.story-reader[data-reader-theme="sepia"] {
+  background: var(--surface-page);
+}
+
+/* The turn bar stays at the top while the page scrolls. */
+.story-turn-bar {
+  position: sticky;
+  z-index: 4;
+  inset-block-start: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.25rem clamp(1rem, 2vw, 1.5rem);
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-page);
+}
+
+.story-title {
+  flex: 1 1 auto;
+  max-width: none;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: 500 1rem / 1.4 "Geologica", sans-serif;
+  letter-spacing: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.story-turn-navigation {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.story-context {
+  min-width: 7.5rem;
+  margin: 0;
+  color: var(--text-primary);
+  font: 500 0.95rem / 1.3 "Geologica", sans-serif;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.story-turn-navigation wa-button::part(button) { padding-inline: 0.75rem; }
+.turn-bar-arrow { display: none; }
+
+.story-page {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: min(100%, var(--story-text-width, 72ch));
+  justify-content: center;
+  max-width: var(--story-page-width, 1040px);
+  margin-inline: auto;
+  padding: 0.75rem clamp(1rem, 2vw, 1.5rem) clamp(2rem, 6vh, 4rem);
+  font-family: var(--story-font-family, "Geologica", sans-serif);
+  font-size: var(--story-font-size, 18px);
+  line-height: 1.5;
+}
+
+.story-page > * { grid-column: 1; min-width: 0; }
+.story-page [hidden] { display: none; }
+
+/* Text to read */
+.story-prose {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: var(--story-line-height, 1.7);
+}
+
+.story-prose > p { max-width: none; margin: 0; }
+.story-prose > p + p { margin-block-start: var(--story-paragraph-spacing, 1em); }
+
+/* One turn */
+.story-scenes { display: grid; gap: 2.5rem; }
+.story-scene { min-width: 0; }
+
+/* Focus is moved here so that the keyboard and a screen reader go on from the text. Neither can be operated, so there is no frame. */
+.story-scene:focus,
+.story-generation-preview:focus { outline: none; }
+
+.story-scene-title {
+  margin: 0;
+  padding-block-start: 0.75rem;
+  border-top: 1px solid var(--rule);
+  color: var(--text-secondary);
+  font: 600 0.9rem / 1.4 "Geologica", sans-serif;
+}
+
+.story-said > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--control-min-height);
+  color: var(--text-secondary);
+  font: 400 0.95rem / 1.45 "Geologica", sans-serif;
+  list-style: none;
+  cursor: pointer;
+}
+
+.story-said > summary::-webkit-details-marker { display: none; }
+
+.story-said > summary::before {
+  flex: none;
+  width: 0.45em;
+  height: 0.45em;
+  border-block-end: 1.5px solid currentcolor;
+  border-inline-end: 1.5px solid currentcolor;
+  content: "";
+  rotate: -45deg;
+}
+
+.story-said[open] > summary { align-items: baseline; padding-block: 0.6rem; }
+.story-said[open] > summary::before { rotate: 45deg; }
+.story-said { margin-block-end: 0.35rem; }
+.story-said-label { flex: none; font-weight: 600; }
+
+.story-action {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.story-said[open] .story-action {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.story-scene-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-block-start: 0.75rem;
+  margin-inline: -0.75rem;
+}
+
+.story-scene-actions wa-button::part(button) {
+  padding-inline: 0.75rem;
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.story-reported-cost {
+  margin-inline-start: auto;
+  padding-inline: 0.75rem;
+  color: var(--text-secondary);
+  font: 400 0.85rem / 1.4 "Geologica", sans-serif;
+}
+
+/* Pictures */
+.story-passage + .story-passage { margin-block-start: var(--story-paragraph-spacing, 1em); }
+
+.story-picture { min-width: 0; margin: 0; }
+.story-passage > .story-picture { margin-block: 1rem; }
+
+.story-picture-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 80vh;
+  object-fit: contain;
+  object-position: top left;
+  background: var(--surface-muted);
+}
+
+.story-picture-status,
+.story-pictures-note,
+.story-pictures-message {
+  margin: 0;
+  color: var(--text-secondary);
+  font: 400 0.9rem / 1.5 "Geologica", sans-serif;
+}
+
+.story-picture-status { padding: 0.75rem; border: 1px dashed var(--rule-strong); }
+.story-picture-image + .story-picture-status { border-block-start: 0; }
+
+.story-picture-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-block-start: 0.25rem;
+  color: var(--text-secondary);
+  font: 400 0.9rem / 1.4 "Geologica", sans-serif;
+}
+
+.story-picture-bar .command-menu { margin-inline-start: auto; }
+.story-picture-bar wa-button::part(button) { padding-inline: 0.75rem; color: var(--text-secondary); font-weight: 400; }
+
+.story-pictures-after {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  margin-block-start: 1.5rem;
+}
+
+.story-pictures-after > .story-pictures-note { grid-column: 1 / -1; }
+
+@container story-reader (min-width: 1000px) {
+  .story-page[data-pictures="beside"] {
+    grid-template-columns: minmax(0, min(var(--story-text-width, 72ch), 68% - 2rem)) minmax(280px, 32%);
+    column-gap: 2rem;
+  }
+
+  .story-page[data-pictures="beside"] > .story-scenes,
+  .story-page[data-pictures="beside"] .story-scene,
+  .story-page[data-pictures="beside"] .story-scene-text,
+  .story-page[data-pictures="beside"] .story-passage {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+  }
+
+  .story-page[data-pictures="beside"] .story-scene > :not(.story-scene-text),
+  .story-page[data-pictures="beside"] .story-scene-text > :not(.story-passage) { grid-column: 1; }
+
+  .story-passage > .story-picture {
+    position: sticky;
+    inset-block-start: 4.5rem;
+    align-self: start;
+    margin-block: 0.35rem 0;
+  }
+}
+
+/* The turn that is being written, and what needs a decision */
+.story-generation-preview { margin-block-start: 1.5rem; padding-block-start: 0.5rem; border-top: 1px solid var(--accent); }
+
+.story-generation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  min-height: var(--control-min-height);
+}
+
+.story-generation-status,
+.story-generation-degraded {
+  margin: 0;
+  color: var(--text-secondary);
+  font: 400 0.95rem / 1.45 "Geologica", sans-serif;
+}
+
+.story-generation-head > [data-action="cancel-generation"] { margin-inline-start: auto; }
+
+.story-recovery,
+.story-notice,
+.story-earlier,
+.story-state {
+  font: 400 1rem / 1.55 "Geologica", sans-serif;
+}
+
+.story-recovery {
+  display: grid;
+  gap: 0.75rem;
+  margin-block-start: 1.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface-entry);
+}
+
+.story-recovery :is(h2, h3, p) { max-width: 70ch; margin: 0; }
+.story-recovery h2 { font: 600 1.15rem / 1.35 "Geologica", sans-serif; }
+.story-recovery h3 { font: 600 1rem / 1.35 "Geologica", sans-serif; }
+.story-recovery-details { display: grid; gap: 0.25rem; margin: 0; padding-inline-start: 1.25rem; color: var(--text-secondary); font-size: 0.95rem; }
+.story-review-preview { display: grid; gap: 0.5rem; padding-block: 0.75rem; border-block: 1px solid var(--rule); }
+.story-review-decisions { display: grid; gap: 0.5rem; justify-items: start; }
+.story-review-decisions > wa-button + p { margin-block-end: 0.5rem; color: var(--text-secondary); }
+.story-generation-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.story-notice,
+.story-earlier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--rule);
+  background: var(--surface-entry);
+}
+
+.story-notice { margin-block-end: 0.75rem; }
+.story-earlier { margin-block-start: 1.5rem; }
+.story-notice-text,
+.story-earlier > p { flex: 1 1 16rem; margin: 0; }
+
+.story-scene-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding-block: 0.75rem;
+  font: 400 1rem / 1.5 "Geologica", sans-serif;
+}
+
+.story-scene-group-status { margin: 0; color: var(--text-secondary); }
+.story-composer-root { margin-block-start: 1.5rem; font: 400 1rem / 1.5 "Geologica", sans-serif; }
+
+/* Before there is a turn to read */
+.story-opening { display: grid; gap: 1.25rem; justify-items: start; padding-block: 1rem; }
+.story-background,
+.story-first-action { width: 100%; }
+.story-first-action { margin: 0; padding-inline-start: 1rem; border-inline-start: 2px solid var(--accent); color: var(--text-secondary); white-space: pre-wrap; }
+.story-setup { display: inline-flex; align-items: center; min-height: var(--control-min-height); font: 500 1rem / 1.4 "Geologica", sans-serif; }
+.story-state { display: grid; gap: 1rem; justify-items: start; width: 100%; }
+.story-state h1 { margin: 0; font: 600 clamp(1.5rem, 3vw, 2rem) / 1.2 "Geologica", sans-serif; letter-spacing: normal; }
+.story-state p { margin: 0; }
+.story-campaign-list { display: grid; gap: 0; width: 100%; margin: 0; padding: 0; list-style: none; }
+.story-campaign-list li + li { border-top: 1px solid var(--rule); }
+.story-campaign-link { display: flex; align-items: center; min-height: 3rem; padding-block: 0.5rem; }
+
+@container story-reader (max-width: 760px) {
+  /* The title scrolls away with the page. The buttons stay. */
+  .story-turn-bar { display: contents; }
+  .story-title { padding: 0.6rem 1rem 0.35rem; }
+
+  .story-turn-navigation {
+    position: sticky;
+    z-index: 4;
+    inset-block-start: 0;
+    justify-content: space-between;
+    gap: 0;
+    padding: 0.125rem 0.25rem;
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface-page);
+  }
+
+  .story-context { min-width: 0; flex: 1 1 auto; font-size: 0.9rem; }
+  .turn-bar-arrow { display: block; font-size: 1.5rem; line-height: 1; }
+
+  .turn-bar-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .story-page { padding-block-start: 0.35rem; }
+
+  /* Three short buttons fit in one row. */
+  .story-scene-actions { gap: 0; margin-inline: -0.4rem; }
+  .story-scene-actions wa-button::part(button) { padding-inline: 0.4rem; }
+}

@@ -2,6 +2,7 @@ import { expect, test, type Route, type Page } from "@playwright/test";
 import { installStoryApi } from "../fixtures/quiet-leaf-api.js";
 import { storyMemorySettingsUpdateSchema } from "../../packages/contracts/src/story-memory-policy.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
+import { chooseOption, chosenValue } from "./helpers/controls.js";
 import { chooseStoryTool, webNextStory } from "./helpers/web-next-story.js";
 
 type MemoryLevel = "off" | "standard" | "enhanced" | "max";
@@ -59,7 +60,7 @@ test("campaign editor and Story Campaign Tools save and reload the same memory s
   await openMemory(page);
   const dialog = page.getByRole("dialog", { name: "Campaign Memory", exact: true });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("[data-story-memory-level]")).toHaveValue("max");
+  await expect.poll(() => chosenValue(dialog.locator("[data-story-memory-level]"))).toBe("max");
   await expect(dialog).toContainText("Max reviews continuity, attempts a repair, and blocks unresolved conflicts.");
   await captureEvidence(page, { path: testInfo.outputPath("story-memory-dialog-mobile.png"), fullPage: true });
   if (evidenceEnabled) {
@@ -67,7 +68,7 @@ test("campaign editor and Story Campaign Tools save and reload the same memory s
     await captureEvidence(page, { path: testInfo.outputPath("story-memory-dialog-desktop.png"), fullPage: true });
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await dialog.locator("[data-story-memory-level]").selectOption("standard");
+  await chooseOption(dialog.locator("[data-story-memory-level]"), "standard");
   await dialog.getByRole("button", { name: "Save Campaign Memory", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(draft).toHaveValue("Keep this unsent draft.");
@@ -76,7 +77,7 @@ test("campaign editor and Story Campaign Tools save and reload the same memory s
   await page.reload();
   await expect(page.locator("[data-story-composer]")).toBeVisible();
   await openMemory(page);
-  await expect(page.getByRole("dialog", { name: "Campaign Memory", exact: true }).locator("[data-story-memory-level]")).toHaveValue("standard");
+  await expect.poll(() => chosenValue(page.getByRole("dialog", { name: "Campaign Memory", exact: true }).locator("[data-story-memory-level]"))).toBe("standard");
 });
 
 test("Story keeps the composer draft when campaign memory cannot load", async ({ page }) => {
@@ -107,10 +108,10 @@ test("Story retains the memory selection and draft after a failed save and allow
   await draft.fill("Keep this draft through a failed save.");
   await openMemory(page);
   const dialog = page.getByRole("dialog", { name: "Campaign Memory", exact: true });
-  await dialog.locator("[data-story-memory-level]").selectOption("enhanced");
+  await chooseOption(dialog.locator("[data-story-memory-level]"), "enhanced");
   await dialog.getByRole("button", { name: "Save Campaign Memory", exact: true }).click();
   await expect(dialog).toContainText("Campaign memory could not be saved.");
-  await expect(dialog.locator("[data-story-memory-level]")).toHaveValue("enhanced");
+  await expect.poll(() => chosenValue(dialog.locator("[data-story-memory-level]"))).toBe("enhanced");
   await expect(draft).toHaveValue("Keep this draft through a failed save.");
   failSave = false;
   await dialog.getByRole("button", { name: "Save Campaign Memory", exact: true }).click();

@@ -1,4 +1,5 @@
-:root {
+:root,
+[data-reader-theme="light"] {
   --surface-page: #dfe7ee;
   --surface-paper: rgba(248, 250, 251, 0.84);
   --surface-entry: rgba(248, 250, 251, 0.96);
@@ -26,7 +27,6 @@
   --cell: clamp(20px, 2.05vw, 32px);
   --edge: clamp(20px, 4vw, 64px);
   --control-min-height: 44px;
-  --story-draft-min-height: 132px;
   --font-prose: Georgia, serif;
 }
 
@@ -55,4 +55,32 @@
   --artwork-fallback: #25313d;
   --artwork-overlay: rgba(16, 20, 24, 0.18);
   --dialog-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* Only the Story reader has this one. */
+[data-reader-theme="sepia"] {
+  --surface-page: #f4ecd8;
+  --surface-paper: rgba(244, 236, 216, 0.92);
+  --surface-entry: #faf4e6;
+  --surface-entry-hover: #fffaf0;
+  --surface-muted: #e8dcc3;
+  --surface-inverse: #30271d;
+  --surface-atmosphere: #e6d3ab;
+  --text-primary: #382e22;
+  --text-secondary: #5d4c36;
+  --text-inverse: #f7f0e0;
+  --text-on-accent: #fffaf0;
+  --rule: #d3c3a3;
+  --rule-strong: #a08a66;
+  --rule-grid: color-mix(in srgb, var(--rule-strong) 68%, transparent);
+  --accent: #7a4a14;
+  --accent-hover: #5c370e;
+  --accent-soft: #ecd9b8;
+  --accent-grid: color-mix(in srgb, var(--accent) 16%, transparent);
+  --status-error: #8f2230;
+  --status-error-soft: #f0d3cd;
+  --focus-shadow: rgba(122, 74, 20, 0.2);
+  --artwork-fallback: #e8dcc3;
+  --artwork-overlay: rgba(16, 20, 24, 0.18);
+  --dialog-shadow: 0 12px 32px rgba(48, 39, 29, 0.18);
 }
