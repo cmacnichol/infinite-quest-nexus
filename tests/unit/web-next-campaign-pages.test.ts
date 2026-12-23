@@ -77,9 +77,12 @@ describe("campaign data", () => {
   it("archives after a question and restores without one", async () => {
     const view = page();
     view.main.append(renderCampaignData(view.context));
+    const focus = vi.spyOn(view.button("Archive campaign"), "focus");
     view.button("Archive campaign").click();
     view.button("Archive campaign", view.question()!).click();
     await vi.waitFor(() => expect(view.button("Restore campaign")).toBeTruthy());
+    // Once when the question closes, and again because the button could not be used during the request.
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledTimes(2));
     view.button("Restore campaign").click();
     await vi.waitFor(() => expect(view.context.message).toHaveBeenLastCalledWith("Campaign restored."));
     expect([view.body(0), view.body(1)]).toEqual([{ status: "archived" }, { status: "active" }]);

@@ -161,6 +161,12 @@ export function readCursor(field: HTMLElement): FieldCursor | null {
   return typeof start === "number" && typeof end === "number" ? { start, end, direction: selectionDirection ?? undefined, scrollTop } : null;
 }
 
+/** A control that was just created or enabled takes the focus only after it was drawn. */
+export async function focusWhenReady(control: HTMLElement | null | undefined): Promise<void> {
+  await (control as { updateComplete?: Promise<unknown> } | null | undefined)?.updateComplete;
+  control?.focus();
+}
+
 /** Call it after `focus()`, which draws the field. */
 export function restoreCursor(field: HTMLElement, cursor: FieldCursor | null): void {
   if (!cursor) return;

@@ -1,7 +1,7 @@
 import { campaignApi, type CampaignSummary } from "../campaign-editor-api.js";
 import { block, downloadLink, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
-import { createButton } from "../ui/controls.js";
+import { createButton, focusWhenReady } from "../ui/controls.js";
 
 export interface CampaignSectionContext {
   readonly document: Document;
@@ -35,7 +35,7 @@ export function renderCampaignData(context: CampaignSectionContext): DocumentFra
       showStatus();
       message(archived ? "Campaign archived." : "Campaign restored.");
     } catch (error) { message(problemText(error), true); }
-    finally { status.disabled = false; }
+    finally { status.disabled = false; await focusWhenReady(status); }
   } });
   status.dataset.action = "campaign-status";
   const statusBlock = block(document, "", "", status);

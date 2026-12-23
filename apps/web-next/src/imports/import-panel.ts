@@ -4,7 +4,7 @@ import { campaignEditorPath } from "../campaign-editor-model.js";
 import { createOwnerSettingsApis } from "../settings/owner-settings-api.js";
 import { storyPlayerPath } from "../story-route.js";
 import { problemText } from "../ui/blocks.js";
-import { createButton, createCheckbox, createField, createRadioGroup, createSelect, holdControls, setSelectOptions, type ChoiceOption } from "../ui/controls.js";
+import { createButton, createCheckbox, createField, createRadioGroup, createSelect, focusWhenReady, holdControls, setSelectOptions, type ChoiceOption } from "../ui/controls.js";
 import { createFileField } from "../ui/file-field.js";
 import { loadWorld } from "../world-editor-api.js";
 import { worldEditorPath } from "../world-editor-model.js";
@@ -298,9 +298,7 @@ export function mountImportPanel(document: Document, given: Partial<ImportPorts>
       say(stale ? "Too much time has passed since the file was checked. Check it again, then import it." : problemText(error), true);
       if (!stale) return;
       checked = { ...checked!, ready: false };
-      // It was disabled during the import, and takes the focus only after it is drawn again.
-      await (again as typeof again & { updateComplete?: Promise<unknown> }).updateComplete;
-      again.focus();
+      await focusWhenReady(again);
     } finally {
       importing = false;
       file.input.disabled = false;

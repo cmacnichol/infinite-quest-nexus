@@ -3,7 +3,7 @@ import { worldEditorPath, type PublishedWorldSummary, type WorldAggregate } from
 import { WorldEditorApiError } from "../world-editor-api.js";
 import { block, downloadLink, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
-import { createButton, createField, setFieldError } from "../ui/controls.js";
+import { createButton, createField, focusWhenReady, setFieldError } from "../ui/controls.js";
 import { mountDialog } from "../ui/dialog.js";
 import { mountMenu, type MenuHandle } from "../ui/menu.js";
 import { worldApi, type WorldApi, type WorldShare } from "./world-api.js";
@@ -80,8 +80,7 @@ export function mountWorldPublishing(document: Document, ports: Partial<Pick<Wor
     try { await action(); } catch (error) { say(problemText(error)); }
     finally { busy = false; refreshControls(); }
     if (!origin?.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
-    await (origin as { updateComplete?: Promise<unknown> }).updateComplete;
-    origin.focus();
+    await focusWhenReady(origin);
   }
 
   const notes = createField(document, "What changed (optional)", { rows: 3, maxLength: 10_000, hint: "Shown with the version, for example when a campaign moves to it." });

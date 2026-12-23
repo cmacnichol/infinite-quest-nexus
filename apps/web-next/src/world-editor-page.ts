@@ -26,7 +26,7 @@ import {
   type WorldDraftSaveResponse
 } from "./world-editor-api";
 import { confirmAction } from "./ui/confirm-dialog.js";
-import { CONTROL_SELECTOR, FIELD_SELECTOR, createButton, createField, setFieldError, type ButtonControl, type ButtonKind, type FieldControl } from "./ui/controls.js";
+import { CONTROL_SELECTOR, FIELD_SELECTOR, createButton, createField, focusWhenReady, setFieldError, type ButtonControl, type ButtonKind, type FieldControl } from "./ui/controls.js";
 import { mountMenu, type MenuHandle } from "./ui/menu.js";
 import { convertibleEntities, openEntityConversion } from "./worlds/convert-entities.js";
 import { createJsonEditor } from "./worlds/json-editor.js";
@@ -1636,11 +1636,7 @@ export function mountWorldEditorPage(
   };
 
   /** The list was drawn again, so the button that opened a dialog is gone and cannot take the focus back. */
-  async function focusSelectedCharacter(): Promise<void> {
-    const entry = sectionContent.querySelector<HTMLElement & { updateComplete?: Promise<unknown> }>(`[data-action="select-item"][data-item-index="${selectedIndexes.get("playableCharacters")}"]`);
-    await entry?.updateComplete;
-    entry?.focus();
-  }
+  const focusSelectedCharacter = () => focusWhenReady(sectionContent.querySelector<HTMLElement>(`[data-action="select-item"][data-item-index="${selectedIndexes.get("playableCharacters")}"]`));
 
   function addSuggestedCast(characters: PlayableCharacter[]): void {
     if (!state) return;
