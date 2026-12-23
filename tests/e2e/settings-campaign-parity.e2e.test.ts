@@ -380,11 +380,11 @@ test("offers the provider's current embedding model when the campaign has a diff
   await expect(model).toHaveValue("old-model");
   await expect(notice).toBeVisible();
   await expect(save).toBeDisabled();
-  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-model-differs.png`});
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/embedding-model-differs.png`});
   await page.setViewportSize({width:390,height:900});
   await expect(use).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-model-differs-mobile.png`});
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/embedding-model-differs-mobile.png`});
 
   await provider.selectOption(second);
   await expect(model).toHaveValue("backup-model");

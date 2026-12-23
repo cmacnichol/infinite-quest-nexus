@@ -6,6 +6,7 @@ import { campaignApi, CampaignEditorApiError, createCampaignSettingsScope, type 
 import { chronicleEmbeddingConfigPayload, chronicleFields, embeddingProfileModel, illustrationFields, illustrationPayload, providerOptions, storyBehaviorFields, storyMemorySettingsMarkup, storyMemoryGuidance } from "./campaign-fields";
 import { createOwnerSettingsApis } from "./owner-settings-api";
 import { safeSettingsReturn } from "./sections";
+import { createButton } from "../ui/controls.js";
 
 type Values = Record<string,string>;
 type Save = (values: Values) => Promise<string>;
@@ -292,9 +293,7 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
       notice.className = "embedding-model-notice";
       notice.setAttribute("role","status");
       const noticeText = doc.createElement("p");
-      const useProfileModel = doc.createElement("button");
-      useProfileModel.type = "button";
-      useProfileModel.textContent = "Use this model";
+      const useProfileModel = createButton(doc, "Use this model");
       model.closest(".campaign-field")!.after(notice);
       modelInventory(container,"embedding",() => provider.value || null);
       function syncModelNotice() {
