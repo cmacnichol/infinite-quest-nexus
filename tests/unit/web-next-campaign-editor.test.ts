@@ -46,17 +46,19 @@ describe("campaign page", () => {
     other.mounted.dispose();
   });
 
-  it("says that a campaign could not be loaded, and leads back to the others", async () => {
-    const page = await openSection("overview", { "GET /api/v1/campaigns": failure(503, { message: "The database is away." }) });
-    expect(page.find(".campaign-failure")!.textContent).toBe("This campaign could not be loadedThe database is away.Back to campaigns");
-    expect(page.find(".campaign-failure a")!.getAttribute("href")).toBe("/app/campaigns");
+  it("says that a campaign could not be loaded, and can be tried again", async () => {
+    const page = await openSection("story", { "GET /api/v1/campaigns": failure(503, { message: "The database is away." }) });
+    expect(page.find(".campaign-failure")!.textContent).toBe("This campaign could not be loadedThe database is away.Try again");
+    expect(page.find(".campaign-failure a")!.getAttribute("href")).toBe("/app/campaigns/campaign-1/story");
+    expect(page.find(".campaign-back")!.getAttribute("href")).toBe("/app/campaigns");
     page.mounted.dispose();
   });
 
   it("shows nothing of the campaign to another account", async () => {
     const page = await openSection("overview");
     page.document.defaultView!.dispatchEvent(new page.document.defaultView!.Event("app-identity-changed"));
-    expect(page.root.textContent).toBe("Your account changed. Reload the page to continue.");
+    expect(page.root.childElementCount).toBe(0);
+    expect(page.document.defaultView!.location.reload).toHaveBeenCalledOnce();
   });
 
   it("saves the title, shows it in the heading, and keeps a refused one in the field", async () => {

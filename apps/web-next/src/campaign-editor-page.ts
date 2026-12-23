@@ -128,26 +128,21 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
     section?.dispose();
     unsaved.dispose();
     shell.dispose();
-    view?.removeEventListener("app-identity-changed", identityChanged);
+    view?.removeEventListener("app-identity-changed", dispose);
   }
-  function identityChanged(): void {
-    dispose();
-    const notice = document.createElement("p");
-    notice.textContent = "Your account changed. Reload the page to continue.";
-    root.replaceChildren(notice);
-  }
-  view?.addEventListener("app-identity-changed", identityChanged);
+  // The header empties the page and loads it again for the other account. What was typed is given up.
+  view?.addEventListener("app-identity-changed", dispose);
 
   if (campaignId) showLinks(campaignId);
   (campaignId ? show(campaignId) : mountCampaignList(root, page.signal, loadCampaigns)).catch((error: unknown) => {
     if (disposed) return;
-    const failure = document.createElement("section"), heading = document.createElement("h2"), text = document.createElement("p"), back = document.createElement("a");
+    const failure = document.createElement("section"), heading = document.createElement("h2"), text = document.createElement("p"), again = document.createElement("a");
     failure.className = "campaign-failure";
     heading.textContent = campaignId ? "This campaign could not be loaded" : "The campaigns could not be loaded";
     text.textContent = problemText(error);
-    back.href = campaignEditorPath();
-    back.textContent = campaignId ? "Back to campaigns" : "Try again";
-    failure.append(heading, text, back);
+    again.href = campaignEditorPath(campaignId, route.section) + query;
+    again.textContent = "Try again";
+    failure.append(heading, text, again);
     const place = find(campaignId ? "#campaign-section" : "#campaign-index");
     place.replaceChildren(failure);
     place.setAttribute("aria-busy", "false");
