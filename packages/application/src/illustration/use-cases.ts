@@ -30,6 +30,8 @@ export function createIllustrationApplication(
     listCampaignIllustrationSegments: (scope) =>
       dependencies.segments.listCampaignIllustrationSegments(scope),
     describeSegmentIllustration: (scope) => dependencies.segments.describeSegmentIllustration(scope),
+    listGenerationIllustrationSegments: (scope) =>
+      dependencies.segments.listGenerationIllustrationSegments(scope),
     regenerateSegmentIllustration: (scope, request) =>
       dependencies.segments.regenerateSegmentIllustration(scope, request),
     removeSegmentIllustrationVariant: (scope, variantIndex) =>

@@ -1,7 +1,8 @@
 import type { CampaignProjection } from "@infinite-quest/client-core";
-import type { IllustrationSegment } from "@infinite-quest/contracts";
+import type { GenerationIllustrationSegment, IllustrationSegment } from "@infinite-quest/contracts";
 import { actionButton, make, setText } from "../dom.js";
 import { drawNarration } from "../narration.js";
+import { placePassages } from "../passages.js";
 import { mountMenu, type MenuHandle } from "../../ui/menu.js";
 import { pictureCanBeRetried, pictureIsActive, storyIllustrationCapabilities, type StoryIllustrationState } from "../../story-player-illustrations.js";
 
@@ -16,6 +17,8 @@ export interface ScenePicturesState {
   readonly visible: boolean;
   /** Single pictures can be changed only on the latest turn. */
   readonly latest: boolean;
+  /** The turn is still being written, so its passages and their pictures come one after another. */
+  readonly writing?: boolean;
 }
 
 const oneSpace = (text: string): string => text.replace(/\s+/gu, " ").trim();
@@ -24,11 +27,7 @@ export function turnPictures(illustrations: Readonly<StoryIllustrationState>, tu
   return illustrations.segments.filter((segment) => segment.turnId === turnId).sort((left, right) => left.ordinal - right.ordinal);
 }
 
-/** A correction changes the narration but not the passages, and then a picture has no place in the text. */
-export const passagesMatch = (segments: readonly IllustrationSegment[], narration: string): boolean =>
-  segments.length > 0 && oneSpace(segments.map((segment) => segment.text).join(" ")) === oneSpace(narration);
-
-function pictureStatus(segment: IllustrationSegment): string {
+function pictureStatus(segment: GenerationIllustrationSegment): string {
   if (pictureCanBeRetried(segment)) return segment.errorMessage ?? "This picture could not be made.";
   if (!pictureIsActive(segment)) return "";
   if (segment.promptJobStatus === "refining" || segment.status === "refining") return "Describing the picture…";
@@ -43,10 +42,10 @@ const WITHOUT_PORTRAITS = {
 } as const;
 
 /** Said only on the latest turn, where the picture can be made again. */
-const portraitNote = (segment: IllustrationSegment, latest: boolean): string =>
+const portraitNote = (segment: GenerationIllustrationSegment, latest: boolean): string =>
   latest && segment.variants.length > 0 && segment.referencePhotoProblem ? WITHOUT_PORTRAITS[segment.referencePhotoProblem] : "";
 
-const hasPicture = (segment: IllustrationSegment): boolean => segment.variants.length > 0 || pictureStatus(segment) !== "";
+const hasPicture = (segment: GenerationIllustrationSegment): boolean => segment.variants.length > 0 || pictureStatus(segment) !== "";
 
 function alternativeText(text: string, turnNumber: number): string {
   const line = oneSpace(text);
@@ -56,7 +55,7 @@ function alternativeText(text: string, turnNumber: number): string {
 
 interface PictureView {
   readonly element: HTMLElement;
-  update(segment: IllustrationSegment, state: ScenePicturesState): void;
+  update(segment: GenerationIllustrationSegment, state: ScenePicturesState): void;
   dispose(): void;
 }
 
@@ -135,13 +134,32 @@ export function mountScenePictures(document: Document, onAction: (action: Pictur
   let layout = "";
   let drawn: ScenePicturesState | null = null;
 
-  const forget = () => { for (const picture of pictures.values()) picture.dispose(); pictures.clear(); };
-  const pictureFor = (segment: IllustrationSegment): PictureView => {
+  const forget = (kept: readonly GenerationIllustrationSegment[] = []) => {
+    for (const [id, picture] of pictures) if (!kept.some((segment) => segment.id === id)) { picture.dispose(); picture.element.remove(); pictures.delete(id); }
+  };
+  const pictureFor = (segment: GenerationIllustrationSegment): PictureView => {
     const existing = pictures.get(segment.id);
     if (existing) return existing;
     const created = mountPicture(document, onAction);
     pictures.set(segment.id, created);
     return created;
+  };
+  /** Changes only what differs. A passage that is on the page stays there while others come after it. */
+  const drawPassages = (texts: readonly string[], segments: readonly GenerationIllustrationSegment[]) => {
+    texts.forEach((text, index) => {
+      let passage = element.children[index];
+      if (!passage) {
+        passage = make(document, "section", "story-passage");
+        passage.append(make(document, "div", "story-prose"));
+        element.append(passage);
+      }
+      drawNarration(passage.firstElementChild as HTMLElement, text);
+      const segment = segments[index];
+      const picture = segment && hasPicture(segment) ? pictureFor(segment).element : null;
+      const before = passage.children[1] ?? null;
+      if (before !== picture) { before?.remove(); if (picture) passage.append(picture); }
+    });
+    while (element.children.length > texts.length) element.lastElementChild!.remove();
   };
 
   return {
@@ -149,24 +167,21 @@ export function mountScenePictures(document: Document, onAction: (action: Pictur
     update(state) {
       if (drawn && drawn.turn === state.turn && drawn.illustrations === state.illustrations && drawn.visible === state.visible && drawn.latest === state.latest) return;
       drawn = state;
-      const { turn, visible } = state;
-      const segments = visible ? turnPictures(state.illustrations, turn.id) : [];
+      const { turn, visible, writing = false } = state;
+      const known: readonly GenerationIllustrationSegment[] = !visible ? []
+        : writing ? state.illustrations.written?.segments ?? [] : turnPictures(state.illustrations, turn.id);
+      const placed = placePassages(known, turn.narration);
+      // A passage whose text is still arriving waits for it.
+      const segments = writing ? known.slice(0, placed?.count ?? 0) : known;
       const shown = segments.filter(hasPicture);
-      const beside = shown.length > 0 && passagesMatch(segments, turn.narration);
-      // The passages, the pictures and which of them stand beside the text decide the elements. The rest is updated in them.
-      const nextLayout = JSON.stringify([beside, segments.map((segment) => [segment.id, hasPicture(segment)]), visible && !segments.length ? turn.imageUrl : null]);
+      const beside = shown.length > 0 && placed?.count === segments.length;
+      element.dataset.pictures = beside ? "beside" : shown.length || (visible && turn.imageUrl) ? "after" : "none";
+      forget(shown);
+      const nextLayout = beside || writing ? "passages" : JSON.stringify([shown.map((segment) => segment.id), visible && !segments.length ? turn.imageUrl : null]);
       if (nextLayout !== layout) {
         layout = nextLayout;
-        forget();
         element.replaceChildren();
-        element.dataset.pictures = beside ? "beside" : shown.length || (visible && turn.imageUrl) ? "after" : "none";
-        if (beside) for (const segment of segments) {
-          const passage = make(document, "section", "story-passage");
-          const prose = make(document, "div", "story-prose");
-          passage.append(prose);
-          if (hasPicture(segment)) passage.append(pictureFor(segment).element);
-          element.append(passage);
-        } else {
+        if (nextLayout !== "passages") {
           element.append(make(document, "div", "story-prose"));
           if (shown.length || (visible && turn.imageUrl)) {
             const group = make(document, "aside", "story-pictures-after");
@@ -185,11 +200,11 @@ export function mountScenePictures(document: Document, onAction: (action: Pictur
           }
         }
       }
-      const texts = element.querySelectorAll<HTMLElement>(".story-prose");
-      if (beside) segments.forEach((segment, index) => drawNarration(texts[index]!, segment.text));
-      else drawNarration(texts[0]!, turn.narration);
+      if (nextLayout !== "passages") drawNarration(element.firstElementChild as HTMLElement, turn.narration);
+      else if (!beside) drawPassages([turn.narration], []);
+      else drawPassages([...segments.map((segment) => segment.text), ...(placed!.rest ? [placed!.rest] : [])], segments);
       for (const segment of shown) pictures.get(segment.id)?.update(segment, state);
     },
-    dispose: forget
+    dispose: () => forget()
   };
 }

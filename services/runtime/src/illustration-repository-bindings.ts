@@ -1,5 +1,6 @@
 import type {
   CampaignIllustrationSegments,
+  GenerationIllustrationSegments,
   IllustrationGenerationTransactionPort,
   IllustrationImageJob,
   StreamingIllustrationConfig,
@@ -39,6 +40,7 @@ import {
   enqueueIllustrationBackfill,
   generateTurnIllustrationSegments,
   listCampaignIllustrationSegments,
+  listGenerationIllustrationSegments,
   loadConfig,
   prepareCampaignIllustrationTextExecution,
   orphanProvisionalSet,
@@ -79,9 +81,9 @@ function imageJob(job: Awaited<ReturnType<typeof getImageJob>>): IllustrationIma
   };
 }
 
-function segmentViews(
+function segmentViews<Segments extends CampaignIllustrationSegments | GenerationIllustrationSegments>(
   result: Awaited<ReturnType<typeof listCampaignIllustrationSegments>>,
-): CampaignIllustrationSegments {
+): Segments {
   return {
     segments: result.segments.map((segment) => ({
       ...segment,
@@ -93,7 +95,7 @@ function segmentViews(
         createdAt: timestamp(variant.createdAt as Date | string)!
       }))
     }))
-  } as CampaignIllustrationSegments;
+  } as unknown as Segments;
 }
 
 function resolutionView(
@@ -311,6 +313,10 @@ export function createIllustrationRepositoryFactories(
         return describeSegmentIllustration(
           pool, scope.segmentId, providers, createIllustrationPromptRefinementAdapter(pool, promptRefinement), costs
         );
+      },
+      async listGenerationIllustrationSegments(scope) {
+        await assertInitialOwner(pool, scope.ownerUserId);
+        return segmentViews(await listGenerationIllustrationSegments(pool, scope.generationJobId));
       },
       async regenerateSegmentIllustration(scope, request) {
         await assertInitialOwner(pool, scope.ownerUserId);

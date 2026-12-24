@@ -247,7 +247,7 @@ export function mountStoryPlayerPage(
       submittedDraft = null;
       failedPrompts.forget(result.campaignId);
       const turn = latestOf(projection);
-      if (turn) illustrations.expect(turn.id);
+      if (turn) illustrations.accept(turn);
       void pointOfView.accepted();
     },
     onError(error) {
@@ -349,7 +349,11 @@ export function mountStoryPlayerPage(
     const latest = latestTurnNumber();
     const onLatest = viewsLatest();
     const drawn = projection.generation;
+    illustrations.write(drawn?.jobId ?? null, drawn !== null && isWriting(drawn));
     const pictures = illustrations.get();
+    // A new turn has no setting of its own yet.
+    const writesPictures = readable && onLatest && drawn !== null && pictures.config?.enabled === true && pictures.status !== "disabled"
+      && (display.get().artworkByCampaign[campaign.id] ?? true);
     const writesDraft = canWriteDraft();
     const mayContinue = canContinue();
     const selector = pointOfView.control();
@@ -365,9 +369,9 @@ export function mountStoryPlayerPage(
         rewriting: turn.turnNumber === latest && isRewriting(drawn), illustrations: pictures,
         picturesVisible: display.artworkVisible(campaign!.id, turn.id)
       })),
-      pictureColumn: campaign !== null && pictures.segments.length > 0 && shown.some((turn) => display.artworkVisible(campaign.id, turn.id)),
+      pictureColumn: writesPictures || (campaign !== null && pictures.segments.length > 0 && shown.some((turn) => display.artworkVisible(campaign.id, turn.id))),
       group: readable && state.continuousReading ? continuous.group() : null,
-      preview: { generation: readable && onLatest ? drawn : null, turnNumber: writtenTurnNumber(), following: state.generationFollowing },
+      preview: { generation: readable && onLatest ? drawn : null, turnNumber: writtenTurnNumber(), following: state.generationFollowing, illustrations: pictures, picturesVisible: writesPictures },
       recovery: { generation: readable && onLatest ? drawn : null, decisionInFlight: reviewDecisionInFlight, decisionError: reviewDecisionError },
       notice: noticeState(),
       earlierThan: readable && latest > 0 && !onLatest && drawn === null ? latest : null,
@@ -427,7 +431,7 @@ export function mountStoryPlayerPage(
   /** Runs a change that can move the text, and keeps the text in its place. */
   function keepingPlace(change: () => void): void {
     if (!opened) { change(); return; }
-    viewport.keepText(reader.scenes, change);
+    viewport.keepText(reader.texts, change);
     follow();
   }
   /** Shows the end of the text that is being written. */
@@ -525,7 +529,7 @@ export function mountStoryPlayerPage(
     const wasOnLatest = viewsLatest();
     const readTurn = currentTurn()?.turnNumber ?? turnNumber;
     const hadFocus = holdsFocus(reader.preview);
-    const written = reader.preview.querySelector<HTMLElement>(".story-prose");
+    const written = reader.preview.querySelector<HTMLElement>(".story-scene-text");
     const sceneText = () => reader.scene(turnNumber)?.querySelector<HTMLElement>(".story-scene-text") ?? null;
     reader.flush();
     if (!wasOnLatest || (!before.generationFollowing && !wasReplaced && !(written && viewport.isReading(written)) && latestTurnNumber() > 0)) {
@@ -872,8 +876,11 @@ export function mountStoryPlayerPage(
       drafts.sync();
       render();
     };
-    if (finished) showFinishedTurn(latest.turnNumber, previous?.turnNumber === latest.turnNumber, apply);
-    else {
+    if (finished) {
+      // Before the page draws it, so its pictures do not go away and come back.
+      illustrations.accept(latest);
+      showFinishedTurn(latest.turnNumber, previous?.turnNumber === latest.turnNumber, apply);
+    } else {
       apply(moved ? latest.turnNumber : null);
       if (began) follow();
       // The input makes room for the new turn, and comes back when that turn is given up.

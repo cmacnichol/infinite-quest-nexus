@@ -1,7 +1,8 @@
 import type { IllustrationApi } from "@infinite-quest/client-web";
-import type { IllustrationConfigResponse, IllustrationDescribedPerson, IllustrationSegment } from "@infinite-quest/contracts";
+import type { GenerationIllustrationSegment, IllustrationConfigResponse, IllustrationDescribedPerson, IllustrationSegment } from "@infinite-quest/contracts";
 import { ApiContractError } from "@infinite-quest/client-core";
 import type { DelayScheduler, IdFactory } from "@infinite-quest/client-core";
+import { placePassages } from "./story/passages.js";
 
 export type StoryIllustrationStatus = "idle" | "loading" | "disabled" | "ready" | "unavailable";
 export type StoryIllustrationAction = "regenerate" | "retry" | "generate_missing" | "rebuild" | "provenance" | "rematch";
@@ -12,6 +13,8 @@ export interface StoryIllustrationState {
   readonly config: IllustrationConfigResponse | null;
   /** The passages of every turn that has pictures. */
   readonly segments: readonly IllustrationSegment[];
+  /** The passages of the turn that is being written, which get their pictures while the rest is still to come. */
+  readonly written: Readonly<{ jobId: string; segments: readonly GenerationIllustrationSegment[] }> | null;
   /** Which of its pictures a passage shows, by the passage's id. The first one when it is not named. */
   readonly shown: Readonly<Record<string, number>>;
   readonly pending: Readonly<{ action: StoryIllustrationAction; turnId: string }> | null;
@@ -29,8 +32,13 @@ export interface StoryIllustrationController {
   load(campaignId: string): Promise<void>;
   /** The turns on the page. Their unfinished pictures are asked for again until they are done. */
   watch(turnIds: readonly string[]): void;
-  /** The pictures of a new turn can begin a moment after the turn itself. */
-  expect(turnId: string): void;
+  /**
+   * The generation whose text is on the page, or null. While it is `growing`, new passages are asked for.
+   * The page says so whenever it draws, so nobody is told about the change.
+   */
+  write(jobId: string | null, growing: boolean): void;
+  /** The written turn is a part of the story now. It keeps the pictures it has, and the others are asked for at once. */
+  accept(turn: Readonly<{ id: string; narration: string }>): void;
   showVariant(segmentId: string, direction: -1 | 1): void;
   /** A new description of one picture, from the current instructions and character details. Null when there is none. */
   describe(segmentId: string): Promise<PictureDescription | null>;
@@ -50,7 +58,7 @@ export interface StoryIllustrationControllerOptions {
 }
 
 const INITIAL_STATE: StoryIllustrationState = {
-  status: "idle", campaignId: null, config: null, segments: [], shown: {}, pending: null, message: null, messageTurnId: null
+  status: "idle", campaignId: null, config: null, segments: [], written: null, shown: {}, pending: null, message: null, messageTurnId: null
 };
 
 const POLL_INTERVAL_MS = 2_000;
@@ -62,13 +70,13 @@ const ACTIVE_IMAGE_JOB_STATUSES = new Set(["queued", "generating", "provider_pen
 const ACTIVE_PROMPT_JOB_STATUSES = new Set(["queued", "refining", "recoverable"]);
 const RETRYABLE_IMAGE_JOB_STATUSES = new Set(["recoverable", "failed", "cancelled", "expired"]);
 
-export function pictureIsActive(segment: IllustrationSegment): boolean {
+export function pictureIsActive(segment: GenerationIllustrationSegment): boolean {
   return ACTIVE_SEGMENT_STATUSES.has(segment.status)
     || (segment.imageJobStatus !== null && ACTIVE_IMAGE_JOB_STATUSES.has(segment.imageJobStatus))
     || (segment.promptJobStatus !== null && ACTIVE_PROMPT_JOB_STATUSES.has(segment.promptJobStatus));
 }
 
-export function pictureCanBeRetried(segment: IllustrationSegment): boolean {
+export function pictureCanBeRetried(segment: GenerationIllustrationSegment): boolean {
   return segment.imageJobId !== null && segment.imageJobStatus !== null && RETRYABLE_IMAGE_JOB_STATUSES.has(segment.imageJobStatus);
 }
 
@@ -111,6 +119,10 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
   let polling: AbortController | null = null;
   let watched = new Set<string>();
   const expected = new Map<string, number>();
+  let growing = false;
+  /** The next question does not wait. */
+  let atOnce = false;
+  let accepted = "";
 
   const publish = (next: StoryIllustrationState) => {
     if (disposed) return;
@@ -120,11 +132,22 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
   const isCurrent = (requestEpoch: number) => !disposed && requestEpoch === epoch;
   const stopPolling = () => { polling?.abort(); polling = null; };
 
-  const workRemains = (): boolean => {
-    for (const turnId of [...expected.keys()]) {
-      if (state.segments.some((segment) => segment.turnId === turnId)) expected.delete(turnId);
-    }
-    return expected.size > 0 || state.segments.some((segment) => watched.has(segment.turnId) && pictureIsActive(segment));
+  const turnsRemain = (): boolean => expected.size > 0 || state.segments.some((segment) => watched.has(segment.turnId) && pictureIsActive(segment));
+  const writtenRemains = (): boolean => state.written !== null && (growing || state.written.segments.some(pictureIsActive));
+  const workRemains = (): boolean => turnsRemain() || writtenRemains();
+
+  const readTurns = async (campaignId: string, signal: AbortSignal): Promise<readonly IllustrationSegment[]> => {
+    const { segments } = await options.illustrations.segments(campaignId, signal);
+    if (!signal.aborted) for (const { turnId } of segments) expected.delete(turnId);
+    return segments;
+  };
+  const readWritten = async (signal: AbortSignal): Promise<void> => {
+    const jobId = state.written?.jobId;
+    if (jobId === undefined) return;
+    // The turn goes on without its pictures, so a failure is not worth a message. The next question can succeed.
+    const answer = await options.illustrations.generationSegments(jobId, signal).catch(() => null);
+    if (signal.aborted || answer === null || state.written?.jobId !== jobId || JSON.stringify(answer.segments) === JSON.stringify(state.written.segments)) return;
+    publish({ ...state, written: { jobId, segments: answer.segments } });
   };
 
   const poll = (): void => {
@@ -136,12 +159,16 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
     void (async () => {
       while (!controller.signal.aborted && isCurrent(requestEpoch) && workRemains()) {
         try {
-          await options.delay.wait(POLL_INTERVAL_MS, controller.signal);
+          if (!atOnce) await options.delay.wait(POLL_INTERVAL_MS, controller.signal);
+          atOnce = false;
           if (controller.signal.aborted || !isCurrent(requestEpoch)) break;
+          if (writtenRemains()) await readWritten(controller.signal);
+          if (controller.signal.aborted || !isCurrent(requestEpoch)) break;
+          if (!turnsRemain()) continue;
           for (const [turnId, left] of expected) {
             if (left > 1) expected.set(turnId, left - 1); else expected.delete(turnId);
           }
-          const { segments } = await options.illustrations.segments(campaignId, controller.signal);
+          const segments = await readTurns(campaignId, controller.signal);
           if (!controller.signal.aborted && isCurrent(requestEpoch)) publish({ ...state, segments });
         } catch {
           if (!controller.signal.aborted && isCurrent(requestEpoch)) {
@@ -172,7 +199,7 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
         publish({ ...state, config, segments: [], status: "disabled" });
         return;
       }
-      const { segments } = await options.illustrations.segments(campaignId, controller.signal);
+      const segments = await readTurns(campaignId, controller.signal);
       if (!isCurrent(requestEpoch)) return;
       publish({ ...state, config, segments, status: "ready" });
       poll();
@@ -226,12 +253,25 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
       watched = new Set(turnIds);
       poll();
     },
-    expect(turnId) {
+    write(jobId, stillGrowing) {
+      growing = jobId !== null && stillGrowing;
+      if ((state.written?.jobId ?? null) !== jobId) state = { ...state, written: jobId === null ? null : { jobId, segments: [] } };
+      poll();
+    },
+    accept({ id: turnId, narration }) {
+      if (turnId === accepted) return;
+      accepted = turnId;
+      const written = state.written?.segments ?? [];
       expected.set(turnId, EXPECTED_POLLS);
+      stopPolling();
+      atOnce = true;
+      if (written.length && placePassages(written, narration)?.count === written.length && !state.segments.some((segment) => segment.turnId === turnId)) {
+        publish({ ...state, segments: [...state.segments, ...written.map((segment) => ({ ...segment, turnId }))] });
+      }
       poll();
     },
     showVariant(segmentId, direction) {
-      const count = segmentById(segmentId)?.variants.length ?? 0;
+      const count = (segmentById(segmentId) ?? state.written?.segments.find((segment) => segment.id === segmentId))?.variants.length ?? 0;
       if (count < 2) return;
       const current = Math.min(state.shown[segmentId] ?? 0, count - 1);
       publish({ ...state, shown: { ...state.shown, [segmentId]: (current + direction + count) % count } });

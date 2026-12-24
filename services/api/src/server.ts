@@ -1747,6 +1747,13 @@ export async function buildServer({
     return generationSnapshot(await generationAdapter.getGenerationJob(ownerScope, jobId));
   });
 
+  app.get<{ Params: { jobId: string } }>("/api/v1/generation-jobs/:jobId/illustration-segments", async (request) => (
+    illustration.listGenerationIllustrationSegments({
+      ownerUserId: await initialOwnerId(pool),
+      generationJobId: uuidSchema.parse(request.params.jobId)
+    })
+  ));
+
   app.get<{ Params: { jobId: string } }>("/api/v1/generation-jobs/:jobId/stream", async (request, reply) => {
     const jobId = uuidSchema.parse(request.params.jobId);
     const ownerScope = { ownerUserId: await initialOwnerId(pool) };

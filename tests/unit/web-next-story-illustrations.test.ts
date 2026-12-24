@@ -112,6 +112,7 @@ function illustrationApi(overrides: Partial<IllustrationApi> = {}): Illustration
   return {
     config: vi.fn().mockResolvedValue(config()),
     segments: vi.fn().mockResolvedValue(segments()),
+    generationSegments: vi.fn().mockResolvedValue({ segments: [] }),
     imageJobs: vi.fn().mockResolvedValue({ jobs: [] }),
     retryImageJob: vi.fn().mockResolvedValue({}),
     describeSegment: vi.fn().mockResolvedValue({ segmentId, prompt: "Dusk, a woman with silver hair.", describesPeople: true }),
@@ -377,11 +378,82 @@ describe("Story illustration controller", () => {
     const api = illustrationApi({ segments: vi.fn().mockResolvedValue(segments(anotherTurnId)) });
     const { subject, delay } = controller(api, async () => undefined);
     await subject.load(campaignId);
-    subject.expect(turnId);
-    await vi.waitFor(() => expect(delay.wait).toHaveBeenCalledTimes(15));
+    subject.accept({ id: turnId, narration: "The rain stops." });
+    // The first question is asked at once.
+    await vi.waitFor(() => expect(delay.wait).toHaveBeenCalledTimes(14));
     await settle();
     expect(api.segments).toHaveBeenCalledTimes(16);
-    expect(delay.wait).toHaveBeenCalledTimes(15);
+    expect(delay.wait).toHaveBeenCalledTimes(14);
+    subject.accept({ id: turnId, narration: "The rain stops." });
+    await settle();
+    expect(api.segments).toHaveBeenCalledTimes(16);
+  });
+
+  it("asks for the passages of a turn while it is written, and tells only when they change", async () => {
+    const waits: (() => void)[] = [];
+    const next = async () => { waits.shift()!(); await settle(); };
+    const written = (status: string) => ({ segments: segments(turnId, { status, imageJobStatus: status }).segments.map((segment) => ({ ...segment, turnId: null })) });
+    const generationSegments = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(written("generating"));
+    const api = illustrationApi({ segments: vi.fn().mockResolvedValue({ segments: [] }), generationSegments });
+    const { subject } = controller(api, () => new Promise((resolve) => { waits.push(resolve); }));
+    await subject.load(campaignId);
+    const told = vi.fn();
+    subject.subscribe(told);
+    subject.write("job", true);
+    expect(subject.get().written).toEqual({ jobId: "job", segments: [] });
+    // The turn goes on without its pictures, so a failure is not worth a message.
+    await next();
+    expect(subject.get()).toMatchObject({ message: null, written: { segments: [] } });
+    await next();
+    expect(generationSegments).toHaveBeenLastCalledWith("job", expect.any(AbortSignal));
+    expect(subject.get().written?.segments).toMatchObject([{ id: segmentId, turnId: null, status: "generating" }]);
+    await next();
+    expect(told).toHaveBeenCalledTimes(1);
+
+    // The text has stopped, and one picture is still being made.
+    subject.write("job", false);
+    generationSegments.mockResolvedValue(written("completed"));
+    await next();
+    expect(subject.get().written?.segments[0]?.status).toBe("completed");
+    expect(waits).toHaveLength(0);
+    expect(api.segments).toHaveBeenCalledTimes(1);
+    subject.write(null, false);
+    expect(subject.get().written).toBeNull();
+  });
+
+  it("keeps the pictures of a written turn when it is accepted, and asks for the rest at once", async () => {
+    const own = segments(turnId, { imageJobStatus: "completed" });
+    const all = { segments: [...own.segments, { ...own.segments[0]!, id: imageJobId, ordinal: 1, text: "The lamp went out." }] };
+    const read = vi.fn().mockResolvedValueOnce({ segments: [] }).mockResolvedValue(all);
+    const waits: (() => void)[] = [];
+    const { subject } = controller(illustrationApi({
+      segments: read, generationSegments: vi.fn().mockResolvedValue({ segments: own.segments.map((segment) => ({ ...segment, turnId: null })) })
+    }), () => new Promise((resolve) => { waits.push(resolve); }));
+    await subject.load(campaignId);
+    subject.write("job", true);
+    waits.shift()!();
+    await settle();
+    subject.accept({ id: turnId, narration: "Rain crossed the observatory roof.\n\nThe lamp went out." });
+    expect(subject.get().segments).toMatchObject([{ id: segmentId, turnId }]);
+    subject.write(null, false);
+    await settle();
+    expect(subject.get().segments).toEqual(all.segments);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves out pictures of a text that was not accepted", async () => {
+    const waits: (() => void)[] = [];
+    const { subject } = controller(illustrationApi({
+      segments: vi.fn().mockResolvedValue({ segments: [] }), generationSegments: vi.fn().mockResolvedValue({ segments: segments().segments.map((segment) => ({ ...segment, turnId: null })) })
+    }), () => new Promise((resolve) => { waits.push(resolve); }));
+    await subject.load(campaignId);
+    subject.write("job", true);
+    waits.shift()!();
+    await settle();
+    expect(subject.get().written?.segments).toHaveLength(1);
+    subject.accept({ id: turnId, narration: "Another text." });
+    expect(subject.get().segments).toEqual([]);
+    subject.dispose();
   });
 
   it("stops asking when it fails, when another campaign opens and after disposal", async () => {

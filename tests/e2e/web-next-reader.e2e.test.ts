@@ -131,6 +131,20 @@ test.describe("the page", () => {
     await expect.poll(weak).toEqual([]);
   });
 
+  test("puts pictures beside their passages in a narrow window too", async ({ page }) => {
+    // The width of a page that shares the screen with another program.
+    await open(page, { pictures: [12], size: { width: 900, height: 900 } });
+    const passages = page.locator(".story-passage");
+    await expect(passages).toHaveCount(2);
+    for (const passage of await passages.all()) {
+      const [image, text] = [(await passage.locator("img").boundingBox())!, (await passage.locator(".story-prose").boundingBox())!];
+      expect(image.x).toBeGreaterThanOrEqual(text.x + text.width);
+      expect(Math.abs(image.y - text.y)).toBeLessThan(20);
+      expect(text.width).toBeGreaterThan(440);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  });
+
   test("puts pictures beside their passages, and between them on a phone", async ({ page }, info) => {
     await open(page, { pictures: [12] });
     const picture = page.locator("[data-story-leaf] img").first(), passage = page.locator(".story-narration").first();
@@ -388,6 +402,45 @@ test.describe("a turn that is written", () => {
     await expect(scene(page, 13).locator(".story-narration").first()).toBeInViewport();
     await expect(draft(page)).toHaveValue("");
     await expect(page.locator("[data-composer-root]")).toBeVisible();
+    expect(story.errors).toEqual([]);
+  });
+
+  test("shows each picture beside its passage while the rest is still being written", async ({ page }, info) => {
+    const story = await open(page, { writing: true, makesPictures: true });
+    const paragraphs = sceneText(13).split("\n\n"), first = paragraphs.slice(0, 3).join("\n\n"), second = paragraphs.slice(3).join("\n\n");
+    const passages = preview(page).locator(".story-passage");
+    await story.write(first);
+    const line = await passages.first().locator(".story-narration").first().boundingBox();
+    // The column for pictures is there from the beginning, so the lines do not break anew when the first one comes.
+    await expect(page.locator(".story-page")).toHaveAttribute("data-pictures", "beside");
+    story.illustrate([first, 0]);
+    await expect(passages.first().locator(".story-picture")).toContainText("Making the picture…");
+    await story.write(`${first}\n\n${second.slice(0, 60)}`);
+    story.illustrate([first, 1]);
+    const picture = passages.first().locator("img");
+    await expect(picture).toBeVisible();
+    await expect(passages).toHaveCount(2);
+    const [image, text] = [(await picture.boundingBox())!, (await passages.first().locator(".story-prose").boundingBox())!];
+    expect(image.x).toBeGreaterThanOrEqual(text.x + text.width);
+    expect(Math.abs(image.y - text.y)).toBeLessThan(20);
+    expect((await passages.first().locator(".story-narration").first().boundingBox())!.width).toBe(line!.width);
+    await captureEvidence(page, { path: info.outputPath("reader-writing-pictures.png") });
+
+    // The finished turn has the picture at once, and the one of the last passage follows.
+    await story.write(`${first}\n\n${second}`);
+    await page.evaluate(() => {
+      const seen = { without: 0 };
+      new MutationObserver(() => {
+        const turn = document.querySelector('[data-story-leaf][data-turn-number="13"]');
+        if (turn && !turn.querySelector("img")) seen.without += 1;
+      }).observe(document.body, { childList: true, subtree: true });
+      Object.assign(window, { seen });
+    });
+    await story.accept();
+    await expect(scene(page, 13).locator(".story-passage img")).toHaveCount(1);
+    await expect(scene(page, 13).locator(".story-pictures-after")).toHaveCount(0);
+    await expect(preview(page)).toBeHidden();
+    expect(await page.evaluate(() => (window as unknown as { seen: { without: number } }).seen.without)).toBe(0);
     expect(story.errors).toEqual([]);
   });
 

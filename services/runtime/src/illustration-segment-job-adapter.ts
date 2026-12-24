@@ -1237,6 +1237,19 @@ export async function listCampaignIllustrationSegments(pool: DatabasePool, campa
     [campaignId, ownerUserId]
   );
   if (!campaign.rowCount) throw Object.assign(new Error("Campaign not found."), { statusCode: 404 });
+  return { segments: await readSegments(pool, "sets.campaign_id = $1 AND sets.turn_id IS NOT NULL AND segments.turn_id = sets.turn_id", campaignId, ownerUserId) };
+}
+
+/** The passages of one generation, also while its turn is still being written. They keep their ids when it is accepted. */
+export async function listGenerationIllustrationSegments(pool: DatabasePool, generationJobId: string) {
+  const ownerUserId = await initialOwnerId(pool);
+  const job = await pool.query("SELECT id FROM generation_jobs WHERE id = $1 AND owner_user_id = $2", [generationJobId, ownerUserId]);
+  if (!job.rowCount) throw Object.assign(new Error("Generation job not found."), { statusCode: 404 });
+  return { segments: await readSegments(pool, "sets.generation_job_id = $1 AND segments.turn_id IS NOT DISTINCT FROM sets.turn_id", generationJobId, ownerUserId) };
+}
+
+/** `condition` is fixed text of this file. Its `$1` is `id`. */
+async function readSegments(pool: DatabasePool, condition: string, id: string, ownerUserId: string) {
   const rows = await pool.query(
     `SELECT sets.id AS "setId", sets.turn_id AS "turnId", sets.status AS "setStatus",
             sets.segment_word_count AS "segmentWordCount", sets.images_per_segment AS "imagesPerSegment",
@@ -1294,13 +1307,12 @@ export async function listCampaignIllustrationSegments(pool: DatabasePool, campa
        ) jobs ON true
        LEFT JOIN illustration_prompt_jobs prompts
          ON prompts.segment_id = segments.id AND prompts.owner_user_id = segments.owner_user_id
-      WHERE sets.campaign_id = $1 AND sets.owner_user_id = $2 AND sets.is_active
-        AND sets.turn_id IS NOT NULL AND segments.turn_id = sets.turn_id
+      WHERE ${condition} AND sets.owner_user_id = $2 AND sets.is_active
         AND sets.status NOT IN ('orphaned', 'superseded')
       ORDER BY sets.turn_id, segments.ordinal`,
-    [campaignId, ownerUserId]
+    [id, ownerUserId]
   );
-  return { segments: rows.rows };
+  return rows.rows;
 }
 
 /** Empty when the prompt already says how each person looks. */

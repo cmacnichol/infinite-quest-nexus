@@ -71,6 +71,7 @@ same standard error/correlation behavior.
 |---|---|---|---|---|
 | Turn generation | **SSE preferred**, poll fallback | `GET /api/v1/generation-jobs/:jobId/stream` (SSE), `GET .../generation-jobs/:jobId` (poll) | Server writes a frame only on change; `packages/client-web` owns bounded backoff/fallback | The **only** endpoint family with a push channel. The legacy app no longer owns an EventSource, poll loop, or timeout policy. |
 | Image jobs | Poll only | `GET /api/v1/image-jobs/:jobId` | Client self-schedules every 5s (`story.js:1527-1556`) | No SSE counterpart. Current implementation swallows poll errors silently — **do not carry this forward** (`CURRENT_UI_AUDIT.md` UI-003). |
+| Pictures of a turn that is being written | Poll only | `GET /api/v1/generation-jobs/:jobId/illustration-segments` | Every 2 s while the turn is written or one of its pictures is being made | A failed request shows no message and is repeated. After acceptance the page reads `GET /campaigns/:campaignId/illustration-segments` at once. |
 | Chronicle jobs | Poll only | `GET /api/v1/jobs/:jobId` | No fixed client interval observed in source; implement a bounded poll with visible failure state | No SSE counterpart. |
 | World-cover jobs | Poll only | `GET /api/v1/worlds/:worldId/cover-job` | Same as above | No SSE counterpart. |
 | Infinite Worlds import conversion | Poll only, **non-durable** | `GET /api/v1/imports/progress?key=...` | In-memory server-side map, lost on API restart | See `CURRENT_UI_AUDIT.md` UI-004 — disclose this limitation in UI copy. |
@@ -98,7 +99,7 @@ quick index for implementers wiring one screen at a time.
 | NEX-CAMPAIGN-DETAIL | `PATCH /campaigns/:id`, cast endpoints, `POST .../character-profile/organize`, `GET/PATCH .../state`, `GET .../cost-summary`, `GET .../sync-status`, migrate/transfer endpoints, `/rewind`, `/branch`, `GET .../export`, `DELETE /campaigns/:id` |
 | NEX-PROVIDERS | full `/providers` CRUD + `/models` + `/discover-models` + `/provider-text/generate` |
 | NEX-PROMPTS | `/prompt-library`, `/prompt-library/overrides`, `/prompt-library/preview` |
-| STORY-PLAYER | `/generations`(`/retry-latest`), `/generation-jobs/:id`(`/stream`,`/result`,`/retry`,`/cancel`,`/discard`), `/turns/:id/illustration*`, `/illustration-segments/*`, `/campaigns/:id/turns`, `/campaigns/:id/state`, `/campaigns/:id/sync-status`, `/turn-input/classify` |
+| STORY-PLAYER | `/generations`(`/retry-latest`), `/generation-jobs/:id`(`/stream`,`/result`,`/illustration-segments`,`/retry`,`/cancel`,`/discard`), `/turns/:id/illustration*`, `/illustration-segments/*`, `/campaigns/:id/turns`, `/campaigns/:id/state`, `/campaigns/:id/sync-status`, `/turn-input/classify` |
 | CHRONICLE-HEALTH | `/memory/metrics`, `/memory/context-preview`, `/memory/reindex`, `/memory/embedding-config`, `/memory/embeddings/reindex`, `/jobs/:jobId` |
 | SYS-ERROR | `GET /health/live`, `GET /health/ready` |
 | Shell (all screens) | `GET /api/v1/meta`, `GET/PATCH /api/v1/users/me`(`/profile`) |
