@@ -1250,6 +1250,7 @@ export async function listCampaignIllustrationSegments(pool: DatabasePool, campa
                 'url', '/api/v1/assets/' || assets.asset_id::text,
                 'variantIndex', assets.variant_index,
                 'prompt', COALESCE(asset_jobs.prompt, segments.resolved_prompt, segments.direct_prompt),
+                'describesPeople', COALESCE((asset_jobs.provider_request_metadata->>'describesPeople')::boolean, false),
                 'providerType', asset_jobs.provider_type,
                 'model', asset_jobs.requested_model,
                 'createdAt', assets.created_at,
@@ -1451,8 +1452,9 @@ export async function regenerateSegmentIllustration(
         request.describesPeople ? "" : segmentVisualReference(segment),
         providers.promptTools.content(promptSnapshot, "illustration_character_reference"),
         // The editor shows the finished prompt, so a style changed there is meant for this picture.
-        { artStyle: illustrationPromptStyle(request.prompt) ?? config.art_style }
+        { artStyle: illustrationPromptStyle(request.prompt) ?? config.art_style, keepReference: request.describesPeople === true }
       ),
+      describesPeople: request.describesPeople === true,
       config: { ...imageConfig(config, imageProvider.providerProfileId, imageProvider.model), imagesPerSegment: 1 }
     });
     if (!job) throw Object.assign(new Error("The edited illustration prompt could not be queued."), { statusCode: 409 });

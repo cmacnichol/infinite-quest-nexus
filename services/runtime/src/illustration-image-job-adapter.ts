@@ -248,6 +248,16 @@ function isDatabasePool(database: DatabasePool | DatabaseClient): database is Da
   return typeof (database as DatabasePool).totalCount === "number";
 }
 
+/** The request metadata of a job that is sent once more. */
+const REPEATED_REQUEST_METADATA = `jsonb_build_object(
+           'idempotencyKey', id::text || ':' || (generation_revision + 1)::text,
+           'requestedModel', requested_model,
+           'targetType', target_type,
+           'segmentId', segment_id,
+           'targetVariantIndex', provider_request_metadata->'targetVariantIndex'
+         ) || CASE WHEN provider_request_metadata ? 'describesPeople'
+           THEN jsonb_build_object('describesPeople', provider_request_metadata->'describesPeople') ELSE '{}'::jsonb END`;
+
 export async function insertImageJob(
   client: DatabaseClient | DatabasePool,
   values: {
@@ -259,6 +269,8 @@ export async function insertImageJob(
     segmentId?: string | null;
     generationJobId?: string | null;
     targetVariantIndex?: number | null;
+    /** The prompt was written again and says how the people look now. */
+    describesPeople?: boolean;
     prompt: string;
     config: ReturnType<typeof publicConfig>;
   }
@@ -280,7 +292,7 @@ export async function insertImageJob(
                 'targetType', $6::text,
                 'segmentId', ($7::uuid)::text,
                 'targetVariantIndex', $18::integer
-              ),
+              ) || CASE WHEN $21::boolean THEN '{"describesPeople":true}'::jsonb ELSE '{}'::jsonb END,
               $19::uuid, $20
          FROM provider_profiles WHERE id = $9 AND owner_user_id = $2
      RETURNING ${jobColumns}`,
@@ -288,7 +300,8 @@ export async function insertImageJob(
       values.targetType ?? "turn_illustration", values.segmentId ?? null, values.config.imagesPerSegment,
       values.config.providerProfileId, values.config.model, prompt, sha256(prompt), values.config.size,
       values.config.aspectRatio, values.config.quality, values.config.outputFormat, values.config.maxAttempts,
-      values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim()]
+      values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim(),
+      values.describesPeople === true]
   );
   if (result.rows[0]) await captureImageActivity(client, result.rows[0].id, values.ownerUserId, "image.queued");
   return result.rows[0] || null;
@@ -524,13 +537,7 @@ export async function retryImageJob(pool: DatabasePool, jobId: string) {
          remote_job_id = NULL, provider_status = NULL, provider_progress = NULL,
          submitted_at = NULL, last_polled_at = NULL, next_poll_at = NULL, generation_deadline = NULL,
          provider_result_metadata = '{}'::jsonb, response_metadata = '{}'::jsonb,
-         provider_request_metadata = jsonb_build_object(
-           'idempotencyKey', id::text || ':' || (generation_revision + 1)::text,
-           'requestedModel', requested_model,
-           'targetType', target_type,
-           'segmentId', segment_id,
-           'targetVariantIndex', provider_request_metadata->'targetVariantIndex'
-         ),
+         provider_request_metadata = ${REPEATED_REQUEST_METADATA},
          error_code = NULL, error_message = NULL, completed_at = NULL, updated_at = now()
         WHERE id = $1 AND owner_user_id = $2 AND status IN ('recoverable', 'failed', 'expired', 'cancelled')
           -- A superseded or orphaned set illustrated narration that was not accepted.
@@ -723,13 +730,7 @@ async function requeueRemoteImageJob(
          last_polled_at = NULL, next_poll_at = NULL, generation_deadline = NULL,
          next_attempt_at = now() + ($6::text || ' milliseconds')::interval,
          provider_result_metadata = '{}'::jsonb,
-         provider_request_metadata = jsonb_build_object(
-           'idempotencyKey', id::text || ':' || (generation_revision + 1)::text,
-           'requestedModel', requested_model,
-           'targetType', target_type,
-           'segmentId', segment_id,
-           'targetVariantIndex', provider_request_metadata->'targetVariantIndex'
-         ),
+         provider_request_metadata = ${REPEATED_REQUEST_METADATA},
          error_code = $3, error_message = $4,
          lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
        WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $5

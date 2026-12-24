@@ -60,6 +60,8 @@ export const illustrationVariantSchema = z.object({
   url: z.string().trim().min(1),
   variantIndex: z.number().int().min(0),
   prompt: z.string(),
+  /** Sent back with a changed prompt. An older server does not say it. */
+  describesPeople: z.boolean().optional(),
   providerType: z.string().nullable(),
   model: z.string().nullable(),
   createdAt: apiTimestampSchema,

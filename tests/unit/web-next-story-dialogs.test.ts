@@ -299,15 +299,18 @@ describe("correcting the text of the latest turn", () => {
 describe("describing one picture again", () => {
   it("begins with the words of the picture that is shown", () => {
     const passage = storyPassage(storyTurn(7), 0, "Rain.", 2);
-    expect(pictureDescription(passage, 1)).toBe("Picture 2 of: Rain.");
-    expect(pictureDescription({ ...passage, variants: [] })).toBe("Drawing of: Rain.");
-    expect(pictureDescription({ ...passage, variants: [], resolvedPrompt: "", directPrompt: "A wet roof" })).toBe("A wet roof");
+    const words = (text: string, describesPeople = false) => ({ text, describesPeople });
+    expect(pictureDescription(passage, 1)).toEqual(words("Picture 2 of: Rain."));
+    expect(pictureDescription({ ...passage, variants: passage.variants.map((picture) => ({ ...picture, describesPeople: picture.variantIndex === 1 })) }, 1))
+      .toEqual(words("Picture 2 of: Rain.", true));
+    expect(pictureDescription({ ...passage, variants: [] })).toEqual(words("Drawing of: Rain."));
+    expect(pictureDescription({ ...passage, variants: [], resolvedPrompt: "", directPrompt: "A wet roof" })).toEqual(words("A wet roof"));
   });
 
   it("closes once the request was sent, and keeps the words otherwise", async () => {
     const base = fixture();
     const submit = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
-    openPictureDialog(base.slot, base.opener, "Rain", { describe: vi.fn(), submit });
+    openPictureDialog(base.slot, base.opener, { text: "Rain", describesPeople: false }, { describe: vi.fn(), submit });
     base.fill("[data-picture-prompt]", "");
     base.click("[data-action='regenerate-image']");
     expect(submit).not.toHaveBeenCalled();
@@ -322,10 +325,18 @@ describe("describing one picture again", () => {
     expect(base.dialog()).toBeNull();
   });
 
+  it("still says that a text describes the people when its picture is changed another time", async () => {
+    const base = fixture(), submit = vi.fn().mockResolvedValue(true);
+    openPictureDialog(base.slot, base.opener, { text: "A woman with silver hair", describesPeople: true }, { describe: vi.fn(), submit });
+    base.fill("[data-picture-prompt]", "A woman with silver hair, at night");
+    base.click("[data-action='regenerate-image']");
+    expect(submit).toHaveBeenCalledWith({ text: "A woman with silver hair, at night", describesPeople: true });
+  });
+
   it("puts a new description in the box and makes no picture until the player asks", async () => {
     const base = fixture(), answer = deferred<PictureDescription | null>();
     const describe = vi.fn(() => answer.promise), submit = vi.fn().mockResolvedValue(true);
-    openPictureDialog(base.slot, base.opener, "Rain", { describe, submit });
+    openPictureDialog(base.slot, base.opener, { text: "Rain", describesPeople: false }, { describe, submit });
     const text = () => base.find("[data-picture-prompt]")!, restore = () => base.find("[data-action='restore-description']")!;
     base.fill("[data-picture-prompt]", "Rain, my words");
     expect(restore().hidden).toBe(true);
@@ -356,7 +367,7 @@ describe("describing one picture again", () => {
 
   it("keeps the player's words when no new description could be written", async () => {
     const base = fixture(), submit = vi.fn().mockResolvedValue(true);
-    openPictureDialog(base.slot, base.opener, "Rain", { describe: async () => null, submit });
+    openPictureDialog(base.slot, base.opener, { text: "Rain", describesPeople: false }, { describe: async () => null, submit });
     base.fill("[data-picture-prompt]", "Rain, my words");
     base.click("[data-action='rewrite-description']");
     await settle();
@@ -369,7 +380,7 @@ describe("describing one picture again", () => {
 
   it("drops a description that arrives after the dialog was closed", async () => {
     const base = fixture(), answer = deferred<PictureDescription | null>();
-    const dialog = openPictureDialog(base.slot, base.opener, "Rain", { describe: () => answer.promise, submit: vi.fn() });
+    const dialog = openPictureDialog(base.slot, base.opener, { text: "Rain", describesPeople: false }, { describe: () => answer.promise, submit: vi.fn() });
     base.click("[data-action='rewrite-description']");
     dialog.close();
     answer.resolve({ text: "Too late", describesPeople: true });

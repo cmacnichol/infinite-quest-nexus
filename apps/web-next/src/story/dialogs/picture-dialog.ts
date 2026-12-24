@@ -5,8 +5,12 @@ import { actionButton, make } from "../dom.js";
 import { openToolDialog } from "./tool-dialog.js";
 
 /** The words that the shown picture was made from. */
-export const pictureDescription = (segment: IllustrationSegment, shown = 0): string =>
-  segment.variants[shown]?.prompt || segment.resolvedPrompt || segment.directPrompt;
+export function pictureDescription(segment: IllustrationSegment, shown = 0): PictureDescription {
+  const picture = segment.variants[shown];
+  return picture?.prompt
+    ? { text: picture.prompt, describesPeople: picture.describesPeople === true }
+    : { text: segment.resolvedPrompt || segment.directPrompt, describesPeople: false };
+}
 
 export interface PictureDialogPorts {
   /** Writes the description again. Null when that failed. */
@@ -15,13 +19,13 @@ export interface PictureDialogPorts {
 }
 
 /** Makes one picture of the latest turn again from another description. */
-export function openPictureDialog(slot: HTMLElement, opener: HTMLElement | null, initial: string, ports: PictureDialogPorts) {
+export function openPictureDialog(slot: HTMLElement, opener: HTMLElement | null, initial: PictureDescription, ports: PictureDialogPorts) {
   let closed = false;
-  let describesPeople = false;
+  let { describesPeople } = initial;
   let earlier: PictureDescription | null = null;
   const dialog = openToolDialog(slot, opener, { label: "Describe the picture", onClose: () => { closed = true; } });
   const { document } = dialog;
-  const description = createField(document, "What the picture shows", { rows: 6, value: initial });
+  const description = createField(document, "What the picture shows", { rows: 6, value: initial.text });
   description.dataset.picturePrompt = "";
   const rewrite = actionButton(document, "rewrite-description", "Write the description again");
   const restore = actionButton(document, "restore-description", "Back to the earlier text", "quiet");

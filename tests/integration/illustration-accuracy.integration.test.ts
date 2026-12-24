@@ -18,7 +18,7 @@ import { segmentIllustrationText } from "../../packages/domain/src/illustrations
 import { sha256 } from "../../packages/domain/src/text.js";
 import { createIllustrationRepositoryFactories } from "../../services/runtime/src/illustration-repository-bindings.js";
 import { createIllustrationWorkerPorts } from "../../services/runtime/src/illustration-composition.js";
-import { enqueueIllustration, runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
+import { enqueueIllustration, retryImageJob, runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { runIllustrationResolutionJob } from "../../services/runtime/src/illustration-resolution-job-adapter.js";
 import {
   createProvisionalSegment,
@@ -809,10 +809,57 @@ integration("illustration accuracy", () => {
           await expect(describeSegmentIllustration(pool, (await stored(older.setId))[0]!.id, collaborators, refusing, noCosts)).rejects.toMatchObject({ statusCode: 409 });
         });
 
-        it("does not add the old reference of a passage without a cast list to a new description", async () => {
+        /** A passage from before cast lists. */
+        async function withoutCast() {
           const f = await outdated({ segmentPromptMode: "direct" });
           await pool.query("UPDATE turn_illustration_segments SET illustration_cast=NULL WHERE id=$1", [f.segmentId]);
           await pool.query("UPDATE turn_illustration_sets SET character_visual_reference='Alden; hair: copper braid' WHERE id=$1", [f.setId]);
+          return f;
+        }
+
+        it("sends the leader's current reference when the people cannot be read", async () => {
+          const f = await withoutCast();
+          const broken = new Proxy(pool, { get: (target, key) => key === "query" ? target.query.bind(target) : key !== "connect" ? Reflect.get(target, key) : async () => {
+            const client = await target.connect();
+            return new Proxy(client, { get: (inner, name) => {
+              const value = Reflect.get(inner, name);
+              if (name === "query") return (text: string, values?: unknown[]) => typeof text === "string" && text.includes("previous_narration")
+                ? inner.query("SELECT no_such_column") : inner.query(text, values);
+              return typeof value === "function" ? value.bind(inner) : value;
+            } });
+          } });
+          const { prompt, describesPeople } = await describeSegmentIllustration(broken, f.segmentId, providers(), capturingRefinement().port, noCosts);
+          expect(prompt).toMatch(/CANONICAL CHARACTER REFERENCE:[\s\S]*shaved head/u);
+          expect(describesPeople).toBe(true);
+          await pool.query("UPDATE image_jobs SET status='failed' WHERE segment_id=$1", [f.segmentId]);
+          const { id } = await regenerateSegmentIllustration(pool, f.segmentId, { variantIndex: 0, prompt, describesPeople }, providers());
+          expect((await pool.query("SELECT prompt FROM image_jobs WHERE id=$1", [id])).rows).toEqual([{ prompt }]);
+        });
+
+        it("remembers with the picture that its text describes the people, also after a retry", async () => {
+          const f = await withoutCast();
+          const shown = async (id: string) => {
+            await pool.query("DELETE FROM turn_illustration_segment_assets WHERE segment_id=$1", [f.segmentId]);
+            const digest = sha256(crypto.randomUUID());
+            const asset = (await pool.query<{ id: string }>(
+              `INSERT INTO assets(owner_user_id,campaign_id,turn_id,storage_driver,storage_path,mime_type,byte_length,content_hash)
+               VALUES ($1,$2,$3,'filesystem',$4,'image/png',4,$5) RETURNING id`, [ownerUserId, f.scope.campaignId, f.turns[1], `fixture/${digest}.png`, digest])).rows[0]!.id;
+            await pool.query("INSERT INTO turn_illustration_segment_assets(segment_id,owner_user_id,asset_id,image_job_id,variant_index) VALUES($1,$2,$3,$4,0)", [f.segmentId, ownerUserId, asset, id]);
+            const { segments } = await application().listCampaignIllustrationSegments(f.scope);
+            return segments.find((segment) => segment.id === f.segmentId)!.variants[0]!.describesPeople;
+          };
+          for (const describesPeople of [true, false]) {
+            await pool.query("UPDATE image_jobs SET status='failed' WHERE segment_id=$1", [f.segmentId]);
+            const { id } = await regenerateSegmentIllustration(pool, f.segmentId, { variantIndex: 0, prompt: "Alden on a ferry.", describesPeople }, providers());
+            expect(await shown(id)).toBe(describesPeople);
+            await pool.query("UPDATE image_jobs SET status='failed' WHERE id=$1", [id]);
+            await retryImageJob(pool, id);
+            expect(await shown(id)).toBe(describesPeople);
+          }
+        });
+
+        it("does not add the old reference of a passage without a cast list to a new description", async () => {
+          const f = await withoutCast();
           const { prompt, describesPeople } = await describeSegmentIllustration(pool, f.segmentId, providers(), capturingRefinement().port, noCosts);
           const sent = async (request: { prompt: string; describesPeople?: boolean }) => {
             await pool.query("UPDATE image_jobs SET status='failed' WHERE segment_id=$1", [f.segmentId]);

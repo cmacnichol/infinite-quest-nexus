@@ -174,6 +174,8 @@ export type IllustrationSegmentVariant = Readonly<{
   url: string;
   variantIndex: number;
   prompt: string;
+  /** The prompt was written again after the passage was cut and says how the people look. */
+  describesPeople?: boolean;
   providerType: string | null;
   model: string | null;
   createdAt: string;
