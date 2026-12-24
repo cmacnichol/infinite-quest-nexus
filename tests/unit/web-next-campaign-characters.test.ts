@@ -248,9 +248,9 @@ describe("web-next character list", () => {
 it("character settings names each choice and explains it where it is made", async () => {
   const { document } = parseHTML("<html><body><section id=host></section></body></html>");
   const host = document.querySelector<HTMLElement>("#host")!;
-  const settings = mountCharacterSettings(host, { campaignId: "campaign", current: { characterTracking: "track", characterMatching: "strict", characterTrackingProviderProfileId: "a" },
+  const settings = mountCharacterSettings(host, { campaignId: "campaign", current: { characterTracking: "track", characterMatching: "strict", characterTrackingProviderChoice: "a" as never },
     providers: () => [{ id: "a", name: "Local model", providerRole: "text", providerType: "openai_compatible", enabled: true }] as never,
-    api: { workspaceStatus: async () => { throw new Error("unavailable"); }, nonCharacterRules: { list: async () => ({ rules: [] }) } } as never, save: vi.fn(), isCurrent: () => true });
+    api: { workspaceStatus: async () => { throw new Error("unavailable"); }, nonCharacterRules: { list: async () => ({ rules: [] }) }, trackingDefault: { get: async () => ({ auxiliary: null, problem: null }) } } as never, save: vi.fn(), isCurrent: () => true });
   await settings.refresh();
   const controls = [...host.querySelectorAll<Control>("wa-select, wa-radio-group")];
   expect(controls.map(item => [item.getAttribute("label"), item.value])).toEqual([["Character tracking", "track"], ["Tracking provider", "a"], ["Character matching", "strict"]]);

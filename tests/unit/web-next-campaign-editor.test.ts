@@ -164,7 +164,7 @@ describe("campaign story settings", () => {
       const page = await openSection("story", { "GET /api/v1/providers": { providers: [story, main, other] }, "PATCH ": (body: unknown) => body }), select = await page.loaded(setting);
       expect([select.getAttribute("label"), select.value, select.disabled]).toEqual(["Auxiliary model", "default", false]);
       expect(page.options(select)).toEqual([["default", "Default: House auxiliary", false], ["story", "Story model", false], [mainId, "House auxiliary", false], [otherId, "Quick model", false]]);
-      expect(select.getAttribute("hint")).toBe("Does all supporting work of this campaign, such as Flesh out. Default now uses small-model. Character tracking has a setting of its own, Tracking provider.");
+      expect(select.getAttribute("hint")).toBe("Does all supporting work of this campaign, such as Flesh out. Default now uses small-model. Character tracking uses it too, unless Tracking provider in the character settings says otherwise.");
       for (const choice of ["story", otherId, "default"]) {
         page.set(select, choice);
         page.submit(select);
@@ -283,17 +283,19 @@ describe("campaign character settings", () => {
 
   it("offers the text profiles as the Tracking provider and saves the choice at once", async () => {
     const local = profile("11111111-1111-4111-8111-111111111111", "Local model", "text"), pictures = profile("22222222-2222-4222-8222-222222222222", "Pictures", "image", { providerType: "sogni" });
-    const page = await openSection("characters", { ...rules, "GET /api/v1/providers": { providers: [local, pictures] } }, { campaign: { characterTracking: "track", characterMatching: null, characterTrackingProviderProfileId: null } });
+    const page = await openSection("characters", { ...rules, "GET /api/v1/providers": { providers: [local, pictures] },
+      "GET /cast/tracking-default": { auxiliary: { providerProfileId: "33333333-3333-4333-8333-333333333333", name: "House auxiliary", model: "small-model" }, problem: null } }, { campaign: { characterTracking: "track", characterMatching: null, characterTrackingProviderChoice: "default" } });
     const picker = () => page.find('[data-setting="tracking-provider"]')!;
-    await vi.waitFor(() => expect(page.options(picker()).map(([, label]) => label)).toEqual(["Story provider", "Local model"]));
+    await vi.waitFor(() => expect(page.options(picker()).map(([, label]) => label)).toEqual(["Default: House auxiliary", "Story provider", "Local model"]));
+    expect(page.find("#character-settings-provider-default")!.textContent).toContain("Default now uses small-model.");
     page.set(picker(), local.id);
-    await vi.waitFor(() => expect(page.requests.map((request) => request.body)).toEqual([{ characterTrackingProviderProfileId: local.id }]));
+    await vi.waitFor(() => expect(page.requests.map((request) => request.body)).toEqual([{ characterTrackingProviderChoice: local.id }]));
     await vi.waitFor(() => expect(page.find('[data-result="tracking-provider"]')!.textContent).toBe("Tracking provider saved. It applies to turns from now on."));
     page.mounted.dispose();
   });
 
   it("says that the text profiles could not be read, and calls no provider unavailable", async () => {
-    const page = await openSection("characters", { ...rules, "GET /api/v1/providers": failure(503, { error: "Unavailable", message: "The profiles are away." }) }, { campaign: { characterTracking: "track", characterMatching: null, characterTrackingProviderProfileId: "11111111-1111-4111-8111-111111111111" } });
+    const page = await openSection("characters", { ...rules, "GET /api/v1/providers": failure(503, { error: "Unavailable", message: "The profiles are away." }) }, { campaign: { characterTracking: "track", characterMatching: null, characterTrackingProviderChoice: "11111111-1111-4111-8111-111111111111" } });
     await page.says("The Tracking provider cannot be shown now. The profiles are away.");
     expect(page.find('[data-setting="tracking-provider"]')).toBeNull();
     page.mounted.dispose();

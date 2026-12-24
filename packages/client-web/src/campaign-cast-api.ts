@@ -22,7 +22,7 @@ import { createNexusHttpClient, type NexusHttpClientOptions } from "./http-clien
 import { validatedRequest } from "./api-client.js";
 import { campaignCharacterPhotos } from "./character-photo-api.js";
 import { readerTurnResponseSchema, readerTurnNumberSchema } from "@infinite-quest/contracts";
-import { castAutomaticScanSchema, castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetryAll, type CastBackfillResume,
+import { campaignTrackingDefaultSchema, castAutomaticScanSchema, castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetryAll, type CastBackfillResume,
   type CastBackfillRequest, type CastBackfillRetry } from "@infinite-quest/contracts";
 import { campaignUpdateSchema, castMatchPageSchema, castMatchQuerySchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
   type CharacterMatchingSetting, type ForgetCastAlias } from "@infinite-quest/contracts";
@@ -105,6 +105,12 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
       if (value.budgetTokens !== undefined) search.set("budgetTokens", String(value.budgetTokens));
       return http.request({ method: "GET", path: `/campaigns/${encodeURIComponent(campaignId)}/memory/context-preview?${search}`,
         responseSchema: castContextExplanationSchema, ...(signal ? { signal } : {}) });
+    },
+    /** Who tracks characters when the campaign leaves it to the default. */
+    trackingDefault: {
+      get: (campaignId: string) => http.request({ method: "GET", path: `${pathFor(campaignId)}/tracking-default`, responseSchema: campaignTrackingDefaultSchema }),
+      /** Asks the Auxiliary model again with a short made-up text. The answer can take minutes. */
+      check: (campaignId: string) => http.request({ method: "POST", path: `${pathFor(campaignId)}/tracking-default/check`, body: { kind: "json", value: {} }, responseSchema: campaignTrackingDefaultSchema })
     },
     scans: {
       latest: (campaignId: string) => http.request({ method: "GET", path: `${pathFor(campaignId)}/scans`,

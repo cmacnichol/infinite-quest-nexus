@@ -15,7 +15,7 @@ export interface CampaignStoryPorts {
 
 const LENGTHS = [["brief", "Brief"], ["standard", "Standard"], ["long", "Long"], ["extended", "Extended"]] as const;
 const CONTEXT_SIZES = [[32_000, "32k"], [64_000, "64k"], [128_000, "128k"], [256_000, "256k"], [1_000_000, "1m"], [2_000_000, "2m"], [4_000_000, "4m"]] as const;
-const auxiliaryHelp = (meaning: string) => `Does all supporting work of this campaign, such as Flesh out. ${meaning} Character tracking has a setting of its own, Tracking provider.`;
+const auxiliaryHelp = (meaning: string) => `Does all supporting work of this campaign, such as Flesh out. ${meaning} Character tracking uses it too, unless Tracking provider in the character settings says otherwise.`;
 const AUXILIARY_UNAVAILABLE = "The saved profile is unavailable. The story model does the supporting work of this campaign until you turn the profile on or choose another one.";
 const MEMORY_LEVELS = [["off", "Off"], ["standard", "Standard"], ["enhanced", "Enhanced"], ["max", "Max"]] as const;
 

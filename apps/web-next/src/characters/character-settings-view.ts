@@ -1,21 +1,20 @@
 import { CHARACTER_MATCHING_FIELD_LABEL, CHARACTER_MATCHING_HELP, CHARACTER_TRACKING_DEFAULT_LABEL, CHARACTER_TRACKING_FIELD_LABEL, EDITING_OFF_REASON, TRACKING_PROVIDER_FIELD_LABEL, TRACKING_PROVIDER_HELP, matchingSettingView, trackingProviderView, trackingSettingView, type TrackingProviderChoice } from "@infinite-quest/client-core";
 import type { CampaignCastApi } from "@infinite-quest/client-web";
-import type { CharacterMatchingSetting, CharactersWorkspaceStatus, CharacterTrackingSetting } from "@infinite-quest/contracts";
+import type { AuxiliaryModelChoice, CampaignTrackingDefault, CharacterMatchingSetting, CharactersWorkspaceStatus, CharacterTrackingProviderChoice, CharacterTrackingSetting } from "@infinite-quest/contracts";
 import { BUTTON_SELECTOR, createButton, createCheckbox, createRadioGroup, createSelect, setRadioOption, setSelectOptions, type ButtonControl } from "../ui/controls.js";
 
 /** The automatic settings are null until the status is read: the host's campaign does not carry them. */
 type Settings = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null; autoFleshOutNewCharacters: boolean | null; autoPhotoNewCharacters: boolean | null };
-/** `characterTrackingProviderProfileId`: null chooses the story provider. */
-type Choice = { characterTracking?: CharacterTrackingSetting; characterMatching?: CharacterMatchingSetting; autoFleshOutNewCharacters?: boolean; autoPhotoNewCharacters?: boolean; characterTrackingProviderProfileId?: string | null };
+type Choice = { characterTracking?: CharacterTrackingSetting; characterMatching?: CharacterMatchingSetting; autoFleshOutNewCharacters?: boolean; autoPhotoNewCharacters?: boolean; characterTrackingProviderChoice?: CharacterTrackingProviderChoice };
 export type CharacterSettingsOptions = {
   campaignId: string;
   /** The host's cached campaign. `refresh` reads it again, so it has to follow the host's own changes. */
   current: Pick<Settings, "characterTracking" | "characterMatching"> & Partial<Pick<Settings, "autoFleshOutNewCharacters" | "autoPhotoNewCharacters">>
-    /** Null: the story provider tracks characters. Absent from an older server: the Tracking provider is then not drawn. */
-    & { characterTrackingProviderProfileId?: string | null; textProviderProfileId?: string | null };
+    /** The tracking provider is absent from an older server, and then it is not drawn. */
+    & { characterTrackingProviderChoice?: CharacterTrackingProviderChoice; auxiliaryModelChoice?: AuxiliaryModelChoice; textProviderProfileId?: string | null };
   /** The host's provider profiles. Absent on a host that has none: the Tracking provider is then not drawn. */
   providers?(): readonly TrackingProviderChoice[];
-  api: Pick<CampaignCastApi, "workspaceStatus" | "nonCharacterRules">;
+  api: Pick<CampaignCastApi, "workspaceStatus" | "nonCharacterRules" | "trackingDefault">;
   /** Saves one choice and updates the cached campaign. */
   save(patch: Choice): Promise<void>;
   /** False once the campaign is no longer shown: nothing is drawn or read after that. */
@@ -48,14 +47,17 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
 
   const title = node("h3", "Character tracking and matching"); title.id = "character-settings-title";
   const select = createSelect(doc, CHARACTER_TRACKING_FIELD_LABEL, [], ""), trackingLine = note("", "character-settings-tracking-line");
-  // The Tracking provider. Inside this view "" is the story provider; the campaign and the save use null for it.
+  // The Tracking provider, with a line that says which model the default is now and a button to check that model.
   const providerField = node("div"), providerSelect = createSelect(doc, TRACKING_PROVIDER_FIELD_LABEL, [], "", TRACKING_PROVIDER_HELP),
     providerWarning = note("", "character-settings-provider-warning"), providerResult = resultLine("tracking-provider");
   providerSelect.dataset.setting = "tracking-provider"; providerField.append(providerSelect, providerWarning, providerResult);
   // The field's lines are laid out with the section's other lines, at the same spacing.
   providerField.style.display = "contents";
-  const cachedProvider = () => options.current.characterTrackingProviderProfileId ?? "";
-  let providerSaved = cachedProvider(), providerSeen = providerSaved, providerChosen: string | null = null, providerLatest = 0, drawnProviders = "";
+  const providerDefault = note("", "character-settings-provider-default"), providerCheck = button("", () => { void readDefault(true); });
+  providerCheck.dataset.action = "check-tracking-default"; providerCheck.setAttribute("aria-describedby", providerDefault.id); providerWarning.after(providerDefault, providerCheck);
+  const cachedProvider = () => options.current.characterTrackingProviderChoice ?? "default";
+  let providerSaved = cachedProvider(), providerSeen = providerSaved, providerChosen: CharacterTrackingProviderChoice | null = null, providerLatest = 0, drawnProviders = "";
+  let trackingDefault: CampaignTrackingDefault | null | undefined, defaultRead = 0, checking = false;
   const matching = node("div", "", "character-settings-matching"), matchingLine = note("", "character-settings-matching-line"), matchingOptions = matchingSettingView(undefined, null).options;
   const matchingChoice = createRadioGroup(doc, CHARACTER_MATCHING_FIELD_LABEL, matchingOptions, "");
   matchingChoice.setAttribute("hint", CHARACTER_MATCHING_HELP); matchingChoice.dataset.setting = "matching";
@@ -76,7 +78,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
   ruleSection.append(ruleHeading, note("These exact phrases are never suggested as new characters. Longer phrases and known names are not affected."), results.rules, ruleList);
   host.classList.add("character-settings"); host.setAttribute("aria-labelledby", title.id);
   host.replaceChildren(title, select, trackingLine, results.characterTracking, providerField, matching, automatic, ruleSection);
-  providerSelect.addEventListener("change", () => chooseProvider(providerSelect.value ?? ""));
+  providerSelect.addEventListener("change", () => chooseProvider(providerSelect.value || "default"));
   select.addEventListener("change", () => {
     const option = trackingSettingView(undefined, null).options.find(item => item.value === select.value);
     if (option) choose("characterTracking", option.value);
@@ -101,24 +103,41 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     automatic.hidden = autoChoices.every(choice => choice.row.hidden);
     calls.textContent = made ? `Automatic calls in this campaign: ${made.fleshOut} Flesh out, ${made.photo} photos.` : "";
   }
+  const providerOffered = () => options.providers !== undefined && options.current.characterTrackingProviderChoice !== undefined;
   function drawProvider() {
     // Without a provider list, or with a campaign from an older server, there is nothing to choose.
-    const shown = options.providers !== undefined && options.current.characterTrackingProviderProfileId !== undefined;
-    if (!shown) { if (providerField.parentNode) providerField.remove(); return; }
+    if (!providerOffered()) { if (providerField.parentNode) providerField.remove(); return; }
     if (!providerField.parentNode) host.insertBefore(providerField, matching);
-    const view = trackingProviderView(options.providers!(), (providerChosen ?? providerSaved) || null, options.current.textProviderProfileId,
-      expiresAt => Date.parse(expiresAt) > Date.now()), drawn = JSON.stringify(view);
+    const view = trackingProviderView(options.providers!(), providerChosen ?? providerSaved, { trackingDefault, storyProfileId: options.current.textProviderProfileId,
+      auxiliaryModelChoice: options.current.auxiliaryModelChoice, unexpired: expiresAt => Date.parse(expiresAt) > Date.now() }), drawn = JSON.stringify([view.options, view.value]);
     // Unchanged options stay, so a list the user has open is not drawn again.
     if (drawn !== drawnProviders || providerSelect.value !== null && providerSelect.value !== view.value) setSelectOptions(providerSelect, view.options, view.value);
-    drawnProviders = drawn; providerWarning.textContent = view.warning ?? "";
+    drawnProviders = drawn; providerWarning.textContent = view.warning ?? ""; providerDefault.textContent = view.defaultNote;
+    if (view.check) providerCheck.textContent = view.check;
+    providerCheck.hidden = view.check === null; providerCheck.disabled = checking;
+  }
+  /** Reads what the default means now. With `check` the server asks the Auxiliary model again first. */
+  async function readDefault(check = false) {
+    if (checking || !providerOffered()) return;
+    const read = ++defaultRead;
+    if (check) { checking = true; providerResult.textContent = "Checking… This can take a minute."; drawProvider(); }
+    let next: CampaignTrackingDefault | null = null, error: unknown = null;
+    try { next = await (check ? api.trackingDefault.check(campaignId) : api.trackingDefault.get(campaignId)); } catch (reason) { error = reason ?? new Error("The request failed."); }
+    if (check) checking = false;
+    if (read !== defaultRead || !live()) return;
+    // A check that could not be made says nothing new about the model.
+    if (next || !check) trackingDefault = next;
+    if (check) providerResult.textContent = error ? `The model was not checked: ${problem(error)}` : next && !next.problem ? "The model can track characters." : "";
+    drawProvider();
+    if (check && providerCheck.hidden && (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === providerCheck)) providerSelect.focus();
   }
   /** Saved at once, in the same queue as the other settings. Editing being off does not disable it: it is the campaign's own setting. */
-  function chooseProvider(value: string) {
+  function chooseProvider(value: CharacterTrackingProviderChoice) {
     const mine = ++providerLatest;
     pending++; providerChosen = value; providerResult.textContent = "Saving…"; drawProvider();
     queue = queue.then(async () => {
       let error: unknown = null;
-      try { await options.save({ characterTrackingProviderProfileId: value || null }); providerSaved = value; providerSeen = cachedProvider(); } catch (reason) { error = reason ?? new Error("The request failed."); }
+      try { await options.save({ characterTrackingProviderChoice: value }); providerSaved = value; providerSeen = cachedProvider(); } catch (reason) { error = reason ?? new Error("The request failed."); }
       pending--;
       if (mine === providerLatest) {
         providerChosen = null;
@@ -235,7 +254,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
       providerSeen = provider;
       seen = next; drawSettings(); drawProvider();
     }
-    await Promise.all([...(pending ? [] : [readStatus()]), ...(removing ? [] : [readRules()])]);
+    await Promise.all([...(pending ? [] : [readStatus()]), ...(removing ? [] : [readRules()]), readDefault()]);
   }
   /** Back can restore this page as it was left, after the settings changed on the Story page. */
   const restored = (event: Event) => { if ((event as PageTransitionEvent).persisted) void refresh(); };
