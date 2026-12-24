@@ -86,7 +86,7 @@ function providerFixture(overrides: Partial<Provider> = {}): Provider {
   });
 }
 
-async function installProviderApi(page: Page, options: { providers?: Provider[]; failFirstInventory?: boolean; failFirstListAfterWrite?: boolean; inventoryModelIds?: string[]; holdFirstModelListResponse?: boolean } = {}) {
+async function installProviderApi(page: Page, options: { providers?: Provider[]; failFirstInventory?: boolean; failFirstListAfterWrite?: boolean; compatibleServer?: "omlx"; inventoryModelIds?: string[]; holdFirstModelListResponse?: boolean } = {}) {
   const providers = options.providers || [providerFixture()];
   const writes: Array<{ method: string; body: Record<string, unknown> }> = [];
   const discoveries: Record<string, unknown>[] = [];
@@ -187,7 +187,8 @@ async function installProviderApi(page: Page, options: { providers?: Provider[];
         { id: "vendor/b", displayName: "Another named model", loaded: true, instanceId: "vendor/b", contextLength: 65536 }
       ] });
       const image = body.providerRole === "image";
-      return send({ models: [{ id: image ? "vendor/synthetic-image" : "vendor/discovered-story", displayName: image ? "Synthetic image model" : "Synthetic story model", loaded: true, instanceId: image ? "vendor/synthetic-image" : "vendor/discovered-story", contextLength: 65536 }] });
+      return send({ models: [{ id: image ? "vendor/synthetic-image" : "vendor/discovered-story", displayName: image ? "Synthetic image model" : "Synthetic story model", loaded: true, instanceId: image ? "vendor/synthetic-image" : "vendor/discovered-story", contextLength: 65536,
+        ...(options.compatibleServer ? { compatibleServer: options.compatibleServer } : {}) }] });
     }
     const modelsMatch = path.match(/^\/api\/v1\/providers\/([^/]+)\/models$/u);
     if (modelsMatch && method === "GET") {
@@ -359,12 +360,10 @@ test("compatible Chat presets follow explicit server choices and preserve indivi
   const usage = page.locator("#providerChatUsage input");
   const jsonObject = page.locator("#providerChatJsonObject input");
   await expect(usage).not.toBeChecked();
-  // The list goes back to "Choose a setup…" once the choice is applied.
-  const applySetup = async (server: string) => {
-    await page.locator('#providerChatSetup [part~="combobox"]').click();
-    await page.locator(`#providerChatSetup wa-option[value="${server}"]`).click();
-  };
-  await applySetup("omlx");
+  const server = page.locator("#providerChatServer");
+  await expect(server).toHaveJSProperty("value", "");
+  // A new profile has no choices of its own yet, so naming the server fills in what we recommend for it.
+  await chooseOption(server, "omlx");
   await expect(usage).toBeChecked();
   await expect(policy).toHaveJSProperty("value", "auto");
   await expect(page.locator("#providerOutputTokens input")).toHaveValue("25000");
@@ -372,7 +371,7 @@ test("compatible Chat presets follow explicit server choices and preserve indivi
   await page.locator("#providerOutputTokens").scrollIntoViewIfNeeded();
   await captureEvidence(page.locator("#providerDialog"), { path: "test-results/provider-chat-presets/omlx-default.png" });
   await page.locator("#providerChatOverrides > summary").click();
-  await applySetup("lmstudio");
+  await chooseOption(server, "lmstudio");
   await expect(policy).toHaveJSProperty("value", "legacy");
   await expect(jsonObject).not.toBeChecked();
   await expect(usage).toBeChecked();
@@ -391,8 +390,68 @@ test("compatible Chat presets follow explicit server choices and preserve indivi
   await expect.poll(() => api.writes.length).toBe(1);
   expect(requiredItem(api.writes, 0).body.maxOutputTokens).toBe(25_000);
   expect(requiredItem(api.writes, 0).body.configuration).toMatchObject({
-    textResponseFormatPolicy: "legacy", chatCompletions: { preset: "legacy", instructionRole: "developer", streamUsageOption: false }
+    textResponseFormatPolicy: "legacy", compatibleServer: "lmstudio", chatCompletions: { preset: "legacy", instructionRole: "developer", streamUsageOption: false }
   });
+});
+
+test("the server is suggested from its model list, saved only when chosen, and cleared again", async ({ page }) => {
+  const api = await installProviderApi(page, { compatibleServer: "omlx" });
+  await openNewProvider(page);
+  const server = page.locator("#providerChatServer"), note = page.locator("#providerChatServerNote");
+  await page.locator("#providerName input").fill("Named server");
+  await expect(server).toBeHidden();
+  await chooseOption(page.locator("#providerType"), "openai_compatible");
+  await page.locator("#providerBaseUrl input").fill("https://omlx.example.test/v1");
+  await selectDiscoveredModel(page, /Synthetic story model/);
+  await page.locator("#providerAdvancedSettings").evaluate((element: HTMLDetailsElement) => { element.open = true; });
+  // The list only suggests it: a gateway can pass on the list of a server behind it.
+  await expect(server).toHaveJSProperty("value", "");
+  await expect(note).toContainText("this server is oMLX");
+  await page.locator("#providerBaseUrl input").fill("https://other.example.test/v1");
+  await page.locator("#providerBaseUrl input").blur();
+  await expect(note).toBeEmpty();
+  // By keyboard: Enter chooses the option and must not send the form.
+  await server.locator('[part~="combobox"]').click();
+  await expect(server).toHaveJSProperty("open", true);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(server).toHaveJSProperty("value", "omlx");
+  await expect(server).toHaveJSProperty("open", false);
+  expect(api.writes).toHaveLength(0);
+  await expect(note).toContainText("plain JSON");
+  await server.scrollIntoViewIfNeeded();
+  await captureEvidence(page.locator("#providerDialog"), { path: "test-results/provider-chat-presets/omlx-server.png" });
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(requiredItem(api.writes, 0).body.configuration).toMatchObject({ compatibleServer: "omlx" });
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).last().click();
+  await page.locator("#providerAdvancedSettings").evaluate((element: HTMLDetailsElement) => { element.open = true; });
+  await expect(server).toHaveJSProperty("value", "omlx");
+  await expect(note).not.toContainText("queued turns");
+  // On an existing profile the name changes alone. Only the button changes the other fields.
+  const saved = requiredItem(api.writes, 0).body.configuration as Record<string, unknown>;
+  expect(saved).toMatchObject({ textResponseFormatPolicy: "auto", chatCompletions: { preset: "modern", streamUsageOption: true } });
+  await chooseOption(server, "");
+  await expect(note).toHaveText("The other fields stay as they are unless you apply the recommended settings. Let queued turns finish before you save this change.");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(2);
+  const { compatibleServer: _named, ...unnamed } = saved;
+  expect(requiredItem(api.writes, 1).body.configuration).toEqual(unnamed);
+
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).last().click();
+  await page.locator("#providerAdvancedSettings").evaluate((element: HTMLDetailsElement) => { element.open = true; });
+  await chooseOption(server, "lmstudio");
+  await expect(note).toContainText("The other fields stay as they are");
+  await server.scrollIntoViewIfNeeded();
+  await captureEvidence(page.locator("#providerDialog"), { path: "test-results/provider-chat-presets/existing-profile.png" });
+  await page.getByRole("button", { name: "Apply recommended settings" }).click();
+  await expect(note).toHaveText("Let queued turns finish before you save this change.");
+  await expect(page.locator("#providerEditorStatus")).toHaveText("Recommended settings for LM Studio (compatible) filled in. Save the profile to keep them.");
+  expect(api.writes).toHaveLength(2);
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(3);
+  expect(requiredItem(api.writes, 2).body.configuration).toMatchObject({ compatibleServer: "lmstudio", textResponseFormatPolicy: "legacy",
+    chatCompletions: { preset: "modern", streamUsageOption: true, jsonObject: false } });
 });
 
 test("an existing compatible profile keeps the original wire until explicitly changed", async ({ page }) => {

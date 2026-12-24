@@ -70,6 +70,7 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0058: Portraits go with a picture request as reference photos](./0058-illustration-reference-photos.md)
 - [ADR 0059: A generated character comes back complete](./0059-complete-generated-characters.md)
 - [ADR 0060: An Auxiliary model does supporting work](./0060-auxiliary-model.md)
+- [ADR 0061: A compatible profile can name its server](./0061-named-compatible-server.md)
 
 ADR 0014 supersedes only the backward-compatibility portions of ADR 0013 that allowed legacy top-level character guidance to remain authoritative. It does not supersede structured rosters or campaign character snapshots.
 

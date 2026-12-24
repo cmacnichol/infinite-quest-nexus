@@ -1,5 +1,6 @@
 import { allowsOpenAiReasoning, openAiReasoningEffortSchema } from "./openai-reasoning.js";
 import { chatCompletionsSchema } from "./chat-completions.js";
+import { compatibleServerSchema, type CompatibleServer } from "./compatible-server.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { apiTimestampSchema } from "./http.js";
@@ -24,6 +25,8 @@ export type ModelAdvisories = Readonly<{
   shutdownDate?: string;
   textOutputUnsupported?: true;
   manifest?: z.infer<typeof manifestListing>;
+  /** The server software this row names. A suggestion only. */
+  compatibleServer?: CompatibleServer;
 }>;
 const shutdownDateSchema = z.iso.date();
 
@@ -34,7 +37,8 @@ export function modelAdvisories(model: ModelAdvisories): ModelAdvisories {
     ...(manifest && Object.keys(manifest).length ? { manifest } : {}),
     ...(typeof model.shutdownDate === "string" && model.shutdownDate.length === 10 && shutdownDateSchema.safeParse(model.shutdownDate).success
       ? { shutdownDate: model.shutdownDate } : {}),
-    ...(model.textOutputUnsupported === true ? { textOutputUnsupported: true } : {})
+    ...(model.textOutputUnsupported === true ? { textOutputUnsupported: true } : {}),
+    ...(compatibleServerSchema.safeParse(model.compatibleServer).success ? { compatibleServer: model.compatibleServer } : {})
   };
 }
 
@@ -96,6 +100,8 @@ export const safeProviderConfigurationSchema = z.object({
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
   reasoningEffort: openAiReasoningEffortSchema.optional(),
   chatCompletions: chatCompletionsSchema.optional(),
+  /** OpenAI-compatible text profiles: the server software, when the person knows it. */
+  compatibleServer: compatibleServerSchema.optional(),
   /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
   promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
   /** Text profiles whose provider type takes entered prices: US dollars per token, by model id. */
@@ -133,6 +139,9 @@ export const safeProviderProfileViewSchema = z.object({
   }
   if (value.configuration.chatCompletions && (value.providerType !== "openai_compatible" || !isTextExecutionRole(value.providerRole))) {
     context.addIssue({ code: "custom", path: ["configuration", "chatCompletions"], message: "Chat presets require a compatible text profile." });
+  }
+  if (value.configuration.compatibleServer && (value.providerType !== "openai_compatible" || !isTextExecutionRole(value.providerRole))) {
+    context.addIssue({ code: "custom", path: ["configuration", "compatibleServer"], message: "A server can be named only on a compatible text profile." });
   }
   if (value.providerRole !== "text" && value.configuration.continuityReviewExecutionPolicy != null) {
     context.addIssue({ code: "custom", path: ["configuration", "continuityReviewExecutionPolicy"], message: "Continuity reviewer execution policy is available only on text provider profiles." });

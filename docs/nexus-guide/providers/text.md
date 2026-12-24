@@ -18,7 +18,9 @@ Schema verification matches the saved streaming setting and response format poli
 
 Choose **Modern** for a new Chat Completions server. It uses the developer role and omits temperature. **Legacy** uses the system role and sends the configured temperature. Older profiles keep these original settings until you change them.
 
-Use **Apply server defaults** only when you know which server is running. The oMLX and LM Studio shortcuts enable usage reporting when streaming. For oMLX the editor selects **Use schema when verified**. For LM Studio's compatible endpoint the editor selects prompt-only **Legacy JSON**. Native LM Studio remains a separate provider.
+Under **Server software**, choose the server only when you know which one is running. For a new profile the editor then fills in the recommended settings. oMLX and LM Studio get usage reporting when streaming. oMLX also gets **Use schema when verified**, and LM Studio's compatible endpoint gets prompt-only **Legacy JSON**. Naming oMLX keeps the quotation marks of story turns and the paragraphs of the model. Native LM Studio remains a separate provider.
+
+If you already have a profile, choosing a server changes only its name. Press **Apply recommended settings** to fill in the other fields too. The editor suggests oMLX when the model list names it. Let queued turns finish before you change the server. After you choose oMLX, [repeat the schema verification](../../installation/provider-configuration.md#compatible-chat-settings).
 
 For other servers, start with **Legacy JSON** and adjust **Override Chat fields** as needed. Match the [Chat settings](../../installation/provider-configuration.md#compatible-chat-settings) when you verify schemas.
 
