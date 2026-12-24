@@ -677,6 +677,54 @@ describe("executeAuthoringStage", () => {
     expect(text).toHaveBeenCalledWith({ ownerUserId: "owner-1" }, "text-1", "text", "model-pinned", snapshot.contextWindowTokens);
   });
 
+  describe("a story import that does not fit its text model", () => {
+    const text = Array.from({ length: 120 }, (_, index) => `Paragraph ${index} says that the keeper walked the long road to the harbor and counted lamps.`).join("\n\n");
+    const source = normalizeSourceDocument("chapter.txt", text, "job-1"), first = source.paragraphs[0]!, boundaryParagraphId = source.paragraphs.at(-1)!.id;
+    const protocols = { ...snapshot.protocols, source: SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, sourceWorld: SOURCE_WORLD_PROMPT_PROTOCOL_VERSION };
+    const execute = vi.fn(async () => providerResult("{}"));
+    beforeEach(() => { execute.mockClear(); });
+
+    /** What the worker stores when the step stops, or the kind of its output. */
+    async function run(stageKey: string, limits: { contextWindowTokens: number; maxOutputTokens: number }, extra: object = {}) {
+      const provider = { ...descriptor, ...limits, providerType: "lmstudio" as const, execute };
+      const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text: async () => provider } as never, sha256 });
+      return dispatch(runtimeStage({
+        input: { kind: "story_source", idempotencyKey: "source-key", target: { kind: "new_world" }, name: "chapter.txt", text, mode: "faithful", boundaryParagraphId, instructions: "" },
+        snapshot: createAuthoringExecutionSnapshot(provider, {}, protocols, sha256), stageKey, ...extra
+      })).then((output) => output.kind, (error) => error.authoringFailure);
+    }
+
+    it("ends the job at planning, with the reason that belongs to the size of the context window", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never), ended = { stage: "source", retryable: false, issues: [] };
+      // The output alone takes the whole window.
+      expect(await run("source:plan", { contextWindowTokens: 8192, maxOutputTokens: 8000 })).toEqual({ ...ended, code: "authoring_context_exceeded" });
+      expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "authoring_source_budget_exceeded", stageKey: "source:plan", code: "authoring_context_exceeded", contextWindowTokens: 8192, maxOutputTokens: 8000 })]]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("harbor"); warn.mockRestore();
+
+      const seen: unknown[] = [];
+      for (let contextWindowTokens = 2_000; seen.at(-1) !== "source_plan" && contextWindowTokens < 40_000; contextWindowTokens += 100) {
+        const outcome = await run("source:plan", { contextWindowTokens, maxOutputTokens: 100 });
+        if (JSON.stringify(outcome) !== JSON.stringify(seen.at(-1))) seen.push(outcome);
+      }
+      expect(seen).toEqual([{ ...ended, code: "authoring_context_exceeded" }, { ...ended, code: "source_requires_larger_context" }, "source_plan"]);
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    it.each(["source:synthesis", "source:character:fact:0"])("keeps the job open at %s, because fewer accepted facts can fit", async (stageKey) => {
+      const facts = Array.from({ length: 60 }, (_, index) => ({
+        id: `fact:${index}`, kind: "character" as const, subject: `Keeper ${index}`, predicate: "duty", value: `Counts the lamps of road ${index}.`, provenance: "stated" as const,
+        citations: [{ sourceId: source.id, paragraphId: first.id, start: first.start, end: first.end, quote: text.slice(first.start, first.end) }]
+      }));
+      const selection = (acceptedFacts: typeof facts) => ({ sourceSelection: { source, boundaryParagraphId, acceptedFacts, selectedCharacterFactIds: ["fact:0"],
+        characterIdentityGroups: acceptedFacts.map(({ id }) => ({ representativeFactId: id, factIds: [id] })), mode: "faithful" as const, reviewGeneration: 1 } });
+      const limits = { contextWindowTokens: 12_000, maxOutputTokens: 1_024 };
+      expect(await run(stageKey, limits, selection(facts))).toEqual({ code: "authoring_context_exceeded", stage: "source", retryable: true, issues: [] });
+      expect(execute).not.toHaveBeenCalled();
+      await run(stageKey, limits, selection(facts.slice(0, 1)));
+      expect(execute).toHaveBeenCalled();
+    });
+  });
+
   it("forwards the durable claim from a source chunk stage before extraction can accept output", async () => {
     const source = normalizeSourceDocument("chapter.txt", "Iris fastened her blue coat.", "job-1");
     const chunk = planSourceChunks({

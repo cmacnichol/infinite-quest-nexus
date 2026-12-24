@@ -18,6 +18,9 @@ import { worldContentSchema, playableCharacterSchema } from "../../packages/cont
 import { sectionRefineRequest } from "../../packages/client-core/src/characters/section-refine.js";
 import { apiErrorEnvelopeSchema } from "../../packages/contracts/src/http.js";
 import { authoringSubmitSchema } from "../../packages/contracts/src/authoring.js";
+import { sourceParagraphMap } from "../../packages/contracts/src/source-normalization.js";
+import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
+import { renderSourceExtractionProviderRequest } from "../../services/runtime/src/source-authoring-adapter.js";
 import { logger } from "../../packages/logger/src/index.js";
 import { parseAuthoringFailure, stoppedJobText } from "../../apps/web-next/src/authoring-errors.js";
 import fixture from "../fixtures/authoring/reliability.json" with { type: "json" };
@@ -311,6 +314,73 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       // A story import plans its parts before it asks the model.
       expect(requests).toMatchObject(kind === "story_source" ? [] : [{ response_format: { type: "json_object" } }]);
       await api.cancel(scope, id, resumed.revision);
+    });
+
+    describe("a story import that does not fit the text model", () => {
+      /** What planning may use: 80 percent of the 16,384 tokens that the model reports, less the output. It counts bytes. */
+      const roomFor = (bytes: number) => pool.query("UPDATE provider_profiles SET max_output_tokens = $2 WHERE id = $1", [providerId, Math.floor(16_384 * 0.8) - bytes]);
+      afterAll(async () => { await pool.query("UPDATE provider_profiles SET max_output_tokens = 4096 WHERE id = $1", [providerId]); });
+
+      async function submitted(text: string) {
+        await profile("auto");
+        const scope = { ownerUserId: await initialOwnerId(pool) };
+        const api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+        const { id } = await api.submit(scope, authoringSubmitSchema.parse({ kind: "story_source", idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" },
+          name: "chapter.txt", text, mode: "faithful", boundaryParagraphId: sourceParagraphMap(text).at(-1)!.id, instructions: "" }));
+        const worker = createRuntimeAuthoringWorkerApplication({ pool, providers: createWorkerProviderApplicationComposition(pool, options()).worldGeneration, nativePresetPlansEnabled: true, sha256 });
+        const read = async () => { const job = (await api.get(scope, id))!; if (job.kind !== "story_source") throw new Error("Expected a story import."); return job; };
+        return { api, scope, id, read, run: () => worker.runNext({ workerId: "source-budget-test", leaseSeconds: 60 }) };
+      }
+
+      const paragraph = "The keeper walked the long road to the harbor and counted every lamp on the way.";
+      const instructions = serializeLegacyProviderRequest({ providerType: "openai_compatible", model: "synthetic-authoring", maxOutputTokens: 4096, temperature: 0 },
+        renderSourceExtractionProviderRequest({ instructions: "", sourceText: "", sourceRange: { start: 0, end: 0 }, paragraphSpans: [], mode: "faithful", repair: true, issues: [] })).body.length;
+      it.each([
+        ["no room for a story", paragraph, 0, "authoring_context_exceeded", "does not have enough room for a story import"],
+        ["room for less than a 200th of the story", Array.from({ length: 800 }, () => paragraph).join("\n\n"), instructions + 350, "source_requires_larger_context", "needs more parts than one import can have"]
+      ])("ends the job at the first try with the reason, and asks no model: %s", async (_name, text, room, code, reason) => {
+        await roomFor(room);
+        const { api, scope, id, read, run } = await submitted(text);
+        expect(await run()).toBe(false);
+        const stopped = await read();
+        expect(stopped).toMatchObject({ status: "failed", stages: [{ key: "source:plan", status: "failed", attemptCount: 1, failure: { code, stage: "source", retryable: false } }] });
+        expect(stoppedJobText(stopped)).toContain(reason);
+        expect((await api.list(scope)).jobs.find((job) => job.id === id)).toMatchObject({ status: "failed" });
+        // Nothing is left to claim, so it does not come back when a lease ends.
+        expect(await run()).toBe(false);
+        expect(await read()).toEqual(stopped);
+        expect(requests).toHaveLength(0);
+      });
+
+      it("keeps the reviewed facts when they are too long for the world draft, and goes on with fewer", async () => {
+        await roomFor(9_000);
+        const { api, scope, id, read, run } = await submitted(paragraph);
+        replies = [({ messages }) => {
+          const { chunk } = JSON.parse(messages.at(-1)!.content), citations = [{ evidenceId: chunk.paragraphSpans[0].evidenceId }];
+          return JSON.stringify({ facts: Array.from({ length: 60 }, (_, index) => ({ category: "rule", subject: `Lamp ${index}`, predicate: "rule", value: `Lamp ${index} is counted. ${paragraph}`, provenance: "stated", citations })) });
+        }];
+        expect([await run(), await run()]).toEqual([true, true]);
+        const facts = (await read()).source!.facts.map((fact) => fact.id);
+        expect(facts).toHaveLength(60); expect(requests).toHaveLength(1);
+
+        const draft = async (acceptedFactIds: string[]) => {
+          const reviewed = await api.reviewSourceFacts(scope, id, { expectedRevision: (await read()).revision, acceptedFactIds,
+            rejectedFactIds: facts.filter((fact) => !acceptedFactIds.includes(fact)), uncertainFactIds: [], selectedCharacterFactIds: [], characterIdentityGroups: [], manualFacts: [] });
+          expect(stoppedJobText(reviewed)).toBeNull();
+          await api.startSourceSynthesis(scope, id, reviewed.revision);
+          return run();
+        };
+        expect(await draft(facts)).toBe(false);
+        const stopped = await read();
+        expect(stopped).toMatchObject({ status: "recoverable", source: { extractionComplete: true } });
+        expect(stopped.stages.find(({ key }) => key === "source:synthesis")).toMatchObject({ status: "recoverable", attemptCount: 1, failure: { code: "authoring_context_exceeded", stage: "source" } });
+        expect(stoppedJobText(stopped)).toContain("Accept fewer facts");
+        expect(requests).toHaveLength(1);
+
+        replies = [JSON.stringify({ fields: [], characterFields: [] })];
+        expect(await draft(facts.slice(0, 5))).toBe(true);
+        expect(await read()).toMatchObject({ status: "awaiting_review" }); expect(requests).toHaveLength(2);
+      });
     });
 
     it("keeps an unverified Auto playable character proposal reviewable without changing the draft", async () => {

@@ -32,23 +32,43 @@ const STOP_TEXTS: Partial<Record<AuthoringFailure["code"], StopText>> = {
   },
   authoring_context_exceeded: { reason: "The request was too long for the text provider.", retry: SHORTER_REQUEST, renew: SHORTER_REQUEST },
   authoring_retry_exhausted: { reason: "This step was started several times and gave no result." },
+  source_coverage_incomplete: { reason: "The story could not be divided into parts without leaving text out.", retry: "Start a new proposal." },
   source_requires_larger_context: { reason: "The story needs more parts than one import can have.", retry: SHORTER_REQUEST, renew: SHORTER_REQUEST },
   source_evidence_invalid: { reason: "This import was started by another version of the application.", retry: "Start a new proposal." },
   source_review_conflict: { reason: "The saved fact selections are no longer valid.", retry: "Start a new proposal." }
 };
 
+/** Two steps of a story import stop before anything is sent, and a shorter text does not help them. */
+function sourceStepTooLong(key: string): StopText | undefined {
+  if (key === "source:plan") {
+    // Not even the instructions fit. A long story stops with `source_requires_larger_context` instead.
+    const advice = "Start a new proposal with a text model that has a larger context window, or lower Maximum output in the provider profile first.";
+    return { reason: "The text model does not have enough room for a story import.", retry: advice, renew: advice };
+  }
+  if (key === "source:synthesis" || key.startsWith("source:character:")) {
+    return {
+      reason: "The accepted facts are too long for the text model.",
+      retry: "Accept fewer facts, save the selections, then generate the world draft again. Or start a new proposal with a text model that has a larger context window.",
+      renew: "Start a new proposal and accept fewer facts, or use a text model that has a larger context window."
+    };
+  }
+  return undefined;
+}
+
 /**
- * The code alone decides the text. `retryable` does not say whether Retry can help, because native text plans store a timeout
- * as not retryable. `stage` can name the wrong work: a story import that used up its tries is stored as a character.
+ * The code decides the text, and for a request that is too long also the step. `retryable` does not say whether Retry can
+ * help, because native text plans store a timeout as not retryable. `stage` can name the wrong work: a story import that
+ * used up its tries is stored as a character.
  */
-function stopText(stored: AuthoringFailure, ended: boolean): string {
+function stopText(key: string, stored: AuthoringFailure, ended: boolean): string {
   const failure = projectAuthoringFailure(stored), issue = failure.issues[0];
   const { reason, retry = "Choose Retry to try again.", renew = "Start a new proposal." }: StopText =
     failure.issues.some(({ code }) => code === "model_unverified")
       ? { reason: authoringIssueMessage("", "model_unverified"), retry: "Then choose Retry.", renew: "Then start a new proposal." }
       : failure.code === "invalid_authoring_output" && issue
         ? { reason: `The answer of the text model could not be used. ${issue.message}` }
-        : STOP_TEXTS[failure.code] ?? { reason: "This step did not finish." };
+        : (failure.code === "authoring_context_exceeded" ? sourceStepTooLong(key) : undefined)
+          ?? STOP_TEXTS[failure.code] ?? { reason: "This step did not finish." };
   return `${reason} ${ended ? renew : retry}`;
 }
 
@@ -59,7 +79,7 @@ export function stoppedJobText(job: Pick<AuthoringJobView, "status" | "stages">)
   const steps = new Map<string, string[]>();
   for (const { key, failure } of stoppedStages(job)) {
     if (!failure) continue;
-    const text = stopText(failure, job.status === "failed");
+    const text = stopText(key, failure, job.status === "failed");
     steps.set(text, [...steps.get(text) ?? [], key]);
   }
   if (!steps.size) return null;

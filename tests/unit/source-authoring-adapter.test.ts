@@ -15,7 +15,7 @@ import {
   buildSourceExtractionPrompt,
   buildSourceWorldPrompt
 } from "../../packages/domain/src/authoring-prompts.js";
-import { createRuntimeSourceAuthoringRequestBudget } from "../../services/runtime/src/source-authoring-budget.js";
+import { createRuntimeSourceAuthoringRequestBudget, RuntimeSourceAuthoringBudgetError } from "../../services/runtime/src/source-authoring-budget.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import { createSourceAuthoringAdapter, createSourceWorldAuthoringAdapter, renderSourceExtractionProviderRequest, renderSourceExtractionRequest, renderSourceWorldProviderRequest } from "../../services/runtime/src/source-authoring-adapter.js";
 
@@ -887,6 +887,21 @@ describe("source authoring adapter", () => {
     })).rejects.toMatchObject({ code: "source_split_needed", chunkId: chunk.id });
     expect(executeInitial).toHaveBeenCalledOnce();
     expect(executeRepair).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["splits the part after an answer that hit the output limit", { ...result('{"facts":['), outputLimited: true }, { code: "source_split_needed" }],
+    ["names the fault of an unusable answer, and lets the player try again", result("not valid JSON"),
+      { authoringFailure: { code: "invalid_authoring_output", stage: "source", retryable: true, issues: [{ path: "facts", message: "Generated source response is not valid JSON." }] } }]
+  ])("%s when there is no room for the repair request", async (_name, answer, expected) => {
+    const { source, chunk } = sourceAndChunk();
+    const executeInitial = vi.fn(async () => answer);
+    const adapter = createSourceAuthoringAdapter({ requestBudget: { executeInitial,
+      executeRepair: async () => { throw new RuntimeSourceAuthoringBudgetError("Synthetic full part."); } }, delay: async () => undefined });
+
+    await expect(adapter.extractSourceChunk({ source, chunk, boundaryParagraphId: source.paragraphs[1]!.id, mode: "faithful", instructions: "" }))
+      .rejects.toMatchObject(expected);
+    expect(executeInitial).toHaveBeenCalledOnce();
   });
 
   it("repairs malformed JSON and asks for a split after an over-200-fact response without accepting a prefix", async () => {
