@@ -1144,18 +1144,12 @@ async function createTurnSet(
     prepared.textExecutionSnapshot, ownerUserId,
   );
   const auxiliaryText = validateIllustrationAuxiliaryTextForInsert(prepared.auxiliaryText, ownerUserId);
+  // The route that a generation stored is immutable, and its prompt jobs have to copy it. The first pictures of a turn are part of that
+  // generation. Pictures that are made again are new work with the route of this moment, and a prepared route is never the same twice,
+  // because it holds the time of its choice. Their prompt jobs then belong to the turn alone.
   const parentEvidence = generationParent?.parent_snapshot ?? undefined;
-  // Pictures that are made again use the setting of this moment. The evidence of the generation is immutable, and its prompt
-  // jobs have to copy it, so plain JSON jobs that replace such evidence belong to the turn alone.
-  const leavesEvidence = parentEvidence !== undefined && !suppliedGenerationJobId && validatedTextExecutionSnapshot?.state === "plain_json";
-  if (parentEvidence !== undefined && !leavesEvidence) {
-    const validatedParentSnapshot = validateIllustrationTextExecutionSnapshotForInsert(
-      parentEvidence as IllustrationTextExecutionSnapshot, ownerUserId,
-    );
-    if (stableStringify(savedEvidence(validatedTextExecutionSnapshot)) !== stableStringify(validatedParentSnapshot)) {
-      throw new Error("Illustration children must copy the generation text execution snapshot.");
-    }
-  }
+  const leavesEvidence = parentEvidence !== undefined && stableStringify(savedEvidence(validatedTextExecutionSnapshot)) !== stableStringify(parentEvidence);
+  if (leavesEvidence && suppliedGenerationJobId) throw new Error("Illustration children must copy the generation text execution snapshot.");
   const config = await loadConfig(client, ownerUserId, turn.campaign_id);
   const promptSnapshot = promptSnapshotForTextExecution(
     await illustrationPrompts(providers, ownerUserId, turn.campaign_id), validatedTextExecutionSnapshot, auxiliaryText,
@@ -2015,6 +2009,57 @@ async function handPromptJobToStory(client: DatabaseClient, claim: PromptClaim, 
   return Boolean(handed.rows[0]);
 }
 
+/** How long a prompt is left out after the database refused its claim. */
+const REFUSED_PROMPT_PAUSE_MS = 5 * 60_000;
+/** The prompts that this worker leaves out, with the time of the next try. It only keeps the log and the queries short. */
+const refusedPrompts = new Map<string, number>();
+
+/** A trigger or a constraint of the database refused this row. Anything else, such as a lost connection, says nothing about the row. */
+function databaseRefusal(error: unknown): string | null {
+  const code = String((error as { code?: unknown } | null)?.code ?? "");
+  return code === "P0001" || /^23[0-9A-Z]{3}$/u.test(code) ? code : null;
+}
+
+/** Takes the oldest prompt that waits. One that the database refuses must not keep the others from being written. */
+async function claimPromptJob(pool: DatabasePool, workerId: string, leaseSeconds: number): Promise<any | null> {
+  for (const [id, until] of refusedPrompts) if (until <= Date.now()) refusedPrompts.delete(id);
+  for (;;) {
+    let candidate: Readonly<{ id: string; campaign_id: string; auxiliary_interrupted: boolean }> | undefined;
+    try {
+      return await withTransaction(pool, async (client) => {
+        await client.query("SELECT set_config('app.text_plan_protocol', '2', true)");
+        candidate = (await client.query<{ id: string; campaign_id: string; auxiliary_interrupted: boolean }>(
+          `SELECT id, campaign_id, COALESCE(status = 'refining' AND prompt_model_role = 'auxiliary', false) AS auxiliary_interrupted FROM illustration_prompt_jobs
+            WHERE ((status IN ('queued', 'recoverable') AND next_attempt_at <= now())
+               OR (status = 'refining' AND lease_expires_at < now()))
+              AND NOT ${passageWaitsForGenerationSql("illustration_prompt_jobs")}
+              AND id <> ALL($1::uuid[])
+            ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`,
+          [[...refusedPrompts.keys()]]
+        )).rows[0];
+        if (!candidate) return null;
+        const result = await client.query<any>(
+          `UPDATE illustration_prompt_jobs
+              SET status = 'refining', attempts = attempts + 1, lease_owner = $2,
+                  lease_expires_at = now() + ($3::text || ' seconds')::interval, updated_at = now(),
+                  -- The worker stopped while the Auxiliary model wrote. The story model has the one try that follows.
+                  prompt_model_role = CASE WHEN $4 THEN 'story' ELSE prompt_model_role END,
+                  max_attempts = CASE WHEN $4 THEN LEAST(attempts + 1, 10) ELSE max_attempts END
+            WHERE id = $1
+          RETURNING *, $4::boolean AS auxiliary_interrupted`,
+          [candidate.id, workerId, leaseSeconds, candidate.auxiliary_interrupted]
+        );
+        return result.rows[0] || null;
+      });
+    } catch (error) {
+      const code = databaseRefusal(error);
+      if (!candidate || !code) throw error;
+      refusedPrompts.set(candidate.id, Date.now() + REFUSED_PROMPT_PAUSE_MS);
+      logger.warn({ event: "illustration_prompt_claim_refused", campaignId: candidate.campaign_id, jobId: candidate.id, databaseErrorCode: code });
+    }
+  }
+}
+
 export async function runIllustrationPromptJob(
   pool: DatabasePool,
   workerId: string,
@@ -2023,28 +2068,7 @@ export async function runIllustrationPromptJob(
   costPort: IllustrationCostPort,
   providers: IllustrationProviderCollaborators,
 ): Promise<boolean> {
-  const claimed = await withTransaction(pool, async (client) => {
-    await client.query("SELECT set_config('app.text_plan_protocol', '2', true)");
-    const result = await client.query<any>(
-      `WITH candidate AS (
-         SELECT id, status = 'refining' AND prompt_model_role = 'auxiliary' AS auxiliary_interrupted FROM illustration_prompt_jobs
-          WHERE ((status IN ('queued', 'recoverable') AND next_attempt_at <= now())
-             OR (status = 'refining' AND lease_expires_at < now()))
-            AND NOT ${passageWaitsForGenerationSql("illustration_prompt_jobs")}
-          ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
-       )
-       UPDATE illustration_prompt_jobs jobs
-          SET status = 'refining', attempts = attempts + 1, lease_owner = $1,
-              lease_expires_at = now() + ($2::text || ' seconds')::interval, updated_at = now(),
-              -- The worker stopped while the Auxiliary model wrote. The story model has the one try that follows.
-              prompt_model_role = CASE WHEN candidate.auxiliary_interrupted THEN 'story' ELSE jobs.prompt_model_role END,
-              max_attempts = CASE WHEN candidate.auxiliary_interrupted THEN LEAST(jobs.attempts + 1, 10) ELSE jobs.max_attempts END
-         FROM candidate WHERE jobs.id = candidate.id
-       RETURNING jobs.*, candidate.auxiliary_interrupted`,
-      [workerId, leaseSeconds]
-    );
-    return result.rows[0] || null;
-  });
+  const claimed = await claimPromptJob(pool, workerId, leaseSeconds);
   if (!claimed) return false;
   // Two models can write the prompt. The job says which one is asked now, and keeps saying who wrote it.
   const byAuxiliary = claimed.prompt_model_role === "auxiliary";

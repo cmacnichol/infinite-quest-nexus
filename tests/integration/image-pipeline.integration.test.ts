@@ -3264,23 +3264,30 @@ integration("independent illustration pipeline", () => {
       ...nativeForVariants,
       execution: { ...nativeForVariants.execution, text: vi.fn(async () => { throw new Error("synthetic unavailable text route"); }) }
     } as never;
-    for (const [name, regenerationProviders] of [
-      ["omitted", { ...nativeForVariants, illustrationTextPlans: undefined } as never],
-      ["substituted", unavailableNative]
-    ] as const) {
-      const before = (await pool.query<{ count: number }>(
-        "SELECT count(*)::int AS count FROM turn_illustration_sets WHERE turn_id=$1",
-        [turns.rows[0]!.id]
-      )).rows[0]!.count;
-      await expect(generateNativeIllustrationSegments(
-        pool, turns.rows[0]!.id, { mode: "rebuild" }, regenerationProviders
-      )).rejects.toThrow(/snapshot|copy|invalid/i);
-      await expect(pool.query<{ count: number }>(
-        "SELECT count(*)::int AS count FROM turn_illustration_sets WHERE turn_id=$1",
-        [turns.rows[0]!.id]
-      )).resolves.toMatchObject({ rows: [{ count: before }] });
-      expect(name).toMatch(/omitted|substituted/);
+    // Pictures that are made again are new work with the route of this moment. The route that the turn stored is its own record and
+    // stays as it is, so the new prompts belong to the turn and not to the generation.
+    const madeAgain = async () => (await pool.query<{ generation_job_id: string | null; prompt_source: string; prompt_job_id: string | null; prompt_generation_job_id: string | null; text_execution_snapshot: Record<string, unknown> | null }>(
+      `SELECT sets.generation_job_id,segments.prompt_source,prompts.id AS prompt_job_id,prompts.generation_job_id AS prompt_generation_job_id,prompts.text_execution_snapshot
+         FROM turn_illustration_sets sets JOIN turn_illustration_segments segments ON segments.illustration_set_id=sets.id
+         LEFT JOIN illustration_prompt_jobs prompts ON prompts.segment_id=segments.id
+        WHERE sets.turn_id=$1 AND sets.is_active ORDER BY segments.ordinal`, [turns.rows[0]!.id]
+    )).rows;
+    const storedRoute = async () => (await pool.query("SELECT streaming_segments_state->'illustrationTextExecutionSnapshot' AS route FROM generation_jobs WHERE id=$1", [directPromotion.id])).rows[0]!.route;
+    for (const regenerationProviders of [{ ...nativeForVariants, illustrationTextPlans: undefined } as never, unavailableNative]) {
+      await expect(generateNativeIllustrationSegments(pool, turns.rows[0]!.id, { mode: "rebuild" }, regenerationProviders)).resolves.toMatchObject({ duplicate: false });
+      const passages = await madeAgain();
+      expect(passages.length).toBeGreaterThan(1);
+      // Without a usable route no text model is asked, and the passage itself describes the picture.
+      expect(passages).toEqual(passages.map(() => ({ generation_job_id: directPromotion.id, prompt_source: "ai_fallback", prompt_job_id: null, prompt_generation_job_id: null, text_execution_snapshot: null })));
+      expect(await storedRoute()).toEqual(frozenSnapshot);
     }
+    await expect(generateNativeIllustrationSegments(pool, turns.rows[0]!.id, { mode: "rebuild" }, native)).resolves.toMatchObject({ duplicate: false });
+    // The same settings give the same plan. The record still differs, because it holds the time when the format was chosen.
+    const sameSettings = await madeAgain();
+    expect(sameSettings.length).toBeGreaterThan(1);
+    expect(sameSettings).toEqual(sameSettings.map(() => expect.objectContaining({ generation_job_id: directPromotion.id, prompt_generation_job_id: null,
+      text_execution_snapshot: expect.objectContaining({ state: "prepared", plan: frozenSnapshot.plan }) })));
+    expect(await storedRoute()).toEqual(frozenSnapshot);
 
     const deferredPromotion = await enqueueGeneration(pool, imported.campaignId, generationRequestSchema.parse({
       action: "Reconcile a provisional native illustration.", providerProfileId: nativeTextProviderId,
@@ -3384,6 +3391,28 @@ integration("independent illustration pipeline", () => {
     await executeOrigin(reconciledTarget.rows[0]!.id, "native-reconciled-prompt-worker");
     expect(await reconcileNextAcceptedStreamingIllustration(pool, createApiIllustrationApplication(pool).generation)).toBe(false);
     expect(JSON.stringify(await getGenerationJob(pool, deferredPromotion.id))).not.toContain("PRIVATE_STREAMING_ILLUSTRATION_PROMPT");
+
+    // The profile changes later. A new set for one turn or for the whole campaign takes the changed route.
+    await pool.query("UPDATE provider_profiles SET request_timeout_ms=request_timeout_ms + 1000 WHERE id=$1", [nativeTextProviderId]);
+    const changedRoute = expect.objectContaining({ version: 3, state: "prepared" });
+    await expect(generateNativeIllustrationSegments(pool, turns.rows[0]!.id, { mode: "rebuild" }, native)).resolves.toMatchObject({ duplicate: false });
+    const preview = await previewIllustrationBackfill(pool, imported.campaignId, "rebuild");
+    for (const rebuildCampaign of [false, true]) {
+      if (rebuildCampaign) {
+        await expect(enqueueNativeIllustrationBackfill(pool, imported.campaignId, { mode: "rebuild", expectedConfigUpdatedAt: preview.configUpdatedAt,
+          expectedTurnCount: preview.totalCampaignTurns, idempotencyKey: crypto.randomUUID() }, native)).resolves.toMatchObject({ duplicate: false, queuedSets: preview.turnCount });
+      }
+      const passages = await madeAgain();
+      expect(passages.length).toBeGreaterThan(1);
+      expect(passages).toEqual(passages.map(() => expect.objectContaining({ generation_job_id: directPromotion.id, prompt_generation_job_id: null, text_execution_snapshot: changedRoute })));
+      expect(passages[0]!.text_execution_snapshot).not.toEqual(frozenSnapshot);
+      expect(await storedRoute()).toEqual(frozenSnapshot);
+    }
+    await executeOrigin((await madeAgain())[0]!.prompt_job_id!, "native-changed-route-worker");
+    // The worker takes the oldest job, whoever queued it. The other tests of this file have to find their own.
+    for (const table of ["illustration_prompt_jobs", "illustration_resolution_jobs"]) {
+      await pool.query(`UPDATE ${table} SET status='cancelled' WHERE campaign_id=$1 AND status IN ('queued','recoverable')`, [imported.campaignId]);
+    }
   });
 
   it("rejects an exact child copy when the streaming parent marker is malformed", async () => {

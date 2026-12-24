@@ -45,7 +45,6 @@ import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
 import { createApiIllustrationApplication } from "../helpers/runtime-application-fixtures.js";
 import { storeStartingProfile } from "../helpers/starting-profile.js";
-import { serveModelList } from "./provider-transport-test-helper.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -857,13 +856,21 @@ integration("illustration accuracy", () => {
       let sent: { model: string; response_format?: { type?: string } }[] = [], down: string[] = [];
       beforeAll(async () => {
         server = createServer((request, response) => {
-          if (serveModelList(request, response, "story-writer")) return;
+          if (request.method === "GET") {
+            const slug = request.url?.split("/presets/")[1];
+            const data = slug ? { slug, name: slug, status: "active", designated_version: { id: `${slug}-v1`, version: 1, system_prompt: "Fixture preset.", config: { model: "preset-writer" } } }
+              : [{ id: "story-writer", object: "model" }, { id: "preset-writer", object: "model", context_length: 32768, supported_parameters: ["response_format", "structured_outputs"] }];
+            response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ object: "list", data }));
+            return;
+          }
           let body = "";
           request.on("data", (chunk) => { body += chunk; });
           request.on("end", () => {
             const received = JSON.parse(body); sent.push(received);
+            // A request with a schema gets an answer that fits it.
+            const content = received.response_format?.type === "json_schema" ? { image_prompt: `A lantern bridge by ${received.model}`, characters: [] } : { prompt: `A lantern bridge by ${received.model}` };
             const answer = down.includes(received.model) ? { error: { message: "down" } }
-              : { id: crypto.randomUUID(), choices: [{ message: { role: "assistant", content: JSON.stringify({ prompt: `A lantern bridge by ${received.model}` }) }, finish_reason: "stop" }] };
+              : { id: crypto.randomUUID(), model: received.model, choices: [{ message: { role: "assistant", content: JSON.stringify(content) }, finish_reason: "stop" }] };
             response.writeHead("error" in answer ? 400 : 200, { "content-type": "application/json" }); response.end(JSON.stringify(answer));
           });
         });
@@ -885,6 +892,8 @@ integration("illustration accuracy", () => {
         jobs.auxiliary_requested_model, jobs.auxiliary_text_execution_snapshot, jobs.prompt_model_role FROM illustration_prompt_jobs jobs WHERE jobs.campaign_id=$1 AND jobs.status<>'cancelled' ORDER BY jobs.created_at`, [campaignId])).rows;
       const passages = async (campaignId: string) => (await pool.query(`SELECT segments.prompt_source, segments.resolved_prompt, segments.direct_prompt, segments.generation_job_id FROM turn_illustration_segments segments
         JOIN turn_illustration_sets sets ON sets.id=segments.illustration_set_id WHERE segments.campaign_id=$1 AND sets.is_active ORDER BY segments.ordinal`, [campaignId])).rows;
+
+      const pictures = async (turnId: string) => (await pool.query("SELECT DISTINCT sets.generation_job_id, segments.prompt_source FROM turn_illustration_sets sets JOIN turn_illustration_segments segments ON segments.illustration_set_id=sets.id WHERE sets.turn_id=$1 AND sets.is_active", [turnId])).rows;
 
       /** A campaign whose running turn has one passage for a picture. `auxiliary` is the setting of the Auxiliary model, when there is one. */
       async function streamed(output: StructuredOutput, auxiliaryOutput?: StructuredOutput) {
@@ -968,8 +977,98 @@ integration("illustration accuracy", () => {
         expect(rebuilt).toEqual([expect.objectContaining({ generation_job_id: null, provider_profile_id: story.id, requested_model: "story-writer", text_execution_snapshot: null })]);
         await expect(work()).resolves.toBe(true);
         expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "completed" })]);
-        const current = (await pool.query("SELECT DISTINCT sets.generation_job_id, segments.prompt_source FROM turn_illustration_sets sets JOIN turn_illustration_segments segments ON segments.illustration_set_id=sets.id WHERE sets.turn_id=$1 AND sets.is_active", [turn.id])).rows;
-        expect(current).toEqual([{ generation_job_id: generationId, prompt_source: "ai_refined" }]);
+        expect(await pictures(turn.id)).toEqual([{ generation_job_id: generationId, prompt_source: "ai_refined" }]);
+      });
+
+      it("still writes and binds a prompt after an older version stored a route for its turn", async () => {
+        const { campaignId, generationId, setId, story } = await streamed("legacy");
+        const [passage] = segmentIllustrationText(acceptedNarration, 100);
+        const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, passage!.text])).rows[0]!;
+        // The older version goes on with the half-written turn. It does not know the plain JSON choice, and the key can never be removed again.
+        await pool.query("UPDATE generation_jobs SET streaming_segments_state=$2 WHERE id=$1", [generationId, JSON.stringify({ provisionalSetId: setId,
+          illustrationPlainText: { version: 3, state: "plain_json", providerProfileId: story.id, model: "story-writer" }, illustrationTextExecutionSnapshot: unavailable, illustrationAuxiliaryText: null })]);
+        await expect(work()).resolves.toBe(true);
+        expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "completed", generation_job_id: generationId, requested_model: "story-writer", text_execution_snapshot: null })]);
+        await withTransaction(pool, async (client) => promoteProvisionalSet(client, ownerUserId, generationId, turn.id, campaignId, passage!.text, await loadConfig(client, ownerUserId, campaignId), native(),
+          undefined, unavailable as never));
+        expect((await pool.query("SELECT turn_id FROM illustration_prompt_jobs WHERE campaign_id=$1", [campaignId])).rows).toEqual([{ turn_id: turn.id }]);
+        // A new prompt of the turn still has to copy what the turn stored.
+        await expect(pool.query("INSERT INTO illustration_prompt_jobs(owner_user_id,campaign_id,segment_id,generation_job_id,text_execution_snapshot) SELECT owner_user_id,campaign_id,segment_id,generation_job_id,$2 FROM illustration_prompt_jobs WHERE campaign_id=$1",
+          [campaignId, JSON.stringify({ version: 3, state: "unavailable", errorCode: "no_provider" })])).rejects.toThrow(/snapshot/u);
+      });
+
+      it("can close the open prompts of a turn that stored another route", async () => {
+        const { campaignId, generationId, setId } = await streamed("legacy");
+        await pool.query("UPDATE generation_jobs SET streaming_segments_state=$2 WHERE id=$1", [generationId, JSON.stringify({ provisionalSetId: setId, illustrationTextExecutionSnapshot: unavailable })]);
+        await orphanProvisionalSet(pool, ownerUserId, generationId);
+        expect((await pool.query("SELECT status FROM illustration_prompt_jobs WHERE campaign_id=$1", [campaignId])).rows).toEqual([{ status: "cancelled" }]);
+      });
+
+      it("goes on with the next prompt when the database refuses one", async () => {
+        const first = await streamed("legacy"), [refused] = (await pool.query<{ id: string }>("SELECT id FROM illustration_prompt_jobs WHERE campaign_id=$1", [first.campaignId])).rows;
+        // `streamed` closes the prompts that others left, so this one steps aside for a moment.
+        await pool.query("UPDATE illustration_prompt_jobs SET status='completed' WHERE id=$1", [refused!.id]);
+        const second = await streamed("legacy");
+        await pool.query("UPDATE illustration_prompt_jobs SET status='queued' WHERE id=$1", [refused!.id]);
+        const name = `refuse_prompt_${crypto.randomUUID().replaceAll("-", "")}`;
+        const refuse = (code: string) => pool.query(`CREATE OR REPLACE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic refusal' USING ERRCODE='${code}'; END $$`);
+        await refuse("P0001");
+        await pool.query(`CREATE TRIGGER ${name} BEFORE UPDATE ON illustration_prompt_jobs FOR EACH ROW WHEN (OLD.id='${refused!.id}' AND NEW.status='refining') EXECUTE FUNCTION ${name}()`);
+        const refusals = () => warned.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry.event === "illustration_prompt_claim_refused");
+        const clock = vi.spyOn(Date, "now");
+        try {
+          await expect(work()).resolves.toBe(true);
+          expect(await jobs(second.campaignId)).toEqual([expect.objectContaining({ status: "completed" })]);
+          expect(await jobs(first.campaignId)).toEqual([expect.objectContaining({ status: "queued" })]);
+          // The worker looks for prompts all the time. It says this once, and tries again later.
+          await expect(work()).resolves.toBe(false);
+          expect(refusals()).toEqual([{ event: "illustration_prompt_claim_refused", campaignId: first.campaignId, jobId: refused!.id, databaseErrorCode: "P0001" }]);
+          const later = Date.now() + 10 * 60_000;
+          clock.mockImplementation(() => later);
+          // A failure of another kind is no reason to leave a prompt out.
+          await refuse("40001");
+          await expect(work()).rejects.toThrow("synthetic refusal");
+          await pool.query(`DROP TRIGGER ${name} ON illustration_prompt_jobs`);
+          await expect(work()).resolves.toBe(true);
+          expect(await jobs(first.campaignId)).toEqual([expect.objectContaining({ status: "completed" })]);
+          expect(refusals()).toHaveLength(1);
+        } finally {
+          clock.mockRestore();
+          await pool.query(`DROP TRIGGER IF EXISTS ${name} ON illustration_prompt_jobs`);
+          await pool.query(`DROP FUNCTION IF EXISTS ${name}()`);
+        }
+      });
+
+      it.each(["native plans switched off", "prompts without a text model"] as const)("makes the pictures again with %s for a turn that was accepted without a route", async (change) => {
+        const { campaignId, story, generationId } = await streamed("required");
+        const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!;
+        await pool.query("UPDATE generation_jobs SET status='completed',result_turn_id=$2,expected_turn_number=2,streaming_segments_state=$3 WHERE id=$1",
+          [generationId, turn.id, JSON.stringify({ illustrationTextExecutionSnapshot: unavailable })]);
+        const direct = change === "prompts without a text model";
+        if (direct) await pool.query("UPDATE campaign_illustration_configs SET segment_prompt_mode='direct' WHERE campaign_id=$1", [campaignId]);
+        await expect(generateTurnIllustrationSegments(pool, turn.id, { mode: "rebuild" }, direct ? native() : providers())).resolves.toMatchObject({ duplicate: false });
+        expect(await jobs(campaignId)).toEqual(direct ? [] : [expect.objectContaining({ status: "queued", generation_job_id: null, provider_profile_id: story.id, text_execution_snapshot: null })]);
+        if (!direct) await expect(work()).resolves.toBe(true);
+        expect(await pictures(turn.id)).toEqual([{ generation_job_id: generationId, prompt_source: direct ? "direct" : "ai_refined" }]);
+        // What the turn itself was written with stays on record.
+        expect((await pool.query("SELECT streaming_segments_state FROM generation_jobs WHERE id=$1", [generationId])).rows).toEqual([{ streaming_segments_state: { illustrationTextExecutionSnapshot: unavailable } }]);
+      });
+
+      it("makes the pictures again for a turn that was written with a preset", async () => {
+        const { campaignId, generationId } = await streamed("required");
+        const preset = await createProvider(pool, { name: `preset ${crypto.randomUUID()}`, providerType: "openrouter", providerRole: "text", baseUrl, defaultModel: "@preset/picture-prompts",
+          textSelection: { kind: "openrouter_preset", slug: "picture-prompts" }, contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, configuration: {}, apiKey: "test" }, credentialSecret);
+        await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [campaignId, preset.id]);
+        const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!;
+        // The story worker saves this for every turn of a preset.
+        await pool.query("UPDATE generation_jobs SET status='completed',result_turn_id=$2,expected_turn_number=2,streaming_segments_state=$3 WHERE id=$1",
+          [generationId, turn.id, JSON.stringify({ illustrationTextExecutionSnapshot: unavailable })]);
+        await expect(generateTurnIllustrationSegments(pool, turn.id, { mode: "rebuild" }, native())).resolves.toMatchObject({ duplicate: false });
+        expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "queued", generation_job_id: null, text_execution_snapshot: expect.objectContaining({ version: 3, state: "prepared" }) })]);
+        await expect(work()).resolves.toBe(true);
+        expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "completed" })]);
+        expect(sent).toEqual([expect.objectContaining({ model: "preset-writer", response_format: expect.objectContaining({ type: "json_schema" }) })]);
+        expect(await pictures(turn.id)).toEqual([{ generation_job_id: generationId, prompt_source: "ai_refined" }]);
       });
 
       it("writes a new description for the player as plain JSON", async () => {
