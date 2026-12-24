@@ -139,6 +139,8 @@ export type ProviderResult = {
   usage: { inputTokens: number; outputTokens: number; totalTokens: number; cachedInputTokens?: number; cacheWriteInputTokens?: number };
   /** False when the upstream omitted accounting; zero values then remain compatibility placeholders only. */
   usageReported?: boolean;
+  /** The server says that it answered without enforcing the requested response schema. */
+  schemaNotEnforced?: true;
   /** Valid observations remain useful even if conflicting or malformed details prevent pricing. */
   invalidPricingCounts?: true;
   /** Only fields actually reported by the provider; used by the physical-attempt ledger. */

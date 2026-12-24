@@ -134,6 +134,7 @@ export function mountProviderEditor(root, ports) {
     elements.refreshProviderModels.disabled = false;
     elements.refreshProviderModelDialog.disabled = false;
     restoreConfiguredLimits(destinationChanged);
+    syncChatSummary();
     applyProfileModelContext();
     if (hadInventory) {
       for (const {input, min, max, step} of rangeDefaults) { input.min = min; input.max = max; input.step = step; }
@@ -699,20 +700,54 @@ export function mountProviderEditor(root, ports) {
     elements.providerChatSampling.checked = settings.sampling;
     elements.providerChatUsage.checked = settings.streamUsageOption;
     elements.providerChatJsonObject.checked = settings.jsonObject;
-    elements.providerChatSetup.value = "";
   }
 
-  function applyChatSetup(server) {
-    // Only the operator can identify a compatible server. A model ID or URL is insufficient.
-    const knownServer = server === "omlx" || server === "lmstudio";
-    setChatSettings({ preset: "modern", streamUsageOption: knownServer, jsonObject: server !== "lmstudio" });
-    const responseFormatPolicy = server === "omlx" ? "auto" : "legacy";
+  function chatServer() {
+    return elements.providerChatServer.value || "";
+  }
+
+  /** The model list names oMLX and the profile does not. Only a person can confirm it, because a gateway can pass such a list on. */
+  function suggestsOmlx() {
+    return compatibleChat() && chatServer() !== "omlx" && discoveredProfileModels.some(model => model.compatibleServer === "omlx");
+  }
+
+  /** Only a person can say which server it is. A model ID or URL is insufficient. */
+  function recommendedChatSettings() {
+    const server = chatServer();
+    return {
+      chatCompletions: { preset: "modern", streamUsageOption: server !== "", jsonObject: server !== "lmstudio" },
+      responseFormatPolicy: server === "omlx" ? "auto" : "legacy"
+    };
+  }
+
+  function usesRecommendedChatSettings() {
+    const { chatCompletions, responseFormatPolicy } = recommendedChatSettings();
+    return JSON.stringify(resolveChatCompletions({ chatCompletions })) === JSON.stringify(chatSettings())
+      && elements.providerResponseFormatPolicy.value === responseFormatPolicy;
+  }
+
+  function syncChatServerNote() {
+    const note = chatServer() === "omlx"
+      ? "A story turn with Use schema when verified asks oMLX for plain JSON, because the older schema form loses quotation marks and line breaks. Records from before this choice need a new check."
+      : suggestsOmlx() ? "The model list says that this server is oMLX. If that is right, choose oMLX here." : "";
+    // A queued turn was prepared for the saved configuration.
+    const saved = providers.find(item => item.id === editingProviderId);
+    const changed = saved && (saved.configuration?.compatibleServer ?? "") !== chatServer();
+    elements.providerChatServerNote.textContent = [note,
+      changed && !usesRecommendedChatSettings() ? "The other fields stay as they are unless you apply the recommended settings." : "",
+      changed ? "Let queued turns finish before you save this change." : ""].filter(Boolean).join(" ");
+  }
+
+  function applyRecommendedChatSettings() {
+    const { chatCompletions, responseFormatPolicy } = recommendedChatSettings();
+    setChatSettings(chatCompletions);
     elements.providerResponseFormatPolicy.value = responseFormatPolicy;
     setProviderSelectionState({ type: "modelDraftChanged", modelId: elements.providerDefaultModel.value.trim(), responseFormatPolicy });
   }
 
   function syncChatSummary() {
     if (!compatibleChat()) return;
+    syncChatServerNote();
     const fields = chatSettings();
     const policy = elements.providerResponseFormatPolicy;
     const format = policy.querySelector(`wa-option[value="${policy.value}"]`)?.textContent;
@@ -839,6 +874,7 @@ export function mountProviderEditor(root, ports) {
     syncOutputDefault();
     elements.providerTemperature.value = "0.8";
     setChatSettings({ preset: "modern" });
+    elements.providerChatServer.value = "";
     elements.providerChatOverrides.open = false;
     elements.providerResponseFormatPolicy.value = "required";
     elements.providerRequestTimeoutMinutes.value = "5";
@@ -877,16 +913,18 @@ export function mountProviderEditor(root, ports) {
       && (profile.defaultModel || "") === elements.providerDefaultModel.value
       && (profile.configuration?.reasoningEffort ?? "") === elements.providerReasoningEffort.value
       && (!compatibleChat() || JSON.stringify(resolveChatCompletions(profile.configuration)) === JSON.stringify(chatSettings()))
+      && (!compatibleChat() || (profile.configuration?.compatibleServer ?? "") === chatServer())
       && providerStreamingEnabled(profile.configuration ?? {}) === elements.providerStreaming.checked
       && effectiveSchemaPolicy(profile.configuration ?? {}) === elements.providerResponseFormatPolicy.value;
   }
 
   function responseFormatCapabilityIdentity() {
-    return [editingProviderId, elements.providerRole.value, elements.providerType.value, elements.providerBaseUrl.value.trim(), elements.providerDefaultModel.value.trim(), elements.providerStreaming.checked, elements.providerResponseFormatPolicy.value, elements.providerReasoningEffort.value, compatibleChat() ? JSON.stringify(chatSettings()) : ""].join("\u001f");
+    return [editingProviderId, elements.providerRole.value, elements.providerType.value, elements.providerBaseUrl.value.trim(), elements.providerDefaultModel.value.trim(), elements.providerStreaming.checked, elements.providerResponseFormatPolicy.value, elements.providerReasoningEffort.value, compatibleChat() ? JSON.stringify([chatSettings(), chatServer()]) : ""].join("\u001f");
   }
 
   function safeResponseFormatReason(reason) {
     switch (reason) {
+      case "server_text_limits": return "Not sent to oMLX: this older schema form loses quotation marks and line breaks.";
       case "schema_incompatible": return "The current tracker schema is incompatible with this adapter.";
       case "discovery_unavailable": return "Server verification is unavailable.";
       case "non_text_output": return "This model lists only non-text outputs.";
@@ -1138,6 +1176,8 @@ export function mountProviderEditor(root, ports) {
           .filter(([key, value]) => key === "preset" || value !== defaults[key]));
       }
     }
+    if (compatibleChat() && chatServer()) configuration.compatibleServer = chatServer();
+    else delete configuration.compatibleServer;
     // Empty, or a profile that cannot track characters: character tracking shares the installation limit.
     const trackingConcurrency = Number(elements.providerTrackingConcurrency.value);
     if (isTextExecutionRole(elements.providerRole.value) && elements.providerTrackingConcurrency.value.trim() !== ""
@@ -1306,6 +1346,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerTemperature.value = String(provider.temperature);
     syncReasoningField(provider.configuration?.reasoningEffort ?? "");
     setChatSettings(provider.configuration?.chatCompletions);
+    elements.providerChatServer.value = provider.configuration?.compatibleServer ?? "";
     elements.providerChatOverrides.open = false;
     elements.providerResponseFormatPolicy.value = effectiveSchemaPolicy(provider.configuration ?? {});
     elements.providerRequestTimeoutMinutes.value = String(Number(provider.requestTimeoutMs || 300000) / 60000);
@@ -1460,6 +1501,7 @@ export function mountProviderEditor(root, ports) {
         }
       }
       renderProviderModelPicker();
+      syncChatSummary();
       elements.providerModelPickerStatus.textContent = inventoryMessage();
       elements.providerModelPickerStatus.className = "status success";
       providerMessage(inventoryMessage(), "success");
@@ -1595,7 +1637,8 @@ export function mountProviderEditor(root, ports) {
       : `No compatible ${writesText() ? "text" : elements.providerRole.value} models were listed. You can enter a custom model ID.`;
     const selected = elements.providerDefaultModel.value.trim();
     const unlisted = selected && !discoveredProfileModels.some(model => profileModelValue(model) === selected);
-    return summary + (unlisted ? " The selected ID is unlisted. Your selection is unchanged." : "");
+    return summary + (unlisted ? " The selected ID is unlisted. Your selection is unchanged." : "")
+      + (suggestsOmlx() ? " The list says that the server is oMLX. If that is right, choose it under Advanced model and provider settings, Server software." : "");
   }
 
   function modelSupportGroup(model, value, current, now) {
@@ -1754,14 +1797,23 @@ export function mountProviderEditor(root, ports) {
   }
   elements.providerChatSettings.addEventListener("change", (event) => {
     if (event.target === elements.providerChatPreset) setChatSettings({ preset: event.target.value });
-    if (event.target === elements.providerChatSetup && event.target.value) applyChatSetup(event.target.value);
+    // An existing profile may have fields that somebody chose. There only the button changes them.
+    if (event.target === elements.providerChatServer && !editingProviderId) applyRecommendedChatSettings();
     syncTemperatureField();
     clearResponseFormatCapability();
   });
+  elements.applyProviderChatSettings.addEventListener("click", () => {
+    applyRecommendedChatSettings();
+    syncTemperatureField();
+    clearResponseFormatCapability();
+    const server = chatServer() ? elements.providerChatServer.querySelector(`wa-option[value="${chatServer()}"]`).textContent : "an unknown server";
+    providerMessage(`Recommended settings for ${server} filled in. Save the profile to keep them.`);
+  }, { signal });
   elements.providerType.addEventListener("change", () => {
     // A new profile's draft model prices belong to the previous provider type.
     if (!editingProviderId) renderModelPrices({});
-    if (!editingProviderId && compatibleChat()) applyChatSetup("unknown");
+    if (!editingProviderId) elements.providerChatServer.value = "";
+    if (!editingProviderId && compatibleChat()) applyRecommendedChatSettings();
     else if (!editingProviderId && providerSelectionEditor?.mode === "model") {
       setProviderSelectionState({ type: "modelDraftChanged", modelId: "", responseFormatPolicy: elements.providerType.value === "manifest" ? "legacy" : "required" });
     }
@@ -1814,7 +1866,7 @@ export function mountProviderEditor(root, ports) {
     syncOutputDefault();
   });
   elements.providerRole.addEventListener("change", () => {
-    if (!editingProviderId && compatibleChat()) applyChatSetup("unknown");
+    if (!editingProviderId && compatibleChat()) applyRecommendedChatSettings();
     syncProviderRoleSettings({ applySuggestedDefaults: !editingProviderId });
     syncDestination();
     syncNewProfileDefaults();

@@ -458,6 +458,16 @@ it("does not offer revision reconciliation for a non-revision 409", async () => 
   expect(document.querySelector("[data-source-review-conflict]")).toBeNull();
 });
 
+it("offers Retry for a stopped stage only until the job has ended", () => {
+  const { document } = parseHTML("<main></main>");
+  const panel = mountSourceAuthoringPanel(document.querySelector("main")!, { api: sourceApi() as never, authoringJobs: { loadAuthoringJob: vi.fn(), retryAuthoringStage: vi.fn() } });
+  const stages = [{ id: "plan", key: "source:plan", generation: 1, status: "failed", attemptCount: 1 }];
+  panel.resume({ ...job, status: "recoverable", stages } as never);
+  expect(document.querySelector("[data-retry-stage-id='plan']")).not.toBeNull();
+  panel.resume({ ...job, status: "failed", stages } as never);
+  expect(document.querySelector("[data-retry-stage-id='plan']")).toBeNull();
+});
+
 it("shows only failed stages from the current generation and catches retry failures", async () => {
   const { document } = parseHTML("<main></main>");
   const retry = vi.fn().mockRejectedValue(new AuthoringJobsApiError("unavailable", 503));

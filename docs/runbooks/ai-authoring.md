@@ -43,6 +43,30 @@ Headers events preserve a safe OpenRouter generation ID even if reading the body
 later fails. Failure events report whether headers arrived and the transport code,
 so waiting for headers can be distinguished from failure after headers.
 
+`authoring_budget_exceeded` records a stage that stopped before a provider call because
+the request does not fit the model: the stored failure code, the pinned context and
+output limits, and which check failed. The stage does not run again by itself. A story
+import is always checked. A world or a character is checked on a native route, and in
+plain JSON only when the request overrides of the profile ask for a context window.
+Otherwise the request goes to the provider as it is.
+
+- Planning of an import, a world, and a character of its own end the job.
+- A world draft of an import leaves it recoverable, because fewer accepted facts can fit.
+- A character of a world leaves it recoverable, because the finished world is kept. The
+  other characters wait until someone retries a stage.
+
+Planning of an import leaves room in each chunk for the repair of an unusable answer: the
+repair prompt and one issue. When a repair does not fit, it first drops the rejected answer
+(`droppedRejectedResponse` in the start event) and then all issues that have no room,
+but never the first one. `authoring_validation_completed` still lists every issue. A
+plan has no such room when the story needs it to stay within 200 chunks, or when it
+was stored by a version before this rule.
+
+When only the repair of an unusable answer does not fit, the stage stores the fault of
+that answer instead, or splits the chunk after an output limit, and no such event is
+written. A request that is too large for an Auxiliary model writes only
+`auxiliary_model_fallback` with the reason `too_large`.
+
 `authoring_transport_retry`, `authoring_repair_started`, and
 `authoring_validation_completed` explain the work between provider calls. Failed
 validation records bounded, sanitized issue paths and reasons. These diagnostics

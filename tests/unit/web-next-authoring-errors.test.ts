@@ -56,12 +56,33 @@ describe("why a saved job stopped", () => {
     // The next try would send the same request, so Retry is not the advice even while its button is there.
     ["authoring_context_exceeded", /^(?!.*Retry).*request was too long.*new proposal with a shorter text/u, /new proposal with a shorter text/u],
     ["source_requires_larger_context", /^(?!.*Retry).*more parts than one import can have.*larger context window/u, /larger context window/u],
+    ["source_coverage_incomplete", /^(?!.*Retry).*without leaving text out\. Start a new proposal\.$/u, /leaving text out\. Start a new proposal\.$/u],
     ["source_evidence_invalid", /^(?!.*Retry).*another version of the application\. Start a new proposal\.$/u, /another version.*Start a new proposal\.$/u],
     ["source_review_conflict", /^(?!.*Retry).*fact selections are no longer valid\. Start a new proposal\.$/u, /no longer valid.*Start a new proposal\.$/u]
   ] as const)("explains %s for a job that can go on and for one that ended", (code, open, ended) => {
     expect(text([stage(code)])).toMatch(open);
     expect(text([stage(code, { status: "failed" })], "failed")).toMatch(ended);
     expect(text([stage(code, { status: "failed" })], "failed")).not.toContain("Retry");
+  });
+
+  it.each([
+    ["source:plan", "failed", /not have enough room for a story import\. Start a new proposal.*larger context window, or lower Maximum output/u],
+    ["source:synthesis", "recoverable", /accepted facts are too long.*\. Accept fewer facts, save the selections, then generate the world draft again\./u],
+    ["source:character:source-fact:1", "recoverable", /accepted facts are too long.*\. Accept fewer facts, save/u],
+    ["source:synthesis", "failed", /accepted facts are too long.*\. Start a new proposal and accept fewer facts/u],
+    ["character:char-1-ann", "recoverable", /generated world is too long.*characters\. Start a new proposal.*larger context window, or lower Maximum output.*first\. To use what is finished instead, choose Review available results\.$/u],
+    ["character:char-1-ann", "failed", /generated world is too long.*characters\. Start a new proposal.*larger context window, or lower Maximum output.*first\.$/u]
+  ] as const)("does not advise a shorter text when %s is too long in a %s job", (key, status, expected) => {
+    const { failure: _failure, ...world } = stage("authoring_context_exceeded", { status: "validated" });
+    const shown = text([...(key.startsWith("character:") ? [world] : []), stage("authoring_context_exceeded", { key, status })], status);
+    expect(shown).toMatch(expected); expect(shown).not.toMatch(/shorter|Retry/u);
+  });
+
+  it("names the world's details when a character of its own is too long", () => {
+    for (const status of ["recoverable", "failed"] as const) {
+      expect(text([stage("authoring_context_exceeded", { key: "character:0b1c", status })], status)).toMatch(
+        /^The description of the character and the details of the world are together too long.*Start a new proposal with a shorter description, or.*larger context window\.$/u);
+    }
   });
 
   it("has a text for every code, and does not repeat what the direct requests say", () => {
@@ -107,7 +128,7 @@ describe("why a saved job stopped", () => {
     const at = (key: string, code: AuthoringFailure["code"]) => stage(code, { key });
     const shared = [at("character:char-1-ann", "authoring_provider_timeout"), at("character:char-2-bo", "authoring_provider_timeout")];
     expect(text(shared)).toBe("The text provider took too long to answer. Choose Retry to try again.");
-    expect(text([...shared, at("character:char-3-cy", "authoring_context_exceeded")])).toMatch(
-      /^character:char-1-ann, character:char-2-bo: The text provider took too long to answer\. Choose Retry to try again\. character:char-3-cy: The request was too long/u);
+    expect(text([...shared, at("character:char-3-cy", "authoring_provider_rejected")])).toMatch(
+      /^character:char-1-ann, character:char-2-bo: The text provider took too long to answer\. Choose Retry to try again\. character:char-3-cy: The text provider refused/u);
   });
 });
