@@ -43,7 +43,7 @@ The story model then gets the same task from the start, with its ordinary checks
 
 **Both models pass the same checks.** The prompt, the response format and the validation belong to the task and not to the model. An answer of the Auxiliary model gets no exception. Costs, activity and the stored run name the profile and the model that did the work.
 
-**Work moves one task at a time.** Flesh out, on request and automatic, and scene character suggestions came first, then the small checks inside a turn. The provider settings name the tasks that use the Auxiliary model now. A request for text through the API, the story itself, its rewrites and the continuity review stay with the story model.
+**Work moves one task at a time.** Flesh out, on request and automatic, and scene character suggestions came first, then some of the small checks inside a turn. The provider settings name the tasks that use the Auxiliary model now. A request for text through the API, the story itself, its rewrites, the checks of its text and the continuity review stay with the story model.
 
 ### The small checks inside a turn
 
@@ -51,17 +51,22 @@ The story model then gets the same task from the start, with its ordinary checks
 | --- | --- | --- |
 | Assessment of the player's action | `rpg_assessment` | Game |
 | Which events trigger, before and after the story | `event_trigger_before`, `event_trigger_after` | Game |
-| Whether the text contains the scene that the player asked for | `scene_coverage_validation` | Game |
-| Whether the text contains the events that were due | `event_coverage_validation` | Game |
 | New choices for a story whose choices are not valid, after the player selects Retry | `story_choice_repair` | Storyteller |
 
-`AUXILIARY_TURN_OPERATIONS` in `packages/contracts/src/auxiliary-text-execution.ts` lists the checks that ask the Auxiliary model. A check that is not in the list stays with the story model.
+`AUXILIARY_TURN_INVOCATION_KEYS` in `packages/contracts/src/auxiliary-text-execution.ts` is the one list of these checks.
+
+**The story model checks the text itself.** Two checks decide if the text contains the scene that the player asked for (`scene_coverage_validation`) and the events that were due (`event_coverage_validation`). Both were measured with six runs for each case:
+
+| Right answers | Story model | Auxiliary model |
+| --- | --- | --- |
+| Scene | 36 of 36 | 32 of 36 |
+| Events | All | 33 of 36 |
+
+All seven mistakes passed a text in which something required was missing. That is the harmful direction. The story model could check a reported gap again, but nothing checks a pass again, so the turn would be saved with the gap. If the story model checked each pass as well, the Auxiliary model would save nothing.
 
 **A turn saves its Auxiliary model when it is queued.** `auxiliaryTextExecution` in the private data of the job holds the profile ID, the model, the revision of the profile and, for a native route, the prepared route with its answer formats. It works like the saved route of a separate continuity reviewer: no address, no key, and nothing can change it. Retries, restarts and reviews use the same model. The worker loads the profile by its ID. If the profile was deleted, disabled, or got another address or key, the story model does the checks of that turn.
 
 **A problem never holds up a turn.** The model is chosen before the transaction that queues the turn, because it can need a request to the provider. If that fails or takes more than five seconds, the turn is queued without it.
-
-**Only the story model can stop a turn or ask for a rewrite.** For the two checks of the text, a clear pass of the Auxiliary model is enough. If it finds a gap, the story model checks the text again, and its answer counts. A rewrite that the player asked for needs the list of missing parts, so the story model makes that check alone.
 
 **An answer that does not fit the turn is not used.** An unknown event, an unknown stat, or choices that are not four different ones go to the story model. If its answer is of no use either, the rules from before apply: a local assessment, no events, or a review by the player.
 
@@ -69,7 +74,7 @@ The story model then gets the same task from the start, with its ordinary checks
 
 **The check after the story gets a short context.** Both trigger checks get the rules, the facts of the world, the current situation and the latest turn. The one after the story also gets the new text. Before, it got the complete context of the story request. That one is still used if the short one does not fit the story model, which can happen when a long campaign has a very large state. This applies to the story model too, and it is the only change to a turn without an Auxiliary model.
 
-**The job records who did each check.** `auxiliaryChecks` holds the operation, both model names and a result: `accepted`, `not_covered`, `too_large`, `provider_failed`, `invalid_output` or `unavailable`. The Story context preview shows it for each turn. The cost record alone is not enough, because it exists only when a provider reports a price.
+**The job records who did each check.** `auxiliaryChecks` holds the operation, both model names and a result: `accepted`, `too_large`, `provider_failed`, `invalid_output` or `unavailable`. The Story context preview shows it for each turn. The cost record alone is not enough, because it exists only when a provider reports a price.
 
 ## Consequences
 
