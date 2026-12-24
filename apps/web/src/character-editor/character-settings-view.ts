@@ -64,7 +64,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     radios.set(option.value, radio); label.append(radio, node("span", option.label)); matching.append(label, help);
   }
   const automatic = node("div"), calls = note("", "character-settings-calls");
-  const autoHelp = { autoFleshOutNewCharacters: "Makes one provider call for each new character. You review the result.", autoPhotoNewCharacters: "Makes one picture for each new character, when its appearance is known. Makes one image provider call." };
+  const autoHelp = { autoFleshOutNewCharacters: "Makes one provider call for each new character. You review the result.", autoPhotoNewCharacters: "Makes a portrait for each new character. It is made again once, when the story or you describe the appearance later." };
   const autoChoices = AUTOMATIC.map(key => {
     const row = node("div"), label = node("label", "", "character-settings-choice"), input = node("input"), help = note(autoHelp[key], `character-settings-${key}-help`);
     input.type = "checkbox"; input.setAttribute("aria-describedby", `${help.id} ${calls.id}`); label.append(input, node("span", LABELS[key]));

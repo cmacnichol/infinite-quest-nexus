@@ -109,7 +109,7 @@ export const campaignCharacterSettingsSchema = z.object({
 });
 export type CampaignCharacterSettings = z.infer<typeof campaignCharacterSettingsSchema>;
 
-/** Campaign Archive settings keys; absent keys import as null/false/[]. */
+/** Campaign Archive settings keys. An absent key means that nobody chose a value, so it imports as the default: null, false, [] and, for the portrait, true. */
 export const portableCampaignCharacterSettingsSchema = z.object({
   characterTracking: characterTrackingSettingSchema.nullable().optional(),
   autoFleshOutNewCharacters: z.boolean().optional(),
@@ -137,7 +137,7 @@ export function parsePortableCampaignCharacterSettings(settings: unknown): Campa
   return {
     characterTracking: parsed.characterTracking ?? null,
     autoFleshOutNewCharacters: parsed.autoFleshOutNewCharacters ?? false,
-    autoPhotoNewCharacters: parsed.autoPhotoNewCharacters ?? false,
+    autoPhotoNewCharacters: parsed.autoPhotoNewCharacters ?? true,
     characterMatching: parsed.characterMatching ?? null,
     nonCharacterRules: parsed.nonCharacterRules ?? []
   };

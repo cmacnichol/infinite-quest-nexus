@@ -150,7 +150,7 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
       const id = await f.seed(entryId, false), detail = await f.repo.detail(f.scope, id);
       expect([entryId, detail.character.pointOfViewEligible, castPointOfViewEligible(detail.character)]).toEqual([entryId, undefined, false]);
       const payload = (await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence DESC LIMIT 1", [f.campaignId])).rows[0].payload;
-      expect(payload.map((item: { command: { kind: string } }) => item.command.kind)).toEqual(["create", "seed_profile"]);
+      expect(payload.map((item: { command: { kind: string } }) => item.command.kind)).toEqual(["create", "seed_profile", "set_automation"]);
     }
   });
 

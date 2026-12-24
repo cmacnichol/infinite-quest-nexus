@@ -42,12 +42,24 @@ export function hasPortraitAppearance(appearance: PortraitAppearance): boolean {
   return Object.values(appearance).some((value) => usable(value).length > 0);
 }
 
+/** What is known about a person besides the appearance and helps a picture: an automatic portrait uses it where the appearance is silent. */
+export type PortraitAbout = Readonly<{ pronouns: string; role: string; description: string }>;
+/** What the editor of the Starting Character shows: the profile, and the free text that was written before there were profiles. */
+export type PortraitStarting = Readonly<{ profile: CharacterProfile; legacyCharacterText: string }>;
+export function castPortraitAbout(person: Pick<CastCharacter, "profile" | "campaignProfile" | "originProfile">, starting: PortraitStarting | null = null): PortraitAbout {
+  const authored = starting?.profile ?? person.campaignProfile as CharacterProfile | undefined, tracked = person.profile as Record<string, string | undefined>;
+  return { pronouns: text(tracked["identity.pronouns"]) || text(authored?.identity.pronouns), role: text(tracked["story.role"]) || text(authored?.story.role),
+    description: text(starting?.legacyCharacterText ?? person.originProfile?.legacyCharacterText) };
+}
+
 /** A fixed template with the world's genre and tone (D18). It has no campaign art style, no story text and no game data. */
-export function characterPortraitPrompt(input: { name: string; appearance: PortraitAppearance; genre: string; tone: string }): string {
+export function characterPortraitPrompt(input: { name: string; appearance: PortraitAppearance; genre: string; tone: string; about?: PortraitAbout }): string {
   const line = (label: string, value: string | undefined, limit: number) => { const clean = usable(value); return clean ? `${label}: ${truncateAtBoundary(clean, limit)}` : ""; };
   const name = usable(input.name), fields = (Object.keys(PORTRAIT_FIELDS) as PortraitField[]).map((field) => line(PORTRAIT_FIELDS[field], input.appearance[field], 400)).filter(Boolean);
   return [
     `Create a character portrait${name ? ` of ${name}` : ""}: one person, head and shoulders, facing the viewer, soft even light, plain background.`,
+    ...(input.about && !usable(input.appearance.genderPresentation) ? [line("Pronouns", input.about.pronouns, 100)] : []),
+    ...(input.about && !hasPortraitAppearance(input.appearance) ? [line("Role", input.about.role, 300), line("Description", input.about.description, 800)] : []),
     ...(fields.length ? fields : [line("Appearance", input.appearance.otherVisualDetails, 1_500)]),
     line("Genre", input.genre, 200), line("Tone", input.tone, 200),
     "Show only this person. No text, no logos, no frame and no interface elements."

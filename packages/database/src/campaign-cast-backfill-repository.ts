@@ -8,6 +8,7 @@ import { sha256, stableStringify } from "../../domain/src/text.js";
 import { assertCampaignTracksDiscovery, campaignLevelGrantsDiscovery, castFactPolicySql, isHeldCastDiscoverySnapshot, enqueueCastDiscoveryWithClient, readCastDiscoveryExecution } from "./campaign-cast-job-repository.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
+import { startStartingCharacterPortrait, startWaitingAutomation } from "./campaign-cast-auto-photo-repository.js";
 import { readCastReviewItems } from "./campaign-cast-review-read.js";
 import { z } from "zod";
 import { castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetry, type CastBackfillRetryAll, type CastBackfillResume } from "../../contracts/src/campaign-cast-backfill.js";
@@ -118,13 +119,14 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           ORDER BY s.resume_at,s.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
         // A scan that spent its request budget while a turn was in flight stops here: that turn can send nothing more.
         // A scan between turns stops below, after its finished turns are recorded.
-        const spent = (await client.query(`SELECT s.id FROM campaigns c JOIN campaign_cast_scans s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
+        const spent = (await client.query(`SELECT s.id,s.campaign_id,s.owner_user_id FROM campaigns c JOIN campaign_cast_scans s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
           CROSS JOIN LATERAL (${scanUsageSql}) usage
           WHERE s.status IN ('queued','running') AND s.request_budget IS NOT NULL AND usage.requests_used>=s.request_budget
             AND EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j WHERE j.scan_id=s.id AND j.status IN ('queued','running','retry_wait'))
           ORDER BY s.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
         if (spent) {
           await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='budget',updated_at=clock_timestamp() WHERE id=$1 AND status IN ('queued','running')", [spent.id]);
+          await startWaitingAutomation(client, { campaignId: spent.campaign_id, ownerUserId: spent.owner_user_id }, spent.id);
           return true;
         }
         if (waited) {
@@ -203,12 +205,14 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           // A campaign switched to Off enqueues no new scan work. Pausing keeps progress so a later level can resume it.
           if (!campaignLevelGrantsDiscovery(campaign.character_tracking)) {
             await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='tracking_off',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+            await startWaitingAutomation(client, scope, scan.id);
             return true;
           }
           // No turn starts once the request budget is spent. The scan keeps its progress until the user allows more.
           if (scan.request_budget !== null && (await client.query(`SELECT usage.requests_used FROM campaign_cast_scans s
             CROSS JOIN LATERAL (${scanUsageSql}) usage WHERE s.id=$1`, [scan.id])).rows[0].requests_used >= scan.request_budget) {
             await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='budget',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+            await startWaitingAutomation(client, scope, scan.id);
             return true;
           }
           const jobId = await enqueueCastDiscoveryWithClient(client, { scope, turnId: source.turnId,
@@ -261,6 +265,8 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         // The scan is complete only when none of them failed.
         await client.query(`UPDATE campaign_cast_scans SET status=CASE WHEN EXISTS (SELECT 1 FROM campaign_cast_scan_sources p
           WHERE p.scan_id=$1 AND p.status='failed') THEN 'failed' ELSE 'complete' END,updated_at=clock_timestamp() WHERE id=$1`, [scan.id]);
+        await startWaitingAutomation(client, scope, scan.id);
+        await startStartingCharacterPortrait(client, scope);
         return true;
       });
     },
@@ -300,6 +306,7 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           // The player does not want these turns read, so nothing starts again by itself.
           await stopAutomaticScan(client, scope);
         }
+        if (action !== "resume") await startWaitingAutomation(client, scope, id);
         return readProgress(client, scope, id);
       });
     },

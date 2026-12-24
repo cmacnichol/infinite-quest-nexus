@@ -1,6 +1,7 @@
 import { playerRpgStatSchema } from "../../contracts/src/generation.js";
 import { worldContentSchema } from "../../contracts/src/world-library.js";
 import { campaignProfileFromCharacter, characterSnapshot, resolvePlayableCharacters } from "../../domain/src/world-characters.js";
+import { startStartingCharacterPortrait } from "./campaign-cast-auto-photo-repository.js";
 import { ensureStartingCharacterCastRow, readCastSnapshotWithClient, rebuildCastWithClient } from "./campaign-cast-repository.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
 import { readStartingProfile, writeStartingCharacterProfile } from "./starting-profile-repository.js";
@@ -12,7 +13,7 @@ type RepairedCharacter = Readonly<{
   characterName: string;
   /** The player wrote a profile since the import. It stays as it is. */
   keptEditedProfile: boolean;
-  /** The campaign makes portraits automatically, so the character's appearance starts one. */
+  /** The campaign makes portraits automatically, so the repair starts one. */
   startsPortrait: boolean;
   /** Other cast characters with this name. The story can have added one while the campaign had no character. */
   sameNameCastCharacterIds: readonly string[];
@@ -109,6 +110,7 @@ async function repairCampaign(client: DatabaseClient, scope: CampaignScope, appl
     await rebuildCastWithClient(client, scope);
     await client.query("UPDATE model_chains SET active=false,updated_at=now() WHERE campaign_id=$1 AND owner_user_id=$2", ids);
   }
+  await startStartingCharacterPortrait(client, scope);
   if (startStats) await storeStatsOn(client, ids);
   await client.query(`INSERT INTO activity_events(owner_user_id,campaign_id,event_type,details)
     VALUES($2,$1,'story_text_character_repaired',$3::jsonb)`, [...ids, JSON.stringify({ characterId: character.id, keptEditedProfile })]);

@@ -137,7 +137,7 @@ integration("campaign matching setting and Non-character rules", () => {
 
     const records = await systemRecords();
     expect(campaignRecord(records, scope.campaignId).characterSettings).toEqual({ characterTracking: null, autoFleshOutNewCharacters: false,
-      autoPhotoNewCharacters: false, characterMatching: "strict", nonCharacterRules: ["The Manager", "old guard"] });
+      autoPhotoNewCharacters: true, characterMatching: "strict", nonCharacterRules: ["The Manager", "old guard"] });
     const databaseName = `matching_settings_${randomUUID().replaceAll("-", "")}`;
     await pool.query(`CREATE DATABASE ${databaseName}`);
     const url = new URL(process.env.TEST_DATABASE_URL!); url.pathname = `/${databaseName}`;
@@ -174,6 +174,6 @@ integration("campaign matching setting and Non-character rules", () => {
     const records = await systemRecords();
     expect(Object.hasOwn(campaignRecord(records, plain.scope.campaignId), "characterSettings")).toBe(false);
     expect(campaignRecord(records, tracked.scope.campaignId).characterSettings)
-      .toEqual({ characterTracking: "track", autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false });
+      .toEqual({ characterTracking: "track", autoFleshOutNewCharacters: false, autoPhotoNewCharacters: true });
   }, 120_000);
 });

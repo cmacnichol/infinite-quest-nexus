@@ -63,7 +63,7 @@ The report holds campaign titles and character names. Do not put it in a shared 
 Look at four fields before you apply:
 
 - **`keptEditedProfile`**: the player wrote a profile since the import. It stays, and only the selected character and its snapshot are stored.
-- **`startsPortrait`**: the campaign makes this character's portrait automatically, so the repair queues a provider request that can cost money. To avoid that, turn **Auto photo** off for the Starting Character first.
+- **`startsPortrait`**: the campaign makes portraits for new characters automatically, so the repair queues a provider request that can cost money. To avoid that, turn **Auto photo** off for the Starting Character first.
 - **`sameNameCastCharacterIds`**: the cast already has another character with this name, probably added by character tracking while the campaign had no character. The repair leaves it. Remove it on the Characters page if it is the same person. Other spellings and short names are not listed.
 - **`stats`**: `off` means that the campaign has stats and turns do not use them, `on` that turns use them after this repair, and `none` that it has no stats that a turn can use.
 

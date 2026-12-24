@@ -1047,14 +1047,14 @@ export function createCastPanel(options: {
       if (!shown || !characterId || !options.api.photos || startingOnly || shown.removed || shown.mergedIntoCharacterId) return null;
       return createPhotoControl(document, { port: options.api.photos(campaign, characterId), name: () => nameOf(subject), editable: () => enabled, changed: () => { if (stillCurrent() && writes === 0) refreshLater(); } });
     }
-    /** **Auto flesh out**, for a character that the story or the player added, and **Auto photo**. Each makes one call at most. */
+    /** **Auto flesh out**, for a character that the story or the player added, and **Auto photo**. The first makes one call at most, the second two. */
     function renderAutomation(): { region: HTMLElement; refresh(): void } | null {
       const shown = subject.detail?.character;
       if (!shown || !characterId || !options.api.setAutomation || shown.removed || shown.mergedIntoCharacterId) return null;
       const region = node("div"), result = node("p"); region.className = "cast-automation"; result.setAttribute("role", "status");
       const added = !shown.originProfile && (shown.origin.kind === "discovered" || shown.origin.kind === "manual");
       const kinds = [...(added ? [["autoFleshOut", "Auto flesh out", "Suggests details once, for you to review. Makes one provider call."] as const] : []),
-        ...(options.api.photos ? [["autoPhoto", "Auto photo", "Makes one picture when the story or you describe the appearance. Makes one image provider call."] as const] : [])];
+        ...(options.api.photos ? [["autoPhoto", "Auto photo", "Makes a portrait if there is no photo. It is made again once, when the story or you describe the appearance later."] as const] : [])];
       if (!kinds.length) return null;
       const inputs = kinds.map(([key, text, about]) => {
         const input = createCheckbox(document, text, false, about); region.append(input);

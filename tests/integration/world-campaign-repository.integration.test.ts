@@ -575,8 +575,11 @@ integration("PostgreSQL world campaign repository adapters", () => {
         item->'command'->>'editSource' AS source, e.effective_turn_number AS turn,
         (SELECT count(*)::int FROM campaign_character_profile_edits WHERE campaign_id=c.id) AS edits,
         (SELECT count(*)::int FROM activity_events WHERE campaign_id=c.id AND event_type='campaign_character_profile_updated') AS updates
-      FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id JOIN campaign_cast_events e ON e.campaign_id=c.id, jsonb_array_elements(e.payload) item WHERE c.id=$1`, [created.id])).rows;
+      FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id JOIN campaign_cast_events e ON e.campaign_id=c.id, jsonb_array_elements(e.payload) item WHERE c.id=$1 AND item->'command'->>'kind'='set_starting_profile'`, [created.id])).rows;
     expect(seeded).toEqual([{ revision: 1, same: true, source: "world_version_seed", turn: 0, edits: 1, updates: 0 }]);
+    // The same event turns the automatic portrait on.
+    expect((await pool.query("SELECT array_agg(item->'command'->>'kind') AS kinds FROM campaign_cast_events e, jsonb_array_elements(e.payload) item WHERE e.campaign_id=$1 GROUP BY e.id", [created.id])).rows)
+      .toEqual([{ kinds: ["set_starting_profile", "set_automation"] }]);
   });
 
   it("creates from historical named event rules and retains the published version", async () => {

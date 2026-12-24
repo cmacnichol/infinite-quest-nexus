@@ -6,7 +6,7 @@ import type { CreateCastCharacter, EditCastCharacter, CastWriteResult, CastDetai
 /** What Flesh out may read about one character. `starting` is the effective profile of the Starting Character, and null for anyone else. */
 export type CastFleshOutContext = { character: import("@infinite-quest/contracts").CastCharacter; boundary: CastBoundary; castRevision: number;
   evidence: import("@infinite-quest/contracts").CastDraftPreviewResponse["evidence"]; observedPaths: string[];
-  starting: { profile: import("@infinite-quest/contracts").CharacterProfile; revision: number } | null;
+  starting: { name: string; profile: import("@infinite-quest/contracts").CharacterProfile; legacyCharacterText: string; revision: number } | null;
   textProviderProfileId: string | null; worldContent: unknown; storyStyle: string; latestScene: string };
 
 /** What scene suggestions may read. `knownNames` holds every name in the campaign and its world, also of ignored and removed characters. */

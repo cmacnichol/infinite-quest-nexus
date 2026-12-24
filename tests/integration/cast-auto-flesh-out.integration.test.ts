@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { runCastDiscoveryOnce } from "../../packages/application/src/campaign-cast/discovery.js";
 import { createCastFleshOutJobRepository } from "../../packages/database/src/campaign-cast-flesh-out-repository.js";
+import { createCastBackfillRepository } from "../../packages/database/src/campaign-cast-backfill-repository.js";
 import { createCastDiscoveryJobRepository, enqueueCastDiscoveryWithClient } from "../../packages/database/src/campaign-cast-job-repository.js";
 import { applyCastBoundaryChange } from "../../packages/database/src/campaign-cast-lifecycle.js";
 import { updateCampaign } from "../helpers/memory-aware-services.js";
@@ -25,7 +26,7 @@ integration("automatic Flesh out", () => {
   async function fixture(setting = true) {
     const f = await castFleshOutFixture(pool, ownerUserId);
     open.push({ close: () => f.app.close(), campaignId: f.campaignId });
-    if (setting) await pool.query("UPDATE campaigns SET auto_flesh_out_new_characters=true WHERE id=$1", [f.campaignId]);
+    await pool.query("UPDATE campaigns SET auto_flesh_out_new_characters=$2,auto_photo_new_characters=false WHERE id=$1", [f.campaignId, setting]);
     const worker = createCastFleshOutWorker(createCastFleshOutJobRepository(pool), f.providers as never);
     const jobs = async () => (await pool.query("SELECT id,character_id,status,diagnostic_code,dispatched_at,proposals FROM campaign_cast_flesh_out_jobs WHERE campaign_id=$1 ORDER BY created_at", [f.campaignId])).rows;
     /** One finished discovery job for the turn that reports Mara. `scan` makes it part of a history scan. */
@@ -82,10 +83,15 @@ integration("automatic Flesh out", () => {
     const on = await fixture(); await on.addFromWorld(); await on.people(); expect(await on.jobs()).toEqual([]);
   });
 
-  it("creates none from a history scan, or for an answer without its discovery job", async () => {
-    const f = await fixture(), jobId = await f.discover(true); await f.answerNew(jobId, "Dana"); await f.answerNew(null, "Edda");
-    expect((await f.people()).map(person => person.name)).toEqual(expect.arrayContaining(["Mara", "Dana", "Edda"]));
-    expect(await f.jobs()).toEqual([]);
+  it("waits for the end of a history scan, and creates none for an answer without its discovery job", async () => {
+    const f = await fixture(), jobId = await f.discover(true); expect(await f.jobs()).toEqual([]);
+    await f.answerNew(null, "Edda"); await f.answerNew(jobId, "Dana");
+    const person = async (name: string) => (await f.people()).find(item => item.name === name)!.id, dana = await person("Dana"), mara = await person("Mara");
+    // The player answered this one, so it does not wait for the scan.
+    expect((await f.jobs()).map(job => job.character_id)).toEqual([dana]);
+    await pool.query("UPDATE campaign_cast_scans SET created_at=now()-interval '1 hour' WHERE campaign_id=$1", [f.campaignId]);
+    const scans = createCastBackfillRepository(pool, () => true); while (await scans.scheduleNext()) { /* until the scan has ended */ }
+    expect((await f.jobs()).map(job => job.character_id)).toEqual([dana, mara]);
   });
 
   it("makes one call for two workers, and stores proposals without changing the character", async () => {

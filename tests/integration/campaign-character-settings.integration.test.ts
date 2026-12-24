@@ -42,7 +42,7 @@ integration("campaign character settings", () => {
   }
   const SET = { tracking: "track_and_use", flesh: true, photo: true };
   const SET_COLUMNS = { character_tracking: "track_and_use", auto_flesh_out_new_characters: true, auto_photo_new_characters: true };
-  const DEFAULT_COLUMNS = { character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: false };
+  const DEFAULT_COLUMNS = { character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: true };
 
   async function archive(settings?: typeof SET, prepare?: (campaignId: string) => Promise<void>) {
     const { scope, imported } = await fixture(settings);
@@ -125,7 +125,7 @@ integration("campaign character settings", () => {
         for (const domain of SYSTEM_ARCHIVE_DOMAINS) for await (const record of snapshot.streamDomain(domain)) records.push(record);
       });
       const exported = (campaignId: string) => records.find(record => record.domain === "campaigns" && record.sourceId === campaignId)!.record as { authority: object; characterSettings?: Record<string, unknown> };
-      expect(exported(kept.scope.campaignId).characterSettings).toEqual({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false, characterTrackingProviderProfileId: id });
+      expect(exported(kept.scope.campaignId).characterSettings).toEqual({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: true, characterTrackingProviderProfileId: id });
       expect(exported(kept.scope.campaignId).authority).not.toHaveProperty("characterTrackingProviderProfileId");
       // A campaign without the setting keeps the record it had before the setting existed.
       expect(exported(plain.scope.campaignId).characterSettings).toEqual({ characterTracking: "track_and_use", autoFleshOutNewCharacters: true, autoPhotoNewCharacters: true });
@@ -161,7 +161,7 @@ integration("campaign character settings", () => {
     const { scope } = await fixture();
     expect(await columns(scope.campaignId)).toEqual(DEFAULT_COLUMNS);
     const campaign = (await listCampaigns(pool)).find(candidate => candidate.id === scope.campaignId)!;
-    expect(campaign).toMatchObject({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false });
+    expect(campaign).toMatchObject({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: true });
     const created = await createCampaign(pool, { worldVersionId: (await pool.query("SELECT world_version_id FROM campaigns WHERE id=$1", [scope.campaignId])).rows[0].world_version_id,
       title: "Created settings", storyLengthProfile: "standard", storyContextBudgetTokens: 32_000, turnControlStyle: "flexible_action" } as never);
     expect(await columns((created as { id: string }).id)).toEqual({ ...DEFAULT_COLUMNS, character_tracking: "track_and_use" });
@@ -216,10 +216,15 @@ integration("campaign character settings", () => {
     const legacy = (await pool.query("SELECT legacy_settings FROM campaigns WHERE id=$1", [restored.campaignId])).rows[0].legacy_settings;
     expect(Object.keys(legacy)).not.toEqual(expect.arrayContaining(["characterTracking"]));
   });
-  it("import without the settings yields null and false", async () => {
+  it("import without the settings yields the defaults", async () => {
     const { payload, restore } = await archive(SET);
     for (const key of ["characterTracking", "autoFleshOutNewCharacters", "autoPhotoNewCharacters"]) delete payload.campaign.settings[key];
     expect(await columns((await restore(payload)).campaignId!)).toEqual(DEFAULT_COLUMNS);
+  });
+  it("a portrait setting that is off travels alone", async () => {
+    const { payload, restore } = await archive({ tracking: null, flesh: false, photo: false } as never);
+    expect(payload.campaign.settings).toMatchObject({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false });
+    expect(await columns((await restore(payload)).campaignId!)).toEqual({ ...DEFAULT_COLUMNS, auto_photo_new_characters: false });
   });
   it("import rejects characterTracking always", async () => {
     const { payload, restore } = await archive();

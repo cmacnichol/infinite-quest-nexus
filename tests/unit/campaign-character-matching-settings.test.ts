@@ -43,7 +43,7 @@ describe("campaign matching settings", () => {
   });
 
   it("defaults matching settings", () => {
-    const tracking = { characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false };
+    const tracking = { characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: true };
     expect(campaignCharacterSettingsSchema.parse(tracking)).toEqual({ ...tracking, characterMatching: null, nonCharacterRules: [] });
     expect(parsePortableCampaignCharacterSettings({})).toEqual({ ...tracking, characterMatching: null, nonCharacterRules: [] });
     expect(parsePortableCampaignCharacterSettings({ characterMatching: "strict", nonCharacterRules: ["the crowd"] }))

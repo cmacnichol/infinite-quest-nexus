@@ -35,7 +35,8 @@ integration("campaign cast portable authority", () => {
     const world = randomUUID(), version = randomUUID(), campaignId = randomUUID();
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Cast portable')", [world, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [version, world, ownerUserId, { world: { title: "Cast portable" } }]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title) VALUES($1,$2,$3,'Cast portable')", [campaignId, ownerUserId, version]);
+    // Without automatic portraits, whose switch needs the newest format. The formats below are chosen by what each test does.
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,auto_photo_new_characters) VALUES($1,$2,$3,'Cast portable',false)", [campaignId, ownerUserId, version]);
     return { ownerUserId, campaignId };
   }
   it("retains and remaps a receipt-only photo through cast export and import", async () => {
@@ -178,6 +179,7 @@ integration("campaign cast portable authority", () => {
     const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
     story.world.title = `Cast system restore ${randomUUID()}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "cast.story", story }));
+    await pool.query("UPDATE campaigns SET auto_photo_new_characters=false WHERE id=$1", [imported.campaignId]);
     const scope = { ownerUserId, campaignId: imported.campaignId };
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
     const initial = await repo.current(scope);
@@ -581,6 +583,7 @@ integration("campaign cast portable authority", () => {
     const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
     story.world.title = `Cast export ${randomUUID()}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "cast.story", story }));
+    await pool.query("UPDATE campaigns SET auto_photo_new_characters=false WHERE id=$1", [imported.campaignId]);
     const scope = { ownerUserId, campaignId: imported.campaignId };
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
     const initial = await repo.current(scope);

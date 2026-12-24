@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { canonicalizeWorldContent } from "../../packages/contracts/src/world-library.js";
+import { startStartingCharacterPortrait } from "../../packages/database/src/campaign-cast-auto-photo-repository.js";
 import { applyCastBatchWithClient, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
@@ -207,20 +208,25 @@ integration("story TXT character repair", () => {
   });
 
   it("says when the campaign's own setting starts a portrait, without starting it in the preview", async () => {
-    const { campaignId } = await lostStory();
-    const scope = { ownerUserId, campaignId };
+    const { campaignId } = await lostStory(), off = (await lostStory()).campaignId;
+    // An earlier choice about this character counts, and also ends the campaign's own setting for them.
+    const scope = { ownerUserId, campaignId: off };
     await createProvider(pool, { name: `Image ${randomUUID()}`, providerType: "openai_compatible", providerRole: "image", baseUrl: "http://127.0.0.1:9/v1",
       defaultModel: "fixture-image", isDefault: true } as never, "story-text-repair-secret");
     await withTransaction(pool, async client => {
       const characterId = await ensureStartingCharacterCastRow(client, scope);
       await applyCastBatchWithClient(client, scope, { boundary: { turnNumber: 2, timelineRevision: 0 }, idempotencyKey: randomUUID(),
-        commands: [{ kind: "set_automation", characterId, autoPhoto: true }] } as never);
+        commands: [{ kind: "set_automation", characterId, autoPhoto: false }] } as never);
     });
-    const jobs = async () => (await pool.query("SELECT count(*)::int AS count FROM image_jobs WHERE campaign_id=$1", [campaignId])).rows[0].count;
+    const jobs = async (id = campaignId) => (await pool.query("SELECT count(*)::int AS count FROM image_jobs WHERE campaign_id=$1", [id])).rows[0].count;
+    await withTransaction(pool, client => startStartingCharacterPortrait(client, { ownerUserId, campaignId }));
+    expect(await jobs()).toBe(0);
     expect(await repair(campaignId, false)).toEqual([expect.objectContaining({ outcome: "would_repair", startsPortrait: true })]);
     expect(await jobs()).toBe(0);
     expect(await repair(campaignId)).toEqual([expect.objectContaining({ outcome: "repaired", startsPortrait: true })]);
     expect(await jobs()).toBe(1);
+    expect(await repair(off)).toEqual([expect.objectContaining({ outcome: "repaired", startsPortrait: false })]);
+    expect(await jobs(off)).toBe(0);
   });
 
   it("leaves stats off and says so, unless they are asked for", async () => {

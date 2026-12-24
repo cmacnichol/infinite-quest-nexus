@@ -26,6 +26,8 @@ integration("Character portraits", () => {
     const f = await characterPhotoFixture(pool, ownerUserId, undefined, { resolveDirect: async (request: unknown) => { asked.push(request);
       return available ? { status: "resolved", providerProfileId, model: "portrait-model" } : { status: "unavailable" }; } } as never);
     await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [f.campaignId, ownerUserId]);
+    // Only the pictures that the player asks for.
+    await pool.query("UPDATE campaigns SET auto_photo_new_characters=false WHERE id=$1", [f.campaignId]);
     const appearance = async (id: string, fields: Record<string, string>) => {
       const person = (await f.people()).find(item => item.id === id)!;
       const reply = await f.app.inject({ method: "PATCH", url: `${f.base}/${id}`, payload: { ...await f.write(), expectedCharacterRevision: person.revision, setOverrides: fields } });
