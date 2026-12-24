@@ -1,4 +1,5 @@
 import type { AuthoringFailure, AuthoringIssue, AuthoringStage } from "../../../packages/contracts/src/authoring.js";
+import { authoringIssueMessage } from "../../../packages/contracts/src/authoring-error-projection.js";
 import { projectAuthoringIssues } from "../../../packages/domain/src/authoring-output.js";
 import { ProviderDestinationNotAllowedError } from "../../../packages/security/src/provider-network-policy.js";
 import {
@@ -6,6 +7,8 @@ import {
   ProviderTransportError,
   type ProviderResult
 } from "../../../packages/story-engine/src/providers.js";
+import type { PreparedRouteTerminalError } from "../../../packages/story-engine/src/preset-route-execution.js";
+import { PreparedResponseContractError } from "../../../packages/story-engine/src/provider-response-format.js";
 import { ProviderResponseTooLargeError } from "../../../packages/story-engine/src/provider-response.js";
 
 import { logger } from "../../../packages/logger/src/index.js";
@@ -132,6 +135,49 @@ function retryDecision(error: unknown): RetryDecision | null {
 
 function retryDelay(retryAfterMs: number | null): number {
   return retryAfterMs !== null ? Math.max(0, retryAfterMs) : RETRY_DELAY_MS;
+}
+
+function causeChain(error: Error): unknown[] {
+  const chain: unknown[] = [];
+  for (let cause = error.cause; cause instanceof Error && chain.length < 6; cause = cause.cause) chain.push(cause);
+  return chain;
+}
+
+/**
+ * Why a native text route ended, as a reason that a job can store. The route has made its own physical retries, so
+ * `retryable` says only whether the same request can succeed later. Null when the claim was lost: the step belongs to
+ * another worker then, and that one stores how it ends.
+ */
+export function preparedRouteFailure(error: PreparedRouteTerminalError): Pick<AuthoringFailure, "code" | "retryable" | "issues"> | null {
+  const stop = (code: AuthoringFailure["code"], retryable: boolean, issue?: "custom" | "model_mismatch") =>
+    ({ code, retryable, issues: issue ? [{ path: "", code: issue, message: authoringIssueMessage("", issue) }] : [] });
+  if (error.code === "prepared_route_lease_lost") return null;
+  // A worker that stopped had already sent this request. The route never sends it twice, so more starts change nothing.
+  if (error.code === "prepared_route_unknown_outcome") return stop("authoring_retry_exhausted", true);
+  // The profile was changed or removed just before the request.
+  if (error.code === "prepared_route_preflight_failed") return stop("authoring_provider_unavailable", true);
+  if (error.providerFailure?.rejection?.reason === "context") return stop("authoring_context_exceeded", false);
+
+  const causes = causeChain(error), known = causes.map(retryDecision).find((decision) => decision !== null);
+  switch (error.reason) {
+    case "cancelled": return stop("authoring_cancelled", false);
+    case "invalid_identity": return stop("invalid_authoring_output", true, "model_mismatch");
+    case "authentication": case "model_unavailable": case "refusal": case "schema_invalid":
+      return stop("authoring_provider_rejected", false);
+    case "deadline":
+      // A provider that asks for a longer wait than the request may take was busy, not slow.
+      return stop(causes.some((cause) => cause instanceof ProviderHttpError) ? "authoring_provider_unavailable" : "authoring_provider_timeout", true);
+    case "rate_limit": case "provider_unavailable": {
+      // The route knows more signs of an overloaded provider than `retryDecision`, such as HTTP 529.
+      const permanent = causes.some((cause) => cause instanceof ProviderHttpError && cause.retryable === false);
+      return known && (permanent || known.code !== "authoring_provider_rejected") ? stop(known.code, known.retry) : stop("authoring_provider_unavailable", true);
+    }
+    case "ambiguous_transport": case "unknown":
+      if (known) return stop(known.code, known.retry);
+      // The provider did answer. The answer was empty, not JSON, or against the schema of the request.
+      return causes.some((cause) => cause instanceof PreparedResponseContractError)
+        ? stop("invalid_authoring_output", true, "custom") : stop("authoring_provider_unavailable", true);
+  }
 }
 
 function recognizedOutputIssues(error: unknown): AuthoringIssue[] | null {

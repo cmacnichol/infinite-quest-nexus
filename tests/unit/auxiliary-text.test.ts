@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { logger } from "../../packages/logger/src/index.js";
 import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
+import { PreparedRouteTerminalError } from "../../packages/story-engine/src/preset-route-execution.js";
+import { ProviderHttpError } from "../../packages/story-engine/src/providers.js";
 import { RuntimeSourceAuthoringBudgetError } from "../../services/runtime/src/source-authoring-budget.js";
 import { AuthoringResponseError } from "../../services/runtime/src/authoring-response-adapter.js";
 import { auxiliaryTextExecutionSnapshotHash, auxiliaryTextExecutionSnapshotSchema } from "../../packages/contracts/src/auxiliary-text-execution.js";
@@ -118,6 +120,10 @@ describe("a task on the Auxiliary model", () => {
     ["an answer the task refuses", new UnusableAnswerError(["private canary"]), "invalid_output"], ["an answer of another shape", new z.ZodError([]), "invalid_output"],
     ["a request the provider finds too long", failure("authoring_context_exceeded"), "too_large"], ["a request over the checked limit", new ContextBudgetError("context_budget_exceeded", 2, 1), "too_large"],
     ["a request over the limit of its native route", new RuntimeSourceAuthoringBudgetError("private canary"), "too_large"],
+    ["a native route whose provider is down", new PreparedRouteTerminalError("prepared_route_exhausted", "provider_unavailable", "private canary"), "provider_failed"],
+    ["a native route that lost its claim", new PreparedRouteTerminalError("prepared_route_lease_lost", "cancelled", "private canary"), "provider_failed"],
+    ["an answer from another model than the native route asked", new PreparedRouteTerminalError("prepared_route_terminal", "invalid_identity", "private canary"), "invalid_output"],
+    ["a native request the provider finds too long", new PreparedRouteTerminalError("prepared_route_terminal", "unknown", "private canary", null, { cause: new ProviderHttpError(413, null, "private canary") }), "too_large"],
     ["a model without the verification that its profile requires", new UnverifiedAuthoringModelError(new Error("private canary")), "schema_not_verified"]
   ])("tries once with the story model after %s", async (_name, error, reason) => {
     const run = vi.fn(async (_execution: RuntimeTextExecution, source: string) => { if (source !== "story") throw error; return source; });

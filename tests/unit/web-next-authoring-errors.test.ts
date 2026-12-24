@@ -104,8 +104,14 @@ describe("why a saved job stopped", () => {
     expect(unverified).not.toContain("not available");
   });
 
+  it("says that another model answered, and does not blame the answer", () => {
+    const mismatch = text([stage("invalid_authoring_output", { issue: "model_mismatch" })]);
+    expect(mismatch).toMatch(/^The answer came from another model or provider than the provider profile asks for\. Check it in Settings, then choose Retry\./u);
+    expect(mismatch).not.toMatch(/could not be used|PRIVATE/u);
+  });
+
   it("follows the job, not the stored retryable flag or stage", () => {
-    // Native text plans store a timeout as not retryable. The job of a world whose outline is done still offers Retry.
+    // The job of a world whose outline is done still offers Retry after a failure that is not retryable.
     const timeout = (stageName: AuthoringFailure["stage"], retryable: boolean) => stage("authoring_provider_timeout",
       { status: retryable ? "recoverable" : "failed", failure: { code: "authoring_provider_timeout", stage: stageName, retryable, issues: [] } });
     expect(text([timeout("character", false)])).toBe(text([timeout("source", true)]));

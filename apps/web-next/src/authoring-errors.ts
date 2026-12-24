@@ -67,18 +67,20 @@ function stepTooLong(key: string, ofWorld: boolean): StopText | undefined {
 
 /**
  * The code decides the text, and for a request that is too long also the step. `retryable` does not say whether Retry can
- * help, because native text plans store a timeout as not retryable. `stage` can name the wrong work: a story import that
- * used up its tries is stored as a character.
+ * help: the world draft of a story import stays open when the provider refuses it, so that the reviewed facts are kept.
+ * `stage` can name the wrong work: a story import that used up its tries is stored as a character.
  */
 function stopText(key: string, stored: AuthoringFailure, ended: boolean, ofWorld: boolean): string {
   const failure = projectAuthoringFailure(stored), issue = failure.issues[0];
   const { reason, retry = "Choose Retry to try again.", renew = "Start a new proposal." }: StopText =
     failure.issues.some(({ code }) => code === "model_unverified")
       ? { reason: authoringIssueMessage("", "model_unverified"), retry: "Then choose Retry.", renew: "Then start a new proposal." }
-      : failure.code === "invalid_authoring_output" && issue
-        ? { reason: `The answer of the text model could not be used. ${issue.message}` }
-        : (failure.code === "authoring_context_exceeded" ? stepTooLong(key, ofWorld) : undefined)
-          ?? STOP_TEXTS[failure.code] ?? { reason: "This step did not finish." };
+      : failure.issues.some(({ code }) => code === "model_mismatch")
+        ? { reason: authoringIssueMessage("", "model_mismatch"), ...PROVIDER_CHECK }
+        : failure.code === "invalid_authoring_output" && issue
+          ? { reason: `The answer of the text model could not be used. ${issue.message}` }
+          : (failure.code === "authoring_context_exceeded" ? stepTooLong(key, ofWorld) : undefined)
+            ?? STOP_TEXTS[failure.code] ?? { reason: "This step did not finish." };
   return `${reason} ${ended ? renew : retry}`;
 }
 

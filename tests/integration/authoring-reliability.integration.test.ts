@@ -39,7 +39,9 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
   let worldId: string;
   let campaignId: string;
   type Reply = string | ((request: { messages: { role: string; content: string }[] }) => string);
-  let replies: Reply[] = [];
+  /** A number is the HTTP status of a failed answer. */
+  type NativeReply = Reply | number | (() => Promise<string | number>);
+  let replies: NativeReply[] = [];
   let requests: unknown[] = [];
   let apiLogs: unknown[] = [];
   let nativeAccountingFixture = false;
@@ -63,14 +65,20 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       let body = "";
       request.setEncoding("utf8");
       request.on("data", (chunk) => { body += chunk; });
-      request.on("end", () => {
+      request.on("end", async () => {
         if (nativeAccountingFixture) {
           const parsed = JSON.parse(body);
           nativeRequests.push(parsed);
-          const outline = parsed.response_format?.json_schema?.name === "infinite_quest_world_outline_v1", planned = replies.shift();
+          const outline = parsed.response_format?.json_schema?.name === "infinite_quest_world_outline_v1", next = replies.shift();
+          const planned = typeof next === "function" ? await next(parsed) : next;
+          if (typeof planned === "number") {
+            response.writeHead(planned, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({ error: { message: `Synthetic failure ${fixture.sentinel}` } }));
+            return;
+          }
           response.writeHead(200, { "Content-Type": "application/json" });
           if (planned !== undefined) {
-            response.end(JSON.stringify({ id: crypto.randomUUID(), model: "native-model", choices: [{ message: { content: typeof planned === "function" ? planned(parsed) : planned }, finish_reason: "stop" }] }));
+            response.end(JSON.stringify({ id: crypto.randomUUID(), model: "native-model", choices: [{ message: { content: planned }, finish_reason: "stop" }] }));
             return;
           }
           response.end(JSON.stringify({ id: crypto.randomUUID(), model: outline ? "native-model" : "unapproved-model",
@@ -79,7 +87,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
               : { completion_tokens: 7, cost: "0.2", currency: "EUR" } }));
           return;
         }
-        const received = JSON.parse(body), next = replies.shift(), reply = typeof next === "function" ? next(received) : next;
+        const received = JSON.parse(body), next = replies.shift(), reply = typeof next === "function" ? await next(received) : next;
         requests.push(received);
         response.writeHead(reply === undefined ? 500 : 200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(reply === undefined ? { error: { message: "Unexpected synthetic provider request" } } : { id: crypto.randomUUID(), choices: [{ message: { role: "assistant", content: reply }, finish_reason: "stop" }] }));
@@ -516,7 +524,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       await pool.query("DELETE FROM provider_profiles WHERE id=$1", [provider.id]);
     }
   });
-  describe("a queued world or character that does not fit its native text model", () => {
+  describe("a queued job that stops with native text plans", () => {
     let nativeId: string, jobIds: string[] = [];
     beforeEach(async () => {
       nativeAccountingFixture = true; jobIds = [];
@@ -587,6 +595,99 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       const world = again.stages.find(({ key }) => key === "world")!;
       const { canApply, reviewedStageIds } = (await api.review(scope, id, { expectedRevision: again.revision, content: worldContentSchema.parse(again.result), selectedStageIds: [world.id] }))!;
       expect({ canApply, reviewedStageIds }).toEqual({ canApply: true, reviewedStageIds: [world.id] });
+    });
+
+    const noAnswer = () => new Promise<never>(() => undefined);
+    it.each([
+      ["refuses the request", 400, "failed", { code: "authoring_provider_rejected", retryable: false }, "refused the request"],
+      ["has reached its rate limit", 429, "recoverable", { code: "authoring_provider_unavailable", retryable: true }, "was not available"],
+      ["is not available", 503, "recoverable", { code: "authoring_provider_unavailable", retryable: true }, "was not available"],
+      ["does not answer in time", noAnswer, "recoverable", { code: "authoring_provider_timeout", retryable: true }, "took too long to answer"],
+      ["answers with a model outside the route", undefined, "recoverable", { code: "invalid_authoring_output", retryable: true, issues: [{ code: "model_mismatch" }] }, "came from another model"]
+    ] as const)("stores the reason at the first try when the provider %s", async (_name, reply, status, failure, text) => {
+      if (reply === noAnswer) await pool.query("UPDATE provider_profiles SET request_timeout_ms = 5000 WHERE id = $1", [nativeId]);
+      replies = reply === undefined ? [] : [reply];
+      const { api, scope, id, read, run } = await submitted({ kind: "character", prompt, content });
+      expect(await run()).toBe(false);
+      const stopped = await read();
+      expect(summary(stopped)).toMatchObject({ status, stages: [{ status, attemptCount: 1, failure: { stage: "character", ...failure } }] });
+      expect(stoppedJobText(stopped)).toContain(text);
+      expect(JSON.stringify(stopped)).not.toContain(fixture.sentinel);
+      expect((await api.list(scope)).jobs.find((job) => job.id === id)?.status).toBe(status);
+      // Nothing is left to claim, so it does not come back when a lease ends.
+      expect(await run()).toBe(false);
+      expect(summary(await read())).toEqual(summary(stopped));
+      expect(nativeRequests).toHaveLength(1);
+      if (status === "failed") return;
+
+      await api.retry(scope, id, stopped.stages[0]!.id, stopped.revision);
+      replies = [JSON.stringify(fixture.character)];
+      expect(await run()).toBe(true);
+      expect(await read()).toMatchObject({ status: "awaiting_review" });
+    });
+
+    it.each([[400, "authoring_provider_rejected"], [503, "authoring_provider_unavailable"]] as const)("keeps the finished world when a request for a character ends with HTTP %s", async (reply, code) => {
+      const { api, scope, id, read, run } = await submitted({ kind: "world_concept", prompt });
+      replies = [JSON.stringify(fixture.world), reply];
+      expect([await run(), await run()]).toEqual([true, false]);
+      const stopped = await read();
+      expect(stopped.status).toBe("recoverable");
+      expect(stopped.stages.flatMap(({ key, failure }) => failure ? [{ key: key.split(":")[0], ...failure }] : [])).toMatchObject([{ key: "character", code, stage: "character" }]);
+      expect(await run()).toBe(false);
+      expect(nativeRequests).toHaveLength(2);
+
+      const result = worldContentSchema.parse(stopped.result), world = stopped.stages.find(({ key }) => key === "world")!;
+      expect(result.world.title).toBe(fixture.world.title);
+      expect(await api.review(scope, id, { expectedRevision: stopped.revision, content: result, selectedStageIds: [world.id] })).toMatchObject({ canApply: true, reviewedStageIds: [world.id] });
+    });
+
+    it("keeps the reviewed facts of a story import when the provider refuses the world draft", async () => {
+      const text = "The keeper counts every lamp in the harbor.";
+      const { api, scope, id, read, run } = await submitted({ kind: "story_source", name: "chapter.txt", text, mode: "faithful", boundaryParagraphId: sourceParagraphMap(text).at(-1)!.id, instructions: "" });
+      replies = [({ messages }) => {
+        const { chunk } = JSON.parse(messages.at(-1)!.content);
+        return JSON.stringify({ facts: [{ category: "rule", subject: "Lamps", predicate: "rule", value: "Every lamp is counted.", provenance: "stated", citations: [{ evidenceId: chunk.paragraphSpans[0].evidenceId }] }] });
+      }];
+      expect([await run(), await run()]).toEqual([true, true]);
+      const extracted = await read();
+      if (extracted.kind !== "story_source") throw new Error("Expected a story import.");
+      const reviewed = await api.reviewSourceFacts(scope, id, { expectedRevision: extracted.revision, acceptedFactIds: extracted.source!.facts.map((fact) => fact.id),
+        rejectedFactIds: [], uncertainFactIds: [], selectedCharacterFactIds: [], characterIdentityGroups: [], manualFacts: [] });
+      await api.startSourceSynthesis(scope, id, reviewed.revision);
+      replies = [400];
+      expect(await run()).toBe(false);
+      const stopped = await read(), draft = stopped.stages.find(({ key }) => key === "source:synthesis")!;
+      expect(stopped.status).toBe("recoverable");
+      expect(draft).toMatchObject({ status: "recoverable", attemptCount: 1, failure: { code: "authoring_provider_rejected", stage: "source", retryable: true } });
+
+      await api.retry(scope, id, draft.id, stopped.revision);
+      replies = [JSON.stringify({ fields: [], characterFields: [] })];
+      expect(await run()).toBe(true);
+      expect(await read()).toMatchObject({ status: "awaiting_review" });
+    });
+
+    it("stores nothing for a job that another worker has claimed, and does not send its request again", async () => {
+      let asked!: () => void, answer!: (status: number) => void;
+      const received = new Promise<void>((resolve) => { asked = resolve; });
+      replies = [() => { asked(); return new Promise<number>((resolve) => { answer = resolve; }); }];
+      const { api, scope, id, read, run } = await submitted({ kind: "character", prompt, content });
+      const first = run().then(() => null, (error: unknown) => error);
+      await received;
+      await pool.query("UPDATE authoring_job_stages SET lease_token = gen_random_uuid(), lease_owner = 'another-worker', lease_expires_at = now() + interval '1 minute' WHERE job_id = $1", [id]);
+      answer(400);
+      expect(await first).toMatchObject({ code: "prepared_route_lease_lost" });
+      expect(summary(await read()).stages).toEqual([expect.objectContaining({ status: "running", attemptCount: 1, failure: undefined })]);
+
+      // The other worker stops too. Nobody knows what became of the request, so only the player can send it again.
+      await pool.query("UPDATE authoring_job_stages SET lease_expires_at = now() - interval '1 second' WHERE job_id = $1", [id]);
+      expect(await run()).toBe(false);
+      const stopped = await read();
+      expect(summary(stopped)).toMatchObject({ status: "recoverable", stages: [{ status: "recoverable", attemptCount: 2, failure: { code: "authoring_retry_exhausted", retryable: true } }] });
+      expect(nativeRequests).toHaveLength(1);
+      await api.retry(scope, id, stopped.stages[0]!.id, stopped.revision);
+      replies = [JSON.stringify(fixture.character)];
+      expect(await run()).toBe(true);
+      expect(nativeRequests).toHaveLength(2);
     });
   });
   it.each(["world", "character", "organizer"] as const)("exhausted %s repair is sanitized 502, logs safe, and database revisions unchanged", async (stage) => {
