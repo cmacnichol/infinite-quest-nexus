@@ -51,7 +51,9 @@ facts and corrected continuity. Unspecified outcomes remain plausible fiction.
 The response must contain four distinct immediate directions and a distinct
 custom suggestion. If narration is valid but only choices are invalid, the
 worker may perform one choice-only repair without replacing narration, state,
-or canonical authority.
+or canonical authority. With an Auxiliary model, a second request can write the
+choices and the picture prompt after the story. See
+[ADR 0060](./0060-auxiliary-model.md#the-split-turn).
 
 ## Compatibility and portability
 

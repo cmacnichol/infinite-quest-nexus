@@ -11,7 +11,7 @@ import "./provider-editor.css";
 import markup from "./provider-editor.html?raw";
 
 /** The work that the default Auxiliary model does. Add a task here when it moves to the Auxiliary model: the pages name the tasks nowhere else. */
-const AUXILIARY_WORK = ["Flesh out for story characters", "Suggest characters for a scene", "Write picture prompts", "Generate and refine a world character", "Organize with AI", "Suggest a cast", "Character tracking", "choice repair in Storyteller"];
+const AUXILIARY_WORK = ["Flesh out for story characters", "Suggest characters for a scene", "Write picture prompts", "Generate and refine a world character", "Organize with AI", "Suggest a cast", "Character tracking", "Choices and picture prompt of a Storyteller turn"];
 const AUXILIARY_NOTE = `The Auxiliary model does supporting work: ${new Intl.ListFormat("en").format(AUXILIARY_WORK)}. The default one works for worlds and for all campaigns, also those with a story model of their own, unless a campaign chooses otherwise in its settings. The story model takes over what it cannot do, and does all of it when no Auxiliary model is set.`;
 
 export function mountProviderEditor(root, ports) {

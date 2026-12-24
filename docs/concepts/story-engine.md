@@ -37,6 +37,11 @@ turn. The check after the story also gets the new text. A trigger condition can
 refer to all of that. It does not find something that only the text of an older
 turn mentions.
 
+A Storyteller turn with an [Auxiliary model](../nexus-guide/providers/auxiliary.md#storyteller-turns)
+can take two text requests. The story model writes the story and its notes. Then
+the Auxiliary model writes the choices and the picture prompt. Validation sees
+one complete turn.
+
 Provider-reported cost is recorded when supplied and is never inferred. Campaign totals can exceed visible turn totals because failed, rewound, or unattributed calls remain part of the operational ledger.
 
 Related decisions: [ADR 0002](../architecture/0002-postgresql-worker-jobs.md), [ADR 0003](../architecture/0003-worker-owned-story-engine.md), [ADR 0005](../architecture/0005-typed-private-story-orchestration.md), [ADR 0011](../architecture/0011-provider-reported-campaign-costs.md), [ADR 0060](../architecture/0060-auxiliary-model.md), and [Story-only campaign policy](../architecture/story-only-campaign-policy.md).
