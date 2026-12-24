@@ -198,6 +198,23 @@ describe("pictures of a turn", () => {
     expect(find(".story-picture wa-dropdown-item")).toBeNull();
   });
 
+  it("say on the latest turn that one was made without portraits", () => {
+    const { reader, find } = fixture();
+    const note = (referencePhotoProblem: IllustrationSegment["referencePhotoProblem"], changes: { latest?: boolean; pictures?: number; segment?: Partial<IllustrationSegment> } = {}) => {
+      const segments = [passage(shown, 0, first, changes.pictures ?? 1, { ...changes.segment, referencePhotoProblem }), passage(shown, 1, second)];
+      reader.update(state({ scenes: [scene(shown, { latest: changes.latest ?? true, illustrations: pictures(segments) })] }));
+      const status = find(".story-picture-status");
+      return status && !status.hidden ? status.textContent : "";
+    };
+    expect(note("refused")).toBe("Made without portraits. The image provider did not accept them.");
+    expect(note("unsupported")).toBe("Made without portraits. The image model takes none.");
+    expect(note("unavailable")).toBe("Made without portraits. They could not be used this time.");
+    expect(note(null)).toBe("");
+    expect(note("refused", { latest: false })).toBe("");
+    // What happens now comes first.
+    expect(note("refused", { segment: { status: "generating" } })).toBe("Making the picture…");
+  });
+
   it.each([
     ["library_only", ["Find a match in the image library", "Why these pictures?", "Hide pictures of this turn", "Refresh pictures"]],
     ["library_then_generate", ["Make missing pictures", "Make all pictures again", "Find a match in the image library", "Why these pictures?", "Hide pictures of this turn", "Refresh pictures"]],

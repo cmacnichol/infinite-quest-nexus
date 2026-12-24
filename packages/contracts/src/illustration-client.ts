@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { illustrationMatchingScopeSchema } from "./generation.js";
 import { apiTimestampSchema } from "./http.js";
+import { illustrationReferencePhotoProblemSchema } from "./illustration-reference-photos.js";
 
 const nullableTimestampSchema = apiTimestampSchema.nullable();
 const nullableUuidSchema = z.uuid().nullable();
@@ -52,6 +53,9 @@ export const illustrationConfigResponseSchema = z.object({
   artStyle: z.string().default(""),
   negativePrompt: z.string().default(""),
   defaultNegativePrompt: z.string().default(""),
+  referencePhotos: z.boolean().default(false),
+  /** From the newest picture made with these settings. */
+  referencePhotoProblem: illustrationReferencePhotoProblemSchema.nullable().default(null),
   updatedAt: nullableTimestampSchema
 });
 
@@ -95,6 +99,7 @@ export const illustrationSegmentSchema = z.object({
   providerStatus: z.string().nullable(),
   providerProgress: z.coerce.number().nullable(),
   errorMessage: z.string().nullable(),
+  referencePhotoProblem: illustrationReferencePhotoProblemSchema.nullable().default(null),
   promptJobStatus: promptJobStatusSchema.nullable()
 });
 

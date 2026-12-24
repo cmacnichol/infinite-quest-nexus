@@ -36,6 +36,16 @@ function pictureStatus(segment: IllustrationSegment): string {
   return progress !== null && Number.isFinite(progress) && progress > 0 ? `Making the picture… ${Math.round(progress)}%` : "Making the picture…";
 }
 
+const WITHOUT_PORTRAITS = {
+  refused: "Made without portraits. The image provider did not accept them.",
+  unsupported: "Made without portraits. The image model takes none.",
+  unavailable: "Made without portraits. They could not be used this time."
+} as const;
+
+/** Said only on the latest turn, where the picture can be made again. */
+const portraitNote = (segment: IllustrationSegment, latest: boolean): string =>
+  latest && segment.variants.length > 0 && segment.referencePhotoProblem ? WITHOUT_PORTRAITS[segment.referencePhotoProblem] : "";
+
 const hasPicture = (segment: IllustrationSegment): boolean => segment.variants.length > 0 || pictureStatus(segment) !== "";
 
 function alternativeText(text: string, turnNumber: number): string {
@@ -93,7 +103,7 @@ function mountPicture(document: Document, onAction: (action: PictureAction, segm
         if (image.style) image.style.aspectRatio = shape ? `auto ${shape[1]} / ${shape[2]}` : "";
         if (!image.parentElement) element.prepend(image);
       } else image.remove();
-      setText(waiting, pictureStatus(segment));
+      setText(waiting, pictureStatus(segment) || portraitNote(segment, latest));
       waiting.hidden = !waiting.textContent;
       for (const button of [back, forward]) button.dataset.segmentId = segment.id;
       if (variants.length > 1) {

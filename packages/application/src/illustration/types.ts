@@ -2,6 +2,7 @@ import type {
   IllustrationBackfillPreview,
   IllustrationBackfillRequest,
   IllustrationConfig,
+  IllustrationReferencePhotoProblem,
   IllustrationRequest,
   IllustrationSegmentImageRequest,
   IllustrationSegmentRequest,
@@ -60,6 +61,7 @@ export type IllustrationConfigView = Readonly<
     sourcePolicy: "off" | "library_only" | "library_then_generate" | "generate_only";
     defaultRefinementPrompt: string;
     defaultNegativePrompt: string;
+    referencePhotoProblem?: IllustrationReferencePhotoProblem | null;
     updatedAt: string | null;
   }
 >;
@@ -209,6 +211,7 @@ export type IllustrationSegmentView = Readonly<{
   providerStatus: string | null;
   providerProgress: number | null;
   errorMessage: string | null;
+  referencePhotoProblem: IllustrationReferencePhotoProblem | null;
   promptJobStatus: string | null;
 }>;
 
@@ -356,7 +359,12 @@ export type IllustrationImageExecutionRequest = ImageJobScope & Readonly<{
   /** Exclusions; empty when the job has none. */
   negativePrompt: string;
   remoteJobId: string | null;
+  /** In the order in which the prompt numbers them. Absent for a picture without portraits. */
+  referencePhotos?: readonly IllustrationReferencePhoto[];
 }>;
+
+/** A portrait as it leaves the server: small, and without the metadata of the file. */
+export type IllustrationReferencePhoto = Readonly<{ bytes: Uint8Array; mimeType: "image/jpeg" }>;
 
 type IllustrationImageExecutionResultBase = Readonly<{
   providerRole: "image";

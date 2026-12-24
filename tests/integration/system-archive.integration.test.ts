@@ -993,13 +993,15 @@ integration("deterministic owner-wide System Archive export", () => {
         retrievalImplementation: "legacy_hybrid",
         retrievalShadowEnabled: false,
       });
-    expect(JSON.parse(history.find((entry) => entry.record.eventType === "illustration-config")!.record.content))
-      .toMatchObject({
-        sourcePolicy: "off",
-        matchingScope: "world",
-        confidenceProfile: "balanced",
-        repetitionWindow: 5,
-      });
+    const illustrationConfig = JSON.parse(history.find((entry) => entry.record.eventType === "illustration-config")!.record.content);
+    expect(illustrationConfig).toMatchObject({
+      sourcePolicy: "off",
+      matchingScope: "world",
+      confidenceProfile: "balanced",
+      repetitionWindow: 5,
+    });
+    // An older Nexus refuses a key that it does not know, so it is written only for a campaign that uses it.
+    expect(illustrationConfig).not.toHaveProperty("referencePhotos");
     const stateEntry = Object.values(zip.files)
       .find((entry) => entry.name.startsWith("records/campaign-state/") && !entry.dir);
     const currentState = JSON.parse((await stateEntry!.async("string")).trim()) as {

@@ -753,6 +753,7 @@ const systemIllustrationConfigDetailsSchema = z.object({
   // Optional: archives exported before these settings existed omit them.
   artStyle: z.string().max(500).optional(),
   negativePrompt: z.string().max(500).optional(),
+  referencePhotos: z.boolean().optional(),
   createdAt: archiveTimestampSchema,
   updatedAt: archiveTimestampSchema
 }).strict().superRefine((details, context) => {

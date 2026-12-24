@@ -11,6 +11,7 @@ export * from "./authoring-jobs.js";
 export * from "./source-authoring.js";
 export * from "./illustrations.js";
 export * from "./illustration-cast.js";
+export * from "./illustration-reference-photos.js";
 export * from "./campaign-transfer.js";
 export * from "./entity-references.js";
 export * from "./world-fiction-reference.js";

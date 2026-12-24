@@ -139,11 +139,24 @@ function completedImageResult(
   };
 }
 
+/** What a model takes changes rarely, and asking for it before every picture would read the whole models list each time. */
+const REFERENCE_LIMIT_LIFETIME_MS = 3_600_000;
+
 export function createIllustrationImageProviderAdapter(
   pool: DatabasePool,
   dependencies: ImageProviderAdapterDependencies,
 ): IllustrationImageProviderPort {
+  const limits = new Map<string, Readonly<{ limit: number | null; until: number }>>();
   return {
+    async referencePhotoLimit(request) {
+      const provider = await dependencies.loadImageExecution(request.ownerUserId, request.providerProfileId, request.model);
+      // The revision changes with the address and the key, which can lead to another model of the same name.
+      const key = JSON.stringify([provider.id, provider.executionRevision, provider.model]), known = limits.get(key);
+      if (known && known.until > Date.now()) return known.limit;
+      const limit = await provider.referenceLimit();
+      limits.set(key, { limit, until: Date.now() + REFERENCE_LIMIT_LIFETIME_MS });
+      return limit;
+    },
     async executeImage(request) {
       try {
         const provider = await dependencies.loadImageExecution(
@@ -193,7 +206,8 @@ export function createIllustrationImageProviderAdapter(
           outputFormat: request.outputFormat,
           idempotencyKey: request.idempotencyKey,
           imageCount: request.imageCount,
-          ...(request.negativePrompt.trim() ? { negativePrompt: request.negativePrompt.trim() } : {})
+          ...(request.negativePrompt.trim() ? { negativePrompt: request.negativePrompt.trim() } : {}),
+          ...(request.referencePhotos?.length ? { referencePhotos: request.referencePhotos } : {})
         });
         await dependencies.recordProviderHealth(
           pool,

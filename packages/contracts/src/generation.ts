@@ -204,7 +204,9 @@ export const illustrationConfigSchema = z.object({
   segmentPromptMode: illustrationSegmentPromptModeSchema.default("ai_refined"),
   refinementPrompt: z.string().trim().min(1).max(4_000).default(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT),
   artStyle: z.string().trim().max(500).default(""),
-  negativePrompt: z.string().trim().max(500).default(DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT)
+  negativePrompt: z.string().trim().max(500).default(DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT),
+  /** Sends portraits with a picture request. A client that does not know the setting leaves it out, and the saved choice stays. */
+  referencePhotos: z.boolean().optional()
 }).superRefine((value, context) => {
   const sourcePolicy = value.sourcePolicy ?? (value.enabled ? "generate_only" : "off");
   if (["library_then_generate", "generate_only"].includes(sourcePolicy) && !value.providerProfileId) {

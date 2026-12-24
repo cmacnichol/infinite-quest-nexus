@@ -22,6 +22,7 @@ import {
 } from "../../../packages/database/src/illustration-asset-publication-repository.js";
 import { withTransaction, type DatabasePool } from "../../../packages/database/src/pool.js";
 import { createPrivateNormalizedAssetPublicationComposition } from "./normalized-asset-publication-composition.js";
+import type { OriginalAssetRequest } from "./original-asset-bytes.js";
 
 const THUMBNAIL_TRANSFORM_VERSION = 1;
 const THUMBNAIL_MAXIMUM_EDGE = 480;
@@ -358,6 +359,8 @@ function sameCompletionAuthority(
 
 export type PrivateIllustrationAssetPublicationComposition = Readonly<{
   coordinator: PrivateIllustrationAssetPublicationCoordinator;
+  /** For the portraits that go with a picture request. */
+  readOriginalAsset(request: OriginalAssetRequest): Promise<Uint8Array>;
   close(): Promise<void>;
 }>;
 
@@ -537,6 +540,7 @@ export async function createPrivateIllustrationAssetPublicationComposition(
   let closed: Promise<void> | undefined;
   return Object.freeze({
     coordinator,
+    readOriginalAsset: normalized.readOriginalAsset,
     close() {
       closed ??= normalized.close();
       return closed;

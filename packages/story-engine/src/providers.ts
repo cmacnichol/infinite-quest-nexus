@@ -218,7 +218,11 @@ export type ImageProviderRequest = {
   steps?: number;
   guidance?: number;
   scheduler?: string;
+  /** Pictures that show who the people are, in the order in which the prompt numbers them. */
+  referencePhotos?: ReadonlyArray<ImageReferencePhoto>;
 };
+
+export type ImageReferencePhoto = Readonly<{ bytes: Uint8Array; mimeType: "image/jpeg" }>;
 
 export type ImageProviderResult = {
   base64: string;
@@ -668,6 +672,41 @@ function imageExclusions(profile: TextProviderProfile, request: ImageProviderReq
   return { prompt: request.prompt, ...(profile.providerType === "openrouter" ? {} : { negative_prompt: exclusions }) };
 }
 
+const takesReferencePhotos = (providerType: ProviderType) => providerType === "openrouter" || providerType === "openai_compatible";
+
+/**
+ * How many pictures a model takes with a request. Null when only an attempt can tell, because the models list of a compatible
+ * server does not say it.
+ */
+export async function imageReferenceLimit(
+  profile: TextProviderProfile,
+  transport: ProviderTransport = defaultProviderTransport()
+): Promise<number | null> {
+  if (!takesReferencePhotos(profile.providerType)) return 0;
+  if (profile.providerType === "openai_compatible") return isOpenAiEndpoint(profile.baseUrl) ? isGptImageModel(profile.model) ? 16 : 0 : null;
+  const url = `${rootUrl(profile.baseUrl)}/images/models`;
+  const data = await checkedJson(await providerFetch(profile, "image model discovery", url, { headers: headers(profile, url) }, transport), profile, "image model discovery", url);
+  const limit = Number(inventoryRows(data).find((row: any) => row?.id === profile.model)?.supported_parameters?.input_references?.max);
+  return Number.isInteger(limit) && limit > 0 ? limit : 0;
+}
+
+/** The edits endpoint is the one that takes pictures. It reads a form and not JSON. */
+function imageEditForm(profile: TextProviderProfile, request: ImageProviderRequest, photos: readonly ImageReferencePhoto[], count: number): FormData {
+  const form = new FormData();
+  const fields = {
+    model: profile.model,
+    ...imageExclusions(profile, request),
+    ...(request.size === "auto" ? {} : { size: request.size }),
+    quality: request.quality,
+    // Other servers make one picture for each request, and some refuse a number or a file format that they do not know.
+    ...(isGptImageModel(profile.model) ? { n: count, output_format: request.outputFormat } : {}),
+    ...imageRequestOptions(profile, request)
+  };
+  for (const [name, value] of Object.entries(fields)) form.append(name, String(value));
+  for (const [index, photo] of photos.entries()) form.append("image[]", new Blob([new Uint8Array(photo.bytes)], { type: photo.mimeType }), `image-${index + 1}.jpg`);
+  return form;
+}
+
 function signedMediaType(base64: string): ImageProviderResult["mimeType"] | null {
   const start = Buffer.from(base64.slice(0, 16), "base64").toString("latin1");
   if (start.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
@@ -696,11 +735,15 @@ export async function callImageProvider(
 ): Promise<ImageProviderResult> {
   await ensureLmStudioModelLoaded(profile, "image model loading", transport);
   const base = profile.providerType === "openrouter" ? rootUrl(profile.baseUrl) : openAiRoot(profile.baseUrl);
-  const url = profile.providerType === "openrouter" ? `${base}/images` : `${base}/images/generations`;
+  const photos = request.referencePhotos ?? [];
+  const edits = photos.length > 0 && profile.providerType !== "openrouter";
+  const url = profile.providerType === "openrouter" ? `${base}/images` : `${base}/images/${edits ? "edits" : "generations"}`;
+  const { "content-type": json, ...formHeaders } = headers(profile, url);
   const send = async (count: number) => checkedJson(await providerFetch(profile, "image generation", url, {
     method: "POST",
-    headers: headers(profile, url),
-    body: JSON.stringify({
+    // The content type of a form has a boundary, which is only known when it is sent.
+    headers: edits ? formHeaders : headers(profile, url),
+    body: edits ? imageEditForm(profile, request, photos, count) : JSON.stringify({
       model: profile.model,
       ...imageExclusions(profile, request),
       n: count,
@@ -708,7 +751,10 @@ export async function callImageProvider(
       ...(request.size === "auto" ? {} : { size: request.size }),
       quality: request.quality,
       output_format: request.outputFormat,
-      ...imageRequestOptions(profile, request)
+      ...imageRequestOptions(profile, request),
+      ...(photos.length ? { input_references: photos.map((photo) => ({
+        type: "image_url", image_url: { url: `data:${photo.mimeType};base64,${Buffer.from(photo.bytes).toString("base64")}` }
+      })) } : {})
     })
   }, transport), profile, "image generation", url, MAX_IMAGE_PROVIDER_RESPONSE_BYTES);
 
@@ -834,6 +880,8 @@ export async function submitImageProvider(
   request: ImageProviderRequest,
   transport: ProviderTransport = defaultProviderTransport()
 ): Promise<ImageProviderSubmissionResult> {
+  // Dropping them in silence would leave a prompt that speaks of pictures the model never saw.
+  if (request.referencePhotos?.length && !takesReferencePhotos(profile.providerType)) throw new Error(`Image provider '${profile.providerType}' takes no reference photos.`);
   if (profile.providerType === "sogni_sdk") await transport.validateSdkEndpoint(profile);
   return imageProviderAdapter(profile).submit(profile, request, transport);
 }

@@ -545,6 +545,39 @@ describe("campaign illustrations", () => {
     page.mounted.dispose();
   });
 
+  it("sends portraits only after the owner switches it on, and says when the last picture was made without them", async () => {
+    const sogni = profile("99999999-9999-4999-8999-999999999999", "Sogni", "image", { providerType: "sogni" });
+    const open = (config: object) => openSection("illustrations", { "GET /api/v1/providers": { providers: [wide, sogni] }, "GET /illustration-config": { ...stored, providerProfileId: wide.id, ...config }, "PUT /illustration-config": (body: unknown) => body });
+    const page = await open({ referencePhotos: false });
+    const portraits = await page.loaded('[data-setting="reference-photos"]'), note = portraits.nextElementSibling as HTMLElement;
+    const toggle = (checked: boolean) => { portraits.checked = checked; page.send(portraits, "change"); };
+    expect([portraits.textContent, portraits.checked, note.hidden, page.button("Save picture settings").disabled]).toEqual(["Send portraits with the picture request", false, true, true]);
+    expect(portraits.getAttribute("hint")).toContain("The portraits go to your image provider");
+    toggle(true);
+    expect(note.hidden).toBe(true);
+    page.set(page.find('[data-setting="segment-provider"]')!, sogni.id);
+    expect(note.textContent).toBe("The chosen image provider gets no portraits. Its pictures are made as before.");
+    page.set(page.find('[data-setting="segment-provider"]')!, wide.id);
+    expect(note.hidden).toBe(true);
+    page.submit(portraits);
+    await page.says("Picture settings saved.");
+    expect(page.requests[0]).toMatchObject({ method: "PUT", path: "/illustration-config", body: { referencePhotos: true } });
+    page.mounted.dispose();
+
+    for (const [referencePhotoProblem, text] of [["refused", "did not accept them"], ["unsupported", "takes none"], ["unavailable", "could not be read"]] as const) {
+      const other = await open({ referencePhotos: true, referencePhotoProblem });
+      const checkbox = await other.loaded('[data-setting="reference-photos"]'), problem = checkbox.nextElementSibling as HTMLElement;
+      expect([checkbox.checked, problem.hidden, problem.getAttribute("role")]).toEqual([true, false, "status"]);
+      expect(problem.textContent).toContain(text);
+      // A changed server may take them, so a save forgets the last answer.
+      other.set(other.field("Art style"), "ink");
+      other.submit(checkbox);
+      await other.says("Picture settings saved.");
+      expect(problem.hidden).toBe(true);
+      other.mounted.dispose();
+    }
+  });
+
   it("says when a GPT Image model cannot draw the size", async () => {
     const page = await openSection("illustrations", { "GET /api/v1/providers": { providers: [wide] }, "GET /illustration-config": { ...stored, providerProfileId: wide.id, model: "gpt-image-1" }, "PUT /illustration-config": (body: unknown) => body });
     const source = await page.loaded('[data-setting="picture-source"]');

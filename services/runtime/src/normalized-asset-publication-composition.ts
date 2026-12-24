@@ -28,6 +28,7 @@ import {
   createAssetImportStorageComposition,
   type AssetImportStorageComposition
 } from "./asset-import-composition.js";
+import { readOriginalAssetBytes, type OriginalAssetRequest } from "./original-asset-bytes.js";
 
 type ReservationState = {
   request: PrivateNormalizedAssetPublicationRequest;
@@ -210,6 +211,7 @@ export type PrivateNormalizedAssetPublicationComposition = Readonly<{
     >;
     repository: AssetImportStorageComposition["portable"];
   }>;
+  readOriginalAsset(request: OriginalAssetRequest): Promise<Uint8Array>;
   close(): Promise<void>;
 }>;
 
@@ -618,6 +620,7 @@ export async function createPrivateNormalizedAssetPublicationComposition(
       }),
       repository: storage.portable
     }),
+    readOriginalAsset: (request: OriginalAssetRequest) => readOriginalAssetBytes(storage.adapter, request),
     close() {
       closed ??= (async () => {
         await Promise.allSettled([...heldReservations].map(releaseReservationLock));

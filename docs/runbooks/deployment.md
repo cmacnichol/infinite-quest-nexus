@@ -747,3 +747,13 @@ Apply migrations `0168_automatic_character_tracking` and `0169_portraits_for_new
 **Rollback.** An older build works with both migrations applied: it does not start scans by itself, and it reads a portrait row as sent once. It refuses tracking again for a model that is not in the verification file, and running scans of such a model fail their turns. The down migrations drop the check results and what was planned; they keep characters, photos and the campaign setting. A campaign archive without character settings now means that new characters get a portrait; an older build reads the same archive as off.
 
 See [Automatic reading of earlier turns](campaign-cast.md#automatic-reading-of-earlier-turns) and [Reference photos](campaign-cast.md#character-tracking-r4-reference-photos).
+
+## Illustration reference photos rollout
+
+Apply migration `0170_illustration_reference_photos` before you upgrade the API and workers. It adds `reference_photos` to `campaign_illustration_configs`, false for every campaign, and a nullable column of the same name to `image_jobs`.
+
+- **Nothing changes until a campaign switches the setting on.** Image requests stay the same, and no portrait leaves the server.
+- **Workers need to read the original assets.** They already have the asset storage to save pictures. No new mount or variable is needed.
+- **An outside proxy must let larger requests through.** Up to four photos of 1,024 pixels make a request of up to about 4 MB. If a proxy in front of your own image server answers 413, Nexus makes the picture without portraits.
+- **System Archives carry the setting only when it is on.** An archive of an installation where nobody uses it can still be imported by an older version. With the setting on, the destination needs this version.
+- **A rollback needs no preparation.** An older worker ignores the stored people and sends the prompt without portraits, which is the one the job stores.

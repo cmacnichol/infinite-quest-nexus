@@ -42,6 +42,9 @@ const tokens = (value: string) => value.split(/\s+/u).map(token => token.replace
 const lower = (value: string) => value.toLocaleLowerCase("en-US");
 const capitalised = (value: string) => /^\p{Lu}/u.test(value);
 
+/** The key of a name without a leading "the": "The lampman" and "Lampman" can be one person, "a lampman" is somebody new. */
+export const nameKeyWithoutThe = (name: string) => normalizeEntityTerm(name).replace(/^the (?=\S)/u, "");
+
 /** First and last part of a name, at most two; honorifics dropped, never for single-word or article-led names. */
 export function nameParts(name: string): string[] {
   let words = tokens(name);
@@ -218,7 +221,11 @@ const suggestionRank = { exact_name: 0, learned_alias: 1, proposed: 2, name_part
  */
 export function suggestCastIdentity({ undone, ...input }: { form: string; proposedCharacterId: string | null; cast: readonly SuggestibleIdentity[]; world: readonly WorldName[];
   undone?: { characterId: string | undefined } | undefined }): CastIdentitySuggestion {
-  const key = normalizeEntityTerm(input.form), named = (names: readonly string[] = []) => names.some(name => normalizeEntityTerm(name) === key);
+  const key = normalizeEntityTerm(input.form), isExact = (name: string) => normalizeEntityTerm(name) === key;
+  // As in matching, "the" makes a difference only for a plain role word or while somebody has the exact name.
+  const needsExact = isGenericPersonPhrase(input.form)
+    || [...input.cast.flatMap(({ names, learnedAliases = [] }) => [...names, ...learnedAliases]), ...input.world.flatMap(entity => entity.names)].some(isExact);
+  const named = (names: readonly string[] = []) => names.some(name => needsExact ? isExact(name) : nameKeyWithoutThe(name) === nameKeyWithoutThe(input.form));
   const everyName = input.cast.map(({ characterId, names, learnedAliases = [] }) => ({ characterId, names: [...names, ...learnedAliases] }));
   const part = matchPartialName(input.form, everyName, input.world);
   const partOf = part.kind === "unique" ? [part.characterId] : part.kind === "ambiguous" ? part.characterIds : [];
@@ -244,7 +251,11 @@ export function suggestCastIdentity({ undone, ...input }: { form: string; propos
   // A full name or taught phrase outweighs a shared name part; one taught word and the proposed character do not.
   const sharedPart = best.reason === "learned_alias" ? isWordOfAnotherName(input.form, best.characterId, everyName, input.world)
     : suggestionRank[best.reason] >= suggestionRank.proposed && (part.kind === "ambiguous" || partOf.some(id => id !== best.characterId));
-  return { answer: best.eligible && next?.reason !== best.reason && !worldNamesake && !sharedPart ? "same_as" : null, targets };
+  // Without the exact name, "The lampman" is nobody for sure while an "Old Lampman" exists too.
+  const word = nameKeyWithoutThe(input.form);
+  const sharedWord = !needsExact && suggestionRank[best.reason] <= suggestionRank.learned_alias && [...everyName, ...input.world].some(other =>
+    other.characterId !== best.characterId && other.names.some(name => holdsForm(normalizeEntityTerm(name), word)));
+  return { answer: best.eligible && next?.reason !== best.reason && !worldNamesake && !sharedPart && !sharedWord ? "same_as" : null, targets };
 }
 
 /** True when the text holds the form as whole words, in any case. */

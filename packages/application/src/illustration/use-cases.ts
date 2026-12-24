@@ -79,6 +79,9 @@ export function createIllustrationWorkerApplication(
     runResolutionHandler: (request) => dependencies.state.runResolutionHandler(request),
     runImageHandler: (request) => dependencies.state.runImageHandler(request),
     executeImage: (request) => dependencies.ports.imageProvider.executeImage(request),
+    // Null has a meaning of its own here, so only a provider without the question counts as none.
+    referencePhotoLimit: async (request) => dependencies.ports.imageProvider.referencePhotoLimit
+      ? dependencies.ports.imageProvider.referencePhotoLimit(request) : 0,
     refinePrompt: (request) => dependencies.ports.promptRefinement.refinePrompt(request),
     downloadArtifact: (request) => dependencies.ports.artifactDownload.downloadArtifact(request)
   };

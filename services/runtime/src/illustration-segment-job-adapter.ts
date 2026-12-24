@@ -1276,13 +1276,16 @@ export async function listCampaignIllustrationSegments(pool: DatabasePool, campa
             jobs.id AS "imageJobId", jobs.status AS "imageJobStatus",
             jobs.provider_status AS "providerStatus", jobs.provider_progress AS "providerProgress",
             jobs.error_message AS "errorMessage",
+            jobs.reference_photo_problem AS "referencePhotoProblem",
             prompts.status AS "promptJobStatus"
        FROM turn_illustration_sets sets
        JOIN turn_illustration_segments segments
          ON segments.illustration_set_id = sets.id AND segments.owner_user_id = sets.owner_user_id
        LEFT JOIN LATERAL (
          SELECT image_jobs.id, image_jobs.status, image_jobs.provider_status,
-                image_jobs.provider_progress, image_jobs.error_message
+                image_jobs.provider_progress, image_jobs.error_message,
+                CASE WHEN image_jobs.status = 'completed'
+                  THEN NULLIF(NULLIF(image_jobs.reference_photos->>'outcome', 'sent'), 'planned') END AS reference_photo_problem
            FROM image_jobs
           WHERE image_jobs.segment_id = segments.id AND image_jobs.owner_user_id = segments.owner_user_id
           ORDER BY image_jobs.created_at DESC LIMIT 1
