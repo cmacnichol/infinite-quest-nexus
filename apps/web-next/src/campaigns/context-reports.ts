@@ -1,5 +1,5 @@
 import { formatChronicleRetrievalAudit } from "@infinite-quest/client-core";
-import { storyContextPreviewSchema, type StoryPlanSummary } from "@infinite-quest/contracts";
+import { storyContextPreviewSchema, type StoryContextPreview, type StoryPlanSummary } from "@infinite-quest/contracts";
 import { describe, record } from "./chronicle-status.js";
 
 type Audit = Parameters<typeof formatChronicleRetrievalAudit>[0];
@@ -67,6 +67,13 @@ const COMPARISONS = {
   retry_or_repair: "Includes a retry or repair", worker_recovery: "Includes a recovered worker job", unavailable: "No comparable previous turn"
 } as const;
 
+type ChoiceRepair = NonNullable<NonNullable<StoryContextPreview["last"]>["choiceRepair"]>;
+/** The model that repaired the choices, and why it was not the Auxiliary model. */
+const repairedBy = ({ model, auxiliary }: ChoiceRepair) => !auxiliary || auxiliary.result === "accepted" ? model : `${model} (${{
+  too_large: `the request was too large for ${auxiliary.model}`, provider_failed: `${auxiliary.model} did not answer`,
+  invalid_output: `${auxiliary.model} gave no usable answer`, unavailable: `${auxiliary.model} was not available`
+}[auxiliary.result]})`;
+
 /** What the next turn would be written with, beside what an accepted turn was written with. */
 export function renderStoryContextPreview(document: Document, value: unknown): DocumentFragment {
   const { estimate, last, unavailable } = storyContextPreviewSchema.parse(value), fragment = document.createDocumentFragment();
@@ -81,6 +88,7 @@ export function renderStoryContextPreview(document: Document, value: unknown): D
         ...(cache.firstChange === "identical_prompt" ? ["Identical prompt"] : cache.firstChange ? [`First change in ${words(cache.firstChange).toLowerCase()}`] : [])].join(" · "))
     );
     fragment.append(section);
+    if (last.choiceRepair) fragment.append(line(document, "p", `Choices repaired by ${repairedBy(last.choiceRepair)}.`));
   } else fragment.append(line(document, "p", "No recorded writer request for this turn."));
   const plans = document.createElement("div");
   plans.className = "story-plan-comparison";

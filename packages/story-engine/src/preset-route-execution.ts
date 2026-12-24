@@ -15,8 +15,8 @@ export type LogicalReservation =
     /** Only for a request to the Auxiliary model, because the job names the story model. */
     providerProfileId?: string }>
   | Readonly<{ kind: "direct"; ownerUserId: string; requestScopeId: string; invocationId: string; operation: "initial" | "repair";
-    /** The campaign that this call's cost belongs to. */
-    campaign?: Readonly<{ campaignId: string; providerProfileId: string; operation: string }>;
+    /** The campaign that this call's cost belongs to, and the turn job when the call is a part of one. */
+    campaign?: Readonly<{ campaignId: string; providerProfileId: string; operation: string; generationJobId?: string }>;
     /** At most one request may ever be dispatched for `requestScopeId`. */
     singleDispatch?: true }>;
 

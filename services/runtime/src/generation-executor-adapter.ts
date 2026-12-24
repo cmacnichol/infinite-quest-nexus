@@ -150,6 +150,7 @@ import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, matches
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import { prepareCastTracking, type CastTrackingCollaborators } from "./cast-tracking-provider.js";
+import { askAuxiliaryForChoices } from "./auxiliary-choice-repair.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
 
@@ -319,6 +320,8 @@ export type GenerationExecutionCollaborators = CastTrackingCollaborators & Reado
     providerProfileId: string,
     model?: string
   ): Promise<GenerationTextProvider>;
+  /** Loads the Auxiliary model that was saved with a Storyteller turn. Absent: the story model repairs the choices. */
+  loadAuxiliaryTextExecution?(ownerUserId: string, providerProfileId: string, model: string): Promise<GenerationTextProvider>;
   /** Task 5 supplies the physical v2 route transport. Native jobs may only dispatch through this plan-aware seam. */
   preparedTextExecutor?: PreparedAuthoringTextExecutor;
   /** Reads only current owner/profile authority for a saved v2 route basis. */
@@ -2776,6 +2779,8 @@ async function executeLoadedGeneration(
       currentScene: generationContext.authority.latestTurn ?? null,
       chronicle: []
     };
+    // For the event check after the story. Planning replaces `promptContext` with the much larger context of the story request.
+    const shortContext = promptContext;
     const choiceRepairPointOfViewName = isPointOfViewStoryProtocol(frozenStoryMemoryPolicySnapshot?.promptProtocol)
       ? generationContext.authority.characterAuthority?.name : undefined;
     const inputs = await phase("orchestration_loading", async () => job.orchestration_inputs);
@@ -3820,7 +3825,33 @@ async function executeLoadedGeneration(
       const choiceOnly = parseStoryOnlyOutput(result.content, { ...storyOutputOptions, validateOriginalChoices: resumingPendingChoiceRepair });
       if (!choiceOnly.ok && choiceOnly.kind === "choices") {
         const existing = orchestration.choiceRepair;
-        if (existing?.status === "validated") {
+        let auxiliaryStory: StoryTurnOutput | null = null;
+        // Asked only before the story model has a checkpoint. An accepted answer needs none: the validated draft below records
+        // it, and the player's one story repair stays unused.
+        if (!existing && orchestration.auxiliaryTextExecution) {
+          assertActiveGenerationUpdate(await repository.renewLease(scope, leaseSeconds), "asking the Auxiliary model");
+          const asked = await phase("story_choice_repair", () => askAuxiliaryForChoices({
+            ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id,
+            loadExecution: collaborators.loadAuxiliaryTextExecution, preparedTextExecutor: collaborators.preparedTextExecutor,
+            recordCost: (execution, answer) => collaborators.recordProfileCost(pool, execution, {
+              ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, category: "story", operation: "story_choice_repair",
+              ...(answer.physicalAttemptId ? { localCallId: answer.physicalAttemptId } : {})
+            }, answer),
+            onDispatch: () => collaborators.onProviderDispatch?.("story_choice_repair"),
+            renewLease: () => repository.renewLease(scope, leaseSeconds), logContext: generationLogContext(job, workerId)
+          }, orchestration.auxiliaryTextExecution, {
+            systemPrompt: storyOnlyChoiceRepairSystemPrompt!,
+            input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, storyOnlyChoiceRepairSystemPrompt!, choiceRepairPointOfViewName),
+            budgetOutput: { kind: "story_choice_repair" }
+          }, (content) => mergeChoiceRepair(choiceOnly.base, parseChoiceRepair(content), storyOutputOptions)));
+          // Saving also checks the lease, so a turn that was cancelled in the meantime does not pay the story model.
+          if (asked) orchestration = await persistOrchestration(repository, scope, job, { auxiliaryChoiceRepair: asked.outcome });
+          auxiliaryStory = asked?.value ?? null;
+        }
+        if (auxiliaryStory) {
+          parsed = { ok: true, story: auxiliaryStory };
+          firstReason = null;
+        } else if (existing?.status === "validated") {
           try {
             parsed = { ok: true, story: mergeChoiceRepair(existing.base, existing.fields!, storyOutputOptions) };
             result = existing.originalResponse;
@@ -4255,16 +4286,14 @@ async function executeLoadedGeneration(
         if (!inputs.suppressEventTriggers) {
           const pendingTriggerIds = new Set(inputs.pendingEventTriggers.map((event) => event.sourceTriggerId));
           const triggers = inputs.eventTriggers.filter((trigger) => trigger.timing === "after" && !pendingTriggerIds.has(trigger.id));
+          const evaluate = (context: unknown) => evaluateTriggers(ledgerDependencies, provider, "after", context, job, triggers, currentMainStory.narration);
           try {
-            activated = await evaluateTriggers(
-              ledgerDependencies,
-              provider,
-              "after",
-              promptContext,
-              job,
-              triggers,
-              currentMainStory.narration
-            );
+            // Planning cuts what `shortContext` holds in full. In the rare case that it does not fit, the context that did fit
+            // the story request is used, so that this check cannot stop a finished story.
+            activated = await evaluate(shortContext).catch((error) => {
+              if (error instanceof ContextBudgetError) return evaluate(promptContext);
+              throw error;
+            });
           } catch (error) {
             if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
             triggerError = error instanceof Error ? error.message : String(error);

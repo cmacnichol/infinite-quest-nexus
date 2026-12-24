@@ -295,11 +295,13 @@ async function lockCampaignCostAttribution(
       providerType: row.provider_type, generationJobId: null, category: "story", operation: "cast_discovery" } : null;
   }
   if (reservation.kind === "direct" && reservation.campaign) {
-    const { campaignId, providerProfileId, operation } = reservation.campaign;
+    const { campaignId, providerProfileId, operation, generationJobId } = reservation.campaign;
     const campaign = await client.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR KEY SHARE", [campaignId, reservation.ownerUserId]);
     const profile = (await client.query<{ provider_type: string }>("SELECT provider_type FROM provider_profiles WHERE id=$1 AND owner_user_id=$2 AND provider_role IN ('text','auxiliary') FOR KEY SHARE",
       [providerProfileId, reservation.ownerUserId])).rows[0];
-    return campaign.rowCount && profile ? { campaignId, providerProfileId, providerType: profile.provider_type, generationJobId: null, turnId: null,
+    const job = generationJobId ? (await client.query("SELECT 1 FROM generation_jobs WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3 FOR KEY SHARE",
+      [generationJobId, campaignId, reservation.ownerUserId])).rowCount : 0;
+    return campaign.rowCount && profile ? { campaignId, providerProfileId, providerType: profile.provider_type, generationJobId: job ? generationJobId! : null, turnId: null,
       category: operation === "illustration_prompt_refinement" ? "image" : "story", operation } : null;
   }
   if (reservation.kind !== "story" && reservation.kind !== "illustration") return null;

@@ -74,8 +74,50 @@ The story model then gets the same task from the start, with its ordinary checks
 - Picture prompts, and a new description of a picture
 - One character of a world: writing it, completing an imported one, organizing it and suggesting a cast. Organizing the Starting Character of a campaign follows the campaign's choice
 - Character tracking in new turns and in scans, for a campaign whose **Tracking provider** is **Default**
+- The choice repair of a Storyteller turn
 
-A whole world with its characters, an imported story, a request for text through the API and every request of a story turn stay with the story model. An import for which the author names a provider uses that one alone.
+A whole world with its characters, an imported story, a request for text through the API and every other request of a story turn stay with the story model. An import for which the author names a provider uses that one alone.
+
+### Inside a turn
+
+**The Auxiliary model repairs the choices of a Storyteller turn, and nothing else.** When the four choices of a story are not valid, the player can select Retry. The Auxiliary model then writes new choices (`story_choice_repair`). The server can check what matters: there have to be four different choices, and the story text cannot change. When an answer does not pass, the story model takes over.
+
+**The checks inside a Game turn stay with the story model.** All five were measured with synthetic content:
+
+| Check | Story model | Auxiliary model |
+| --- | --- | --- |
+| The text contains the requested scene (`scene_coverage_validation`) | 36 of 36 right | 32 of 36 right |
+| The text contains the events that were due (`event_coverage_validation`) | 36 of 36 right | 33 of 36 right |
+| Events after the story (`event_trigger_after`) | None missed, 9 s | 7 of 48 missed, 3.6 s |
+| Events before the story (`event_trigger_before`) | 126 of 126 right, 10.7 s | 128 of 132 right, 4.7 s |
+| Assessment of the action (`rpg_assessment`) | 28 of 28 right, 8.9 s | 23 of 28 right, 3.7 s |
+
+The mistakes matter more than their number, because nothing notices them:
+
+- All seven mistakes in the first two checks passed a text in which something required was missing. A reported gap can be checked again, but a pass is final, so the turn is saved with the gap. If the story model checked each pass as well, the Auxiliary model would save nothing.
+- A missed event does not happen in the story, and nothing reports it. All four mistakes before the story missed the same condition, one that the latest scene meets and the new action does not mention.
+- The assessment named another ability of the character three times, an unknown one once, and could not be read once. Only the last two can be noticed.
+
+**A Storyteller turn saves its Auxiliary model when it is queued.** `auxiliaryTextExecution` in the private data of the job holds the profile ID, the model, the revision of the profile and, for a native route, the prepared route with its answer format. It holds no address and no key, and nothing can change it. Restarts, retries and reviews use the same model, and a turn that was queued without one stays without one. If the profile was deleted, disabled, or got another address or key, the story model repairs the choices.
+
+**A problem never holds up a turn.** The model is chosen before the transaction that queues the turn, because it can need a request to the provider. If that fails or takes more than five seconds, the turn is queued without it.
+
+**The request stays out of the ledger of the turn.** That ledger is only for the frozen route of the story model. An accepted answer is saved with the finished story. If the worker stops before that, the Auxiliary model is asked again. The worker confirms that it still owns the turn before it asks either model.
+
+**The turn records who repaired its choices.** `auxiliaryChoiceRepair` holds the model and a result: `accepted`, `too_large`, `provider_failed`, `invalid_output` or `unavailable`. The Story context preview shows it. The cost record alone is not enough, because it exists only when a provider reports a price.
+
+### The event check after the story gets a short context
+
+This is a change for the story model, and it came out of the same work. Both trigger checks now get the rules, the facts of the world, the current state with the continuity summary, open threads and canonical facts, and the latest turn. The one after the story also gets the new text. Before, it got the complete context of the story request. That one is still used if the short one does not fit the model, which can happen when a long campaign has a very large state.
+
+| | Complete context | Short context |
+| --- | --- | --- |
+| Size | About 26,500 tokens | About 1,200 tokens |
+| Time | 73 s | 9 s |
+| 16 answers that do not depend on old narration | | All the same |
+| An event whose condition only very old narration mentions | Found in 2 of 2 runs | Not found, 0 of 6 runs |
+
+So a condition can no longer refer to something that only the text of an old turn mentions. What the continuity summary, the threads or the facts say is still found. The check before the story always had this limit.
 
 ## Consequences
 
@@ -90,6 +132,7 @@ A whole world with its characters, an imported story, a request for text through
 - A System Archive names the tracking choice only for a campaign on **Story provider**. The down migration refuses while there is such a campaign.
 - Branches and transfers copy the campaign's choice. A System Archive carries it only when it is not **Default**, so that other campaign records keep their content. A profile that is missing after the import becomes **Story model**. A Campaign Archive does not carry the choice, as it carries no other provider.
 - An older version ignores the choice. Its down migration refuses while a campaign is not on **Default**.
+- An older worker ignores the saved Auxiliary model of a turn and repairs the choices with the story model.
 - An older version goes on with the story model of a queued picture prompt. It cannot read a character job that stored an Auxiliary model, so its down migration refuses while one is open.
 - A character job still needs a story model to start, as before. The other tasks work with an Auxiliary model alone.
 - With an Auxiliary model, a picture prompt has two tries, whatever number the campaign has set.

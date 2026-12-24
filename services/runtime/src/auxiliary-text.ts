@@ -76,7 +76,7 @@ export class UnusableAnswerError extends Error {
   constructor(readonly issues: readonly string[]) { super("The answer could not be used."); }
 }
 
-function fallbackReason(error: unknown): AuxiliaryFallbackReason {
+export function auxiliaryFallbackReason(error: unknown): AuxiliaryFallbackReason {
   if (error instanceof ContextBudgetError) return "too_large";
   if (error instanceof UnusableAnswerError || error instanceof z.ZodError) return "invalid_output";
   if (error instanceof AuthoringResponseError) {
@@ -132,7 +132,7 @@ export async function runWithAuxiliary<T>(input: Readonly<{
     try { return await run(auxiliary.execution, auxiliary.source); }
     catch (error) {
       if (input.fatal?.(error) || error instanceof AuthoringResponseError && error.authoringFailure.code === "authoring_cancelled") throw error;
-      reason = fallbackReason(error); failure = error;
+      reason = auxiliaryFallbackReason(error); failure = error;
     }
   }
   let story: RuntimeTextExecution | null = null;
@@ -150,7 +150,6 @@ export async function runWithAuxiliary<T>(input: Readonly<{
  * worker that stops between the two must not ask the Auxiliary model again.
  */
 export type { AuxiliaryModelSource };
-export const auxiliaryFallbackReason = fallbackReason;
 export function logAuxiliaryFallback(input: Readonly<{
   task: string; campaignId?: string; jobId?: string; source: AuxiliaryModelSource; reason: AuxiliaryFallbackReason;
   providerProfileId: string | null; storyProviderProfileId: string | null;

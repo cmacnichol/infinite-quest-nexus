@@ -11,8 +11,9 @@ It does this work now:
 - **Organize with AI** for a world character and for the Starting Character of a campaign
 - **Suggest a cast** for a world
 - **Character tracking** in new turns and in scans of earlier turns, unless the campaign [chooses otherwise](#character-tracking)
+- **Choice repair** in a Storyteller campaign: it writes new choices when you select Retry for a turn whose choices were not valid
 
-Your story model still writes the story. It also writes whole worlds with their characters, and reads the stories you import.
+Your story model still writes the story. It also writes whole worlds with their characters, and reads the stories you import. In a Game turn, it assesses the action, and checks the events and the scene as well. In tests, a small model overlooked events and gaps in the text that the story model found, and nothing would have shown you these mistakes.
 
 ## Create the profile
 
@@ -34,7 +35,9 @@ The profile has its own Base URL and API key. Nexus does not take them from your
 - **Each model gets one try at a picture prompt.** If both fail, Nexus uses the segment of the story itself, and the picture is still made.
 - **Automatic Flesh out sends one request only.** If the Auxiliary model received it and failed, the run fails. You can still use **Flesh out** on the character's page.
 
-The answers of both models pass the same checks. The campaign's costs record the model that did the work.
+- **A Storyteller turn keeps the model it was queued with,** also through a retry. A new choice or a new default counts from the next turn. If you change the address or the key of the profile, or turn it off, the story model repairs the choices of turns that already started.
+
+The answers of both models pass the same checks. The campaign's costs record the model that did the work. The [Story context preview](../chronicle/context-preview.md) names the model that repaired the choices of a turn.
 
 ## Choose for one campaign
 
@@ -76,6 +79,6 @@ Tracking reads each turn once, so it is often the largest part of the supporting
 ## Tips
 
 - Give the model enough context. Flesh out sends the character, the world and a part of the story. With a small **Context window**, or a large **Maximum output** that leaves little of it, the task goes to the story model.
-- If your server uses native text execution and the profile has **Require verified schema**, [verify the model](../../installation/provider-configuration.md#smoke-tests-for-lm-studio-and-openai-compatible-servers) for the operations `cast_draft`, `cast_suggestion`, `illustration_prompt_refinement`, `standalone_character`, `supporting_character` and `character_organizer`. Without a verification the task goes to the story model each time.
+- If your server uses native text execution and the profile has **Require verified schema**, [verify the model](../../installation/provider-configuration.md#smoke-tests-for-lm-studio-and-openai-compatible-servers) for the operations `cast_draft`, `cast_suggestion`, `illustration_prompt_refinement`, `standalone_character`, `supporting_character`, `character_organizer` and `choices`. Without a verification the task goes to the story model each time.
 - Keep a story text provider. A character proposal that Nexus writes in the background does not start without one, also when the Auxiliary model does the work.
 - To stop using it, disable the profile or delete it. To stop using it in one campaign, choose **Story model** there.

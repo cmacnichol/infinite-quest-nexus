@@ -3,8 +3,13 @@ import { z } from "zod";
 import { logger } from "../../packages/logger/src/index.js";
 import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
 import { AuthoringResponseError } from "../../services/runtime/src/authoring-response-adapter.js";
+import { auxiliaryTextExecutionSnapshotHash, auxiliaryTextExecutionSnapshotSchema } from "../../packages/contracts/src/auxiliary-text-execution.js";
+import { createAuxiliaryTurnPreparation } from "../../services/runtime/src/auxiliary-choice-repair.js";
 import { createAuxiliaryTextResolver, fitsTextExecution, runWithAuxiliary, UnusableAnswerError, type ResolvedAuxiliaryText } from "../../services/runtime/src/auxiliary-text.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
+import { openAiOutputSchemaVersions, type ProviderOutputSchemaOperationV2 } from "../../packages/contracts/src/provider-output-schema.js";
+import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
+import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 
 const ownerUserId = "11111111-1111-4111-8111-111111111111", campaignId = "22222222-2222-4222-8222-222222222222";
 const storyId = "33333333-3333-4333-8333-333333333333", auxiliaryId = "44444444-4444-4444-8444-444444444444", namedId = "55555555-5555-4555-8555-555555555555";
@@ -141,5 +146,63 @@ describe("a task on the Auxiliary model", () => {
     // A native plan keeps the profile's whole output limit free.
     expect(fitsTextExecution(model, request, true)).toBe(false);
     expect(fitsTextExecution({ ...model, contextWindowTokens: 3000 }, request)).toBe(false);
+  });
+});
+
+describe("the Auxiliary model of a Storyteller turn, chosen when the turn is queued", () => {
+  const scope = { ownerUserId, campaignId }, endpointIdentity = "e".repeat(64);
+  const execution = (changes: object = {}) => ({ id: auxiliaryId, providerRole: "auxiliary", providerType: "openai_compatible", model: "auxiliary-model", authorityRevision: "a".repeat(64), endpointIdentity, contextWindowTokens: 32_000, maxOutputTokens: 4000,
+    configuration: { textResponseFormatPolicy: "auto" }, baseUrl: "http://private-host.test", ...changes }) as unknown as RuntimeTextExecution;
+  function prepare(options: { auxiliary?: RuntimeTextExecution | null | Error; nativePlans?: boolean; ports?: object; capabilities?: object; timeoutMs?: number; style?: string } = {}) {
+    const query = vi.fn(async () => ({ rows: [{ story: storyId, style: options.style ?? "flexible_scene" }] })), answer = options.auxiliary === undefined ? execution() : options.auxiliary;
+    const resolveAuxiliaryText = vi.fn(async (_request: object) => { if (answer instanceof Error) throw answer; return { auxiliary: answer && { source: "campaign_auxiliary" as const, execution: answer }, story: async () => null }; });
+    const run = createAuxiliaryTurnPreparation({ query } as never, { resolveAuxiliaryText, ...(options.ports ? { authoringTextPlans: { ports: options.ports, responseFormatCapabilities: options.capabilities } } : {}) } as never, { nativePlans: options.nativePlans ?? false, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) });
+    return { resolveAuxiliaryText, run: () => run(scope) };
+  }
+  const unavailable = (reason: string) => ({ event: "auxiliary_model_unavailable", task: "choice_repair", source: "campaign_auxiliary", providerProfileId: auxiliaryId, campaignId, reason });
+
+  it("saves ids and revisions, but no address and no key, and asks with the campaign's story profile", async () => {
+    const p = prepare(), snapshot = await p.run();
+    expect(p.resolveAuxiliaryText).toHaveBeenCalledWith({ ...scope, storyProviderProfileId: storyId });
+    expect(auxiliaryTextExecutionSnapshotSchema.parse(snapshot)).toEqual({ version: 1, source: "campaign_auxiliary", providerProfileId: auxiliaryId, model: "auxiliary-model", authorityRevision: "a".repeat(64), endpointIdentity, route: null, snapshotHash: expect.any(String) });
+    expect(JSON.stringify(snapshot)).not.toContain("private-host"); expect(warn).not.toHaveBeenCalled();
+  });
+  it("refuses saved data that was changed", async () => {
+    const snapshot = (await prepare().run())!, changed = { ...snapshot, model: "another-model" };
+    expect(auxiliaryTextExecutionSnapshotSchema.safeParse(changed).success).toBe(false);
+    expect(auxiliaryTextExecutionSnapshotSchema.safeParse({ ...changed, snapshotHash: auxiliaryTextExecutionSnapshotHash(changed) }).success).toBe(true);
+  });
+  it("saves nothing without an Auxiliary model, and does not look for one in a Game", async () => {
+    expect(await prepare({ auxiliary: null }).run()).toBeUndefined();
+    for (const style of ["action_only", "flexible_action"]) { const game = prepare({ style }); expect(await game.run()).toBeUndefined(); expect(game.resolveAuxiliaryText).not.toHaveBeenCalled(); }
+    expect(warn).not.toHaveBeenCalled();
+  });
+  it("never holds up the turn: it logs a reason by ids only", async () => {
+    expect(await prepare({ auxiliary: new Error("private canary") }).run()).toBeUndefined();
+    expect(warn).toHaveBeenLastCalledWith({ event: "auxiliary_model_unavailable", task: "choice_repair", campaignId, reason: "not_prepared" });
+    const preset = execution({ providerType: "openrouter", textSelection: { kind: "openrouter_preset", slug: "small" }, configuration: {} });
+    expect(await prepare({ auxiliary: preset }).run()).toBeUndefined(); expect(warn).toHaveBeenLastCalledWith(unavailable("native_text_execution_unavailable"));
+    expect(await prepare({ auxiliary: preset, nativePlans: true }).run()).toBeUndefined(); expect(warn).toHaveBeenLastCalledWith(unavailable("native_text_execution_unavailable"));
+    const ports = { resolvePreset: async () => { throw new Error("private canary"); }, discoverModels: async () => [] };
+    expect(await prepare({ auxiliary: preset, nativePlans: true, ports }).run()).toBeUndefined(); expect(warn).toHaveBeenLastCalledWith(unavailable("not_prepared"));
+    const slow = { ...ports, resolvePreset: () => new Promise(() => undefined) };
+    expect(await prepare({ auxiliary: preset, nativePlans: true, ports: slow, timeoutMs: 5 }).run()).toBeUndefined(); expect(warn).toHaveBeenLastCalledWith(unavailable("not_prepared"));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
+  });
+  it("with Require verified schema, needs a verification for choices", async () => {
+    const configuration = { textResponseFormatPolicy: "required" }, model = "gpt-5.4";
+    const verified = (...operations: ProviderOutputSchemaOperationV2[]) => createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-12-15T00:00:00Z"), records: operations.map((operation) => {
+      const schema = openAiOutputSchemaVersions(operation)[0]!;
+      return { version: 2, providerType: "openai", endpointIdentity, model, routeConfigHash: capabilityRouteConfigHash(configuration), adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming: false,
+        verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects };
+    }) });
+    const auxiliary = execution({ providerType: "openai", model, configuration, executionRevision: "b".repeat(64), name: "Small", temperature: 0, requestTimeoutMs: 30_000 });
+    const ports = { resolvePreset: async () => { throw new Error("Unexpected preset."); }, discoverModels: async ({ modelIds }: { modelIds: string[] }) => modelIds.map((id) => ({ id, contextWindowTokens: 16_000, maxOutputTokens: 2000 })) };
+    const snapshot = await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("choices") }).run();
+    expect(Object.keys(snapshot!.route!.responseContracts.contracts)).toEqual(["choices:nonstream"]);
+    expect(snapshot!.route).toMatchObject({ providerType: "openai", effectiveContextWindowTokens: 16_000, effectiveOutputTokens: 2000 });
+    expect(warn).not.toHaveBeenCalled();
+    expect(await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("cast_draft") }).run()).toBeUndefined();
+    expect(warn).toHaveBeenLastCalledWith(unavailable("schema_not_verified"));
   });
 });

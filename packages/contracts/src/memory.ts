@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { auxiliaryChoiceRepairSchema } from "./auxiliary-text-execution.js";
 import { campaignRuntimeStateContentSchema } from "./generation.js";
 import { castBoundarySchema } from "./campaign-cast.js";
 
@@ -391,7 +392,9 @@ export const storyContextPreviewSchema = z.object({
       comparison: z.enum(["adjacent_append", "route_changed", "model_changed", "replacement", "retry_or_repair", "worker_recovery", "unavailable"]),
       elapsedSeconds: tokens,
       firstChange: z.union([storySectionSchema, z.enum(["system", "direction_or_instructions", "identical_prompt"])]).nullable()
-    }).strict()
+    }).strict(),
+    /** The model that repaired the choices of this turn. Null: nobody had to. `auxiliary`: what came of asking the Auxiliary model. */
+    choiceRepair: z.object({ model: z.string().max(512), auxiliary: auxiliaryChoiceRepairSchema.nullable() }).strict().nullable().default(null)
   }).strict().nullable()
 }).strict();
 export type StoryContextPreview = z.infer<typeof storyContextPreviewSchema>;
