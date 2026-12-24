@@ -2076,9 +2076,9 @@ function durableReviewFixture(stage: WorldCreationState["stage"] = "mechanics", 
   const save = vi.fn(async (_id: string, input: import("../../packages/contracts/src/authoring.js").AuthoringReview) => {
     server = { ...server, revision: server.revision + 1, reviewedContent: input.content } as typeof server; return server;
   });
-  const load = vi.fn(async () => server);
-  const mounted = mountWorldCreationPage(root, { initialState: { ...createWorldCreationState(), method: "ai", stage, furthestStageIndex: 6, draft: generatedPreview.content }, authoringJobsApi: { loadAuthoringCapabilities: vi.fn().mockResolvedValue({ enabled: true, supportedKinds: ["world_concept"] }), loadAuthoringJob: load, saveAuthoringReview: save } as never, ...extras });
-  return { ...fixture, mounted, save, load, getServer: () => server, setServer: (next: typeof server) => { server = next; } };
+  const load = vi.fn(async () => server), retry = vi.fn(async () => server);
+  const mounted = mountWorldCreationPage(root, { initialState: { ...createWorldCreationState(), method: "ai", stage, furthestStageIndex: 6, draft: generatedPreview.content }, authoringJobsApi: { loadAuthoringCapabilities: vi.fn().mockResolvedValue({ enabled: true, supportedKinds: ["world_concept"] }), listAuthoringJobs: async () => ({ jobs: [server] }), loadAuthoringJob: load, saveAuthoringReview: save, retryAuthoringStage: retry } as never, ...extras });
+  return { ...fixture, mounted, save, load, retry, getServer: () => server, setServer: (next: typeof server) => { server = next; } };
 }
 
 it("tells why a saved world stopped, beside its Retry button", async () => {
@@ -2107,6 +2107,56 @@ it("tells why a saved world stopped, beside its Retry button", async () => {
     await show("failed", stopped("world", "authoring_provider_timeout", [], { status: "failed" }));
     expect(status.textContent).toMatch(/^Proposal world-job is failed .*took too long to answer\. Start a new proposal\.$/u);
     expect(retries()).toEqual([]);
+  } finally { mounted.dispose(); vi.useRealTimers(); }
+});
+
+it("keeps the buttons of a saved world, and the focus on them, while polls bring nothing new", async () => {
+  vi.useFakeTimers(); const { document, window, mounted, retry, getServer, setServer } = durableReviewFixture("foundation");
+  const section = document.querySelector<HTMLElement>("[data-authoring-resume]")!, heading = section.querySelector("h2");
+  const stopped = (key: string) => ({ id: `${key}-1`, key, generation: 1, status: "recoverable", attemptCount: 1 });
+  const show = async (status: string, ...stages: object[]) => {
+    setServer({ ...getServer(), revision: getServer().revision + 1, status, stages } as never);
+    await vi.advanceTimersByTimeAsync(1_500);
+  };
+  const retries = () => [...section.querySelectorAll<HTMLButtonElement>('[data-action="retry-authoring-stage"]')];
+  const labels = () => retries().map((item) => `${item.textContent} (${item.dataset.stageId})`);
+  const cancel = section.querySelector<HTMLButtonElement>('[data-action="cancel-authoring"]')!;
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    section.querySelector<HTMLElement>('[data-action="resume-authoring"]')!.click();
+    await show("recoverable", stopped("character:bo"), stopped("character:cy"));
+    const button = retries()[0]!; button.focus();
+    // The section is read aloud when something is put in it, and the page asks for the job every second.
+    const written: string[] = [], observer = new window.MutationObserver((records) => {
+      // Linkedom reports attributes too.
+      for (const { type, target } of records) if (type === "childList") written.push(target.textContent ?? "");
+    });
+    observer.observe(section as never, { childList: true, subtree: true });
+    await vi.advanceTimersByTimeAsync(3_000);
+    observer.disconnect();
+    expect(written).toEqual([]);
+    expect(retries()[0] === button && document.activeElement === button).toBe(true);
+
+    await show("recoverable", stopped("character:ann"), stopped("character:bo"));
+    expect(labels()).toEqual(["Retry character:ann (character:ann-1)", "Retry character:bo (character:bo-1)"]);
+    expect(retries()[1] === button && document.activeElement === button).toBe(true);
+
+    const answer = deferred<ReturnType<typeof getServer>>(); retry.mockReturnValueOnce(answer.promise);
+    button.click();
+    expect(retry).toHaveBeenCalledWith("world-job", { stageId: "character:bo-1", expectedRevision: getServer().revision }, expect.any(AbortSignal));
+    expect([...retries(), cancel].map((item) => item.disabled)).toEqual([true, true, true]);
+    // A browser takes the focus from a button that is switched off.
+    expect(document.activeElement === heading).toBe(true);
+    setServer({ ...getServer(), revision: getServer().revision + 1, status: "running", stages: [stopped("character:ann"), stopped("character:bo"), { ...stopped("character:bo"), id: "character:bo-2", generation: 2, status: "queued" }] } as never);
+    answer.resolve(getServer()); await vi.advanceTimersByTimeAsync(0);
+    expect(labels()).toEqual(["Retry character:ann (character:ann-1)"]);
+    expect([...retries(), cancel].map((item) => item.disabled)).toEqual([false, false]);
+    expect(document.activeElement === heading).toBe(true);
+
+    cancel.focus();
+    await show("cancelled");
+    expect(cancel.hidden).toBe(true);
+    expect(document.activeElement === heading).toBe(true);
   } finally { mounted.dispose(); vi.useRealTimers(); }
 });
 

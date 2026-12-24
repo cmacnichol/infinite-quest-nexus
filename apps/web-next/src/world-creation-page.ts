@@ -16,6 +16,7 @@ import {
   type WorldGenerationPreviewResponse,
   type WorldGenerationProgressResponse
 } from "./world-creation-api";
+import { showAuthoringCommands } from "./authoring-commands";
 import { authoringFailureText, stoppedJobText, stoppedStages } from "./authoring-errors";
 import {
   addCreationCollectionItem,
@@ -67,6 +68,7 @@ import {
 } from "./character-workspace-session.js";
 import type { MountedPage } from "./world-library-page";
 import { openImageLibrary } from "./characters/image-library.js";
+import { keepFocus } from "./characters/keep-focus.js";
 import { confirmAction } from "./ui/confirm-dialog.js";
 import { createButton, createField, createRadioGroup, FIELD_SELECTOR, setFieldError, setRadioOption, type ButtonControl, type ButtonKind, type FieldControl, type SelectControl } from "./ui/controls.js";
 import { createJsonEditor } from "./worlds/json-editor.js";
@@ -409,32 +411,29 @@ export function mountWorldCreationPage(
     if (disposed) return;
     const snapshot = authoringSession?.state();
     if (!snapshot) return;
+    // This section is read aloud when something is put in it, so what is the same as at the last poll is not written again.
+    const listed = `${snapshot.jobId} · ${snapshot.job.status.replaceAll("_", " ")}`;
     authoringResume.querySelectorAll<HTMLElement>('[data-action="select-authoring-job"]').forEach((choice) => {
-      if (choice.dataset.jobId === snapshot.jobId) choice.textContent = `${snapshot.jobId} · ${snapshot.job.status.replaceAll("_", " ")}`;
+      if (choice.dataset.jobId === snapshot.jobId && choice.textContent !== listed) choice.textContent = listed;
     });
     const reason = stoppedJobText(snapshot.job);
     const status = snapshot.unavailable ? "This proposal is unavailable or expired. Your local draft is preserved." : snapshot.saveState === "conflict"
       ? "A proposal changed in another tab. Reload or compare before saving."
       : `Proposal ${snapshot.jobId} is ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}.${reason ? ` ${reason}` : ""}`;
-    // The same text is not written again: it would be read aloud at every poll.
     if (authoringResumeStatus.textContent !== status) authoringResumeStatus.textContent = status;
+    const restoreFocus = keepFocus(authoringResume);
     const terminal = snapshot.unavailable || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status);
     adoptResult.hidden = terminal || (!snapshot.pendingGeneratedResult && !authoringSession?.currentCandidate());
     compareResult.hidden = terminal || (!snapshot.pendingGeneratedResult && snapshot.saveState !== "conflict");
     reloadReview.hidden = terminal || snapshot.saveState !== "conflict";
-    authoringStageActions.replaceChildren(...(terminal ? [] : stoppedStages(snapshot.job)).map((stage) => {
-      const retry = button("retry-authoring-stage", `Retry ${stage.key}`);
-      retry.dataset.stageId = stage.id;
-      retry.disabled = snapshot.commandPending;
-      return retry;
-    }));
-    if (authoringApply && !createdWorld) {
-      const retryApply = button("retry-authoring-apply", "Retry world apply");
-      retryApply.disabled = creationController !== null;
-      authoringStageActions.append(retryApply);
-    }
+    showAuthoringCommands(authoringStageActions, [
+      ...(terminal ? [] : stoppedStages(snapshot.job)).map(({ id, key }) =>
+        ({ action: "retry-authoring-stage", label: `Retry ${key}`, stageId: id, disabled: snapshot.commandPending })),
+      ...(authoringApply && !createdWorld ? [{ action: "retry-authoring-apply", label: "Retry world apply", disabled: creationController !== null }] : [])
+    ]);
     cancelProposal.hidden = terminal || ["queued", "running", "awaiting_review", "recoverable", "cancel_requested"].includes(snapshot.job.status) === false;
     cancelProposal.disabled = snapshot.commandPending;
+    restoreFocus();
   }
 
   function syncAuthoredDraft(): void {

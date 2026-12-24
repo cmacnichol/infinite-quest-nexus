@@ -124,6 +124,32 @@ test("world resume survives refresh and lost storage, reviews partial results an
   await expect(page.getByRole("button", { name: "Review available results" })).toBeHidden();
 });
 
+for (const [name, path, id] of [["world", "/app/worlds/new", "world-job"], ["character", "/app/characters/lost", "character-job"]] as const) {
+  test(`the keyboard focus stays on Retry of a stopped ${name} while the page asks for it, and goes to the heading after Retry`, async ({ page, context }, testInfo) => {
+    const job = id === "world-job" ? worldJob() : characterJob();
+    if (job.kind === "character") { delete job.result; job.status = job.stages[0]!.status = "recoverable"; }
+    await fixture(context, [job]); const errors = health(page);
+    let polls = 0; page.on("response", response => { if (response.request().method() === "GET" && response.url().endsWith(`/jobs/${id}`)) polls += 1; });
+    await page.goto(`${base}${path}?authoringJob=${id}`);
+    if (job.kind === "character") await page.getByRole("button", { name: "Restore parent draft", exact: true }).click();
+    const retry = page.getByRole("button", { name: "Retry character:hero", exact: true }), heading = page.getByRole("heading", { name: "Resume AI Assist", exact: true });
+    await page.getByRole("button", { name: "Cancel proposal", exact: true }).focus();
+    await page.keyboard.press("Shift+Tab");
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const seen = polls; await expect.poll(() => polls, { timeout: 10_000 }).toBeGreaterThanOrEqual(seen + 3);
+      await expect(retry).toBeFocused();
+      await captureEvidence(page, { path: testInfo.outputPath(`${name}-retry-focus-${width}.png`) });
+    }
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(new RegExp(`^Proposal ${id}.* running`, "u"))).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(heading).toBeFocused();
+    await captureEvidence(page, { path: testInfo.outputPath(`${name}-after-retry-390.png`) });
+    expect(errors).toEqual([]);
+  });
+}
+
 test("late world results preserve human edits and stage, compare real candidates, cancel stops results", async ({ page, context }, testInfo) => {
   const initial = worldJob(); delete initial.result; initial.status = "running";
   const server = await fixture(context, [initial]); const errors = health(page);

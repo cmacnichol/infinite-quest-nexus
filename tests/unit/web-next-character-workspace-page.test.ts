@@ -878,6 +878,53 @@ describe("durable character recovery", () => {
     } finally { mounted.dispose(); }
   });
 
+  it("keeps the buttons of a saved character, and the focus on them, while polls bring nothing new", async () => {
+    vi.useFakeTimers();
+    const { root, document } = fixture(); const active = session();
+    active.origin = "world-creation"; active.parentRoute = "/app/worlds/new"; active.expectedWorldRevision = null;
+    const stage = { id: "hero-1", key: "character:hero", generation: 1, status: "recoverable", attemptCount: 1 };
+    const { result: _result, ...stopped } = durableJob();
+    let server: object = { ...stopped, status: "recoverable", stages: [stage] };
+    const answer = deferred<object>(), retry = vi.fn(() => answer.promise);
+    const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(active), navigate: vi.fn(), resumeJobId: "character-job", authoringJobsApi: {
+      loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), loadAuthoringJob: async () => server, retryAuthoringStage: retry
+    } as never });
+    const panel = document.querySelector<HTMLElement>("[data-character-authoring-resume]")!, heading = panel.querySelector("h2");
+    const buttons = () => [...panel.querySelectorAll<HTMLButtonElement>("[data-character-job-controls] > *")];
+    const shown = () => buttons().map((item) => `${item.textContent}${item.disabled ? " (off)" : ""}`);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(shown()).toEqual(["Retry character:hero", "Cancel proposal"]);
+      const [button, cancel] = buttons(); button!.focus();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(buttons()[0] === button && buttons()[1] === cancel && document.activeElement === button).toBe(true);
+
+      server = { ...server, revision: 3, result: generatedCharacter };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(shown()).toEqual(["Review available results", "Retry character:hero", "Cancel proposal"]);
+      expect(buttons()[1] === button && document.activeElement === button).toBe(true);
+
+      button!.click();
+      expect(retry).toHaveBeenCalledWith("character-job", { stageId: "hero-1", expectedRevision: 3 }, expect.any(AbortSignal));
+      expect(shown()).toEqual(["Review available results (off)", "Retry character:hero (off)", "Cancel proposal (off)"]);
+      // A browser takes the focus from a button that is switched off.
+      expect(document.activeElement === heading).toBe(true);
+      server = { ...server, revision: 4, status: "running", stages: [stage, { ...stage, id: "hero-2", generation: 2, status: "queued" }] };
+      answer.resolve(server); await vi.advanceTimersByTimeAsync(0);
+      expect(shown()).toEqual(["Review available results", "Cancel proposal"]);
+      expect(document.activeElement === heading).toBe(true);
+
+      server = { ...server, revision: 5, status: "recoverable", stages: [stage, { ...stage, id: "hero-2", generation: 2 }] };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(buttons()[1]!.dataset.stageId).toBe("hero-2");
+      cancel!.focus();
+      server = { ...server, revision: 6, status: "cancelled" };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(shown()).toEqual([]);
+      expect(document.activeElement === heading).toBe(true);
+    } finally { mounted.dispose(); vi.useRealTimers(); }
+  });
+
   it("offers explicit parent restoration before mounting a lost local character session", async () => {
     const { root, document } = fixture();
     const mounted = mountCharacterWorkspacePage(root, "lost", { sessionStore: store(null), resumeJobId: "character-job", authoringJobsApi: {
