@@ -320,6 +320,14 @@ describe("scores and tables", () => {
     expect([turns(3, 800), turns(3, 880), turns(2, 500)].map((compared) => suggest([], compared)[0]!.suggestion)).toEqual(["move", "keep", "look closer"]);
   });
 
+  it("adds the parts of a split turn run by run, and leaves out a run that is not complete", () => {
+    const parts = (step: string, times: number[]) => times.map((ms, run) => sample({ step, run, ms }));
+    const samples = [...parts("turn, complete", [1_500, 1_500, 1_500, 9_000]), ...parts("turn, without follow-ups", [100, 1_000, 1_000, 9_000]), ...parts("follow-ups, separate", [1_000, 100, 1_000])];
+    const compared = compareTurns([...samples, sample({ step: "follow-ups, separate", run: 3, ms: 9_000, outcome: "invalid" })]);
+    expect(compared).toMatchObject([{ form: "follow-ups", runs: 3, wholeTurnMs: 1_500, splitTurnMs: 1_100, textReadyMs: 1_000 }]);
+    expect(suggest([], compared)[0]!.suggestion).toBe("move");
+  });
+
   it("compares no turn when a part of it is missing", () => { expect(compareTurns([sample({ step: "turn, complete" })])).toEqual([]); });
   it("lines up the columns", () => { expect(formatTable([["Task", "Model", "Time"], ["a", "small", "10.0 s"]])).toBe("Task  Model    Time\n----  -----  ------\na     small  10.0 s"); });
 });

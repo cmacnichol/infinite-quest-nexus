@@ -223,18 +223,25 @@ export function summarize(samples: readonly Sample[]): SummaryRow[] {
 }
 
 export type TurnComparison = { form: "follow-ups" | "follow-ups and notes"; runs: number; wholeTurnMs: number; splitTurnMs: number; differenceMs: number; differencePercent: number; textReadyMs: number; wholeTurnWords: number; splitTurnWords: number };
-/** A split turn takes the time of its parts one after another. `textReadyMs` is the first part alone: then the player can read. */
+/**
+ * A split turn takes the time of its parts one after another. The parts of one run are added before the median is taken, and a run counts only when
+ * each part and the turn written at once gave a valid answer. `textReadyMs` is the first part alone: then the player can read.
+ */
 export function compareTurns(samples: readonly Sample[]): TurnComparison[] {
   const usable = samples.filter((sample) => sample.mode === "idle" && sample.outcome === "valid");
-  const time = (step: string) => median(usable.filter((sample) => sample.step === step).map((sample) => sample.ms));
-  const written = (step: string) => median(usable.filter((sample) => sample.step === step).flatMap((sample) => sample.measures.narrationWords ?? [])) ?? 0;
   const forms = [["follow-ups", TURN_WITHOUT_FOLLOW_UPS, [SEPARATE_FOLLOW_UPS]], ["follow-ups and notes", NARRATION_ONLY, [SEPARATE_FOLLOW_UPS, SEPARATE_NOTES]]] as const;
   return forms.flatMap(([form, text, rest]) => {
-    const whole = time(WHOLE_TURN), textReady = time(text), others = rest.map(time);
-    if (whole === null || textReady === null || others.some((value) => value === null)) return [];
-    const split = textReady + others.reduce<number>((total, value) => total + value!, 0);
-    return [{ form, runs: Math.min(...[WHOLE_TURN, text, ...rest].map((step) => usable.filter((sample) => sample.step === step).length)), wholeTurnMs: Math.round(whole), splitTurnMs: Math.round(split), differenceMs: Math.round(split - whole),
-      differencePercent: Math.round((split - whole) / whole * 100), textReadyMs: Math.round(textReady), wholeTurnWords: written(WHOLE_TURN), splitTurnWords: written(text) }];
+    const runs = [...new Set(usable.map((sample) => sample.run))].flatMap((run) => {
+      const find = (step: string) => usable.find((sample) => sample.run === run && sample.step === step);
+      const whole = find(WHOLE_TURN), first = find(text), others = rest.map(find);
+      if (!whole || !first || others.some((sample) => !sample)) return [];
+      return [{ whole, first, splitMs: others.reduce((total, sample) => total + sample!.ms, first.ms) }];
+    });
+    if (!runs.length) return [];
+    const middle = (value: (run: (typeof runs)[number]) => number) => median(runs.map(value))!, words = (sample: Sample) => sample.measures.narrationWords ?? 0;
+    const whole = middle((run) => run.whole.ms), split = middle((run) => run.splitMs);
+    return [{ form, runs: runs.length, wholeTurnMs: Math.round(whole), splitTurnMs: Math.round(split), differenceMs: Math.round(split - whole), differencePercent: Math.round((split - whole) / whole * 100),
+      textReadyMs: Math.round(middle((run) => run.first.ms)), wholeTurnWords: middle((run) => words(run.whole)), splitTurnWords: middle((run) => words(run.first)) }];
   });
 }
 
