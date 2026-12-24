@@ -38,12 +38,22 @@ const STOP_TEXTS: Partial<Record<AuthoringFailure["code"], StopText>> = {
   source_review_conflict: { reason: "The saved fact selections are no longer valid.", retry: "Start a new proposal." }
 };
 
-/** Two steps of a story import stop before anything is sent, and a shorter text does not help them. */
-function sourceStepTooLong(key: string): StopText | undefined {
+const MORE_ROOM = "Start a new proposal with a text model that has a larger context window, or lower Maximum output in the provider profile first.";
+
+/** The steps that a shorter text does not help, or that hold more than what the player wrote. `ofWorld`: the job writes a world. */
+function stepTooLong(key: string, ofWorld: boolean): StopText | undefined {
   if (key === "source:plan") {
     // Not even the instructions fit. A long story stops with `source_requires_larger_context` instead.
-    const advice = "Start a new proposal with a text model that has a larger context window, or lower Maximum output in the provider profile first.";
-    return { reason: "The text model does not have enough room for a story import.", retry: advice, renew: advice };
+    return { reason: "The text model does not have enough room for a story import.", retry: MORE_ROOM, renew: MORE_ROOM };
+  }
+  if (key.startsWith("character:") && ofWorld) {
+    // The request holds the generated world, and not the concept that the player wrote. The job keeps what is finished.
+    return { reason: "The generated world is too long for the text model to write its characters.",
+      retry: `${MORE_ROOM} To use what is finished instead, choose Review available results.`, renew: MORE_ROOM };
+  }
+  if (key.startsWith("character:")) {
+    const advice = "Start a new proposal with a shorter description, or with a text model that has a larger context window.";
+    return { reason: "The description of the character and the details of the world are together too long for the text model.", retry: advice, renew: advice };
   }
   if (key === "source:synthesis" || key.startsWith("source:character:")) {
     return {
@@ -60,14 +70,14 @@ function sourceStepTooLong(key: string): StopText | undefined {
  * help, because native text plans store a timeout as not retryable. `stage` can name the wrong work: a story import that
  * used up its tries is stored as a character.
  */
-function stopText(key: string, stored: AuthoringFailure, ended: boolean): string {
+function stopText(key: string, stored: AuthoringFailure, ended: boolean, ofWorld: boolean): string {
   const failure = projectAuthoringFailure(stored), issue = failure.issues[0];
   const { reason, retry = "Choose Retry to try again.", renew = "Start a new proposal." }: StopText =
     failure.issues.some(({ code }) => code === "model_unverified")
       ? { reason: authoringIssueMessage("", "model_unverified"), retry: "Then choose Retry.", renew: "Then start a new proposal." }
       : failure.code === "invalid_authoring_output" && issue
         ? { reason: `The answer of the text model could not be used. ${issue.message}` }
-        : (failure.code === "authoring_context_exceeded" ? sourceStepTooLong(key) : undefined)
+        : (failure.code === "authoring_context_exceeded" ? stepTooLong(key, ofWorld) : undefined)
           ?? STOP_TEXTS[failure.code] ?? { reason: "This step did not finish." };
   return `${reason} ${ended ? renew : retry}`;
 }
@@ -76,10 +86,10 @@ function stopText(key: string, stored: AuthoringFailure, ended: boolean): string
 export function stoppedJobText(job: Pick<AuthoringJobView, "status" | "stages">): string | null {
   // A job that was cancelled or applied keeps its failed steps, but nobody waits for them any more.
   if (["cancelled", "applied", "expired"].includes(job.status)) return null;
-  const steps = new Map<string, string[]>();
+  const steps = new Map<string, string[]>(), ofWorld = job.stages.some(({ key }) => key === "world");
   for (const { key, failure } of stoppedStages(job)) {
     if (!failure) continue;
-    const text = stopText(key, failure, job.status === "failed");
+    const text = stopText(key, failure, job.status === "failed", ofWorld);
     steps.set(text, [...steps.get(text) ?? [], key]);
   }
   if (!steps.size) return null;
