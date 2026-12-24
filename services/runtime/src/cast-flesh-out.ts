@@ -7,7 +7,7 @@ import { projectCastFictionText } from "../../../packages/domain/src/character-f
 import { checkFleshOutProposal, fleshOutEligiblePaths, fleshOutMissingPaths, fleshOutProfile, profileValue } from "../../../packages/domain/src/cast-flesh-out.js";
 import { extractJsonObject } from "../../../packages/story-engine/src/output.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
-import { prepareDirectAuthoringTextExecution, UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
+import { prepareDirectAuthoringWork, UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 import { AuthoringResponseError, runAuthoringResponse } from "./authoring-response-adapter.js";
 import { assertFitsAuxiliary, auxiliaryFallbackReason, runWithAuxiliary, UnusableAnswerError, type AuxiliaryTextSource } from "./auxiliary-text.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
@@ -169,9 +169,9 @@ type FleshOutRequest = { scope: CastScope; context: CastFleshOutContext; directi
   /** The older route shows story values only, so asking again for the other fields would be of no use. */ storyOnly?: boolean;
   single?: { scopeId: string; auxiliaryModelChoice?: AuxiliaryModelChoice | null; beforeDispatch(provider: { providerProfileId: string; model: string }): Promise<void> } };
 
-async function runCastFleshOut(input: FleshOutRequest, provider: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<FleshOutAnswer> {
+async function runCastFleshOut(input: FleshOutRequest, execution: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<FleshOutAnswer> {
   const { scope, context, providers, single } = input;
-  const prepared = await prepareDirectAuthoringTextExecution({ ownerUserId: scope.ownerUserId, execution: provider, ...(providers.authoringTextPlans ? { options: providers.authoringTextPlans } : {}),
+  const { prepared, provider } = await prepareDirectAuthoringWork({ ownerUserId: scope.ownerUserId, execution, ...(providers.authoringTextPlans ? { options: providers.authoringTextPlans } : {}),
     operationPrompts: { castDraft: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, castDraftRepair: CAST_FLESH_OUT_SYSTEM_PROMPT_V2 },
     campaign: { campaignId: scope.campaignId, operation: "cast_flesh_out" }, ...(single ? { singleDispatchScopeId: single.scopeId } : {}) });
   if (source !== "story") assertFitsAuxiliary(provider, { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, input: JSON.stringify(buildCastFleshOutInput(context, input.direction)), maxOutputTokens: MAX_OUTPUT_TOKENS }, prepared !== null);

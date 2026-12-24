@@ -54,7 +54,7 @@ import type { ProviderResponseFormatCapabilities } from "./provider-response-for
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import { resolveTextExecutionPlans, type TextExecutionPlanDiscoveryPorts } from "./provider-preset-resolution.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
-import { resolveEffectiveTextExecutionOverrides } from "./text-execution-overrides.js";
+import { resolveEffectiveTextExecutionOverrides, withTextExecutionOverrides } from "./text-execution-overrides.js";
 import { acceptsResponseContracts, acceptsResponseContractsV1, textProviderCapabilities } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 export type PreparedTextExecutionOperation = ResponseContractOperationV2 | AuthoringTextOperation
@@ -482,6 +482,22 @@ export async function prepareDirectAuthoringTextExecution(input: DirectAuthoring
     operations: Object.keys(input.operationPrompts).map(operation => directAuthoringTextOperationV2Schema.parse(operation)),
     ...(options.responseFormatCapabilities === undefined ? {} : { capabilities: options.responseFormatCapabilities })
   }, () => prepareNativeDirectExecution(input, options, selection));
+}
+
+/**
+ * For a caller that sends the work: its prepared route, or null and the `provider` for plain JSON. That provider has the
+ * request overrides, so use it in place of `execution` for limits and requests.
+ */
+export async function prepareDirectAuthoringWork(input: DirectAuthoringPreparation): Promise<Readonly<{
+  prepared: PreparedDirectAuthoringTextExecution | null;
+  provider: RuntimeTextExecution;
+}>> {
+  const prepared = await prepareDirectAuthoringTextExecution(input);
+  if (prepared || input.options?.nativePresetPlansEnabled !== true) return { prepared, provider: input.execution };
+  return { prepared, provider: withTextExecutionOverrides(input.execution, {
+    ...(input.selectionOverride === undefined ? {} : { selection: input.selectionOverride }),
+    ...(input.textExecutionOverrides === undefined ? {} : { requestOverrides: input.textExecutionOverrides })
+  }) };
 }
 
 async function prepareNativeDirectExecution(

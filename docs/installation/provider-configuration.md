@@ -63,6 +63,8 @@ For **OpenAI-compatible → Story text**, new profiles start with **Modern** and
 
 **Override Chat fields** changes individual fields. Turn off **Request JSON object for Legacy JSON** for servers that need a prompt-only JSON request. Changing these fields can invalidate schema verification. For the API, use `configuration.chatCompletions` with a required `preset` of `modern` or `legacy`. Optional overrides are `tokenLimitField`, `instructionRole`, and the booleans `sampling`, `streamUsageOption` and `jsonObject`.
 
+Request overrides are saved through the API only, as `configuration.textExecutionOverrides` on a text profile: `parameters`, such as `temperature`, `max_tokens` and `top_p`, and `conservativeContextWindowTokens`. They count while native text execution is on. A prepared route uses all of them. Plain JSON uses the output limit, the temperature and the context window, in turns and in the work outside turns; it does not send the other sampling parameters. An override never raises a limit of the profile, and the **Modern** preset sends a temperature only with `sampling` on.
+
 Apply migration `0163_compatible_chat_settings` before enabling these profiles. Drain revision 5 jobs before rolling back the worker. Retain the migration while saved plans contain Chat settings.
 
 ## Structured output policy for Story text

@@ -6,7 +6,7 @@ import { isNewSceneName } from "../../../packages/domain/src/cast-scene.js";
 import { extractJsonObject } from "../../../packages/story-engine/src/output.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { runAuthoringResponse } from "./authoring-response-adapter.js";
-import { prepareDirectAuthoringTextExecution } from "./authoring-text-execution-preparation.js";
+import { prepareDirectAuthoringWork } from "./authoring-text-execution-preparation.js";
 import { assertFitsAuxiliary, runWithAuxiliary, UnusableAnswerError, type AuxiliaryTextSource } from "./auxiliary-text.js";
 import { castSuggestionFailure, fleshOutWorld, shrinkFleshOutScene, type CastTextProviders } from "./cast-flesh-out.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
@@ -40,8 +40,8 @@ export function readSceneSuggestions(context: Pick<CastSceneContext, "knownNames
 export function createSceneSuggestions(repository: Pick<CampaignCastWritePort, "sceneContext">, providers?: CastTextProviders) {
   const systemPrompt = CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1;
   /** The whole process on one model: the request, one repair, and the names that are left. */
-  async function suggest(scope: CastScope, context: CastSceneContext, direction: string | undefined, provider: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<SceneSuggestion[]> {
-    const prepared = await prepareDirectAuthoringTextExecution({ ownerUserId: scope.ownerUserId, execution: provider, ...(providers?.authoringTextPlans ? { options: providers.authoringTextPlans } : {}),
+  async function suggest(scope: CastScope, context: CastSceneContext, direction: string | undefined, execution: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<SceneSuggestion[]> {
+    const { prepared, provider } = await prepareDirectAuthoringWork({ ownerUserId: scope.ownerUserId, execution, ...(providers?.authoringTextPlans ? { options: providers.authoringTextPlans } : {}),
       operationPrompts: { castSuggestion: systemPrompt, castSuggestionRepair: systemPrompt }, campaign: { campaignId: scope.campaignId, operation: "cast_scene_suggestion" } });
     if (source !== "story") assertFitsAuxiliary(provider, { systemPrompt, input: JSON.stringify(buildSceneSuggestionInput(context, direction)), maxOutputTokens: MAX_OUTPUT_TOKENS }, prepared !== null);
     const available = Number.isFinite(provider.contextWindowTokens) ? Math.max(0, Math.floor(provider.contextWindowTokens * 0.9) - Math.min(provider.maxOutputTokens, MAX_OUTPUT_TOKENS)) : Number.POSITIVE_INFINITY;
