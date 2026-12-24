@@ -793,11 +793,11 @@ To remove the migrations as well, run the down migrations. `0172` refuses while 
 
 ## Picture prompts and Structured output rollout
 
-With `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true`, picture prompts now follow the **Structured output** setting of the provider profile, as other work outside turns does. Before, a model without a verification never wrote one, and the passage itself was the prompt. With `false` nothing changes. This needs no migration.
+With `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true`, a story model without a verification now also writes the picture prompts of passages that are queued while the story streams, and those of pictures that you make again. Before, the passage itself was the prompt there, whatever the profile's **Structured output** said. With `false` nothing changes. This needs no migration.
 
-- **More text requests.** With **Legacy JSON**, or **Use schema when verified** without a verification, the model now writes each picture prompt. That is one text request for each passage of a turn. To avoid it in a campaign, choose **The text of the segment** under **Picture prompt**.
-- **Legacy JSON always sends plain JSON,** also to a verified model, which got a schema before. Choose **Use schema when verified** to keep the schema. **Require verified schema** and OpenRouter presets work as before.
-- **What is queued stays as it is.** A prompt that was queued without a route uses the passage itself. So do all pictures of a turn that began to stream its pictures before the upgrade. Make the pictures of the turn again to get written prompts.
-- **Stop the old workers first,** and do not run both versions at the same time.
+- **More text requests.** With **Legacy JSON**, or **Use schema when verified** without a verification, that is one text request for each of these passages. To avoid it in a campaign, choose **The text of the segment** under **Picture prompt**.
+- **Legacy JSON always sends plain JSON,** also to a verified model, which got a schema for these passages before. Choose **Use schema when verified** to keep the schema.
+- **Require verified schema and OpenRouter presets work as before.** That includes [two cases that do not follow the setting yet](../installation/provider-configuration.md#structured-output-policy-for-story-text).
+- **What is queued stays as it is.** A prompt that was queued without a route uses the passage itself. Make the pictures of the turn again to get written prompts.
 
-**Rollback.** Let the turns that are being written finish before you start an older version. An older worker sends the plain JSON prompts that are queued, and it finishes accepted turns. But if it takes over a turn that already has such prompts, it saves another choice for that turn. The database then refuses every update of these prompts. The worker log has `illustration child must copy the generation text execution snapshot`, and no other picture prompt is written, because the worker always takes the oldest one first.
+**Rollback.** An older worker sends the plain JSON prompts that are queued, and it goes on with turns that already have some. New passages of a streamed turn use the passage itself again.
