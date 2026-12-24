@@ -590,7 +590,9 @@ const systemCampaignRecordSchema = z.object({
     characterMatching: characterMatchingSettingSchema.nullable().optional(),
     nonCharacterRules: nonCharacterRulesSchema.optional(),
     // Written only when the campaign names a tracking provider.
-    characterTrackingProviderProfileId: z.string().uuid().optional()
+    characterTrackingProviderProfileId: z.string().uuid().optional(),
+    // Written only when the campaign names no tracking provider and does not use the default either.
+    characterTrackingProviderChoice: z.literal("story").optional()
   }).strict().optional(),
   // Written only when the campaign does not use the default Auxiliary model, so other records keep their bytes.
   auxiliaryModelChoice: z.union([z.literal("story"), z.uuid()]).optional(),

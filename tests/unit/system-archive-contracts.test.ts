@@ -224,6 +224,12 @@ describe("System Archive contracts", () => {
     expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, nonCharacterRules: ["Guard", "the guard"] })).success).toBe(false);
     expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, unknownSetting: true })).success).toBe(false);
   });
+  it("carries the tracking choice only for a campaign that keeps to its story model", () => {
+    const settings = { characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: true };
+    const envelope = (extra: object) => ({ formatVersion: 1, domain: "campaigns", sourceId: campaignId, record: { ...validCampaignRecord, characterSettings: { ...settings, ...extra } } });
+    expect((systemRecordEnvelopeSchema.parse(envelope({ characterTrackingProviderChoice: "story" })).record as { characterSettings?: object }).characterSettings).toEqual({ ...settings, characterTrackingProviderChoice: "story" });
+    for (const characterTrackingProviderChoice of ["default", worldId, null]) expect(systemRecordEnvelopeSchema.safeParse(envelope({ characterTrackingProviderChoice })).success).toBe(false);
+  });
   it("carries an Auxiliary model choice only when it is set, and leaves other campaign records as they were", () => {
     const envelope = (record: object) => ({ formatVersion: 1, domain: "campaigns", sourceId: campaignId, record: { ...validCampaignRecord, ...record } });
     expect(systemRecordEnvelopeSchema.parse(envelope({})).record).not.toHaveProperty("auxiliaryModelChoice");

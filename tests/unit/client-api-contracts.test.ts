@@ -146,6 +146,19 @@ describe("client API response contracts", () => {
     for (const choice of [null, "", "profile", "not-a-uuid"]) expect(campaignUpdateSchema.safeParse({ auxiliaryModelChoice: choice }).success).toBe(false);
   });
 
+  it("reads and changes who tracks a campaign's characters, also for an older client", () => {
+    const { characterTrackingProviderChoice: choice, characterTrackingProviderProfileId: profile } = campaignSummarySchema.shape;
+    // An older server has no choice to report, and the setting is then not drawn.
+    expect(choice.parse(undefined)).toBeUndefined(); expect(profile.parse(undefined)).toBeNull();
+    for (const value of ["default", "story", JOB_ID]) {
+      expect(choice.parse(value)).toBe(value);
+      expect(campaignUpdateSchema.parse({ characterTrackingProviderChoice: value })).toEqual({ characterTrackingProviderChoice: value });
+    }
+    for (const value of [null, "", "profile", "not-a-uuid"]) expect(campaignUpdateSchema.safeParse({ characterTrackingProviderChoice: value }).success).toBe(false);
+    for (const value of [null, JOB_ID]) expect(campaignUpdateSchema.parse({ characterTrackingProviderProfileId: value })).toEqual({ characterTrackingProviderProfileId: value });
+    expect(campaignUpdateSchema.safeParse({ characterTrackingProviderProfileId: null, characterTrackingProviderChoice: "default" }).success).toBe(false);
+  });
+
   it("keeps the transport error name separate from the domain detail code", () => {
     const parsed = apiErrorEnvelopeSchema.parse({
       error: "GenerationConflictError",

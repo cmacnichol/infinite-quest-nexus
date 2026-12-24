@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { characterMatchingSettingSchema, characterTrackingSettingSchema } from "./campaign-character-settings.js";
+import { characterMatchingSettingSchema, characterTrackingProviderChoiceSchema, characterTrackingSettingSchema } from "./campaign-character-settings.js";
 import { campaignTurnControlStyleSchema } from "./campaign-generation-policy.js";
 import { auxiliaryModelChoiceSchema } from "./provider-roles.js";
 import {
@@ -334,8 +334,9 @@ export const campaignUpdateSchema = z.object({
   status: z.enum(["active", "archived"]).optional(),
   textProviderProfileId: z.uuid().nullable().optional(),
   imageProviderProfileId: z.uuid().nullable().optional(),
-  /** The provider profile that tracks this campaign's characters. Null: the story text provider does. */
+  /** Only an older client sends this one. Null is its choice of the story text provider, so it is stored as `story`. */
   characterTrackingProviderProfileId: z.uuid().nullable().optional(),
+  characterTrackingProviderChoice: characterTrackingProviderChoiceSchema.optional(),
   auxiliaryModelChoice: auxiliaryModelChoiceSchema.optional(),
   storyLengthProfile: storyLengthProfileSchema.optional(),
   storyContextBudgetTokens: storyContextBudgetTokensSchema.optional(),
@@ -353,6 +354,7 @@ export const campaignUpdateSchema = z.object({
   value.textProviderProfileId !== undefined ||
   value.imageProviderProfileId !== undefined ||
   value.characterTrackingProviderProfileId !== undefined ||
+  value.characterTrackingProviderChoice !== undefined ||
   value.auxiliaryModelChoice !== undefined ||
   value.storyLengthProfile !== undefined ||
   value.storyContextBudgetTokens !== undefined ||
@@ -361,7 +363,9 @@ export const campaignUpdateSchema = z.object({
   value.characterMatching !== undefined ||
   value.autoFleshOutNewCharacters !== undefined ||
   value.autoPhotoNewCharacters !== undefined
-), "At least one field is required.");
+), "At least one field is required.").refine((value) => (
+  value.characterTrackingProviderProfileId === undefined || value.characterTrackingProviderChoice === undefined
+), { path: ["characterTrackingProviderChoice"], message: "Send the tracking provider in one field only." });
 
 export const campaignWorldMigrationSchema = z.object({
   worldVersionId: z.uuid(),

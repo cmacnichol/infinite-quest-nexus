@@ -3,6 +3,13 @@ import { z } from "zod";
 /** Direct tracking additionally needs current evidence for its exact cast schema. */
 export const TRACKING_PROVIDER_TYPES: readonly string[] = Object.freeze(["openrouter", "openai_compatible", "openai"]);
 
+/**
+ * Who tracks a campaign's characters. `default`: the Auxiliary model when there is one that can, else the story model.
+ * `story`: always the story model. A profile ID: that profile, which is never replaced.
+ */
+export const characterTrackingProviderChoiceSchema = z.union([z.enum(["default", "story"]), z.uuid()]);
+export type CharacterTrackingProviderChoice = z.infer<typeof characterTrackingProviderChoiceSchema>;
+
 /** Campaign Character tracking setting. A campaign with no value (null) follows the installation flags, as before. */
 export const characterTrackingSettingSchema = z.enum(["off", "track", "track_and_use"]);
 export type CharacterTrackingSetting = z.infer<typeof characterTrackingSettingSchema>;
