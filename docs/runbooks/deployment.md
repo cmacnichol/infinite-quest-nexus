@@ -793,11 +793,18 @@ To remove the migrations as well, run the down migrations. `0172` refuses while 
 
 ## Picture prompts and Structured output rollout
 
-With `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true`, picture prompts now follow the **Structured output** setting of the provider profile, as other work outside turns does. Before, a model without a verification never wrote one, and the passage itself was the prompt. With `false` nothing changes. This needs no migration.
+With `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true`, picture prompts now follow the **Structured output** setting of the provider profile, as other work outside turns does. Before, a model without a verification never wrote one, and the passage itself was the prompt. With `false` nothing changes.
+
+Apply migration `0175_picture_prompt_keeps_its_route` before you upgrade the API and workers. It changes one check in the database and no data.
 
 - **More text requests.** With **Legacy JSON**, or **Use schema when verified** without a verification, the model now writes each picture prompt. That is one text request for each passage of a turn. To avoid it in a campaign, choose **The text of the segment** under **Picture prompt**.
 - **Legacy JSON always sends plain JSON,** also to a verified model, which got a schema before. Choose **Use schema when verified** to keep the schema. **Require verified schema** and OpenRouter presets work as before.
 - **What is queued stays as it is.** A prompt that was queued without a route uses the passage itself. So do all pictures of a turn that began to stream its pictures before the upgrade. Make the pictures of the turn again to get written prompts.
+- **Pictures can always be made again.** They use the settings of that moment. Before, this failed for a turn that had saved a prepared route, and also for a turn that had saved that it has none, as soon as the settings gave a route. The same error stopped **Make all pictures again** for a whole campaign. The log had `Illustration children must copy the generation text execution snapshot`.
+- **The migration frees picture prompts that are stuck.** If a turn saved a route after its first prompts were queued, the database refused every change of these prompts. No other picture prompt was written then, because the worker takes the oldest one first. The worker log has `illustration child must copy the generation text execution snapshot`. The worker writes these prompts after the upgrade, and you need to do nothing.
+- **One refused prompt no longer stops the others.** If the database refuses a prompt for any other reason, the worker leaves it out for five minutes and goes on with the next one. The log has `illustration_prompt_claim_refused` with the job and the error code of the database. The prompt stays in the queue.
 - **Stop the old workers first,** and do not run both versions at the same time.
 
-**Rollback.** Let the turns that are being written finish before you start an older version. An older worker sends the plain JSON prompts that are queued, and it finishes accepted turns. But if it takes over a turn that already has such prompts, it saves another choice for that turn. The database then refuses every update of these prompts. The worker log has `illustration child must copy the generation text execution snapshot`, and no other picture prompt is written, because the worker always takes the oldest one first.
+**Rollback.** Leave the migration in place. An older version works with it. Its worker then sends the plain JSON prompts that are queued, and it can finish the turns that are being written. Making pictures again can fail there as before.
+
+To remove the migration as well, stop the workers and run the down migration. It refuses while a turn that is not finished has prompts with another route than its own. Let the turn finish, or cancel it. The prompts of finished turns only lose the link to the job that wrote the turn. Nothing uses this link after a turn was accepted.

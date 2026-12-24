@@ -8,12 +8,13 @@ import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { generationRequestSchema, generationRetryLatestRequestSchema, illustrationConfigSchema } from "../../packages/contracts/src/generation.js";
 import { setIllustrationConfig } from "../../services/runtime/src/illustration-image-job-adapter.js";
+import { runIllustrationPromptJob } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { createProvider } from "../helpers/provider-application-fixtures.js";
 import { enqueueIllustration } from "../helpers/illustration-job-fixtures.js";
 import { createPromptRepository } from "../../packages/database/src/prompt-repository.js";
 import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
-import { sha256 } from "../../packages/domain/src/index.js";
+import { segmentIllustrationText, sha256 } from "../../packages/domain/src/index.js";
 import { createPostgresProviderRepositories } from "../../packages/database/src/provider-repository.js";
 import { storyContextPreviewSchema } from "../../packages/contracts/src/memory.js";
 import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
@@ -22,6 +23,7 @@ import { createApiGenerationApplication } from "../helpers/runtime-application-f
 import { createWorkerGenerationApplication } from "../helpers/runtime-application-fixtures.js";
 import { createWorkerGenerationApplication as composeWorkerGenerationApplication } from "../../services/runtime/src/generation-worker-composition.js";
 import { createApiIllustrationApplication } from "../helpers/runtime-application-fixtures.js";
+import { createApiIllustrationApplication as composeApiIllustration } from "../../services/runtime/src/illustration-composition.js";
 import { createPostgresGenerationExecutionRepository, reconcileNextAcceptedStreamingIllustration } from "../../packages/database/src/generation-execution-repository.js";
 import { createGenerationWorkerApplication } from "../../packages/application/src/index.js";
 import { createGenerationExecutionCollaborators } from "../../services/runtime/src/generation-worker-composition.js";
@@ -48,7 +50,7 @@ import {
   inertWorkerIllustration,
   inertWorkerMemory
 } from "../helpers/memory-applications.js";
-import { installIntegrationProviderTransport, serveModelList } from "./provider-transport-test-helper.js";
+import { currentIntegrationProviderTransport, installIntegrationProviderTransport, serveModelList } from "./provider-transport-test-helper.js";
 import { createGenerationWorkflow } from "../../packages/client-core/src/index.js";
 import { runGenerationJob } from "../helpers/generation-worker-harness.js";
 import {
@@ -1195,6 +1197,60 @@ integration("durable Story Engine integration", () => {
         [imported.campaignId]
       );
       expect(artifacts.rows).toEqual([{ count: 2, distinct_turns: 1 }]);
+    }
+  });
+
+  it.each(["native text plans are switched on", "the text profile becomes a preset"] as const)("goes on without a route for the pictures of a half-written turn when %s", async (change) => {
+    const imported = await campaign(), ownerUserId = await initialOwnerId(pool);
+    const writerProfile = (values: Pick<Parameters<typeof createProvider>[1], "providerType" | "defaultModel" | "textSelection">) => createProvider(pool, { name: `Picture prompt writer ${crypto.randomUUID()}`, providerRole: "text", baseUrl,
+      contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, configuration: { textResponseFormatPolicy: "required" }, ...values }, credentialSecret);
+    const writer = await writerProfile({ providerType: "openai_compatible", defaultModel: "deterministic-mock" });
+    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [imported.campaignId, writer.id]);
+    await setIllustrationConfig(pool, imported.campaignId, illustrationConfigSchema.parse({
+      sourcePolicy: "library_only", segmentPromptMode: "ai_refined", segmentWordCount: 100, matchingScope: "campaign", confidenceProfile: "strict"
+    }));
+    await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE status IN ('queued','refining','recoverable')");
+    await pool.query("UPDATE provider_profiles SET configuration = $2::jsonb WHERE id = $1", [providerId, JSON.stringify({ streaming: true, textResponseFormatPolicy: "auto" })]);
+    const narration = Array.from({ length: 60 }, () => "A lantern opens the quiet observatory.").join(" ");
+    const job = await queue(imported.campaignId, "Continue into the accepted scene.");
+    const prompts = async () => (await pool.query(`SELECT jobs.status, jobs.turn_id, jobs.provider_profile_id, jobs.text_execution_snapshot FROM illustration_prompt_jobs jobs
+      JOIN turn_illustration_segments segments ON segments.id=jobs.segment_id WHERE jobs.generation_job_id=$1 ORDER BY segments.ordinal`, [job.id])).rows;
+    try {
+      // The first worker runs without native plans. It queues the first picture prompt and stops while the story streams.
+      const before = composeApiIllustration(pool, workerProviderGraph(pool, credentialSecret).illustration).generation;
+      const scope = { ownerUserId, campaignId: imported.campaignId, generationJobId: job.id }, [passage] = segmentIllustrationText(narration, 100);
+      await pool.query("UPDATE generation_jobs SET status='generating', attempts=1, lease_owner='stopped-worker', lease_expires_at=now() + interval '1 minute' WHERE id=$1", [job.id]);
+      const setId = (await before.createProvisionalSet(pool, scope, {}))!;
+      const config = await before.loadStreamingIllustrationConfig(pool, scope);
+      await before.createProvisionalSegment(pool, { ...scope, setId }, { segment: passage!, config, auxiliaryText: null });
+      expect(await prompts()).toEqual([{ status: "queued", turn_id: null, provider_profile_id: writer.id, text_execution_snapshot: null }]);
+      await pool.query("UPDATE generation_jobs SET streaming_segments_state=$2, lease_expires_at=now() - interval '1 minute' WHERE id=$1", [job.id, JSON.stringify({ provisionalSetId: setId, illustrationAuxiliaryText: null })]);
+
+      // The second worker writes the turn from the beginning. For a preset it would store that there is no route, which the first prompt does not say.
+      let later = writer;
+      if (change === "the text profile becomes a preset") {
+        later = await writerProfile({ providerType: "openrouter", defaultModel: "@preset/picture-prompts", textSelection: { kind: "openrouter_preset", slug: "picture-prompts" } });
+        await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [imported.campaignId, later.id]);
+      }
+      const providers = createWorkerProviderApplicationComposition(pool, { credentialSecret, transport: currentIntegrationProviderTransport(), nativeTextExecutionPlanAdmission: true });
+      const application = composeWorkerGenerationApplication(pool, composeApiIllustration(pool, providers.illustration), apiMemoryApplication(pool, credentialSecret), providers.generation);
+      const story = validStory(narration);
+      replies.push({ content: story, streamChunks: [story] });
+      await (await startNextGeneration(application, "native-plan-worker", 30))!.execution;
+
+      const accepted = (await pool.query("SELECT status, result_turn_id, streaming_segments_state FROM generation_jobs WHERE id=$1", [job.id])).rows[0];
+      expect(accepted).toEqual({ status: "completed", result_turn_id: expect.any(String), streaming_segments_state: { provisionalSetId: setId, illustrationAuxiliaryText: null } });
+      const queued = await prompts();
+      expect(queued.length).toBeGreaterThan(1);
+      expect(queued).toEqual(queued.map((_prompt, index) => ({ status: "queued", turn_id: accepted.result_turn_id, provider_profile_id: (index ? later : writer).id, text_execution_snapshot: null })));
+      const refinement = { refinePrompt: async (request: { providerProfileId: string; model: string }) => ({ providerRole: "text", providerProfileId: request.providerProfileId, model: request.model, prompt: "A quiet observatory at night", metadata: {} }) };
+      for (const _prompt of queued) {
+        await expect(runIllustrationPromptJob(pool, "native-prompt-worker", 30, refinement as never, { recordIllustrationCost: async () => null } as never, providers.illustration)).resolves.toBe(true);
+      }
+      expect((await prompts()).map(({ status }) => status)).toEqual(queued.map(() => "completed"));
+    } finally {
+      await pool.query("UPDATE provider_profiles SET configuration = $2::jsonb WHERE id = $1", [providerId, JSON.stringify({ textResponseFormatPolicy: "auto" })]);
+      await pool.query("UPDATE provider_profiles SET enabled=false WHERE name LIKE 'Picture prompt writer %'");
     }
   });
 

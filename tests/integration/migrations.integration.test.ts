@@ -232,6 +232,58 @@ integration("standard database migration runner", () => {
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
 
+  it("frees picture prompts whose turn stored another route later, and goes back only when no running turn needs them", async () => {
+    const [up, down] = (await readFile(resolve("database/migrations/0175_picture_prompt_keeps_its_route.sql"), "utf8")).split("-- Down Migration");
+    const client = await pool.connect();
+    /** Runs one change, takes it back, and gives the message of its failure. */
+    const attempt = async (sql: string, values: unknown[] = []) => {
+      await client.query("SAVEPOINT step");
+      const failure = await client.query(sql, values).then(() => null, (error: Error) => error.message);
+      await client.query("ROLLBACK TO SAVEPOINT step");
+      return failure;
+    };
+    try {
+      await client.query("BEGIN");
+      const owner = (await client.query("SELECT id FROM users WHERE system_key='initial-owner'")).rows[0].id;
+      const insert = async (table: string, values: Record<string, unknown>): Promise<string> => {
+        const columns = ["owner_user_id", ...Object.keys(values)];
+        const places = columns.map((_column, index) => `$${index + 1}`);
+        return (await client.query(`INSERT INTO ${table}(${columns.join(",")}) VALUES (${places.join(",")}) RETURNING id`, [owner, ...Object.values(values)])).rows[0].id;
+      };
+      const world_id = await insert("worlds", { title: "Late picture route" });
+      const world_version_id = await insert("world_versions", { world_id, version_number: 1, content: "{}" });
+      const campaign_id = await insert("campaigns", { world_version_id, title: "Late picture route" });
+      const provider_profile_id = await insert("provider_profiles", { name: "Late picture route", provider_type: "openai_compatible", provider_role: "text", base_url: "http://fixture.invalid", default_model: "fixture-model" });
+      const stored = JSON.stringify({ illustrationTextExecutionSnapshot: { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" } });
+      /** A turn whose first prompt was queued before the turn stored a route. */
+      const late = async (expected_turn_number: number, status: string) => {
+        const generation_job_id = await insert("generation_jobs", { campaign_id, provider_profile_id, idempotency_key: crypto.randomUUID(), expected_turn_number, action: "Go on.", status, requested_model: "fixture-model" });
+        const illustration_set_id = await insert("turn_illustration_sets", { campaign_id, generation_job_id, source_text_hash: "a".repeat(64), segment_word_count: 100, images_per_segment: 1, prompt_mode: "ai_refined", status: "provisional" });
+        const segment_id = await insert("turn_illustration_segments", { campaign_id, generation_job_id, illustration_set_id, ordinal: 0, start_offset: 0, end_offset: 1, start_word: 0, end_word: 1, source_text: "A", source_text_hash: "a".repeat(64), direct_prompt: "A", status: "refining" });
+        const id = await insert("illustration_prompt_jobs", { campaign_id, generation_job_id, segment_id, provider_profile_id, requested_model: "fixture-model" });
+        await client.query("UPDATE generation_jobs SET streaming_segments_state=$2 WHERE id=$1", [generation_job_id, stored]);
+        return { id, generation_job_id };
+      };
+      const change = "UPDATE illustration_prompt_jobs SET status='cancelled' WHERE id=$1";
+      const ended = await late(1, "cancelled");
+      expect(await attempt(change, [ended.id])).toBeNull();
+      const running = await late(2, "generating");
+      // The route and the link themselves stay under guard.
+      expect(await attempt("UPDATE illustration_prompt_jobs SET text_execution_snapshot=$2 WHERE id=$1", [ended.id, JSON.stringify({ version: 3, state: "unavailable", errorCode: "other" })])).toMatch(/must copy/u);
+      expect(await attempt("UPDATE illustration_prompt_jobs SET generation_job_id=$2 WHERE id=$1", [ended.id, running.generation_job_id])).toMatch(/must copy/u);
+      expect(await attempt(down!)).toBe("picture prompts with a text route of their own in use");
+      await client.query("UPDATE generation_jobs SET status='failed' WHERE id=$1", [running.generation_job_id]);
+      await client.query(down!);
+      expect((await client.query("SELECT generation_job_id FROM illustration_prompt_jobs WHERE campaign_id=$1", [campaign_id])).rows).toEqual([{ generation_job_id: null }, { generation_job_id: null }]);
+      expect(await attempt(change, [ended.id])).toBeNull();
+      // This is what the migration is for: before it, such a prompt could not be changed at all.
+      const stuck = await late(3, "generating");
+      expect(await attempt(change, [stuck.id])).toMatch(/must copy/u);
+      await client.query(up!);
+      expect(await attempt(change, [stuck.id])).toBeNull();
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+
   it("backfills live Story and illustration attempt charges exactly once without attributing orphaned evidence", async () => {
     const databaseName = `infinitequest_durable_costs_${crypto.randomUUID().replaceAll("-", "")}`;
     const databaseUrlValue = new URL(databaseUrl!);

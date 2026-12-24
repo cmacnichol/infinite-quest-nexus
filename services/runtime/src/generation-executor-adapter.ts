@@ -1693,6 +1693,26 @@ function illustrationTextState(frozen: IllustrationTextExecutionSnapshot | undef
 }
 
 /**
+ * The text route of this turn's picture prompts. Pictures never stop a turn.
+ */
+async function illustrationTextFor(
+  job: GenerationExecutionPayload,
+  collaborators: GenerationExecutionCollaborators,
+  failureEvent: "streaming_illustration_preparation_failed" | "accepted_turn_illustration_preparation_failed"
+): Promise<IllustrationTextExecutionSnapshot | undefined> {
+  const frozen = frozenIllustrationText(job);
+  // A turn that already has streamed pictures, but stored no route, goes on without one: its first prompts have none to match it.
+  if (frozen || job.streaming_segments_state?.provisionalSetId) return frozen;
+  try {
+    return await collaborators.prepareIllustrationTextExecution?.({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id,
+      operationPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "illustration_refinement") });
+  } catch (error) {
+    logger.warn({ event: failureEvent, generationJobId: job.id, errorMessage: error instanceof Error ? error.message : String(error) });
+    return { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
+  }
+}
+
+/**
  * What the generation froze counts first, also when that is no Auxiliary model: all pictures of a turn have the same models,
  * whatever the settings are when it is accepted or written again. Pictures never stop a turn.
  */
@@ -2548,20 +2568,7 @@ async function executeLoadedGeneration(
       assertActiveGenerationUpdate(await repository.markGenerating(scope), "resuming final Keep generation state");
       assertActiveGenerationUpdate(await repository.markValidating(scope), "resuming final Keep validation");
       await enterCommit("resuming final Keep commit");
-      let illustrationTextExecutionSnapshot = frozenIllustrationText(job);
-      if (!illustrationTextExecutionSnapshot) {
-        try {
-          illustrationTextExecutionSnapshot = await collaborators.prepareIllustrationTextExecution?.({
-            ownerUserId: job.owner_user_id,
-            campaignId: job.campaign_id,
-            operationPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "illustration_refinement")
-          });
-        } catch {
-          logger.warn({ event: "accepted_turn_illustration_preparation_failed", generationJobId: job.id,
-            errorCode: "illustration_text_route_unavailable" });
-          illustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
-        }
-      }
+      const illustrationTextExecutionSnapshot = await illustrationTextFor(job, collaborators, "accepted_turn_illustration_preparation_failed");
       const illustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators);
       const { turnId } = await phase("turn_commit", () => repository.commitAcceptedTurn({
         scope, job, story,
@@ -3362,17 +3369,7 @@ async function executeLoadedGeneration(
     const prepareStreamingIllustrationText = async () => {
       if (illustrationPreflightAttempted) return streamingIllustrationTextExecutionSnapshot;
       illustrationPreflightAttempted = true;
-      try {
-        streamingIllustrationTextExecutionSnapshot = await collaborators.prepareIllustrationTextExecution?.({
-          ownerUserId: job.owner_user_id,
-          campaignId: job.campaign_id,
-          operationPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "illustration_refinement")
-        });
-      } catch (error) {
-        logger.warn({ event: "streaming_illustration_preparation_failed", generationJobId: job.id,
-          errorMessage: error instanceof Error ? error.message : String(error) });
-        streamingIllustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
-      }
+      streamingIllustrationTextExecutionSnapshot = await illustrationTextFor(job, collaborators, "streaming_illustration_preparation_failed");
       streamingIllustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators) ?? null;
       return streamingIllustrationTextExecutionSnapshot;
     };
@@ -5379,20 +5376,7 @@ async function executeLoadedGeneration(
       illustration: collaborators.illustration,
       attributeGenerationCostsToTurn: collaborators.attributeGenerationCostsToTurn
     };
-    let illustrationTextExecutionSnapshot = frozenIllustrationText(job);
-    if (!illustrationTextExecutionSnapshot) {
-      try {
-        illustrationTextExecutionSnapshot = await collaborators.prepareIllustrationTextExecution?.({
-          ownerUserId: job.owner_user_id,
-          campaignId: job.campaign_id,
-          operationPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "illustration_refinement")
-        });
-      } catch (error) {
-        logger.warn({ event: "accepted_turn_illustration_preparation_failed", generationJobId: job.id,
-          errorMessage: error instanceof Error ? error.message : String(error) });
-        illustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
-      }
-    }
+    const illustrationTextExecutionSnapshot = await illustrationTextFor(job, collaborators, "accepted_turn_illustration_preparation_failed");
     const illustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators);
     const { turnId } = await phase("turn_commit", () => repository.commitAcceptedTurn({
       scope,

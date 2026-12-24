@@ -2910,15 +2910,23 @@ describe("generation executor adapter", () => {
     await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
       .execute({ workerId: "native-streaming-snapshot", leaseSeconds: 30, claim })).resolves.toBe(true);
 
-    expect(collaborators.prepareIllustrationTextExecution).toHaveBeenCalledTimes(storedText ? 0 : 1);
-    expect(repository.saveStreamingSegments).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      provisionalSetId: "provisional-set", [stateKey]: frozenSnapshot
-    }));
-    if (plain) expect(vi.mocked(repository.saveStreamingSegments).mock.calls[0]![1]).not.toHaveProperty("illustrationTextExecutionSnapshot");
-    expect((illustration.createProvisionalSegment as ReturnType<typeof vi.fn>).mock.calls.some(([, , request]) =>
-      (request as { textExecutionSnapshot?: unknown }).textExecutionSnapshot === frozenSnapshot
-    )).toBe(true);
-    expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ illustrationTextExecutionSnapshot: frozenSnapshot }));
+    // The first prompts of this turn have no route. One that the turn stored now would not fit them.
+    const withoutRoute = auxiliary === "stored-none" || auxiliary === "older-version";
+    expect(collaborators.prepareIllustrationTextExecution).toHaveBeenCalledTimes(storedText || withoutRoute ? 0 : 1);
+    const passages = (illustration.createProvisionalSegment as ReturnType<typeof vi.fn>).mock.calls.map(([, , request]) => request as { textExecutionSnapshot?: unknown });
+    expect(passages.length).toBeGreaterThan(0);
+    if (withoutRoute) {
+      expect(vi.mocked(repository.saveStreamingSegments).mock.calls.map(([, state]) => state)).toEqual([{ provisionalSetId: "provisional-set", illustrationAuxiliaryText: null }]);
+      for (const passage of passages) expect(passage).not.toHaveProperty("textExecutionSnapshot");
+      expect(vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0]).not.toHaveProperty("illustrationTextExecutionSnapshot");
+    } else {
+      expect(repository.saveStreamingSegments).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        provisionalSetId: "provisional-set", [stateKey]: frozenSnapshot
+      }));
+      if (plain) expect(vi.mocked(repository.saveStreamingSegments).mock.calls[0]![1]).not.toHaveProperty("illustrationTextExecutionSnapshot");
+      expect(passages.some((passage) => passage.textExecutionSnapshot === frozenSnapshot)).toBe(true);
+      expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ illustrationTextExecutionSnapshot: frozenSnapshot }));
+    }
     const carried = [vi.mocked(repository.saveStreamingSegments).mock.calls[0]![1], (illustration.createProvisionalSegment as ReturnType<typeof vi.fn>).mock.calls[0]![2],
       vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0]] as Record<string, unknown>[];
     if (auxiliary === "prepared" || auxiliary === "stored" || storedText || plain) expect(carried.map((value) => value.illustrationAuxiliaryText ?? value.auxiliaryText)).toEqual([auxiliaryText, auxiliaryText, auxiliaryText]);
