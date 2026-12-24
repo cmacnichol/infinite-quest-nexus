@@ -370,7 +370,7 @@ export const SYSTEM_ARCHIVE_SOURCE_COLUMN_CLASSIFICATIONS = Object.freeze({
       "prompt_source", "status", "created_at", "updated_at"
     ],
     owner_remapped: ["owner_user_id"],
-    operational_excluded: ["generation_job_id", "activity_revision"]
+    operational_excluded: ["generation_job_id", "activity_revision", "illustration_cast"]
   }),
   turn_illustration_sets: sourceColumns({
     portable_exact: [

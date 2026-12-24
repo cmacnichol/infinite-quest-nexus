@@ -6,7 +6,9 @@ import {
   deriveTextExecutionPlan,
   getProviderOutputSchemaV2,
   openAiFineTuneRejectsOperation,
+  originalProviderSchemaVersion,
   providerOutputSchemaVersionsV2,
+  selectProviderOutputSchemaV2,
   type AuthoringTextOperation,
   type AuthoringTextOperationV2,
   type DirectAuthoringTextOperationV2,
@@ -292,6 +294,8 @@ export async function prepareAuthoringResponseContractExecution(input: Readonly<
   selectionOverride?: TextModelSelection;
   textExecutionOverrides?: TextExecutionOverrides | null;
   responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"];
+  /** A newer answer format per operation. A direct model that has not verified it keeps the one it has. */
+  preferredSchemaVersions?: Readonly<Partial<Record<ProviderOutputSchemaOperationV2, string>>>;
 }>): Promise<PreparedAuthoringResponseContractExecution> {
   const selection = input.selectionOverride ?? input.execution.textSelection
     ?? { kind: "model" as const, modelId: input.execution.model };
@@ -318,8 +322,13 @@ export async function prepareAuthoringResponseContractExecution(input: Readonly<
     modelAdvertisements: prepared.modelAdvertisements,
     ...(input.responseFormatCapabilities === undefined ? {} : { capabilities: input.responseFormatCapabilities })
   });
+  const eligible = contractPreparation.eligible;
+  const schemaVersions = Object.fromEntries((Object.entries(input.preferredSchemaVersions ?? {}) as [ProviderOutputSchemaOperationV2, string][])
+    .filter(([operation, version]) => !eligible || selectProviderOutputSchemaV2(operation, (schema) =>
+      originalProviderSchemaVersion(schema.version) === version && eligible(operation, false, schema).status === "verified") !== null));
   const frozenResponseContracts = resolveGenerationResponseContractsV2({
     queuedPolicy: contractPreparation.queuedPolicy,
+    schemaVersions,
     ...(contractPreparation.eligible === undefined ? {} : { eligible: contractPreparation.eligible }),
     capabilityEvidenceHash: contractPreparation.capabilityEvidenceHash
   });

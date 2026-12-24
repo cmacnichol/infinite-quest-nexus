@@ -8,7 +8,7 @@ import {
 } from "../../packages/contracts/src/provider-output-schema.js";
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
-import { syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
+import { syntheticRequestInput, testedSchemaVersions, validateResponse } from "./structured-output-probe.js";
 
 export type AnthropicSmokeStep = Readonly<{
   /** `turn` is a plain turn. Any other name is the schema version that was sent. */
@@ -104,9 +104,12 @@ export async function runAnthropicSmoke(input: AnthropicSmokeInput): Promise<Ant
     }
   }
 
-  for (const operation of input.operations) {
-    const schema = anthropicOutputSchemaVersions(operation)[0];
-    if (!schema) continue;
+  // Cast discovery needs its own evidence, which this test does not collect, so only its preferred version is tested.
+  const checks = input.operations.flatMap(operation => {
+    const versions = anthropicOutputSchemaVersions(operation);
+    return (operation === "cast_discovery" ? versions.slice(0, 1) : testedSchemaVersions(operation, versions)).map(schema => ({ operation, schema }));
+  });
+  for (const { operation, schema } of checks) {
     // The adapter returns output in the shape of the original schema, so that is the schema it is checked against.
     const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(schema.version)).schema;
     for (const streaming of operation === "story" ? [false, true] : [false]) {

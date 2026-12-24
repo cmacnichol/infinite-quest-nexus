@@ -4,7 +4,7 @@ import type { ProviderCostRecordCommand } from "../../../packages/application/sr
 import { downloadArtifact } from "./illustration-image-job-adapter.js";
 import {
   buildIllustrationRefinementInput,
-  parseRefinedPrompt
+  parseRefinedIllustration
 } from "./illustration-segment-job-adapter.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 import type {
@@ -60,7 +60,7 @@ export function createIllustrationPlatformBindings(
         ...(healthy ? {} : { diagnosticCode: "provider_unavailable" })
       }),
       buildRefinementInput: buildIllustrationRefinementInput,
-      parseRefinedPrompt
+      parseRefinedIllustration
     },
     artifactDownload: { downloadArtifact },
     costs: {

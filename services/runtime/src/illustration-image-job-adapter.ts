@@ -120,7 +120,7 @@ function publicConfig(row?: IllustrationConfigRow) {
     maxAttempts: row?.max_attempts ?? 3,
     segmentWordCount: row?.segment_word_count ?? 500,
     imagesPerSegment: row?.images_per_segment ?? 1,
-    segmentPromptMode: row?.segment_prompt_mode ?? "direct",
+    segmentPromptMode: row?.segment_prompt_mode ?? "ai_refined",
     refinementPrompt: row?.refinement_prompt?.trim() || DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT,
     defaultRefinementPrompt: DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT,
     artStyle: row?.art_style ?? "",
@@ -293,6 +293,18 @@ export async function insertImageJob(
   return result.rows[0] || null;
 }
 
+/** The title stays out, because an image model would try to write it on the picture. */
+export function worldCoverPrompt(overview: Readonly<Record<string, unknown>>): string {
+  const detail = (value: unknown, limit: number) => String(value ?? "").replace(/\s+/gu, " ").trim().slice(0, limit).replace(/[.\s]+$/u, "");
+  const genre = detail(overview.genre, 500), tone = detail(overview.tone, 500), setting = detail(overview.premise, 2_000);
+  const about = [
+    "Vertical key illustration for a story world.",
+    [genre && `Genre: ${genre}.`, tone && `Tone: ${tone}.`].filter(Boolean).join(" "),
+    setting && `Setting: ${setting}.`
+  ].filter(Boolean).join("\n");
+  return `${about}\n\nOne strong focal point that shows what makes this world distinct, with a clear silhouette and depth behind it. A full-bleed painting that fills the whole frame.`;
+}
+
 export async function enqueueWorldCover(
   pool: DatabasePool,
   worldId: string,
@@ -324,13 +336,7 @@ export async function enqueueWorldCover(
     const providerProfileId = resolution.providerProfileId;
     const model = resolution.model;
     const overview = world.content?.world || {};
-    const prompt = request.prompt || [
-      `Create a polished vertical fantasy book cover for the story world “${world.title}”.`,
-      overview.genre ? `Genre: ${String(overview.genre).slice(0, 500)}.` : "",
-      overview.tone ? `Tone: ${String(overview.tone).slice(0, 500)}.` : "",
-      overview.premise ? `Premise: ${String(overview.premise).slice(0, 2000)}.` : "",
-      "Show only evocative diegetic scenery and characters. Avoid non-diegetic content, typography, logos, and interface elements."
-    ].filter(Boolean).join("\n");
+    const prompt = request.prompt || worldCoverPrompt(overview);
     const job = await insertImageJob(client, {
       ownerUserId,
       worldId,
@@ -760,13 +766,16 @@ export async function runImageJob(
 }
 
 /** A slow provider can need more time than one lease lasts. Without this its picture would be thrown away and made again. */
-async function keepingImageLease<T>(pool: DatabasePool, jobId: string, workerId: string, leaseSeconds: number, work: () => Promise<T>): Promise<T> {
+export async function keepingLease<T>(
+  pool: DatabasePool, job: Readonly<{ table: "image_jobs" | "illustration_prompt_jobs"; activeStatus: string; id: string }>,
+  workerId: string, leaseSeconds: number, work: () => Promise<T>,
+): Promise<T> {
   const timer = setInterval(() => {
     // A renewal that fails is tried again before the lease ends. A lease that was lost stays lost.
     void pool.query(
-      `UPDATE image_jobs SET lease_expires_at = now() + ($3::text || ' seconds')::interval
-        WHERE id = $1 AND lease_owner = $2 AND status = 'generating' AND lease_expires_at > clock_timestamp()`,
-      [jobId, workerId, leaseSeconds]
+      `UPDATE ${job.table} SET lease_expires_at = now() + ($3::text || ' seconds')::interval
+        WHERE id = $1 AND lease_owner = $2 AND status = $4 AND lease_expires_at > clock_timestamp()`,
+      [job.id, workerId, leaseSeconds, job.activeStatus]
     ).catch(() => undefined);
   }, leaseSeconds * 1_000 / 3);
   try { return await work(); } finally { clearInterval(timer); }
@@ -805,7 +814,7 @@ async function runImageJobThroughPorts(
         permanent: true
       });
     }
-    const result = await keepingImageLease(pool, job.id, workerId, leaseSeconds, () => ports.imageProvider.executeImage({
+    const result = await keepingLease(pool, { table: "image_jobs", activeStatus: "generating", id: job.id }, workerId, leaseSeconds, () => ports.imageProvider.executeImage({
       ownerUserId: job.owner_user_id,
       jobId: job.id,
       providerProfileId: job.provider_profile_id,

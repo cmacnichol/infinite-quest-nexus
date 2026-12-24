@@ -44,6 +44,7 @@ import {
   submitSogniSdkGeneration
 } from "./providers/illustration/sogni-sdk/index.js";
 import { callTextProvider } from "./providers/text/adapters.js";
+import { isOpenAiEndpoint } from "./providers/text/openai-model.js";
 import { sendPreparedProviderRequest } from "./providers/text/prepared.js";
 
 export { ProviderModelInventoryError } from "./providers/text/openai-responses-models.js";
@@ -654,6 +655,19 @@ function imageRequestOptions(profile: TextProviderProfile, request: ImageProvide
   return {};
 }
 
+/** These image models read a prompt as an instruction, so they follow a written exclusion. Any other model tends to draw what a prompt names. */
+const WRITTEN_EXCLUSION_MODEL = /^(?:[^/]+\/)*(?:(?:chat)?gpt-(?:\d[\w.]*-)?image|dall-e)(?:$|[-.:])/iu;
+
+/** Where the exclusions go in a request to an images endpoint. */
+function imageExclusions(profile: TextProviderProfile, request: ImageProviderRequest) {
+  const exclusions = request.negativePrompt?.trim().replace(/[.\s]+$/u, "");
+  if (!exclusions) return { prompt: request.prompt };
+  // The endpoint of OpenAI refuses a field that it does not know.
+  if (WRITTEN_EXCLUSION_MODEL.test(profile.model) || isOpenAiEndpoint(profile.baseUrl)) return { prompt: `${request.prompt}\n\nAvoid: ${exclusions}.` };
+  // OpenRouter has no field for them.
+  return { prompt: request.prompt, ...(profile.providerType === "openrouter" ? {} : { negative_prompt: exclusions }) };
+}
+
 function signedMediaType(base64: string): ImageProviderResult["mimeType"] | null {
   const start = Buffer.from(base64.slice(0, 16), "base64").toString("latin1");
   if (start.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
@@ -683,15 +697,12 @@ export async function callImageProvider(
   await ensureLmStudioModelLoaded(profile, "image model loading", transport);
   const base = profile.providerType === "openrouter" ? rootUrl(profile.baseUrl) : openAiRoot(profile.baseUrl);
   const url = profile.providerType === "openrouter" ? `${base}/images` : `${base}/images/generations`;
-  // These endpoints have no negative-prompt field; their models follow a
-  // plain-language exclusion, unlike diffusion models that draw what is named.
-  const negativePrompt = request.negativePrompt?.trim().replace(/[.\s]+$/u, "");
   const send = async (count: number) => checkedJson(await providerFetch(profile, "image generation", url, {
     method: "POST",
     headers: headers(profile, url),
     body: JSON.stringify({
       model: profile.model,
-      prompt: negativePrompt ? `${request.prompt}\n\nAvoid: ${negativePrompt}.` : request.prompt,
+      ...imageExclusions(profile, request),
       n: count,
       // Without a size the provider chooses one. Not every compatible server knows the word "auto".
       ...(request.size === "auto" ? {} : { size: request.size }),

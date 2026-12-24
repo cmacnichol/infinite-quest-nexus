@@ -2,12 +2,14 @@ import { isDeepStrictEqual } from "node:util";
 import { Ajv } from "ajv";
 import {
   getProviderOutputSchemaV2,
+  ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION,
   isAnthropicWireSchemaVersion,
   isOpenAiWireSchemaVersion,
   isOpenAiTrackerSchemaVersion,
   originalProviderSchemaVersion,
   providerOutputSchemaOperationV2Schema,
-  type ProviderOutputSchemaOperationV2
+  type ProviderOutputSchemaOperationV2,
+  type ProviderOutputSchemaV2
 } from "../../packages/contracts/src/provider-output-schema.js";
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { authoringStageOutputSchema, authoringWorldOutlineSchema } from "../../packages/contracts/src/authoring.js";
@@ -145,6 +147,16 @@ function castResponse(version: 1 | 2) {
     ] }] };
 }
 
+/** Versions that a job names itself, so a model must qualify for each. Other operations are tested with their preferred version. */
+export const NAMED_SCHEMA_VERSIONS: Readonly<Partial<Record<ProbeOperation, readonly string[]>>> = {
+  cast_discovery: Object.values(castFactPolicyOutputSchemaVersion),
+  illustration_prompt_refinement: ["illustration-prompt-refinement-v1", ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION]
+};
+
+export function testedSchemaVersions(operation: ProbeOperation, versions: readonly ProviderOutputSchemaV2[]): readonly ProviderOutputSchemaV2[] {
+  return versions.slice(0, NAMED_SCHEMA_VERSIONS[operation]?.length ?? 1);
+}
+
 function responseFor(operation: ProbeOperation): unknown {
   switch (operation) {
     case "cast_discovery": return castResponse(1);
@@ -183,6 +195,8 @@ export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?:
     : pairs && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
     : operation === "cast_discovery" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === "cast-discovery-v2"
       ? castResponse(2)
+    : operation === "illustration_prompt_refinement" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION
+      ? { image_prompt: "[C1] stands under neutral light.", characters: [{ id: "C1", look: "a synthetic figure in grey" }] }
       : responseFor(operation);
   if (operation === "cast_discovery") {
     return `Synthetic narration in paragraph p1 — ${castParagraph.quote} Reproduce the identity and every observation exactly, including punctuation. Return only this JSON: ${JSON.stringify(response)}`;

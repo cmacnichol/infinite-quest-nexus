@@ -25,7 +25,7 @@ Creative character generation may add new details. “Organize profile with AI�
 
 Story, mechanics, recovery, event-trigger, retrieval, and public context-preview paths consume the same targeted effective-character context. The story prompt protocol changes when this context shape changes.
 
-Campaign illustration sets snapshot a bounded, fiction-only visual reference made from the effective character's name, aliases, and appearance fields. Both direct and AI-refined scene prompts pass through one final composer. It appends the canonical reference conditionally—only when the character is actually depicted—before library matching or provider delivery. Editable segment prompts remain scene-only, while resolution snapshots and durable image jobs store the composed provider prompt. Existing illustration sets therefore remain stable; rebuilding a set uses the latest explicit profile revision.
+[ADR 0057](./0057-illustration-cast-list.md) replaces this paragraph for passages with a cast list. Campaign illustration sets snapshot a bounded, fiction-only visual reference made from the effective character's name, aliases, and appearance fields. Both direct and AI-refined scene prompts pass through one final composer. It appends the canonical reference conditionally—only when the character is actually depicted—before library matching or provider delivery. Editable segment prompts remain scene-only, while resolution snapshots and durable image jobs store the composed provider prompt. Existing illustration sets therefore remain stable; rebuilding a set uses the latest explicit profile revision.
 
 ## Consequences
 

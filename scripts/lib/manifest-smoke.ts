@@ -13,7 +13,7 @@ import {
 import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
 import { manifestHeaders } from "../../packages/story-engine/src/providers/text/manifest.js";
 import { failureDetail } from "./anthropic-smoke.js";
-import { syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
+import { syntheticRequestInput, testedSchemaVersions, validateResponse } from "./structured-output-probe.js";
 
 type Step = Readonly<{ name: string; streaming: boolean; status: "passed" | "failed" | "not_run"; detail: string }>;
 type Input = Readonly<{
@@ -159,8 +159,7 @@ export async function runManifestSmoke(input: Input) {
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
   const routeConfigHash = capabilityRouteConfigHash(configuration);
   for (const operation of input.operations) {
-    const versions = openAiOutputSchemaVersions(operation);
-    for (const schema of operation === "cast_discovery" ? versions : versions.slice(0, 1)) {
+    for (const schema of testedSchemaVersions(operation, openAiOutputSchemaVersions(operation))) {
       for (const streaming of operation === "story" ? [false, true] : [false]) {
         if (!upstream?.provider || !upstream.model) {
           record(schema.version, streaming, "not_run", stopped ? "first turn failed" : "schema control failed");

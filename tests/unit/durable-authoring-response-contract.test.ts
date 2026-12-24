@@ -7,6 +7,7 @@ import {
   getProviderOutputSchemaV2,
   lmStudioOutputSchemaVersions,
   openAiOutputSchemaVersions,
+  PROMPT_TEMPLATE_CATALOG,
   type SchemaVerificationV2
 } from "@infinite-quest/contracts";
 import {
@@ -87,6 +88,43 @@ describe("durable authoring response contracts", () => {
       expect(refinement).toMatchObject({ version: 3, state: "prepared", providerType });
     }
   );
+
+  it("asks a direct model for the visible people only when it has shown that it can answer with them", async () => {
+    const execution = {
+      id: PROFILE_ID, name: "Text", providerRole: "text" as const, providerType: "openai_compatible" as const,
+      model: "fixture-model", contextWindowTokens: 16_384, maxOutputTokens: 2_048, temperature: 0, requestTimeoutMs: 30_000,
+      endpointIdentity: "endpoint-1", configuration: {}, executionRevision: "profile-1", authorityRevision: "authority-1",
+      execute: vi.fn(async () => { throw new Error("legacy execution must not run"); })
+    };
+    const version = async (verified: readonly string[], instruction: string, preset = false) => {
+      const records = verified.map((schemaVersion): SchemaVerificationV2 => ({
+        version: 2, providerType: "openai_compatible", endpointIdentity: "endpoint-1", model: "fixture-model",
+        routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2", operation: "illustration_prompt_refinement",
+        schemaHash: getProviderOutputSchemaV2("illustration_prompt_refinement", schemaVersion).schemaHash, streaming: false,
+        verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", visibleAnswer: true, providerRoutingSlugs: [], nativeOpenTrackerObjects: true
+      }));
+      const used = preset ? { ...execution, providerType: "openrouter" as const, textSelection: { kind: "openrouter_preset" as const, slug: "pictures" } } : execution;
+      const plan = await prepareIllustrationTextExecution("owner-1", "campaign-1", { segment_prompt_mode: "ai_refined", campaign_text_provider_id: PROFILE_ID } as SegmentConfigRow, instruction, {
+        resolution: { resolveDirect: async ({ providerRole }) => ({ status: "resolved", requestedRole: providerRole, resolvedRole: providerRole,
+          providerProfileId: PROFILE_ID, providerType: used.providerType, model: used.model }), resolveEmbedding: vi.fn() },
+        execution: { text: async () => used, embedding: vi.fn(), image: vi.fn() },
+        illustrationTextPlans: { nativePresetPlansEnabled: true, preparedExecutor: { execute: vi.fn() }, loadAuthority: async () => used,
+          responseFormatCapabilities: createProviderResponseFormatCapabilities({ records, now: () => Date.parse("2026-09-20T00:00:00.000Z") }),
+          ports: { resolvePreset: async () => ({ slug: "pictures", name: "Pictures", versionId: "v1", version: 1, configHash: "a".repeat(64),
+              config: { models: ["fixture-model"] }, systemPrompt: "Preset." }),
+            discoverModels: async () => [{ id: "fixture-model", contextWindowTokens: 16_384, maxOutputTokens: 2_048 }] } }
+      });
+      const contracts = (plan as { frozenResponseContracts?: { contracts: Record<string, { schemaVersion?: string }> } }).frozenResponseContracts!.contracts;
+      return contracts["illustration_prompt_refinement:nonstream"]!.schemaVersion;
+    };
+    const v1 = "illustration-prompt-refinement-v1", v2 = "illustration-prompt-refinement-v2";
+    const shipped = PROMPT_TEMPLATE_CATALOG.illustration_refinement.defaultContent, earlier = "Return one JSON object with image_prompt.";
+    await expect(version([v1, v2], shipped)).resolves.toBe(v2);
+    await expect(version([v1], shipped)).resolves.toBe(v1);
+    await expect(version([v1, v2], earlier)).resolves.toBe(v1);
+    await expect(version([], shipped, true)).resolves.toBe(v2);
+    await expect(version([], earlier, true)).resolves.toBe(v1);
+  });
 
   it("freezes every source and illustration contract and serializes the checked schema-bearing body", async () => {
     const prepared = await prepareAuthoringResponseContractExecution({

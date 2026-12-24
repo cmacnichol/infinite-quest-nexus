@@ -1193,6 +1193,7 @@ integration("durable Story Engine integration", () => {
     const imported = await campaign();
     await setIllustrationConfig(pool, imported.campaignId, illustrationConfigSchema.parse({
       sourcePolicy: "library_only",
+      segmentPromptMode: "direct",
       matchingScope: "campaign",
       confidenceProfile: "strict",
       providerProfileId: null,

@@ -707,9 +707,9 @@ integration("PostgreSQL campaign sync adapters", () => {
       `INSERT INTO turn_illustration_segments (
          owner_user_id, illustration_set_id, campaign_id, turn_id, ordinal,
          start_offset, end_offset, start_word, end_word, source_text, source_text_hash,
-         direct_prompt, resolved_prompt, prompt_source, status
+         direct_prompt, resolved_prompt, prompt_source, status, illustration_cast
        ) VALUES ($1,$2,$3,$4,0,0,$5,0,8,$6,$7,'A moonlit harbor gate.',
-                 'A moonlit harbor gate.','direct','completed') RETURNING id`,
+                 'A moonlit harbor gate.','direct','completed',$8) RETURNING id`,
       [
         ownerUserId,
         illustrationSet.id,
@@ -717,7 +717,9 @@ integration("PostgreSQL campaign sync adapters", () => {
         sourceTurn.id,
         sourceTurn.narration.length,
         sourceTurn.narration,
-        sha256(sourceTurn.narration)
+        sha256(sourceTurn.narration),
+        JSON.stringify({ version: 1, visible: [{ id: "C1", look: "a tall woman" }], members: [{ id: "C1", characterId: crypto.randomUUID(),
+          name: "Keeper", aliases: [], pronouns: "", leads: true, named: false, look: "build: tall" }] })
       ]
     )).rows[0]!;
     await pool.query(
@@ -746,6 +748,9 @@ integration("PostgreSQL campaign sync adapters", () => {
         variants: [{ assetId: asset.id, variantIndex: 0 }]
       }]
     });
+    // Character ids belong to the source campaign. An empty list still says that the prompt describes its own people.
+    expect((await pool.query("SELECT illustration_cast FROM turn_illustration_segments WHERE campaign_id=$1", [branched.value.id])).rows)
+      .toEqual([{ illustration_cast: { version: 1, members: [], visible: null } }]);
   });
 
   it("rejects stale fences and future or missing branch targets without creating a branch", async () => {

@@ -1,4 +1,4 @@
-import { captureImageActivity, captureSegmentActivity } from "../../../packages/database/src/illustration-activity.js";
+import { captureSegmentActivity } from "../../../packages/database/src/illustration-activity.js";
 import type {
   IllustrationBackfillRequest,
   IllustrationConfig,
@@ -13,31 +13,43 @@ import type { IllustrationCostPort, IllustrationPromptRefinementPort } from "../
 import { logger } from "../../../packages/logger/src/index.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import { initialOwnerId, withTransaction } from "../../../packages/database/src/pool.js";
+import { closeIllustrationsOfGeneration, closeUnacceptedIllustrationSets, passageWaitsForGenerationSql } from "../../../packages/database/src/unaccepted-illustrations.js";
 import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
+import { readIllustrationCastSource, type IllustrationCastSource } from "../../../packages/database/src/turn-illustration-cast.js";
 import {
   characterVisualReference,
   composeIllustrationProviderPrompt,
+  directIllustrationCast,
   directIllustrationPrompt,
+  illustrationCastList,
+  illustrationPromptStyle,
   isIllustrationSegmentEligible,
+  resolveIllustrationScene,
   segmentIllustrationText,
+  selectIllustrationCast,
   sha256,
   stableStringify,
   stripMechanicsLeakage,
   truncateAtBoundary,
-  truncateTailAtBoundary
+  truncateTailAtBoundary,
+  type IllustrationSceneAnswer
 } from "../../../packages/domain/src/index.js";
 import {
   containsMechanicsLanguage,
   logProviderTransportError
 } from "../../../packages/story-engine/src/index.js";
-import { insertImageJob } from "./illustration-image-job-adapter.js";
+import { insertImageJob, keepingLease } from "./illustration-image-job-adapter.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 import { prepareAuthoringResponseContractExecution } from "./authoring-text-execution-preparation.js";
 import {
+  asksForIllustrationCast,
   frozenResponseProviderType,
+  ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION,
+  readIllustrationCast,
   textExecutionPlanSchema,
   textExecutionRouteBasisSchema,
   type FrozenResponseContractsV2,
+  type IllustrationCast,
   type TextExecutionPlan,
   type TextExecutionRouteBasis
 } from "@infinite-quest/contracts";
@@ -110,6 +122,8 @@ type SegmentRow = {
   direct_prompt: string;
   resolved_prompt: string;
   character_visual_reference: string;
+  /** Null for a passage from before cast lists. Its prompt has no looks, so the leader's reference is added to it. */
+  illustration_cast: unknown;
 };
 
 /** Private v3 evidence. NULL and plan-only v2 remain explicit historical branches. */
@@ -261,6 +275,8 @@ export async function prepareIllustrationTextExecution(
       ownerUserId,
       execution,
       operationPrompts: { illustrationPromptRefinement: operationPrompt },
+      ...(asksForIllustrationCast(operationPrompt)
+        ? { preferredSchemaVersions: { illustration_prompt_refinement: ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION } } : {}),
       ports: options.ports,
       ...(options.responseFormatCapabilities === undefined ? {} : { responseFormatCapabilities: options.responseFormatCapabilities })
     });
@@ -407,6 +423,17 @@ async function lockActiveProvisionalGeneration(
   return Boolean(active.rows[0]);
 }
 
+/**
+ * Locks what a passage belongs to and returns the passage as it is now, because its turn can be accepted while a provider is
+ * still working. Null when there is neither a turn nor a generation that is writing one.
+ */
+async function lockPassageParent<T extends SegmentRow>(client: DatabaseClient, segment: T): Promise<T | null> {
+  if (await lockActiveProvisionalGeneration(client, segment.owner_user_id, segment.campaign_id, segment.generation_job_id, segment.turn_id)) return segment;
+  const current = await client.query<{ turn_id: string | null }>(
+    "SELECT turn_id FROM turn_illustration_segments WHERE id = $1 AND owner_user_id = $2", [segment.id, segment.owner_user_id]);
+  return current.rows[0]?.turn_id ? { ...segment, turn_id: current.rows[0].turn_id } : null;
+}
+
 async function queueSegmentDelivery(
   client: DatabaseClient,
   ownerUserId: string,
@@ -422,15 +449,16 @@ async function queueSegmentDelivery(
   if (!prompt.trim() || containsMechanicsLanguage(prompt) || containsMechanicsLanguage(sanitizedReference)) {
     throw Object.assign(new Error("The segment illustration prompt failed the fiction-only boundary."), { statusCode: 409 });
   }
+  const cast = readIllustrationCast(segment.illustration_cast);
   const providerPrompt = composeIllustrationProviderPrompt(
-    prompt.trim(), sanitizedReference, characterReferenceTemplate, { artStyle: config.art_style }
+    prompt.trim(), cast ? "" : sanitizedReference, characterReferenceTemplate, { artStyle: config.art_style }
   );
   if (!await lockActiveProvisionalGeneration(client, ownerUserId, segment.campaign_id, segment.generation_job_id, segment.turn_id)) return false;
   const segmentChanged = await client.query(
     `UPDATE turn_illustration_segments
-        SET resolved_prompt = $3, prompt_source = $4, status = 'generating', updated_at = now()
+        SET resolved_prompt = $3, prompt_source = $4, illustration_cast = $5, status = 'generating', updated_at = now()
       WHERE id = $1 AND owner_user_id = $2 RETURNING id`,
-    [segment.id, ownerUserId, prompt.trim(), promptSource]
+    [segment.id, ownerUserId, prompt.trim(), promptSource, cast ? JSON.stringify(cast) : null]
   );
   if (!segmentChanged.rows[0]) return false;
   if (promptSource === "ai_fallback") await captureSegmentActivity(client, segment.id, ownerUserId, "illustration_segment.direct_fallback");
@@ -459,7 +487,10 @@ async function queueSegmentDelivery(
     config.provider_profile_id || config.campaign_image_provider_id,
     config.model,
   );
-  if (!resolution) throw Object.assign(new Error("No enabled image provider is available for segment generation."), { statusCode: 409 });
+  if (!resolution) {
+    throw Object.assign(new Error("No enabled image provider is available for segment generation."),
+      { statusCode: 409, code: IMAGE_PROVIDER_UNAVAILABLE });
+  }
   const job = await insertImageJob(client, {
     ownerUserId,
     campaignId: segment.campaign_id,
@@ -474,6 +505,57 @@ async function queueSegmentDelivery(
   return true;
 }
 
+const IMAGE_PROVIDER_UNAVAILABLE = "image_provider_unavailable";
+
+/** Closes an accepted turn's set when nothing in it is still being worked on and something failed. */
+async function settleFailedSet(client: DatabaseClient, ownerUserId: string, setId: string) {
+  await client.query(
+    `UPDATE turn_illustration_sets sets
+        SET status = CASE WHEN EXISTS (
+          SELECT 1 FROM turn_illustration_segments done WHERE done.illustration_set_id = sets.id AND done.status = 'completed'
+        ) THEN 'partial' ELSE 'failed' END
+      WHERE sets.id = $1 AND sets.owner_user_id = $2 AND sets.status IN ('queued', 'refining', 'generating')
+        AND EXISTS (SELECT 1 FROM turn_illustration_segments failed WHERE failed.illustration_set_id = sets.id AND failed.status = 'failed')
+        AND NOT EXISTS (SELECT 1 FROM turn_illustration_segments pending
+                         WHERE pending.illustration_set_id = sets.id AND pending.status NOT IN ('completed', 'failed'))`,
+    [setId, ownerUserId]
+  );
+}
+
+/**
+ * Work that nobody is waiting for has no one to show an error to. A segment that cannot be drawn is marked failed there,
+ * because one left at "generating" makes the reader wait for a picture that never comes.
+ */
+async function queueSegmentDeliveryOrFail(
+  accepts: (error: { statusCode?: unknown; code?: unknown }) => boolean,
+  ...delivery: Parameters<typeof queueSegmentDelivery>
+): Promise<"queued" | "failed" | "stale"> {
+  const [client, ownerUserId, segment] = delivery;
+  try {
+    return await queueSegmentDelivery(...delivery) ? "queued" : "stale";
+  } catch (error) {
+    // These refusals are decided here and not by PostgreSQL, so the transaction is still usable.
+    if (!error || typeof error !== "object" || !accepts(error)) throw error;
+    logger.warn({ event: "illustration_segment_undeliverable", segmentId: segment.id, campaignId: segment.campaign_id,
+      reason: error instanceof Error ? error.message : "unknown" });
+  }
+  await failSegment(client, segment);
+  return "failed";
+}
+
+async function failSegment(client: DatabaseClient, segment: SegmentRow) {
+  const failed = await client.query(
+    `UPDATE turn_illustration_segments SET status = 'failed', updated_at = now()
+      WHERE id = $1 AND owner_user_id = $2 AND status NOT IN ('completed', 'failed') RETURNING id`,
+    [segment.id, segment.owner_user_id]
+  );
+  if (failed.rows[0]) await captureSegmentActivity(client, segment.id, segment.owner_user_id, "illustration_segment.failed");
+  await settleFailedSet(client, segment.owner_user_id, segment.illustration_set_id);
+}
+
+const anyRefusal = (error: { statusCode?: unknown }) => error.statusCode === 409;
+const missingImageProvider = (error: { code?: unknown }) => error.code === IMAGE_PROVIDER_UNAVAILABLE;
+
 async function createProvisionalSetInTransaction(
   client: DatabaseClient,
   ownerUserId: string,
@@ -484,7 +566,7 @@ async function createProvisionalSetInTransaction(
   if (!await lockActiveProvisionalGeneration(client, ownerUserId, campaignId, generationJobId, null)) return null;
   const existing = await client.query<{ id: string }>(
     `SELECT id FROM turn_illustration_sets
-      WHERE generation_job_id = $1 AND owner_user_id = $2`,
+      WHERE generation_job_id = $1 AND owner_user_id = $2 AND status NOT IN ('orphaned', 'superseded')`,
     [generationJobId, ownerUserId]
   );
   if (existing.rows[0]) return existing.rows[0].id;
@@ -515,6 +597,27 @@ export async function createProvisionalSet(
     ));
   }
   return createProvisionalSetInTransaction(client, ownerUserId, campaignId, generationJobId, visualReference);
+}
+
+/** The text just before a passage in the same turn. Empty for the first one. */
+async function previousPassage(client: DatabaseClient, ownerUserId: string, setId: string, ordinal: number): Promise<string> {
+  const row = await client.query<{ source_text: string }>(
+    `SELECT source_text FROM turn_illustration_segments
+      WHERE illustration_set_id = $1 AND owner_user_id = $2 AND ordinal < $3 ORDER BY ordinal DESC LIMIT 1`,
+    [setId, ownerUserId, ordinal]
+  );
+  return row.rows[0]?.source_text ?? "";
+}
+
+/** How much of the turn before counts as "just before" its first passage. */
+const PREVIOUS_TURN_CHARACTERS = 1_500;
+
+/** Who a passage may show, and the prompt that is used when no text model writes one. */
+function describePassage(source: IllustrationCastSource | null, passage: string, before: string, template: string) {
+  if (!source) return { cast: null, directCast: null, directPrompt: directIllustrationPrompt(passage, template) };
+  const cast = selectIllustrationCast(source.people, passage, before || source.previousNarration.slice(-PREVIOUS_TURN_CHARACTERS));
+  const direct = directIllustrationCast(cast, passage);
+  return { cast, directCast: direct.cast, directPrompt: directIllustrationPrompt(passage, template, direct.people) };
 }
 
 async function createProvisionalSegmentInTransaction(
@@ -548,8 +651,10 @@ async function createProvisionalSegmentInTransaction(
   const sanitizedSegment = stripMechanicsLeakage(segmentData.text).text;
   if (!sanitizedSegment) return false; // Silent skip if no fiction text
 
-  const directPrompt = directIllustrationPrompt(
-    sanitizedSegment,
+  const scope = { ownerUserId, campaignId };
+  const { cast, directCast, directPrompt } = describePassage(
+    await readIllustrationCastSource(client, scope, set.rows[0].turn_id ? { turnId: set.rows[0].turn_id } : { generationJobId }),
+    sanitizedSegment, await previousPassage(client, ownerUserId, setId, segmentData.ordinal),
     providers.promptTools.content(promptSnapshot, "illustration_direct")
   );
 
@@ -557,65 +662,45 @@ async function createProvisionalSegmentInTransaction(
     `INSERT INTO turn_illustration_segments (
        owner_user_id, illustration_set_id, campaign_id, generation_job_id, ordinal,
        start_offset, end_offset, start_word, end_word, source_text, source_text_hash,
-       direct_prompt, resolved_prompt, prompt_source, status
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'direct',$14)
+       direct_prompt, resolved_prompt, prompt_source, status, illustration_cast
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'direct',$14,$16)
      ON CONFLICT (illustration_set_id, ordinal) DO NOTHING
-     RETURNING id, owner_user_id, campaign_id, turn_id, illustration_set_id,
-               source_text, direct_prompt, resolved_prompt, $15::text AS character_visual_reference`,
+     RETURNING id, owner_user_id, campaign_id, turn_id, generation_job_id, illustration_set_id,
+               source_text, direct_prompt, resolved_prompt, illustration_cast, $15::text AS character_visual_reference`,
     [ownerUserId, setId, campaignId, generationJobId, segmentData.ordinal, segmentData.startOffset, segmentData.endOffset,
       segmentData.startWord, segmentData.endWord, segmentData.text, sha256(segmentData.text), directPrompt,
       config.segment_prompt_mode === "direct" ? directPrompt : "",
-      config.segment_prompt_mode === "ai_refined" ? "refining" : "queued", visualReference || ""]
+      config.segment_prompt_mode === "ai_refined" ? "refining" : "queued", visualReference || "", cast ? JSON.stringify(cast) : null]
   );
   const segment = segmentResult.rows[0];
   if (!segment) return true; // Already exists
   if (config.segment_prompt_mode === "ai_refined") await captureSegmentActivity(client, segment.id, ownerUserId, "illustration_segment.refining");
 
-  if (config.segment_prompt_mode === "direct" || textExecutionSnapshot?.state === "unavailable") {
-    const providerPrompt = composeIllustrationProviderPrompt(
-      directPrompt.trim(),
-      (visualReference || "").trim(),
-      providers.promptTools.content(promptSnapshot, "illustration_character_reference"),
-      { artStyle: config.art_style }
-    );
-    await client.query(
-      `UPDATE turn_illustration_segments
-          SET resolved_prompt = $3, status = 'generating', updated_at = now()
-        WHERE id = $1 AND owner_user_id = $2`,
-      [segment.id, ownerUserId, directPrompt.trim()]
-    );
-    if (config.segment_prompt_mode === "ai_refined") await captureSegmentActivity(client, segment.id, ownerUserId, "illustration_segment.direct_fallback");
-    const imageProvider = await directProvider(
-      providers, ownerUserId, "image", config.provider_profile_id || config.campaign_image_provider_id, config.model,
-    );
-    if (imageProvider) {
-      await insertImageJob(client, {
-        ownerUserId,
-        campaignId,
-        generationJobId, // New field needed in insertImageJob
-        targetType: "streaming_illustration",
-        segmentId: segment.id,
-        prompt: providerPrompt,
-        config: imageConfig(config, imageProvider.providerProfileId, imageProvider.model)
-      });
-    }
-  } else {
-    // ai_refined
-    const textProvider = frozenTextProvider(textExecutionSnapshot) ?? await directProvider(
+  const textProvider = config.segment_prompt_mode === "direct" || textExecutionSnapshot?.state === "unavailable"
+    ? null
+    : frozenTextProvider(textExecutionSnapshot) ?? await directProvider(
       providers, ownerUserId, "text", config.campaign_text_provider_id,
     );
-    if (textProvider) {
-      await client.query(
-      `INSERT INTO illustration_prompt_jobs (
-           owner_user_id, campaign_id, generation_job_id, segment_id, provider_profile_id, requested_model,
-           prompt_snapshot, text_execution_snapshot
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-         ON CONFLICT (segment_id) DO NOTHING`,
-        [ownerUserId, campaignId, generationJobId, segment.id, textProvider.providerProfileId, textProvider.model,
-          JSON.stringify(promptSnapshot), textExecutionSnapshot ? JSON.stringify(textExecutionSnapshot) : null]
-      );
-    }
+  if (!textProvider) {
+    await queueSegmentDeliveryOrFail(
+      anyRefusal,
+      client, ownerUserId, { ...segment, turn_id: set.rows[0].turn_id, illustration_cast: directCast }, config, directPrompt,
+      config.segment_prompt_mode === "direct" ? "direct" : "ai_fallback",
+      providers,
+      segment.character_visual_reference,
+      providers.promptTools.content(promptSnapshot, "illustration_character_reference")
+    );
+    return true;
   }
+  await client.query(
+    `INSERT INTO illustration_prompt_jobs (
+       owner_user_id, campaign_id, generation_job_id, segment_id, provider_profile_id, requested_model,
+       max_attempts, prompt_snapshot, text_execution_snapshot
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (segment_id) DO NOTHING`,
+    [ownerUserId, campaignId, generationJobId, segment.id, textProvider.providerProfileId, textProvider.model,
+      config.max_attempts, JSON.stringify(promptSnapshot), textExecutionSnapshot ? JSON.stringify(textExecutionSnapshot) : null]
+  );
   return true;
 }
 
@@ -699,9 +784,10 @@ export async function promoteProvisionalSet(
       FOR UPDATE`,
     [generationJobId, ownerUserId, campaignId]
   );
-  if (!provisional.rows[0]) return;
-  if (!await alignStreamedSegments(client, ownerUserId, provisional.rows[0].id, finalNarration, pieces)) {
-    await supersedeProvisionalSet(client, ownerUserId, provisional.rows[0].id);
+  // A generation that failed and was tried again can arrive here without a set. Its turn gets a new one.
+  if (!provisional.rows[0] || !await alignStreamedSegments(client, ownerUserId, provisional.rows[0].id, finalNarration, pieces)) {
+    if (provisional.rows[0]) await closeUnacceptedIllustrationSets(client, ownerUserId, [provisional.rows[0].id], "superseded",
+      { code: "narration_superseded", message: "The streamed narration was replaced before acceptance." });
     await createTurnSet(client, ownerUserId, turnId, "missing", providers, textExecutionSnapshot, generationJobId);
     await bindStreamedChildrenToTurn(client, ownerUserId, generationJobId, turnId);
     return;
@@ -740,6 +826,7 @@ export async function promoteProvisionalSet(
   // streaming children only after that pass so no prompt or segment remains
   // provisional while its set is attached to the accepted turn.
   await bindStreamedChildrenToTurn(client, ownerUserId, generationJobId, turnId);
+  await settleFailedSet(client, ownerUserId, setId);
 }
 
 function comparableFiction(text: string): string {
@@ -780,55 +867,6 @@ async function alignStreamedSegments(
     );
   }
   return true;
-}
-
-/** Stops every unfinished child of a set whose source text was not accepted. */
-async function supersedeProvisionalSet(client: DatabaseClient, ownerUserId: string, setId: string) {
-  const cancelledImages = await client.query<{ id: string }>(
-    `UPDATE image_jobs jobs SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL,
-            error_code = 'narration_superseded', error_message = 'The streamed narration was replaced before acceptance.',
-            completed_at = now(), updated_at = now()
-       FROM turn_illustration_segments segments
-      WHERE jobs.segment_id = segments.id AND jobs.owner_user_id = segments.owner_user_id
-        AND segments.illustration_set_id = $1 AND segments.owner_user_id = $2
-        AND jobs.status IN ('queued', 'generating', 'provider_pending', 'downloading')
-      RETURNING jobs.id`,
-    [setId, ownerUserId]
-  );
-  for (const image of cancelledImages.rows) await captureImageActivity(client, image.id, ownerUserId, "image.cancelled");
-  await client.query(
-    `UPDATE illustration_prompt_jobs prompts SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL,
-            error_code = 'narration_superseded', error_message = 'The streamed narration was replaced before acceptance.',
-            completed_at = now(), updated_at = now()
-       FROM turn_illustration_segments segments
-      WHERE prompts.segment_id = segments.id AND prompts.owner_user_id = segments.owner_user_id
-        AND segments.illustration_set_id = $1 AND segments.owner_user_id = $2
-        AND prompts.status IN ('queued', 'refining', 'recoverable')`,
-    [setId, ownerUserId]
-  );
-  await client.query(
-    `DELETE FROM asset_references refs USING illustration_resolution_jobs resolutions, turn_illustration_segments segments
-      WHERE resolutions.segment_id = segments.id AND resolutions.owner_user_id = segments.owner_user_id
-        AND segments.illustration_set_id = $1 AND segments.owner_user_id = $2
-        AND refs.owner_user_id = segments.owner_user_id AND refs.campaign_id = segments.campaign_id
-        AND refs.asset_id = resolutions.selected_asset_id AND refs.turn_id IS NULL
-        AND refs.asset_role = 'turn_illustration'`,
-    [setId, ownerUserId]
-  );
-  await client.query(
-    `UPDATE illustration_resolution_jobs resolutions SET status = 'cancelled', reason_code = 'narration_superseded',
-            lease_owner = NULL, lease_expires_at = NULL, completed_at = now(), updated_at = now()
-       FROM turn_illustration_segments segments
-      WHERE resolutions.segment_id = segments.id AND resolutions.owner_user_id = segments.owner_user_id
-        AND segments.illustration_set_id = $1 AND segments.owner_user_id = $2
-        AND resolutions.status IN ('queued', 'matching', 'recoverable', 'generation_queued')`,
-    [setId, ownerUserId]
-  );
-  await client.query(
-    `UPDATE turn_illustration_sets SET is_active = false, status = 'superseded'
-      WHERE id = $1 AND owner_user_id = $2`,
-    [setId, ownerUserId]
-  );
 }
 
 async function bindStreamedChildrenToTurn(
@@ -884,11 +922,9 @@ export async function orphanProvisionalSet(
   ownerUserId: string,
   generationJobId: string
 ) {
-  await client.query(
-    `UPDATE turn_illustration_sets SET status = 'orphaned'
-      WHERE generation_job_id = $1 AND owner_user_id = $2 AND status = 'provisional'`,
-    [generationJobId, ownerUserId]
-  );
+  const close = (transaction: DatabaseClient) => closeIllustrationsOfGeneration(transaction, ownerUserId, generationJobId,
+    { code: "generation_failed", message: "The turn failed before its text was accepted." });
+  await (isDatabasePool(client) ? withTransaction(client, close) : close(client));
 }
 
 async function createTurnSet(
@@ -961,6 +997,7 @@ async function createTurnSet(
     await illustrationPrompts(providers, ownerUserId, turn.campaign_id), validatedTextExecutionSnapshot,
   );
   const visualReference = await readTurnVisualReference(client, { ownerUserId, campaignId: turn.campaign_id }, { turnId });
+  const castSource = await readIllustrationCastSource(client, { ownerUserId, campaignId: turn.campaign_id }, { turnId });
   if (active.rows[0]) {
     await client.query(
       `UPDATE turn_illustration_sets SET is_active = false, status = 'superseded'
@@ -987,28 +1024,28 @@ async function createTurnSet(
     if (!sanitizedSegment) {
       throw Object.assign(new Error("A segment contains no fiction-only text suitable for illustration."), { statusCode: 409 });
     }
-    const directPrompt = directIllustrationPrompt(
-      sanitizedSegment,
+    const { cast, directCast, directPrompt } = describePassage(
+      castSource, sanitizedSegment, pieces[pieces.indexOf(piece) - 1]?.text ?? "",
       providers.promptTools.content(promptSnapshot, "illustration_direct")
     );
     const segmentResult = await client.query<SegmentRow>(
       `INSERT INTO turn_illustration_segments (
          owner_user_id, illustration_set_id, campaign_id, turn_id, generation_job_id, ordinal,
          start_offset, end_offset, start_word, end_word, source_text, source_text_hash,
-         direct_prompt, resolved_prompt, prompt_source, status
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'direct',$15)
+         direct_prompt, resolved_prompt, prompt_source, status, illustration_cast
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'direct',$15,$17)
        RETURNING id, owner_user_id, campaign_id, turn_id, illustration_set_id,
-                 source_text, direct_prompt, resolved_prompt, $16::text AS character_visual_reference`,
+                 source_text, direct_prompt, resolved_prompt, illustration_cast, $16::text AS character_visual_reference`,
       [ownerUserId, setId, turn.campaign_id, turnId, generationJobId ?? null, piece.ordinal, piece.startOffset, piece.endOffset,
         piece.startWord, piece.endWord, piece.text, sha256(piece.text), directPrompt,
         config.segment_prompt_mode === "direct" ? directPrompt : "",
-        config.segment_prompt_mode === "ai_refined" ? "refining" : "queued", visualReference]
+        config.segment_prompt_mode === "ai_refined" ? "refining" : "queued", visualReference, cast ? JSON.stringify(cast) : null]
     );
     const segment = segmentResult.rows[0]!;
     if (config.segment_prompt_mode === "ai_refined") await captureSegmentActivity(client, segment.id, ownerUserId, "illustration_segment.refining");
     if (config.segment_prompt_mode === "direct") {
       await queueSegmentDelivery(
-        client, ownerUserId, segment, config, directPrompt, "direct",
+        client, ownerUserId, { ...segment, illustration_cast: directCast }, config, directPrompt, "direct",
         providers,
         segment.character_visual_reference,
         providers.promptTools.content(promptSnapshot, "illustration_character_reference")
@@ -1022,7 +1059,7 @@ async function createTurnSet(
       );
     if (!textProvider) {
       await queueSegmentDelivery(
-        client, ownerUserId, segment, config, directPrompt, "ai_fallback",
+        client, ownerUserId, { ...segment, illustration_cast: directCast }, config, directPrompt, "ai_fallback",
         providers,
         segment.character_visual_reference,
         providers.promptTools.content(promptSnapshot, "illustration_character_reference")
@@ -1259,6 +1296,11 @@ export async function listCampaignIllustrationSegments(pool: DatabasePool, campa
   return { segments: rows.rows };
 }
 
+/** Empty when the prompt already says how each person looks. */
+function segmentVisualReference(segment: SegmentRow): string {
+  return readIllustrationCast(segment.illustration_cast) ? "" : stripMechanicsLeakage(segment.character_visual_reference).text;
+}
+
 export async function regenerateSegmentIllustration(
   pool: DatabasePool,
   segmentId: string,
@@ -1271,7 +1313,7 @@ export async function regenerateSegmentIllustration(
       `SELECT segments.id, segments.owner_user_id, segments.campaign_id, segments.turn_id,
               segments.generation_job_id,
               segments.illustration_set_id, segments.source_text, segments.direct_prompt,
-              segments.resolved_prompt, sets.images_per_segment, sets.character_visual_reference
+              segments.resolved_prompt, segments.illustration_cast, sets.images_per_segment, sets.character_visual_reference
          FROM turn_illustration_segments segments
          JOIN turn_illustration_sets sets
            ON sets.id = segments.illustration_set_id AND sets.owner_user_id = segments.owner_user_id
@@ -1323,9 +1365,10 @@ export async function regenerateSegmentIllustration(
       targetVariantIndex: request.variantIndex,
       prompt: composeIllustrationProviderPrompt(
         request.prompt,
-        stripMechanicsLeakage(segment.character_visual_reference).text,
+        segmentVisualReference(segment),
         providers.promptTools.content(promptSnapshot, "illustration_character_reference"),
-        { artStyle: config.art_style }
+        // The editor shows the finished prompt, so a style changed there is meant for this picture.
+        { artStyle: illustrationPromptStyle(request.prompt) ?? config.art_style }
       ),
       config: { ...imageConfig(config, imageProvider.providerProfileId, imageProvider.model), imagesPerSegment: 1 }
     });
@@ -1374,7 +1417,7 @@ export async function enqueueSegmentProviderImage(
       `SELECT segments.id, segments.owner_user_id, segments.campaign_id, segments.turn_id,
               segments.generation_job_id,
               segments.illustration_set_id, segments.source_text, segments.direct_prompt,
-              segments.resolved_prompt, sets.character_visual_reference
+              segments.resolved_prompt, segments.illustration_cast, sets.character_visual_reference
          FROM turn_illustration_segments segments
          JOIN turn_illustration_sets sets
            ON sets.id = segments.illustration_set_id AND sets.owner_user_id = segments.owner_user_id
@@ -1411,7 +1454,7 @@ export async function enqueueSegmentProviderImage(
       segmentId,
       prompt: composeIllustrationProviderPrompt(
         segment.resolved_prompt || segment.direct_prompt,
-        stripMechanicsLeakage(segment.character_visual_reference).text,
+        segmentVisualReference(segment),
         providers.promptTools.content(promptSnapshot, "illustration_character_reference"),
         { artStyle: config.art_style }
       ),
@@ -1423,20 +1466,32 @@ export async function enqueueSegmentProviderImage(
   return isDatabasePool(pool) ? withTransaction(pool, work) : work(pool);
 }
 
-export function parseRefinedPrompt(content: string): string {
+/** The list of visible people. Entries that are not usable are left out; undefined means that the answer has no list. */
+function refinedCharacters(value: unknown): IllustrationSceneAnswer["characters"] {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry: unknown) => {
+    const { id, look } = (entry && typeof entry === "object" ? entry : { id: entry }) as { id?: unknown; look?: unknown };
+    return typeof id === "string" ? [{ id, look: typeof look === "string" ? look : "" }] : [];
+  });
+}
+
+export function parseRefinedIllustration(content: string): IllustrationSceneAnswer {
   const normalized = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-  let prompt = normalized;
+  let prompt = normalized, characters: IllustrationSceneAnswer["characters"];
   if (normalized.startsWith("{")) {
     const parsed = JSON.parse(normalized) as Record<string, unknown>;
     const extracted = parsed.image_prompt ?? parsed.prompt ?? parsed.imagePrompt;
     if (typeof extracted !== "string") throw new Error("Prompt refinement did not return image_prompt.");
     prompt = extracted.trim();
+    characters = refinedCharacters(parsed.characters);
   }
   if (!prompt || prompt.length > 20_000 || containsMechanicsLanguage(prompt)) {
     throw new Error("Refined prompt failed the fiction-only boundary.");
   }
-  return prompt;
+  return { prompt, ...(characters ? { characters } : {}) };
 }
+
+export const parseRefinedPrompt = (content: string): string => parseRefinedIllustration(content).prompt;
 
 type IllustrationStoryContext = {
   campaignTitle: string;
@@ -1487,11 +1542,12 @@ export function buildBriefIllustrationStoryContext(context: IllustrationStoryCon
   return truncateAtBoundary(lines.join("\n"), 2_400);
 }
 
-export function buildIllustrationRefinementInput(sourceText: string, storyContext: string): string {
+export function buildIllustrationRefinementInput(sourceText: string, storyContext: string, castList?: string): string {
   return [
     storyContext
       ? `STORY CONTEXT (use only to resolve established appearance, setting continuity, and tone; do not depict events from this context unless they occur in the excerpt):\n${storyContext}`
       : "",
+    castList === undefined ? "" : `CAST LIST:\n${castList || "Nobody is known."}`,
     `FICTION EXCERPT TO ILLUSTRATE:\n${stripMechanicsLeakage(sourceText).text.trim()}`
   ].filter(Boolean).join("\n\n");
 }
@@ -1504,7 +1560,8 @@ export function buildIllustrationRefinementInput(sourceText: string, storyContex
 async function loadBriefIllustrationStoryContext(
   pool: DatabasePool,
   segment: SegmentRow & { ordinal: number },
-  visualReference = ""
+  visualReference = "",
+  hasCastList = false
 ): Promise<string> {
   const result = await pool.query<{
     campaign_title: string;
@@ -1550,8 +1607,8 @@ async function loadBriefIllustrationStoryContext(
       segment.illustration_set_id, segment.ordinal]
   );
   const row = result.rows[0];
-  // A set without a saved reference: look again, for the character who leads this turn.
-  const reference = !row ? "" : visualReference || await withTransaction(pool, (client) => readTurnVisualReference(client,
+  // The cast list says how people look. Without one, a set without a saved reference looks again for the turn's leader.
+  const reference = !row || hasCastList ? "" : visualReference || await withTransaction(pool, (client) => readTurnVisualReference(client,
     { ownerUserId: segment.owner_user_id, campaignId: segment.campaign_id },
     row.target_turn_id ? { turnId: row.target_turn_id } : { characterId: row.job_character_id, throughTurn: row.base_turn_number ?? 0 }));
   return row ? buildBriefIllustrationStoryContext({
@@ -1564,6 +1621,50 @@ async function loadBriefIllustrationStoryContext(
     precedingExcerpt: row.preceding_excerpt,
     artStyle: row.art_style
   }) : "";
+}
+
+/** The settings, or null while illustrations are off. */
+async function loadEnabledConfig(client: DatabaseClient | DatabasePool, ownerUserId: string, campaignId: string): Promise<SegmentConfigRow | null> {
+  try {
+    return await loadConfig(client, ownerUserId, campaignId);
+  } catch (error) {
+    if ((error as { statusCode?: unknown }).statusCode === 409) return null;
+    throw error;
+  }
+}
+
+type PromptClaim = Readonly<{ id: string; owner_user_id: string; campaign_id: string; attempts: number; lease_owner: string }>;
+
+/** False when another worker has the job, or when it was cancelled. */
+async function lockPromptClaim(client: DatabaseClient, claim: PromptClaim): Promise<boolean> {
+  const live = await client.query(
+    `SELECT id FROM illustration_prompt_jobs
+      WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $3 AND attempts = $4 AND status = 'refining'
+        AND lease_expires_at > clock_timestamp() FOR UPDATE`,
+    [claim.id, claim.owner_user_id, claim.lease_owner, claim.attempts]
+  );
+  return Boolean(live.rows[0]);
+}
+
+/** The generation stopped writing during the request. The job waits until the text is accepted or written on. */
+async function holdPromptJob(client: DatabaseClient, claim: PromptClaim) {
+  await client.query(
+    `UPDATE illustration_prompt_jobs SET status = 'recoverable', next_attempt_at = now(), lease_owner = NULL, lease_expires_at = NULL,
+            error_code = 'generation_not_active', error_message = 'The turn was not being written when the prompt was ready.', updated_at = now()
+      WHERE id = $1`,
+    [claim.id]
+  );
+}
+
+/** Nobody wants the picture any more, so the job ends without another request. */
+async function endPromptJobWithoutIllustrations(client: DatabaseClient, claim: PromptClaim, segment: SegmentRow) {
+  await client.query(
+    `UPDATE illustration_prompt_jobs SET status = 'cancelled', completed_at = now(), lease_owner = NULL, lease_expires_at = NULL,
+            error_code = 'illustrations_off', error_message = 'Illustrations were switched off.', updated_at = now()
+      WHERE id = $1`,
+    [claim.id]
+  );
+  await failSegment(client, segment);
 }
 
 export async function runIllustrationPromptJob(
@@ -1579,8 +1680,9 @@ export async function runIllustrationPromptJob(
     const result = await client.query<any>(
       `WITH candidate AS (
          SELECT id FROM illustration_prompt_jobs
-          WHERE (status IN ('queued', 'recoverable') AND next_attempt_at <= now())
-             OR (status = 'refining' AND lease_expires_at < now())
+          WHERE ((status IN ('queued', 'recoverable') AND next_attempt_at <= now())
+             OR (status = 'refining' AND lease_expires_at < now()))
+            AND NOT ${passageWaitsForGenerationSql("illustration_prompt_jobs")}
           ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
        )
        UPDATE illustration_prompt_jobs jobs
@@ -1597,7 +1699,7 @@ export async function runIllustrationPromptJob(
     `SELECT segments.id, segments.owner_user_id, segments.campaign_id, segments.turn_id,
             segments.generation_job_id, segments.ordinal,
             segments.illustration_set_id, segments.source_text, segments.direct_prompt,
-            segments.resolved_prompt, sets.character_visual_reference
+            segments.resolved_prompt, segments.illustration_cast, sets.character_visual_reference
        FROM turn_illustration_segments segments
        JOIN turn_illustration_sets sets
          ON sets.id = segments.illustration_set_id AND sets.owner_user_id = segments.owner_user_id
@@ -1606,7 +1708,19 @@ export async function runIllustrationPromptJob(
   );
   const segment = segmentResult.rows[0];
   if (!segment) return true;
+  const cast: IllustrationCast | null = readIllustrationCast(segment.illustration_cast);
+  // The checks that need no provider come first, because a request costs money.
+  if (!await loadEnabledConfig(pool, claimed.owner_user_id, claimed.campaign_id)) {
+    await withTransaction(pool, async (client) => {
+      if (await lockPromptClaim(client, claimed)) await endPromptJobWithoutIllustrations(client, claimed, segment);
+    });
+    return true;
+  }
   try {
+    // The worker can stop during the last attempt. The job then comes back here and must not ask again.
+    if (claimed.attempts > claimed.max_attempts) {
+      throw Object.assign(new Error("Every attempt for this illustration prompt was used."), { code: "refinement_exhausted" });
+    }
     let frozen: IllustrationTextExecutionSnapshot | null;
     try {
       frozen = readIllustrationTextExecutionSnapshot(
@@ -1653,8 +1767,10 @@ export async function runIllustrationPromptJob(
         });
       }
     }
-    const storyContext = await loadBriefIllustrationStoryContext(pool, segment, segment.character_visual_reference);
-    const result = await refinementPort.refinePrompt({
+    const storyContext = await loadBriefIllustrationStoryContext(pool, segment, segment.character_visual_reference, cast !== null);
+    const instruction = promptContent(claimed.prompt_snapshot, "illustration_refinement");
+    const lease = { table: "illustration_prompt_jobs", activeStatus: "refining", id: claimed.id } as const;
+    const result = await keepingLease(pool, lease, workerId, leaseSeconds, () => refinementPort.refinePrompt({
         ownerUserId: claimed.owner_user_id,
         campaignId: claimed.campaign_id,
         turnId: segment.turn_id,
@@ -1673,9 +1789,10 @@ export async function runIllustrationPromptJob(
         },
         providerProfileId: claimed.provider_profile_id,
         model: claimed.requested_model,
-        systemPrompt: promptContent(claimed.prompt_snapshot, "illustration_refinement"),
+        systemPrompt: instruction,
         fictionText: segment.source_text,
         storyContext,
+        ...(cast ? { castList: illustrationCastList(cast) } : {}),
         ...(frozen?.state === "prepared" ? {
           textExecutionPlan: frozen.plan,
           ...(frozen.version === 3 ? { textExecutionContract: {
@@ -1686,17 +1803,24 @@ export async function runIllustrationPromptJob(
             trustedOperationPrompt: frozen.trustedOperationPrompt
           } } : {})
         } : {})
-      });
-    const prompt = result.prompt;
+      }));
+    // An instruction that does not ask who is in the picture gets no meaning from such a list.
+    const resolved = cast && resolveIllustrationScene(cast, {
+      prompt: result.prompt, ...(result.characters && asksForIllustrationCast(instruction) ? { characters: result.characters } : {})
+    });
+    const prompt = resolved?.scene ?? result.prompt;
     const responseId = String(result.metadata.responseId || "");
     const portMetadata = result.metadata;
     await withTransaction(pool, async (client) => {
-      if (!await lockActiveProvisionalGeneration(client, claimed.owner_user_id, segment.campaign_id, segment.generation_job_id, segment.turn_id)) return;
-      const liveClaim = await client.query("SELECT id FROM illustration_prompt_jobs WHERE id=$1 AND owner_user_id=$2 AND lease_owner=$3 AND attempts=$4 AND status='refining' AND lease_expires_at > clock_timestamp() FOR UPDATE", [claimed.id, claimed.owner_user_id, workerId, claimed.attempts]);
-      if (!liveClaim.rows[0]) return;
-      const currentConfig = await loadConfig(client, claimed.owner_user_id, claimed.campaign_id);
-      await queueSegmentDelivery(
-        client, claimed.owner_user_id, segment, currentConfig, prompt, "ai_refined",
+      const passage = await lockPassageParent(client, segment);
+      if (!await lockPromptClaim(client, claimed)) return;
+      if (!passage) return holdPromptJob(client, claimed);
+      const currentConfig = await loadEnabledConfig(client, claimed.owner_user_id, claimed.campaign_id);
+      if (!currentConfig) return endPromptJobWithoutIllustrations(client, claimed, passage);
+      // Without an image provider another prompt would not help, so the prompt is not asked for and paid for again.
+      await queueSegmentDeliveryOrFail(
+        missingImageProvider,
+        client, claimed.owner_user_id, { ...passage, illustration_cast: resolved?.cast ?? null }, currentConfig, prompt, "ai_refined",
         providers,
         segment.character_visual_reference,
         promptContent(claimed.prompt_snapshot, "illustration_character_reference")
@@ -1719,7 +1843,7 @@ export async function runIllustrationPromptJob(
         await costPort.recordIllustrationCost(client, {
           ownerUserId: claimed.owner_user_id,
           campaignId: claimed.campaign_id,
-          turnId: claimed.turn_id,
+          turnId: passage.turn_id,
           promptJobId: claimed.id,
           providerProfileId: claimed.provider_profile_id,
           providerType: profile.rows[0]?.provider_type || "unknown",
@@ -1742,13 +1866,16 @@ export async function runIllustrationPromptJob(
       storyOperation: "illustration_prompt_refinement"
     });
     await withTransaction(pool, async (client) => {
-      if (!await lockActiveProvisionalGeneration(client, claimed.owner_user_id, segment.campaign_id, segment.generation_job_id, segment.turn_id)) return;
-      const liveClaim = await client.query("SELECT id FROM illustration_prompt_jobs WHERE id=$1 AND owner_user_id=$2 AND lease_owner=$3 AND attempts=$4 AND status='refining' AND lease_expires_at > clock_timestamp() FOR UPDATE", [claimed.id, claimed.owner_user_id, workerId, claimed.attempts]);
-      if (!liveClaim.rows[0]) return;
+      const passage = await lockPassageParent(client, segment);
+      if (!await lockPromptClaim(client, claimed)) return;
+      if (!passage) return holdPromptJob(client, claimed);
+      const config = await loadEnabledConfig(client, claimed.owner_user_id, claimed.campaign_id);
+      if (!config) return endPromptJobWithoutIllustrations(client, claimed, passage);
       if (claimed.attempts >= claimed.max_attempts) {
-        const config = await loadConfig(client, claimed.owner_user_id, claimed.campaign_id);
-        await queueSegmentDelivery(
-          client, claimed.owner_user_id, segment, config, segment.direct_prompt, "ai_fallback",
+        await queueSegmentDeliveryOrFail(
+          anyRefusal,
+          client, claimed.owner_user_id, { ...passage, illustration_cast: cast && directIllustrationCast(cast, segment.source_text).cast },
+          config, segment.direct_prompt, "ai_fallback",
           providers,
           segment.character_visual_reference,
           promptContent(claimed.prompt_snapshot, "illustration_character_reference")

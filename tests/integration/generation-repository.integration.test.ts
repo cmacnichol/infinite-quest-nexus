@@ -1489,6 +1489,22 @@ integration("PostgreSQL generation command repository", () => {
     }
   );
 
+  it("ends the unfinished pictures of a discarded generation, and only those", async () => {
+    const [discarded, other] = await Promise.all([campaign(), campaign()]);
+    const jobId = await directGenerationJob(discarded.campaignId, "recoverable"), otherJobId = await directGenerationJob(other.campaignId, "recoverable");
+    const children = await provisionalIllustrationChildren(discarded.campaignId, jobId), kept = await provisionalIllustrationChildren(other.campaignId, otherJobId);
+    const prompt = async (id: string) => (await pool.query("SELECT status, error_code FROM illustration_prompt_jobs WHERE id = $1", [id])).rows[0];
+    const keptBefore = await prompt(kept.promptId);
+
+    await repository().discard({ ownerUserId, jobId });
+
+    await expect(prompt(children.promptId)).resolves.toEqual({ status: "cancelled", error_code: "generation_discarded" });
+    expect((await pool.query("SELECT status FROM illustration_resolution_jobs WHERE id = $1", [children.resolutionId])).rows).toEqual([{ status: "cancelled" }]);
+    expect((await pool.query("SELECT status, is_active FROM turn_illustration_sets WHERE id = $1", [children.setId])).rows).toEqual([{ status: "orphaned", is_active: false }]);
+    await expect(prompt(kept.promptId)).resolves.toEqual(keptBefore);
+    expect(["queued", "refining", "recoverable"]).toContain(keptBefore.status);
+  });
+
   it("cancels provisional illustration children while leaving another campaign's children intact", async () => {
     const targetCampaign = await campaign();
     const otherCampaign = await campaign();

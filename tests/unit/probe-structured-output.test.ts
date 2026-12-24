@@ -347,7 +347,7 @@ describe("Anthropic smoke test", () => {
     } finally { await unlink(path); }
   });
 
-  it("passes story in both delivery modes and an event trigger when the provider returns the wire form it was shown", async () => {
+  it("passes story in both delivery modes, an event trigger and both picture prompt formats when the provider returns the wire form it was shown", async () => {
     // The fake provider returns the JSON the synthetic prompt shows, which is in the Anthropic wire form.
     const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
@@ -356,16 +356,19 @@ describe("Anthropic smoke test", () => {
       return body.stream ? stream(text) : Response.json(message(text));
     });
     const transport = smokeTransport(fetcher as typeof fetch);
-    const result = await runAnthropicSmoke({ ...base, operations: ["story", "event_trigger_before"], transport });
+    const result = await runAnthropicSmoke({ ...base, operations: ["story", "event_trigger_before", "illustration_prompt_refinement"], transport });
     await transport.close();
 
     expect(result.steps.slice(2).map(step => [step.name, step.streaming, step.ok, step.detail.split(",")[0]])).toEqual([
       ["story-native-v3-anthropic-wire", false, true, "stop reason end_turn"],
       ["story-native-v3-anthropic-wire", true, true, "stop reason end_turn"],
-      ["event-trigger-before-v1-anthropic-wire", false, true, "stop reason end_turn"]
+      ["event-trigger-before-v1-anthropic-wire", false, true, "stop reason end_turn"],
+      ["illustration-prompt-refinement-v1-anthropic-wire", false, true, "stop reason end_turn"],
+      ["illustration-prompt-refinement-v2-anthropic-wire", false, true, "stop reason end_turn"]
     ]);
     expect(result.records.map(record => [record.operation, record.streaming, record.nativeOpenTrackerObjects])).toEqual([
-      ["story", false, true], ["story", true, true], ["event_trigger_before", false, false]
+      ["story", false, true], ["story", true, true], ["event_trigger_before", false, false],
+      ["illustration_prompt_refinement", false, false], ["illustration_prompt_refinement", false, false]
     ]);
     // The story request shows a tracker update as pairs with string values, the form the wire schema accepts.
     const storyPrompt = String(JSON.parse(String(fetcher.mock.calls[2]![1]!.body)).messages[0].content);
@@ -515,7 +518,7 @@ describe("OpenAI smoke test", () => {
     const schemaSteps = result.steps.slice(4);
     expect(schemaSteps.filter(step => step.status !== "passed")).toEqual([]);
     expect(schemaSteps.map(step => [step.name, step.streaming])).toEqual(operations.flatMap(operation => {
-      if (operation === "cast_discovery") return openAiOutputSchemaVersions(operation).map(schema => [schema.version, false]);
+      if (operation === "cast_discovery" || operation === "illustration_prompt_refinement") return openAiOutputSchemaVersions(operation).map(schema => [schema.version, false]);
       const version = openAiOutputSchemaVersions(operation)[0]!.version;
       return operation === "story" ? [[version, false], [version, true]] : [[version, false]];
     }));
@@ -1357,13 +1360,13 @@ describe("Manifest smoke", () => {
       expect(JSON.stringify(result)).not.toContain("PRIVATE");
     });
 
-  it("qualifies every registered operation and both cast policies independently when run without a filter", async () => {
+  it("qualifies every registered operation and each version that a job names when run without a filter", async () => {
     const { fetcher } = gateway();
     const operations = providerOutputSchemaOperationV2Schema.options;
     const result = await run(fetcher, operations);
     expect(result.steps.filter(step => step.status !== "passed")).toEqual([]);
     expect(result.records.map(record => record.operation)).toEqual(
-      operations.flatMap(operation => operation === "story" || operation === "cast_discovery" ? [operation, operation] : [operation])
+      operations.flatMap(operation => ["story", "cast_discovery", "illustration_prompt_refinement"].includes(operation) ? [operation, operation] : [operation])
     );
     expect(result.records.filter(record => record.castEvidence)).toHaveLength(2);
   });

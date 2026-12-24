@@ -2,6 +2,7 @@ import { z } from "zod";
 import { sha256Hex } from "./hash.js";
 import type { CastDiscoveryPromptIdentifier, CastFactPolicy } from "./campaign-cast-discovery.js";
 import { ILLUSTRATION_REFINEMENT_DEFAULT } from "./illustration-refinement-default.js";
+export { asksForIllustrationCast } from "./illustration-refinement-default.js";
 import {
   LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   PREVIOUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
@@ -308,9 +309,14 @@ export type PromptTemplateDefinition = {
   description: string;
   campaignOverrideAllowed: boolean;
   maxLength: number;
+  /** A template must contain each of these. */
   variables: readonly string[];
+  /** A template may also contain these. */
+  optionalVariables?: readonly string[];
   defaultContent: string;
 };
+export const promptVariables = (definition: Pick<PromptTemplateDefinition, "variables" | "optionalVariables">): readonly string[] =>
+  [...definition.variables, ...definition.optionalVariables ?? []];
 type LegacyPromptTemplateDefinition = Omit<PromptTemplateDefinition, "key"> & { key: PromptTemplateKey };
 
 export type PromptPreview = {
@@ -330,7 +336,8 @@ const SAMPLE_VALUES = {
   batch: 2, total: 4,
   segment: "Mira raises a glass lantern as rain sweeps across the moonlit bridge.",
   scene: "Mira raises a glass lantern as rain sweeps across the moonlit bridge.",
-  character: "Mira: black braid, amber eyes, weathered blue coat, brass lantern."
+  character: "Mira: black braid, amber eyes, weathered blue coat, brass lantern.",
+  characters: "Mira: age: early thirties; hair: black braid; eyes: amber; wears now: a weathered blue coat."
 } as const;
 
 const generatedWorldCharacterRequirements = `Every playable character must include:
@@ -371,9 +378,9 @@ ${generatedWorldCharacterRequirements}` },
   infinite_worlds_recovery: { key: "infinite_worlds_recovery", title: "Infinite Worlds recovery", category: "Imports", description: "Recovers a truncated converted export.", campaignOverrideAllowed: false, maxLength: 4000, variables: [], defaultContent: "The previous JSON was truncated. Return a complete, more compact replacement object. Start again at { and close every field and the final }." },
   infinite_worlds_batch: { key: "infinite_worlds_batch", title: "Infinite Worlds batch continuation", category: "Imports", description: "Continues a chunked import.", campaignOverrideAllowed: false, maxLength: 4000, variables: ["base", "batch", "total"], defaultContent: "{{base}}\nThis is batch {{batch}} of {{total}}. Return the full accumulated world object, preserving the supplied partial draft unless this batch corrects it." },
   infinite_worlds_final_turn: { key: "infinite_worlds_final_turn", title: "Final-turn enrichment", category: "Imports", description: "Adds choices and an image prompt to imported fiction.", campaignOverrideAllowed: false, maxLength: 4000, variables: [], defaultContent: "Return JSON only with choices (exactly four diegetic next actions), custom_action_suggestion, and image_prompt. Continue from the accepted fictional outcome. Never mention rolls, dice, checks, stats, modifiers, targets, difficulties, parser errors, or private reasoning." },
-  illustration_refinement: { key: "illustration_refinement", title: "Illustration refinement", category: "Illustrations", description: "Converts accepted fiction into an image-provider prompt.", campaignOverrideAllowed: true, maxLength: 4000, variables: [], defaultContent: ILLUSTRATION_REFINEMENT_DEFAULT },
-  illustration_direct: { key: "illustration_direct", title: "Direct illustration prompt", category: "Illustrations", description: "Wraps accepted fiction for direct image generation.", campaignOverrideAllowed: true, maxLength: 4000, variables: ["segment"], defaultContent: "Create one polished story illustration depicting only the concrete scene described in this passage.\nPreserve the visible characters, setting, mood, actions, and chronology.\n\n{{segment}}" },
-  illustration_character_reference: { key: "illustration_character_reference", title: "Character visual reference", category: "Illustrations", description: "Appends canonical visual character detail to an image prompt.", campaignOverrideAllowed: true, maxLength: 4000, variables: ["scene", "character"], defaultContent: "{{scene}}\n\nCANONICAL CHARACTER REFERENCE:\nUse these appearance details only if this character is depicted in the requested scene. Do not add the character merely because this reference is present.\n{{character}}" }
+  illustration_refinement: { key: "illustration_refinement", title: "Illustration refinement", category: "Illustrations", description: "Turns a passage and its cast list into an image prompt. The model answers with ids such as [C1], and the app writes in how each person looks.", campaignOverrideAllowed: true, maxLength: 4000, variables: [], defaultContent: ILLUSTRATION_REFINEMENT_DEFAULT },
+  illustration_direct: { key: "illustration_direct", title: "Direct illustration prompt", category: "Illustrations", description: "Wraps a passage for an image provider without a text model. {{characters}} is optional and lists the people with how they look.", campaignOverrideAllowed: true, maxLength: 4000, variables: ["segment"], optionalVariables: ["characters"], defaultContent: "Illustrate one moment from the passage below: its clearest visible action. Show a single scene.\n\nPeople in it:\n{{characters}}\n\nPassage:\n{{segment}}" },
+  illustration_character_reference: { key: "illustration_character_reference", title: "Character visual reference", category: "Illustrations", description: "Adds how the character who leads the turn looks. Used for pictures of a whole turn, and for passages from before cast lists.", campaignOverrideAllowed: true, maxLength: 4000, variables: ["scene", "character"], defaultContent: "{{scene}}\n\nCANONICAL CHARACTER REFERENCE:\nUse these appearance details only if this character is depicted in the requested scene. Do not add the character merely because this reference is present.\n{{character}}" }
 };
 
 /** These prompts are intentionally outside the legacy editable-template key
@@ -400,7 +407,7 @@ export const promptTemplateOverrideSchema = z.object({
 }).superRefine((value, ctx) => {
   const definition = PROMPT_CATALOG[value.key];
   const suppliedVariables = new Set(promptTemplateVariables(value.content));
-  const allowedVariables = new Set(definition.variables);
+  const allowedVariables = new Set(promptVariables(definition));
   const unknown = [...suppliedVariables].filter((variable) => !allowedVariables.has(variable));
   const missing = definition.variables.filter((variable) => !suppliedVariables.has(variable));
   if (value.content.length > definition.maxLength) ctx.addIssue({ code: "custom", message: `Prompt exceeds the ${definition.maxLength}-character limit.` });
@@ -420,7 +427,7 @@ export function renderPromptTemplate(content: string, values: Record<string, str
 
 export function sampleValuesForPrompt(key: PromptTemplateKey): Record<string, string | number> {
   const definition = PROMPT_TEMPLATE_CATALOG[key];
-  return Object.fromEntries(definition.variables.map((variable) => [variable, SAMPLE_VALUES[variable as keyof typeof SAMPLE_VALUES] ?? `[sample ${variable}]`]));
+  return Object.fromEntries(promptVariables(definition).map((variable) => [variable, SAMPLE_VALUES[variable as keyof typeof SAMPLE_VALUES] ?? `[sample ${variable}]`]));
 }
 
 function sampleStructuredInput(key: PromptTemplateKey): Record<string, unknown> {

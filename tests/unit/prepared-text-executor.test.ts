@@ -333,7 +333,7 @@ describe("frozen contracts in prepared dispatch", () => {
       const prepared = await prepareAuthoringResponseContractExecution({ ...f.prepare, operationPrompts: { illustrationPromptRefinement: "Refine." } });
       const adapter = createIllustrationPromptRefinementAdapter({} as DatabasePool, {
         preparedTextExecutor: f.executor, loadTextExecution: vi.fn(), recordProviderHealth: vi.fn(async () => undefined),
-        buildRefinementInput: fiction => fiction, parseRefinedPrompt: value => value
+        buildRefinementInput: fiction => fiction, parseRefinedIllustration: value => ({ prompt: value })
       });
       await expect(adapter.refinePrompt({ ownerUserId, campaignId: randomUUID(), turnId: null, segmentId: randomUUID(),
         promptJobId: randomUUID(), claimAttempt: 1, leaseOwner: "worker", providerProfileId: f.prepare.execution.id,

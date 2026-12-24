@@ -399,6 +399,8 @@ export type IllustrationPromptRefinementRequest = IllustrationSegmentExecutionSc
   systemPrompt: string;
   fictionText: string;
   storyContext: string;
+  /** The people the passage may show, one line each. Absent for a passage from before cast lists. */
+  castList?: string;
   /** Private durable v2 plan; never include this in a serving projection. */
   textExecutionPlan?: TextExecutionPlan;
   /** Full private contract binding for new durable prompt jobs. */
@@ -416,6 +418,8 @@ export type IllustrationPromptRefinementResult = Readonly<{
   providerProfileId: string;
   model: string;
   prompt: string;
+  /** Who is in the picture, by the ids of the cast list. Absent when the answer does not say. */
+  characters?: ReadonlyArray<Readonly<{ id: string; look: string }>>;
   metadata: Readonly<Record<string, unknown>>;
 }>;
 

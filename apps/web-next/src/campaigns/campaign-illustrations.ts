@@ -20,7 +20,7 @@ const SCOPES = choices(["campaign", "This campaign"], ["world", "Campaigns of th
 const CONFIDENCE = choices(["strict", "Strict"], ["balanced", "Balanced"], ["broad", "Broad"]);
 const QUALITY = choices(["auto", "Automatic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]);
 const FORMATS = choices(["png", "PNG"], ["jpeg", "JPEG"], ["webp", "WebP"]);
-const PROMPTS = choices(["direct", "The text of the segment"], ["ai_refined", "A prompt that AI writes from it"]);
+const PROMPTS = choices(["ai_refined", "Written by AI"], ["direct", "The text of the segment"]);
 /** A saved value that is not in the list stays there. */
 const including = (options: ChoiceOption[], value: string) => options.some((option) => option.value === value) ? options : [...options, { value, label: value }];
 
@@ -63,15 +63,15 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
     return usable.find((item) => item.isDefault) ?? (usable.length === 1 ? usable[0] : undefined);
   };
   const model = createModelField(document, { label: "Image model", value: config.model, kind: "image", provider: () => providerInUse()?.id ?? null, load: ports.models, live: context.live });
-  const artStyle = createField(document, "Art style", { value: config.artStyle, maxLength: 500, hint: "Added to every new picture." });
-  const negativePrompt = createField(document, "Keep out of pictures", { value: config.negativePrompt, maxLength: 500, hint: "Only some image providers use this." });
+  const artStyle = createField(document, "Art style", { value: config.artStyle, maxLength: 500, hint: "Leads the prompt of every new picture. A few words are enough, such as ink and watercolor." });
+  const negativePrompt = createField(document, "Keep out of pictures", { value: config.negativePrompt, maxLength: 500, hint: "Short terms with commas between them. OpenRouter passes them on only to GPT Image models." });
   const size = createImageSizeField(document, "Size", config.size, "What a model can draw differs. Some servers use the nearest size they know.");
   const aspectRatio = createField(document, "Aspect ratio", { value: config.aspectRatio, required: true, hint: "Such as 1:1 or 16:9. OpenRouter and Sogni go by it." });
   aspectRatio.setAttribute("pattern", "\\d{1,3}:\\d{1,3}");
   const quality = select("Quality", QUALITY, config.quality), format = select("File format", FORMATS, config.outputFormat);
   const words = number("Words per segment", config.segmentWordCount, 100, 5000, "A turn is divided into segments. Each one gets its own pictures.");
   const count = number("Pictures per segment", config.imagesPerSegment, 1, 2);
-  const prompt = select("Picture prompt", PROMPTS, config.segmentPromptMode);
+  const prompt = select("Picture prompt", PROMPTS, config.segmentPromptMode, "Either way, the people in the segment are described as they look then. AI also picks one moment to show, with one text request for each segment.");
   const attempts = number("Attempts", config.maxAttempts, 1, 10, "How often a failed picture is tried again.");
   const scope = select("Look for pictures in", config.matchingScope === "shared" ? [...SCOPES, { value: "shared", label: "Shared pictures" }] : SCOPES, config.matchingScope), confidence = select("How well a picture has to fit", CONFIDENCE, config.confidenceProfile);
   const repetition = number("Turns before a picture is used again", config.repetitionWindow, 0, 100);

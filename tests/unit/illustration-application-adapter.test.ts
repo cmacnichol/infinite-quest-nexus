@@ -8,7 +8,7 @@ import {
   createIllustrationImageProviderAdapter,
   createIllustrationPromptRefinementAdapter
 } from "../../services/runtime/src/illustration-platform-adapter.js";
-import { parseRefinedPrompt } from "../../services/runtime/src/illustration-segment-job-adapter.js";
+import { parseRefinedIllustration } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { prepareAuthoringResponseContractExecution } from "../../services/runtime/src/authoring-text-execution-preparation.js";
 import { createIllustrationGenerationTransactionPort } from "../../services/runtime/src/illustration-repository-bindings.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
@@ -147,17 +147,17 @@ describe("illustration provider adapters", () => {
       reportedCost: null
     }));
     const recordProviderHealth = vi.fn(async () => undefined);
-    const buildRefinementInput = vi.fn((fictionText: string, storyContext: string) => (
-      `${fictionText}\n${storyContext}`
+    const buildRefinementInput = vi.fn((fictionText: string, storyContext: string, castList?: string) => (
+      `${fictionText}\n${storyContext}\n${castList}`
     ));
-    const parseRefinedPrompt = vi.fn((content: string) => content);
+    const parseRefinedIllustration = vi.fn((content: string) => ({ prompt: content, characters: [{ id: "C1", look: "a tall woman" }] }));
     const adapter = createIllustrationPromptRefinementAdapter(
       {} as DatabasePool,
       {
         loadTextExecution: loadTextExecution as never,
         recordProviderHealth: recordProviderHealth as never,
         buildRefinementInput,
-        parseRefinedPrompt
+        parseRefinedIllustration
       }
     );
     provider.execute.mockImplementation(callTextProvider);
@@ -171,12 +171,14 @@ describe("illustration provider adapters", () => {
       model: "text-model",
       systemPrompt: "Return only a fiction-only visual prompt.",
       fictionText: "Moonlight fills the observatory.",
-      storyContext: "A quiet night beneath a violet sky."
+      storyContext: "A quiet night beneath a violet sky.",
+      castList: "[C1] Mira. Leads this turn."
     })).resolves.toMatchObject({
       providerRole: "text",
       providerProfileId,
       model: "text-model",
-      prompt: "Moonlit observatory, silver lens, cinematic fantasy illustration"
+      prompt: "Moonlit observatory, silver lens, cinematic fantasy illustration",
+      characters: [{ id: "C1", look: "a tall woman" }]
     });
     expect(loadTextExecution).toHaveBeenCalledWith(ownerUserId, providerProfileId, "text-model");
     expect(callTextProvider).toHaveBeenCalledWith({
@@ -188,8 +190,9 @@ describe("illustration provider adapters", () => {
     expect(buildRefinementInput).toHaveBeenCalledWith(
       "Moonlight fills the observatory.",
       "A quiet night beneath a violet sky.",
+      "[C1] Mira. Leads this turn.",
     );
-    expect(parseRefinedPrompt).toHaveBeenCalledWith(
+    expect(parseRefinedIllustration).toHaveBeenCalledWith(
       "Moonlit observatory, silver lens, cinematic fantasy illustration",
     );
     expect(recordProviderHealth).toHaveBeenCalledWith(
@@ -218,7 +221,7 @@ describe("illustration provider adapters", () => {
         preparedTextExecutor: { execute: preparedExecute },
         recordProviderHealth: vi.fn(async () => undefined) as never,
         buildRefinementInput: (fictionText, storyContext) => `${fictionText}\n${storyContext}`,
-        parseRefinedPrompt: (content) => content
+        parseRefinedIllustration: (content) => ({ prompt: content })
       }
     );
 
@@ -307,6 +310,7 @@ describe("illustration provider adapters", () => {
       '{"image_prompt":"Moonlit observatory, silver lens, cinematic fantasy illustration"}',
       "Moonlit observatory, silver lens",
       '{"prompt":"Moonlit observatory, silver lens"}',
+      '{"image_prompt":"Moonlit observatory, silver lens","notes":"unasked"}',
       '{"image_prompt":"A hero succeeds on a d20 roll of 19"}'
     ];
     const preparedExecute = vi.fn(async () => ({
@@ -319,7 +323,7 @@ describe("illustration provider adapters", () => {
       preparedTextExecutor: { execute: preparedExecute },
       recordProviderHealth: vi.fn(async () => undefined) as never,
       buildRefinementInput: (fictionText, storyContext) => `${fictionText}\n${storyContext}`,
-      parseRefinedPrompt
+      parseRefinedIllustration
     });
     const request = {
       ownerUserId, campaignId, turnId: null, segmentId, providerProfileId,
@@ -359,6 +363,7 @@ describe("illustration provider adapters", () => {
     expect(provider.execute).not.toHaveBeenCalled();
 
     await expect(adapter.refinePrompt(request)).rejects.toThrow(/JSON envelope/i);
+    await expect(adapter.refinePrompt(request)).rejects.toThrow(/image_prompt envelope/i);
     await expect(adapter.refinePrompt(request)).rejects.toThrow(/image_prompt envelope/i);
     await expect(adapter.refinePrompt(request)).rejects.toThrow(/fiction-only boundary/i);
   });

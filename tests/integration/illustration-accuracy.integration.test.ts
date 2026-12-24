@@ -8,6 +8,8 @@ import { storyImportRequestSchema } from "../../packages/contracts/src/imports.j
 import { createPostgresIllustrationAssetPublicationRepository } from "../../packages/database/src/illustration-asset-publication-repository.js";
 import { createPostgresIllustrationRepositories } from "../../packages/database/src/illustration-repository.js";
 import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
+import type { IllustrationCast } from "../../packages/contracts/src/illustration-cast.js";
+import { readIllustrationCastSource } from "../../packages/database/src/turn-illustration-cast.js";
 import { readTurnVisualReference } from "../../packages/database/src/turn-visual-reference.js";
 import { characterVisualReference } from "../../packages/domain/src/world-characters.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
@@ -19,8 +21,11 @@ import { createIllustrationWorkerPorts } from "../../services/runtime/src/illust
 import { enqueueIllustration, runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { runIllustrationResolutionJob } from "../../services/runtime/src/illustration-resolution-job-adapter.js";
 import {
+  createProvisionalSegment,
+  createProvisionalSet,
   generateTurnIllustrationSegments,
   loadConfig,
+  orphanProvisionalSet,
   promoteProvisionalSet,
   runIllustrationPromptJob
 } from "../../services/runtime/src/illustration-segment-job-adapter.js";
@@ -127,12 +132,13 @@ integration("illustration accuracy", () => {
     );
   }
 
-  function capturingRefinement() {
+  type RefinedPrompt = Awaited<ReturnType<IllustrationPromptRefinementPort["refinePrompt"]>>;
+  function capturingRefinement(answer: Pick<RefinedPrompt, "prompt" | "characters"> = { prompt: "A lantern bridge at dusk" }) {
     const requests: Parameters<IllustrationPromptRefinementPort["refinePrompt"]>[0][] = [];
     const port: IllustrationPromptRefinementPort = {
       async refinePrompt(request) {
         requests.push(request);
-        return { providerRole: "text", providerProfileId: request.providerProfileId, model: request.model, prompt: "A lantern bridge at dusk", metadata: {} };
+        return { providerRole: "text", providerProfileId: request.providerProfileId, model: request.model, metadata: {}, ...answer };
       }
     };
     return { port, requests };
@@ -147,6 +153,7 @@ integration("illustration accuracy", () => {
       "Mira steps onto the rope bridge above the black river. ",
       "She raises the brass lantern and the fog parts around her."
     ]);
+    await pool.query("UPDATE turn_illustration_sets SET character_visual_reference='Hair: copper braid' WHERE generation_job_id=$1", [generation.id]);
     await queuePromptJob(imported.campaignId, generation.id, segmentIds[1]!);
     const refinement = capturingRefinement();
 
@@ -159,6 +166,11 @@ integration("illustration accuracy", () => {
     expect(context).toContain("Earlier in this turn: Mira steps onto the rope bridge above the black river.");
     expect(context).toContain("Art style (fixed for every illustration): Ink wash on rice paper");
     expect(context).not.toContain("d100");
+    // This passage is from before cast lists, so the leader's reference is still in the context.
+    expect(context).toContain("Player character appearance");
+    expect(refinement.requests[0]!.castList).toBeUndefined();
+    expect((await pool.query("SELECT prompt FROM image_jobs WHERE segment_id=$1", [segmentIds[1]])).rows[0].prompt)
+      .toMatch(/^Art style: Ink wash on rice paper\n\nA lantern bridge at dusk[\s\S]*CANONICAL CHARACTER REFERENCE:/u);
   });
 
   const acceptedNarration = [
@@ -369,7 +381,7 @@ integration("illustration accuracy", () => {
     const job = (await pool.query<{ id: string; prompt: string; negative_prompt: string }>(
       "SELECT id, prompt, negative_prompt FROM image_jobs WHERE turn_id=$1 ORDER BY created_at LIMIT 1", [turnId]
     )).rows[0]!;
-    expect(job.prompt).toContain(`ART STYLE:\n${artStyle}`);
+    expect(job.prompt.startsWith(`Art style: ${artStyle}\n\n`)).toBe(true);
     expect(job.negative_prompt).toBe(negativePrompt);
 
     const requests: Parameters<IllustrationWorkerPorts["imageProvider"]["executeImage"]>[0][] = [];
@@ -408,6 +420,201 @@ integration("illustration accuracy", () => {
       .loadClaimedPublication({ imageJobId: image.id, workerId: "accuracy-publisher" });
 
     expect(claimed?.id).toBe(image.id);
+  });
+
+  type Collaborators = ReturnType<typeof providers>;
+  /** A text model writes the prompts. */
+  async function withTextProvider() {
+    const text = await createProvider(pool, { name: `Accuracy writer ${crypto.randomUUID()}`, providerType: "openai_compatible", providerRole: "text", baseUrl: "http://127.0.0.1:9913",
+      defaultModel: "accuracy-text-model", contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, configuration: {} }, credentialSecret);
+    return (value: Collaborators): Collaborators => ({ ...value, resolution: { ...value.resolution, resolveDirect: async (request) => request.providerRole === "text"
+      ? { status: "resolved", providerProfileId: text.id, providerType: "openai_compatible", model: "accuracy-text-model" } as never : value.resolution.resolveDirect(request) } });
+  }
+
+  describe("a passage that is still being streamed", () => {
+    const passage = segmentIllustrationText(acceptedNarration, 500)[0]!;
+
+    async function streamed(config: Record<string, unknown>, change: (value: Collaborators) => Collaborators = (value) => value) {
+      const imported = await campaign(config), collaborators = change(providers());
+      const generation = await streamingGeneration(imported.campaignId);
+      const row = await loadConfig(pool, ownerUserId, imported.campaignId);
+      const setId = (await createProvisionalSet(pool, ownerUserId, imported.campaignId, generation.id))!;
+      await expect(createProvisionalSegment(pool, ownerUserId, imported.campaignId, generation.id, setId, passage, row, collaborators)).resolves.toBe(true);
+      const segment = (await pool.query<{ id: string; status: string; prompt_source: string }>(
+        "SELECT id,status,prompt_source FROM turn_illustration_segments WHERE illustration_set_id=$1", [setId])).rows[0]!;
+      const count = async (table: string) => (await pool.query(`SELECT id FROM ${table} WHERE segment_id=$1`, [segment.id])).rowCount;
+      return { campaignId: imported.campaignId, generation, setId, segment, collaborators, row,
+        images: await count("image_jobs"), searches: await count("illustration_resolution_jobs"), prompts: await count("illustration_prompt_jobs") };
+    }
+    /** No provider of this kind can be used. */
+    const without = (...roles: string[]) => (value: Collaborators): Collaborators => ({ ...value, resolution: { ...value.resolution,
+      resolveDirect: async (request) => roles.includes(request.providerRole) ? { status: "unavailable" } as never : value.resolution.resolveDirect(request) } });
+
+    it.each(["library_only", "library_then_generate"])("searches the library first with %s", async (sourcePolicy) => {
+      const result = await streamed({ segmentPromptMode: "direct", sourcePolicy, matchingScope: "owner_library" });
+      expect(result).toMatchObject({ searches: 1, images: 0, segment: { status: "generating" } });
+    });
+
+    it("asks for a new picture without a library search with generate_only", async () => {
+      await expect(streamed({ segmentPromptMode: "direct" })).resolves.toMatchObject({ searches: 0, images: 1 });
+    });
+
+    it("fails the passage when no image provider can draw it, also after the turn is accepted", async () => {
+      const result = await streamed({ segmentPromptMode: "direct" }, without("image"));
+      expect(result).toMatchObject({ images: 0, segment: { status: "failed" } });
+      const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [result.campaignId, acceptedNarration])).rows[0]!;
+      await pool.query("UPDATE generation_jobs SET status='committing', expected_turn_number=2 WHERE id=$1", [result.generation.id]);
+      await promoteProvisionalSet(pool, ownerUserId, result.generation.id, turn.id, result.campaignId, acceptedNarration, result.row, result.collaborators);
+      expect((await pool.query("SELECT status,turn_id FROM turn_illustration_sets WHERE id=$1", [result.setId])).rows).toEqual([{ status: "failed", turn_id: turn.id }]);
+    });
+
+    it("draws the passage from its own text when no text provider can write the prompt", async () => {
+      await expect(streamed({ segmentPromptMode: "ai_refined" }, without("text"))).resolves
+        .toMatchObject({ prompts: 0, images: 1, segment: { status: "generating", prompt_source: "ai_fallback" } });
+    });
+
+    it("tries a prompt as often as the campaign allows", async () => {
+      const result = await streamed({ segmentPromptMode: "ai_refined", maxAttempts: 7 }, await withTextProvider());
+      // Also cancels the job, because the worker in the tests below takes the oldest one.
+      expect((await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE segment_id=$1 RETURNING max_attempts", [result.segment.id])).rows)
+        .toEqual([{ max_attempts: 7 }]);
+    });
+
+    it.each([
+      ["the prompt was written", 1, "completed"],
+      ["the last attempt failed", 3, "fallback"]
+    ] as const)("stops asking for a prompt without an image provider once %s", async (_case, attempt, status) => {
+      const imported = await campaign({ segmentPromptMode: "ai_refined" });
+      const generation = await streamingGeneration(imported.campaignId);
+      const { segmentIds } = await provisionalSegments(imported.campaignId, generation.id, [passage.text]);
+      await queuePromptJob(imported.campaignId, generation.id, segmentIds[0]!);
+      await pool.query("UPDATE illustration_prompt_jobs SET attempts=$2 WHERE segment_id=$1", [segmentIds[0], attempt - 1]);
+      const refinement = capturingRefinement();
+      const port: IllustrationPromptRefinementPort = status === "completed" ? refinement.port
+        : { refinePrompt: async () => { throw new Error("The text provider refused."); } };
+      await expect(runIllustrationPromptJob(pool, "accuracy-worker", 30, port, noCosts, without("image")(providers()))).resolves.toBe(true);
+      expect((await pool.query("SELECT status FROM turn_illustration_segments WHERE id=$1", [segmentIds[0]])).rows).toEqual([{ status: "failed" }]);
+      expect((await pool.query("SELECT status,lease_owner FROM illustration_prompt_jobs WHERE segment_id=$1", [segmentIds[0]])).rows)
+        .toEqual([{ status, lease_owner: null }]);
+    });
+  });
+
+  describe("a prompt request costs money", () => {
+    const passage = segmentIllustrationText(acceptedNarration, 500)[0]!;
+
+    /** One streamed passage whose prompt job is the only one that waits. */
+    async function waitingPrompt() {
+      await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE status IN ('queued','refining','recoverable')");
+      const imported = await campaign({ segmentPromptMode: "ai_refined" });
+      const generation = await streamingGeneration(imported.campaignId);
+      const { setId, segmentIds } = await provisionalSegments(imported.campaignId, generation.id, [passage.text]);
+      await queuePromptJob(imported.campaignId, generation.id, segmentIds[0]!);
+      const refinement = capturingRefinement();
+      const one = async (sql: string, id: string) => (await pool.query(sql, [id])).rows[0];
+      return {
+        campaignId: imported.campaignId, generationId: generation.id, setId, requests: refinement.requests,
+        /** `during` runs while the text provider works. */
+        run: (during: () => Promise<unknown> = async () => undefined, leaseSeconds = 30) => runIllustrationPromptJob(pool, "cost-worker", leaseSeconds, {
+          refinePrompt: async (request) => { await during(); return refinement.port.refinePrompt(request); }
+        }, noCosts, providers()),
+        generationIs: (status: string) => pool.query("UPDATE generation_jobs SET status=$2 WHERE id=$1", [generation.id, status]),
+        switchOff: () => pool.query("UPDATE campaign_illustration_configs SET enabled=false, source_policy='off' WHERE campaign_id=$1", [imported.campaignId]),
+        job: () => one("SELECT status, attempts, error_code FROM illustration_prompt_jobs WHERE segment_id=$1", segmentIds[0]!),
+        passage: () => one("SELECT status, prompt_source FROM turn_illustration_segments WHERE id=$1", segmentIds[0]!),
+        images: async () => (await pool.query("SELECT turn_id, target_type FROM image_jobs WHERE segment_id=$1", [segmentIds[0]])).rows,
+        spend: (attempts: number) => pool.query(
+          "UPDATE illustration_prompt_jobs SET status='refining', attempts=$2, lease_owner='gone', lease_expires_at=now() - interval '1 minute' WHERE segment_id=$1", [segmentIds[0], attempts])
+      };
+    }
+
+    it("keeps an answer that takes longer than the lease", async () => {
+      const work = await waitingPrompt();
+      await expect(work.run(() => new Promise((done) => setTimeout(done, 2_500)), 1)).resolves.toBe(true);
+      await expect(work.job()).resolves.toMatchObject({ status: "completed", attempts: 1 });
+      expect(work.requests).toHaveLength(1);
+      expect(await work.images()).toHaveLength(1);
+    });
+
+    it("waits while the generation is paused and goes on with it", async () => {
+      const work = await waitingPrompt();
+      await work.generationIs("recoverable");
+      await expect(work.run()).resolves.toBe(false);
+      expect(work.requests).toHaveLength(0);
+      await work.generationIs("generating");
+      await expect(work.run()).resolves.toBe(true);
+      await expect(work.job()).resolves.toMatchObject({ status: "completed", attempts: 1 });
+    });
+
+    it("does not ask again when the generation stops during the request", async () => {
+      const work = await waitingPrompt();
+      await work.run(() => work.generationIs("recoverable"));
+      await expect(work.job()).resolves.toMatchObject({ status: "recoverable", error_code: "generation_not_active" });
+      await expect(work.run()).resolves.toBe(false);
+      expect(work.requests).toHaveLength(1);
+    });
+
+    it("ends the jobs of a failed generation, and a second try gets its own set", async () => {
+      const work = await waitingPrompt();
+      await work.generationIs("failed");
+      await orphanProvisionalSet(pool, ownerUserId, work.generationId);
+      await expect(work.job()).resolves.toMatchObject({ status: "cancelled", error_code: "generation_failed" });
+      expect((await pool.query("SELECT status, is_active FROM turn_illustration_sets WHERE id=$1", [work.setId])).rows).toEqual([{ status: "orphaned", is_active: false }]);
+      await work.generationIs("generating");
+      const second = await createProvisionalSet(pool, ownerUserId, work.campaignId, work.generationId);
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(work.setId);
+    });
+
+    it("draws an accepted turn whose first try failed and whose second try was not streamed", async () => {
+      const work = await waitingPrompt();
+      await orphanProvisionalSet(pool, ownerUserId, work.generationId);
+      const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [work.campaignId, acceptedNarration])).rows[0]!;
+      await pool.query("UPDATE generation_jobs SET status='committing', expected_turn_number=2 WHERE id=$1", [work.generationId]);
+      await promoteProvisionalSet(pool, ownerUserId, work.generationId, turn.id, work.campaignId, acceptedNarration,
+        await loadConfig(pool, ownerUserId, work.campaignId), providers());
+      expect((await pool.query("SELECT id FROM turn_illustration_sets WHERE turn_id=$1 AND is_active", [turn.id])).rowCount).toBe(1);
+    });
+
+    it.each([["before", 0], ["during", 1]] as const)("ends the job when illustrations are switched off %s the request", async (when, requests) => {
+      const work = await waitingPrompt();
+      if (when === "before") await work.switchOff();
+      await expect(work.run(() => work.switchOff())).resolves.toBe(true);
+      expect(work.requests).toHaveLength(requests);
+      await expect(work.job()).resolves.toMatchObject({ status: "cancelled", error_code: "illustrations_off" });
+      await expect(work.passage()).resolves.toMatchObject({ status: "failed" });
+      await expect(work.run()).resolves.toBe(false);
+    });
+
+    it("uses the answer when the turn is accepted during the request", async () => {
+      const work = await waitingPrompt();
+      const turn = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id=$1 AND turn_number=2", [work.campaignId])).rows[0]!;
+      await work.run(async () => {
+        await work.generationIs("completed");
+        await pool.query("UPDATE turn_illustration_segments SET turn_id=$2 WHERE illustration_set_id=$1", [work.setId, turn.id]);
+      });
+      await expect(work.job()).resolves.toMatchObject({ status: "completed", attempts: 1 });
+      expect(await work.images()).toEqual([{ turn_id: turn.id, target_type: "turn_illustration" }]);
+    });
+
+    it("draws the passage from its own text when a worker stopped during the last attempt", async () => {
+      const work = await waitingPrompt();
+      await work.spend(3);
+      await expect(work.run()).resolves.toBe(true);
+      expect(work.requests).toHaveLength(0);
+      await expect(work.job()).resolves.toMatchObject({ status: "fallback", error_code: "refinement_exhausted" });
+      await expect(work.passage()).resolves.toEqual({ status: "generating", prompt_source: "ai_fallback" });
+    });
+
+    it("holds a library search while the generation is paused", async () => {
+      const work = await waitingPrompt();
+      await pool.query("UPDATE illustration_resolution_jobs SET status='cancelled' WHERE status IN ('queued','matching','recoverable')");
+      await pool.query("UPDATE campaign_illustration_configs SET source_policy='library_only' WHERE campaign_id=$1", [work.campaignId]);
+      await work.run();
+      await work.generationIs("recoverable");
+      await expect(runIllustrationResolutionJob(pool, "cost-worker", 30, providers())).resolves.toBe(false);
+      await work.generationIs("generating");
+      await expect(runIllustrationResolutionJob(pool, "cost-worker", 30, providers())).resolves.toBe(true);
+    });
   });
 
   describe("the character who led the turn", () => {
@@ -466,6 +673,87 @@ integration("illustration accuracy", () => {
       await runIllustrationPromptJob(pool, "accuracy-worker", 30, refinement.port, noCosts, providers());
       expect(refinement.requests).toHaveLength(1);
       expect(refinement.requests[0]!.storyContext).not.toContain("copper braid");
+    });
+
+    describe("and everyone else in a passage", () => {
+      const miraHair = { "appearance.hair": "silver hair", "state.clothing": "an oilskin coat" };
+      const stored = async (setId: string) => (await pool.query<{ id: string; status: string; resolved_prompt: string; direct_prompt: string; prompt_source: string; illustration_cast: IllustrationCast; prompt: string }>(
+        `SELECT segments.id, segments.status, segments.resolved_prompt, segments.direct_prompt, segments.prompt_source, segments.illustration_cast, jobs.prompt
+           FROM turn_illustration_segments segments LEFT JOIN image_jobs jobs ON jobs.segment_id=segments.id
+          WHERE segments.illustration_set_id=$1 ORDER BY segments.ordinal`, [setId])).rows;
+
+      it("describes the leader and the people that the passage names, and keeps who they are with it", async () => {
+        const f = await led(), mira = await f.create("Mira", miraHair);
+        await f.create("Tomas", { "appearance.hair": "white beard" });
+        const { setId } = await generateTurnIllustrationSegments(pool, f.turns[1]!, { mode: "rebuild" }, providers()) as { setId: string };
+        const [segment] = await stored(setId);
+        expect(segment!.prompt).toMatch(/People in it:[\s\S]*hair: copper braid[\s\S]*Mira: hair: silver hair; wears now: an oilskin coat/u);
+        expect(segment!.prompt).not.toMatch(/white beard|CANONICAL/u);
+        expect(segment!.illustration_cast.members.map(({ id, characterId, leads, named }) => ({ id, characterId, leads, named }))).toEqual([
+          { id: "C1", characterId: expect.any(String), leads: true, named: false }, { id: "C2", characterId: mira, leads: false, named: true }]);
+        expect(segment!.illustration_cast.visible!.map((entry) => entry.id)).toEqual(["C1", "C2"]);
+      });
+
+      async function refining(f: Awaited<ReturnType<typeof led>>, change: Record<string, unknown> = {}) {
+        await application().setIllustrationConfig(f.scope, illustrationConfigSchema.parse({ enabled: true, sourcePolicy: "generate_only", providerProfileId: imageProviderId,
+          model: "accuracy-image-model", segmentWordCount: 100, segmentPromptMode: "ai_refined", maxAttempts: 2, ...change }));
+        const collaborators = (await withTextProvider())(providers());
+        const { setId } = await generateTurnIllustrationSegments(pool, f.turns[1]!, { mode: "rebuild" }, collaborators) as { setId: string };
+        return { setId, run: (port: IllustrationPromptRefinementPort) => runIllustrationPromptJob(pool, "accuracy-worker", 30, port, noCosts, collaborators) };
+      }
+
+      it("gives the prompt writer ids for the people as they were when the passage was cut, and writes their looks into the answer", async () => {
+        const f = await led(), mira = await f.create("Mira", miraHair);
+        const { setId, run } = await refining(f, { artStyle: "Ink wash" });
+        await f.remove(mira);
+        const refinement = capturingRefinement({ prompt: "Medium shot, one person. [C2] steps onto a ferry beside [C5].", characters: [{ id: "C2", look: "a woman with silver hair in an oilskin coat" }, { id: "C5", look: "a sea monster" }] });
+        await run(refinement.port);
+        expect(refinement.requests[0]!.castList).toMatch(/^\[C1\] Alden\. Leads this turn\. Hair: copper braid\.\n\[C2\] Mira\. Hair: silver hair; wears now: an oilskin coat\.$/u);
+        expect(refinement.requests[0]!.storyContext).not.toContain("Player character appearance");
+        const [segment] = await stored(setId);
+        expect(segment!.resolved_prompt).toBe("Medium shot, one person. A woman with silver hair in an oilskin coat steps onto a ferry beside another person.");
+        expect(segment!.prompt).toBe(`Art style: Ink wash\n\n${segment!.resolved_prompt}`);
+        expect(segment!.illustration_cast.visible).toEqual([{ id: "C2", look: "a woman with silver hair in an oilskin coat" }]);
+        expect(segment!.illustration_cast.members).toHaveLength(2);
+      });
+
+      it("shows the same people again when a written prompt fails and is tried once more", async () => {
+        const f = await led();
+        await f.create("Mira", miraHair);
+        const { setId, run } = await refining(f), refused: string[] = [];
+        const port: IllustrationPromptRefinementPort = { refinePrompt: async (request) => { refused.push(request.castList!); throw new Error("The text provider refused."); } };
+        await run(port);
+        await pool.query("UPDATE illustration_prompt_jobs jobs SET next_attempt_at=now() FROM turn_illustration_segments segments WHERE segments.id=jobs.segment_id AND segments.illustration_set_id=$1", [setId]);
+        await run(port);
+        expect(refused).toHaveLength(2);
+        expect(refused[1]).toBe(refused[0]);
+        // The last failure uses the passage itself, with the leader and the people it names.
+        const [segment] = await stored(setId);
+        expect(segment).toMatchObject({ prompt_source: "ai_fallback", resolved_prompt: segment!.direct_prompt });
+        expect(segment!.prompt).toContain("Mira: hair: silver hair");
+        expect(segment!.illustration_cast.visible!.map((entry) => entry.id)).toEqual(["C1", "C2"]);
+      });
+
+      it("takes no list of people from an answer to an instruction that does not ask for one", async () => {
+        const f = await led();
+        await f.create("Mira", miraHair);
+        const { setId, run } = await refining(f);
+        await pool.query("UPDATE illustration_prompt_jobs jobs SET prompt_snapshot=$2 FROM turn_illustration_segments segments WHERE segments.id=jobs.segment_id AND segments.illustration_set_id=$1",
+          [setId, JSON.stringify({ illustration_refinement: { content: "Refine the excerpt.", hash: "fixture", source: "user" } })]);
+        await run(capturingRefinement({ prompt: "Mira on a ferry, foggy quay", characters: [] }).port);
+        const [segment] = await stored(setId);
+        expect(segment!.resolved_prompt).toMatch(/^Mira on a ferry, foggy quay\n\nPeople in the picture:\nAlden: hair: copper braid\.\nMira: hair: silver hair/u);
+      });
+
+      it("keeps the leader's reference when the people cannot be read, and the transaction stays usable", async () => {
+        const f = await led();
+        await withTransaction(pool, async (client) => {
+          const broken = new Proxy(client, { get: (target, key) => key !== "query" ? Reflect.get(target, key)
+            : (text: string, values?: unknown[]) => target.query(text.includes("previous_narration") ? "SELECT no_such_column" : text, text.includes("previous_narration") ? [] : values) });
+          expect(await readIllustrationCastSource(broken, f.scope, { turnId: f.turns[1]! })).toBeNull();
+          expect((await readIllustrationCastSource(client, f.scope, { turnId: f.turns[1]! }))!.people.map((person) => person.name)).toEqual(["Alden"]);
+        });
+      });
     });
 
     it("follows a merge and keeps a removed character's last appearance", async () => {
