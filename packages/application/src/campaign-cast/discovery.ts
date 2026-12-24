@@ -35,6 +35,24 @@ export class CastDiscoveryExtractionError extends Error {
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Removes each ID that is not one of the campaign's characters, so that the person is matched by name instead. A model
+ * can give the `entityId` of a person of the world who is no character yet, or an ID it made up.
+ * What an unknown speaker says stays a claim: without the speaker it must not become a fact.
+ */
+function withCampaignIdentities(answer: unknown, characters: readonly { id: string }[]): unknown {
+  if (!isRecord(answer) || !Array.isArray(answer.characters)) return answer;
+  const ids = new Set(characters.map((person) => person.id));
+  const unknownId = (id: unknown) => typeof id === "string" && !ids.has(id);
+  const observed = (observation: unknown) => isRecord(observation) && unknownId(observation.speakerCharacterId)
+    ? { ...observation, speakerCharacterId: null, mode: observation.mode === "fact" ? "claim" : observation.mode } : observation;
+  return { ...answer, characters: answer.characters.map((person: unknown) => isRecord(person) ? { ...person,
+    ...(unknownId(person.existingCharacterId) ? { existingCharacterId: null } : {}),
+    ...(Array.isArray(person.observations) ? { observations: person.observations.map(observed) } : {}) } : person) };
+}
+
 /** One durable chunk per tick. Story acceptance and its provider calls are never retried here. */
 export async function runCastDiscoveryOnce(input: {
   workerId: string; repository: CastDiscoveryJobPort; extractor: CastDiscoveryExtractorPort;
@@ -51,7 +69,7 @@ export async function runCastDiscoveryOnce(input: {
       const diagnostic = error instanceof CastDiscoveryExtractionError ? error.diagnostic : "provider_failed";
       return await input.repository.fail(claim, diagnostic) ? diagnostic === "dispatch_deferred" ? "deferred" : "failed" : "lost_lease";
     }
-    const parsed = castDiscoveryOutputSchemaFor(claim.execution.admission?.factPolicy).safeParse(value);
+    const parsed = castDiscoveryOutputSchemaFor(claim.execution.admission?.factPolicy).safeParse(withCampaignIdentities(value, claim.identities.characters));
     if (!parsed.success) {
       input.refused?.(claim, value === null ? ["not_json"] : answerIssues(parsed.error));
       return await input.repository.fail(claim, "invalid_output") ? "failed" : "lost_lease";
