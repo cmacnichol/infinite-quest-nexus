@@ -119,6 +119,22 @@ export function createRadioGroup(document: Document, label: string, options: rea
   return group;
 }
 
+/** Shows what is wrong with a field in the place of its hint. An empty message brings the hint back. */
+export function setFieldError(field: HTMLElement, message: string): void {
+  let error = field.querySelector<HTMLElement>(":scope > [data-field-error]");
+  if (!message) { error?.remove(); field.removeAttribute("aria-invalid"); return; }
+  if (!error) {
+    error = field.ownerDocument.createElement("span");
+    error.dataset.fieldError = "";
+    error.setAttribute("slot", "hint");
+    field.append(error);
+  }
+  if (error.textContent !== message) error.textContent = message;
+  field.setAttribute("aria-invalid", "true");
+}
+
+export const fieldError = (field: HTMLElement): string => field.querySelector(":scope > [data-field-error]")?.textContent ?? "";
+
 /** Renames or disables one choice of a radio group. Only a choice without `help` can be renamed. */
 export function setRadioOption(group: SelectControl, value: string, change: Readonly<{ label?: string; disabled?: boolean }>): void {
   const radio = [...group.querySelectorAll("wa-radio")].find((item) => item.getAttribute("value") === value);
@@ -143,6 +159,12 @@ const textElement = (field: HTMLElement) => (field as HTMLElement & { input?: HT
 export function readCursor(field: HTMLElement): FieldCursor | null {
   const { selectionStart: start, selectionEnd: end, selectionDirection, scrollTop } = textElement(field);
   return typeof start === "number" && typeof end === "number" ? { start, end, direction: selectionDirection ?? undefined, scrollTop } : null;
+}
+
+/** A control that was just created or enabled takes the focus only after it was drawn. */
+export async function focusWhenReady(control: HTMLElement | null | undefined): Promise<void> {
+  await (control as { updateComplete?: Promise<unknown> } | null | undefined)?.updateComplete;
+  control?.focus();
 }
 
 /** Call it after `focus()`, which draws the field. */

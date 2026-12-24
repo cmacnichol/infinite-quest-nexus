@@ -1,0 +1,8 @@
+.prompt-field { display: grid; gap: 12px; }
+.prompt-field > :is(h3, p) { margin: 0; }
+.prompt-field > h3 { font: 600 1.1rem/1.3 "Geologica", sans-serif; }
+.prompt-field-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.prompt-field-status { margin: 0; color: var(--text-secondary); }
+.prompt-field-status:empty { display: none; }
+.prompt-field-dialog { inline-size: min(56rem, calc(100vw - 32px)); }
+.prompt-field-dialog .app-dialog__footer { justify-content: flex-start; }

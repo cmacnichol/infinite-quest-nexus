@@ -60,7 +60,6 @@ const sourceReaders: Record<string, string> = {
   "story-player-ui.test.ts": runsLegacyCode,
   "web-build-contract.test.ts": "Checks the files that the production builds emit.",
   "web-next-theme.test.ts": checksColors,
-  "web-next-world-creation-design.test.ts": checksColors,
   "web-next-world-editor-design.test.ts": checksColors
 };
 

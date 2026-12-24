@@ -1,0 +1,61 @@
+.character-command-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.5rem; border-bottom: 1px solid var(--rule-strong); }
+.character-command-row h1 { max-width: none; font-size: clamp(1.6rem, 3vw, 2.4rem); line-height: 1.1; }
+.character-command-row p { margin: 0.35rem 0 0; color: var(--text-secondary); }
+:is(.character-command-row, .character-review, .character-unavailable) a { display: inline-flex; min-height: var(--control-min-height); align-items: center; color: var(--accent); }
+
+.character-stage { display: grid; flex: 1; align-content: start; gap: 1.5rem; padding: clamp(1.25rem, 3vw, 2.5rem); }
+.character-stage > header { display: grid; gap: 0.6rem; }
+.character-stage h2 { margin: 0; font: 600 clamp(1.4rem, 2.4vw, 1.9rem)/1.15 "Literata", Georgia, serif; }
+.character-stage h3 { margin: 0; font: 600 1.1rem/1.3 "Geologica", sans-serif; }
+.character-stage p { max-width: 65ch; margin: 0; }
+.character-stage > header p { color: var(--text-secondary); }
+.character-stage > * { min-width: 0; }
+
+.character-prompt-authoring { display: grid; gap: 1rem; max-width: 58rem; }
+.character-prompt-authoring[hidden], .character-prompt-authoring :is(div, p):empty { display: none; }
+.character-generation-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+
+.character-fields { display: grid; gap: 1.25rem; max-width: 46rem; }
+.character-fields > details[open] { display: grid; gap: 1.25rem; }
+.character-fields summary { min-height: var(--control-min-height); align-content: center; cursor: pointer; }
+.character-placement { display: grid; gap: 0.25rem; min-width: 0; margin: 0; padding: 0.75rem 1rem 1rem; border: 1px solid var(--rule); }
+.character-placement .field-note:empty { display: none; }
+.character-placement .field-note { color: var(--text-secondary); }
+
+.character-mechanics { display: grid; gap: 1.75rem; }
+.character-mechanics section { display: grid; gap: 0.75rem; min-width: 0; }
+.character-mechanics table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.character-mechanics :is(th, td) { padding: 0.35rem 0.5rem 0.35rem 0; text-align: left; vertical-align: top; }
+.character-mechanics th { color: var(--text-secondary); font-weight: 500; }
+.character-table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.character-field-error { color: var(--status-error); }
+.character-field-error:empty { display: none; }
+
+[data-refine-panel] { margin-top: 1.25rem; }
+[data-refine-panel] > div:not([hidden]) { display: grid; gap: 0.75rem; margin-top: 0.9rem; }
+[data-refine-panel] :is([data-refine-generate], [data-refine-cancel], [data-refine-apply]) { justify-self: start; }
+[data-refine-panel] [role="status"]:empty { display: none; }
+[data-organize-panel] { display: grid; justify-items: start; gap: 0.75rem; }
+.character-organize-change { display: grid; gap: 0.25rem; padding-block: 0.75rem; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+
+.character-review dl { display: grid; gap: 0.9rem; margin: 0; }
+.character-review [data-character-review-facts] { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.character-review dt { color: var(--text-secondary); }
+.character-review dd { max-width: 65ch; margin: 0.2rem 0 0; overflow-wrap: anywhere; }
+.character-review-destination { color: var(--text-secondary); }
+.character-review-section { display: grid; gap: 0.9rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); }
+.character-review-section > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.character-review > details > summary { min-height: var(--control-min-height); align-content: center; cursor: pointer; }
+
+.character-unavailable { display: grid; min-height: 60vh; place-items: center; }
+.character-unavailable section { display: grid; gap: 0.75rem; max-width: 60ch; padding: 1.5rem; border: 1px solid var(--rule-strong); background: var(--surface-paper); }
+.character-unavailable :is(h1, p) { max-width: none; margin: 0; }
+.character-unavailable h1 { font: 600 1.6rem/1.2 "Literata", Georgia, serif; }
+
+@media (max-width: 600px) {
+  .character-mechanics :is(table, tbody, tr, td) { display: block; width: 100%; }
+  .character-mechanics thead { display: none; }
+  .character-mechanics tr { padding-block: 0.75rem; border-top: 1px solid var(--rule); }
+  .character-mechanics td { padding-right: 0; }
+  .character-mechanics td[data-label]::before { display: block; color: var(--text-secondary); content: attr(data-label); }
+}

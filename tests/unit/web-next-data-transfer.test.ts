@@ -278,12 +278,12 @@ describe("web-next Data Transfer page", () => {
     expect([...root.querySelectorAll("[data-transfer-purpose] h2")].map((heading) => heading.textContent)).toEqual([
       "System Archive",
       "World & Campaign Archives",
-      "Legacy & External Imports",
+      "World & Campaign Imports",
       "Readable Story Exports"
     ]);
-    expect(root.querySelector('a[href="/nexus/#world-library"]')).not.toBeNull();
-    expect(root.querySelector('a[href="/nexus/#campaigns"]')).not.toBeNull();
-    expect(root.querySelector('a[href="/nexus/#imports"]')).not.toBeNull();
+    expect([...root.querySelectorAll("[data-transfer-purpose] a")].map((link) => link.getAttribute("href"))).toEqual(["/app/worlds", "/app/campaigns", "#import", "/app/campaigns"]);
+    expect(root.querySelector("#import h2")?.textContent).toBe("Import a world or a campaign");
+    expect(root.querySelector('[href^="/nexus"]')).toBeNull();
     expect(root.querySelector('nav a[href="/app/data-transfer"]')?.getAttribute("aria-current")).toBe("page");
   });
 
@@ -297,7 +297,7 @@ describe("web-next Data Transfer page", () => {
 
     await vi.waitFor(() => expect(root.querySelector('[data-system-archive-state="disabled"]')).not.toBeNull());
     expect(root.textContent).toContain("System Archive is not enabled on this instance");
-    expect(root.querySelector<HTMLInputElement>('#system-archive-file')?.disabled).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-system-file] input')?.disabled).toBe(true);
     expect(root.querySelectorAll("[data-transfer-purpose] a")).toHaveLength(4);
   });
 
@@ -306,8 +306,8 @@ describe("web-next Data Transfer page", () => {
     const { window } = parseHTML('<html><body><div id="app"></div></body></html>');
     const root = window.document.querySelector<HTMLElement>("#app")!;
     mountDataTransferPage(root, { api, storage: null, wait: async () => undefined });
-    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("#system-archive-file")?.disabled).toBe(false));
-    const input = root.querySelector<HTMLInputElement>("#system-archive-file")!;
+    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("[data-system-file] input")?.disabled).toBe(false));
+    const input = root.querySelector<HTMLInputElement>("[data-system-file] input")!;
     const selected = new File(["system"], "owner-system.zip", { type: "application/zip" });
     Object.defineProperty(input, "files", { configurable: true, value: [selected] });
     input.dispatchEvent(new window.Event("change", { bubbles: true }));
@@ -321,11 +321,11 @@ describe("web-next Data Transfer page", () => {
     expect(root.textContent).toContain("Asset thumbnails");
 
     root.querySelector<HTMLButtonElement>('[data-action="commit-system-import"]')!.click();
-    const firstAcknowledgement = root.querySelector<HTMLInputElement>('input[name="acknowledgeSensitiveArchive"]')!;
+    const firstAcknowledgement = root.querySelector<HTMLInputElement>('wa-checkbox[name="acknowledgeSensitiveArchive"]')!;
     expect(firstAcknowledgement.getAttribute("aria-invalid")).toBe("true");
     expect(root.querySelector('[role="alert"]')?.textContent).toContain("Review every acknowledgement");
 
-    for (const checkbox of root.querySelectorAll<HTMLInputElement>('[data-system-acknowledgements] input[type="checkbox"]')) {
+    for (const checkbox of root.querySelectorAll<HTMLInputElement>('[data-system-acknowledgements] wa-checkbox')) {
       checkbox.checked = true;
     }
     root.querySelector<HTMLButtonElement>('[data-action="commit-system-import"]')!.click();
@@ -343,8 +343,8 @@ describe("web-next Data Transfer page", () => {
     const { window } = parseHTML('<html><body><div id="app"></div></body></html>');
     const root = window.document.querySelector<HTMLElement>("#app")!;
     mountDataTransferPage(root, { api, storage: null });
-    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("#system-archive-file")?.disabled).toBe(false));
-    const input = root.querySelector<HTMLInputElement>("#system-archive-file")!;
+    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("[data-system-file] input")?.disabled).toBe(false));
+    const input = root.querySelector<HTMLInputElement>("[data-system-file] input")!;
     const selected = new File(["system"], "resume-me.zip", { type: "application/zip" });
     Object.defineProperty(input, "files", { configurable: true, value: [selected] });
     input.dispatchEvent(new window.Event("change", { bubbles: true }));
@@ -659,15 +659,15 @@ describe("web-next Data Transfer page", () => {
       operationStorage: storage,
       wait: async () => undefined
     });
-    await vi.waitFor(() => expect(firstRoot.querySelector<HTMLInputElement>("#system-archive-file")?.disabled).toBe(false));
-    const fileInput = firstRoot.querySelector<HTMLInputElement>("#system-archive-file")!;
+    await vi.waitFor(() => expect(firstRoot.querySelector<HTMLInputElement>("[data-system-file] input")?.disabled).toBe(false));
+    const fileInput = firstRoot.querySelector<HTMLInputElement>("[data-system-file] input")!;
     Object.defineProperty(fileInput, "files", {
       configurable: true,
       value: [new File(["system"], "ambiguous.zip", { type: "application/zip" })]
     });
     fileInput.dispatchEvent(new firstDom.window.Event("change", { bubbles: true }));
     await vi.waitFor(() => expect(firstRoot.querySelector('[data-system-preview="ready"]')).not.toBeNull());
-    for (const checkbox of firstRoot.querySelectorAll<HTMLInputElement>('[data-system-acknowledgements] input[type="checkbox"]')) checkbox.checked = true;
+    for (const checkbox of firstRoot.querySelectorAll<HTMLInputElement>('[data-system-acknowledgements] wa-checkbox')) checkbox.checked = true;
     firstRoot.querySelector<HTMLButtonElement>('[data-action="commit-system-import"]')!.click();
     await vi.waitFor(() => expect(firstRoot.querySelector('[role="alert"]')?.textContent).toContain("Commit response disconnected"));
 
@@ -731,14 +731,14 @@ describe("web-next Data Transfer page", () => {
       wait: async () => undefined
     });
     await vi.waitFor(() => expect(api.getJob).toHaveBeenCalledWith("import", JOB_ID, expect.any(AbortSignal)));
-    const input = root.querySelector<HTMLInputElement>("#system-archive-file")!;
+    const input = root.querySelector<HTMLInputElement>("[data-system-file] input")!;
     Object.defineProperty(input, "files", {
       configurable: true,
       value: [new File(["system"], "newer-import.zip", { type: "application/zip" })]
     });
     input.dispatchEvent(new window.Event("change", { bubbles: true }));
     await vi.waitFor(() => expect(root.querySelector('[data-system-preview="ready"]')).not.toBeNull());
-    for (const checkbox of root.querySelectorAll<HTMLInputElement>('[data-system-acknowledgements] input[type="checkbox"]')) checkbox.checked = true;
+    for (const checkbox of root.querySelectorAll<HTMLInputElement>('[data-system-acknowledgements] wa-checkbox')) checkbox.checked = true;
     root.querySelector<HTMLButtonElement>('[data-action="commit-system-import"]')!.click();
     await vi.waitFor(() => expect(JSON.parse(storage.entries()[0]![1])).toMatchObject({ kind: "import", jobId: newerJobId }));
     const newerStored = JSON.parse(storage.entries()[0]![1]);
@@ -755,8 +755,8 @@ describe("web-next Data Transfer page", () => {
     const { window } = parseHTML('<html><body><div id="app"></div></body></html>');
     const root = window.document.querySelector<HTMLElement>("#app")!;
     const mounted = mountDataTransferPage(root, { api, storage: null, operationStorage: memoryStorage() });
-    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("#system-archive-file")?.disabled).toBe(false));
-    const input = root.querySelector<HTMLInputElement>("#system-archive-file")!;
+    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("[data-system-file] input")?.disabled).toBe(false));
+    const input = root.querySelector<HTMLInputElement>("[data-system-file] input")!;
     Object.defineProperty(input, "files", {
       configurable: true,
       value: [new File(["system"], "cancel-preview.zip", { type: "application/zip" })]
@@ -768,7 +768,7 @@ describe("web-next Data Transfer page", () => {
     await vi.waitFor(() => expect(api.cancelUpload).toHaveBeenCalledWith(UPLOAD_ID, expect.any(AbortSignal)));
 
     expect(root.querySelector<HTMLElement>("[data-system-preview]")?.hidden).toBe(true);
-    expect(root.querySelector<HTMLFieldSetElement>("[data-system-acknowledgements]")?.disabled).toBe(true);
+    expect([...root.querySelectorAll<HTMLInputElement>("[data-system-acknowledgements] wa-checkbox")].every((box) => box.disabled)).toBe(true);
     expect(root.querySelector<HTMLButtonElement>('[data-action="commit-system-import"]')?.disabled).toBe(true);
     mounted.dispose();
   });
@@ -785,15 +785,15 @@ describe("web-next Data Transfer page", () => {
     const { window } = parseHTML('<html><body><div id="app"></div></body></html>');
     const root = window.document.querySelector<HTMLElement>("#app")!;
     const mounted = mountDataTransferPage(root, { api, storage: null, operationStorage: storage, wait: async () => undefined });
-    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("#system-archive-file")?.disabled).toBe(false));
-    const input = root.querySelector<HTMLInputElement>("#system-archive-file")!;
+    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("[data-system-file] input")?.disabled).toBe(false));
+    const input = root.querySelector<HTMLInputElement>("[data-system-file] input")!;
     Object.defineProperty(input, "files", {
       configurable: true,
       value: [new File(["system"], "ambiguous-cancel.zip", { type: "application/zip" })]
     });
     input.dispatchEvent(new window.Event("change", { bubbles: true }));
     await vi.waitFor(() => expect(root.querySelector('[data-system-preview="ready"]')).not.toBeNull());
-    for (const checkbox of root.querySelectorAll<HTMLInputElement>('[data-system-acknowledgements] input[type="checkbox"]')) checkbox.checked = true;
+    for (const checkbox of root.querySelectorAll<HTMLInputElement>('[data-system-acknowledgements] wa-checkbox')) checkbox.checked = true;
     root.querySelector<HTMLButtonElement>('[data-action="commit-system-import"]')!.click();
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain("Commit response disconnected"));
     const pending = JSON.parse(storage.entries()[0]![1]);
@@ -843,9 +843,9 @@ describe("web-next Data Transfer page", () => {
     const { window } = parseHTML('<html><body><div id="app"></div></body></html>');
     const root = window.document.querySelector<HTMLElement>("#app")!;
     const mounted = mountDataTransferPage(root, { api, storage: null, operationStorage });
-    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("#system-archive-file")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>("[data-system-file] input")?.disabled).toBe(false));
     await vi.waitFor(() => expect(api.getJob).toHaveBeenCalledWith("export", EXPORT_JOB_ID, expect.any(AbortSignal)));
-    const input = root.querySelector<HTMLInputElement>("#system-archive-file")!;
+    const input = root.querySelector<HTMLInputElement>("[data-system-file] input")!;
     Object.defineProperty(input, "files", {
       configurable: true,
       value: [new File(["system"], "cancel-me.zip", { type: "application/zip" })]

@@ -10,8 +10,15 @@ import { CAMPAIGN_SECTIONS, CAMPAIGN_SECTION_LABELS, campaignEditorPath, campaig
 import { storyPlayerPath } from "./story-route";
 import { createCampaignContinuityEditor, type CampaignContinuityEditor } from "./campaign-continuity-editor";
 import type { MountedPage } from "./world-library-page";
+import { renderCampaignCosts, type CampaignCostSummary } from "./campaigns/campaign-costs";
+import { renderCampaignData } from "./campaigns/campaign-data";
+import { campaignListMarkup, mountCampaignList } from "./campaigns/campaign-list";
+import { renderCampaignWorld } from "./campaigns/campaign-world";
+import { leaveFor } from "./navigation/leave";
+import type { PublishedVersion } from "./worlds/world-api";
+import { loadWorld } from "./world-editor-api";
+import "./campaigns/campaigns.css";
 
-interface TransferTarget { id: string; label: string; }
 const svg = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}" /></svg>`;
 const icons: Record<CampaignSection, string> = {
   overview: svg("M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"),
@@ -28,8 +35,7 @@ const actionWorkingLabels: Record<string, string> = {
   "retry-turn": "Preparing retry…", "rebuild-turn-images": "Preparing rebuild…", "branch-turn": "Preparing branch…",
   "rewind-turn": "Preparing rewind…", "backfill-images": "Checking history…", "rebuild-images": "Checking history…",
   "preview-context": "Building preview…", "rebuild-memory": "Queueing rebuild…", "reindex-embeddings": "Queueing reindex…",
-  "preview-story": "Estimating Story context…",
-  "preview-transfer": "Checking transfer…", "archive-campaign": "Archiving…", "delete-campaign": "Deleting…"
+  "preview-story": "Estimating Story context…"
 };
 
 export function buildRetryLatestGenerationRequest(action: string, idempotencyKey: string, expectedCurrentTurnNumber: number) {
@@ -44,30 +50,13 @@ export function buildRetryLatestGenerationRequest(action: string, idempotencyKey
   };
 }
 
-function formatCost(value: unknown, currency: unknown): string {
-  const amount = Number(value);
-  if (!Number.isFinite(amount)) return "—";
-  const code = typeof currency === "string" && /^[A-Z]{3}$/.test(currency) ? currency : "USD";
-  return new Intl.NumberFormat(undefined, { style: "currency", currency: code, minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(amount);
-}
-
-function campaignListMarkup(): string {
-  return `<main id="main-content" data-page="campaign-library" class="campaign-library-page"><header class="campaign-library-heading"><div><h1>Campaigns</h1><p>Resume, inspect, or configure every durable adventure.</p></div><a href="/nexus/#campaigns" class="secondary-action">Legacy campaign management</a></header><div class="campaign-library-tools"><label>Find a campaign<input id="campaign-search" type="search" placeholder="Campaign, world, or character"></label></div><section id="campaign-index" class="campaign-index" aria-live="polite"><p>Loading campaigns…</p></section></main>`;
-}
-
 function shellMarkup(campaign: CampaignSummary, section: CampaignSection): string {
   const nav = CAMPAIGN_SECTIONS.map((item) => `<a href="${campaignEditorPath(campaign.id, item)}"${item === section ? ' aria-current="page"' : ""}>${icons[item]}<span>${CAMPAIGN_SECTION_LABELS[item]}</span></a>`).join("");
   return `<main id="main-content" data-page="campaign-editor" data-section="${section}"><header class="campaign-command-row"><a href="/app/campaigns" class="campaign-back">${svg("m15 18-6-6 6-6")}<span>Back to campaigns</span></a><div class="campaign-identity"><h1>${text(campaign.title)}</h1><span class="campaign-status">${text(campaign.status)}</span><span>Turn ${campaign.activeTurnNumber}</span><span>${text(campaign.worldTitle)} v${campaign.worldVersionNumber}</span></div><a class="campaign-enter-story" href="${storyPlayerPath(campaign.id)}">Enter story ${svg("M7 17 17 7M8 7h9v9")}</a></header><div class="campaign-workspace"><aside class="campaign-spine" aria-label="Campaign editor sections"><div class="campaign-coordinate" aria-hidden="true"><span>Campaign folio</span><strong>${String(campaign.activeTurnNumber).padStart(3, "0")}</strong></div><nav>${nav}<a href="/app/settings?section=campaign&amp;campaignId=${text(campaign.id)}">Campaign settings</a></nav></aside><section class="campaign-leaf"><div id="campaign-message" class="campaign-message" role="status" aria-live="polite"></div><div id="campaign-section" aria-busy="true"><div class="campaign-loading">Loading ${CAMPAIGN_SECTION_LABELS[section]}…</div></div></section></div></main>`;
 }
 
 function overviewMarkup(c: CampaignSummary, storyMemorySettings: StoryMemorySettings | null, storyMemoryUnavailable: boolean): string {
-  const cost = record(c.costInformation?.[0]);
-  const currency = String(cost.currency ?? "USD");
-  const metrics = c.costInformation?.length ? [
-    [cost.amount, `Total ${currency}`], [cost.textGenerationAmount, "Story text"],
-    [cost.imageGenerationAmount, "Illustrations"], [cost.memoryAmount, "Chronicle"]
-  ] : [["—", "No provider-reported cost"]];
-  return `<header class="campaign-section-heading"><h2>Campaign overview</h2><p>Manage campaign identity and review reported costs.</p></header><form id="overview-form" class="campaign-form"><section><h3>Identity</h3><div class="campaign-field-grid">${field("Campaign title", `<input name="title" maxlength="200" required value="${text(c.title)}">`)}${field("Status", `<select name="status">${option("active", "Active", c.status)}${option("archived", "Archived", c.status)}</select>`)}</div></section><section><h3>Reported provider cost</h3><div class="campaign-metrics">${metrics.map(([value, label]) => `<div><strong>${formatCost(value, currency)}</strong><span>${text(label)}</span></div>`).join("")}</div></section><div class="campaign-action-ledger"><span>Accepted turns and Chronicle memory are unchanged by these settings.</span><button class="primary-action" type="submit">Save campaign</button></div></form>${storyMemorySettingsMarkup(storyMemorySettings, storyMemoryUnavailable)}`;
+  return `<header class="campaign-section-heading"><h2>Campaign overview</h2><p>Manage campaign identity and review reported costs.</p></header><form id="overview-form" class="campaign-form"><section><h3>Identity</h3><div class="campaign-field-grid">${field("Campaign title", `<input name="title" maxlength="200" required value="${text(c.title)}">`)}${field("Status", `<select name="status">${option("active", "Active", c.status)}${option("archived", "Archived", c.status)}</select>`)}</div></section><section><h3>Reported provider cost</h3><div data-campaign-costs><p>Loading reported costs…</p></div></section><div class="campaign-action-ledger"><span>Accepted turns and Chronicle memory are unchanged by these settings.</span><button class="primary-action" type="submit">Save campaign</button></div></form>${storyMemorySettingsMarkup(storyMemorySettings, storyMemoryUnavailable)}`;
 }
 
 function characterMarkup(campaignId: string): string {
@@ -196,13 +185,6 @@ export function setChronicleOperationBusy(target: HTMLElement, busy: boolean, se
   if (reindex) reindex.disabled = busy || !semanticEnabled;
 }
 
-function worldTransferMarkup(c: CampaignSummary, world: JsonRecord, targets: TransferTarget[]): string {
-  const versions = Array.isArray(world.versions) ? world.versions.map(record) : [];
-  return `<header class="campaign-section-heading"><h2>World & transfer</h2><p>Accepted turns remain append-only when the campaign changes its immutable world reference.</p></header><section class="campaign-reference"><h3>Pinned world</h3><strong>${text(c.worldTitle)} · Version ${c.worldVersionNumber}</strong><p>${c.worldUpdateAvailable ? `Version ${c.latestWorldVersionNumber} is available.` : "This campaign uses the latest published version."}</p></section><form id="migration-form" class="campaign-form">${field("Migrate to published version", `<select name="worldVersionId">${versions.map(v=>option(String(v.id),`Version ${v.versionNumber}`,c.worldVersionId)).join("")}</select>`)}${field("Migration note", `<textarea name="note" rows="4"></textarea>`)}<button class="primary-action" type="submit">Migrate version</button></form><form id="transfer-form" class="campaign-form"><h3>Transfer to another world</h3><div class="campaign-field-grid">${field("Target published world version", `<select name="targetWorldVersionId" required>${option("",targets.length ? "Choose a world" : "No other published worlds available","")}${targets.map(target=>option(target.id,target.label,"")).join("")}</select>`)}${field("New campaign title", `<input name="title" value="${text(c.title)}" required>`)}</div><input type="hidden" name="characterStrategy" value="preserve_source"><input type="hidden" name="stateStrategy" value="preserve"><input type="hidden" name="targetDefaultsPolicy" value="retain_source"><pre id="transfer-preview">Preview compatibility before transfer.</pre><div class="campaign-action-ledger"><button type="button" data-action="preview-transfer"${targets.length ? "" : " disabled"}>Preview transfer</button><button class="primary-action" type="submit"${targets.length ? "" : " disabled"}>Transfer campaign</button></div></form>`;
-}
-
-function dataMarkup(c: CampaignSummary): string { return `<header class="campaign-section-heading"><h2>Campaign data</h2><p>Export portable records or perform explicit lifecycle operations.</p></header><div class="campaign-data-actions"><a href="/api/v1/campaigns/${text(c.id)}/export">Export Campaign Archive</a><a href="/api/v1/campaigns/${text(c.id)}/readable-export">Export readable story</a><button data-action="archive-campaign">Archive campaign</button></div><section class="campaign-danger"><h3>Delete campaign</h3><p>Deletes this campaign and its owned operational records. Export first if the record must be recoverable.</p><button data-action="delete-campaign">Delete campaign</button></section>`; }
-
 function formObject(form: HTMLFormElement): Record<string,string> { return Object.fromEntries(new FormData(form).entries()) as Record<string,string>; }
 function parseJsonField(form: HTMLFormElement, name: string, label: string): unknown {
   const control = (form.elements?.namedItem(name) ?? form.querySelector(`[name="${name}"]`)) as HTMLTextAreaElement | null;
@@ -220,7 +202,7 @@ function parseJsonField(form: HTMLFormElement, name: string, label: string): unk
 }
 
 export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute): MountedPage {
-  let shell = mountAppShell(root, route.campaignId ? `<main id="main-content"><p class="campaign-loading">Loading campaign…</p></main>` : campaignListMarkup(), "campaigns"); const controller = new AbortController(); const storyMemoryApi = createStoryMemoryApi(); let disposed = false; let campaign: CampaignSummary | null = null; let storyMemorySettings: StoryMemorySettings | null = null; let storyMemoryUnavailable = false; let transferPreview: JsonRecord | null = null; let chronicleConfig: JsonRecord = {}; let chronicleOperationActive = false; let stateBase: CampaignRuntimeStateResponse | null = null; let continuityEditor: CampaignContinuityEditor | null = null; let stateGenerationLocked = false; let stateConflictLocked = false; let stateReloadInFlight = false; let stateSaveInFlight = false; let stateSessionId = 0;
+  let shell = mountAppShell(root, route.campaignId ? `<main id="main-content"><p class="campaign-loading">Loading campaign…</p></main>` : campaignListMarkup, "campaigns"); const controller = new AbortController(); const storyMemoryApi = createStoryMemoryApi(); let disposed = false; let campaign: CampaignSummary | null = null; let storyMemorySettings: StoryMemorySettings | null = null; let storyMemoryUnavailable = false; let chronicleConfig: JsonRecord = {}; let chronicleOperationActive = false; let stateBase: CampaignRuntimeStateResponse | null = null; let continuityEditor: CampaignContinuityEditor | null = null; let stateGenerationLocked = false; let stateConflictLocked = false; let stateReloadInFlight = false; let stateSaveInFlight = false; let stateSessionId = 0;
   let reindexAvailable = false;
   const setStateFormBusy = (form: HTMLFormElement, busy: boolean) => {
     form.setAttribute("aria-busy", String(busy));
@@ -282,7 +264,6 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
       setChronicleOperationBusy(target, false, reindexAvailable);
     }
   }
-  async function showList(): Promise<void> { const campaigns=await loadCampaigns(controller.signal); const target=root.querySelector<HTMLElement>("#campaign-index")!; const search=root.querySelector<HTMLInputElement>("#campaign-search")!; const render=()=>{const q=search.value.trim().toLowerCase();const shown=campaigns.filter(c=>[c.title,c.worldTitle,c.selectedCharacterName].some(v=>String(v??"").toLowerCase().includes(q)));target.innerHTML=shown.length?shown.map(c=>`<a href="${campaignEditorPath(c.id)}"><div><h2>${text(c.title)}</h2><p>${text(c.worldTitle)} v${c.worldVersionNumber}${c.selectedCharacterName?` · ${text(c.selectedCharacterName)}`:""}</p></div><span>${c.activeTurnNumber} turns · ${text(c.status)}</span></a>`).join(""):`<p class="campaign-empty">No campaigns match this search.</p>`;};search.addEventListener("input",render);render(); }
   async function refreshChronicleMetrics(target: HTMLElement, job?: JsonRecord): Promise<void> {
     if (!campaign) return;
     const metrics = record(await campaignApi.get<JsonRecord>(campaign.id,"/memory/metrics",controller.signal));
@@ -323,6 +304,7 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
       storyMemorySettings = memory;
       storyMemoryUnavailable = !memory;
       target.innerHTML = overviewMarkup(campaign, memory, !memory);
+      void showCosts(target, campaign.id);
     }
     else if(route.section==="character") { target.innerHTML=characterMarkup(campaign.id); }
     else if(route.section==="state") { const [loadedState,sync]=await loadCurrentState(); if(disposed)return; replaceCurrentStateEditor(target,loadedState,sync); }
@@ -335,8 +317,33 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
       target.innerHTML = chronicleMarkup(metrics, config, [], true, campaign.storyContextBudgetTokens);
     }
     else if (route.section === "illustrations") target.innerHTML = illustrationsMarkup({},[],true);
-    else if(route.section==="world-transfer") { const [world,response]=await Promise.all([campaignApi.general(`/api/v1/worlds/${encodeURIComponent(campaign.worldId)}`,controller.signal),campaignApi.general("/api/v1/worlds",controller.signal)]);const worlds=record(response).worlds;const targets=(Array.isArray(worlds)?worlds:[]).map(record).filter((candidate)=>candidate.id!==campaign!.worldId&&typeof candidate.latestVersionId==="string").map((candidate)=>({id:String(candidate.latestVersionId),label:`${String(candidate.title)} · Version ${String(candidate.latestVersionNumber)}`}));target.innerHTML=worldTransferMarkup(campaign,record(world),targets); }
-    else target.innerHTML=dataMarkup(campaign); target.setAttribute("aria-busy","false"); bindActions(target);
+    else if (route.section === "world-transfer") {
+      const [world, response] = await Promise.all([campaignApi.general<JsonRecord>(`/api/v1/worlds/${encodeURIComponent(campaign.worldId)}`, controller.signal), campaignApi.general<JsonRecord>("/api/v1/worlds", controller.signal)]);
+      if (disposed) return;
+      const worlds = (Array.isArray(response.worlds) ? response.worlds : []).map(record)
+        .filter((candidate) => candidate.id !== campaign!.worldId && candidate.status !== "archived" && typeof candidate.latestVersionId === "string")
+        .map((candidate) => ({ id: String(candidate.id), title: String(candidate.title) }));
+      const versions = async (worldId: string) => (await loadWorld(worldId, controller.signal)).versions;
+      target.replaceChildren(renderCampaignWorld(sectionContext(campaign), (Array.isArray(world.versions) ? world.versions : []) as PublishedVersion[], { worlds, versions }));
+    }
+    else target.replaceChildren(renderCampaignData(sectionContext(campaign)));
+    target.setAttribute("aria-busy", "false");
+    bindActions(target);
+  }
+  const sectionContext = (current: CampaignSummary) => ({
+    document: root.ownerDocument, campaign: current, message,
+    go: (path: string) => leaveFor(root.ownerDocument, path)
+  });
+  /** Costs come after the page: they add up every turn and must not hold up the title and status. */
+  async function showCosts(target: HTMLElement, campaignId: string): Promise<void> {
+    const place = target.querySelector<HTMLElement>("[data-campaign-costs]");
+    if (!place) return;
+    try {
+      const summary = await campaignApi.get<CampaignCostSummary>(campaignId, "/cost-summary", controller.signal);
+      if (!disposed) place.replaceChildren(renderCampaignCosts(root.ownerDocument, summary));
+    } catch {
+      if (!disposed) place.textContent = "The reported costs could not be loaded.";
+    }
   }
   function bindActions(target: HTMLElement): void {
     if (campaign && ["overview","chronicle","illustrations"].includes(route.section)) {
@@ -391,8 +398,6 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
         }
       }
       if(form.id==="state-form"){if(stateSaveInFlight||stateReloadInFlight)return;if(stateGenerationLocked)throw new Error("Current-state editing is unavailable while a story generation needs attention.");if(stateConflictLocked)throw new Error("Current state changed while you were editing. Reload before saving; your draft is still available.");const base=stateBase;const editor=continuityEditor;if(!base||!editor)throw new Error("Current campaign state is unavailable. Reload before saving.");const sessionId=stateSessionId;const hidesGameData=campaignHidesGameData(campaign?.turnControlStyle);const trackers=hidesGameData?undefined:parseJsonField(form,"trackers",GAME_TRACKERS_TITLE) as CampaignRuntimeStateUpdate["trackers"];const request=buildCurrentStateUpdate(base,editor.readDraft(),{trackers,turnControlStyle:campaign?.turnControlStyle});stateSaveInFlight=true;setStateFormBusy(form,true);editor.setDisabled(true);try{const saved=await campaignApi.patch<CampaignRuntimeStateResponse>(campaign.id,"/state",request);if(disposed||sessionId!==stateSessionId||stateBase!==base||continuityEditor!==editor)return;stateBase=saved;editor.dispose();continuityEditor=createCampaignContinuityEditor(root.ownerDocument,createCampaignContinuityDraft(saved),{idPrefix:"campaign-current-state",onChange:()=>undefined});target.querySelector("[data-campaign-continuity-editor]")?.replaceChildren(continuityEditor.element);message("Current campaign state saved.");}catch(error){if(error instanceof CampaignEditorApiError&&error.status===409)stateConflictLocked=true;throw error;}finally{if(!disposed&&sessionId===stateSessionId){stateSaveInFlight=false;setStateFormBusy(form,false);if(continuityEditor===editor)editor.setDisabled(stateGenerationLocked||stateConflictLocked);}}}
-      if(form.id==="migration-form"){if(!confirmAction("Migrate this campaign to the selected published world version?"))return;await campaignApi.post(campaign.id,"/migrate-world",formObject(form));message("Campaign world version migrated.");}
-      if(form.id==="transfer-form"){if(!transferPreview)throw new Error("Preview compatibility before transferring this campaign.");if(!confirmAction("Transfer this campaign while preserving its character, state, and accepted history?"))return;await campaignApi.post(campaign.id,"/transfer-world",{...formObject(form),idempotencyKey:crypto.randomUUID(),expectedActiveTurnNumber:transferPreview.expectedActiveTurnNumber,expectedStateRevision:transferPreview.expectedStateRevision,sourceFingerprint:transferPreview.sourceFingerprint,note:"Explicit cross-world transfer from the Complete Campaign Editor."});message("Campaign transferred.");}
     }catch(error){const copy=form.id==="state-form"&&error instanceof CampaignEditorApiError&&error.status===409?"Current state changed while you were editing. Reload before saving; your draft is still available.":error instanceof Error?error.message:String(error);message(copy,true);if(form.id==="narration-correction-form"){const modalError=form.querySelector<HTMLElement>(".narration-correction-error");if(modalError){modalError.textContent=copy;modalError.hidden=false;}(form.elements.namedItem("narration") as HTMLTextAreaElement | null)?.focus();}}});
     target.addEventListener("click",async(event)=>{const clicked=(event.target as Element).closest<HTMLButtonElement>("button");if(!clicked)return;const dialogId=clicked.dataset.dialogClose;if(dialogId){target.querySelector<HTMLDialogElement>(`#${dialogId}`)?.close();return;}const button=clicked.matches("button[data-action]")?clicked:null;if(!button||!campaign)return;const activeCampaign=campaign;const action=button.dataset.action??"";const article=button.closest<HTMLElement>("article");const feedback=article?.querySelector<HTMLElement>(".turn-feedback");try{await withCampaignActionState(button,actionWorkingLabels[action]??"Working…",async()=>{const campaign=activeCampaign;
       if(action==="reload-current-state"){const form=button.closest<HTMLFormElement>("#state-form");if(stateSaveInFlight||stateReloadInFlight||stateGenerationLocked||!form)return;if(hasCurrentStateDraftChanges(form)&&!confirmAction("Discard unsaved current state changes and reload?"))return;const sessionId=stateSessionId;const base=stateBase;const editor=continuityEditor;if(!base||!editor)return;stateReloadInFlight=true;setStateFormBusy(form,true);editor.setDisabled(true);try{const [loadedState,sync]=await loadCurrentState();if(disposed||sessionId!==stateSessionId||stateBase!==base||continuityEditor!==editor)return;replaceCurrentStateEditor(target,loadedState,sync);message("Current campaign state reloaded.");}finally{if(!disposed&&sessionId===stateSessionId&&stateBase===base&&continuityEditor===editor){stateReloadInFlight=false;setStateFormBusy(form,false);editor.setDisabled(stateGenerationLocked||stateConflictLocked);}}return;}
@@ -418,12 +423,9 @@ export function mountCampaignEditorPage(root: HTMLElement, route: CampaignRoute)
       if(action==="branch-turn"&&confirmAction("Create a separate campaign from this accepted turn?")){const a=button.closest<HTMLElement>("article")!;await campaignApi.post(campaign.id,"/branch",{targetTurnNumber:Number(a.dataset.turnNumber),title:`${campaign.title} branch`,expectedCurrentTurnNumber:campaign.activeTurnNumber});message("Campaign branch created.");}
       if(action==="rewind-turn"&&confirmAction("Rewind this campaign and remove every later accepted turn?")){const a=button.closest<HTMLElement>("article")!;await campaignApi.post(campaign.id,"/rewind",{targetTurnNumber:Number(a.dataset.turnNumber),expectedCurrentTurnNumber:campaign.activeTurnNumber});message("Campaign rewound.");}
       if(action==="backfill-images"||action==="rebuild-images"){const mode=action==="rebuild-images"?"rebuild":"missing";const preview=record(await campaignApi.post(campaign.id,"/illustration-backfill/preview",{mode}));if(confirmAction(`Queue ${text(preview.imageCount??0)} historical image jobs?`))await campaignApi.post(campaign.id,"/illustration-backfill",{mode,idempotencyKey:crypto.randomUUID(),expectedConfigUpdatedAt:preview.configUpdatedAt,expectedTurnCount:preview.totalCampaignTurns});message("Historical illustration work queued.");}
-      if(action==="preview-transfer"){const form=button.closest("form") as HTMLFormElement;transferPreview=record(await campaignApi.post(campaign.id,"/transfer-world/preview",formObject(form)));root.querySelector("#transfer-preview")!.textContent=JSON.stringify(transferPreview,null,2);}
-      if(action==="archive-campaign"&&confirmAction("Archive this campaign?")){await campaignApi.patch(campaign.id,"",{status:"archived"});message("Campaign archived.");}
-      if(action==="delete-campaign"&&confirmAction(`Permanently delete ${campaign.title}? Export it first if recovery may be needed.`)){await campaignApi.delete(campaign.id);root.ownerDocument.defaultView!.location.href="/app/campaigns";}
     });}catch(error){const copy=error instanceof Error?error.message:String(error);message(copy,true);if(feedback){feedback.textContent=copy;feedback.dataset.state="error";}}});
   }
-  (route.campaignId?showSection():showList()).catch((error)=>{const main=root.querySelector("#main-content");if(main)main.innerHTML=`<section class="campaign-failure"><h1>Campaign editor unavailable</h1><p>${text(error instanceof Error?error.message:error)}</p><a href="/nexus/#campaigns">Open legacy campaign management</a></section>`;});
+  (route.campaignId ? showSection() : mountCampaignList(root, controller.signal, loadCampaigns)).catch((error)=>{const main=root.querySelector("#main-content");if(main)main.innerHTML=`<section class="campaign-failure"><h1>Campaign editor unavailable</h1><p>${text(error instanceof Error?error.message:error)}</p><a href="/app/campaigns">Back to campaigns</a></section>`;});
   const win = root.ownerDocument.defaultView;
   function dispose() {
     if (disposed) return;

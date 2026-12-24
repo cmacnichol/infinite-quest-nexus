@@ -171,7 +171,6 @@
 .character-settings > section, .character-settings-matching, .character-settings > div { display: grid; gap: .6rem; min-width: 0; }
 .character-settings :is(p, h3, h4) { margin: 0; }
 .character-settings :is([role="status"], p):empty { display: none; }
-.character-settings wa-radio small { display: block; color: var(--text-secondary); }
 .character-settings-rules { margin: 0; padding: 0; list-style: none; }
 .character-settings-rules li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; padding-block: .3rem; }
 .character-settings-rules span { min-width: 0; overflow-wrap: anywhere; }

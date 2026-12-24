@@ -35,9 +35,7 @@
 .story-activity-log { display: grid; gap: 0.75rem; }
 .story-activity-log p { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 
-/* The search and the buttons stay, only the turns scroll. */
-.story-history-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
-.story-history-dialog .app-dialog__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-block-start: 0; }
+.story-history-dialog .app-dialog__body { padding-block-start: 0; }
 
 .story-history-dialog .story-dialog-status { padding-block-start: 0.75rem; border-top: 1px solid var(--rule); }
 

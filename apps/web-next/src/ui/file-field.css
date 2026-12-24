@@ -1,0 +1,8 @@
+/* Looks like the other fields. */
+.file-field { display: grid; gap: 0.5rem; min-width: 0; }
+.file-field > label { color: var(--text-primary); font-weight: 500; }
+.file-field > small { color: var(--text-secondary); font-size: 0.9rem; }
+.file-field > input { box-sizing: border-box; width: 100%; min-height: var(--control-min-height); padding: 0; border: 1px solid var(--rule-strong); color: var(--text-primary); background: var(--surface-entry); font: inherit; }
+.file-field > input::file-selector-button { min-height: var(--control-min-height); margin-inline-end: 0.9rem; padding: 0 1rem; border: 0; border-inline-end: 1px solid var(--rule-strong); color: var(--text-primary); background: var(--surface-muted); font: 500 0.95rem/1.25 "Geologica", sans-serif; cursor: pointer; }
+.file-field > input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.file-field > input:disabled { opacity: 0.5; cursor: not-allowed; }

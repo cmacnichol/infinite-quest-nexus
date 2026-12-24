@@ -17,7 +17,8 @@ const NAVIGATION_TITLES: Readonly<Record<AppNavigation, string>> = {
 };
 
 function currentAttribute(current: AppNavigation, item: AppNavigation): string {
-  return current === item ? ' aria-current="page"' : "";
+  // A world that is open for editing belongs to the library.
+  return current === item || (current === "world-editor" && item === "world-library") ? ' aria-current="page"' : "";
 }
 
 export function renderAppShell(

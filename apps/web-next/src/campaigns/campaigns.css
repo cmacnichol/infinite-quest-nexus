@@ -1,0 +1,19 @@
+.campaign-library-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; }
+.campaign-library-tools wa-input { flex: 1 1 20rem; max-width: 560px; }
+#campaign-list-message:empty { display: none; }
+
+.campaign-world-form { max-width: 44rem; }
+.campaign-world-form > wa-button { justify-self: start; }
+
+.campaign-transfer-report:empty { display: none; }
+.campaign-transfer-report { display: grid; gap: 0.75rem; }
+.campaign-transfer-report[data-state="error"] > p, .campaign-transfer-report li[data-severity="blocking"] { color: var(--status-error); }
+.campaign-transfer-report ul { display: grid; gap: 0.35rem; margin: 0; padding-left: 1.2rem; }
+
+.campaign-costs { display: grid; gap: 1rem; }
+.campaign-costs p { max-width: 65ch; margin: 0; color: var(--text-secondary); }
+.campaign-costs table { width: min(100%, 36rem); border-collapse: collapse; }
+.campaign-costs :is(th, td) { padding: 0.55rem 0.75rem 0.55rem 0; border-bottom: 1px solid var(--rule); text-align: left; font-weight: 400; }
+.campaign-costs :is(th, td):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.campaign-costs thead th { color: var(--text-secondary); }
+.campaign-costs tbody tr:nth-child(4) > * { font-weight: 600; }

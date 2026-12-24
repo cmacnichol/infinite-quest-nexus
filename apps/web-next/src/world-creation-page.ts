@@ -1,3 +1,5 @@
+import "./worlds/world-editor.css";
+import "./worlds/world-creation.css";
 import { mountAppShell } from "./app-shell-lifecycle";
 import {
   attachCreatedWorldCover as attachCreatedWorldCoverRequest,
@@ -47,6 +49,7 @@ import {
   parseAdvancedJson,
   serializeAdvancedJson,
   structuredFieldsFor,
+  type AdvancedJsonShape,
   type StructuredRecordKind
 } from "./world-editor-fields";
 import {
@@ -62,6 +65,12 @@ import {
   type CharacterWorkspaceSessionStore
 } from "./character-workspace-session.js";
 import type { MountedPage } from "./world-library-page";
+import { openImageLibrary } from "./characters/image-library.js";
+import { confirmAction } from "./ui/confirm-dialog.js";
+import { createButton, createField, createRadioGroup, FIELD_SELECTOR, setFieldError, setRadioOption, type ButtonControl, type ButtonKind, type FieldControl, type SelectControl } from "./ui/controls.js";
+import { createJsonEditor } from "./worlds/json-editor.js";
+import { showStageState } from "./worlds/stage-index.js";
+import { mountPromptField } from "./worlds/prompt-field.js";
 import type { AuthoringJobsApi } from "./authoring-jobs-api.js";
 import { createAuthoringJobSession, type AuthoringJobSession } from "./authoring-job-session.js";
 import { reviewedCharacterParent } from "./authoring-character-parent.js";
@@ -81,7 +90,8 @@ export interface WorldCreationPageDependencies {
   ) => Promise<WorldGenerationProgressResponse>;
   readClipboardText?: () => Promise<string>;
   writeClipboardText?: (value: string) => Promise<void>;
-  confirmGeneratedReplacement?: () => boolean;
+  confirmGeneratedReplacement?: () => boolean | Promise<boolean>;
+  chooseImage?: typeof openImageLibrary;
   generationPollIntervalMs?: number;
   createWorld?: (draft: WorldCreationState["draft"], signal?: AbortSignal) => Promise<CreatedWorldResponse>;
   attachCreatedWorldCover?: (
@@ -163,32 +173,9 @@ const STRUCTURED_FIELDS: Record<CollectionSpec["kind"], Array<{ name: string; la
   ]
 };
 
-const copyIcon = `
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <rect x="8" y="8" width="11" height="11" />
-    <path d="M16 8V5H5v11h3" />
-  </svg>
-`;
-const pasteIcon = `
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M9 5h6M9 3h6v4H9z" />
-    <path d="M7 5H5v16h14V5h-2M8 12h8M8 16h6" />
-  </svg>
-`;
-const expandIcon = `
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
-  </svg>
-`;
-const closeIcon = `
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="m6 6 12 12M18 6 6 18" />
-  </svg>
-`;
-
 const creationMarkup = `
-  <main id="main-content" class="editor-main creation-main" data-page="world-creation">
-    <header class="editor-command-row creation-command-row">
+  <main id="main-content" class="editor-main" data-page="world-creation">
+    <header class="editor-command-row">
       <div class="editor-identity">
         <a href="/app/worlds">Back to World Library</a>
         <h1 id="creation-title">Create world</h1>
@@ -198,57 +185,35 @@ const creationMarkup = `
         </div>
       </div>
     </header>
-    <div class="editor-workspace creation-workspace">
-      <nav class="editor-section-index creation-stage-index" aria-label="World creation stages">
-        <button type="button" data-stage="method" aria-current="step">Method</button>
-        <button type="button" data-stage="foundation" aria-disabled="true" disabled>Foundation</button>
-        <button type="button" data-stage="canon" aria-disabled="true" disabled>Canon</button>
-        <button type="button" data-stage="mechanics" aria-disabled="true" disabled>Mechanics</button>
-        <button type="button" data-stage="cover" aria-disabled="true" disabled>Cover</button>
-        <button type="button" data-stage="characters" aria-disabled="true" disabled>Characters</button>
-        <button type="button" data-stage="review" aria-disabled="true" disabled>Review</button>
-      </nav>
-      <section class="editor-canvas creation-canvas" data-creation-stage="method" aria-labelledby="method-heading">
-        <div class="overview-editor creation-method-stage">
-          <header><div><h2 id="method-heading">Choose how to begin</h2></div><p>Start from a blank structured draft, or describe a world for the Story Engine to organize.</p></header>
-          <fieldset class="creation-method-controls">
-            <legend>Creation method</legend>
-            <label class="creation-method-control"><input type="radio" name="creationMethod" value="manual" /><span>Manual</span></label>
-            <label class="creation-method-control"><input type="radio" name="creationMethod" value="ai" /><span>AI-assisted</span></label>
-            <label class="creation-method-control"><input type="radio" name="creationMethod" value="source" /><span>From story or chapter</span></label>
-          </fieldset>
-          <section class="creation-prompt-authoring" data-ai-prompt hidden aria-labelledby="concept-heading">
-            <div class="creation-prompt-heading">
-              <div><h3 id="concept-heading">World concept</h3><p>Describe the setting, mood, conflicts, and rules that make this world distinct.</p></div>
-              <div class="creation-prompt-tools" aria-label="Prompt tools">
-                <button type="button" data-action="copy-prompt" aria-label="Copy world concept">${copyIcon}</button>
-                <button type="button" data-action="paste-prompt" aria-label="Paste into world concept">${pasteIcon}</button>
-                <button type="button" data-action="expand-prompt">${expandIcon}<span>Expand</span></button>
-              </div>
-            </div>
-            <label class="editor-field creation-prompt-field"><span>Concept prompt</span><textarea rows="7" data-concept-prompt="compact" aria-describedby="creation-clipboard-status creation-generation-status" placeholder="Describe your world concept"></textarea></label>
-            <p id="creation-clipboard-status" data-clipboard-status aria-live="polite"></p>
+    <section class="authoring-actions" data-authoring-resume hidden aria-live="polite">
+      <h2>Resume AI Assist</h2>
+      <p data-authoring-resume-status>No durable proposal selected.</p>
+      <ol data-authoring-resume-list></ol>
+      <div class="authoring-commands" data-authoring-commands></div>
+      <div data-authoring-comparison hidden></div>
+    </section>
+    <div class="editor-workspace">
+      <nav class="editor-section-index" data-stage-index aria-label="World creation stages"></nav>
+      <section class="editor-canvas" data-creation-stage="method" aria-labelledby="method-heading">
+        <div class="overview-editor" data-method-stage>
+          <header><h2 id="method-heading">Choose how to begin</h2><p>Start from a blank structured draft, or describe a world for the Story Engine to organize.</p></header>
+          <div data-method-choice></div>
+          <section class="creation-prompt-authoring" data-ai-prompt hidden>
             <div id="creation-generation-status" data-generation-status role="status" aria-live="polite"></div>
-            <div class="creation-generation-actions">
-              <button type="button" data-action="generate-world" disabled>Generate world draft</button>
-              <button type="button" data-action="cancel-generation" hidden>Cancel generation</button>
-            </div>
+            <div class="creation-generation-actions"></div>
           </section>
-          <section class="authoring-actions" data-authoring-resume hidden aria-live="polite"><h3>Resume AI Assist</h3><p data-authoring-resume-status>No durable proposal selected.</p><ol data-authoring-resume-list></ol><button type="button" data-action="more-authoring" hidden>Load more world proposals</button><div data-authoring-comparison hidden></div><button type="button" data-action="resume-authoring">Show saved proposals</button><button type="button" data-action="adopt-authoring-result" hidden>Review available results</button><button type="button" data-action="compare-authoring" hidden>Compare local and generated result</button><button type="button" data-action="reload-authoring" hidden>Reload server review</button><div data-authoring-stage-actions></div><button type="button" data-action="cancel-authoring" hidden>Cancel proposal</button></section>
-          <div class="creation-manual-action" data-manual-action hidden><p>Begin with an empty world and author each section directly.</p><button type="button" data-action="continue-manual">Continue manually</button></div>
+          <div class="creation-manual-action" data-manual-action hidden></div>
           <section class="creation-source-authoring" data-source-authoring hidden aria-live="polite"></section>
         </div>
-        <div class="overview-editor creation-foundation-stage" data-foundation-stage data-editing-stage hidden></div>
+        <div class="overview-editor" data-foundation-stage data-editing-stage hidden></div>
       </section>
     </div>
-    <dialog class="creation-prompt-dialog" data-prompt-dialog aria-labelledby="expanded-prompt-title">
-      <div class="creation-prompt-dialog-header"><h2 id="expanded-prompt-title">World concept</h2><button type="button" data-action="close-prompt-dialog" aria-label="Close expanded world concept">${closeIcon}</button></div>
-      <label class="editor-field creation-prompt-dialog-field"><span>Concept prompt</span><textarea rows="14" data-concept-prompt="expanded" aria-describedby="creation-dialog-clipboard-status"></textarea></label>
-      <div class="creation-prompt-tools" aria-label="Expanded prompt tools"><button type="button" data-action="copy-prompt" aria-label="Copy world concept">${copyIcon}</button><button type="button" data-action="paste-prompt" aria-label="Paste into world concept">${pasteIcon}</button></div>
-      <p id="creation-dialog-clipboard-status" data-dialog-clipboard-status aria-live="polite"></p>
-    </dialog>
   </main>
 `;
+
+function stageLabel(stage: CreationStage): string {
+  return stage[0]!.toUpperCase() + stage.slice(1);
+}
 
 function requiredElement<T extends Element>(root: ParentNode, selector: string): T {
   const element = root.querySelector<T>(selector);
@@ -273,24 +238,41 @@ export function mountWorldCreationPage(
   }
   const pageView = view;
   const canvas = requiredElement<HTMLElement>(root, "[data-creation-stage]");
-  const methodStage = requiredElement<HTMLElement>(root, ".creation-method-stage");
+  const methodStage = requiredElement<HTMLElement>(root, "[data-method-stage]");
   const editingStage = requiredElement<HTMLElement>(root, "[data-editing-stage]");
-  const stageItems = [...root.querySelectorAll<HTMLButtonElement>("[data-stage]")];
+  const stageItems = STAGE_ORDER.map((stage) => {
+    const item = createButton(document, stageLabel(stage), { kind: "quiet", disabled: stage !== "method" });
+    item.dataset.stage = stage;
+    return item;
+  });
+  requiredElement<HTMLElement>(root, "[data-stage-index]").append(...stageItems);
   const aiPrompt = requiredElement<HTMLElement>(root, "[data-ai-prompt]");
   const manualAction = requiredElement<HTMLElement>(root, "[data-manual-action]");
   const sourceAuthoringHost = requiredElement<HTMLElement>(root, "[data-source-authoring]");
-  const compactPrompt = requiredElement<HTMLTextAreaElement>(root, '[data-concept-prompt="compact"]');
-  const expandedPrompt = requiredElement<HTMLTextAreaElement>(root, '[data-concept-prompt="expanded"]');
-  const generateButton = requiredElement<HTMLButtonElement>(root, '[data-action="generate-world"]');
-  const cancelButton = requiredElement<HTMLButtonElement>(root, '[data-action="cancel-generation"]');
-  const expandButton = requiredElement<HTMLButtonElement>(root, '[data-action="expand-prompt"]');
-  const dialog = requiredElement<HTMLDialogElement>(root, "[data-prompt-dialog]");
-  const clipboardStatus = requiredElement<HTMLElement>(root, "[data-clipboard-status]");
-  const dialogClipboardStatus = requiredElement<HTMLElement>(root, "[data-dialog-clipboard-status]");
+  const methodChoice = createRadioGroup(document, "Creation method", [
+    { value: "manual", label: "Manual", help: "Begin with an empty world and write each section yourself." },
+    { value: "ai", label: "AI-assisted", help: "Describe a world and review the draft made from it." },
+    { value: "source", label: "From story or chapter", help: "Take the facts of the world from a text you have." }
+  ], "");
+  methodChoice.setAttribute("name", "creationMethod");
+  requiredElement<HTMLElement>(root, "[data-method-choice]").append(methodChoice);
+  const generateButton = button("generate-world", "Generate world draft", "primary"), cancelButton = button("cancel-generation", "Cancel generation");
+  generateButton.disabled = true;
+  cancelButton.hidden = true;
+  requiredElement<HTMLElement>(root, ".creation-generation-actions").append(generateButton, cancelButton);
+  manualAction.append(button("continue-manual", "Continue manually", "primary"));
   const generationStatus = requiredElement<HTMLElement>(root, "[data-generation-status]");
   const authoringResume = requiredElement<HTMLElement>(root, "[data-authoring-resume]");
   const authoringResumeStatus = requiredElement<HTMLElement>(root, "[data-authoring-resume-status]");
-  requiredElement<HTMLElement>(root, ".creation-workspace").before(authoringResume);
+  const authoringComparison = requiredElement<HTMLElement>(authoringResume, "[data-authoring-comparison]");
+  const authoringStageActions = document.createElement("div");
+  authoringStageActions.className = "authoring-commands";
+  authoringStageActions.dataset.authoringStageActions = "";
+  const showProposals = button("resume-authoring", "Show saved proposals"), moreProposals = button("more-authoring", "Load more world proposals"),
+    adoptResult = button("adopt-authoring-result", "Review available results", "primary"), compareResult = button("compare-authoring", "Compare local and generated result"),
+    reloadReview = button("reload-authoring", "Reload server review"), cancelProposal = button("cancel-authoring", "Cancel proposal");
+  for (const command of [moreProposals, adoptResult, compareResult, reloadReview, cancelProposal]) command.hidden = true;
+  requiredElement<HTMLElement>(authoringResume, "[data-authoring-commands]").append(showProposals, moreProposals, adoptResult, compareResult, reloadReview, authoringStageActions, cancelProposal);
 
   const generateWorldPreview = dependencies.generateWorldPreview ?? generateWorldPreviewRequest;
   const loadWorldGenerationProgress = dependencies.loadWorldGenerationProgress ?? loadWorldGenerationProgressRequest;
@@ -322,9 +304,9 @@ export function mountWorldCreationPage(
     : dependencies.characterHandoffPointerStore;
   const characterWorkflowIdFactory = dependencies.characterWorkflowIdFactory ?? (() => crypto.randomUUID());
   const pollInterval = Math.max(50, dependencies.generationPollIntervalMs ?? 500);
-  const confirmGeneratedReplacement = dependencies.confirmGeneratedReplacement ?? (() => pageView.confirm(
-    "Replace the fields already entered with the generated draft?"
-  ));
+  const confirmGeneratedReplacement = dependencies.confirmGeneratedReplacement ?? (() => confirmAction(document, {
+    title: "Replace what you entered?", message: "The generated draft replaces the fields that are already filled in.", confirm: "Generate and replace"
+  }, generateButton));
   const readClipboardText = dependencies.readClipboardText ?? (async () => {
     if (!pageView.navigator.clipboard?.readText) throw new Error("Clipboard permission is unavailable.");
     return pageView.navigator.clipboard.readText();
@@ -339,6 +321,12 @@ export function mountWorldCreationPage(
     : createWorldCreationState();
   let observedAuthoredDraft = JSON.stringify(state.draft);
   let concept = "";
+  const prompt = mountPromptField(document, {
+    title: "World concept", help: "Describe the setting, mood, conflicts, and rules that make this world distinct.", placeholder: "Describe your world concept",
+    onInput(value) { concept = value; generateButton.disabled = generationController !== null || !concept.trim(); },
+    read: () => readClipboardText(), write: (value) => writeClipboardText(value)
+  });
+  aiPrompt.prepend(prompt.element);
   let disposed = false;
   let generationSequence = 0;
   let generationController: AbortController | null = null;
@@ -365,10 +353,8 @@ export function mountWorldCreationPage(
   async function listAuthoringProposals(reset: boolean): Promise<void> {
     if (!authoringJobs || disposed || authoringListBusy || (!reset && !authoringListCursor)) return;
     authoringListBusy = true;
-    const more = requiredElement<HTMLButtonElement>(authoringResume, '[data-action="more-authoring"]');
-    const show = requiredElement<HTMLButtonElement>(authoringResume, '[data-action="resume-authoring"]');
     const list = requiredElement<HTMLOListElement>(authoringResume, "[data-authoring-resume-list]");
-    more.disabled = true; show.disabled = true;
+    moreProposals.disabled = showProposals.disabled = true;
     try {
       const cursor = reset ? undefined : authoringListCursor;
       const page = await authoringJobs.listAuthoringJobs(cursor, authoringController.signal);
@@ -376,14 +362,14 @@ export function mountWorldCreationPage(
       if (reset) { list.replaceChildren(); listedAuthoringIds.clear(); }
       for (const job of page.jobs.filter(job => (job.kind === "world_concept" || job.kind === "story_source") && !listedAuthoringIds.has(job.id))) {
         listedAuthoringIds.add(job.id);
-        const button = document.createElement("button"); button.type = "button"; button.dataset.action = "select-authoring-job"; button.dataset.jobId = job.id; button.textContent = `${job.id} \u00b7 ${job.status.replaceAll("_", " ")}`;
-        const item = document.createElement("li"); item.append(button); list.append(item);
+        const choice = button("select-authoring-job", `${job.id} \u00b7 ${job.status.replaceAll("_", " ")}`, "quiet"); choice.dataset.jobId = job.id;
+        const item = document.createElement("li"); item.append(choice); list.append(item);
       }
       authoringListCursor = page.nextCursor === cursor ? undefined : page.nextCursor;
-      more.hidden = !authoringListCursor;
+      moreProposals.hidden = !authoringListCursor;
       authoringResumeStatus.textContent = listedAuthoringIds.size ? "Choose a saved world proposal to resume." : authoringListCursor ? "No world proposals on this page. Load more to continue." : "No saved world proposals were found.";
     } catch { if (!disposed) authoringResumeStatus.textContent = "Saved proposals could not be loaded. Try again."; }
-    finally { authoringListBusy = false; if (!disposed) { more.disabled = false; show.disabled = false; } }
+    finally { authoringListBusy = false; if (!disposed) moreProposals.disabled = showProposals.disabled = false; }
   }
   let pendingSubmission: Extract<AuthoringSubmit, { kind: "world_concept" }> | null = null;
   let savedCharacterParent: AuthoringJobView | null = null;
@@ -407,63 +393,39 @@ export function mountWorldCreationPage(
     }
   }
 
-  function button(action: string, label: string): HTMLButtonElement {
-    const result = document.createElement("button");
-    result.type = "button";
+  function button(action: string, label: string, kind?: ButtonKind): ButtonControl {
+    const result = createButton(document, label, kind ? { kind } : {});
     result.dataset.action = action;
-    result.textContent = label;
     return result;
-  }
-
-  function labelledControl(labelText: string, control: HTMLInputElement | HTMLTextAreaElement): HTMLLabelElement {
-    const label = document.createElement("label");
-    label.className = "editor-field";
-    const text = document.createElement("span");
-    text.textContent = labelText;
-    label.append(text, control);
-    return label;
-  }
-
-  function dialogIsOpen(): boolean {
-    return dialog.hasAttribute("open");
-  }
-
-  function activePrompt(): HTMLTextAreaElement {
-    return dialogIsOpen() ? expandedPrompt : compactPrompt;
-  }
-
-  function syncPrompt(source: HTMLTextAreaElement): void {
-    concept = source.value;
-    const other = source === compactPrompt ? expandedPrompt : compactPrompt;
-    if (other.value !== concept) other.value = concept;
-    generateButton.disabled = generationController !== null || !concept.trim();
   }
 
   function updateAuthoringResume(): void {
     if (disposed) return;
     const snapshot = authoringSession?.state();
     if (!snapshot) return;
-    authoringResume.querySelectorAll<HTMLButtonElement>('[data-action="select-authoring-job"]').forEach(button => {
-      if (button.dataset.jobId === snapshot.jobId) button.textContent = `${snapshot.jobId} · ${snapshot.job.status.replaceAll("_", " ")}`;
+    authoringResume.querySelectorAll<HTMLElement>('[data-action="select-authoring-job"]').forEach((choice) => {
+      if (choice.dataset.jobId === snapshot.jobId) choice.textContent = `${snapshot.jobId} · ${snapshot.job.status.replaceAll("_", " ")}`;
     });
     authoringResumeStatus.textContent = snapshot.unavailable ? "This proposal is unavailable or expired. Your local draft is preserved." : snapshot.saveState === "conflict"
       ? "A proposal changed in another tab. Reload or compare before saving."
       : `Proposal ${snapshot.jobId} is ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}.`;
     const terminal = snapshot.unavailable || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status);
-    requiredElement<HTMLButtonElement>(authoringResume, '[data-action="adopt-authoring-result"]').hidden = terminal || (!snapshot.pendingGeneratedResult && !authoringSession?.currentCandidate());
-    requiredElement<HTMLButtonElement>(authoringResume, '[data-action="compare-authoring"]').hidden = terminal || (!snapshot.pendingGeneratedResult && snapshot.saveState !== "conflict");
-    requiredElement<HTMLButtonElement>(authoringResume, '[data-action="reload-authoring"]').hidden = terminal || snapshot.saveState !== "conflict";
-    const stageActions = requiredElement<HTMLElement>(authoringResume, "[data-authoring-stage-actions]");
-    stageActions.replaceChildren(...snapshot.job.stages.filter((stage) => !terminal && (stage.status === "recoverable" || stage.status === "failed") && !snapshot.job.stages.some(other => other.key === stage.key && other.generation > stage.generation)).map((stage) => {
-      const button = document.createElement("button"); button.type = "button"; button.dataset.action = "retry-authoring-stage"; button.dataset.stageId = stage.id; button.textContent = `Retry ${stage.key}`; return button;
+    adoptResult.hidden = terminal || (!snapshot.pendingGeneratedResult && !authoringSession?.currentCandidate());
+    compareResult.hidden = terminal || (!snapshot.pendingGeneratedResult && snapshot.saveState !== "conflict");
+    reloadReview.hidden = terminal || snapshot.saveState !== "conflict";
+    authoringStageActions.replaceChildren(...snapshot.job.stages.filter((stage) => !terminal && (stage.status === "recoverable" || stage.status === "failed") && !snapshot.job.stages.some(other => other.key === stage.key && other.generation > stage.generation)).map((stage) => {
+      const retry = button("retry-authoring-stage", `Retry ${stage.key}`);
+      retry.dataset.stageId = stage.id;
+      retry.disabled = snapshot.commandPending;
+      return retry;
     }));
     if (authoringApply && !createdWorld) {
       const retryApply = button("retry-authoring-apply", "Retry world apply");
       retryApply.disabled = creationController !== null;
-      stageActions.append(retryApply);
+      authoringStageActions.append(retryApply);
     }
-    requiredElement<HTMLButtonElement>(authoringResume, '[data-action="cancel-authoring"]').hidden = terminal || ["queued", "running", "awaiting_review", "recoverable", "cancel_requested"].includes(snapshot.job.status) === false;
-    authoringResume.querySelectorAll<HTMLButtonElement>('[data-action="retry-authoring-stage"], [data-action="cancel-authoring"]').forEach(button => { button.disabled = snapshot.commandPending; });
+    cancelProposal.hidden = terminal || ["queued", "running", "awaiting_review", "recoverable", "cancel_requested"].includes(snapshot.job.status) === false;
+    cancelProposal.disabled = snapshot.commandPending;
   }
 
   function syncAuthoredDraft(): void {
@@ -487,8 +449,7 @@ export function mountWorldCreationPage(
       durableEnabled = capabilities.enabled && capabilities.supportedKinds.includes("world_concept");
       durableResumeAvailable = capabilities.enabled && capabilities.supportedKinds.some((kind) => kind === "world_concept" || kind === "story_source");
       durableChecked = true;
-      const sourceMethod = root.querySelector<HTMLInputElement>('[name="creationMethod"][value="source"]');
-      if (sourceMethod) sourceMethod.disabled = !capabilities.enabled || !capabilities.supportedKinds.includes("story_source");
+      setRadioOption(methodChoice, "source", { disabled: !capabilities.enabled || !capabilities.supportedKinds.includes("story_source") });
       authoringResume.hidden = !durableResumeAvailable;
       return durableResumeAvailable;
     }).finally(() => { durableCapabilityRequest = null; });
@@ -532,7 +493,7 @@ export function mountWorldCreationPage(
     });
     authoringSession.startPolling();
     if (hasLocalWorldCreationContent(state.draft)) authoringSession.edit(worldContentSchema.parse(state.draft));
-    if (job.kind === "world_concept") { concept = job.request?.prompt ?? concept; compactPrompt.value = concept; expandedPrompt.value = concept; }
+    if (job.kind === "world_concept") { prompt.value = concept = job.request?.prompt ?? concept; }
     rememberAuthoringJob(job.id);
     updateAuthoringResume();
   }
@@ -553,40 +514,26 @@ export function mountWorldCreationPage(
     if (disposed || selected !== authoringSession) return;
     const remote = selected.state().saveState === "conflict" ? job.reviewedContent ?? job.result : selected.state().remoteCandidate ?? job.reviewedContent ?? job.result;
     if (!remote || (authoringSession?.state().job.kind !== "world_concept" && authoringSession?.state().job.kind !== "story_source")) return;
-    const comparison = requiredElement<HTMLElement>(authoringResume, "[data-authoring-comparison]");
-    comparison.hidden = false;
-    comparison.replaceChildren(...renderAuthoringComparison(document, state.draft, remote));
-    const dismiss = document.createElement("button"); dismiss.type = "button"; dismiss.dataset.action = "dismiss-authoring-compare"; dismiss.textContent = "Keep local draft";
-    comparison.append(dismiss);
+    const actions = document.createElement("div");
+    actions.className = "authoring-commands";
+    actions.append(button("dismiss-authoring-compare", "Keep local draft"));
+    authoringComparison.hidden = false;
+    authoringComparison.replaceChildren(...renderAuthoringComparison(document, state.draft, remote), actions);
   }
 
   function renderStageIndex(): void {
     for (const progress of creationStageProgress(state)) {
       const item = stageItems.find((candidate) => candidate.dataset.stage === progress.stage);
-      if (!item) continue;
-      item.dataset.stageState = progress.state;
-      item.querySelector("[data-stage-completion]")?.remove();
-      item.removeAttribute("aria-label");
-      if (progress.state === "completed") {
-        const completion = document.createElement("span");
-        completion.className = "visually-hidden";
-        completion.dataset.stageCompletion = "";
-        completion.textContent = "Completed: ";
-        item.prepend(completion);
-      }
-      if (progress.state === "current") item.setAttribute("aria-current", "step");
-      else item.removeAttribute("aria-current");
-      const unavailable = progress.state === "upcoming";
-      item.disabled = unavailable;
-      if (unavailable) item.setAttribute("aria-disabled", "true");
-      else item.removeAttribute("aria-disabled");
+      if (item) showStageState(item, progress.state);
     }
   }
 
-  function stageActions(): HTMLElement {
-    const actions = document.createElement("div");
-    actions.className = "creation-stage-actions";
-    actions.append(button("back-stage", "Back"), button("continue-stage", "Continue"));
+  /** The last row of a step: which step it is, and where the player can go from here. */
+  function stageActions(...choices: HTMLElement[]): HTMLElement {
+    const actions = document.createElement("div"), place = document.createElement("p");
+    actions.className = "stage-actions";
+    place.textContent = `${STAGE_ORDER.indexOf(state.stage) + 1} of ${STAGE_ORDER.length} · ${stageLabel(state.stage)}`;
+    actions.append(place, ...(choices.length ? choices : [button("back-stage", "Back"), button("continue-stage", "Continue", "primary")]));
     return actions;
   }
 
@@ -602,18 +549,10 @@ export function mountWorldCreationPage(
     const form = document.createElement("div");
     form.className = "overview-form";
     for (const [name, label, kind, rows] of FOUNDATION_FIELDS) {
-      const control = kind === "input" ? document.createElement("input") : document.createElement("textarea");
-      control.name = `world.${name}`;
-      control.value = state.draft.world[name];
-      if (control instanceof pageView.HTMLTextAreaElement) control.rows = rows;
-      const error = document.createElement("small");
-      error.className = "field-error";
-      error.dataset.fieldError = `world.${name}`;
-      error.id = `creation-world-${name}-error`;
-      control.setAttribute("aria-describedby", error.id);
-      const wrapper = labelledControl(label, control);
-      wrapper.append(error);
-      form.append(wrapper);
+      const field = createField(document, label, { value: state.draft.world[name], ...(kind === "textarea" ? { rows } : {}) });
+      field.className = `editor-field editor-field-${name}`;
+      field.setAttribute("name", `world.${name}`);
+      form.append(field);
     }
     editingStage.append(header, form, stageActions());
   }
@@ -633,7 +572,7 @@ export function mountWorldCreationPage(
     for (const item of visible) {
       const row = document.createElement("li");
       row.dataset.collectionRow = "";
-      const select = button("select-item", item.summary);
+      const select = button("select-item", item.summary, "quiet");
       select.dataset.itemIndex = String(item.index);
       select.setAttribute("aria-current", String(item.index === selected));
       row.append(select);
@@ -676,46 +615,26 @@ export function mountWorldCreationPage(
     heading.textContent = collectionItemSummary(spec.kind, record, index);
     detail.append(heading);
     const fields = structuredFieldsFor(spec.kind, record);
+    const structuredForm = document.createElement("div");
+    structuredForm.className = "structured-fields";
     for (const definition of STRUCTURED_FIELDS[spec.kind]) {
-      const control = definition.textarea ? document.createElement("textarea") : document.createElement("input");
-      control.dataset.structuredField = definition.name;
-      control.value = textValue(fields[definition.name]);
-      if (control instanceof pageView.HTMLTextAreaElement) control.rows = 3;
-      detail.append(labelledControl(definition.label, control));
+      const field = createField(document, definition.label, { value: textValue(fields[definition.name]), ...(definition.textarea ? { rows: 3 } : {}) });
+      field.dataset.structuredField = definition.name;
+      structuredForm.append(field);
     }
-    const advanced = document.createElement("details");
-    advanced.className = "advanced-json";
-    const summary = document.createElement("summary");
-    summary.textContent = "Advanced JSON";
-    const json = document.createElement("textarea");
-    json.dataset.advancedJson = "";
-    json.rows = 10;
-    json.value = serializeAdvancedJson(record);
-    json.setAttribute("aria-label", `Advanced JSON for selected ${spec.singular}`);
-    const error = document.createElement("p");
-    error.className = "field-error";
-    error.dataset.advancedJsonError = "";
-    advanced.append(summary, json, button("apply-advanced-json", "Apply JSON"), error);
-    detail.append(advanced, button("remove-item", `Remove ${spec.singular}`));
+    const advanced = createJsonEditor(document, { title: "Advanced JSON", label: `Advanced JSON for selected ${spec.singular}`, rows: 10 }, button("apply-advanced-json", "Apply JSON"));
+    advanced.field.dataset.advancedJson = "";
+    advanced.field.value = serializeAdvancedJson(record);
+    detail.append(structuredForm, advanced.element, button("remove-item", `Remove ${spec.singular}`, "danger"));
     host.append(detail);
     renderPendingRemovals(host);
   }
 
   function renderDefaults(host: HTMLElement): void {
-    const details = document.createElement("details");
-    details.className = "advanced-json defaults-json";
-    const summary = document.createElement("summary");
-    summary.textContent = "World defaults JSON";
-    const textarea = document.createElement("textarea");
-    textarea.dataset.defaultsJson = "";
-    textarea.rows = 10;
-    textarea.value = serializeAdvancedJson(state.draft.defaults);
-    textarea.setAttribute("aria-label", "World defaults JSON");
-    const error = document.createElement("p");
-    error.className = "field-error";
-    error.dataset.defaultsError = "";
-    details.append(summary, textarea, button("apply-defaults-json", "Apply defaults JSON"), error);
-    host.append(details);
+    const defaults = createJsonEditor(document, { title: "World defaults JSON", label: "World defaults JSON", rows: 10 }, button("apply-defaults-json", "Apply defaults JSON"));
+    defaults.field.dataset.defaultsJson = "";
+    defaults.field.value = serializeAdvancedJson(state.draft.defaults);
+    host.append(defaults.element);
   }
 
   function renderCollectionEditor(): void {
@@ -752,11 +671,8 @@ export function mountWorldCreationPage(
     toolbar.append(name, switches, button("add-item", `Add ${spec.singular}`));
     const master = document.createElement("div");
     master.className = "collection-master";
-    const search = document.createElement("input");
-    search.type = "search";
+    const search = createField(document, `Search ${spec.label.toLowerCase()}`, { type: "search", value: searches.get(activeCollection) ?? "" });
     search.dataset.collectionSearch = "";
-    search.value = searches.get(activeCollection) ?? "";
-    search.setAttribute("aria-label", `Search ${spec.label.toLowerCase()}`);
     const count = document.createElement("p");
     count.dataset.resultCount = "";
     const list = document.createElement("ol");
@@ -783,76 +699,50 @@ export function mountWorldCreationPage(
     guidance.textContent = "Cover work is optional and runs independently after the world draft is created.";
     header.append(heading, guidance);
 
-    const modes = document.createElement("fieldset");
-    const legend = document.createElement("legend");
-    legend.textContent = "Cover choice";
-    modes.append(legend);
-    for (const [mode, labelText] of [
-      ["none", "No cover"],
-      ["retained_asset", "Use a retained asset"],
-      ["generated", "Generate a cover"]
-    ] as const) {
-      const label = document.createElement("label");
-      label.className = "creation-cover-control";
-      const control = document.createElement("input");
-      control.type = "radio";
-      control.name = "coverMode";
-      control.value = mode;
-      control.checked = state.coverIntent.mode === mode;
-      label.append(control, document.createTextNode(labelText));
-      modes.append(label);
-    }
+    const modes = createRadioGroup(document, "Cover choice", [
+      { value: "none", label: "No cover" },
+      { value: "retained_asset", label: "Use a picture from the image library" },
+      { value: "generated", label: "Generate a cover" }
+    ], state.coverIntent.mode);
+    modes.setAttribute("name", "coverMode");
     editingStage.append(header, modes);
 
     if (state.coverIntent.mode === "retained_asset") {
-      const control = document.createElement("input");
-      control.name = "cover.assetId";
-      control.value = state.coverIntent.assetId;
-      control.id = "creation-cover-asset";
-      const error = document.createElement("small");
-      error.className = "field-error";
-      error.dataset.fieldError = "cover.assetId";
-      error.id = "creation-cover-asset-error";
-      control.setAttribute("aria-describedby", error.id);
-      const field = labelledControl("Retained asset ID", control);
-      field.append(error);
-      editingStage.append(field);
+      const { assetId } = state.coverIntent, choice = document.createElement("div"), picture = document.createElement("div");
+      choice.className = "cover-editor";
+      picture.className = "cover-artwork";
+      const choose = button("choose-cover", assetId ? "Choose another picture" : "Choose a picture");
+      choose.setAttribute("name", "cover.assetId");
+      if (assetId) picture.append(Object.assign(document.createElement("img"), { src: `/api/v1/assets/${encodeURIComponent(assetId)}`, alt: "Chosen world cover" }));
+      else picture.append(Object.assign(document.createElement("p"), { textContent: "No picture is chosen yet." }));
+      const problem = document.createElement("p");
+      problem.className = "field-error";
+      problem.dataset.coverProblem = "";
+      problem.setAttribute("role", "status");
+      choice.append(picture, choose, problem);
+      editingStage.append(choice);
     } else if (state.coverIntent.mode === "generated") {
-      const control = document.createElement("textarea");
-      control.name = "cover.prompt";
-      control.value = state.coverIntent.prompt;
-      control.rows = 5;
-      control.id = "creation-cover-prompt";
-      const error = document.createElement("small");
-      error.className = "field-error";
-      error.dataset.fieldError = "cover.prompt";
-      error.id = "creation-cover-prompt-error";
-      control.setAttribute("aria-describedby", `${error.id} creation-cover-provider-guidance`);
-      const field = labelledControl("Fiction-only cover prompt", control);
-      field.append(error);
-      const providerGuidance = document.createElement("p");
-      providerGuidance.id = "creation-cover-provider-guidance";
-      providerGuidance.dataset.coverProviderGuidance = "";
-      providerGuidance.textContent = "If the image provider is unavailable, the world can still be created and the cover can be retried.";
-      editingStage.append(field, providerGuidance);
+      const field = createField(document, "What the cover shows", {
+        rows: 5, value: state.coverIntent.prompt, hint: "If the image provider is not available, the world is still created and the cover can be tried again."
+      });
+      field.setAttribute("name", "cover.prompt");
+      editingStage.append(field);
     }
 
-    const assets = document.createElement("details");
-    assets.className = "advanced-json creation-assets-editor";
-    const assetsSummary = document.createElement("summary");
-    assetsSummary.textContent = "World assets JSON";
-    const assetsJson = document.createElement("textarea");
-    assetsJson.dataset.assetsJson = "";
-    assetsJson.rows = 10;
-    assetsJson.value = serializeAdvancedJson(state.draft.assets);
-    assetsJson.setAttribute("aria-label", "World assets JSON");
-    assetsJson.setAttribute("aria-describedby", "creation-assets-error");
-    const assetsError = document.createElement("p");
-    assetsError.id = "creation-assets-error";
-    assetsError.className = "field-error";
-    assetsError.dataset.assetsError = "";
-    assets.append(assetsSummary, assetsJson, button("apply-assets-json", "Apply assets JSON"), assetsError);
-    editingStage.append(assets, stageActions());
+    const assets = createJsonEditor(document, { title: "World assets JSON", label: "World assets JSON", rows: 10 }, button("apply-assets-json", "Apply assets JSON"));
+    assets.field.dataset.assetsJson = "";
+    assets.field.value = serializeAdvancedJson(state.draft.assets);
+    editingStage.append(assets.element, stageActions());
+  }
+
+  function chooseCover(): void {
+    void (dependencies.chooseImage ?? openImageLibrary)(document, async (assetId) => {
+      if (disposed || state.stage !== "cover" || state.coverIntent.mode !== "retained_asset") return;
+      state = setCreationCoverIntent(state, { mode: "retained_asset", assetId });
+      renderCover();
+      setDirtyGuard(state.navigationDirty);
+      editingStage.querySelector<HTMLElement>('[data-action="choose-cover"]')?.focus();
+    });
   }
 
   function renderCharacters(): void {
@@ -922,17 +812,16 @@ export function mountWorldCreationPage(
     const coverIntent = document.createElement("p");
     coverIntent.dataset.reviewCoverIntent = "";
     coverIntent.textContent = review.coverIntent.mode === "none"
-      ? "Cover intent: No cover"
+      ? "Cover: none"
       : review.coverIntent.mode === "retained_asset"
-        ? `Cover intent: Retained asset ${review.coverIntent.assetId}`
-        : `Cover intent: Generate cover — ${review.coverIntent.prompt}`;
+        ? "Cover: a picture from the image library"
+        : `Cover: generated from “${review.coverIntent.prompt}”`;
     const readinessList = document.createElement("ul");
     readinessList.dataset.reviewStageReadiness = "";
     for (const stageReadiness of review.readiness) {
       const item = document.createElement("li");
       item.dataset.reviewStage = stageReadiness.stage;
-      const label = stageReadiness.stage[0]!.toUpperCase() + stageReadiness.stage.slice(1);
-      item.textContent = `${label}: ${stageReadiness.ready ? "ready" : `needs attention · ${stageReadiness.issueCount} issue${stageReadiness.issueCount === 1 ? "" : "s"}`}`;
+      item.textContent = `${stageLabel(stageReadiness.stage)}: ${stageReadiness.ready ? "ready" : `needs attention · ${stageReadiness.issueCount} issue${stageReadiness.issueCount === 1 ? "" : "s"}`}`;
       readinessList.append(item);
     }
     editingStage.append(heading, provenance, readiness, warningCount, coverIntent, readinessList);
@@ -994,33 +883,31 @@ export function mountWorldCreationPage(
       editingStage.append(status);
     }
     const counts = document.createElement("dl");
+    counts.className = "creation-review-facts";
     for (const [name, count] of Object.entries(review.counts)) {
       const term = document.createElement("dt");
       term.textContent = name[0]!.toUpperCase() + name.slice(1);
       const value = document.createElement("dd");
       value.dataset.reviewCount = name;
       value.textContent = String(count);
-      counts.append(term, value);
+      const entry = document.createElement("div");
+      entry.append(term, value);
+      counts.append(entry);
     }
     const serialized = document.createElement("pre");
     serialized.dataset.reviewSerialized = "";
     serialized.textContent = JSON.stringify(review.draft, null, 2);
-    const actions = document.createElement("div");
-    actions.className = "creation-stage-actions";
-    if (createdWorld) {
-      actions.append(button("open-created-world", "Open world"));
-      if (coverError) actions.append(button("retry-cover", "Retry cover"));
-    } else {
-      const create = button("create-world", state.status === "creating" ? "Creating world…" : "Create world");
-      create.disabled = state.status === "creating";
-      actions.append(button("back-stage", "Back"), create);
-    }
-    editingStage.append(counts, serialized, actions);
+    const create = button("create-world", state.status === "creating" ? "Creating world…" : "Create world", "primary");
+    create.disabled = state.status === "creating";
+    editingStage.append(counts, serialized, createdWorld
+      ? stageActions(...(coverError ? [button("retry-cover", "Retry cover")] : []), button("open-created-world", "Open world", "primary"))
+      : stageActions(button("back-stage", "Back"), create));
   }
 
   function renderStage(): void {
     syncAuthoredDraft();
     canvas.dataset.creationStage = state.stage;
+    if (state.stage !== "method") prompt.close();
     methodStage.hidden = state.stage !== "method";
     editingStage.hidden = state.stage === "method";
     renderStageIndex();
@@ -1035,9 +922,7 @@ export function mountWorldCreationPage(
   function updateMethod(method: "manual" | "ai" | "source"): void {
     if (generationController) cancelGeneration();
     state = selectCreationMethod(state, method);
-    root.querySelectorAll<HTMLInputElement>('[name="creationMethod"]').forEach(control => {
-      control.checked = control.value === method;
-    });
+    methodChoice.value = method;
     aiPrompt.hidden = method !== "ai";
     manualAction.hidden = method !== "manual";
     sourceAuthoringHost.hidden = method !== "source";
@@ -1049,56 +934,6 @@ export function mountWorldCreationPage(
       });
     }
     generationStatus.replaceChildren();
-  }
-
-  function openDialog(): void {
-    expandedPrompt.value = concept;
-    const nativeDialog = dialog as HTMLDialogElement & { showModal?: () => void };
-    if (typeof nativeDialog.showModal === "function") nativeDialog.showModal();
-    else {
-      dialog.setAttribute("open", "");
-      dialog.setAttribute("role", "dialog");
-      dialog.setAttribute("aria-modal", "true");
-    }
-    expandedPrompt.focus();
-  }
-
-  function closeDialog(): void {
-    const nativeDialog = dialog as HTMLDialogElement & { close?: () => void };
-    if (typeof nativeDialog.close === "function") nativeDialog.close();
-    else dialog.removeAttribute("open");
-    expandButton.focus();
-  }
-
-  function clipboardAnnouncement(message: string): void {
-    clipboardStatus.textContent = message;
-    dialogClipboardStatus.textContent = message;
-  }
-
-  async function copyPrompt(): Promise<void> {
-    try {
-      await writeClipboardText(concept);
-      clipboardAnnouncement("Copied world concept.");
-    } catch {
-      clipboardAnnouncement("We could not copy the world concept. Select the text and copy it manually.");
-    }
-  }
-
-  async function pastePrompt(): Promise<void> {
-    const editor = activePrompt();
-    const start = editor.selectionStart ?? editor.value.length;
-    const end = editor.selectionEnd ?? start;
-    try {
-      const pasted = await readClipboardText();
-      editor.value = `${editor.value.slice(0, start)}${pasted}${editor.value.slice(end)}`;
-      const caret = start + pasted.length;
-      editor.selectionStart = caret;
-      editor.selectionEnd = caret;
-      syncPrompt(editor);
-      clipboardAnnouncement("Pasted into world concept.");
-    } catch {
-      clipboardAnnouncement("Clipboard permission was denied. Paste with your browser or keyboard instead.");
-    }
   }
 
   function clearPollTimer(): void {
@@ -1161,7 +996,8 @@ export function mountWorldCreationPage(
 
   async function generate(): Promise<void> {
     if (!concept.trim() || generationController) return;
-    if (hasLocalWorldCreationContent(state.draft) && !confirmGeneratedReplacement()) return;
+    if (hasLocalWorldCreationContent(state.draft) && !await confirmGeneratedReplacement()) return;
+    if (disposed || generationController || !concept.trim()) return;
     const requestStart = {
       concept,
       draft: JSON.stringify(state.draft),
@@ -1382,17 +1218,21 @@ export function mountWorldCreationPage(
     }
   }
 
+  function showCoverProblem(message: string): void {
+    const problem = editingStage.querySelector<HTMLElement>("[data-cover-problem]");
+    if (problem) problem.textContent = message;
+  }
+
   function focusStageIssue(): boolean {
     if (state.stage === "cover" && assetsJsonInvalid) {
-      editingStage.querySelector<HTMLTextAreaElement>("[data-assets-json]")?.focus();
+      editingStage.querySelector<HTMLElement>("[data-assets-json]")?.focus();
       return true;
     }
     const issue = validateCreationStage(state).issues[0];
     if (!issue) return false;
     const control = editingStage.querySelector<HTMLElement>(`[name="${issue.path}"]`);
-    const error = editingStage.querySelector<HTMLElement>(`[data-field-error="${issue.path}"]`);
-    control?.setAttribute("aria-invalid", "true");
-    if (error) error.textContent = issue.message;
+    if (control?.matches(FIELD_SELECTOR)) setFieldError(control, issue.message);
+    else showCoverProblem(issue.message);
     control?.focus();
     return true;
   }
@@ -1415,7 +1255,7 @@ export function mountWorldCreationPage(
     renderStage();
   }
 
-  function updateStructuredField(target: HTMLInputElement | HTMLTextAreaElement): void {
+  function updateStructuredField(target: FieldControl): void {
     if (state.stage !== "canon" && state.stage !== "mechanics") return;
     const index = selectedIndexes.get(activeCollection) ?? 0;
     const original = state.draft[activeCollection][index];
@@ -1430,102 +1270,52 @@ export function mountWorldCreationPage(
     }
     const merged = mergeStructuredFields(COLLECTIONS[activeCollection].kind, original, { [field]: value });
     state = updateCreationCollectionItem(state, activeCollection, index, merged);
-    const advanced = editingStage.querySelector<HTMLTextAreaElement>("[data-advanced-json]");
+    const advanced = editingStage.querySelector<FieldControl>("[data-advanced-json]");
     if (advanced) advanced.value = serializeAdvancedJson(merged);
   }
 
+  /** Reads the JSON in a field. What is wrong with it is shown at the field, which also gets the focus. */
+  function readJson<T>(marker: string, shape: AdvancedJsonShape): { value: T } | null {
+    const field = editingStage.querySelector<FieldControl>(marker);
+    if (!field) return null;
+    const parsed = parseAdvancedJson<T>(field.value, shape);
+    setFieldError(field, parsed.error ?? "");
+    if (!parsed.error) return { value: parsed.value as T };
+    field.focus();
+    return null;
+  }
+
   function applyAdvancedJson(): void {
-    const textarea = editingStage.querySelector<HTMLTextAreaElement>("[data-advanced-json]");
-    const error = editingStage.querySelector<HTMLElement>("[data-advanced-json-error]");
-    if (!textarea) return;
-    const parsed = parseAdvancedJson(textarea.value, "object");
-    if (parsed.error) {
-      textarea.setAttribute("aria-invalid", "true");
-      if (error) error.textContent = parsed.error;
-      textarea.focus();
-      return;
-    }
-    const index = selectedIndexes.get(activeCollection) ?? 0;
-    state = updateCreationCollectionItem(state, activeCollection, index, parsed.value);
+    const parsed = readJson("[data-advanced-json]", "object");
+    if (!parsed) return;
+    state = updateCreationCollectionItem(state, activeCollection, selectedIndexes.get(activeCollection) ?? 0, parsed.value);
     renderCollectionEditor();
   }
 
   function pendingAssetsJsonIsValid(): boolean {
     if (state.stage !== "cover") return true;
-    const textarea = editingStage.querySelector<HTMLTextAreaElement>("[data-assets-json]");
-    const error = editingStage.querySelector<HTMLElement>("[data-assets-error]");
-    if (!textarea) return true;
-    const parsed = parseAdvancedJson<unknown[]>(textarea.value, "array");
-    if (parsed.error) {
-      assetsJsonInvalid = true;
-      textarea.setAttribute("aria-invalid", "true");
-      if (error) error.textContent = parsed.error;
-      textarea.focus();
-      return false;
-    }
-    assetsJsonInvalid = false;
-    textarea.removeAttribute("aria-invalid");
-    if (error) error.textContent = "";
-    return true;
+    assetsJsonInvalid = readJson<unknown[]>("[data-assets-json]", "array") === null;
+    return !assetsJsonInvalid;
   }
 
   function applyAssetsJson(): void {
-    const textarea = editingStage.querySelector<HTMLTextAreaElement>("[data-assets-json]");
-    const error = editingStage.querySelector<HTMLElement>("[data-assets-error]");
-    if (!textarea) return;
-    const parsed = parseAdvancedJson<unknown[]>(textarea.value, "array");
-    if (parsed.error) {
-      assetsJsonInvalid = true;
-      textarea.setAttribute("aria-invalid", "true");
-      if (error) error.textContent = parsed.error;
-      textarea.focus();
-      return;
-    }
-    assetsJsonInvalid = false;
+    const parsed = readJson<unknown[]>("[data-assets-json]", "array");
+    assetsJsonInvalid = parsed === null;
+    if (!parsed) return;
     state = editCreationDraft(state, ["assets"], parsed.value);
     renderCover();
   }
 
   function applyDefaultsJson(): void {
-    const textarea = editingStage.querySelector<HTMLTextAreaElement>("[data-defaults-json]");
-    const error = editingStage.querySelector<HTMLElement>("[data-defaults-error]");
-    if (!textarea) return;
-    const parsed = parseAdvancedJson<Record<string, unknown>>(textarea.value, "object");
-    if (parsed.error) {
-      textarea.setAttribute("aria-invalid", "true");
-      if (error) error.textContent = parsed.error;
-      textarea.focus();
-      return;
-    }
+    const parsed = readJson<Record<string, unknown>>("[data-defaults-json]", "object");
+    if (!parsed) return;
     state = editCreationDraft(state, ["defaults"], parsed.value);
     renderCollectionEditor();
   }
 
-  function trapDialogFocus(event: KeyboardEvent): void {
-    if (event.key !== "Tab" || !dialogIsOpen()) return;
-    const focusable = [...dialog.querySelectorAll<HTMLElement>("textarea, button:not([disabled])")];
-    if (focusable.length === 0) return;
-    const first = focusable[0]!;
-    const last = focusable[focusable.length - 1]!;
-    if (!(document.activeElement instanceof pageView.Node) || !dialog.contains(document.activeElement)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    } else if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-
   function onInput(event: Event): void {
-    const target = event.target;
-    if (target === compactPrompt || target === expandedPrompt) {
-      syncPrompt(target as HTMLTextAreaElement);
-      return;
-    }
-    if (!(target instanceof pageView.HTMLInputElement) && !(target instanceof pageView.HTMLTextAreaElement)) return;
+    if (!(event.target instanceof pageView.Element) || !event.target.matches(FIELD_SELECTOR)) return;
+    const target = event.target as FieldControl, name = target.getAttribute("name") ?? "";
     if (target.dataset.collectionSearch !== undefined && (state.stage === "canon" || state.stage === "mechanics")) {
       searches.set(activeCollection, target.value);
       const master = target.closest<HTMLElement>(".collection-master");
@@ -1536,46 +1326,36 @@ export function mountWorldCreationPage(
       updateStructuredField(target);
       return;
     }
-    if (target.name === "cover.assetId" && state.coverIntent.mode === "retained_asset") {
-      state = setCreationCoverIntent(state, { mode: "retained_asset", assetId: target.value });
-      target.removeAttribute("aria-invalid");
-      const error = editingStage.querySelector<HTMLElement>('[data-field-error="cover.assetId"]');
-      if (error) error.textContent = "";
-      return;
-    }
-    if (target.name === "cover.prompt" && state.coverIntent.mode === "generated") {
+    if (name === "cover.prompt" && state.coverIntent.mode === "generated") {
       state = setCreationCoverIntent(state, { mode: "generated", prompt: target.value });
-      target.removeAttribute("aria-invalid");
-      const error = editingStage.querySelector<HTMLElement>('[data-field-error="cover.prompt"]');
-      if (error) error.textContent = "";
+      setFieldError(target, "");
       return;
     }
-    const match = /^world\.(.+)$/.exec(target.name);
-    if (match?.[1]) {
-      state = editCreationDraft(state, ["world", match[1]], target.value);
-      target.removeAttribute("aria-invalid");
-      const error = editingStage.querySelector<HTMLElement>(`[data-field-error="world.${match[1]}"]`);
-      if (error) error.textContent = "";
-    }
+    const field = /^world\.(.+)$/.exec(name)?.[1];
+    if (!field) return;
+    state = editCreationDraft(state, ["world", field], target.value);
+    setFieldError(target, "");
   }
 
   function onChange(event: Event): void {
-    const target = event.target;
-    if (!(target instanceof pageView.HTMLInputElement) || !target.checked) return;
-    if (target.name === "creationMethod" && (target.value === "manual" || target.value === "ai" || target.value === "source")) {
-      updateMethod(target.value);
-    } else if (target.name === "coverMode") {
-      if (target.value === "none") state = setCreationCoverIntent(state, { mode: "none" });
-      else if (target.value === "retained_asset") state = setCreationCoverIntent(state, { mode: "retained_asset", assetId: "" });
-      else if (target.value === "generated") state = setCreationCoverIntent(state, { mode: "generated", prompt: "" });
-      renderCover();
+    if (event.target === methodChoice) {
+      const method = methodChoice.value;
+      if (method === "manual" || method === "ai" || method === "source") updateMethod(method);
+      return;
     }
+    const target = event.target as SelectControl;
+    if (state.stage !== "cover" || target.getAttribute?.("name") !== "coverMode") return;
+    if (target.value === "none") state = setCreationCoverIntent(state, { mode: "none" });
+    else if (target.value === "retained_asset") state = setCreationCoverIntent(state, { mode: "retained_asset", assetId: "" });
+    else if (target.value === "generated") state = setCreationCoverIntent(state, { mode: "generated", prompt: "" });
+    renderCover();
+    editingStage.querySelector<HTMLElement>('[name="coverMode"]')?.focus();
   }
 
   function onClick(event: Event): void {
     const target = event.target;
     if (!(target instanceof pageView.Element)) return;
-    const stageButton = target.closest<HTMLButtonElement>("button[data-stage]");
+    const stageButton = target.closest<ButtonControl>("[data-stage]");
     if (stageButton?.dataset.stage && !stageButton.disabled) {
       const previousStage = state.stage;
       const previousIndex = STAGE_ORDER.indexOf(previousStage);
@@ -1605,7 +1385,7 @@ export function mountWorldCreationPage(
       renderStage();
       let focusTarget: HTMLElement | null = null;
       if (issuePath === "method") {
-        focusTarget = root.querySelector<HTMLElement>('[name="creationMethod"]:checked, [name="creationMethod"]');
+        focusTarget = methodChoice;
       } else if (issuePath === "world") {
         focusTarget = root.querySelector<HTMLElement>('[name="world.title"]');
       } else if (issuePath === "entities" || issuePath === "relationships" ||
@@ -1614,27 +1394,23 @@ export function mountWorldCreationPage(
       } else if (issuePath === "defaults") {
         focusTarget = root.querySelector<HTMLElement>("[data-defaults-json]");
       } else if (issuePath === "assets") {
-        focusTarget = root.querySelector<HTMLElement>('[name="coverMode"]:checked, [name="coverMode"]');
+        focusTarget = root.querySelector<HTMLElement>('[name="coverMode"]');
       } else if (issuePath) {
         focusTarget = root.querySelector<HTMLElement>(`[name="${issuePath}"]`);
       }
       (focusTarget ?? root.querySelector<HTMLElement>(`#${state.stage}-heading`))?.focus();
       return;
     }
-    const actionButton = target.closest<HTMLButtonElement>("[data-action]");
+    const actionButton = target.closest<ButtonControl>("[data-action]");
     const action = actionButton?.dataset.action;
-    if (action === "expand-prompt") openDialog();
-    else if (action === "close-prompt-dialog") closeDialog();
-    else if (action === "copy-prompt") void copyPrompt();
-    else if (action === "paste-prompt") void pastePrompt();
-    else if (action === "generate-world") void generate();
+    if (action === "generate-world") void generate();
     else if (action === "resume-authoring") void listAuthoringProposals(true);
     else if (action === "more-authoring") void listAuthoringProposals(false);
     else if (action === "select-authoring-job" && actionButton?.dataset.jobId && authoringJobs) void authoringJobs.loadAuthoringJob(actionButton.dataset.jobId, authoringController.signal).then(beginAuthoringSession).catch(() => { authoringResumeStatus.textContent = "This saved proposal is unavailable or expired."; });
     else if (action === "retry-authoring-stage" && actionButton?.dataset.stageId) void authoringSession?.retry(actionButton.dataset.stageId).catch(() => { authoringResumeStatus.textContent = "Retry could not be confirmed. Reload the proposal before trying again."; });
     else if (action === "adopt-authoring-result") adoptAuthoringResult();
     else if (action === "compare-authoring") void compareAuthoringResult().catch(() => { authoringResumeStatus.textContent = "Server review could not be loaded for comparison."; });
-    else if (action === "dismiss-authoring-compare") requiredElement<HTMLElement>(authoringResume, "[data-authoring-comparison]").hidden = true;
+    else if (action === "dismiss-authoring-compare") authoringComparison.hidden = true;
     else if (action === "reload-authoring") void authoringSession?.reload().then(() => { if (!disposed && !authoringSession?.state().localDirty) adoptAuthoringResult(); }).catch(() => { authoringResumeStatus.textContent = "Server review could not be loaded."; });
     else if (action === "cancel-authoring") void authoringSession?.cancel().catch(() => { authoringResumeStatus.textContent = "Cancellation could not be confirmed. Reload the proposal."; });
     else if (action === "restore-reviewed-parent" && savedCharacterParent) {
@@ -1673,30 +1449,10 @@ export function mountWorldCreationPage(
     } else if (action === "undo-removal" && actionButton?.dataset.removalId) {
       state = restoreCreationCollectionItem(state, actionButton.dataset.removalId);
       renderCollectionEditor();
-    } else if (action === "apply-advanced-json") applyAdvancedJson();
+    } else if (action === "choose-cover") chooseCover();
+    else if (action === "apply-advanced-json") applyAdvancedJson();
     else if (action === "apply-assets-json") applyAssetsJson();
     else if (action === "apply-defaults-json") applyDefaultsJson();
-  }
-
-  function onKeyDown(event: Event): void {
-    const keyboardEvent = event as KeyboardEvent;
-    const target = keyboardEvent.target;
-    if (!dialogIsOpen() && target instanceof pageView.Element &&
-      (keyboardEvent.key === "Enter" || keyboardEvent.key === " ")) {
-      const stageButton = target.closest<HTMLButtonElement>("button[data-stage]:not([disabled])");
-      if (stageButton) {
-        keyboardEvent.preventDefault();
-        stageButton.click();
-        return;
-      }
-    }
-    if (!dialogIsOpen()) return;
-    if (keyboardEvent.key === "Escape") {
-      keyboardEvent.preventDefault();
-      closeDialog();
-      return;
-    }
-    trapDialogFocus(keyboardEvent);
   }
 
   function resetInvalidCharacterHandoff(): void {
@@ -1852,7 +1608,6 @@ export function mountWorldCreationPage(
   root.addEventListener("input", onRootInput);
   root.addEventListener("change", onRootChange);
   root.addEventListener("click", onRootClick);
-  document.addEventListener("keydown", onKeyDown);
   pageView.addEventListener("pageshow", onPageShow);
   recoverCharacterHandoffPointer();
   const pageHref = (pageView as Partial<Window>).location?.href;
@@ -1871,8 +1626,7 @@ export function mountWorldCreationPage(
         return;
       }
       savedCharacterParent = job;
-      const restore = document.createElement("button"); restore.type = "button"; restore.dataset.action = "restore-reviewed-parent"; restore.textContent = "Restore reviewed parent draft";
-      authoringResume.append(restore); authoringResumeStatus.textContent = "Your local draft differs from the character's saved parent. Restore the reviewed parent draft before creating the world.";
+      showProposals.before(button("restore-reviewed-parent", "Restore reviewed parent draft", "primary")); authoringResumeStatus.textContent = "Your local draft differs from the character's saved parent. Restore the reviewed parent draft before creating the world.";
     } else if (authoringJobId) beginAuthoringSession(await authoringJobs.loadAuthoringJob(authoringJobId, authoringController.signal));
   }).catch((error) => {
     if (disposed) return;
@@ -1901,7 +1655,7 @@ export function mountWorldCreationPage(
       root.removeEventListener("input", onRootInput);
       root.removeEventListener("change", onRootChange);
       root.removeEventListener("click", onRootClick);
-      document.removeEventListener("keydown", onKeyDown);
+      prompt.dispose();
       pageView.removeEventListener("pageshow", onPageShow);
       shell.dispose();
     }

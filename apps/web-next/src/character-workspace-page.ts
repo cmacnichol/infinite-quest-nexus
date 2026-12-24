@@ -1,3 +1,5 @@
+import "./worlds/world-editor.css";
+import "./characters/character-workspace.css";
 import { mountSectionRefine } from "./characters/section-refine.js";
 import { sectionRefineRequest, type RefineSection } from "../../../packages/client-core/src/characters/section-refine";
 import { applyRosterPlacement, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, type RosterPlacement } from "@infinite-quest/client-core";
@@ -36,7 +38,11 @@ import {
 } from "./character-workspace-session";
 import { renderMechanicsTable } from "./character-mechanics-table";
 import { structuredFieldsFor } from "./world-editor-fields";
+import { confirmAction } from "./ui/confirm-dialog.js";
+import { createButton, createCheckbox, createField, createRadioGroup, FIELD_SELECTOR, setFieldError, setRadioOption, BUTTON_SELECTOR, type ButtonControl, type ButtonKind, type FieldControl } from "./ui/controls.js";
 import type { MountedPage } from "./world-library-page";
+import { mountPromptField } from "./worlds/prompt-field.js";
+import { showStageState } from "./worlds/stage-index.js";
 
 export interface CharacterWorkspacePageDependencies {
   organizeCharacter?: ReturnType<typeof createNexusApiClient>["worlds"]["organizeCharacter"];
@@ -49,7 +55,7 @@ export interface CharacterWorkspacePageDependencies {
   loadGenerationProgress?: typeof loadCharacterGenerationProgressRequest;
   readClipboardText?: () => Promise<string>;
   writeClipboardText?: (value: string) => Promise<void>;
-  confirmGeneratedReplacement?: () => boolean;
+  confirmGeneratedReplacement?: () => boolean | Promise<boolean>;
   navigate?: (path: string) => void;
   generationPollIntervalMs?: number;
   generationCompletionTimeoutMs?: number;
@@ -69,11 +75,6 @@ const APPEARANCE_FIELDS = [
   ["build", "Build"], ["skinOrComplexion", "Skin or complexion"], ["face", "Face"], ["eyes", "Eyes"], ["hair", "Hair"],
   ["clothing", "Clothing"], ["equipmentAndAccessories", "Equipment and accessories"], ["otherVisualDetails", "Other visual details"]
 ] as const;
-
-const copyIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11"/><path d="M16 8V5H5v11h3"/></svg>';
-const pasteIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h6M9 3h6v4H9zM7 5H5v16h14V5h-2"/></svg>';
-const expandIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>';
-const closeIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
 
 function required<T extends Element>(root: ParentNode, selector: string): T {
   const result = root.querySelector<T>(selector);
@@ -99,49 +100,21 @@ function candidateMethod(session: ReturnType<CharacterWorkspaceSessionStore["loa
 }
 
 function workspaceMarkup(returnPath: string): string {
-  return `<main id="main-content" class="character-main" data-page="character-workspace">
-    <header class="character-command-row"><div><a href="${returnPath}" data-character-return>Return to world</a><h1>Character workspace</h1><p>Build one reviewed character for this world draft.</p></div><button type="button" data-action="cancel-character">Cancel</button></header>
-    <div class="character-workspace">
-      <nav class="character-stage-index" aria-label="Character creation stages">${STAGES.map((stage) => `<button type="button" data-character-stage="${stage}">${STAGE_LABELS[stage]}</button>`).join("")}</nav>
-      <section class="character-canvas" data-character-canvas></section>
+  return `<main id="main-content" class="editor-main" data-page="character-workspace">
+    <header class="character-command-row"><div><a href="${returnPath}" data-character-return>Return to world</a><h1>Character workspace</h1><p>Build one reviewed character for this world draft.</p></div></header>
+    <div class="editor-workspace">
+      <nav class="editor-section-index" aria-label="Character creation stages"></nav>
+      <section class="editor-canvas" data-character-canvas></section>
     </div>
-    <dialog class="character-prompt-dialog" role="dialog" aria-modal="true" aria-labelledby="character-dialog-title">
-      <header><h2 id="character-dialog-title">Character concept</h2><button type="button" data-action="close-character-prompt" aria-label="Close expanded character concept">${closeIcon}</button></header>
-      <label class="character-field"><span>Concept prompt</span><textarea rows="14" data-character-prompt="expanded"></textarea></label>
-      <div class="character-prompt-tools"><button type="button" data-action="copy-character-prompt" aria-label="Copy character concept">${copyIcon}</button><button type="button" data-action="paste-character-prompt" aria-label="Paste character concept">${pasteIcon}</button></div>
-      <p data-character-dialog-clipboard-status aria-live="polite"></p>
-    </dialog>
   </main>`;
 }
 
-function textControl(document: Document, name: string, labelText: string, value: string, textarea = false, descriptorPath?: string): HTMLLabelElement {
-  const label = document.createElement("label");
-  label.className = "character-field";
-  const caption = document.createElement("span");
-  caption.textContent = labelText;
-  const control: HTMLInputElement | HTMLTextAreaElement = textarea
-    ? document.createElement("textarea")
-    : document.createElement("input");
-  control.name = name;
-  control.value = value;
-  if (control instanceof document.defaultView!.HTMLTextAreaElement) control.rows = 4;
-  const error = document.createElement("small");
-  error.className = "character-field-error";
-  error.dataset.fieldError = name;
-  error.id = `character-${name.replaceAll(".", "-")}-error`;
+function textControl(document: Document, name: string, label: string, value: string, multiline = false, descriptorPath?: string): FieldControl {
   const descriptor = WORLD_EDITOR_FIELDS.find((field) => field.path === descriptorPath)?.world;
-  const hint = descriptor ? document.createElement("small") : null;
-  if (hint && descriptor) {
-    hint.className = "character-field-hint";
-    hint.id = `character-${name.replaceAll(".", "-")}-hint`;
-    hint.textContent = descriptor.title;
-    control.placeholder = descriptor.placeholder;
-  }
-  control.setAttribute("aria-describedby", hint ? `${hint.id} ${error.id}` : error.id);
-  label.append(caption, control);
-  if (hint) label.append(hint);
-  label.append(error);
-  return label;
+  const field = createField(document, label, { value, ...(multiline ? { rows: 3 } : {}), ...(descriptor ? { hint: descriptor.title, placeholder: descriptor.placeholder } : {}) });
+  field.className = "character-field";
+  field.setAttribute("name", name);
+  return field;
 }
 
 export function mountCharacterWorkspacePage(
@@ -170,14 +143,24 @@ export function mountCharacterWorkspacePage(
   const activeSession = session;
   const shell = mountAppShell(root, workspaceMarkup(activeSession.parentRoute), "world-library");
   const canvas = required<HTMLElement>(root, "[data-character-canvas]");
-  const stageButtons = [...root.querySelectorAll<HTMLButtonElement>("[data-character-stage]")];
-  const dialog = required<HTMLDialogElement>(root, ".character-prompt-dialog");
-  const expandedPrompt = required<HTMLTextAreaElement>(root, '[data-character-prompt="expanded"]');
-  const expandButtonSelector = '[data-action="expand-character-prompt"]';
+  function button(action: string, label: string, kind?: ButtonKind): ButtonControl {
+    const result = createButton(document, label, kind ? { kind } : {});
+    result.dataset.action = action;
+    return result;
+  }
+  const stageButtons = STAGES.map((stage) => {
+    const open = createButton(document, STAGE_LABELS[stage], { kind: "quiet" });
+    open.dataset.characterStage = stage;
+    return open;
+  });
+  required<HTMLElement>(root, ".editor-section-index").append(...stageButtons);
+  required<HTMLElement>(root, ".character-command-row").append(button("cancel-character", "Cancel"));
   const generatePreview = dependencies.generateCharacterPreview ?? generateCharacterPreviewRequest;
   const loadProgress = dependencies.loadGenerationProgress ?? loadCharacterGenerationProgressRequest;
   const navigate = dependencies.navigate ?? ((path: string) => pageView.location.assign(path));
-  const confirmReplacement = dependencies.confirmGeneratedReplacement ?? (() => pageView.confirm("Replace fields already entered with this generated character?"));
+  const confirmReplacement = dependencies.confirmGeneratedReplacement ?? (() => confirmAction(document, {
+    title: "Replace what you entered?", message: "The generated character replaces the fields that are already filled in.", confirm: "Use the generated character"
+  }));
   const readClipboard = dependencies.readClipboardText ?? (() => pageView.navigator.clipboard.readText());
   const writeClipboard = dependencies.writeClipboardText ?? ((value: string) => pageView.navigator.clipboard.writeText(value));
   const pollInterval = Math.max(1, dependencies.generationPollIntervalMs ?? 500);
@@ -196,6 +179,17 @@ export function mountCharacterWorkspacePage(
     ...(activeSession.preset ? { preset: activeSession.preset } : {})
   });
   let prompt = "";
+  const concept = mountPromptField(document, {
+    title: "Character concept", help: "Describe this character's role, personality, history, and visual identity.", placeholder: "Describe your character",
+    onInput(value) {
+      if (disposed) return;
+      prompt = value;
+      const generate = canvas.querySelector<ButtonControl>('[data-action="generate-character"]');
+      if (generate) generate.disabled = generationController !== null || !prompt.trim();
+      markDirty();
+    },
+    read: () => readClipboard(), write: (value) => writeClipboard(value)
+  });
   let dirty = false;
   let candidateDirty = activeSession.candidate !== null;
   let candidateEdited = false;
@@ -211,9 +205,6 @@ export function mountCharacterWorkspacePage(
   let generationController: AbortController | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let completionTimer: ReturnType<typeof setTimeout> | null = null;
-  let dialogOpen = false;
-  let fallbackModal = false;
-  let fallbackInertStates: Array<{ element: HTMLElement; value: string | null }> = [];
   const authoringApi = dependencies.authoringJobsApi;
   const durableController = new AbortController();
 
@@ -225,14 +216,10 @@ export function mountCharacterWorkspacePage(
   resumePanel.dataset.characterAuthoringResume = "";
   resumePanel.className = "authoring-actions";
   resumePanel.hidden = true;
-  resumePanel.innerHTML = '<h2>Resume AI Assist</h2><p data-authoring-status role="status"></p><button type="button" data-action="list-character-jobs">Show saved character proposals</button><ol data-character-jobs></ol><button type="button" data-action="more-character-jobs" hidden>Load more character proposals</button><div data-character-job-controls></div><div data-character-comparison></div>';
+  resumePanel.innerHTML = '<h2>Resume AI Assist</h2><p data-authoring-status role="status"></p><div class="authoring-commands" data-character-job-controls></div><div data-character-comparison></div>';
   required<HTMLElement>(root, ".character-command-row").after(resumePanel);
   if (authoringApi) {
-    const listStatus = document.createElement("p");
-    listStatus.dataset.proposalStatus = "";
-    listStatus.setAttribute("role", "status");
-    required<HTMLElement>(resumePanel, "[data-character-jobs]").after(listStatus);
-    mountCharacterProposalList(resumePanel, authoringApi, durableController.signal, {
+    const proposals = mountCharacterProposalList(document, authoringApi, durableController.signal, {
       closesEditor: id => dependencies.recoveredJob?.id === id,
       removed(id) {
         if (durableSession?.state().jobId !== id) return;
@@ -243,6 +230,7 @@ export function mountCharacterWorkspacePage(
         }
       }
     });
+    required<HTMLElement>(resumePanel, "[data-authoring-status]").after(proposals.element);
   }
 
   function detachProposal() {
@@ -276,18 +264,18 @@ export function mountCharacterWorkspacePage(
     durableStatus(snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}`);
     const controls = required<HTMLElement>(resumePanel, "[data-character-job-controls]");
     controls.replaceChildren();
-    function button(action: string, label: string, stageId?: string): void {
-      const element = document.createElement("button"); element.type = "button"; element.dataset.action = action;
+    function command(action: string, label: string, stageId?: string): void {
+      const element = button(action, label);
       if (stageId) element.dataset.stageId = stageId;
-      element.textContent = label; element.disabled = snapshot.commandPending; controls.append(element);
+      element.disabled = snapshot.commandPending; controls.append(element);
     }
     const terminal = snapshot.unavailable || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status);
-    if (!terminal && durableSession.currentCandidate()) button("review-character-job", "Review available results");
-    if (!terminal && (snapshot.pendingGeneratedResult || snapshot.saveState === "conflict")) button("compare-character-job", "Compare local and server review");
-    if (!terminal && snapshot.saveState === "conflict") button("reload-character-job", "Reload server review");
+    if (!terminal && durableSession.currentCandidate()) command("review-character-job", "Review available results");
+    if (!terminal && (snapshot.pendingGeneratedResult || snapshot.saveState === "conflict")) command("compare-character-job", "Compare local and server review");
+    if (!terminal && snapshot.saveState === "conflict") command("reload-character-job", "Reload server review");
     if (!terminal) {
-      for (const stage of snapshot.job.stages.filter(stage => ["recoverable", "failed"].includes(stage.status) && !snapshot.job.stages.some(other => other.key === stage.key && other.generation > stage.generation))) button("retry-character-job", `Retry ${stage.key}`, stage.id);
-      button("cancel-character-job", "Cancel proposal");
+      for (const stage of snapshot.job.stages.filter(stage => ["recoverable", "failed"].includes(stage.status) && !snapshot.job.stages.some(other => other.key === stage.key && other.generation > stage.generation))) command("retry-character-job", `Retry ${stage.key}`, stage.id);
+      command("cancel-character-job", "Cancel proposal");
     }
   }
   function beginDurable(job: AuthoringJobView): void {
@@ -338,26 +326,11 @@ export function mountCharacterWorkspacePage(
   }
 
   function updateStageIndex(): void {
-    stageButtons.forEach((button, index) => {
-      const stage = button.dataset.characterStage as CharacterStage;
-      const current = stage === state.stage;
-      button.hidden = stage === "mechanics" && state.candidate.campaignUse === "supporting";
-      button.style.display = button.hidden ? "none" : "";
-      if (current) button.setAttribute("aria-current", "step"); else button.removeAttribute("aria-current");
-      const unavailable = index > state.furthestStageIndex;
-      const stageState = current ? "current" : index < state.furthestStageIndex ? "completed" : unavailable ? "upcoming" : "revisitable";
-      button.disabled = unavailable;
-      button.dataset.stageState = stageState;
-      button.querySelector("[data-stage-completion]")?.remove();
-      if (stageState === "completed") {
-        const completion = document.createElement("span");
-        completion.className = "visually-hidden";
-        completion.dataset.stageCompletion = "";
-        completion.textContent = "Completed: ";
-        button.prepend(completion);
-      }
-      if (unavailable) button.setAttribute("aria-disabled", "true"); else button.removeAttribute("aria-disabled");
-    });
+    for (const [index, stage] of STAGES.entries()) {
+      const item = stageButtons[index]!;
+      item.hidden = stage === "mechanics" && state.candidate.campaignUse === "supporting";
+      showStageState(item, stage === state.stage ? "current" : index < state.furthestStageIndex ? "completed" : index > state.furthestStageIndex ? "upcoming" : "revisitable");
+    }
   }
 
   function fieldChanged(path: string[], value: unknown): void {
@@ -371,70 +344,57 @@ export function mountCharacterWorkspacePage(
   }
 
   function bindCandidateInputs(): void {
-    canvas.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[name]").forEach((control) => {
-      function onCandidateInput(): void {
-        if (disposed) return;
-        const path = control.name.split(".");
-        if (path[0] !== "candidate") return;
-        fieldChanged(path.slice(1), control.value);
-      }
-      control.addEventListener("input", onCandidateInput);
-    });
+    for (const control of canvas.querySelectorAll<FieldControl>(FIELD_SELECTOR)) {
+      const [root, ...path] = (control.getAttribute("name") ?? "").split(".");
+      if (root === "candidate") control.addEventListener("input", () => { if (!disposed) fieldChanged(path, control.value); });
+    }
   }
 
   function actions(final = false): HTMLElement {
     const ledger = document.createElement("div");
-    ledger.className = "character-progress-ledger";
+    ledger.className = "stage-actions";
     const progress = document.createElement("p");
     const visibleStages = state.candidate.campaignUse === "supporting" ? STAGES.filter((stage) => stage !== "mechanics") : STAGES;
     progress.textContent = `${visibleStages.indexOf(state.stage) + 1} of ${visibleStages.length} · ${STAGE_LABELS[state.stage]}`;
-    const back = document.createElement("button");
-    back.type = "button"; back.dataset.action = "back-character"; back.textContent = "Back";
-    const next = document.createElement("button");
-    next.type = "button"; next.dataset.action = final ? "accept-character" : "continue-character";
-    next.textContent = final ? (activeSession.mode === "edit" ? "Update world draft" : "Add to world draft") : "Continue";
+    ledger.append(progress);
+    const next = button(final ? "accept-character" : "continue-character", final ? (activeSession.mode === "edit" ? "Update world draft" : "Add to world draft") : "Continue", "primary");
     if (!final && state.stage !== "method" && state.stage !== "identity") {
-      const review = document.createElement("button");
-      review.type = "button"; review.dataset.action = "review-character";
-      review.textContent = state.stage === "mechanics" && !state.candidate.rpgStats.length && !state.candidate.defaultTriggers.length ? "Skip mechanics and review" : "Review character";
-      ledger.append(review);
+      ledger.append(button("review-character", state.stage === "mechanics" && !state.candidate.rpgStats.length && !state.candidate.defaultTriggers.length ? "Skip mechanics and review" : "Review character"));
     }
-    ledger.append(progress, back, next);
+    ledger.append(button("back-character", "Back"), next);
     return ledger;
   }
 
   function renderMethod(): void {
     canvas.innerHTML = `<div class="character-stage character-method-stage"><header><h2>${activeSession.mode === "edit" ? "Regenerate with AI" : "Start with a character idea"}</h2><p>${activeSession.mode === "edit" ? "Describe changes and generate a replacement draft for review, or return to Review." : "Describe your character and generate an editable draft, or choose Manual to write it yourself."}</p></header>
-      <fieldset class="character-method-controls"><legend>Character method</legend><label class="character-method-control"><input type="radio" name="characterMethod" value="manual"><span>Manual</span></label><label class="character-method-control"><input type="radio" name="characterMethod" value="ai"><span>AI-assisted</span></label></fieldset>
-      <section class="character-prompt-authoring" data-character-ai-prompt hidden><div class="character-prompt-heading"><div><h3>Character concept</h3><p>Describe this character's role, personality, history, and visual identity.</p></div><div class="character-prompt-tools"><button type="button" data-action="copy-character-prompt" aria-label="Copy character concept">${copyIcon}</button><button type="button" data-action="paste-character-prompt" aria-label="Paste character concept">${pasteIcon}</button><button type="button" data-action="expand-character-prompt">${expandIcon}<span>Expand</span></button></div></div>
-      <label class="character-field"><span>Concept prompt</span><textarea rows="7" data-character-prompt="compact"></textarea></label><p data-character-clipboard-status aria-live="polite"></p><div data-character-generation-status role="status" aria-live="polite"></div><div class="character-generation-actions"><button type="button" data-action="generate-character" disabled>Generate character</button><button type="button" data-action="cancel-character-generation" hidden>Cancel generation</button></div></section>
+      <div data-method-choice></div>
+      <section class="character-prompt-authoring" data-character-ai-prompt hidden><div data-character-generation-status role="status" aria-live="polite"></div><div class="character-generation-actions"></div></section>
       <div data-character-manual hidden><p>Start with a name and one story detail. Appearance and mechanics are optional.</p></div></div>`;
     const aiSection = required<HTMLElement>(canvas, "[data-character-ai-prompt]");
     const manual = required<HTMLElement>(canvas, "[data-character-manual]");
-    const compact = required<HTMLTextAreaElement>(canvas, '[data-character-prompt="compact"]');
-    const generate = required<HTMLButtonElement>(canvas, '[data-action="generate-character"]');
-    compact.value = prompt;
-    expandedPrompt.value = prompt;
-    canvas.querySelectorAll<HTMLInputElement>('[name="characterMethod"]').forEach((radio) => {
-      radio.checked = state.method === radio.value;
-      function onMethodChange(): void {
-        if (disposed || !radio.checked) return;
-        const wasGenerating = generationController !== null;
-        stopGeneration();
-        if (wasGenerating) {
-          const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
-          if (status) status.textContent = "Character generation cancelled because the creation method changed.";
-          restoreGenerationActions();
-        }
-        state = { ...state, method: radio.value as CharacterMethod };
-        markDirty();
-        aiSection.hidden = state.method !== "ai";
-        manual.hidden = state.method !== "manual";
-        generate.disabled = !prompt.trim();
-        if (!canvas.querySelector(".character-progress-ledger")) canvas.append(actions());
+    const generate = button("generate-character", "Generate character", "primary"), cancel = button("cancel-character-generation", "Cancel generation");
+    cancel.hidden = true;
+    concept.value = prompt;
+    aiSection.prepend(concept.element);
+    required<HTMLElement>(aiSection, ".character-generation-actions").append(generate, cancel);
+    const method = createRadioGroup(document, "Character method", [{ value: "manual", label: "Manual" }, { value: "ai", label: "AI-assisted" }], state.method ?? "");
+    method.setAttribute("name", "characterMethod");
+    method.addEventListener("change", () => {
+      if (disposed || (method.value !== "manual" && method.value !== "ai")) return;
+      const wasGenerating = generationController !== null;
+      stopGeneration();
+      if (wasGenerating) {
+        required<HTMLElement>(canvas, "[data-character-generation-status]").textContent = "Character generation cancelled because the creation method changed.";
+        restoreGenerationActions();
       }
-      radio.addEventListener("change", onMethodChange);
+      state = { ...state, method: method.value };
+      markDirty();
+      aiSection.hidden = state.method !== "ai";
+      manual.hidden = state.method !== "manual";
+      generate.disabled = !prompt.trim();
+      if (!canvas.querySelector(".stage-actions")) canvas.append(actions());
     });
+    required<HTMLElement>(canvas, "[data-method-choice]").append(method);
     aiSection.hidden = state.method !== "ai";
     manual.hidden = state.method !== "manual";
     generate.disabled = !prompt.trim();
@@ -465,57 +425,47 @@ export function mountCharacterWorkspacePage(
     mountRefine(stage, "identity");
     const form = document.createElement("div"); form.className = "character-fields";
     const id = textControl(document, "candidate.id", "Character ID", state.candidate.id);
-    required<HTMLInputElement>(id, "input").readOnly = true;
+    id.readonly = true;
     const technical = document.createElement("details");
     const summary = document.createElement("summary"); summary.textContent = "Technical details";
     technical.append(summary, id);
     form.append(textControl(document, "candidate.name", "Name", state.candidate.name, false, "name"),
       textControl(document, "candidate.profile.identity.pronouns", "Pronouns", state.candidate.profile?.identity.pronouns ?? "", false, "identity.pronouns"),
       textControl(document, "candidate.profile.identity.aliases", "Aliases (one per line)", state.candidate.profile?.identity.aliases.join("\n") ?? "", true, "identity.aliases"));
-    const placement = document.createElement("fieldset"); placement.className = "character-placement"; placement.dataset.characterPlacement = "";
-    placement.innerHTML = `<legend>Lists</legend>
-      <label><input type="checkbox" data-character-can-start-as> Can start as</label>
-      <fieldset class="character-story-placement"><legend>In the story</legend>
-        <label><input type="radio" name="character-story" value="starts" data-character-story> Starts in the story</label>
-        <label><input type="radio" name="character-story" value="available" data-character-story> Available to the story</label>
-        <label><input type="radio" name="character-story" value="none" data-character-story> Not in the story</label>
-      </fieldset>
-      <label data-character-always-label><input type="checkbox" data-character-always-context> Always include in narrator context</label>
-      <div class="field-note" data-character-placement-notes role="status" aria-live="polite"></div>`;
-    const canStartAs = required<HTMLInputElement>(placement, "[data-character-can-start-as]");
-    const storyRadios = [...placement.querySelectorAll<HTMLInputElement>("[data-character-story]")];
-    const alwaysLabel = required<HTMLElement>(placement, "[data-character-always-label]");
-    const context = required<HTMLInputElement>(placement, "[data-character-always-context]");
-    const placementNotesHost = required<HTMLElement>(placement, "[data-character-placement-notes]");
     placementBaseline ??= rosterPlacement(state.candidate);
     const initialPlacement = rosterPlacement(state.candidate);
-    canStartAs.checked = initialPlacement.canStartAs;
-    for (const radio of storyRadios) radio.checked = radio.value === initialPlacement.story;
-    context.checked = state.candidate.alwaysInContext;
-    const readPlacement = (): RosterPlacement => ({ canStartAs: canStartAs.checked, story: (storyRadios.find((radio) => radio.checked)?.value ?? "none") as RosterPlacement["story"] });
+    const placement = document.createElement("fieldset"), placementTitle = document.createElement("legend"), placementNotesHost = document.createElement("div");
+    placement.className = "character-placement"; placement.dataset.characterPlacement = "";
+    placementTitle.textContent = "Lists";
+    placementNotesHost.className = "field-note"; placementNotesHost.dataset.characterPlacementNotes = "";
+    placementNotesHost.setAttribute("role", "status");
+    const canStartAs = createCheckbox(document, "Can start as", initialPlacement.canStartAs); canStartAs.dataset.characterCanStartAs = "";
+    const story = createRadioGroup(document, "In the story", [
+      { value: "starts", label: "Starts in the story" }, { value: "available", label: "Available to the story" }, { value: "none", label: "Not in the story" }
+    ], initialPlacement.story); story.dataset.characterStory = "";
+    const context = createCheckbox(document, "Always include in narrator context", state.candidate.alwaysInContext); context.dataset.characterAlwaysContext = "";
+    placement.append(placementTitle, canStartAs, story, context, placementNotesHost);
+    const readPlacement = (): RosterPlacement => ({ canStartAs: canStartAs.checked, story: (story.value ?? "none") as RosterPlacement["story"] });
     // A character in no list is never offered: the last list it is in cannot be left.
     function syncPlacement(): void {
       const current = readPlacement();
       canStartAs.disabled = current.story === "none";
-      storyRadios.find((radio) => radio.value === "none")!.disabled = !current.canStartAs;
-      alwaysLabel.hidden = current.story === "none";
+      setRadioOption(story, "none", { disabled: !current.canStartAs });
+      context.hidden = current.story === "none";
       placementNotesHost.replaceChildren(...placementNotes(placementBaseline!, current).map((text) => { const line = document.createElement("p"); line.textContent = text; return line; }));
     }
     syncPlacement();
     context.addEventListener("change", () => fieldChanged(["alwaysInContext"], context.checked));
     form.append(placement);
     pointOfViewStored ??= { value: state.candidate.pointOfViewEligible };
-    const pointOfViewLabel = document.createElement("label"); pointOfViewLabel.dataset.characterPointOfView = "";
-    const pointOfView = document.createElement("input"); pointOfView.type = "checkbox"; pointOfView.dataset.characterPointOfViewEligible = "";
-    pointOfViewLabel.append(pointOfView, " Available as point of view");
-    pointOfView.checked = worldPointOfViewEligible(state.candidate);
+    const pointOfView = createCheckbox(document, "Available as point of view", worldPointOfViewEligible(state.candidate)); pointOfView.dataset.characterPointOfViewEligible = "";
     // The key is written when the author's choice differs from the value shown without it; otherwise the stored value (or none) stands.
     const writePointOfView = (campaignUse: PlayableCharacter["campaignUse"]) => {
       const write = pointOfViewToWrite(pointOfViewStored!.value, pointOfView.checked, campaignUse);
       fieldChanged(["pointOfViewEligible"], write === "omit" ? undefined : write);
     };
     pointOfView.addEventListener("change", () => writePointOfView(state.candidate.campaignUse));
-    form.append(pointOfViewLabel);
+    form.append(pointOfView);
     stage.append(form, technical); canvas.replaceChildren(stage, actions()); bindCandidateInputs();
     placement.addEventListener("change", (event) => {
       if (event.target === context) return;
@@ -532,10 +482,10 @@ export function mountCharacterWorkspacePage(
       pointOfView.checked = pointOfViewAfterMove(pointOfViewStored!.value, pointOfView.checked, previousUse, fields.campaignUse);
       writePointOfView(fields.campaignUse);
       syncPlacement();
-      canvas.querySelector(".character-progress-ledger")?.replaceWith(actions());
+      canvas.querySelector(".stage-actions")?.replaceWith(actions());
       updateStageIndex();
     });
-    const aliases = required<HTMLTextAreaElement>(canvas, '[name="candidate.profile.identity.aliases"]');
+    const aliases = required<FieldControl>(canvas, '[name="candidate.profile.identity.aliases"]');
     function onAliasesInput(): void {
       fieldChanged(["profile", "identity", "aliases"], aliases.value.split("\n").map((v) => v.trim()).filter(Boolean));
     }
@@ -588,7 +538,7 @@ export function mountCharacterWorkspacePage(
     for (const [name, label] of APPEARANCE_FIELDS) form.append(textControl(document, `candidate.profile.appearance.${name}`, label, state.candidate.profile?.appearance[name] ?? "", true, `appearance.${name}`));
     form.append(textControl(document, "candidate.profile.appearance.distinguishingFeatures", "Distinguishing features (one per line)", state.candidate.profile?.appearance.distinguishingFeatures.join("\n") ?? "", true, "appearance.distinguishingFeatures"));
     stage.append(form); canvas.replaceChildren(stage, actions()); bindCandidateInputs();
-    const features = required<HTMLTextAreaElement>(canvas, '[name="candidate.profile.appearance.distinguishingFeatures"]');
+    const features = required<FieldControl>(canvas, '[name="candidate.profile.appearance.distinguishingFeatures"]');
     function onFeaturesInput(): void {
       fieldChanged(["profile", "appearance", "distinguishingFeatures"], features.value.split("\n").map((v) => v.trim()).filter(Boolean));
     }
@@ -597,11 +547,10 @@ export function mountCharacterWorkspacePage(
 
   function renderMechanics(): void {
     const stage = document.createElement("div"); stage.className = "character-stage";
-    stage.innerHTML = `<header><h2>Mechanics</h2><p>Statistics and trackers are optional. You can review your character without adding them.</p></header><div class="character-mechanics"><section><h3>Statistics</h3><small class="character-field-error" id="character-rpgStats-error" data-field-error="candidate.rpgStats"></small><div data-mechanics-table="rpgStats"></div></section><section><h3>Trackers</h3><small class="character-field-error" id="character-defaultTriggers-error" data-field-error="candidate.defaultTriggers"></small><div data-mechanics-table="defaultTriggers"></div></section></div>`;
+    stage.innerHTML = `<header><h2>Mechanics</h2><p>Statistics and trackers are optional. You can review your character without adding them.</p></header><div class="character-mechanics"><section><h3>Statistics</h3><p class="character-field-error" role="alert" data-mechanics-error="candidate.rpgStats"></p><div data-mechanics-table="rpgStats"></div></section><section><h3>Trackers</h3><p class="character-field-error" role="alert" data-mechanics-error="candidate.defaultTriggers"></p><div data-mechanics-table="defaultTriggers"></div></section></div>`;
     canvas.replaceChildren(stage, actions());
     for (const [collection, kind] of [["rpgStats", "stat"], ["defaultTriggers", "trigger"]] as const) {
       const host = required<HTMLElement>(stage, `[data-mechanics-table="${collection}"]`);
-      host.setAttribute("aria-describedby", `character-${collection}-error`);
       renderMechanicsTable(host, { kind, items: state.candidate[collection], max: MAX_CHARACTER_MECHANICS_ITEMS, onChange: (items) => fieldChanged([collection], items) });
     }
   }
@@ -614,8 +563,8 @@ export function mountCharacterWorkspacePage(
     stage.className = "character-stage character-review";
     stage.dataset.characterReview = "";
     stage.innerHTML = "<header><h2>Review character</h2><p>Confirm the facts that will return to the world draft.</p></header>";
-    const facts = document.createElement("dl");
-    const values = [
+    const facts = document.createElement("dl"); facts.dataset.characterReviewFacts = "";
+    const values: Array<[label: string, value: string]> = [
       ["Name", state.candidate.name || "Not provided"],
       ["Method", provenance],
       ["Target world draft", activeSession.worldContext.world.title || "Untitled world"],
@@ -650,7 +599,7 @@ export function mountCharacterWorkspacePage(
       for (const issue of errors) {
         const item = document.createElement("li");
         const link = document.createElement("a");
-        link.href = `#character-${issue.path.replaceAll(".", "-")}-error`;
+        link.href = "#main-content";
         link.dataset.characterReviewErrorStage = issue.stage;
         link.dataset.characterReviewErrorPath = issue.path;
         link.textContent = issue.message;
@@ -675,7 +624,7 @@ export function mountCharacterWorkspacePage(
       const section = document.createElement("section");
       section.className = "character-review-section";
       const heading = document.createElement("h3"); heading.textContent = title;
-      const edit = document.createElement("button"); edit.type = "button"; edit.dataset.characterEditStage = destination; edit.textContent = `Edit ${title.toLowerCase()}`;
+      const edit = createButton(document, `Edit ${title.toLowerCase()}`, { kind: "quiet" }); edit.dataset.characterEditStage = destination;
       const header = document.createElement("header"); header.append(heading, edit); section.append(header);
       const fields = document.createElement("dl");
       for (const [label, raw] of rows) {
@@ -716,6 +665,7 @@ export function mountCharacterWorkspacePage(
   }
 
   function render(): void {
+    concept.close();
     refinePanel?.dispose(); refinePanel = null;
     organizePanel?.dispose(); organizePanel = null;
     canvas.dataset.characterCanvas = state.stage;
@@ -730,101 +680,31 @@ export function mountCharacterWorkspacePage(
 
   function showValidation(): boolean {
     const issues = validateCharacterStage(state).issues.filter((issue) => issue.severity === "error");
-    canvas.querySelectorAll<HTMLElement>("[aria-invalid]").forEach((element) => element.removeAttribute("aria-invalid"));
-    canvas.querySelectorAll<HTMLElement>("[data-field-error]").forEach((element) => { element.textContent = ""; });
+    for (const field of canvas.querySelectorAll<HTMLElement>(FIELD_SELECTOR)) setFieldError(field, "");
+    for (const line of canvas.querySelectorAll<HTMLElement>("[data-mechanics-error]")) line.textContent = "";
     function issueControl(path: string): HTMLElement | null {
       if (path === "method") return canvas.querySelector<HTMLElement>('[name="characterMethod"]');
       const mechanic = path.match(/^candidate\.(rpgStats|defaultTriggers)$/)?.[1];
-      if (mechanic) return canvas.querySelector<HTMLElement>(`[data-mechanics-table="${mechanic}"] input, [data-mechanics-table="${mechanic}"] button`);
-      return canvas.querySelector<HTMLElement>(`[name="${path}"]`) ??
-        canvas.querySelector<HTMLElement>("input[name], textarea[name], button[data-action]");
+      if (mechanic) return canvas.querySelector<HTMLElement>(`[data-mechanics-table="${mechanic}"] :is(wa-input, wa-button)`);
+      return canvas.querySelector<HTMLElement>(`[name="${path}"]`) ?? canvas.querySelector<HTMLElement>(FIELD_SELECTOR);
     }
     for (const issue of issues) {
-      const control = issueControl(issue.path);
+      const control = issueControl(issue.path), line = canvas.querySelector<HTMLElement>(`[data-mechanics-error="${issue.path}"]`);
       control?.closest("details")?.setAttribute("open", "");
-      control?.setAttribute("aria-invalid", "true");
-      const error = canvas.querySelector<HTMLElement>(`[data-field-error="${issue.path}"]`);
-      if (error) error.textContent = issue.message;
+      if (line) line.textContent = issue.message;
+      else if (control?.matches(FIELD_SELECTOR)) setFieldError(control, issue.message);
     }
     if (issues.length > 0) {
       const control = issueControl(issues[0]!.path);
       control?.focus();
-      (control?.closest(".character-field") ?? control)?.scrollIntoView?.({ block: "center" });
+      control?.scrollIntoView?.({ block: "center" });
     }
     return issues.length === 0;
   }
 
-  async function clipboard(action: "copy" | "paste", trigger: HTMLElement): Promise<void> {
-    const active = dialog.hasAttribute("open") ? expandedPrompt : required<HTMLTextAreaElement>(canvas, '[data-character-prompt="compact"]');
-    const start = active.selectionStart; const end = active.selectionEnd;
-    const status = dialog.hasAttribute("open") ? required<HTMLElement>(dialog, "[data-character-dialog-clipboard-status]") : required<HTMLElement>(canvas, "[data-character-clipboard-status]");
-    try {
-      if (action === "copy") { await writeClipboard(active.value); status.textContent = "Character concept copied."; }
-      else {
-        prompt = await readClipboard();
-        active.value = prompt;
-        expandedPrompt.value = prompt;
-        const compact = canvas.querySelector<HTMLTextAreaElement>('[data-character-prompt="compact"]');
-        if (compact) compact.value = prompt;
-        status.textContent = "Character concept pasted.";
-        const generate = canvas.querySelector<HTMLButtonElement>('[data-action="generate-character"]');
-        if (generate) generate.disabled = generationController !== null || !prompt.trim();
-        markDirty();
-      }
-    } catch { status.textContent = action === "copy" ? "Copy unavailable. Select the text and copy it manually." : "Paste unavailable. Paste into the field manually."; }
-    if (!disposed) { active.focus(); if (action === "copy") active.setSelectionRange(start, end); }
-    void trigger;
-  }
-
-  function isolateFallbackDialog(): void {
-    let branch: HTMLElement = dialog;
-    while (branch.parentElement) {
-      const parent = branch.parentElement;
-      for (const sibling of parent.children) {
-        if (sibling === branch || !(sibling instanceof pageView.HTMLElement)) continue;
-        fallbackInertStates.push({ element: sibling, value: sibling.getAttribute("inert") });
-        sibling.setAttribute("inert", "");
-      }
-      if (parent === document.body) break;
-      branch = parent;
-    }
-  }
-
-  function restoreFallbackBackground(): void {
-    for (const { element, value } of fallbackInertStates) {
-      if (value === null) element.removeAttribute("inert");
-      else element.setAttribute("inert", value);
-    }
-    fallbackInertStates = [];
-  }
-
-  function openDialog(): void {
-    if (disposed || dialogOpen) return;
-    expandedPrompt.value = prompt;
-    dialogOpen = true;
-    if (typeof dialog.showModal === "function") {
-      dialog.showModal();
-    } else {
-      fallbackModal = true;
-      dialog.setAttribute("open", "");
-      isolateFallbackDialog();
-    }
-    expandedPrompt.focus();
-  }
-
-  function closeDialog(restoreFocus = true): void {
-    if (!dialogOpen) return;
-    dialogOpen = false;
-    if (typeof dialog.close === "function" && dialog.hasAttribute("open")) dialog.close();
-    else dialog.removeAttribute("open");
-    restoreFallbackBackground();
-    fallbackModal = false;
-    if (restoreFocus && !disposed) canvas.querySelector<HTMLButtonElement>(expandButtonSelector)?.focus();
-  }
-
   function restoreGenerationActions(): void {
-    const generate = canvas.querySelector<HTMLButtonElement>('[data-action="generate-character"]');
-    const cancel = canvas.querySelector<HTMLButtonElement>('[data-action="cancel-character-generation"]');
+    const generate = canvas.querySelector<ButtonControl>('[data-action="generate-character"]');
+    const cancel = canvas.querySelector<ButtonControl>('[data-action="cancel-character-generation"]');
     if (generate) generate.disabled = !prompt.trim();
     if (cancel) cancel.hidden = true;
   }
@@ -899,17 +779,16 @@ export function mountCharacterWorkspacePage(
   }
 
   function startGeneration(): void {
-    const compact = required<HTMLTextAreaElement>(canvas, '[data-character-prompt="compact"]');
-    prompt = compact.value;
     if (!prompt.trim() || generationController !== null) return;
     stopGeneration();
     const sequence = generationSequence;
     const controller = new AbortController(); generationController = controller;
     const progressKey = `${activeSession.key}:${sequence}:${Date.now()}`.slice(0, 512);
-    const generate = required<HTMLButtonElement>(canvas, '[data-action="generate-character"]');
-    const cancel = required<HTMLButtonElement>(canvas, '[data-action="cancel-character-generation"]');
+    const generate = required<ButtonControl>(canvas, '[data-action="generate-character"]');
+    const cancel = required<ButtonControl>(canvas, '[data-action="cancel-character-generation"]');
     generate.disabled = true; cancel.hidden = false;
-    const submittedPrompt = prompt;
+    const submittedPrompt = prompt, polling = new AbortController();
+    controller.signal.addEventListener("abort", () => polling.abort());
     void (async () => {
       if (state.candidate.campaignUse !== "supporting" && authoringApi && await durableCapability()) {
         if (disposed || controller.signal.aborted) return null;
@@ -920,16 +799,24 @@ export function mountCharacterWorkspacePage(
         pendingSubmission = null; beginDurable(job); return null;
       }
       if (disposed || controller.signal.aborted) return null;
-      poll(progressKey, sequence, controller.signal);
+      poll(progressKey, sequence, polling.signal);
       return generatePreview({ content: activeSession.worldContext, prompt: submittedPrompt, campaignUse: state.candidate.campaignUse, ...(activeSession.mode === "edit" ? { characterId: state.candidate.id } : {}), progressKey }, controller.signal);
     })()
-      .then((preview) => {
+      .then(async (preview) => {
         if (!preview) return;
         const { character } = preview;
         if (disposed || sequence !== generationSequence || controller.signal.aborted) return;
-        if (candidateDirty && !confirmReplacement()) return;
+        // The character is here. Progress that goes on while the question is open would give it up as lost.
+        polling.abort();
+        if (pollTimer !== null) clearTimeout(pollTimer);
         if (completionTimer !== null) clearTimeout(completionTimer);
-        completionTimer = null;
+        pollTimer = completionTimer = null;
+        if (candidateDirty && !await confirmReplacement()) {
+          const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
+          if (status) status.textContent = "The generated character was not used. What you entered is unchanged.";
+          return;
+        }
+        if (disposed || sequence !== generationSequence || controller.signal.aborted) return;
         state = applyGeneratedCharacter(state, character);
         candidateDirty = true;
         state = { ...state, stage: "review", furthestStageIndex: STAGES.length - 1 };
@@ -967,29 +854,9 @@ export function mountCharacterWorkspacePage(
       });
   }
 
-  function onRootInput(event: Event): void {
-    if (disposed) return;
-    const source = event.target;
-    if (!(source instanceof pageView.HTMLTextAreaElement) || !source.matches("[data-character-prompt]")) return;
-    prompt = source.value;
-    expandedPrompt.value = prompt;
-    const compact = canvas.querySelector<HTMLTextAreaElement>('[data-character-prompt="compact"]');
-    if (compact && compact !== source) compact.value = prompt;
-    const generate = canvas.querySelector<HTMLButtonElement>('[data-action="generate-character"]');
-    if (generate) generate.disabled = generationController !== null || !prompt.trim();
-    markDirty();
-  }
-
   function onRootClick(event: Event): void {
     if (disposed) return;
-    const eventElement = event.target instanceof pageView.Element ? event.target : null;
-    if (fallbackModal && eventElement && !dialog.contains(eventElement)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      expandedPrompt.focus();
-      return;
-    }
-    const target = eventElement?.closest<HTMLElement>("button, a");
+    const target = event.target instanceof pageView.Element ? event.target.closest<HTMLElement>(`${BUTTON_SELECTOR}, a`) : null;
     if (!target) return;
     const reviewErrorStage = target.dataset.characterReviewErrorStage as CharacterStage | undefined;
     const reviewErrorPath = target.dataset.characterReviewErrorPath;
@@ -1029,10 +896,6 @@ export function mountCharacterWorkspacePage(
     if (action === "back-character") { const index = STAGES.indexOf(state.stage); if (index > 0) { state = setCharacterStage(state, state.candidate.campaignUse === "supporting" && state.stage === "review" ? "appearance" : STAGES[index - 1]!); render(); } }
     if (action === "generate-character") startGeneration();
     if (action === "cancel-character-generation") { stopGeneration(); render(); }
-    if (action === "expand-character-prompt") openDialog();
-    if (action === "close-character-prompt") closeDialog();
-    if (action === "copy-character-prompt") void clipboard("copy", target);
-    if (action === "paste-character-prompt") void clipboard("paste", target);
     if (action === "accept-character" && !completed) {
       const candidate = characterHandoffCandidate(state);
       const status = canvas.querySelector<HTMLElement>("[data-character-acceptance-status]");
@@ -1066,26 +929,7 @@ export function mountCharacterWorkspacePage(
     if (action === "cancel-character" && !completed && (dependencies.recoveredSession || sessionStore?.complete(activeSession.key, activeSession.workflowId, { status: "cancelled" }))) { completed = true; clearDirty(); navigate(activeSession.parentRoute); }
   }
 
-  function onDialogKeydown(event: KeyboardEvent): void {
-    if (disposed || !dialogOpen) return;
-    if (event.key === "Escape") { event.preventDefault(); closeDialog(); return; }
-    if (event.key !== "Tab") return;
-    const controls = [...dialog.querySelectorAll<HTMLElement>("button, textarea")].filter((control) => !control.hasAttribute("disabled"));
-    const first = controls[0]; const last = controls.at(-1);
-    if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-  }
-
-  function onDocumentFocusIn(event: Event): void {
-    if (disposed || !fallbackModal || dialog.contains(event.target as Node)) return;
-    expandedPrompt.focus();
-  }
-
-  root.addEventListener("input", onRootInput);
   root.addEventListener("click", onRootClick);
-  dialog.addEventListener("keydown", onDialogKeydown);
-  document.addEventListener("focusin", onDocumentFocusIn);
 
   render();
   if (dependencies.recoveredJob) beginDurable(dependencies.recoveredJob);
@@ -1095,15 +939,12 @@ export function mountCharacterWorkspacePage(
   return {
     dispose() {
       if (disposed) return;
-      closeDialog(false);
       disposed = true;
+      concept.dispose();
       refinePanel?.dispose(); refinePanel = null;
       organizePanel?.dispose(); organizePanel = null;
       durableController.abort(); durableSession?.dispose();
-      root.removeEventListener("input", onRootInput);
       root.removeEventListener("click", onRootClick);
-      dialog.removeEventListener("keydown", onDialogKeydown);
-      document.removeEventListener("focusin", onDocumentFocusIn);
       stopGeneration();
       clearDirty();
       shell.dispose();
@@ -1127,9 +968,11 @@ function mountCharacterRecovery(root: HTMLElement, sessionKey: string, resumeJob
   let disposed = false;
   let child: MountedPage | null = null;
   let selected: AuthoringJobView | null = null;
-  const shell = mountAppShell(root, '<main id="main-content" class="authoring-actions" data-page="character-workspace-recovery"><h1>Resume AI Assist</h1><p data-recovery-status role="status">Loading saved character proposals…</p><button type="button" data-action="list-character-jobs" hidden>Refresh character proposals</button><ol data-recovery-list></ol><p data-proposal-status role="status"></p><button type="button" data-action="more-character-jobs" hidden>Load more character proposals</button><button type="button" data-action="restore-authoring-parent" hidden>Restore parent draft</button><a href="/app/worlds/new">Return to world creation</a></main>', "world-library");
+  const shell = mountAppShell(root, '<main id="main-content" class="authoring-actions" data-page="character-workspace-recovery"><h1>Resume AI Assist</h1><p data-recovery-status role="status">Loading saved character proposals…</p><a href="/app/worlds/new">Return to world creation</a></main>', "world-library");
   const status = required<HTMLElement>(root, "[data-recovery-status]");
-  const restore = required<HTMLButtonElement>(root, '[data-action="restore-authoring-parent"]');
+  const restore = createButton(document, "Restore parent draft", { kind: "primary", onClick: () => restoreParent() });
+  restore.dataset.action = "restore-authoring-parent";
+  restore.hidden = true;
   let selectionId: string | null = null;
   async function load(id: string): Promise<void> {
     selectionId = id;
@@ -1142,7 +985,7 @@ function mountCharacterRecovery(root: HTMLElement, sessionKey: string, resumeJob
     status.textContent = `Saved character proposal for ${job.request.content.world.title}. Restore its parent draft to review the character. No world data will be saved.`;
     restore.hidden = false;
   }
-  const listProposals = mountCharacterProposalList(root, api, controller.signal, {
+  const proposals = mountCharacterProposalList(document, api, controller.signal, {
     select: id => { void load(id).catch(failed); },
     removed(id) {
       if (selectionId !== id) return;
@@ -1152,14 +995,16 @@ function mountCharacterRecovery(root: HTMLElement, sessionKey: string, resumeJob
       status.textContent = "";
     }
   });
+  proposals.element.hidden = true;
+  status.after(proposals.element, restore);
   async function initialize(): Promise<void> {
     const capabilities = await api.loadAuthoringCapabilities(controller.signal);
     if (disposed) return;
     if (!capabilities.enabled || !capabilities.supportedKinds.includes("character")) { status.textContent = "This character workspace is unavailable or expired. Return to the world and start again."; return; }
     if (resumeJobId) { await load(resumeJobId); return; }
     status.textContent = "";
-    required<HTMLButtonElement>(root, '[data-action="list-character-jobs"]').hidden = false;
-    await listProposals();
+    proposals.element.hidden = false;
+    await proposals.load();
   }
   function failed(): void { if (!disposed) status.textContent = "Saved proposals could not be loaded. Refresh to try again."; }
   function restoreParent(): void {
@@ -1175,7 +1020,6 @@ function mountCharacterRecovery(root: HTMLElement, sessionKey: string, resumeJob
     shell.dispose();
     child = mountCharacterWorkspacePage(root, sessionKey, { ...dependencies, recoveredSession, recoveredJob: job });
   }
-  restore.addEventListener("click", restoreParent);
   void initialize().catch(failed);
-  return { dispose() { disposed = true; controller.abort(); restore.removeEventListener("click", restoreParent); child?.dispose(); shell.dispose(); } };
+  return { dispose() { disposed = true; controller.abort(); child?.dispose(); shell.dispose(); } };
 }

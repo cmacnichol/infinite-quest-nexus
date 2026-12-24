@@ -1,0 +1,14 @@
+:is(.suggest-cast, .convert-entities) .app-dialog__body { display: grid; align-content: start; gap: 1rem; }
+:is(.suggest-cast, .convert-entities) :is(p, dl, dd) { margin: 0; overflow-wrap: anywhere; }
+:is(.suggest-cast, .convert-entities) :is([hidden], p:empty) { display: none; }
+.suggest-cast wa-input[type="number"] { max-width: 16rem; }
+.suggest-cast-cost, .suggest-cast-note, .convert-entities p { color: var(--text-secondary); }
+.suggest-cast-note[data-state="error"], .convert-entities .convert-entities-status { color: var(--status-error); }
+.suggest-cast-list, .convert-entities-list { display: grid; }
+.suggest-cast-row, .convert-entities-row { display: grid; gap: 0.9rem; min-width: 0; margin: 0; padding: 1.1rem 0; border: 0; border-top: 1px solid var(--rule); }
+.suggest-cast-row legend { float: left; padding: 0; font: 600 1rem/1.3 "Geologica", sans-serif; }
+.suggest-cast-about { display: grid; gap: 0.2rem; }
+.suggest-cast-about dt { color: var(--text-secondary); }
+.suggest-cast-about dd { margin-bottom: 0.6rem; white-space: pre-wrap; }
+.convert-entities .convert-entities-taken { max-height: 9rem; overflow: auto; white-space: pre-wrap; }
+.convert-entities-row wa-input { max-width: 28rem; }

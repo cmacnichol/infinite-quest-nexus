@@ -10,7 +10,7 @@ it("reviews evidence and applies only selected profile fields", async () => {
   const candidate = characterProfileSchema.parse({ story: { role: "Guide", personality: "Patient" } });
   const onApply = vi.fn();
   renderOrganizePanel(host, { current, onApply, organize: async () => ({ candidate, evidence: [{ path: "story.role", source: "notes", quote: "<guide>" }], unassignedText: ["left"], conflicts: ["conflict"], warnings: ["warning"], protocolVersion: "v3" }) });
-  host.querySelector<HTMLButtonElement>('button')!.click();
+  host.querySelector<HTMLButtonElement>('wa-button')!.click();
   await Promise.resolve(); await Promise.resolve();
   expect(host.textContent).toContain("<guide>");
   expect(host.querySelector("guide")).toBeNull();
@@ -29,7 +29,7 @@ it("reports authoring failures and aborts pending work on disposal", async () =>
   const onApply = vi.fn();
   let signal: AbortSignal | undefined;
   const panel = renderOrganizePanel(host, { current, onApply, organize: async (s) => { signal = s; throw { details: { stage: "organizer", code: "authoring_provider_unavailable", retryable: true, issues: [] } }; } });
-  host.querySelector<HTMLButtonElement>("button")!.click();
+  host.querySelector<HTMLButtonElement>("wa-button")!.click();
   await Promise.resolve(); await Promise.resolve();
   expect(host.textContent).toContain("text provider is unavailable");
   expect(onApply).not.toHaveBeenCalled();
@@ -43,7 +43,7 @@ it("ignores a response that arrives after disposal even if the provider ignores 
   const current = playableCharacterSchema.parse({ id: "hero", name: "Hero" }); const onApply = vi.fn();
   let resolve!: (value: any) => void;
   const panel = renderOrganizePanel(host, { current, onApply, organize: () => new Promise(done => { resolve = done; }) });
-  host.querySelector<HTMLButtonElement>("button")!.click(); panel.dispose();
+  host.querySelector<HTMLButtonElement>("wa-button")!.click(); panel.dispose();
   resolve({ candidate: characterProfileSchema.parse({ story: { role: "Guide" } }), evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "v3" });
   await Promise.resolve(); await Promise.resolve();
   expect(host.querySelector('[data-action="apply-organize"]')).toBeNull(); expect(onApply).not.toHaveBeenCalled();

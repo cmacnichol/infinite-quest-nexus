@@ -1,4 +1,7 @@
 import { mountAppShell } from "./app-shell-lifecycle";
+import { mountImportPanel, type ImportPorts } from "./imports/import-panel.js";
+import { createButton, createCheckbox, type CheckControl } from "./ui/controls.js";
+import { createFileField } from "./ui/file-field.js";
 import {
   createDataTransferApi,
   type DataTransferApi,
@@ -10,6 +13,7 @@ import {
 
 export interface DataTransferPageDependencies {
   api?: DataTransferApi;
+  imports?: Partial<ImportPorts>;
   storage?: Storage | null;
   operationStorage?: Storage | null;
   wait?: (milliseconds: number) => Promise<void>;
@@ -32,13 +36,13 @@ const CANCELLABLE_IMPORT_STATUSES = new Set<SystemArchiveJobView["status"]>([
   "queued", "uploading", "validating", "previewed", "revalidating", "waiting_for_gate", "cancelling"
 ]);
 
-const ACKNOWLEDGEMENTS = [
-  "acknowledgeSensitiveArchive",
-  "acknowledgeEmptyDestination",
-  "acknowledgeInvalidatedAccess",
-  "acknowledgeProviderReentry",
-  "acknowledgeNonCancellableBoundary"
-] as const;
+const ACKNOWLEDGEMENTS = {
+  acknowledgeSensitiveArchive: "This archive contains sensitive story and image data; I will protect the file.",
+  acknowledgeEmptyDestination: "Destination must be empty; this operation does not merge or replace data.",
+  acknowledgeInvalidatedAccess: "External access will be invalidated; share links, sessions, and identity bindings do not transfer.",
+  acknowledgeProviderReentry: "I will enter provider credentials again and explicitly verify and enable each provider.",
+  acknowledgeNonCancellableBoundary: "I understand the non-cancellable boundary begins when authoritative import starts."
+} as const;
 
 type StoredSystemOperation = Readonly<{
   kind: "export" | "import";
@@ -100,14 +104,14 @@ const pageMarkup = `
       <article class="transfer-purpose" data-transfer-purpose="archives">
         <span class="purpose-index" aria-hidden="true">02</span>
         <h2>World &amp; Campaign Archives</h2>
-        <p>Keep using targeted JSON and Campaign Archive exports from their contextual management screens.</p>
-        <div class="purpose-links"><a href="/nexus/#world-library">World Management</a><a href="/nexus/#campaigns">Campaign Management</a></div>
+        <p>Export a world from one of its published versions, and a campaign from its Data page.</p>
+        <div class="purpose-links"><a href="/app/worlds">Open worlds</a><a href="/app/campaigns">Open campaigns</a></div>
       </article>
       <article class="transfer-purpose" data-transfer-purpose="imports">
         <span class="purpose-index" aria-hidden="true">03</span>
-        <h2>Legacy &amp; External Imports</h2>
-        <p>Import legacy stories, Infinite Worlds data, CYOA JSON, text, and existing portable backups.</p>
-        <div class="purpose-links"><a href="/nexus/#imports">Open import tools</a></div>
+        <h2>World &amp; Campaign Imports</h2>
+        <p>Import a backup, an exported world or older story, and exports from Infinite Worlds or Writing.com.</p>
+        <div class="purpose-links"><a href="#import">Go to the import</a></div>
       </article>
       <article class="transfer-purpose" data-transfer-purpose="readable">
         <span class="purpose-index" aria-hidden="true">04</span>
@@ -116,6 +120,8 @@ const pageMarkup = `
         <div class="purpose-links"><a href="/app/campaigns">Open campaigns</a></div>
       </article>
     </section>
+
+    <div data-import-panel></div>
 
     <section class="system-transfer-workbench" data-system-archive-state="checking" aria-labelledby="system-transfer-title">
       <header class="workbench-heading">
@@ -127,19 +133,14 @@ const pageMarkup = `
       <div class="system-transfer-columns">
         <section class="system-operation" aria-labelledby="system-export-title">
           <div class="operation-heading"><span aria-hidden="true">OUT</span><div><h3 id="system-export-title">Export this owner</h3><p>Creates one server-owned ZIP. It contains portable stories, pictures, and settings; credentials and operational work remain excluded.</p></div></div>
-          <button type="button" class="data-transfer-primary" data-action="create-system-export" disabled>Create System Archive</button>
+          <div data-system-export-action></div>
           <a class="data-transfer-download" data-system-download hidden>Download published archive</a>
         </section>
 
         <section class="system-operation" aria-labelledby="system-import-title">
           <div class="operation-heading"><span aria-hidden="true">IN</span><div><h3 id="system-import-title">Import into this instance</h3><p>The destination must contain only its generated initial owner. The browser uploads bytes; all ZIP inspection stays on the server.</p></div></div>
-          <label class="system-file-field" for="system-archive-file">System Archive file
-            <input id="system-archive-file" type="file" accept=".zip,application/zip,application/x-zip-compressed" disabled />
-          </label>
-          <div class="system-upload-actions">
-            <button type="button" data-action="upload-system-archive" disabled>Upload and preview</button>
-            <button type="button" data-action="cancel-system-operation" disabled>Cancel current operation</button>
-          </div>
+          <div data-system-file></div>
+          <div class="system-upload-actions"></div>
           <div class="system-transfer-progress" data-system-progress role="status" aria-live="polite" aria-atomic="true" hidden>
             <div><strong id="system-transfer-progress-label" data-system-progress-label>Preparing transfer…</strong><span data-system-progress-value>0%</span></div>
             <progress max="100" value="0" aria-labelledby="system-transfer-progress-label"></progress>
@@ -164,15 +165,10 @@ const pageMarkup = `
           <section><h4>Operational omissions</h4><p data-system-omission-summary></p></section>
         </div>
         <div class="system-preview-warnings" data-system-preview-warnings hidden></div>
-        <fieldset class="system-acknowledgements" data-system-acknowledgements disabled>
+        <fieldset class="system-acknowledgements" data-system-acknowledgements>
           <legend>Confirm every import boundary</legend>
-          <label><input type="checkbox" name="acknowledgeSensitiveArchive" /> This archive contains sensitive story and image data; I will protect the file.</label>
-          <label><input type="checkbox" name="acknowledgeEmptyDestination" /> Destination must be empty; this operation does not merge or replace data.</label>
-          <label><input type="checkbox" name="acknowledgeInvalidatedAccess" /> External access will be invalidated; share links, sessions, and identity bindings do not transfer.</label>
-          <label><input type="checkbox" name="acknowledgeProviderReentry" /> I will enter provider credentials again and explicitly verify and enable each provider.</label>
-          <label><input type="checkbox" name="acknowledgeNonCancellableBoundary" /> I understand the non-cancellable boundary begins when authoritative import starts.</label>
         </fieldset>
-        <button type="button" class="data-transfer-primary" data-action="commit-system-import" disabled>Import System Archive</button>
+        <div class="system-import-commit"></div>
       </section>
 
       <section class="system-import-report" data-system-import-state="idle" aria-labelledby="system-report-title" hidden>
@@ -284,11 +280,19 @@ export function mountDataTransferPage(
   const workbench = requiredElement<HTMLElement>(root, "[data-system-archive-state]");
   const capabilityBadge = requiredElement<HTMLElement>(root, "[data-system-capability]");
   const capabilityMessage = requiredElement<HTMLElement>(root, "[data-system-capability-message]");
-  const exportButton = requiredElement<HTMLButtonElement>(root, '[data-action="create-system-export"]');
-  const fileInput = requiredElement<HTMLInputElement>(root, "#system-archive-file");
-  const uploadButton = requiredElement<HTMLButtonElement>(root, '[data-action="upload-system-archive"]');
-  const cancelButton = requiredElement<HTMLButtonElement>(root, '[data-action="cancel-system-operation"]');
-  const commitButton = requiredElement<HTMLButtonElement>(root, '[data-action="commit-system-import"]');
+  const actionButton = (host: string, action: string, label: string, kind: "primary" | "secondary" = "secondary") => {
+    const button = createButton(document, label, { kind, disabled: true });
+    button.dataset.action = action;
+    requiredElement(root, host).append(button);
+    return button;
+  };
+  const exportButton = actionButton("[data-system-export-action]", "create-system-export", "Create System Archive", "primary");
+  const fileField = createFileField(document, "System Archive file", { accept: ".zip,application/zip,application/x-zip-compressed", disabled: true });
+  const fileInput = fileField.input;
+  requiredElement(root, "[data-system-file]").append(fileField.element);
+  const uploadButton = actionButton(".system-upload-actions", "upload-system-archive", "Upload and preview");
+  const cancelButton = actionButton(".system-upload-actions", "cancel-system-operation", "Cancel current operation");
+  const commitButton = actionButton(".system-import-commit", "commit-system-import", "Import System Archive", "primary");
   const download = requiredElement<HTMLAnchorElement>(root, "[data-system-download]");
   const status = requiredElement<HTMLElement>(root, "[data-system-status]");
   const error = requiredElement<HTMLElement>(root, "[data-system-error]");
@@ -297,7 +301,12 @@ export function mountDataTransferPage(
   const progressLabel = requiredElement<HTMLElement>(progressRegion, "[data-system-progress-label]");
   const progressValue = requiredElement<HTMLElement>(progressRegion, "[data-system-progress-value]");
   const previewRegion = requiredElement<HTMLElement>(root, "[data-system-preview]");
-  const acknowledgements = requiredElement<HTMLFieldSetElement>(root, "[data-system-acknowledgements]");
+  const acknowledgements = Object.entries(ACKNOWLEDGEMENTS).map(([name, label]) => {
+    const box = createCheckbox(document, label);
+    box.setAttribute("name", name);
+    return box;
+  });
+  requiredElement(root, "[data-system-acknowledgements]").append(...acknowledgements);
   const reportRegion = requiredElement<HTMLElement>(root, "[data-system-import-state]");
   let disposed = false;
   let capabilityAvailable = false;
@@ -389,6 +398,14 @@ export function mountDataTransferPage(
     error.hidden = true;
   }
 
+  function resetAcknowledgements(enabled: boolean): void {
+    for (const checkbox of acknowledgements) {
+      checkbox.checked = false;
+      checkbox.disabled = !enabled;
+      checkbox.removeAttribute("aria-invalid");
+    }
+  }
+
   function updateControls(): void {
     const jobCancellable = Object.values(currentJobs).some((job) => job !== null && isJobCancellable(job));
     const localOperationCancellable = operationController !== null
@@ -454,11 +471,7 @@ export function mountDataTransferPage(
     const diagnostics = [...value.warnings, ...value.errors];
     warnings.hidden = diagnostics.length === 0;
     warnings.textContent = diagnostics.join(" ");
-    acknowledgements.disabled = !value.valid;
-    for (const checkbox of acknowledgements.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
-      checkbox.checked = false;
-      checkbox.removeAttribute("aria-invalid");
-    }
+    resetAcknowledgements(value.valid);
     updateControls();
   }
 
@@ -466,11 +479,7 @@ export function mountDataTransferPage(
     currentPreview = null;
     previewRegion.hidden = true;
     previewRegion.dataset.systemPreview = "empty";
-    acknowledgements.disabled = true;
-    for (const checkbox of acknowledgements.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
-      checkbox.checked = false;
-      checkbox.removeAttribute("aria-invalid");
-    }
+    resetAcknowledgements(false);
     updateControls();
   }
 
@@ -806,9 +815,8 @@ export function mountDataTransferPage(
 
   async function commitImport(): Promise<void> {
     if (!currentPreview?.valid || !currentPreview.previewHandle) return;
-    let firstInvalid: HTMLInputElement | null = null;
-    for (const name of ACKNOWLEDGEMENTS) {
-      const checkbox = requiredElement<HTMLInputElement>(acknowledgements, `input[name="${name}"]`);
+    let firstInvalid: CheckControl | null = null;
+    for (const checkbox of acknowledgements) {
       checkbox.removeAttribute("aria-invalid");
       if (!checkbox.checked) {
         checkbox.setAttribute("aria-invalid", "true");
@@ -849,6 +857,12 @@ export function mountDataTransferPage(
     });
   }
 
+  const imports = mountImportPanel(document, dependencies.imports);
+  requiredElement(root, "[data-import-panel]").replaceWith(imports.element);
+  // The page is drawn after the browser looked for the place that the address names.
+  if (view.location?.hash === "#import") imports.element.scrollIntoView?.();
+
+  resetAcknowledgements(false);
   const onFileChange = () => {
     selectedFile = fileInput.files?.[0] ?? null;
     currentPreview = null;
@@ -901,6 +915,7 @@ export function mountDataTransferPage(
       recoveryControllers.export?.abort(new DOMException("Data Transfer page closed", "AbortError"));
       recoveryControllers.import?.abort(new DOMException("Data Transfer page closed", "AbortError"));
       controller.abort(new DOMException("Data Transfer page closed", "AbortError"));
+      imports.dispose();
       fileInput.removeEventListener("change", onFileChange);
       uploadButton.removeEventListener("click", onUpload);
       exportButton.removeEventListener("click", onExport);

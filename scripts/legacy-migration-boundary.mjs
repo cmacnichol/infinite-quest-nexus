@@ -1,5 +1,6 @@
 export const LEGACY_MIGRATION_ALLOWLIST = Object.freeze([
   "apps/web/src/nexus.js",
+  "apps/web-next/src/imports/legacy-story.ts",
   "packages/contracts/src/imports.ts",
   "packages/domain/src/infinite-worlds.ts",
   "packages/domain/src/legacy-campaign-normalization.ts",

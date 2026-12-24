@@ -3,12 +3,18 @@
   max-height: calc(100dvh - (2 * var(--edge)));
   margin: auto;
   padding: 0;
-  overflow: hidden auto;
+  overflow: hidden;
   border: 1px solid var(--rule-strong);
   border-radius: 0;
   color: var(--text-primary);
   background: var(--surface-entry-hover);
   box-shadow: var(--dialog-shadow);
+}
+
+/* The title and the buttons stay in view while a long dialog scrolls between them. */
+.app-dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 
 .app-dialog::backdrop {
@@ -18,6 +24,7 @@
 .app-dialog__header,
 .app-dialog__footer {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 16px;
   padding: 16px clamp(20px, 3vw, 32px);
@@ -35,6 +42,8 @@
 }
 
 .app-dialog__body {
+  min-height: 0;
+  overflow: hidden auto;
   padding: clamp(20px, 3vw, 32px);
 }
 
@@ -54,5 +63,13 @@
     max-width: none;
     max-height: min(78dvh, calc(100dvh - var(--edge)));
     margin: auto 0 0;
+  }
+}
+
+/* On a very low window, such as a page at four times its size, the title and the buttons would leave no room for the content. */
+@media (max-height: 420px) {
+  .app-dialog[open] {
+    display: block;
+    overflow: hidden auto;
   }
 }

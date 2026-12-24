@@ -338,11 +338,9 @@ describe("web theme integration", () => {
 
     expect(cssRule(css, ".coordinate")).toMatch(/color:\s*var\(--text-on-accent\)/);
     expect(cssRule(css, ".coordinate")).toMatch(/background:\s*var\(--accent\)/);
-    expect(cssRule(css, ".library-message button")).toMatch(/color:\s*var\(--text-on-accent\)/);
-    expect(cssRule(css, ".library-message button")).toMatch(/background:\s*var\(--accent\)/);
-    const filledButtonState = cssRule(css, ".library-message button:hover, .library-message button:focus-visible");
-    expect(filledButtonState).toMatch(/color:\s*var\(--text-on-accent\)/);
-    expect(filledButtonState).toMatch(/background:\s*var\(--accent-hover\)/);
+    const controls = fs.readFileSync(path.join(webNextRoot, "src/ui/web-awesome-theme.css"), "utf8");
+    expect(controls).toMatch(/--wa-color-brand-fill-loud:\s*var\(--accent\)/);
+    expect(controls).toMatch(/--wa-color-brand-on-loud:\s*var\(--text-on-accent\)/);
   });
 
   it("keeps the design sidecar synchronized with filled-accent and artwork roles", () => {
@@ -378,7 +376,6 @@ describe("web theme integration", () => {
     expect(overlayRule).not.toMatch(/var\(--focus-shadow\)/);
     expect(cssRule(css, ".world-cover")).toMatch(/background:\s*var\(--artwork-fallback\)/);
     expect(cssRule(css, ".cover-fallback")).toMatch(/background-color:\s*var\(--artwork-fallback\)/);
-    expect(cssRule(css, ".search-control:focus-within")).toMatch(/box-shadow:[^;]*var\(--focus-shadow\)/);
     expect(cssRule(css, ".world-link:focus-visible")).toMatch(/box-shadow:\s*inset[^;]*var\(--accent\)/);
   });
 });

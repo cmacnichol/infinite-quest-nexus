@@ -19,7 +19,7 @@ const worlds: WorldSummary[] = [
     title: "Glass Harbor",
     status: "active",
     imageUrl: "/assets/glass-harbor.webp",
-    campaignCount: 2,
+    campaignCount: 2, updatedAt: "2026-08-01T00:00:00.000Z", latestVersionId: "version-3", latestVersionNumber: 3,
     latestPreview: { premise: "A tidebound city of mirrored canals." },
     draftPreview: null
   },
@@ -28,7 +28,7 @@ const worlds: WorldSummary[] = [
     title: "Ash Archive",
     status: "draft",
     imageUrl: "",
-    campaignCount: 0,
+    campaignCount: 0, updatedAt: "2026-07-01T00:00:00.000Z", latestVersionId: null, latestVersionNumber: null,
     latestPreview: null,
     draftPreview: { backgroundStory: "Keepers recover stories from volcanic ruins." }
   },
@@ -37,7 +37,7 @@ const worlds: WorldSummary[] = [
     title: "Hidden World",
     status: "archived",
     imageUrl: "",
-    campaignCount: 1,
+    campaignCount: 1, updatedAt: "2026-09-01T00:00:00.000Z", latestVersionId: "version-1", latestVersionNumber: 1,
     latestPreview: { premise: "Archived content." },
     draftPreview: null
   }
@@ -91,6 +91,23 @@ describe("World Library overview", () => {
     consoleError.mockRestore();
   });
 
+  it("finds archived worlds and starts a campaign only from a published world in use", async () => {
+    const { document, Event } = parseHTML('<html><body><div id="app"></div></body></html>').window;
+    const createCampaign = vi.fn();
+    mountWorldLibraryPage(document.querySelector<HTMLElement>("#app")!, { fetchWorlds: vi.fn().mockResolvedValue(new Response(JSON.stringify({ worlds }))), createCampaign });
+    await vi.waitFor(() => expect(document.querySelectorAll(".world-entry")).toHaveLength(2));
+    expect([...document.querySelectorAll(".world-entry wa-button")].map((button) => button.getAttribute("aria-label"))).toEqual(["New campaign in Glass Harbor"]);
+    document.querySelector<HTMLElement>(".world-entry wa-button")!.click();
+    expect(createCampaign.mock.calls[0]![1]).toEqual([{ worldId: "world-1", worldTitle: "Glass Harbor", worldVersionId: "version-3", versionNumber: 3 }]);
+
+    const show = document.querySelector<HTMLSelectElement>('wa-select[label="Show"]')!;
+    show.value = "archived";
+    show.dispatchEvent(new Event("change", { bubbles: true }));
+    expect([...document.querySelectorAll(".world-entry")].map((card) => card.querySelector("h3")!.textContent)).toEqual(["Hidden World"]);
+    expect(document.querySelector(".world-entry")!.textContent).toContain("1 campaign · Archived");
+    expect(document.querySelector(".world-entry wa-button")).toBeNull();
+  });
+
   it("routes the reserved new path to the creation shell without loading a world", async () => {
     const { window } = parseHTML('<html><body><div id="app"></div></body></html>');
     window.location = new URL("http://localhost/app/worlds/new") as unknown as Location;
@@ -107,7 +124,7 @@ describe("World Library overview", () => {
       await import("../../apps/web-next/src/bootstrap.js");
       await vi.waitFor(() => expect(window.document.querySelectorAll('[data-page="world-creation"]')).toHaveLength(1));
       expect(window.document.querySelector('[data-page="world-editor"]')).toBeNull();
-      expect(window.document.querySelector('[data-page="world-creation"] button:disabled')).not.toBeNull();
+      expect(window.document.querySelector<HTMLButtonElement>('[data-page="world-creation"] [data-stage="foundation"]')?.disabled).toBe(true);
       expect(window.document.querySelector(".theme-toggle")).not.toBeNull();
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(fetch).toHaveBeenCalledWith("/api/v1/session", expect.objectContaining({ signal: expect.any(AbortSignal) }));
@@ -214,6 +231,9 @@ describe("World Library overview", () => {
     expect(filterWorlds(worlds, "mirrored").map((world) => world.id)).toEqual(["world-1"]);
     expect(filterWorlds(worlds, "ASH").map((world) => world.id)).toEqual(["world-2"]);
     expect(filterWorlds(worlds, "archived")).toEqual([]);
+    expect(filterWorlds(worlds, "", "archived").map((world) => world.id)).toEqual(["world-3"]);
+    expect(filterWorlds(worlds, "", "draft").map((world) => world.id)).toEqual(["world-2"]);
+    expect(filterWorlds(worlds, "", "current", "title").map((world) => world.id)).toEqual(["world-2", "world-1"]);
   });
 
   it("uses published copy before draft copy and provides a neutral fallback", () => {

@@ -8,6 +8,7 @@ import {
   type CharacterWorkspaceSession,
   type CharacterWorkspaceSessionStore
 } from "./character-workspace-session.js";
+import { createButton, type ButtonControl, type ButtonKind } from "./ui/controls.js";
 import type { WorldCreationState } from "./world-creation-model.js";
 
 export interface WorldCreationCharacterHandoffPointer {
@@ -88,11 +89,9 @@ function reviewedRoster(state: WorldCreationState): PlayableCharacter[] {
   return state.draft.playableCharacters.map((candidate) => playableCharacterSchema.parse(candidate));
 }
 
-function action(document: Document, name: string, label: string): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
+function action(document: Document, name: string, label: string, kind?: ButtonKind): ButtonControl {
+  const button = createButton(document, label, kind ? { kind } : {});
   button.dataset.action = name;
-  button.textContent = label;
   return button;
 }
 
@@ -129,8 +128,10 @@ export function renderWorldCreationCharacterRoster(
       name.textContent = character.name;
       const edit = action(document, "edit-character", "Edit");
       edit.dataset.characterId = character.id;
-      const remove = action(document, "remove-character", "Remove");
+      edit.setAttribute("aria-label", `Edit ${character.name}`);
+      const remove = action(document, "remove-character", "Remove", "quiet");
       remove.dataset.characterId = character.id;
+      remove.setAttribute("aria-label", `Remove ${character.name}`);
       item.append(name, edit, remove);
       list.append(item);
     }
@@ -140,7 +141,7 @@ export function renderWorldCreationCharacterRoster(
   const status = document.createElement("p");
   status.dataset.characterRosterStatus = "";
   status.setAttribute("role", "status");
-  const add = action(document, "add-character", roster.length === 0 ? "Add character" : "Add another");
+  const add = action(document, "add-character", roster.length === 0 ? "Add character" : "Add another", "primary");
   if (roster.length >= MAX_PLAYABLE_CHARACTERS) {
     add.disabled = true;
     add.setAttribute("aria-describedby", "character-roster-limit");
@@ -217,7 +218,7 @@ export function renderWorldCreationCharacterRoster(
   section.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof document.defaultView!.Element)) return;
-    const button = target.closest<HTMLButtonElement>("button[data-action]");
+    const button = target.closest<HTMLElement>("[data-action]");
     if (button?.dataset.action === "add-character") begin("create", null);
     else if (button?.dataset.action === "edit-character" && button.dataset.characterId) {
       const candidate = roster.find(({ id }) => id === button.dataset.characterId);

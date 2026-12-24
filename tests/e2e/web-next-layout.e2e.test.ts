@@ -12,7 +12,7 @@ const pages = [
       await installLegacyUiFixture(page, legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 }));
       await page.goto("/app/worlds/new");
       await expect(page.locator('[name="creationMethod"]').first()).toBeAttached();
-      await page.locator('[name="creationMethod"][value="ai"]').check();
+      await page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="ai"]').click();
     }
   },
   {
@@ -21,7 +21,7 @@ const pages = [
       const fixture = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
       await installLegacyUiFixture(page, fixture);
       await page.goto(`/app/worlds/${fixture.worldId}`);
-      await expect(page.locator(".editor-section-index button").first()).toBeVisible();
+      await expect(page.locator(".editor-section-index wa-button").first()).toBeVisible();
     }
   },
   {
@@ -36,7 +36,7 @@ const pages = [
 
 /** Targets a reader cannot hit reliably. */
 function smallTargets(page: Page, main: string) {
-  return page.locator(main).evaluate(root => [...root.querySelectorAll<HTMLElement>("button, select, textarea, summary, input:not([type=hidden])")].flatMap(element => {
+  return page.locator(main).evaluate(root => [...root.querySelectorAll<HTMLElement>("button, select, textarea, summary, input:not([type=hidden]), wa-button, wa-input, wa-textarea, wa-select, wa-checkbox, wa-radio")].flatMap(element => {
     const target = element.matches("input[type=checkbox], input[type=radio]") ? element.closest("label") ?? element : element;
     const box = target.getBoundingClientRect();
     if (!element.checkVisibility({ visibilityProperty: true }) || box.width <= 1 || box.height <= 1) return [];
@@ -71,14 +71,18 @@ for (const target of pages) {
       unmarked.push(...await page.evaluate(async () => {
         // Reduced motion shortens transitions to a fraction of a frame; let that frame pass.
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const element = document.activeElement as HTMLElement | null;
+        const host = document.activeElement as HTMLElement | null;
+        // A Web Awesome control has the focus inside itself, and may mark any part around it.
+        const element = host?.shadowRoot?.activeElement as HTMLElement | null ?? host;
         if (!element?.matches(":focus-visible") || element === document.body) return [];
-        const marked = [element, element.closest("label")].some(candidate => {
+        const around: Array<Element | null> = [element.closest("label"), host, ...host === element ? host.shadowRoot?.querySelectorAll("[part]") ?? [] : []];
+        for (let part = element.parentElement; part && host?.shadowRoot; part = part.parentElement) around.push(part);
+        const marked = [element, ...around].some(candidate => {
           if (!candidate) return false;
           const style = getComputedStyle(candidate);
           return (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== "none";
         });
-        return marked ? [] : [element.outerHTML.slice(0, 100)];
+        return marked ? [] : [host!.outerHTML.slice(0, 100)];
       }));
     }
     expect(unmarked).toEqual([]);

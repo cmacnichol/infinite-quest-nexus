@@ -107,8 +107,8 @@ it("F5 renders each expanded source fact and decision control once", () => {
   expect(document.querySelectorAll("[data-source-fact-id='invented']")).toHaveLength(1);
   expect(document.querySelectorAll("[data-fact-disposition='inferred']")).toHaveLength(1);
   expect(document.querySelectorAll("[data-fact-disposition='invented']")).toHaveLength(1);
-  expect(document.querySelector("main")!.textContent).toContain("a passage");
-  expect(document.querySelector("main")!.textContent).not.toContain("a duplicate claim");
+  expect(document.querySelector("[data-fact-disposition='inferred']")?.getAttribute("label")).toContain("Gate — may hide: a passage");
+  expect(document.querySelector("main")!.innerHTML).not.toContain("a duplicate claim");
 });
 
 function deferred<T>() {
@@ -207,7 +207,7 @@ it("rebases edits made during a manual-fact save onto returned durable IDs witho
     for (const [field, value] of [["subject", subject], ["predicate", "stands"], ["value", "nearby"]] as const) {
       const input = document.querySelector<HTMLInputElement>(`[name='manual.${field}']`)!; input.value = value; input.dispatchEvent(new window.Event("input"));
     }
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Add manual fact")!.click();
+    [...document.querySelectorAll<HTMLButtonElement>("wa-button")].find((button) => button.textContent === "Add manual fact")!.click();
   };
 
   addManual("First addition");
@@ -253,7 +253,7 @@ it("consumes a stale successful save's durable IDs while preserving the newer po
       const input = document.querySelector<HTMLInputElement>(`[name='manual.${field}']`)!;
       input.value = value; input.dispatchEvent(new window.Event("input"));
     }
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Add manual fact")!.click();
+    [...document.querySelectorAll<HTMLButtonElement>("wa-button")].find((button) => button.textContent === "Add manual fact")!.click();
   };
 
   addManual("First addition");
@@ -425,7 +425,7 @@ it("renders equal-count decision, manual, identity, roster, and evidence differe
   const manualSubject = document.querySelector<HTMLInputElement>("[name='manual.subject']")!; manualSubject.value = "West gate"; manualSubject.dispatchEvent(new window.Event("input"));
   for (const [field, value] of [["predicate", "is"], ["value", "locked"]] as const) { const input = document.querySelector<HTMLInputElement>(`[name='manual.${field}']`)!; input.value = value; input.dispatchEvent(new window.Event("input")); }
   choose(document.querySelector<HTMLSelectElement>("[name='manual.kind']")!, "location", window as unknown as Window);
-  [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Add manual fact")!.click();
+  [...document.querySelectorAll<HTMLButtonElement>("wa-button")].find((button) => button.textContent === "Add manual fact")!.click();
   document.querySelector<HTMLButtonElement>("[data-action='save-source-review']")!.click();
   await vi.waitFor(() => expect(document.querySelector("[data-source-review-conflict]")).not.toBeNull());
   expect(save.mock.calls[0]?.[1].acceptedFactIds).toHaveLength(remote.source.acceptedFactIds.length);
@@ -441,7 +441,7 @@ it("renders equal-count decision, manual, identity, roster, and evidence differe
   expect(comparison.textContent).toContain("Server representative Mara — is: keeper");
   expect(comparison.textContent).toContain("Local roster: Mara — waits: at the gate");
   expect(comparison.textContent).toContain("Server roster: Mara — is: keeper");
-  expect(comparison.querySelector("button")?.textContent).toContain("Show paragraph:0");
+  expect(comparison.querySelector("wa-button")?.textContent).toContain("Show paragraph:0");
   expect(comparison.querySelector("[data-action='reconcile-source-review']")).not.toBeNull();
   expect(comparison.querySelector("[data-action='reload-source-review']")).not.toBeNull();
 });
@@ -521,6 +521,10 @@ it("follows the last paragraph while typing until the user explicitly selects a 
   }
   expect(document.querySelector<HTMLSelectElement>("[data-source-boundary]")!.value).toBe("paragraph:1");
   expect(document.querySelector("[data-source-coverage]")!.textContent).toContain("2 of 2 paragraphs");
+  // A long story has thousands of paragraphs, so typing in one of them must not build the list again.
+  const entries = () => [...document.querySelectorAll("[data-source-boundary] wa-option")], before = entries();
+  paste.value = "First one.\n\nSecond."; paste.dispatchEvent(new window.Event("input"));
+  expect(entries().map((entry, index) => [entry === before[index], entry.textContent])).toEqual([[true, "paragraph:0: First one."], [true, "paragraph:1: Second."]]);
   choose(document.querySelector<HTMLSelectElement>("[data-source-boundary]")!, "paragraph:0", window as unknown as Window);
   paste.value += "\n\nThird."; paste.dispatchEvent(new window.Event("input"));
   expect(document.querySelector<HTMLSelectElement>("[data-source-boundary]")!.value).toBe("paragraph:0");

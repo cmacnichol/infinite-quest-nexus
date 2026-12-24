@@ -19,6 +19,7 @@ import { createStoryPlayerComposition } from "./story-player-composition";
 import { storyRouteFromLocation } from "./story-route";
 import { createStoryResumeStore, isAppEntryPath, resumeStoredStoryCampaign } from "./navigation/story-resume";
 import { mountDataTransferPage } from "./data-transfer-page";
+import { provideRandomIds } from "./random-ids";
 import { ensureWebAwesome } from "./ui/web-awesome";
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -30,6 +31,7 @@ let pageDisposed = false;
 const startupController = new AbortController();
 
 async function start(): Promise<MountedPage | null> {
+  provideRandomIds();
   await ensureWebAwesome();
   if (pageDisposed) return null;
   if (isAppEntryPath(window.location.pathname)) {

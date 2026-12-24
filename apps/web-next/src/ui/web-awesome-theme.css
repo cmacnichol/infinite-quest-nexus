@@ -119,6 +119,20 @@ wa-button[aria-pressed="true"]::part(button) {
   color: var(--text-secondary);
 }
 
+/* `setFieldError` puts what is wrong in the place of the hint. */
+:is(wa-input, wa-textarea, wa-select)[aria-invalid="true"] {
+  --wa-form-control-border-color: var(--status-error);
+}
+
+:is(wa-input, wa-textarea, wa-select) > [data-field-error] {
+  color: var(--status-error);
+}
+
+/* Structured text, such as JSON, needs letters of one width. */
+wa-textarea.code-field::part(textarea) {
+  font: 0.875rem / 1.55 ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
 .label-hidden::part(form-control-label) {
   position: absolute;
   width: 1px;
@@ -135,9 +149,15 @@ wa-dropdown > [slot="trigger"] {
   min-height: var(--control-min-height);
 }
 
+/* A field grows with its text, but never so far that the rest of the page is out of reach. */
 wa-textarea::part(textarea) {
   min-height: var(--control-min-height);
+  max-height: 70dvh;
+  overflow-y: auto;
 }
+
+/* `createRadioGroup` explains a choice below its name. */
+wa-radio > small { display: block; color: var(--text-secondary); font-size: 0.9rem; }
 
 /* The whole line is the touch target, and the box stays beside the first line when there is an explanation below it. */
 wa-radio,

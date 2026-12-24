@@ -19,7 +19,7 @@ type CollectionSummary = Readonly<{
   updatedAt?: unknown;
 }>;
 
-type CampaignCollectionRecord = Omit<CampaignSummary, "updatedAt"> & Readonly<{ updatedAt?: unknown }>;
+type CampaignCollectionRecord = Readonly<Pick<CampaignSummary, "id" | "title" | "status" | "worldTitle" | "selectedCharacterName">> & Readonly<{ updatedAt?: unknown }>;
 type WorldCollectionRecord = Omit<WorldSummary, "updatedAt"> & Readonly<{ updatedAt?: unknown }>;
 
 function normalizeText(value: string): string {

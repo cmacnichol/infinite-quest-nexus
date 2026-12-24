@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { mountShellMenus } from "../../apps/web-next/src/app-shell-menus.js";
 import { mountPointOfViewSelector } from "../../apps/web-next/src/characters/point-of-view-selector.js";
 import {
-  BUTTON_SELECTOR, createButton, createCheckbox, createField, createRadioGroup, createSelect, holdControls, readCursor, restoreCursor, setRadioOption, setSelectOptions
+  BUTTON_SELECTOR, createButton, createCheckbox, createField, createRadioGroup, createSelect, fieldError, holdControls, readCursor, restoreCursor, setFieldError, setRadioOption, setSelectOptions
 } from "../../apps/web-next/src/ui/controls.js";
+import { createFileField } from "../../apps/web-next/src/ui/file-field.js";
 
 function page() {
   const { document, window } = parseHTML("<html><body></body></html>");
@@ -25,11 +26,33 @@ describe("standard controls", () => {
     expect(button.querySelector("b")).toBeNull();
   });
 
+  it("names a file field, explains it, and hands over the chosen file", () => {
+    const { document, event } = page(), onChoose = vi.fn(), file = { name: "chapter.txt" };
+    const { element, input } = createFileField(document, "Source file", { accept: ".txt", hint: "At most 1 MiB.", onChoose });
+    expect(element.querySelector("label")?.getAttribute("for")).toBe(input.id);
+    expect(element.querySelector(`#${input.getAttribute("aria-describedby")}`)?.textContent).toBe("At most 1 MiB.");
+    expect(createFileField(document, "Other file", { accept: ".md" }).input.id).not.toBe(input.id);
+    input.dispatchEvent(event("change"));
+    expect(onChoose).not.toHaveBeenCalled();
+    Object.defineProperty(input, "files", { value: [file] });
+    input.dispatchEvent(event("change"));
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(file);
+  });
+
   it("names a field and passes its limits on", () => {
     const { document } = page();
     const name = createField(document, "Name", { value: "Mara", maxLength: 200, required: true, hint: "As in the story." }), notes = createField(document, "Notes", { rows: 4 });
     expect([name.localName, name.getAttribute("label"), name.value, name.getAttribute("maxlength"), name.hasAttribute("required"), name.getAttribute("hint")]).toEqual(["wa-input", "Name", "Mara", "200", true, "As in the story."]);
     expect([notes.localName, notes.getAttribute("rows"), notes.getAttribute("resize"), notes.value]).toEqual(["wa-textarea", "4", "auto", ""]);
+  });
+
+  it("puts what is wrong with a field in the place of its hint, and takes it away again", () => {
+    const { document } = page(), name = createField(document, "Name", { hint: "As in the story." });
+    setFieldError(name, "Enter a name.");
+    setFieldError(name, "Too long.");
+    expect([fieldError(name), name.getAttribute("aria-invalid"), name.querySelectorAll('[slot="hint"]').length]).toEqual(["Too long.", "true", 1]);
+    setFieldError(name, "");
+    expect([fieldError(name), name.hasAttribute("aria-invalid"), name.getAttribute("hint")]).toEqual(["", false, "As in the story."]);
   });
 
   it("shows a choice that can no longer be made as the placeholder", () => {

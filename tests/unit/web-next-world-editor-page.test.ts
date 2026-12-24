@@ -10,11 +10,13 @@ import type {
 } from "../../apps/web-next/src/character-workspace-session.js";
 import {
   WorldEditorApiError,
-  type WorldCoverAssetResponse,
   type WorldDraftSaveResponse
 } from "../../apps/web-next/src/world-editor-api.js";
 import { applyWorldEditorCharacterResult } from "../../apps/web-next/src/world-editor-character-workspace.js";
 import { mountWorldEditorPage } from "../../apps/web-next/src/world-editor-page.js";
+import { fieldError } from "../../apps/web-next/src/ui/controls.js";
+import { worldApi } from "../../apps/web-next/src/worlds/world-api.js";
+import { installDialogs } from "../helpers/dialogs.js";
 import { convertInfiniteWorldsWorld } from "../../packages/domain/src/infinite-worlds.js";
 
 const worldId = "22222222-2222-4222-8222-222222222222";
@@ -67,13 +69,9 @@ function reviewedCharacter(id: string, name: string, extra: Record<string, unkno
   };
 }
 
-function openMenus(document: Document): number {
-  return document.querySelectorAll("[data-roster-menu]:not([hidden])").length;
-}
-
 function addCharacter(document: Document, list = "canStartAs", option = "blank") {
-  if (document.querySelector<HTMLElement>(`[data-roster-menu="${list}"]`)?.hidden !== false) document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)?.click();
-  document.querySelector<HTMLButtonElement>(`[data-action="roster-add-option"][data-roster-list="${list}"][data-add-option="${option}"]`)?.click();
+  const { CustomEvent } = document.defaultView as unknown as { CustomEvent: typeof globalThis.CustomEvent };
+  document.querySelector(`[data-roster-add="${list}"]`)?.dispatchEvent(new CustomEvent("wa-select", { bubbles: true, detail: { item: { value: option } } }));
 }
 
 function handoffStore() {
@@ -243,7 +241,7 @@ describe("World Editor Overview page", () => {
     ["?creation=created&cover=none", "World created. You can continue editing its draft."],
     ["?creation=created&cover=pending", "World created. Cover generation is continuing in the background."],
     ["?creation=created&cover=completed", "World created. Its cover is ready."],
-    ["?creation=created&cover=recovery", "World created. Its cover still needs attention; retry it from Assets."]
+    ["?creation=created&cover=recovery", "World created. Its cover still needs attention. Try again in Assets."]
   ])("announces the safe creation handoff %s after the destination loads", async (creationStatusSearch, message) => {
     const { document, root } = editorFixture();
     mountWorldEditorPage(root, worldId, {
@@ -280,7 +278,7 @@ describe("World Editor Overview page", () => {
     for (const field of ["tone", "premise", "backgroundStory", "firstAction", "rules"] as const) {
       expect(document.querySelector<HTMLTextAreaElement>(`[name="world.${field}"]`)?.value).toBe(draft.world[field]);
     }
-    expect([...document.querySelectorAll(".overview-form label > span")].map((label) => label.textContent)).toEqual([
+    expect([...document.querySelectorAll(".overview-form [label]")].map((field) => field.getAttribute("label"))).toEqual([
       "Title",
       "Genre",
       "Tone",
@@ -289,10 +287,8 @@ describe("World Editor Overview page", () => {
       "First action",
       "Rules"
     ]);
-    expect(document.querySelector(".editor-command-row .editor-save-cell")).toBeNull();
-    const finalLedgerCell = document.querySelector(".draft-ledger-summary > :last-child");
-    expect(finalLedgerCell?.classList.contains("editor-save-cell")).toBe(true);
-    expect(finalLedgerCell?.querySelector("button")?.textContent).toBe("Save draft");
+    expect(document.querySelector(".editor-command-row [data-action]")).toBeNull();
+    expect(document.querySelector(".draft-ledger-summary > :last-child")?.textContent).toBe("Save draft");
     expect(document.querySelectorAll('[data-section-index] [aria-current="page"]')).toHaveLength(1);
     expect(document.querySelector('[data-draft-ledger]')?.textContent).toContain("Revision 8");
     expect(document.querySelector('[data-draft-ledger]')?.textContent).toContain("Ready");
@@ -357,10 +353,12 @@ describe("World Editor Overview page", () => {
     expect(document.querySelector("#editor-title")?.textContent).toBe("Loaded aggregate title");
     expect(document.querySelector("[data-version-context]")?.textContent).toContain("1 published version · Latest v2");
     expect(document.querySelector("[data-campaign-context]")?.textContent).toContain("1 active campaign · Turn 12");
-    expect(document.querySelector<HTMLAnchorElement>('[data-version-context] a')?.href).toContain("/nexus/#world-library");
+    expect(document.querySelector("[data-version-context] a")).toBeNull();
     expect(document.querySelector<HTMLAnchorElement>('[data-campaign-context] a')?.href).toContain("/app/campaigns");
-    expect(document.querySelector<HTMLButtonElement>("[data-version-context] button")?.textContent).toBe("Share latest version");
-    expect(document.querySelector("[data-campaign-context] button")).toBeNull();
+    document.querySelector<HTMLElement>('[data-version-context] [data-section-target="publish"]')?.click();
+    expect(document.querySelector("[data-section-heading]")?.textContent).toBe("Publish & versions");
+    expect(document.querySelector("[data-world-version]")?.textContent).toContain("Version 2");
+    expect(document.querySelectorAll('[aria-current="page"][data-section-target]')).toHaveLength(1);
   });
 
   it("renders retryable load failures without replacing the shared shell", async () => {
@@ -404,9 +402,8 @@ describe("World Editor Overview page", () => {
     await settle();
 
     expect(document.querySelector('[data-no-editable-draft]')?.textContent).toContain("No editable draft is available");
-    expect(document.querySelector('[data-no-editable-draft]')?.textContent).toContain("cannot be edited");
-    expect(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(".overview-form input, .overview-form textarea")
-      .every((field) => field.disabled)).toBe(true);
+    expect(document.querySelector('[data-no-editable-draft]')?.textContent).toContain("has no draft to edit");
+    expect([...document.querySelectorAll<HTMLInputElement>(".overview-form [label]")].map((field) => field.disabled)).toEqual(Array(7).fill(true));
     expect(document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.disabled).toBe(true);
     expect(document.querySelector('[data-draft-ledger]')?.textContent).toContain("Not created");
     expect(document.querySelector('[data-editor-state]')?.textContent).toContain("No editable draft");
@@ -418,8 +415,8 @@ describe("World Editor Overview page", () => {
 
     await settle();
 
-    expect(document.querySelector<HTMLInputElement>('[name="world.title"]')?.readOnly).toBe(true);
-    expect(document.querySelectorAll<HTMLTextAreaElement>("textarea").every((field) => field.readOnly)).toBe(true);
+    // Every field, with the two fields for unknown properties.
+    expect([...document.querySelectorAll<HTMLElement & { readonly: boolean }>('[data-editor-section="overview"] [label]')].map((field) => field.readonly)).toEqual(Array(9).fill(true));
     expect(document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.disabled).toBe(true);
     expect(document.querySelector('[data-editor-state]')?.textContent).toContain("Archived worlds are read-only");
   });
@@ -459,13 +456,9 @@ describe("World Editor Overview page", () => {
     expect(saveWorldDraft).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(title);
     expect(title.getAttribute("aria-invalid")).toBe("true");
-    const titleErrorId = title.getAttribute("aria-describedby");
-    expect(titleErrorId).not.toBeNull();
-    expect(document.getElementById(titleErrorId!)?.textContent).toContain("World title is required");
+    expect(fieldError(title)).toContain("World title is required");
     expect(document.querySelector('[data-save-announcement]')?.textContent).toContain("World title is required");
-    for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(".overview-form input, .overview-form textarea")) {
-      expect(document.getElementById(field.getAttribute("aria-describedby") ?? "")).not.toBeNull();
-    }
+    expect(document.querySelectorAll('.overview-form [aria-invalid="true"]')).toHaveLength(1);
   });
 
   it("keeps dirty protection and editing locks active until a pending save is adopted", async () => {
@@ -820,7 +813,7 @@ describe("World Editor Overview page", () => {
 
     recoveredValue.value = "8";
     recoveredValue.dispatchEvent(new window.Event("input", { bubbles: true }));
-    expect(document.querySelector('[data-structured-error]')?.textContent).toBe("");
+    expect(recoveredValue.hasAttribute("aria-invalid")).toBe(false);
     expect(save.disabled).toBe(false);
   });
 
@@ -899,7 +892,7 @@ describe("World Editor Overview page", () => {
     document.querySelector<HTMLButtonElement>('[data-action="undo-removal"]')?.click();
 
     expect(document.querySelector<HTMLInputElement>('[name="structured.value"]')?.value).toBe("7");
-    expect(document.querySelector('[data-structured-error]')?.textContent).toBe("");
+    expect(document.querySelector('[name="structured.value"]')?.hasAttribute("aria-invalid")).toBe(false);
     const save = document.querySelector<HTMLButtonElement>('[data-action="save-draft"]');
     if (!save) throw new Error("Save action is missing.");
     save.click();
@@ -1031,7 +1024,7 @@ describe("World Editor Overview page", () => {
     expect(document.getElementById(errorId)?.textContent).toContain("valid JSON");
   });
 
-  it("edits defaults and assets JSON and reports cover failure independently after the draft saves", async () => {
+  it("saves defaults and assets JSON together", async () => {
     const { document, root, window } = editorFixture();
     const authoredDraft: EditableWorldDraft = {
       ...structuredClone(draft),
@@ -1039,12 +1032,9 @@ describe("World Editor Overview page", () => {
       defaults: { startingLocation: "dome", imported: { keep: true } }
     };
     const saveWorldDraft = vi.fn().mockResolvedValue(savedResponse(authoredDraft));
-    const setWorldCoverAsset = vi.fn<(id: string, assetId: string | null, signal?: AbortSignal) => Promise<WorldCoverAssetResponse>>()
-      .mockRejectedValue(new WorldEditorApiError("not_found", "Asset is not authorized.", 404));
     mountWorldEditorPage(root, worldId, {
       loadWorld: vi.fn().mockResolvedValue({ ...world, imageUrl: "/api/v1/assets/current", draftContent: authoredDraft }),
-      saveWorldDraft,
-      setWorldCoverAsset
+      saveWorldDraft
     });
     await settle();
 
@@ -1063,15 +1053,6 @@ describe("World Editor Overview page", () => {
     assetsJson.value = '[{"id":"asset-1","filename":"observatory.webp","retained":true},{"legacy":"preserved"}]';
     document.querySelector<HTMLButtonElement>('[data-action="apply-collection-json"]')?.click();
     expect(document.querySelector('[data-result-count]')?.textContent).toContain("2 of 2");
-    const assetId = document.querySelector<HTMLInputElement>('[name="coverAssetId"]');
-    const selectCover = document.querySelector<HTMLInputElement>('[name="coverChoice"][value="select"]');
-    if (!assetId || !selectCover) throw new Error("Cover controls missing.");
-    selectCover.checked = true;
-    selectCover.dispatchEvent(new window.Event("change", { bubbles: true }));
-    assetId.value = "asset-1";
-    assetId.dispatchEvent(new window.Event("input", { bubbles: true }));
-
-    expect(setWorldCoverAsset).not.toHaveBeenCalled();
     document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
     await settle();
 
@@ -1083,186 +1064,95 @@ describe("World Editor Overview page", () => {
       ],
       defaults: { startingLocation: "western-dome", imported: { keep: true } }
     }), expect.any(AbortSignal));
-    expect(setWorldCoverAsset).toHaveBeenCalledWith(worldId, "asset-1", expect.any(AbortSignal));
     expect(document.querySelector('[data-editor-state]')?.textContent).toContain("Draft saved");
-    expect(document.querySelector('[data-save-announcement]')?.textContent).toContain("Draft saved");
-    expect(document.querySelector('[data-save-announcement]')?.textContent).toContain("cover");
-    expect(document.querySelector('[data-save-announcement]')?.textContent).toContain("not attached");
-    expect(document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.disabled).toBe(false);
   });
 
-  it("associates retained cover validation with its input across invalid and valid saves", async () => {
+  it("publishes only the saved draft and shows the new version", async () => {
     const { document, root, window } = editorFixture();
-    const saveWorldDraft = vi.fn().mockResolvedValue(savedResponse());
-    const setWorldCoverAsset = vi.fn().mockResolvedValue({ assetUrl: "/api/v1/assets/asset-1" });
-    mountWorldEditorPage(root, worldId, {
-      loadWorld: vi.fn().mockResolvedValue(world),
-      saveWorldDraft,
-      setWorldCoverAsset
-    });
+    const playable = { ...structuredClone(draft), playableCharacters: [reviewedCharacter("hero", "Mara", { campaignUse: "playable" })] };
+    const version = { id: "v1", versionNumber: 1, sourceHash: null, releaseNotes: "", createdFromRevision: 8, publishedAt: "2026-08-12T12:00:00.000Z", createdAt: "2026-08-12T12:00:00.000Z", deletable: true, deletionBlockers: null, detachments: null } as unknown as WorldAggregate["versions"][number];
+    const loadWorld = vi.fn().mockResolvedValueOnce({ ...world, draftContent: playable }).mockResolvedValue({ ...world, draftContent: playable, status: "active", versions: [version] });
+    const api = { ...worldApi, publish: vi.fn().mockResolvedValue({ versionNumber: 1 }), shares: vi.fn().mockResolvedValue([]), coverJob: vi.fn().mockResolvedValue(null), removeVersion: vi.fn().mockResolvedValue({}) };
+    const mounted = mountWorldEditorPage(root, worldId, { loadWorld, worldApi: api });
     await settle();
-    document.querySelector<HTMLButtonElement>('[data-section-target="assets"]')?.click();
-    const select = document.querySelector<HTMLInputElement>('[name="coverChoice"][value="select"]');
-    const assetId = document.querySelector<HTMLInputElement>('[name="coverAssetId"]');
-    if (!select || !assetId) throw new Error("Cover attachment controls are missing.");
-    select.checked = true;
-    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    document.querySelector<HTMLElement>('[data-section-index] [data-section-target="publish"]')!.click();
+    const publish = document.querySelector<HTMLButtonElement>('[data-action="publish-world"]')!, title = document.querySelector<HTMLInputElement>('[name="world.title"]')!;
 
-    document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
+    title.value = "Typed but not saved";
+    title.dispatchEvent(new window.Event("input", { bubbles: true }));
+    expect(publish.disabled).toBe(true);
+    expect(document.querySelector(".world-publish-note")!.textContent).toBe("Save the draft first. Only the saved draft is published.");
+    title.value = draft.world.title;
+    title.dispatchEvent(new window.Event("input", { bubbles: true }));
+    mounted.dispose();
+
+    const again = editorFixture();
+    loadWorld.mockReset().mockResolvedValueOnce({ ...world, draftContent: playable }).mockResolvedValue({ ...world, draftContent: playable, status: "active", versions: [version] });
+    mountWorldEditorPage(again.root, worldId, { loadWorld, worldApi: api });
     await settle();
-
-    const invalidAssetId = document.querySelector<HTMLInputElement>('[name="coverAssetId"]');
-    if (!invalidAssetId) throw new Error("Validated cover asset input is missing.");
-    const errorId = invalidAssetId.getAttribute("aria-describedby");
-    expect(errorId).toBeTruthy();
-    expect(document.querySelectorAll(`#${errorId}`)).toHaveLength(1);
-    expect(document.getElementById(errorId!)?.textContent).toContain("authorized retained asset id");
-    expect(invalidAssetId.getAttribute("aria-invalid")).toBe("true");
-
-    invalidAssetId.value = "asset-1";
-    invalidAssetId.dispatchEvent(new window.Event("input", { bubbles: true }));
-    document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
-    await settle();
-
-    const validAssetId = document.querySelector<HTMLInputElement>('[name="coverAssetId"]');
-    expect(validAssetId?.getAttribute("aria-describedby")).toBe(errorId);
-    expect(validAssetId?.getAttribute("aria-invalid")).toBeNull();
-    expect(document.getElementById(errorId!)?.textContent).toBe("");
-    expect(saveWorldDraft).toHaveBeenCalledTimes(1);
-    expect(setWorldCoverAsset).toHaveBeenCalledWith(worldId, "asset-1", expect.any(AbortSignal));
+    again.document.querySelector<HTMLElement>('[data-section-index] [data-section-target="publish"]')!.click();
+    again.document.querySelector<HTMLElement>('[data-action="publish-world"]')!.click();
+    await vi.waitFor(() => expect(again.document.querySelector("[data-save-announcement]")!.textContent).toBe("Version 1 is published. Campaigns stay on the version they use until you move them."));
+    expect(api.publish).toHaveBeenCalledWith(worldId, 8, "");
+    expect(again.document.querySelector("[data-version-context]")!.textContent).toContain("1 published version · Latest v1");
+    expect(again.document.querySelector("[data-world-version]")!.textContent).toContain("Version 1");
+    expect(again.document.querySelector("[data-section-heading]")!.textContent).toBe("Publish & versions");
   });
 
-  it("retries a failed cover attachment with the retained intent", async () => {
-    const { document, root, window } = editorFixture();
-    const saveWorldDraft = vi.fn().mockResolvedValue(savedResponse());
-    const setWorldCoverAsset = vi.fn()
-      .mockRejectedValueOnce(new WorldEditorApiError("network", "offline", null))
-      .mockResolvedValueOnce({ assetUrl: "/api/v1/assets/asset-1" });
-    mountWorldEditorPage(root, worldId, {
-      loadWorld: vi.fn().mockResolvedValue(world),
-      saveWorldDraft,
-      setWorldCoverAsset
-    });
+  it("puts suggested characters into the draft without saving it", async () => {
+    const { document, root } = editorFixture();
+    installDialogs(document);
+    const saveWorldDraft = vi.fn(), character = reviewedCharacter("generated", "Ines", { campaignUse: "supporting" });
+    const castApi = {
+      suggestCastPreview: vi.fn().mockResolvedValue({ seeds: [{ seedId: "one", name: "Ines", role: "Keeper", concept: "Keeps the lamps." }] }),
+      generateCharacterPreview: vi.fn().mockResolvedValue({ character })
+    };
+    mountWorldEditorPage(root, worldId, { loadWorld: vi.fn().mockResolvedValue(world), saveWorldDraft, castApi: castApi as never });
     await settle();
-    document.querySelector<HTMLButtonElement>('[data-section-target="assets"]')?.click();
-    const select = document.querySelector<HTMLInputElement>('[name="coverChoice"][value="select"]');
-    const assetId = document.querySelector<HTMLInputElement>('[name="coverAssetId"]');
-    if (!select || !assetId) throw new Error("Cover attachment controls are missing.");
-    select.checked = true;
-    select.dispatchEvent(new window.Event("change", { bubbles: true }));
-    assetId.value = "asset-1";
-    assetId.dispatchEvent(new window.Event("input", { bubbles: true }));
+    document.querySelector<HTMLElement>('[data-section-target="characters"]')!.click();
+    document.querySelector<HTMLElement>('[data-action="suggest-cast"]')!.click();
+    const press = (label: string) => [...document.querySelectorAll<HTMLElement>(".suggest-cast wa-button")].find((button) => button.textContent === label)!.click();
+    press("Suggest characters");
+    await vi.waitFor(() => expect(document.querySelector(".suggest-cast-row")).not.toBeNull());
+    expect(castApi.suggestCastPreview).toHaveBeenCalledWith({ content: draft, count: 5 }, expect.any(AbortSignal));
+    press("Write the selected characters");
+    await vi.waitFor(() => expect(document.querySelector(".suggest-cast-status")!.textContent).toContain("The characters are ready"));
+    press("Add to the draft");
 
-    document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
+    expect(document.querySelector(".suggest-cast")).toBeNull();
+    expect(document.querySelector('[data-roster-list="startsInStory"]')!.textContent).toContain("Ines");
+    expect(document.querySelector("[data-save-announcement]")!.textContent).toBe("1 character added to the draft. Save the draft to keep them.");
+    expect(document.querySelector("[data-editor-state]")!.textContent).toBe("Unsaved changes");
+    expect(saveWorldDraft).not.toHaveBeenCalled();
     await settle();
-
-    expect(document.querySelector<HTMLInputElement>('[name="coverChoice"][value="select"]')?.checked).toBe(true);
-    expect(document.querySelector<HTMLInputElement>('[name="coverAssetId"]')?.value).toBe("asset-1");
-    document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
-    await settle();
-
-    expect(saveWorldDraft).toHaveBeenCalledTimes(1);
-    expect(setWorldCoverAsset).toHaveBeenCalledTimes(2);
-    expect(setWorldCoverAsset).toHaveBeenNthCalledWith(1, worldId, "asset-1", expect.any(AbortSignal));
-    expect(setWorldCoverAsset).toHaveBeenNthCalledWith(2, worldId, "asset-1", expect.any(AbortSignal));
-    expect(document.querySelector('[data-save-announcement]')?.textContent).toContain("Cover updated");
+    expect((document.activeElement as HTMLElement).dataset.itemIndex).toBe(String(draft.playableCharacters.length));
   });
 
-  it("does not call the cover endpoint when the draft save fails", async () => {
-    const { document, root, window } = editorFixture();
-    const saveWorldDraft = vi.fn().mockRejectedValue(new WorldEditorApiError("network", "offline", null));
-    const setWorldCoverAsset = vi.fn();
+  it("can delete a world that was just renamed, and leaves without a question about unsaved changes", async () => {
+    const { document, root, window } = editorFixture(), navigate = vi.fn(), remove = vi.fn().mockResolvedValue(null);
+    installDialogs(document);
     mountWorldEditorPage(root, worldId, {
-      loadWorld: vi.fn().mockResolvedValue(world),
-      saveWorldDraft,
-      setWorldCoverAsset
+      loadWorld: vi.fn().mockResolvedValue(world), navigate, worldApi: { ...worldApi, remove, shares: vi.fn().mockResolvedValue([]), coverJob: vi.fn().mockResolvedValue(null) },
+      saveWorldDraft: vi.fn(async (_id: string, _revision: number, content: EditableWorldDraft) => savedResponse(content))
     });
     await settle();
-    document.querySelector<HTMLButtonElement>('[data-section-target="assets"]')?.click();
-    const select = document.querySelector<HTMLInputElement>('[name="coverChoice"][value="select"]');
-    const assetId = document.querySelector<HTMLInputElement>('[name="coverAssetId"]');
-    if (!select || !assetId) throw new Error("Cover attachment controls are missing.");
-    select.checked = true;
-    select.dispatchEvent(new window.Event("change", { bubbles: true }));
-    assetId.value = "asset-1";
-    assetId.dispatchEvent(new window.Event("input", { bubbles: true }));
-
-    document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
+    const title = document.querySelector<HTMLInputElement>('[name="world.title"]')!, rename = (value: string) => { title.value = value; title.dispatchEvent(new window.Event("input", { bubbles: true })); };
+    rename("The Quiet Observatory");
+    document.querySelector<HTMLElement>('[data-action="save-draft"]')!.click();
     await settle();
-
-    expect(saveWorldDraft).toHaveBeenCalledTimes(1);
-    expect(setWorldCoverAsset).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-save-announcement]')?.textContent).toContain("draft could not be saved");
-  });
-
-  it("reports a failed cover removal with removal-specific recovery copy", async () => {
-    const { document, root, window } = editorFixture();
-    mountWorldEditorPage(root, worldId, {
-      loadWorld: vi.fn().mockResolvedValue({ ...world, imageUrl: "/api/v1/assets/current" }),
-      saveWorldDraft: vi.fn().mockResolvedValue(savedResponse()),
-      setWorldCoverAsset: vi.fn().mockRejectedValue(new WorldEditorApiError("network", "offline", null))
-    });
-    await settle();
-    document.querySelector<HTMLButtonElement>('[data-section-target="assets"]')?.click();
-    const remove = document.querySelector<HTMLInputElement>('[name="coverChoice"][value="remove"]');
-    if (!remove) throw new Error("Remove cover choice is missing.");
-    remove.checked = true;
-    remove.dispatchEvent(new window.Event("change", { bubbles: true }));
-
-    document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
-    await settle();
-
-    expect(document.querySelector('[data-save-announcement]')?.textContent).toContain("cover was not removed");
-    expect(document.querySelector('[data-save-announcement]')?.textContent).not.toContain("retained asset");
-  });
-
-  it("keeps the cover by default and performs removal only after the draft save succeeds", async () => {
-    const first = editorFixture();
-    const keepSave = vi.fn().mockResolvedValue(savedResponse());
-    const keepCover = vi.fn();
-    mountWorldEditorPage(first.root, worldId, {
-      loadWorld: vi.fn().mockResolvedValue({ ...world, imageUrl: "/api/v1/assets/current" }),
-      saveWorldDraft: keepSave,
-      setWorldCoverAsset: keepCover
-    });
-    await settle();
-    const title = first.document.querySelector<HTMLInputElement>('[name="world.title"]');
-    if (!title) throw new Error("Title field missing.");
-    title.value = "Edited while keeping cover";
-    title.dispatchEvent(new first.window.Event("input", { bubbles: true }));
-    first.document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
-    await settle();
-    expect(keepSave).toHaveBeenCalledTimes(1);
-    expect(keepCover).not.toHaveBeenCalled();
-
-    const second = editorFixture();
-    const sequence: string[] = [];
-    const removeSave = vi.fn(async () => {
-      sequence.push("draft");
-      return savedResponse();
-    });
-    const removeCover = vi.fn(async () => {
-      sequence.push("cover");
-      return { assetUrl: "" };
-    });
-    mountWorldEditorPage(second.root, worldId, {
-      loadWorld: vi.fn().mockResolvedValue({ ...world, imageUrl: "/api/v1/assets/current" }),
-      saveWorldDraft: removeSave,
-      setWorldCoverAsset: removeCover
-    });
-    await settle();
-    second.document.querySelector<HTMLButtonElement>('[data-section-target="assets"]')?.click();
-    const remove = second.document.querySelector<HTMLInputElement>('[name="coverChoice"][value="remove"]');
-    if (!remove) throw new Error("Remove cover choice missing.");
-    remove.checked = true;
-    remove.dispatchEvent(new second.window.Event("change", { bubbles: true }));
-    expect(removeCover).not.toHaveBeenCalled();
-    second.document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
-    await settle();
-
-    expect(sequence).toEqual(["draft", "cover"]);
-    expect(removeCover).toHaveBeenCalledWith(worldId, null, expect.any(AbortSignal));
-    expect(second.document.querySelector('[data-save-announcement]')?.textContent).toContain("Cover updated");
+    expect(document.querySelector("h1")!.textContent).toBe("The Quiet Observatory");
+    rename("Not saved");
+    document.querySelector<HTMLElement>('[data-section-index] [data-section-target="publish"]')!.click();
+    document.querySelector<HTMLElement>('[data-action="delete-world"]')!.click();
+    const question = document.querySelector<HTMLElement>("dialog[open]")!, typed = question.querySelector<HTMLInputElement>("wa-input")!;
+    typed.value = "The Quiet Observatory";
+    typed.dispatchEvent(new window.Event("input", { bubbles: true }));
+    [...question.querySelectorAll<HTMLElement>("wa-button")].find((button) => button.textContent === "Delete world")!.click();
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith("/app/worlds"));
+    expect(remove).toHaveBeenCalledWith(worldId, "The Quiet Observatory");
+    const leaving = new window.Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(false);
   });
 
   it("edits root and world extras without exposing or mutating known schema fields", async () => {
@@ -1323,9 +1213,7 @@ describe("World Editor Overview page", () => {
 
     const assertInvalidAssociation = (control: HTMLTextAreaElement | HTMLInputElement) => {
       expect(control.getAttribute("aria-invalid")).toBe("true");
-      const describedBy = control.getAttribute("aria-describedby");
-      expect(describedBy).not.toBeNull();
-      expect(document.getElementById(describedBy!)?.textContent).not.toBe("");
+      expect(fieldError(control)).not.toBe("");
     };
 
     for (const selector of ["[data-root-extras-json]", "[data-world-extras-json]"]) {
@@ -1337,9 +1225,6 @@ describe("World Editor Overview page", () => {
     }
 
     document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-    for (const control of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-structured-field]")) {
-      expect(document.getElementById(control.getAttribute("aria-describedby") ?? "")).not.toBeNull();
-    }
     const profile = document.querySelector<HTMLTextAreaElement>('[name="structured.profile"]');
     if (!profile) throw new Error("Profile JSON field missing.");
     profile.value = "{";
@@ -1425,10 +1310,9 @@ describe("World Editor Overview page", () => {
     expect(saveWorldDraft).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(recovered);
     expect(recovered?.value).toBe('{"name":"Unapplied local name"}');
-    expect(document.getElementById(recovered?.getAttribute("aria-describedby") ?? "")?.textContent)
-      .toContain("Apply or discard");
+    expect(recovered?.getAttribute("hint")).toContain("Apply or discard");
 
-    document.querySelector<HTMLButtonElement>('[data-action="discard-advanced-json"]')?.click();
+    document.querySelector<HTMLButtonElement>('[data-record-detail] [data-action="discard-json"]')?.click();
     expect(document.querySelector<HTMLTextAreaElement>("[data-advanced-json]")?.value).toContain('"Western Dome"');
     const cleanUnload = new window.Event("beforeunload", { cancelable: true });
     window.dispatchEvent(cleanUnload);
@@ -1960,7 +1844,7 @@ describe("world editor roster lists", () => {
   }
 
   const names = (document: Document, list: string) =>
-    [...document.querySelectorAll(`[data-roster-list="${list}"] [data-collection-row] button`)].map((node) => node.textContent?.trim());
+    [...document.querySelectorAll(`[data-roster-list="${list}"] [data-collection-row] wa-button`)].map((node) => node.textContent?.trim());
 
   it("says what a character still needs next to its name, and nothing more for a name alone", async () => {
     const content = rosterDraft();
@@ -1972,7 +1856,7 @@ describe("world editor roster lists", () => {
     const rows = [...document.querySelectorAll('[data-roster-list="canStartAs"] [data-collection-row]')];
     const notes = rows.map((row) => row.querySelector(".world-roster-note")?.textContent);
     expect(notes).toEqual(["Needs expansion: personality, motivation", undefined]);
-    expect(rows[0]!.querySelector("button")!.getAttribute("aria-describedby")).toBe(rows[0]!.querySelector(".world-roster-note")!.id);
+    expect(rows[0]!.querySelector("wa-button")!.getAttribute("aria-describedby")).toBe(rows[0]!.querySelector(".world-roster-note")!.id);
     expect(names(document, "canStartAs")).toEqual(["Mira", "Bare Only a name so far"]);
   });
 
@@ -2005,8 +1889,7 @@ describe("world editor roster lists", () => {
     ] as const;
     for (const [list, option, preset, method] of cases) {
       const { document, handoff, navigate } = await mountRoster();
-      document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)?.click();
-      const offered = [...document.querySelectorAll(`[data-roster-menu="${list}"] [role="menuitem"]`)].map((node) => node.textContent);
+      const offered = [...document.querySelectorAll(`[data-roster-add="${list}"] wa-dropdown-item`)].map((node) => node.textContent);
       expect(offered).toEqual(["Blank character", "From a concept"]);
       addCharacter(document, list, option);
       expect(handoff.sessions.get("editor-handoff-1"), list).toMatchObject({ mode: "create", candidate: null, preset, method });
@@ -2030,9 +1913,6 @@ describe("world editor roster lists", () => {
   });
 
   const isOpen = (document: Document) => document.querySelector('details[data-roster-list="availableToStory"]')?.hasAttribute("open");
-  const addTrigger = (document: Document, list: string) =>
-    document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)!;
-
   it("opens the collapsed Available list when a search matches in it", async () => {
     const { document, window } = await mountRoster();
     expect(isOpen(document)).toBe(false);
@@ -2081,33 +1961,23 @@ describe("world editor roster lists", () => {
     }
   });
 
-  it("reflects the Add menu in aria-expanded and closes it on Escape, outside click and a failed handoff", async () => {
-    const { document, window } = await mountRoster();
-    expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("false");
-    addTrigger(document, "canStartAs").click();
-    expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("true");
-    addTrigger(document, "startsInStory").click();
-    expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("false");
-    expect(addTrigger(document, "startsInStory").getAttribute("aria-expanded")).toBe("true");
-    const escape = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" });
-    document.querySelector("[data-roster-menu]:not([hidden])")!.dispatchEvent(escape);
-    expect(openMenus(document)).toBe(0);
-    expect(addTrigger(document, "startsInStory").getAttribute("aria-expanded")).toBe("false");
-    addTrigger(document, "canStartAs").click();
-    document.querySelector<HTMLElement>("[data-collection-search]")!.click();
-    expect(openMenus(document)).toBe(0);
-    addTrigger(document, "canStartAs").click();
-    window.dispatchEvent(new window.Event("click"));
-    expect(openMenus(document)).toBe(0);
-  });
-
-  it("closes the Add menu when the handoff cannot begin", async () => {
-    const { document, handoff } = await mountRoster();
+  it("names every Add menu after its list and stays on the page when the handoff cannot begin", async () => {
+    const { document, handoff, navigate } = await mountRoster();
+    expect([...document.querySelectorAll("[data-roster-add] wa-button")].map((button) => button.getAttribute("aria-label")))
+      .toEqual(["Add to Can start as", "Add to Starts in the story", "Add to Available to the story"]);
     vi.mocked(handoff.store.create).mockImplementationOnce(() => { throw new Error("quota"); });
     addCharacter(document, "canStartAs", "blank");
-    expect(openMenus(document)).toBe(0);
-    expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("false");
+    expect(navigate).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("could not be opened");
+  });
+
+  it("gives the focus back to the selected character after the list is drawn again", async () => {
+    const { document } = await mountRoster();
+    document.querySelector<HTMLElement>('[data-roster-list="startsInStory"] [data-item-index="1"]')!.click();
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.isConnected).toBe(true);
+    expect(focused.closest<HTMLElement>("[data-roster-list]")!.dataset.rosterList).toBe("startsInStory");
+    expect(focused.getAttribute("aria-current")).toBe("true");
   });
 
   it("says No characters yet. only when the whole roster is empty", async () => {
@@ -2151,9 +2021,11 @@ describe("world editor roster lists", () => {
     expect(onlyThin.document.querySelector("[data-publish-blocker]")).toBeNull();
     expect(onlyThin.document.querySelectorAll("[data-publish-warning]")).toHaveLength(1);
     const storyOnly = await mountRoster({ ...rosterDraft(), playableCharacters: [rosterDraft().playableCharacters[3]!, rosterDraft().playableCharacters[4]!] } as EditableWorldDraft);
-    expect(storyOnly.document.querySelector("[data-publish-blocker]")?.textContent).toBe("Add a character to Can start as before publishing. Publish stays off until then. Add to Can start as");
+    expect(storyOnly.document.querySelector("[data-publish-blocker]")?.textContent).toBe("Add a character to Can start as before publishing. The world cannot be published until then. Add to Can start as");
+    const opened = vi.fn();
+    storyOnly.document.querySelector('[data-roster-add="canStartAs"] wa-button')!.addEventListener("click", opened);
     storyOnly.document.querySelector<HTMLButtonElement>('[data-action="add-can-start-as"]')?.click();
-    expect(storyOnly.document.querySelector<HTMLElement>('[data-roster-menu="canStartAs"]')?.hidden).toBe(false);
+    expect(opened).toHaveBeenCalledOnce();
     expect(storyOnly.document.querySelector("[data-publish-warning]")).toBeNull();
     const empty = await mountRoster({ ...rosterDraft(), playableCharacters: [] });
     expect(empty.document.querySelector("[data-publish-blocker]")?.textContent).toContain("Add a character to Can start as before publishing");

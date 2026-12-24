@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
 import { captureEvidence } from "./helpers/evidence.js";
 import { phoneNightly } from "../helpers/test-scope.js";
+import { tick } from "./helpers/controls.js";
 
 test.beforeEach(mockAuthoringSession);
 for (const width of [1280, 390]) test(`existing world character opens Review at ${width}px`, async ({ page }, info) => {
@@ -14,7 +15,7 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/characters/local`);
   await expect(page.locator("[data-character-review]")).toBeVisible();
   await expect(page.locator("[data-character-review]")).toContainText("story");
-  await expect(page.locator("[data-character-stage]:disabled")).toHaveCount(0);
+  await expect(page.locator("[data-character-stage][disabled]")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureEvidence(page, { path: info.outputPath(`review-${width}.png`), fullPage: true });
   // A name-only character is thin, not refused: Review shows the warning and no blocking error.
@@ -22,25 +23,25 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   await expect(page.locator('[data-character-review-error-path="candidate.profile.story.role"]')).toHaveCount(0);
   // Drive a real error-focus: clear the name in Identity, return to Review and try to accept.
   await page.locator('[data-character-stage="identity"]').click();
-  const nameField = page.locator('[name="candidate.name"]');
+  const nameField = page.locator(':is(input, textarea)[name="candidate.name"]');
   await nameField.fill("");
   await page.locator('[data-character-stage="review"]').click();
   await page.locator('[data-action="accept-character"]').click();
   await expect(nameField).toBeFocused();
   const visibility = await nameField.evaluate((control) => {
     const field = control.getBoundingClientRect();
-    const hint = control.parentElement!.querySelector(".character-field-hint")?.getBoundingClientRect();
-    const ledger = document.querySelector(".character-progress-ledger")!.getBoundingClientRect();
-    return { fieldTop: field.top, fieldBottom: field.bottom, hintBottom: hint?.bottom ?? field.bottom, ledgerTop: ledger.top, viewportHeight: innerHeight };
+    const whole = (control.getRootNode() as ShadowRoot).host.getBoundingClientRect();
+    const ledger = document.querySelector(".stage-actions")!.getBoundingClientRect();
+    return { fieldTop: field.top, fieldBottom: field.bottom, hintBottom: whole.bottom, ledgerTop: ledger.top, viewportHeight: innerHeight };
   });
   expect(visibility.fieldTop).toBeGreaterThanOrEqual(0);
   expect(visibility.fieldBottom).toBeLessThanOrEqual(visibility.ledgerTop);
   expect(visibility.hintBottom).toBeLessThanOrEqual(Math.min(visibility.ledgerTop, visibility.viewportHeight));
   await nameField.fill("Ilyra");
   await page.locator('[data-character-stage="story"]').click();
-  const role = page.locator('[name="candidate.profile.story.role"]');
+  const role = page.locator(':is(input, textarea)[name="candidate.profile.story.role"]');
   await expect(role).toHaveAttribute("placeholder", "e.g., Expedition leader and reluctant guide");
-  await expect(page.locator(".character-field-hint", { hasText: "Their current story function" })).toBeVisible();
+  await expect(page.getByText("Their current story function")).toBeVisible();
   await captureEvidence(page, { path: info.outputPath(`guidance-${width}.png`), fullPage: true });
   await role.fill("Guide");
   await page.locator('[data-character-stage="mechanics"]').click();
@@ -58,17 +59,17 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   await captureEvidence(page, { path: info.outputPath(`mechanics-${width}.png`), fullPage: true });
   await page.locator('[data-character-stage="identity"]').click();
   await expect(page.getByText("Can start as", { exact: true })).toBeVisible();
-  await page.getByLabel("Starts in the story").check();
+  await page.getByRole("radio", { name: "Starts in the story" }).click();
   await expect(page.getByText("Ticked by default in a new campaign")).toBeVisible();
-  await page.locator('[data-character-always-context]').check();
-  await page.getByLabel("Can start as").uncheck();
+  await tick(page.getByRole("checkbox", { name: "Always include in narrator context" }), true);
+  await tick(page.getByRole("checkbox", { name: "Can start as" }), false);
   await expect(page.locator('[data-character-stage="mechanics"]')).toBeHidden();
   await page.locator("summary", { hasText: "Technical details" }).click();
-  const id = page.locator('[name="candidate.id"]');
+  const id = page.locator(':is(input, textarea)[name="candidate.id"]');
   await id.scrollIntoViewIfNeeded();
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const idBox = await id.boundingBox();
-  const ledgerBox = await page.locator('.character-progress-ledger').boundingBox();
+  const ledgerBox = await page.locator('.stage-actions').boundingBox();
   expect(idBox!.y + idBox!.height).toBeLessThanOrEqual(ledgerBox!.y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureEvidence(page, { path: info.outputPath(`identity-${width}.png`) });
@@ -125,6 +126,6 @@ for (const width of [1280, 390]) test(`organize retained guidance at ${width}px`
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureEvidence(page, { path: info.outputPath(`organize-${width}.png`), fullPage: true });
   await page.getByRole('button', { name: 'Apply selected' }).click();
-  await expect(page.locator('[name="candidate.profile.story.role"]')).toHaveValue('Guide');
+  await expect(page.locator(':is(input, textarea)[name="candidate.profile.story.role"]')).toHaveValue('Guide');
   expect(errors).toEqual([]);
 });

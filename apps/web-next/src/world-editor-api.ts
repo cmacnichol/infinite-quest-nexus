@@ -16,18 +16,26 @@ export class WorldEditorApiError extends Error {
   readonly kind: WorldEditorApiErrorKind;
   readonly status: number | null;
   readonly details: unknown;
+  /** The server's short name for the problem. Empty when it gave none. */
+  readonly code: string;
+  /** How long the server wants to be left alone, when it refused because of too many requests. */
+  readonly retryAfterSeconds: number | null;
 
   constructor(
     kind: WorldEditorApiErrorKind,
     message: string,
     status: number | null,
-    details?: unknown
+    details?: unknown,
+    code = "",
+    retryAfterSeconds: number | null = null
   ) {
     super(message);
     this.name = "WorldEditorApiError";
     this.kind = kind;
     this.status = status;
     this.details = details;
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -91,7 +99,7 @@ function parseCoverAssetResponse(value: unknown): WorldCoverAssetResponse {
   return { assetUrl: value.assetUrl };
 }
 
-async function fetchJson(url: string, init: RequestInit): Promise<{ response: Response; value: unknown }> {
+export async function fetchJson(url: string, init: RequestInit): Promise<{ response: Response; value: unknown }> {
   let response: Response;
   try {
     response = await fetch(url, init);
@@ -104,9 +112,12 @@ async function fetchJson(url: string, init: RequestInit): Promise<{ response: Re
     );
   }
 
+  if (response.status === 204) return { response, value: null };
+  const text = await response.text();
   let value: unknown;
   try {
-    value = await response.json();
+    // Some successful answers, for example to a deletion, have no content.
+    value = text || !response.ok ? JSON.parse(text) : null;
   } catch {
     if (response.ok) {
       throw new WorldEditorApiError(
@@ -127,9 +138,11 @@ async function fetchJson(url: string, init: RequestInit): Promise<{ response: Re
         : "request_failed";
     throw new WorldEditorApiError(
       kind,
-      typeof body.message === "string" ? body.message : `Request failed with status ${response.status}.`,
+      typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : `Request failed with status ${response.status}.`,
       response.status,
-      body.details
+      body.details,
+      typeof body.code === "string" ? body.code : "",
+      Number(response.headers.get("Retry-After")) || null
     );
   }
 
@@ -182,11 +195,12 @@ export async function saveWorldDraft(
 export async function setWorldCoverAsset(
   worldId: string,
   assetId: string | null,
+  idempotencyKey: string,
   signal?: AbortSignal
 ): Promise<WorldCoverAssetResponse> {
   const { response, value } = await fetchJson(`/api/v1/worlds/${encodeURIComponent(worldId)}/cover-asset`, {
     method: "PUT",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({ assetId }),
     signal
   });

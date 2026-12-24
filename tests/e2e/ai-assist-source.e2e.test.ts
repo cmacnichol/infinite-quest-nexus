@@ -4,6 +4,7 @@ import { normalizeSourceDocument } from "../../packages/domain/src/source-author
 import { validateSourceCitation } from "../../packages/domain/src/source-authoring.js";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
+import { chooseOption, tick } from "./helpers/controls.js";
 
 test.beforeEach(mockAuthoringSession);
 
@@ -30,7 +31,7 @@ function authoringCapabilities(supportedKinds = ["world_concept", "story_source"
 async function openSource(page: import("@playwright/test").Page) {
   await page.route("**/api/v1/authoring/capabilities", route => route.fulfill({ contentType: "application/json", body: JSON.stringify(authoringCapabilities()) }));
   await page.goto(`${base}/app/worlds/new`);
-  await page.locator('[name="creationMethod"][value="source"]').check();
+  await page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="source"]').click();
 }
 
 test("source intake preserves a pasted chapter and renders the visible boundary at desktop and narrow widths", async ({ page }, testInfo) => {
@@ -38,12 +39,12 @@ test("source intake preserves a pasted chapter and renders the visible boundary 
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/v1/authoring/capabilities", route => route.fulfill({ contentType: "application/json", body: JSON.stringify(authoringCapabilities()) }));
   await page.goto(`${base}/app/worlds/new`);
-  await page.locator('[name="creationMethod"][value="source"]').check();
-  const source = page.locator("[data-source-text]");
+  await page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="source"]').click();
+  const source = page.locator("[data-source-text] textarea");
   await source.fill("Mara waits at the gate.\n\nThe harbor is silent.");
   await expect(source).toHaveValue(/Mara waits/);
   await expect(page.locator("[data-source-size]")).toContainText("bytes");
-  await expect(page.locator("[data-source-boundary] option")).toHaveCount(2);
+  await expect(page.locator("[data-source-boundary] wa-option")).toHaveCount(2);
   await expect(page.getByRole("heading", { name: "From story or chapter", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Extract source facts" })).toBeEnabled();
   if (evidenceEnabled) {
@@ -79,8 +80,8 @@ test("file double BOM, current boundary, and network retry-safe idempotency reac
   });
   await openSource(page);
   await page.locator("[data-source-file]").setInputFiles({ name: "chapter.txt", mimeType: "text/plain", buffer: Buffer.from("\ufeff\ufeffOne\r\n\r\nTwo", "utf8") });
-  await expect(page.locator("[data-source-text]")).toHaveValue("\ufeff\ufeffOne\n\nTwo");
-  await page.locator("[data-source-boundary]").selectOption("paragraph:0");
+  await expect(page.locator("[data-source-text] textarea")).toHaveValue("\ufeff\ufeffOne\n\nTwo");
+  await chooseOption(page.locator("[data-source-boundary]"), "paragraph:0");
   await page.getByRole("button", { name: "Extract source facts" }).click();
   await expect(page.locator("[data-source-intake-status]")).toHaveText("The source could not be submitted. Check the source and try again.");
   await expect(page.locator("body")).not.toContainText("private provider detail");
@@ -102,15 +103,15 @@ test("a lost submit response keeps the original request immutable and restores p
     return route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify(sourceJob(input)) });
   });
   await openSource(page);
-  await page.locator("[data-source-text]").fill("Original first.\n\nOriginal second.");
-  await page.locator("[data-source-boundary]").selectOption("paragraph:1");
+  await page.locator("[data-source-text] textarea").fill("Original first.\n\nOriginal second.");
+  await chooseOption(page.locator("[data-source-boundary]"), "paragraph:1");
   await page.getByRole("button", { name: "Extract source facts" }).click();
   await expect.poll(() => posted.length).toBe(1);
-  await page.locator("[data-source-text]").fill("Edited first.\n\nEdited second.");
-  await page.locator("[data-source-boundary]").selectOption("paragraph:0");
+  await page.locator("[data-source-text] textarea").fill("Edited first.\n\nEdited second.");
+  await chooseOption(page.locator("[data-source-boundary]"), "paragraph:0");
   releaseFirst();
   await expect(page.locator("[data-source-intake-status]")).toContainText("could not be submitted");
-  await page.locator("[data-source-text]").fill("");
+  await page.locator("[data-source-text] textarea").fill("");
   await expect(page.getByRole("button", { name: "Retry original source submission" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Start new proposal from edited source" })).toBeVisible();
   if (evidenceEnabled) {
@@ -120,15 +121,15 @@ test("a lost submit response keeps the original request immutable and restores p
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
   await captureEvidence(page, { path: testInfo.outputPath("source-submit-cleared-retry-narrow.png"), fullPage: true });
-  await page.locator("[data-source-text]").fill("Edited first.\n\nEdited second.");
-  await page.locator("[data-source-boundary]").selectOption("paragraph:0");
+  await page.locator("[data-source-text] textarea").fill("Edited first.\n\nEdited second.");
+  await chooseOption(page.locator("[data-source-boundary]"), "paragraph:0");
   await page.getByRole("button", { name: "Retry original source submission" }).click();
   await expect.poll(() => posted.length).toBe(2);
   expect(posted[1]).toEqual(posted[0]);
   await expect(page.getByRole("button", { name: "Start new proposal from edited source" })).toBeVisible();
   await page.getByRole("button", { name: "Start new proposal from edited source" }).click();
-  await expect(page.locator("[data-source-text]")).toHaveValue("Edited first.\n\nEdited second.");
-  await expect(page.locator("[data-source-boundary]")).toHaveValue("paragraph:0");
+  await expect(page.locator("[data-source-text] textarea")).toHaveValue("Edited first.\n\nEdited second.");
+  await expect(page.locator("[data-source-boundary]")).toHaveJSProperty("value", "paragraph:0");
   await expect(page.locator("[data-source-intake-status]")).toContainText("new durable proposal");
   if (evidenceEnabled) {
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -147,12 +148,12 @@ test("paragraph deletion replaces a stale source boundary before submission", as
   let received: Record<string, unknown> | null = null;
   await page.route("**/api/v1/authoring/source-jobs", route => { received = route.request().postDataJSON() as Record<string, unknown>; return route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify(sourceJob(received!)) }); });
   await openSource(page);
-  const text = page.locator("[data-source-text]");
+  const text = page.locator("[data-source-text] textarea");
   await text.fill("First paragraph.\n\nSecond paragraph.");
-  await page.locator("[data-source-boundary]").selectOption("paragraph:1");
+  await chooseOption(page.locator("[data-source-boundary]"), "paragraph:1");
   await text.fill("First paragraph.");
-  await expect(page.locator("[data-source-boundary]")).toHaveValue("paragraph:0");
-  await expect(page.locator("[data-source-boundary] option")).toHaveCount(1);
+  await expect(page.locator("[data-source-boundary]")).toHaveJSProperty("value", "paragraph:0");
+  await expect(page.locator("[data-source-boundary] wa-option")).toHaveCount(1);
   await page.getByRole("button", { name: "Extract source facts" }).click();
   await expect.poll(() => received).not.toBeNull();
   expect(received!.boundaryParagraphId).toBe("paragraph:0");
@@ -196,7 +197,7 @@ test("evidence review keeps same-name identities separate, joins supporting fact
   });
   await page.route("**/api/v1/authoring/jobs/source-job", route => { polls += 1; return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(authoringJobViewSchema.parse(view)) }); });
   await openSource(page);
-  await page.locator("[data-source-text]").fill(text);
+  await page.locator("[data-source-text] textarea").fill(text);
   await page.getByRole("button", { name: "Extract source facts" }).click();
   await expect(page.getByText("Extraction complete.")).toBeVisible();
   await expect(page.locator("[data-source-fact-id='inferred']")).toHaveCount(1);
@@ -211,18 +212,18 @@ test("evidence review keeps same-name identities separate, joins supporting fact
   await expect(page.getByText(`paragraph:0 (0–${sourceDocument.paragraphs[0]!.end}): Iris watches the gate.`)).toBeVisible();
   await page.locator("[data-identity-fact-id='iris-a']").click();
   await page.locator("[data-identity-fact-id='iris-support']").click();
-  await page.locator("[data-identity-join='iris-support']").selectOption("iris-a");
+  await chooseOption(page.locator("[data-identity-join='iris-support']"), "iris-a");
   await page.locator("[data-identity-fact-id='iris-b']").click();
   await expect(page.locator("[data-roster-representative]")).toHaveCount(2);
-  await page.locator("[data-identity-representative='iris-a']").selectOption("iris-support");
-  await page.locator("[data-roster-representative='iris-support']").check();
-  await page.locator("[data-fact-disposition='inferred']").selectOption("accepted");
-  await page.locator("[data-fact-disposition='rejected']").selectOption("rejected");
-  await page.locator("[data-fact-disposition='invented']").selectOption("uncertain");
+  await chooseOption(page.locator("[data-identity-representative='iris-a']"), "iris-support");
+  await tick(page.locator("[data-roster-representative='iris-support'] input"), true);
+  await chooseOption(page.locator("[data-fact-disposition='inferred']"), "accepted");
+  await chooseOption(page.locator("[data-fact-disposition='rejected']"), "rejected");
+  await chooseOption(page.locator("[data-fact-disposition='invented']"), "uncertain");
   await page.getByRole("button", { name: "Save fact selections" }).click();
   await expect.poll(() => reviews.length).toBe(1);
   expect(reviews[0]).toMatchObject({ acceptedFactIds: ["iris-a", "iris-support", "iris-b", "inferred"], rejectedFactIds: ["rejected"], uncertainFactIds: ["invented"], selectedCharacterFactIds: ["iris-support"], characterIdentityGroups: [{ representativeFactId: "iris-support", factIds: ["iris-a", "iris-support"] }, { representativeFactId: "iris-b", factIds: ["iris-b"] }] });
-  await page.locator("[data-roster-representative='iris-support']").uncheck();
+  await tick(page.locator("[data-roster-representative='iris-support'] input"), false);
   await page.getByRole("button", { name: "Save fact selections" }).click();
   await expect.poll(() => reviews.length).toBe(2);
   expect(reviews[1]!.selectedCharacterFactIds).toEqual([]);
@@ -241,11 +242,11 @@ test("manual facts remap request-local character identity to server IDs without 
     return route.fallback();
   });
   await page.route("**/api/v1/authoring/jobs/source-job", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(authoringJobViewSchema.parse(job)) }));
-  await openSource(page); await page.locator("[data-source-text]").fill("Gate."); await page.getByRole("button", { name: "Extract source facts" }).click();
+  await openSource(page); await page.locator("[data-source-text] textarea").fill("Gate."); await page.getByRole("button", { name: "Extract source facts" }).click();
   await page.getByRole("button", { name: "Add manual fact" }).click(); await expect(page.locator("[data-identity-fact-id]")).toHaveCount(0);
-  await page.locator("[name='manual.kind']").selectOption("character"); await page.locator("[name='manual.subject']").fill("Mara"); await page.locator("[name='manual.predicate']").fill("guards"); await page.locator("[name='manual.value']").fill("the gate"); await page.getByRole("button", { name: "Add manual fact" }).click();
-  await page.locator("[name='manual.kind']").selectOption("rule"); await page.locator("[name='manual.subject']").fill("Gate"); await page.locator("[name='manual.predicate']").fill("requires"); await page.locator("[name='manual.value']").fill("a key"); await page.getByRole("button", { name: "Add manual fact" }).click();
-  await page.locator("[data-identity-fact-id]").click(); await page.locator("[data-roster-representative]").check();
+  await chooseOption(page.locator("[name='manual.kind']"), "character"); await page.locator(":is(input, textarea)[name='manual.subject']").fill("Mara"); await page.locator(":is(input, textarea)[name='manual.predicate']").fill("guards"); await page.locator(":is(input, textarea)[name='manual.value']").fill("the gate"); await page.getByRole("button", { name: "Add manual fact" }).click();
+  await chooseOption(page.locator("[name='manual.kind']"), "rule"); await page.locator(":is(input, textarea)[name='manual.subject']").fill("Gate"); await page.locator(":is(input, textarea)[name='manual.predicate']").fill("requires"); await page.locator(":is(input, textarea)[name='manual.value']").fill("a key"); await page.getByRole("button", { name: "Add manual fact" }).click();
+  await page.locator("[data-identity-fact-id]").click(); await tick(page.locator("[data-roster-representative] input"), true);
   await page.getByRole("button", { name: "Save fact selections" }).click(); await expect.poll(() => reviews.length).toBe(1);
   const first = reviews[0]!; const firstManual = first.manualFacts as Array<Record<string, unknown>>; expect(firstManual).toHaveLength(2); expect(new Set(firstManual.map((fact) => fact.id)).size).toBe(2); expect(firstManual).toEqual(expect.arrayContaining([expect.objectContaining({ provenance: "manual", citations: [], kind: "character" }), expect.objectContaining({ provenance: "manual", citations: [], kind: "rule" })])); expect(first.acceptedFactIds).toEqual(expect.arrayContaining(firstManual.map((fact) => fact.id))); expect(first.selectedCharacterFactIds).toHaveLength(1);
   await page.getByRole("button", { name: "Save fact selections" }).click(); await expect.poll(() => reviews.length).toBe(2);
@@ -285,20 +286,20 @@ test("source query refresh and owner-list selection resume the same durable extr
     return route.fulfill({ contentType: "application/json", body: JSON.stringify(authoringJobViewSchema.parse(job)) });
   });
   await page.goto(`${base}/app/worlds/new?authoringJob=source-job`);
-  await expect(page.locator('[name="creationMethod"][value="source"]')).toBeChecked();
+  await expect(page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="source"]')).toBeChecked();
   await expect(page.getByText("Extraction is running; synthesis remains unavailable.")).toBeVisible();
   const beforePoll = reads;
   await expect.poll(() => reads).toBeGreaterThan(beforePoll);
   await page.reload();
-  await expect(page.locator('[name="creationMethod"][value="source"]')).toBeChecked();
+  await expect(page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="source"]')).toBeChecked();
   await expect(page.getByText("Extraction is running; synthesis remains unavailable.")).toBeVisible();
 
   await page.goto(`${base}/app/worlds/new`);
-  await page.locator('[name="creationMethod"][value="source"]').check();
+  await page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="source"]').click();
   await page.getByRole("button", { name: "Show saved proposals" }).click();
   await page.getByRole("button", { name: /source-job · running/ }).click();
   await expect(page).toHaveURL(/authoringJob=source-job/);
-  await expect(page.locator('[name="creationMethod"][value="source"]')).toBeChecked();
+  await expect(page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="source"]')).toBeChecked();
   await expect(page.getByText("chapter.txt", { exact: false }).first()).toBeVisible();
 });
 
@@ -354,7 +355,7 @@ test("a paused source capability still resumes and saves fact review while synth
   await page.route("**/api/v1/authoring/source-jobs/source-job/synthesis", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "source_authoring_disabled" }) }));
   await page.route("**/api/v1/authoring/jobs/source-job", route => route.fulfill({ contentType: "application/json", body: JSON.stringify(authoringJobViewSchema.parse(job)) }));
   await page.goto(`${base}/app/worlds/new?authoringJob=source-job`);
-  await expect(page.locator('[name="creationMethod"][value="source"]')).toBeDisabled();
+  await expect(page.locator('wa-radio-group[name="creationMethod"] wa-radio[value="source"]')).toBeDisabled();
   await expect(page.getByText("Extraction complete.")).toBeVisible();
   await page.getByRole("button", { name: "Save fact selections" }).click();
   await expect.poll(() => reviews).toBe(1);
@@ -394,16 +395,16 @@ test("a source-review 409 preserves focused local work until explicit compare an
   });
   await page.route("**/api/v1/authoring/jobs/source-job", route => { reads += 1; return route.fulfill({ contentType: "application/json", body: JSON.stringify(authoringJobViewSchema.parse(job)) }); });
   await page.goto(`${base}/app/worlds/new?authoringJob=source-job`);
-  await page.locator("[data-fact-disposition='gate']").selectOption("rejected");
-  await page.locator("[data-fact-disposition='tower']").selectOption("accepted");
-  const manual = page.locator("[name='manual.subject']");
+  await chooseOption(page.locator("[data-fact-disposition='gate']"), "rejected");
+  await chooseOption(page.locator("[data-fact-disposition='tower']"), "accepted");
+  const manual = page.locator(":is(input, textarea)[name='manual.subject']");
   await manual.fill("Mar"); await manual.focus();
   const before = reads; await expect.poll(() => reads).toBeGreaterThan(before);
   await expect(manual).toHaveValue("Mar");
   await expect(manual).toBeFocused();
   await page.getByRole("button", { name: "Save fact selections" }).click();
   await expect(page.locator("[data-source-review-conflict]")).toBeVisible();
-  await expect(page.locator("[data-fact-disposition='gate']")).toHaveValue("rejected");
+  await expect(page.locator("[data-fact-disposition='gate']")).toHaveJSProperty("value", "rejected");
   await page.getByRole("button", { name: "Compare server review" }).click();
   await expect(page.locator("[data-source-review-comparison]")).toContainText("Server revision 2");
   await expect(page.locator("[data-source-review-comparison]")).toContainText("Your review uses revision 1");
@@ -480,7 +481,7 @@ test("source synthesis requires explicit adoption, preserves edits through polls
   expect(legacyWorldWrites).toBe(0); expect(applyBodies).toHaveLength(0);
   await expect(page.getByRole("button", { name: "Review available results" })).toBeVisible();
   await page.getByRole("button", { name: "Review available results" }).click();
-  const title = page.locator('[name="world.title"]'); const genre = page.locator('[name="world.genre"]');
+  const title = page.locator(':is(input, textarea)[name="world.title"]'); const genre = page.locator(':is(input, textarea)[name="world.genre"]');
   await expect(genre).toHaveValue("");
   const readsBeforeEditing = synthesisReads;
   await title.fill("Reviewed Harbor"); await genre.fill("Coastal fantasy");

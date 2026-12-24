@@ -9,6 +9,7 @@ import type {
 } from "../../apps/web-next/src/character-workspace-session.js";
 import { WORLD_EDITOR_FIELDS } from "../../packages/client-core/src/characters/profile-fields.js";
 import { mountCharacterWorkspacePage } from "../../apps/web-next/src/character-workspace-page.js";
+import { installDialogs, pressEscape } from "../helpers/dialogs.js";
 
 const draft = () => ({
   schemaVersion: 5,
@@ -68,12 +69,7 @@ function fixture() {
   window.HTMLElement.prototype.focus = function focus() {
     Object.defineProperty(document, "activeElement", { configurable: true, value: this });
   };
-  window.HTMLTextAreaElement.prototype.setSelectionRange = function setSelectionRange(start: number, end: number) {
-    Object.defineProperties(this, {
-      selectionStart: { configurable: true, writable: true, value: start },
-      selectionEnd: { configurable: true, writable: true, value: end }
-    });
-  };
+  installDialogs(document as unknown as Document);
   return { document, window, root };
 }
 
@@ -98,10 +94,17 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function key(window: Window, value: string, shiftKey = false): Event {
-  const event = new window.Event("keydown", { bubbles: true, cancelable: true });
-  Object.defineProperties(event, { key: { value }, shiftKey: { value: shiftKey } });
-  return event;
+/** Picks how the character is made. */
+function chooseMethod(document: Document, window: Window, method: "manual" | "ai"): void {
+  choose(document, window, '[name="characterMethod"]', method);
+}
+
+/** Picks a radio button. */
+function choose(document: Document, window: Window, selector: string, value: string): void {
+  const group = document.querySelector<HTMLInputElement>(`wa-radio-group${selector}`)!;
+  expect(group.querySelector(`wa-radio[value="${value}"]`)).not.toBeNull();
+  group.value = value;
+  group.dispatchEvent(new window.Event("change", { bubbles: true }));
 }
 
 describe("Character Workspace page", () => {
@@ -118,12 +121,8 @@ describe("Character Workspace page", () => {
         const name = descriptor.path === "name" ? "candidate.name" : `candidate.profile.${descriptor.path}`;
         const control = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!;
         expect(control, name).not.toBeNull();
-        const hint = control.parentElement!.querySelector<HTMLElement>("small.character-field-hint")!;
-        const error = control.parentElement!.querySelector<HTMLElement>("small.character-field-error")!;
-        expect(control.placeholder, name).toBe(descriptor.world!.placeholder);
-        expect(hint?.textContent, name).toBe(descriptor.world!.title);
-        expect(hint?.id, name).toBeTruthy();
-        expect(control.getAttribute("aria-describedby"), name).toBe(`${hint.id} ${error.id}`);
+        expect(control.getAttribute("placeholder"), name).toBe(descriptor.world!.placeholder);
+        expect(control.getAttribute("hint"), name).toBe(descriptor.world!.title);
       }
     }
   });
@@ -142,27 +141,25 @@ describe("Character Workspace page", () => {
     expect(placement.textContent).toContain("Available to the story");
     expect(placement.textContent).not.toMatch(/main character|Character use/iu);
     const canStartAs = () => document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
-    const radio = (value: string) => document.querySelector<HTMLInputElement>(`[data-character-story][value="${value}"]`)!;
+    const story = () => document.querySelector<HTMLInputElement>("[data-character-story]")!.value;
+    const noStoryDisabled = () => document.querySelector('[data-character-story] wa-radio[value="none"]')!.hasAttribute("disabled");
     const notes = () => document.querySelector("[data-character-placement-notes]")!.textContent;
-    const choose = (value: string) => {
-      for (const option of document.querySelectorAll<HTMLInputElement>("[data-character-story]")) option.checked = option.value === value;
-      radio(value).dispatchEvent(new window.Event("change", { bubbles: true }));
-    };
+    const place = (value: string) => choose(document, window as unknown as Window, "[data-character-story]", value);
     // A Playable character is in Can start as only; it cannot leave its last list.
     expect(canStartAs().checked).toBe(true);
-    expect(radio("none").checked).toBe(true);
-    expect(radio("none").disabled).toBe(false);
+    expect(story()).toBe("none");
+    expect(noStoryDisabled()).toBe(false);
     expect(canStartAs().disabled).toBe(true);
     expect(notes()).toBe("");
-    choose("starts");
+    place("starts");
     expect(notes()).toBe("Ticked by default in a new campaign's starting cast.");
     expect(canStartAs().disabled).toBe(false);
-    expect(radio("none").disabled).toBe(false);
-    choose("available");
+    expect(noStoryDisabled()).toBe(false);
+    place("available");
     expect(notes()).toBe("Offered, unticked, in a new campaign's starting cast.");
     canStartAs().checked = false; canStartAs().dispatchEvent(new window.Event("change", { bubbles: true }));
     expect(notes()).toContain("No longer offered as a Starting Character. Its mechanics are kept but hidden.");
-    expect(radio("none").disabled).toBe(true);
+    expect(noStoryDisabled()).toBe(true);
     expect(document.querySelector('[data-character-stage="mechanics"]')?.hasAttribute("hidden")).toBe(true);
     // The supporting flag stays editable once the character is in the story.
     const context = document.querySelector<HTMLInputElement>("[data-character-always-context]")!;
@@ -179,7 +176,7 @@ describe("Character Workspace page", () => {
     click(document, '[data-character-stage="identity"]');
     const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
     expect(canStartAs.checked).toBe(true);
-    expect(document.querySelector<HTMLInputElement>('[data-character-story][value="available"]')!.checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>("[data-character-story]")!.value).toBe("available");
     canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
     canStartAs.checked = true; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
     click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
@@ -193,7 +190,7 @@ describe("Character Workspace page", () => {
     click(document, '[data-character-stage="identity"]');
     const box = () => document.querySelector<HTMLInputElement>("[data-character-point-of-view-eligible]")!;
     const toggle = () => { box().checked = !box().checked; box().dispatchEvent(new window.Event("change", { bubbles: true })); };
-    expect(box().closest("label")!.textContent!.trim()).toBe("Available as point of view");
+    expect(box().textContent).toBe("Available as point of view");
     expect(box().checked).toBe(false);
     toggle(); toggle();
     click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
@@ -207,11 +204,7 @@ describe("Character Workspace page", () => {
     click(document, '[data-character-stage="identity"]');
     const box = () => document.querySelector<HTMLInputElement>("[data-character-point-of-view-eligible]")!;
     expect(box().checked).toBe(true);
-    const choose = (value: string) => {
-      for (const option of document.querySelectorAll<HTMLInputElement>("[data-character-story]")) option.checked = option.value === value;
-      document.querySelector<HTMLInputElement>(`[data-character-story][value="${value}"]`)!.dispatchEvent(new window.Event("change", { bubbles: true }));
-    };
-    choose("available");
+    choose(document, window as unknown as Window, "[data-character-story]", "available");
     const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
     canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
     expect(box().checked).toBe(false);
@@ -228,8 +221,7 @@ describe("Character Workspace page", () => {
     const box = () => document.querySelector<HTMLInputElement>("[data-character-point-of-view-eligible]")!;
     const toggle = () => { box().checked = !box().checked; box().dispatchEvent(new window.Event("change", { bubbles: true })); };
     toggle(); toggle();
-    for (const option of document.querySelectorAll<HTMLInputElement>("[data-character-story]")) option.checked = option.value === "available";
-    document.querySelector<HTMLInputElement>('[data-character-story][value="available"]')!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    choose(document, window as unknown as Window, "[data-character-story]", "available");
     const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
     canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
     expect(box().checked).toBe(false);
@@ -277,9 +269,9 @@ describe("Character Workspace page", () => {
     const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(), readClipboardText: async () => "A guide",
       generateCharacterPreview: () => new Promise(() => {}),
       loadGenerationProgress: async () => ({ status: "processing", phase: "generating", progressPercent: 20, message: "Working" }) });
-    click(document, '[data-action="paste-character-prompt"]'); await settle();
+    click(document, '[data-action="paste-prompt"]'); await settle();
     click(document, '[data-action="generate-character"]');
-    click(document, '[data-action="paste-character-prompt"]'); await settle();
+    click(document, '[data-action="paste-prompt"]'); await settle();
     expect(document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')?.disabled).toBe(true);
     mounted.dispose();
   });
@@ -289,9 +281,9 @@ describe("Character Workspace page", () => {
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(), readClipboardText: async () => "A guide",
       generateCharacterPreview: async () => ({ character: generatedCharacter }),
       loadGenerationProgress: async () => ({ status: "completed", phase: "completed", progressPercent: 100, message: "Ready" }) });
-    expect(document.querySelector<HTMLInputElement>('[value="ai"]')?.checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('[name="characterMethod"]')?.value).toBe("ai");
     expect(document.querySelector<HTMLElement>('[data-character-ai-prompt]')?.hidden).toBe(false);
-    click(document, '[data-action="paste-character-prompt"]'); await settle();
+    click(document, '[data-action="paste-prompt"]'); await settle();
     click(document, '[data-action="generate-character"]'); await settle();
     const review = document.querySelector('[data-character-review]');
     expect(review?.textContent).toContain("The Glass Reader");
@@ -307,16 +299,15 @@ describe("Character Workspace page", () => {
     expect(document.querySelector('[name="candidate.id"]')?.closest('details')).not.toBeNull();
   });
 
-  it("enables generation after paste and disables it after empty paste", async () => {
+  it("enables generation once the pasted text has words", async () => {
     const { document, window, root } = fixture();
-    const readClipboardText = vi.fn().mockResolvedValueOnce("A quiet guide").mockResolvedValueOnce("   ");
+    const readClipboardText = vi.fn().mockResolvedValueOnce("   ").mockResolvedValueOnce("A quiet guide");
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(), readClipboardText });
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true; ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    click(document, '[data-action="paste-character-prompt"]'); await settle();
-    expect(document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')?.disabled).toBe(false);
-    click(document, '[data-action="paste-character-prompt"]'); await settle();
+    chooseMethod(document, window as unknown as Window, "ai");
+    click(document, '[data-action="paste-prompt"]'); await settle();
     expect(document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')?.disabled).toBe(true);
+    click(document, '[data-action="paste-prompt"]'); await settle();
+    expect(document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')?.disabled).toBe(false);
   });
 
   it("removes selected mechanics while preserving the other collection and original", () => {
@@ -324,8 +315,8 @@ describe("Character Workspace page", () => {
     const sessionStore = store(session(generatedCharacter));
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate: vi.fn() });
     click(document, '[data-character-stage="mechanics"]');
-    expect(document.querySelector('[data-mechanics-table="rpgStats"] button[aria-label^="Remove"]')).not.toBeNull();
-    click(document, '[data-mechanics-table="rpgStats"] button[aria-label^="Remove"]');
+    expect(document.querySelector('[data-mechanics-table="rpgStats"] wa-button[aria-label^="Remove"]')).not.toBeNull();
+    click(document, '[data-mechanics-table="rpgStats"] wa-button[aria-label^="Remove"]');
     click(document, '[data-action="continue-character"]'); click(document, '[data-action="accept-character"]');
     expect(sessionStore.complete.mock.calls[0]?.[2].candidate.rpgStats).toEqual([]);
     expect(sessionStore.complete.mock.calls[0]?.[2].candidate.defaultTriggers).toEqual(generatedCharacter.defaultTriggers);
@@ -341,16 +332,14 @@ describe("Character Workspace page", () => {
     expect(root.textContent).toContain("No world data was changed");
   });
 
-  it("renders six semantic stages, completed stage text, and exactly two compact method radios", () => {
+  it("renders six semantic stages, completed stage text, and two method choices", () => {
     const { document, window, root } = fixture();
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store() });
     expect([...document.querySelectorAll("[data-character-stage]")].map((item) => item.getAttribute("data-character-stage")))
       .toEqual(["method", "identity", "story", "appearance", "mechanics", "review"]);
-    expect(document.querySelectorAll('.character-method-control input[type="radio"][name="characterMethod"]')).toHaveLength(2);
+    expect([...document.querySelectorAll('wa-radio-group[name="characterMethod"] wa-radio')].map((item) => item.textContent)).toEqual(["Manual", "AI-assisted"]);
     expect(document.querySelector('[data-character-stage="method"]')?.getAttribute("aria-current")).toBe("step");
-    const manual = document.querySelector<HTMLInputElement>('[value="manual"]')!;
-    manual.checked = true;
-    manual.dispatchEvent(new window.Event("change", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "manual");
     click(document, '[data-action="continue-character"]');
     expect(document.querySelector('[data-character-stage="method"] [data-stage-completion]')?.textContent).toBe("Completed: ");
   });
@@ -363,16 +352,14 @@ describe("Character Workspace page", () => {
       loadGenerationProgress: vi.fn().mockResolvedValue({ status: "completed", phase: "completed", progressPercent: 100, message: "Ready" }),
       confirmGeneratedReplacement: () => true, generationPollIntervalMs: 1
     });
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    input(document, window, '[data-character-prompt="compact"]', "Create a reflective cartographer.");
+    chooseMethod(document, window as unknown as Window, "ai");
+    input(document, window, '[data-prompt="compact"]', "Create a reflective cartographer.");
     expect(generate).not.toHaveBeenCalled();
-    click(document, '[data-action="expand-character-prompt"]');
-    expect(document.querySelector<HTMLTextAreaElement>('[data-character-prompt="expanded"]')?.value).toContain("cartographer");
-    input(document, window, '[data-character-prompt="expanded"]', "Create a patient cartographer.");
-    expect(document.querySelector<HTMLTextAreaElement>('[data-character-prompt="compact"]')?.value).toContain("patient");
-    click(document, '[data-action="close-character-prompt"]');
+    click(document, '[data-action="expand-prompt"]');
+    expect(document.querySelector<HTMLTextAreaElement>('[data-prompt="expanded"]')?.value).toContain("cartographer");
+    input(document, window, '[data-prompt="expanded"]', "Create a patient cartographer.");
+    expect(document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]')?.value).toContain("patient");
+    document.querySelector<HTMLElement>('[data-prompt="expanded"]')!.closest("dialog")!.close();
     click(document, '[data-action="generate-character"]');
     await settle();
     expect(generate).toHaveBeenCalledTimes(1);
@@ -394,27 +381,49 @@ describe("Character Workspace page", () => {
       generationPollIntervalMs: 1
     });
     click(document, '[data-character-stage="method"]');
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    input(document, window, '[data-character-prompt="compact"]', "Create a guide");
+    chooseMethod(document, window as unknown as Window, "ai");
+    input(document, window, '[data-prompt="compact"]', "Create a guide");
     click(document, '[data-action="generate-character"]');
     expect(confirm).not.toHaveBeenCalled();
     resolve({ character: { ...generatedCharacter, name: "Replacement Hero" } });
     await settle();
     expect(confirm).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(root.textContent).toContain("The generated character was not used."));
     click(document, '[data-action="continue-character"]');
     expect(document.querySelector<HTMLInputElement>('[name="candidate.name"]')?.value ?? "").toBe("Ilyra Venn");
+  });
+
+  it("keeps a finished character while the question about replacing is open", async () => {
+    vi.useFakeTimers();
+    try {
+      const { document, window, root } = fixture(), preview = deferred<{ character: PlayableCharacter }>(), answer = deferred<boolean>(), late = deferred<never>();
+      const finished = { status: "completed", phase: "completed", progressPercent: 100, message: "Ready" };
+      mountCharacterWorkspacePage(root, "opaque-key", {
+        sessionStore: store(session(generatedCharacter)), generateCharacterPreview: vi.fn(() => preview.promise), confirmGeneratedReplacement: () => answer.promise,
+        loadGenerationProgress: vi.fn().mockReturnValue(late.promise), generationPollIntervalMs: 1, generationCompletionTimeoutMs: 5
+      });
+      click(document, '[data-character-stage="method"]');
+      chooseMethod(document, window as unknown as Window, "ai");
+      input(document, window, '[data-prompt="compact"]', "Create a guide");
+      click(document, '[data-action="generate-character"]');
+      preview.resolve({ character: { ...generatedCharacter, name: "Replacement Hero" } });
+      await vi.advanceTimersByTimeAsync(1);
+      // The last progress answer comes in after the character itself.
+      late.resolve(finished as never);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(root.textContent).not.toContain("its preview did not arrive");
+      answer.resolve(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(document.querySelector("[data-character-review]")!.textContent).toContain("Replacement Hero");
+    } finally { vi.useRealTimers(); }
   });
 
   it("focuses the exact invalid field and keeps the generated ID read-only", () => {
     const { document, window, root } = fixture();
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store() });
-    const manual = document.querySelector<HTMLInputElement>('[value="manual"]')!;
-    manual.checked = true;
-    manual.dispatchEvent(new window.Event("change", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "manual");
     click(document, '[data-action="continue-character"]');
-    expect(document.querySelector<HTMLInputElement>('[name="candidate.id"]')?.readOnly).toBe(true);
+    expect(document.querySelector<HTMLInputElement & { readonly: boolean }>('[name="candidate.id"]')?.readonly).toBe(true);
     click(document, '[data-action="continue-character"]');
     const name = document.querySelector<HTMLInputElement>('[name="candidate.name"]');
     expect(document.activeElement).toBe(name);
@@ -431,20 +440,14 @@ describe("Character Workspace page", () => {
       sessionStore: store(), generateCharacterPreview: generate,
       loadGenerationProgress: vi.fn().mockResolvedValue({ status: "processing", phase: "generating", progressPercent: 35, message: "Generating" })
     });
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    input(document, window, '[data-character-prompt="compact"]', "Create one");
+    chooseMethod(document, window as unknown as Window, "ai");
+    input(document, window, '[data-prompt="compact"]', "Create one");
     click(document, '[data-action="generate-character"]');
-    const manual = document.querySelector<HTMLInputElement>('[value="manual"]')!;
-    manual.checked = true;
-    manual.dispatchEvent(new window.Event("change", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "manual");
     pending.resolve({ character: generatedCharacter });
     await settle();
     expect(root.textContent).not.toContain("Ilyra Venn");
-    manual.checked = false;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "ai");
     expect(document.querySelector<HTMLButtonElement>('[data-action="cancel-character-generation"]')?.hidden).toBe(true);
     expect(document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')?.disabled).toBe(false);
 
@@ -454,10 +457,8 @@ describe("Character Workspace page", () => {
       sessionStore: store(), generateCharacterPreview: vi.fn(() => leavingPreview.promise),
       loadGenerationProgress: vi.fn().mockResolvedValue({ status: "processing", phase: "generating", progressPercent: 35, message: "Generating" })
     });
-    const leavingAi = leaving.document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    leavingAi.checked = true;
-    leavingAi.dispatchEvent(new leaving.window.Event("change", { bubbles: true }));
-    input(leaving.document, leaving.window as unknown as Window, '[data-character-prompt="compact"]', "Create two");
+    chooseMethod(leaving.document, leaving.window as unknown as Window, "ai");
+    input(leaving.document, leaving.window as unknown as Window, '[data-prompt="compact"]', "Create two");
     click(leaving.document, '[data-action="generate-character"]');
     click(leaving.document, '[data-action="continue-character"]');
     leavingPreview.resolve({ character: generatedCharacter });
@@ -475,13 +476,11 @@ describe("Character Workspace page", () => {
       .mockResolvedValueOnce({ character: { ...generatedCharacter, name: "Second Hero" } });
     const progress = vi.fn().mockResolvedValue({ status: "completed", phase: "completed", progressPercent: 100, message: "Ready" });
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(), generateCharacterPreview: generate, loadGenerationProgress: progress, confirmGeneratedReplacement: () => true, generationPollIntervalMs: 1 });
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    input(document, window, '[data-character-prompt="compact"]', "Create one");
+    chooseMethod(document, window as unknown as Window, "ai");
+    input(document, window, '[data-prompt="compact"]', "Create one");
     click(document, '[data-action="generate-character"]');
     click(document, '[data-action="cancel-character-generation"]');
-    input(document, window, '[data-character-prompt="compact"]', "Create two");
+    input(document, window, '[data-prompt="compact"]', "Create two");
     click(document, '[data-action="generate-character"]');
     await settle();
     resolveFirst({ character: generatedCharacter });
@@ -492,26 +491,25 @@ describe("Character Workspace page", () => {
     expect(root.textContent).not.toContain("Ilyra Venn");
   });
 
-  it("preserves clipboard focus/selection and traps dialog focus through Escape", async () => {
+  it("keeps the focus in the prompt while copying, and closes its larger window on Escape", async () => {
     const { document, window, root } = fixture();
     const write = vi.fn().mockResolvedValue(undefined);
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(), writeClipboardText: write, readClipboardText: vi.fn().mockResolvedValue("Pasted idea") });
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    const compact = document.querySelector<HTMLTextAreaElement>('[data-character-prompt="compact"]')!;
-    input(document, window, '[data-character-prompt="compact"]', "Copy this idea");
-    compact.focus(); compact.setSelectionRange(2, 7);
-    click(document, '[data-action="copy-character-prompt"]');
+    chooseMethod(document, window as unknown as Window, "ai");
+    const compact = document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]')!;
+    input(document, window, '[data-prompt="compact"]', "Copy this idea");
+    compact.focus();
+    click(document, '[data-action="copy-prompt"]');
     await settle();
     expect(document.activeElement).toBe(compact);
-    expect([compact.selectionStart, compact.selectionEnd]).toEqual([2, 7]);
-    const expand = document.querySelector<HTMLButtonElement>('[data-action="expand-character-prompt"]')!;
+    expect(write).toHaveBeenCalledWith("Copy this idea");
+    const expand = document.querySelector<HTMLButtonElement>('[data-action="expand-prompt"]')!;
     expand.focus(); expand.click();
-    const dialog = document.querySelector<HTMLElement>(".character-prompt-dialog")!;
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    dialog.dispatchEvent(key(window, "Escape"));
-    expect(dialog.hasAttribute("open")).toBe(false);
+    const expanded = document.querySelector<HTMLElement>('[data-prompt="expanded"]')!, dialog = expanded.closest("dialog")!;
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(expanded);
+    pressEscape(dialog);
+    expect(dialog.open).toBe(false);
     expect(document.activeElement).toBe(expand);
   });
 
@@ -540,10 +538,8 @@ describe("Character Workspace page", () => {
       generationPollIntervalMs: 1,
       generationCompletionTimeoutMs: 5
     });
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    input(document, window, '[data-character-prompt="compact"]', "Create one");
+    chooseMethod(document, window as unknown as Window, "ai");
+    input(document, window, '[data-prompt="compact"]', "Create one");
     click(document, '[data-action="generate-character"]');
     await vi.advanceTimersByTimeAsync(1);
     await settle();
@@ -577,10 +573,8 @@ describe("Character Workspace page", () => {
       sessionStore: store(), generateCharacterPreview: generate, loadGenerationProgress: progress,
       confirmGeneratedReplacement: () => true, generationPollIntervalMs: 1
     });
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
-    input(document, window, '[data-character-prompt="compact"]', "Keep this prompt");
+    chooseMethod(document, window as unknown as Window, "ai");
+    input(document, window, '[data-prompt="compact"]', "Keep this prompt");
     click(document, '[data-action="generate-character"]');
     await settle();
     expect(previewSignal?.aborted).toBe(true);
@@ -588,7 +582,7 @@ describe("Character Workspace page", () => {
     expect(root.textContent).toContain("Character generation failed. Review the prompt and retry.");
     expect(root.textContent).not.toContain("Provider secret detail");
     expect(root.querySelector("img")).toBeNull();
-    expect(document.querySelector<HTMLTextAreaElement>('[data-character-prompt="compact"]')?.value).toBe("Keep this prompt");
+    expect(document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]')?.value).toBe("Keep this prompt");
     expect(document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')?.disabled).toBe(false);
     expect(document.querySelector<HTMLButtonElement>('[data-action="cancel-character-generation"]')?.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(10);
@@ -597,73 +591,6 @@ describe("Character Workspace page", () => {
     await settle();
     expect(root.textContent).not.toContain("Too Late");
     vi.useRealTimers();
-  });
-
-  it("uses native dialog methods and keeps the fallback dialog outside inert background subtrees", () => {
-    const nativeFixture = fixture();
-    const showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute("open", ""); });
-    const close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute("open"); });
-    mountCharacterWorkspacePage(nativeFixture.root, "opaque-key", { sessionStore: store() });
-    const nativeDialog = nativeFixture.document.querySelector<HTMLDialogElement>(".character-prompt-dialog")!;
-    const dialogPrototype = Object.getPrototypeOf(nativeDialog) as object;
-    Object.defineProperties(dialogPrototype, {
-      showModal: { configurable: true, value: showModal },
-      close: { configurable: true, value: close }
-    });
-    const nativeAi = nativeFixture.document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    nativeAi.checked = true;
-    nativeAi.dispatchEvent(new nativeFixture.window.Event("change", { bubbles: true }));
-    click(nativeFixture.document, '[data-action="expand-character-prompt"]');
-    expect(showModal).toHaveBeenCalledTimes(1);
-    click(nativeFixture.document, '[data-action="close-character-prompt"]');
-    expect(close).toHaveBeenCalledTimes(1);
-    delete (dialogPrototype as { showModal?: unknown }).showModal;
-    delete (dialogPrototype as { close?: unknown }).close;
-
-    const fallback = fixture();
-    const mounted = mountCharacterWorkspacePage(fallback.root, "opaque-key", { sessionStore: store() });
-    const fallbackDialog = fallback.document.querySelector<HTMLDialogElement>(".character-prompt-dialog")!;
-    Object.defineProperties(fallbackDialog, {
-      showModal: { configurable: true, value: undefined },
-      close: { configurable: true, value: undefined }
-    });
-    const setAttribute = vi.spyOn(fallbackDialog, "setAttribute");
-    const removeAttribute = vi.spyOn(fallbackDialog, "removeAttribute");
-    const fallbackAi = fallback.document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    fallbackAi.checked = true;
-    fallbackAi.dispatchEvent(new fallback.window.Event("change", { bubbles: true }));
-    const workspace = fallback.document.querySelector<HTMLElement>(".character-workspace")!;
-    const preservedBackground = fallback.document.querySelector<HTMLElement>(".character-command-row")!;
-    preservedBackground.setAttribute("inert", "preserved");
-    const expand = fallback.document.querySelector<HTMLButtonElement>('[data-action="expand-character-prompt"]')!;
-    expand.dispatchEvent(new fallback.window.Event("click", { bubbles: true, cancelable: true }));
-    const expanded = fallback.document.querySelector<HTMLTextAreaElement>('[data-character-prompt="expanded"]')!;
-    const background = fallback.document.querySelector<HTMLButtonElement>('[data-character-stage="identity"]')!;
-    expect([...function * ancestors(element: Element) {
-      for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) yield ancestor;
-    }(fallbackDialog)].some((ancestor) => ancestor.hasAttribute("inert"))).toBe(false);
-    expect(background.closest<HTMLElement>("[inert]")).not.toBeNull();
-    expect(workspace.hasAttribute("inert")).toBe(true);
-    expect(setAttribute).toHaveBeenCalledWith("open", "");
-    expect(removeAttribute).not.toHaveBeenCalledWith("open");
-    expect(fallbackDialog.hasAttribute("open")).toBe(true);
-    expect(fallback.document.activeElement).toBe(expanded);
-    background.focus();
-    background.dispatchEvent(new fallback.window.Event("focusin", { bubbles: true }));
-    expect(fallback.document.activeElement).toBe(expanded);
-    const blockedBackgroundClick = new fallback.window.Event("click", { bubbles: true, cancelable: true });
-    background.dispatchEvent(blockedBackgroundClick);
-    expect(blockedBackgroundClick.defaultPrevented).toBe(true);
-    expect(fallbackDialog.hasAttribute("open")).toBe(true);
-    click(fallback.document, '[data-action="close-character-prompt"]');
-    expect(background.closest<HTMLElement>("[inert]")).toBeNull();
-    expect(workspace.hasAttribute("inert")).toBe(false);
-    expect(preservedBackground.getAttribute("inert")).toBe("preserved");
-    click(fallback.document, '[data-action="expand-character-prompt"]');
-    mounted.dispose();
-    expect(background.closest<HTMLElement>("[inert]")).toBeNull();
-    expect(workspace.hasAttribute("inert")).toBe(false);
-    expect(preservedBackground.getAttribute("inert")).toBe("preserved");
   });
 
   it("excludes the edited candidate from duplicate roster validation", () => {
@@ -686,11 +613,10 @@ describe("Character Workspace page", () => {
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(overfull) });
     click(document, '[data-character-stage="mechanics"]');
     click(document, '[data-action="continue-character"]');
-    const target = document.querySelector<HTMLInputElement>('[data-mechanics-table="rpgStats"] input');
-    const error = document.querySelector<HTMLElement>('[data-field-error="candidate.rpgStats"]');
+    const target = document.querySelector<HTMLInputElement>('[data-mechanics-table="rpgStats"] wa-input');
+    const error = document.querySelector<HTMLElement>('[data-mechanics-error="candidate.rpgStats"]');
     expect(document.activeElement).toBe(target);
-    expect(target?.getAttribute("aria-invalid")).toBe("true");
-    expect(target?.getAttribute("aria-describedby")).toBe(error?.id);
+    expect(error?.getAttribute("role")).toBe("alert");
     expect(error?.textContent).toContain("cannot contain more than");
   });
 
@@ -750,9 +676,8 @@ describe("Character Workspace page", () => {
     const navigate = vi.fn();
     const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate });
     click(document, '[data-character-stage="method"]');
-    const ai = document.querySelector<HTMLInputElement>('[value="ai"]')!;
-    ai.checked = true;
-    ai.dispatchEvent(new window.Event("change", { bubbles: true }));
+    chooseMethod(document, window as unknown as Window, "ai");
+    const detachedPrompt = document.querySelector<HTMLTextAreaElement>('[data-prompt="expanded"]')!;
     click(document, '[data-action="continue-character"]');
     input(document, window, '[name="candidate.name"]', "Changed");
     const detachedName = document.querySelector<HTMLInputElement>('[name="candidate.name"]')!;
@@ -768,7 +693,6 @@ describe("Character Workspace page", () => {
     mounted.dispose();
     detachedName.value = "Cannot resurrect dirty state";
     detachedName.dispatchEvent(new window.Event("input", { bubbles: true }));
-    const detachedPrompt = document.querySelector<HTMLTextAreaElement>('[data-character-prompt="expanded"]')!;
     detachedPrompt.value = "Cannot resurrect through root input";
     detachedPrompt.dispatchEvent(new window.Event("input", { bubbles: true }));
     const afterDispose = new window.Event("beforeunload", { cancelable: true });
@@ -813,8 +737,7 @@ describe("durable character recovery", () => {
       click(document, '[data-action="review-character-job"]');
       click(document, '[data-character-stage="identity"]');
       input(document, window, '[name="candidate.name"]', "Edited name");
-      const starts = document.querySelector<HTMLInputElement>('[data-character-story][value="starts"]')!;
-      starts.checked = true; starts.dispatchEvent(new window.Event("change", { bubbles: true }));
+      choose(document, window as unknown as Window, "[data-character-story]", "starts");
       const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
       canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
       expect(root.textContent).toContain("Saved proposals remain available. Supporting generation uses a local preview.");
@@ -896,7 +819,7 @@ it.each([false, true])("P27-F4 character list reaches page two with an unrelated
   const more = document.querySelector<HTMLButtonElement>('[data-action="more-character-jobs"]'); expect(more).not.toBeNull(); expect(more!.hidden).toBe(false);
   more!.click();
   await vi.waitFor(() => expect(root.textContent).toContain(authoringJobLabel(job)));
-  const proposal = document.querySelector<HTMLElement>(missing ? "[data-recovery-list] button" : "[data-character-jobs] a")!;
+  const proposal = document.querySelector<HTMLElement>(missing ? "[data-character-jobs] wa-button" : "[data-character-jobs] a")!;
   expect(proposal.textContent).toBe(authoringJobLabel(job)); expect(proposal.textContent).not.toContain(job.id); expect(proposal.title).toBe(job.id);
   expect(list).toHaveBeenLastCalledWith("characters-page-two", expect.any(AbortSignal)); expect(more!.hidden).toBe(true);
   expect(root.textContent).not.toContain("other-world"); mounted.dispose();
@@ -916,10 +839,10 @@ it.each([false, true])("deletes only the confirmed character proposal after a re
     } as never
   });
   if (!missing) click(document, '[data-action="list-character-jobs"]');
-  await vi.waitFor(() => expect(root.querySelectorAll(".proposal-delete")).toHaveLength(2));
-  const confirm = () => { click(document, "li .proposal-delete"); click(document, ".proposal-confirm .proposal-delete"); };
-  click(document, "li .proposal-delete");
-  click(document, ".proposal-confirm button");
+  await vi.waitFor(() => expect(root.querySelectorAll("[data-delete-proposal]")).toHaveLength(2));
+  const confirm = () => { click(document, "[data-delete-proposal]"); click(document, ".proposal-confirm wa-button:last-child"); };
+  click(document, "[data-delete-proposal]");
+  click(document, ".proposal-confirm wa-button");
   expect(discard).not.toHaveBeenCalled();
   confirm();
   await vi.waitFor(() => expect(root.textContent).toContain("Refresh the list before deleting"));
@@ -927,7 +850,7 @@ it.each([false, true])("deletes only the confirmed character proposal after a re
   expect(root.textContent).toContain("· failed ·");
   job.revision = 5;
   click(document, '[data-action="list-character-jobs"]');
-  await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>(".proposal-delete")!.disabled).toBe(false));
+  await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>("[data-delete-proposal]")!.disabled).toBe(false));
   confirm();
   await vi.waitFor(() => expect(root.textContent).toContain("Proposal deleted."));
   expect(discard).toHaveBeenLastCalledWith("old", { expectedRevision: 5 }, expect.any(AbortSignal));
@@ -943,7 +866,7 @@ it("organizes the current unsaved candidate and invalidates stale results on edi
   const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session(generatedCharacter)), organizeCharacter });
   click(document, '[data-character-stage="story"]');
   input(document, window as unknown as Window, '[name="candidate.profile.story.role"]', "Unsaved role");
-  click(document, '[data-organize-panel] button');
+  click(document, '[data-organize-panel] wa-button');
   expect(organizeCharacter.mock.calls[0]![0]).toBe("world-1");
   expect((organizeCharacter.mock.calls[0]![1] as any).character.profile.story.role).toBe("Unsaved role");
   const signal = organizeCharacter.mock.calls[0]![2] as AbortSignal;
@@ -961,7 +884,7 @@ it("offers Organize notes with AI… even without retained guidance", () => {
   const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session({ ...generatedCharacter, characterText: "" })), organizeCharacter: vi.fn() });
   click(document, '[data-character-stage="story"]');
   expect(document.querySelector('[data-character-source]')).toBeNull();
-  expect(document.querySelector('[data-organize-panel] button')?.textContent).toBe("Organize notes with AI…");
+  expect(document.querySelector('[data-organize-panel] wa-button')?.textContent).toBe("Organize notes with AI…");
   mounted.dispose();
 });
 

@@ -12,6 +12,10 @@ export interface WorldSummary {
   status: "draft" | "active" | "archived";
   imageUrl: string;
   campaignCount: number;
+  updatedAt: string;
+  /** The newest published version. Null for a world that was never published. */
+  latestVersionId: string | null;
+  latestVersionNumber: number | null;
   latestPreview: WorldPreview | null;
   draftPreview: WorldPreview | null;
 }
@@ -65,6 +69,9 @@ export function parseWorldListResponse(value: unknown): WorldListResponse {
       status: status as WorldSummary["status"],
       imageUrl: readText(entry.imageUrl),
       campaignCount: Number(campaignCount),
+      updatedAt: readText(entry.updatedAt),
+      latestVersionId: readText(entry.latestVersionId) || null,
+      latestVersionNumber: Number.isInteger(entry.latestVersionNumber) ? Number(entry.latestVersionNumber) : null,
       latestPreview: optionalPreview(entry.latestPreview),
       draftPreview: optionalPreview(entry.draftPreview)
     };
@@ -78,14 +85,16 @@ export function worldDescription(world: WorldSummary): string {
   return readText(preview?.premise) || readText(preview?.backgroundStory) || "Description not available.";
 }
 
-export function filterWorlds(worlds: WorldSummary[], query: string): WorldSummary[] {
+export type WorldFilter = "current" | WorldSummary["status"];
+
+/** The worlds of one kind that match a search. Archived worlds are only shown when they are asked for. */
+export function filterWorlds(worlds: readonly WorldSummary[], query: string, show: WorldFilter = "current", sort: "updated" | "title" = "updated"): WorldSummary[] {
   const normalizedQuery = query.trim().toLocaleLowerCase();
+  const byTitle = (left: WorldSummary, right: WorldSummary) => left.title.localeCompare(right.title, undefined, { sensitivity: "base", numeric: true });
   return worlds
-    .filter((world) => world.status !== "archived")
-    .filter((world) => {
-      if (!normalizedQuery) return true;
-      return `${world.title} ${worldDescription(world)}`.toLocaleLowerCase().includes(normalizedQuery);
-    });
+    .filter((world) => show === "current" ? world.status !== "archived" : world.status === show)
+    .filter((world) => `${world.title} ${worldDescription(world)}`.toLocaleLowerCase().includes(normalizedQuery))
+    .toSorted((left, right) => sort === "title" ? byTitle(left, right) : (Date.parse(right.updatedAt) || 0) - (Date.parse(left.updatedAt) || 0));
 }
 
 export function safeArtworkUrl(candidate: string, origin: string): string {

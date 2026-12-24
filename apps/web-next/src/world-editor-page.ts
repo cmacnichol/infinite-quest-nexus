@@ -1,3 +1,4 @@
+import "./worlds/world-editor.css";
 import {
   addPreset,
   duplicateNameMessage,
@@ -9,8 +10,8 @@ import {
   worldPublishIssues,
   type WorldRosterList
 } from "@infinite-quest/client-core";
-import type { PlayableCharacter } from "@infinite-quest/contracts";
-import { createWorldCharacterPhotos } from "@infinite-quest/client-web";
+import type { PlayableCharacter, WorldContent } from "@infinite-quest/contracts";
+import { createNexusApiClient, createNoopSessionPort, createWorldCharacterPhotos, type NexusApiClient } from "@infinite-quest/client-web";
 import { characterAvatar } from "./characters/character-avatar.js";
 import { createPhotoControl, type CharacterPhotoControl } from "./characters/photo-control.js";
 import { renderInfiniteWorldsOriginal } from "../../shared-ui/world/infinite-worlds-original.js";
@@ -21,12 +22,20 @@ import { reviewedCharacterParent } from "./authoring-character-parent";
 import {
   loadWorld as loadWorldRequest,
   saveWorldDraft as saveWorldDraftRequest,
-  setWorldCoverAsset as setWorldCoverAssetRequest,
-  createWorldShareLink as createWorldShareLinkRequest,
   WorldEditorApiError,
-  type WorldCoverAssetResponse,
   type WorldDraftSaveResponse
 } from "./world-editor-api";
+import { confirmAction } from "./ui/confirm-dialog.js";
+import { CONTROL_SELECTOR, FIELD_SELECTOR, createButton, createField, focusWhenReady, setFieldError, type ButtonControl, type ButtonKind, type FieldControl } from "./ui/controls.js";
+import { mountMenu, type MenuHandle } from "./ui/menu.js";
+import { convertibleEntities, openEntityConversion } from "./worlds/convert-entities.js";
+import { createJsonEditor } from "./worlds/json-editor.js";
+import { openCastSuggestions } from "./worlds/suggest-cast.js";
+import { worldApi as worldRequests, type WorldApi } from "./worlds/world-api.js";
+import { mountWorldCover, type WorldCover } from "./worlds/world-cover.js";
+import { reloadOnReturn } from "./navigation/leave.js";
+import { mountWorldPublishing } from "./worlds/world-publishing.js";
+import { openImageLibrary } from "./characters/image-library.js";
 import {
   collectionItemSummary,
   mergeStructuredFields,
@@ -87,19 +96,11 @@ export interface WorldEditorPageDependencies {
     draft: EditableWorldDraft,
     signal?: AbortSignal
   ) => Promise<WorldDraftSaveResponse>;
-  setWorldCoverAsset?: (
-    worldId: string,
-    assetId: string | null,
-    signal?: AbortSignal
-  ) => Promise<WorldCoverAssetResponse>;
-  createWorldShareLink?: (
-    worldId: string,
-    worldVersionId: string,
-    signal?: AbortSignal
-  ) => Promise<Readonly<{ id: string; token: string; expiresAt: string }>>;
+  worldApi?: WorldApi;
+  castApi?: Pick<NexusApiClient["worlds"], "suggestCastPreview" | "generateCharacterPreview">;
   copyUnsavedDraft?: (serializedDraft: string) => Promise<void>;
   downloadUnsavedDraft?: (serializedDraft: string, filename: string) => void;
-  confirmReload?: () => boolean;
+  confirmReload?: () => boolean | Promise<boolean>;
   creationStatusSearch?: string;
   navigate?: (path: string) => void;
   characterSessionStore?: CharacterWorkspaceSessionStore;
@@ -108,8 +109,9 @@ export interface WorldEditorPageDependencies {
 }
 
 type OverviewField = "title" | "genre" | "tone" | "premise" | "backgroundStory" | "firstAction" | "rules";
-type EditorSection = "overview" | "characters" | "canon" | "mechanics" | "assets";
-type CoverChoice = "keep" | "remove" | "select";
+type EditorSection = "overview" | "characters" | "canon" | "mechanics" | "assets" | "publish";
+/** A section that edits lists of the draft. */
+type ListSection = Exclude<EditorSection, "overview" | "publish">;
 
 interface CollectionSpec {
   collection: DraftCollectionName;
@@ -141,8 +143,19 @@ const SECTION_LABELS: Record<EditorSection, string> = {
   characters: "Characters",
   canon: "Canon",
   mechanics: "Mechanics",
-  assets: "Assets"
+  assets: "Assets",
+  publish: "Publish & versions"
 };
+
+const SECTION_DESCRIPTIONS: Record<Exclude<EditorSection, "overview">, string> = {
+  characters: "Shape playable identities, narrative guidance, profiles, stats, and trackers.",
+  canon: "Maintain the people, places, and relationships that define this world.",
+  mechanics: "Set stats, trackers, triggers, and world defaults without mixing mechanics into narration.",
+  assets: "Choose the world's cover and manage its retained assets.",
+  publish: "Make a version that campaigns can start from, and manage the versions there are."
+};
+
+const APPLY_JSON_FIRST = "Apply or discard JSON changes before saving.";
 
 const ROSTER_LISTS: readonly { list: WorldRosterList; label: string }[] = [
   { list: "canStartAs", label: "Can start as" },
@@ -160,7 +173,7 @@ const COLLECTIONS: Record<DraftCollectionName, CollectionSpec> = {
   assets: { collection: "assets", label: "Assets", singular: "asset", kind: "asset" }
 };
 
-const SECTION_COLLECTIONS: Record<Exclude<EditorSection, "overview">, DraftCollectionName[]> = {
+const SECTION_COLLECTIONS: Record<ListSection, DraftCollectionName[]> = {
   characters: ["playableCharacters"],
   canon: ["entities", "relationships"],
   mechanics: ["rpgStats", "defaultTriggers", "eventTriggers"],
@@ -219,24 +232,6 @@ function requiredElement<T extends Element>(root: ParentNode, selector: string):
   return element;
 }
 
-function overviewFieldsMarkup(): string {
-  return fieldDefinitions.map((field) => {
-    const id = `world-${field.name}`;
-    const control = field.kind === "input"
-      ? `<input id="${id}" name="world.${field.name}" type="text" disabled />`
-      : `<textarea id="${id}" name="world.${field.name}" rows="${field.rows}" disabled></textarea>`;
-    const errorId = `${id}-error`;
-    const associatedControl = control.replace(" disabled", ` aria-describedby="${errorId}" disabled`);
-    return `<label class="editor-field editor-field-${field.name}" for="${id}"><span>${field.label}</span>${associatedControl}<small id="${errorId}" class="field-error" data-overview-error="${field.name}"></small></label>`;
-  }).join("");
-}
-
-function sectionIndexMarkup(): string {
-  return (Object.keys(SECTION_LABELS) as EditorSection[]).map((section) =>
-    `<button type="button" data-section-target="${section}"${section === "overview" ? ' aria-current="page"' : ""}>${SECTION_LABELS[section]}</button>`
-  ).join("");
-}
-
 const editorMarkup = `
   <main id="main-content" class="editor-main" data-page="world-editor" aria-busy="true">
     <section class="editor-command-row" aria-labelledby="editor-title">
@@ -250,48 +245,29 @@ const editorMarkup = `
       </div>
     </section>
     <div class="editor-workspace">
-      <nav class="editor-section-index" data-section-index aria-label="World editor sections">${sectionIndexMarkup()}</nav>
+      <nav class="editor-section-index" data-section-index aria-label="World editor sections"></nav>
       <div class="editor-canvas">
         <section id="overview" class="overview-editor" data-editor-section="overview" aria-labelledby="overview-heading">
           <header><h2 id="overview-heading">Overview</h2><p>Set the world’s identity and the opening frame the Story Engine can build from.</p></header>
           <div class="editor-load-state" data-load-state></div>
-          <form class="overview-form" novalidate>${overviewFieldsMarkup()}</form>
+          <form class="overview-form" novalidate></form>
           <div class="overview-extras">
             <details class="advanced-json" data-original-file hidden></details>
-            <details class="advanced-json">
-              <summary>Unknown world properties</summary>
-              <textarea rows="10" data-world-extras-json data-json-editor-key="world-extras" data-json-shape="object" aria-label="Unknown world properties JSON" aria-describedby="world-extras-json-error"></textarea>
-              <div class="advanced-json-actions">
-                <button type="button" data-action="apply-world-extras-json" data-json-editor-key="world-extras">Apply JSON</button>
-                <button type="button" data-action="discard-json" data-json-editor-key="world-extras">Discard changes</button>
-              </div>
-              <p id="world-extras-json-error" class="field-error" data-json-error="world-extras"></p>
-            </details>
-            <details class="advanced-json">
-              <summary>Unknown root draft properties</summary>
-              <textarea rows="10" data-root-extras-json data-json-editor-key="root-extras" data-json-shape="object" aria-label="Unknown root draft properties JSON" aria-describedby="root-extras-json-error"></textarea>
-              <div class="advanced-json-actions">
-                <button type="button" data-action="apply-root-extras-json" data-json-editor-key="root-extras">Apply JSON</button>
-                <button type="button" data-action="discard-json" data-json-editor-key="root-extras">Discard changes</button>
-              </div>
-              <p id="root-extras-json-error" class="field-error" data-json-error="root-extras"></p>
-            </details>
           </div>
         </section>
         <section class="overview-editor collection-section" data-editor-section="characters" hidden aria-labelledby="collection-section-heading">
           <header><h2 id="collection-section-heading" data-section-heading>Characters</h2><p data-section-description></p></header>
+          <div data-section-extra></div>
           <div data-section-content></div>
         </section>
-        <p class="save-announcement" data-save-announcement aria-live="assertive"></p>
         <div data-conflict-host></div>
       </div>
     </div>
     <section class="draft-ledger" data-draft-ledger aria-label="Draft ledger">
+      <p class="save-announcement" data-save-announcement aria-live="assertive"></p>
       <div class="draft-ledger-summary">
         <span data-editor-state data-ledger-state aria-live="polite">Loading world editor…</span><span data-ledger-revision>Revision —</span>
         <span data-ledger-readiness>Readiness —</span><span data-ledger-warnings>Warnings —</span>
-        <button type="button" data-action="toggle-ledger" aria-expanded="false" aria-controls="draft-ledger-details">Draft details</button>
-        <div class="editor-save-cell"><button type="button" data-action="save-draft" disabled>Save draft</button></div>
       </div>
       <div id="draft-ledger-details" class="draft-ledger-details" hidden></div>
     </section>
@@ -328,7 +304,7 @@ function creationHandoffMessage(search: string): string {
   if (cover === "none") return "World created. You can continue editing its draft.";
   if (cover === "pending") return "World created. Cover generation is continuing in the background.";
   if (cover === "completed") return "World created. Its cover is ready.";
-  if (cover === "recovery") return "World created. Its cover still needs attention; retry it from Assets.";
+  if (cover === "recovery") return "World created. Its cover still needs attention. Try again in Assets.";
   return "";
 }
 
@@ -353,10 +329,11 @@ export function mountWorldEditorPage(
   const form = requiredElement<HTMLFormElement>(root, ".overview-form");
   const overviewSection = requiredElement<HTMLElement>(root, '[data-editor-section="overview"]');
   const collectionSection = requiredElement<HTMLElement>(root, ".collection-section");
+  const sectionExtra = requiredElement<HTMLElement>(root, "[data-section-extra]");
   const sectionContent = requiredElement<HTMLElement>(root, "[data-section-content]");
   const sectionHeading = requiredElement<HTMLElement>(root, "[data-section-heading]");
   const sectionDescription = requiredElement<HTMLElement>(root, "[data-section-description]");
-  const saveButton = requiredElement<HTMLButtonElement>(root, '[data-action="save-draft"]');
+  const sectionIndex = requiredElement<HTMLElement>(root, "[data-section-index]");
   const editorState = requiredElement<HTMLElement>(root, "[data-editor-state]");
   const loadState = requiredElement<HTMLElement>(root, "[data-load-state]");
   const announcement = requiredElement<HTMLElement>(root, "[data-save-announcement]");
@@ -368,20 +345,36 @@ export function mountWorldEditorPage(
   const ledgerReadiness = requiredElement<HTMLElement>(root, "[data-ledger-readiness]");
   const ledgerWarnings = requiredElement<HTMLElement>(root, "[data-ledger-warnings]");
   const ledgerDetails = requiredElement<HTMLElement>(root, "#draft-ledger-details");
-  const ledgerToggle = requiredElement<HTMLButtonElement>(root, '[data-action="toggle-ledger"]');
+  const ledgerToggle = button("toggle-ledger", "Draft details", "quiet"), saveButton = button("save-draft", "Save draft", "primary");
+  ledgerToggle.setAttribute("aria-expanded", "false");
+  saveButton.disabled = true;
+  requiredElement<HTMLElement>(root, ".draft-ledger-summary").append(ledgerToggle, saveButton);
+  for (const section of Object.keys(SECTION_LABELS) as EditorSection[]) {
+    const open = createButton(document, SECTION_LABELS[section], { kind: "quiet" });
+    open.dataset.sectionTarget = section;
+    if (section === "overview") open.setAttribute("aria-current", "page");
+    sectionIndex.append(open);
+  }
+  for (const { name, label, rows } of fieldDefinitions) {
+    const field = createField(document, label, { ...(rows ? { rows } : {}), disabled: true });
+    field.className = `editor-field editor-field-${name}`;
+    field.setAttribute("name", `world.${name}`);
+    form.append(field);
+  }
 
   const loadWorld = dependencies.loadWorld ?? loadWorldRequest;
   const saveWorldDraft = dependencies.saveWorldDraft ?? saveWorldDraftRequest;
-  const setWorldCoverAsset = dependencies.setWorldCoverAsset ?? setWorldCoverAssetRequest;
+  const worldApi = dependencies.worldApi ?? worldRequests;
+  const castApi = () => dependencies.castApi ?? createNexusApiClient({ basePath: "/api/v1", session: createNoopSessionPort() }).worlds;
   const copyUnsavedDraft = dependencies.copyUnsavedDraft ?? (async (serializedDraft: string) => {
     if (!pageView.navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
     await pageView.navigator.clipboard.writeText(serializedDraft);
   });
   const downloadUnsavedDraft = dependencies.downloadUnsavedDraft ?? ((serializedDraft: string, filename: string) =>
     downloadDraft(document, serializedDraft, filename));
-  const confirmReload = dependencies.confirmReload ?? (() => pageView.confirm(
-    "Reload the authoritative draft? Your unsaved changes will be discarded."
-  ));
+  const confirmReload = dependencies.confirmReload ?? (() => confirmAction(document, {
+    title: "Reload the saved draft?", message: "Your unsaved changes will be discarded.", confirm: "Reload", kind: "danger"
+  }));
   const navigate = dependencies.navigate ?? ((path: string) => pageView.location.assign(path));
   let defaultCharacterSessionStore: CharacterWorkspaceSessionStore | null = null;
   if (!dependencies.characterSessionStore) {
@@ -402,22 +395,17 @@ export function mountWorldEditorPage(
   }
   const characterHandoffPointerStore = dependencies.characterHandoffPointerStore ?? defaultCharacterHandoffPointerStore;
   const characterWorkflowIdFactory = dependencies.characterWorkflowIdFactory ?? (() => crypto.randomUUID());
-  const creationMessage = creationHandoffMessage(
+  let creationMessage = creationHandoffMessage(
     dependencies.creationStatusSearch ?? pageView.location?.search ?? ""
   );
 
   let state: WorldEditorState | null = null;
   let authoritativeStatus: WorldAggregate["status"] | null = null;
-  let currentCoverUrl = "";
+  let cover: WorldCover | null = null;
   let activeSection: EditorSection = "overview";
   let activeCollection: DraftCollectionName = "playableCharacters";
-  let openRosterMenu: WorldRosterList | null = null;
+  const rosterMenus = new Map<WorldRosterList, MenuHandle>();
   let rosterAvailableOpen = false;
-  let coverChoice: CoverChoice = "keep";
-  let coverAssetId = "";
-  let coverChanged = false;
-  let coverRetryOnly = false;
-  let coverSaving = false;
   let disposed = false;
   let loadController: AbortController | null = null;
   let saveController: AbortController | null = null;
@@ -490,7 +478,7 @@ export function mountWorldEditorPage(
       renderCollectionResults(count, list, COLLECTIONS.playableCharacters, items, selected, searches.get("playableCharacters") ?? "");
     }
     const shown = items[selected] as { id?: unknown } | undefined;
-    const advanced = sectionContent.querySelector<HTMLTextAreaElement>("[data-advanced-json]");
+    const advanced = sectionContent.querySelector<FieldControl>("[data-advanced-json]");
     if (shown?.id === characterId && advanced && !pendingJsonInputs.has(advanced.dataset.jsonEditorKey ?? "")) {
       advanced.value = serializeAdvancedJson(shown);
     }
@@ -562,53 +550,52 @@ export function mountWorldEditorPage(
     }
   }
 
-  function overviewFields(): Array<HTMLInputElement | HTMLTextAreaElement> {
-    return fieldDefinitions.flatMap((field) => {
-      const control = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="world.${field.name}"]`);
-      return control ? [control] : [];
-    });
-  }
+  const overviewField = (name: OverviewField): FieldControl => form.querySelector<FieldControl>(`[name="world.${name}"]`)!;
 
-  function jsonControl(key: string): HTMLTextAreaElement | null {
-    return [...root.querySelectorAll<HTMLTextAreaElement>("textarea[data-json-editor-key]")]
+  function jsonControl(key: string): FieldControl | null {
+    return [...root.querySelectorAll<FieldControl>("[data-json-shape][data-json-editor-key]")]
       .find((control) => control.dataset.jsonEditorKey === key) ?? null;
   }
 
-  function jsonError(key: string): HTMLElement | null {
-    return [...root.querySelectorAll<HTMLElement>("[data-json-error]")]
-      .find((error) => error.dataset.jsonError === key) ?? null;
+  /** Says what is wrong with the text, or that it still has to be applied. */
+  function showJsonState(field: FieldControl, pending: Pick<PendingJsonInput, "error"> | undefined): void {
+    setFieldError(field, pending?.error ?? "");
+    if (pending && !pending.error) field.setAttribute("hint", APPLY_JSON_FIRST);
+    else field.removeAttribute("hint");
   }
 
   function configureJsonEditor(
-    textarea: HTMLTextAreaElement,
-    error: HTMLElement,
+    field: FieldControl,
     key: string,
     shape: AdvancedJsonShape,
     canonicalValue: unknown,
     location: Omit<PendingJsonInput, "key" | "raw" | "shape" | "error">
   ): void {
     const pending = pendingJsonInputs.get(key);
-    textarea.dataset.jsonEditorKey = key;
-    textarea.dataset.jsonShape = shape;
-    textarea.dataset.jsonSection = location.section;
-    if (location.collection) textarea.dataset.jsonCollection = location.collection;
-    else delete textarea.dataset.jsonCollection;
-    if (location.itemId) textarea.dataset.jsonItemId = location.itemId;
-    else delete textarea.dataset.jsonItemId;
-    textarea.value = pending?.raw ?? serializeAdvancedJson(canonicalValue);
-    if (!error.id) error.id = `${key.replace(/[^a-z0-9-]/gi, "-")}-json-error`;
-    error.dataset.jsonError = key;
-    textarea.setAttribute("aria-describedby", error.id);
-    if (pending) {
-      error.textContent = pending.error ?? "Apply or discard JSON changes before saving.";
-      if (pending.error) textarea.setAttribute("aria-invalid", "true");
-      else textarea.removeAttribute("aria-invalid");
-      Object.assign(pending, location);
-    } else {
-      error.textContent = "";
-      textarea.removeAttribute("aria-invalid");
-    }
+    field.dataset.jsonEditorKey = key;
+    field.dataset.jsonShape = shape;
+    field.dataset.jsonSection = location.section;
+    if (location.collection) field.dataset.jsonCollection = location.collection;
+    else delete field.dataset.jsonCollection;
+    if (location.itemId) field.dataset.jsonItemId = location.itemId;
+    else delete field.dataset.jsonItemId;
+    field.value = pending?.raw ?? serializeAdvancedJson(canonicalValue);
+    if (pending) Object.assign(pending, location);
+    showJsonState(field, pending);
   }
+
+  /** A part of the draft as JSON text. It takes effect when it is applied. */
+  function jsonEditor(options: Readonly<{ title: string; label: string; marker: string; key: string; rows: number; applyAction: string; applyLabel?: string }>): { element: HTMLDetailsElement; field: FieldControl } {
+    const apply = button(options.applyAction, options.applyLabel ?? "Apply JSON"), discard = button("discard-json", "Discard changes", "quiet");
+    apply.dataset.jsonEditorKey = discard.dataset.jsonEditorKey = options.key;
+    const editor = createJsonEditor(document, options, apply, discard);
+    editor.field.dataset[options.marker] = "";
+    return editor;
+  }
+
+  const worldExtrasEditor = jsonEditor({ title: "Unknown world properties", label: "Unknown world properties JSON", marker: "worldExtrasJson", key: "world-extras", rows: 10, applyAction: "apply-world-extras-json" });
+  const rootExtrasEditor = jsonEditor({ title: "Unknown root draft properties", label: "Unknown root draft properties JSON", marker: "rootExtrasJson", key: "root-extras", rows: 10, applyAction: "apply-root-extras-json" });
+  requiredElement<HTMLElement>(root, ".overview-extras").append(worldExtrasEditor.element, rootExtrasEditor.element);
 
   function renderWorldContext(world: WorldAggregate): void {
     editorTitle.textContent = world.title;
@@ -618,32 +605,11 @@ export function mountWorldEditorPage(
     const latestCampaign = world.campaigns.reduce((latest, campaign) =>
       latest === null || campaign.updatedAt > latest.updatedAt ? campaign : latest, null as WorldAggregate["campaigns"][number] | null);
     const latestTurn = world.campaigns.reduce((turn, campaign) => Math.max(turn, campaign.activeTurnNumber), 0);
-    const versionLink = document.createElement("a");
-    versionLink.href = "/nexus/#world-library";
-    versionLink.textContent = "Manage published versions";
-    const shareButton = document.createElement("button");
-    shareButton.type = "button";
-    shareButton.textContent = "Share latest version";
-    shareButton.disabled = latestVersion === null;
-    shareButton.addEventListener("click", async () => {
-      if (!latestVersion) return;
-      shareButton.disabled = true;
-      try {
-        const created = await (dependencies.createWorldShareLink ?? createWorldShareLinkRequest)(world.id, latestVersion.id);
-        const url = `${pageView.location.origin}/api/v1/world-shares/${created.token}`;
-        await pageView.navigator.clipboard.writeText(url);
-        announcement.textContent = `Share link copied. It expires ${new Date(created.expiresAt).toLocaleString()}.`;
-      } catch (error) {
-        announcement.textContent = error instanceof Error ? error.message : "The share link could not be created.";
-      } finally {
-        shareButton.disabled = false;
-      }
-    });
+    const versions = createButton(document, "Publish & versions", { kind: "quiet" });
+    versions.dataset.sectionTarget = "publish";
     versionContext.replaceChildren(
-      `${world.versions.length} published version${world.versions.length === 1 ? "" : "s"}${latestVersion ? ` · Latest v${latestVersion.versionNumber}` : ""} · `,
-      versionLink,
-      " · ",
-      shareButton
+      `${world.versions.length} published version${world.versions.length === 1 ? "" : "s"}${latestVersion ? ` · Latest v${latestVersion.versionNumber}` : ""}`,
+      versions
     );
     const campaignLink = document.createElement("a");
     campaignLink.href = "/app/campaigns";
@@ -657,25 +623,13 @@ export function mountWorldEditorPage(
   function renderOverviewValidation(): void {
     if (!state) return;
     const issues = validateWorldDraft(state).issues.filter((issue) => issue.severity === "error");
-    for (const definition of fieldDefinitions) {
-      const control = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="world.${definition.name}"]`);
-      const error = form.querySelector<HTMLElement>(`[data-overview-error="${definition.name}"]`);
-      const issue = issues.find((candidate) => candidate.path === `world.${definition.name}`);
-      if (!control || !error) continue;
-      error.textContent = issue?.message ?? "";
-      if (issue) control.setAttribute("aria-invalid", "true");
-      else control.removeAttribute("aria-invalid");
-    }
+    for (const { name } of fieldDefinitions) setFieldError(overviewField(name), issues.find((issue) => issue.path === `world.${name}`)?.message ?? "");
   }
 
   function renderOverviewExtras(): void {
     if (!state) return;
-    const worldTextarea = requiredElement<HTMLTextAreaElement>(root, "[data-world-extras-json]");
-    const worldError = requiredElement<HTMLElement>(root, '[data-json-error="world-extras"]');
-    configureJsonEditor(worldTextarea, worldError, "world-extras", "object", worldExtras(state.draft), { section: "overview" });
-    const rootTextarea = requiredElement<HTMLTextAreaElement>(root, "[data-root-extras-json]");
-    const rootError = requiredElement<HTMLElement>(root, '[data-json-error="root-extras"]');
-    configureJsonEditor(rootTextarea, rootError, "root-extras", "object", rootDraftExtras(state.draft), { section: "overview" });
+    configureJsonEditor(worldExtrasEditor.field, "world-extras", "object", worldExtras(state.draft), { section: "overview" });
+    configureJsonEditor(rootExtrasEditor.field, "root-extras", "object", rootDraftExtras(state.draft), { section: "overview" });
   }
 
   function isReadOnly(): boolean {
@@ -686,29 +640,20 @@ export function mountWorldEditorPage(
     if (!state) return;
     const readOnly = authoritativeStatus === "archived";
     const disabled = state.revision === null || state.status === "saving";
-    for (const field of overviewFields()) {
-      field.disabled = disabled;
-      field.readOnly = readOnly;
-      field.setAttribute("aria-readonly", String(readOnly));
-    }
-    for (const control of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>(
-      ".overview-extras input, .overview-extras textarea, .overview-extras button, [data-section-content] input, [data-section-content] textarea, [data-section-content] button"
-    )) {
-      control.disabled = disabled || readOnly;
-      if (control instanceof pageView.HTMLInputElement || control instanceof pageView.HTMLTextAreaElement) {
-        control.readOnly = readOnly;
-        control.setAttribute("aria-readonly", String(readOnly));
-      }
+    const editable = [overviewSection, sectionContent].flatMap((host) => [...host.querySelectorAll<FieldControl | ButtonControl>(CONTROL_SELECTOR)]);
+    for (const control of editable) {
+      // Whoever may not change a list may still look through it.
+      if (control.matches('[data-collection-search], [data-action="select-item"], [data-action="switch-collection"]')) continue;
+      const field = control.matches(FIELD_SELECTOR);
+      control.disabled = disabled || (readOnly && !field);
+      if (field) (control as FieldControl).readonly = readOnly;
     }
     for (const control of photoControls.values()) control.update();
   }
 
   function renderOverviewFields(): void {
     if (!state) return;
-    for (const definition of fieldDefinitions) {
-      const field = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="world.${definition.name}"]`);
-      if (field) field.value = state.draft.world[definition.name];
-    }
+    for (const { name } of fieldDefinitions) overviewField(name).value = state.draft.world[name];
     renderInfiniteWorldsOriginal(requiredElement<HTMLElement>(root, "[data-original-file]"), state.draft);
     renderOverviewValidation();
     renderOverviewExtras();
@@ -747,37 +692,34 @@ export function mountWorldEditorPage(
     else if (hasConflict) editorState.textContent = "Conflict — local draft preserved";
     else if (hasInvalidInput) editorState.textContent = "Invalid input — review highlighted fields";
     else if (pendingJsonInputs.size > 0) editorState.textContent = "Unsaved JSON changes";
-    else if (coverSaving) editorState.textContent = "Draft saved · Updating cover…";
-    else if (coverChanged && state.status === "saved") editorState.textContent = "Draft saved · Cover update pending";
     else if (state.status === "unsaved" || state.status === "error") editorState.textContent = "Unsaved changes";
     else editorState.textContent = "Draft saved";
-    const canSaveDraft = state.status === "unsaved" || pendingStructuredValidations.size > 0 || pendingJsonInputs.size > 0 ||
+    const canSave = state.status === "unsaved" || pendingStructuredValidations.size > 0 || pendingJsonInputs.size > 0 ||
       (state.status === "error" && state.saveError?.kind !== "conflict");
-    saveButton.textContent = coverChanged && state.status === "saved" ? "Retry cover" : "Save draft";
-    saveButton.disabled = isReadOnly() || state.status === "saving" || coverSaving || hasConflict || (!canSaveDraft && !coverChanged);
+    saveButton.disabled = isReadOnly() || state.status === "saving" || hasConflict || !canSave;
     setDirtyGuard(!isReadOnly() && (
-      pendingStructuredValidations.size > 0 || pendingJsonInputs.size > 0 || coverChanged || state.status === "unsaved" ||
+      pendingStructuredValidations.size > 0 || pendingJsonInputs.size > 0 || state.status === "unsaved" ||
       state.status === "saving" || state.status === "error"
     ));
     renderFieldAvailability();
     renderLedger();
+    updatePublishing();
   }
 
-  function button(action: string, label: string): HTMLButtonElement {
-    const result = document.createElement("button");
-    result.type = "button";
+  const isSaved = (): boolean => state?.status === "saved" && pendingStructuredValidations.size === 0 && pendingJsonInputs.size === 0;
+  const roster = (): PlayableCharacter[] => (state?.draft.playableCharacters ?? []).filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null);
+
+  const publishing = mountWorldPublishing(document, { api: worldApi, refresh: refreshWorld, say: (message) => { announcement.textContent = message; }, go: navigate,
+    deleted: () => { setDirtyGuard(false); reloadOnReturn(document); navigate("/app/worlds"); } });
+  function updatePublishing(): void {
+    if (!state || activeSection !== "publish") return;
+    publishing.update({ world: { ...state.authoritativeWorld, status: authoritativeStatus ?? state.authoritativeWorld.status }, revision: state.revision, saved: isSaved(), blockers: worldPublishIssues(roster()).blocking.map((issue) => issue.message) });
+  }
+
+  function button(action: string, label: string, kind?: ButtonKind): ButtonControl {
+    const result = createButton(document, label, kind ? { kind } : {});
     result.dataset.action = action;
-    result.textContent = label;
     return result;
-  }
-
-  function labelledControl(labelText: string, control: HTMLInputElement | HTMLTextAreaElement): HTMLLabelElement {
-    const label = document.createElement("label");
-    label.className = "editor-field";
-    const text = document.createElement("span");
-    text.textContent = labelText;
-    label.append(text, control);
-    return label;
   }
 
   function renderCharacterHandoffRecovery(host: HTMLElement): void {
@@ -830,7 +772,10 @@ export function mountWorldEditorPage(
     detail.append(heading);
     if (spec.collection === "playableCharacters" && !isReadOnly()) {
       const characterId = textValue((record as { id?: unknown }).id);
+      const edit = button("edit-character", "Edit in character workspace", "primary");
+      edit.dataset.characterId = characterId;
       if (characterId) detail.append(characterPhotoRegion(characterId));
+      detail.append(edit);
     }
 
     if (spec.kind !== "asset") {
@@ -838,10 +783,10 @@ export function mountWorldEditorPage(
       const structuredForm = document.createElement("div");
       structuredForm.className = "structured-fields";
       for (const definition of STRUCTURED_FIELDS[spec.kind]) {
-        const control = definition.kind === "input" ? document.createElement("input") : document.createElement("textarea");
-        control.name = `structured.${definition.name}`;
+        const control = createField(document, definition.label, definition.kind === "input" ? {} : { rows: definition.kind === "json" ? 6 : 3 });
+        control.setAttribute("name", `structured.${definition.name}`);
         control.dataset.structuredField = definition.name;
-        if (definition.shape) control.dataset.jsonShape = definition.shape;
+        if (definition.shape) { control.dataset.structuredShape = definition.shape; control.classList.add("code-field"); }
         const value = structured[definition.name];
         const currentItemId = itemIdentity(spec.collection, index);
         const pending = currentItemId
@@ -850,146 +795,34 @@ export function mountWorldEditorPage(
         control.value = pending?.value ?? (
           definition.kind === "json" ? serializeAdvancedJson(value ?? (definition.shape === "array" ? [] : {})) : textValue(value)
         );
-        if (pending) control.setAttribute("aria-invalid", "true");
-        if (control instanceof pageView.HTMLTextAreaElement) control.rows = definition.kind === "json" ? 6 : 3;
-        const fieldError = document.createElement("p");
-        fieldError.id = `structured-${spec.collection}-${currentItemId ?? index}-${definition.name}-error`;
-        fieldError.dataset.structuredError = definition.name;
-        fieldError.className = "field-error";
-        fieldError.textContent = pending?.message ?? "";
-        control.setAttribute("aria-describedby", fieldError.id);
-        structuredForm.append(labelledControl(definition.label, control), fieldError);
+        setFieldError(control, pending?.message ?? "");
+        structuredForm.append(control);
       }
       detail.append(structuredForm);
     }
 
-    const advanced = document.createElement("details");
-    advanced.className = "advanced-json";
-    advanced.dataset.advancedDisclosure = "";
-    const summary = document.createElement("summary");
-    summary.textContent = "Advanced JSON";
-    const json = document.createElement("textarea");
-    json.dataset.advancedJson = "";
-    json.rows = 12;
-    json.setAttribute("aria-label", `Advanced JSON for selected ${spec.singular}`);
-    const error = document.createElement("p");
-    error.className = "field-error";
     const currentItemId = itemIdentity(spec.collection, index);
     const jsonKey = `record:${spec.collection}:${currentItemId ?? index}`;
-    configureJsonEditor(json, error, jsonKey, "object", record, {
-      section: activeSection,
-      collection: spec.collection,
-      itemId: currentItemId
-    });
-    const apply = button("apply-advanced-json", "Apply JSON");
-    apply.dataset.jsonEditorKey = jsonKey;
-    const discard = button("discard-advanced-json", "Discard changes");
-    discard.dataset.jsonEditorKey = jsonKey;
-    advanced.append(summary, json, apply, discard, error);
-    detail.append(advanced);
-    if (spec.collection === "playableCharacters") {
-      const editCharacter = button("edit-character", "Edit in character workspace");
-      editCharacter.dataset.characterId = textValue((record as { id?: unknown }).id);
-      detail.append(editCharacter);
-    }
-    detail.append(button("remove-item", `Remove ${spec.singular}`));
+    const advanced = jsonEditor({ title: "Advanced JSON", label: `Advanced JSON for selected ${spec.singular}`, marker: "advancedJson", key: jsonKey, rows: 12, applyAction: "apply-advanced-json" });
+    advanced.element.dataset.advancedDisclosure = "";
+    configureJsonEditor(advanced.field, jsonKey, "object", record, { section: activeSection, collection: spec.collection, itemId: currentItemId });
+    detail.append(advanced.element);
+    detail.append(button("remove-item", `Remove ${spec.singular}`, "danger"));
     host.append(detail);
   }
 
   function renderDefaultsEditor(host: HTMLElement): void {
     if (!state) return;
-    const details = document.createElement("details");
-    details.className = "advanced-json defaults-json";
-    const summary = document.createElement("summary");
-    summary.textContent = "World defaults JSON";
-    const textarea = document.createElement("textarea");
-    textarea.dataset.defaultsJson = "";
-    textarea.rows = 10;
-    textarea.setAttribute("aria-label", "World defaults JSON");
-    const error = document.createElement("p");
-    error.dataset.defaultsError = "";
-    error.className = "field-error";
-    configureJsonEditor(textarea, error, "defaults", "object", state.draft.defaults, { section: "mechanics" });
-    const apply = button("apply-defaults-json", "Apply defaults JSON");
-    apply.dataset.jsonEditorKey = "defaults";
-    const discard = button("discard-json", "Discard changes");
-    discard.dataset.jsonEditorKey = "defaults";
-    details.append(summary, textarea, apply, discard, error);
-    host.append(details);
+    const { element, field } = jsonEditor({ title: "World defaults JSON", label: "World defaults JSON", marker: "defaultsJson", key: "defaults", rows: 10, applyAction: "apply-defaults-json", applyLabel: "Apply defaults JSON" });
+    configureJsonEditor(field, "defaults", "object", state.draft.defaults, { section: "mechanics" });
+    host.append(element);
   }
 
   function renderCollectionJson(host: HTMLElement, collection: DraftCollectionName): void {
     if (!state || collection !== "assets") return;
-    const details = document.createElement("details");
-    details.className = "advanced-json collection-json";
-    const summary = document.createElement("summary");
-    summary.textContent = "Assets JSON";
-    const textarea = document.createElement("textarea");
-    textarea.dataset.collectionJson = "";
-    textarea.rows = 10;
-    textarea.setAttribute("aria-label", "Assets JSON");
-    const error = document.createElement("p");
-    error.dataset.collectionJsonError = "";
-    error.className = "field-error";
-    configureJsonEditor(textarea, error, "collection:assets", "array", state.draft.assets, {
-      section: "assets",
-      collection: "assets"
-    });
-    const apply = button("apply-collection-json", "Apply assets JSON");
-    apply.dataset.jsonEditorKey = "collection:assets";
-    const discard = button("discard-json", "Discard changes");
-    discard.dataset.jsonEditorKey = "collection:assets";
-    details.append(summary, textarea, apply, discard, error);
-    host.append(details);
-  }
-
-  function renderCoverEditor(host: HTMLElement): void {
-    const region = document.createElement("section");
-    region.className = "cover-editor";
-    region.setAttribute("aria-labelledby", "cover-editor-heading");
-    const heading = document.createElement("h3");
-    heading.id = "cover-editor-heading";
-    heading.textContent = "World cover";
-    const artwork = document.createElement("div");
-    artwork.className = "cover-artwork";
-    if (currentCoverUrl) {
-      const image = document.createElement("img");
-      image.dataset.coverArt = "";
-      image.src = currentCoverUrl;
-      image.alt = "Current world cover";
-      artwork.append(image);
-    } else {
-      const empty = document.createElement("p");
-      empty.textContent = "No cover artwork selected.";
-      artwork.append(empty);
-    }
-    const choices = document.createElement("fieldset");
-    const legend = document.createElement("legend");
-    legend.textContent = "Cover update";
-    choices.append(legend);
-    for (const [value, labelText] of [["keep", "Keep current cover"], ["remove", "Remove cover"], ["select", "Use a retained asset id"]] as const) {
-      const label = document.createElement("label");
-      const radio = document.createElement("input");
-      radio.type = "radio";
-      radio.name = "coverChoice";
-      radio.value = value;
-      radio.checked = coverChoice === value;
-      label.append(radio, ` ${labelText}`);
-      choices.append(label);
-    }
-    const assetInput = document.createElement("input");
-    assetInput.type = "text";
-    assetInput.name = "coverAssetId";
-    assetInput.value = coverAssetId;
-    assetInput.placeholder = "Authorized retained asset id";
-    assetInput.setAttribute("aria-label", "Retained cover asset id");
-    assetInput.setAttribute("aria-describedby", "cover-asset-id-error");
-    const error = document.createElement("p");
-    error.id = "cover-asset-id-error";
-    error.dataset.coverError = "";
-    error.className = "field-error";
-    region.append(heading, artwork, choices, assetInput, error);
-    host.append(region);
+    const { element, field } = jsonEditor({ title: "Assets JSON", label: "Assets JSON", marker: "collectionJson", key: "collection:assets", rows: 10, applyAction: "apply-collection-json", applyLabel: "Apply assets JSON" });
+    configureJsonEditor(field, "collection:assets", "array", state.draft.assets, { section: "assets", collection: "assets" });
+    host.append(element);
   }
 
   function renderCollectionResults(
@@ -1015,7 +848,7 @@ export function mountWorldEditorPage(
     for (const item of visible) {
       const row = document.createElement("li");
       row.dataset.collectionRow = "";
-      const select = button("select-item", item.summary);
+      const select = button("select-item", item.summary, "quiet");
       select.dataset.itemIndex = String(item.index);
       select.setAttribute("aria-current", String(item.index === selected));
       row.append(select);
@@ -1053,34 +886,20 @@ export function mountWorldEditorPage(
       heading.append(total);
       const addHost = document.createElement("div");
       addHost.className = "roster-add";
-      const trigger = button("roster-add", "Add");
-      trigger.dataset.rosterList = listName;
-      trigger.setAttribute("aria-label", `Add to ${label}`);
-      trigger.setAttribute("aria-haspopup", "menu");
-      trigger.setAttribute("aria-expanded", String(openRosterMenu === listName));
-      addHost.append(trigger);
-      {
-        // Always rendered and toggled with `hidden`, so opening or closing never re-renders the list
-        // (a re-render would detach the clicked target and swallow the first click on search or another control).
-        const menu = document.createElement("div");
-        menu.setAttribute("role", "menu");
-        menu.dataset.rosterMenu = listName;
-        menu.hidden = openRosterMenu !== listName;
-        for (const [option, optionLabel] of [["blank", "Blank character"], ["concept", "From a concept"]] as const) {
-          const item = button("roster-add-option", optionLabel);
-          item.dataset.rosterList = listName;
-          item.dataset.addOption = option;
-          item.setAttribute("role", "menuitem");
-          menu.append(item);
-        }
-        addHost.append(menu);
-      }
+      rosterMenus.get(listName)?.dispose();
+      const menu = mountMenu(document, "Add", [{ id: "blank", label: "Blank character" }, { id: "concept", label: "From a concept" }], (option) => {
+        if (!isReadOnly()) beginCharacterHandoff(undefined, { preset: addPreset(listName), method: option === "concept" ? "ai" : "manual" });
+      });
+      menu.element.dataset.rosterAdd = listName;
+      menu.element.querySelector("wa-button")!.setAttribute("aria-label", `Add to ${label}`);
+      rosterMenus.set(listName, menu);
+      addHost.append(menu.element);
       const rows = document.createElement("ul");
       rows.dataset.rosterRows = "";
       for (const item of shown) {
         const row = document.createElement("li");
         row.dataset.collectionRow = "";
-        const select = button("select-item", textValue(item.entry.name).trim() || `Character ${item.index + 1}`);
+        const select = button("select-item", textValue(item.entry.name).trim() || `Character ${item.index + 1}`, "quiet");
         select.dataset.itemIndex = String(item.index);
         select.setAttribute("aria-current", String(item.index === selected));
         const name = textValue(item.entry.name);
@@ -1124,13 +943,12 @@ export function mountWorldEditorPage(
   }
 
   /**
-   * What the roster means for publishing. web-next has no Publish action (worlds are published from Nexus), so this
-   * reports the same checks: no Can start as character blocks, and a name-only one only warns and offers Refine.
+   * What the roster means for publishing: without a Can start as character a world cannot be published, and one that is
+   * only a name gives a warning and offers Refine.
    */
   function renderPublishChecks(host: HTMLElement): void {
     if (!state) return;
-    const roster = state.draft.playableCharacters.filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null);
-    const issues = worldPublishIssues(roster);
+    const characters = roster(), issues = worldPublishIssues(characters);
     const panel = document.createElement("section");
     panel.dataset.publishChecks = "";
     panel.setAttribute("aria-label", "Publish checks");
@@ -1138,13 +956,13 @@ export function mountWorldEditorPage(
       const line = document.createElement("p");
       line.dataset.publishBlocker = blocker.code;
       line.setAttribute("role", "alert");
-      line.append(`${blocker.message}. Publish stays off until then. `);
+      line.append(`${blocker.message}. The world cannot be published until then. `);
       const add = button("add-can-start-as", "Add to Can start as");
       line.append(add);
       panel.append(line);
     }
     for (const warning of issues.warnings) {
-      const entry = roster.find((candidate) => candidate.id === warning.characterId);
+      const entry = characters.find((candidate) => candidate.id === warning.characterId);
       if (!entry) continue;
       const line = document.createElement("p");
       line.dataset.publishWarning = warning.code;
@@ -1159,7 +977,7 @@ export function mountWorldEditorPage(
   }
 
   function renderCollectionEditor(): void {
-    if (!state || activeSection === "overview") return;
+    if (!state || activeSection === "overview" || activeSection === "publish") return;
     const validCollections = SECTION_COLLECTIONS[activeSection];
     if (!validCollections.includes(activeCollection)) activeCollection = validCollections[0]!;
     const spec = COLLECTIONS[activeCollection];
@@ -1169,7 +987,6 @@ export function mountWorldEditorPage(
     const query = searches.get(activeCollection) ?? "";
 
     sectionContent.replaceChildren();
-    if (activeSection === "assets") renderCoverEditor(sectionContent);
     const editor = document.createElement("div");
     editor.className = "collection-editor";
     editor.dataset.collectionEditor = "";
@@ -1182,6 +999,7 @@ export function mountWorldEditorPage(
     const switches = document.createElement("div");
     switches.className = "collection-switches";
     for (const collection of validCollections) {
+      if (validCollections.length < 2) break;
       const switchButton = button("switch-collection", COLLECTIONS[collection].label);
       switchButton.dataset.collectionTarget = collection;
       switchButton.setAttribute("aria-pressed", String(collection === activeCollection));
@@ -1190,15 +1008,15 @@ export function mountWorldEditorPage(
     toolbar.append(name, switches);
     // Characters are added from their own list's Add menu, so that list's preset travels with the new character.
     if (activeCollection !== "playableCharacters") toolbar.append(button("add-item", `Add ${spec.singular}`));
+    else {
+      toolbar.append(button("suggest-cast", "Suggest a cast"));
+      if (convertibleEntities(state.draft).length) toolbar.append(button("convert-entities", "Make characters of entities"));
+    }
 
     const master = document.createElement("div");
     master.className = "collection-master";
-    const search = document.createElement("input");
-    search.type = "search";
+    const search = createField(document, `Search ${spec.label.toLowerCase()}`, { type: "search", value: query });
     search.dataset.collectionSearch = "";
-    search.value = query;
-    search.placeholder = `Search ${spec.label.toLowerCase()}`;
-    search.setAttribute("aria-label", `Search ${spec.label.toLowerCase()}`);
     const count = document.createElement("p");
     count.dataset.resultCount = "";
     const list = document.createElement(activeCollection === "playableCharacters" ? "div" : "ol");
@@ -1220,7 +1038,7 @@ export function mountWorldEditorPage(
   }
 
   function renderSection(): void {
-    for (const navigation of root.querySelectorAll<HTMLButtonElement>("[data-section-target]")) {
+    for (const navigation of sectionIndex.querySelectorAll<HTMLElement>("[data-section-target]")) {
       if (navigation.dataset.sectionTarget === activeSection) navigation.setAttribute("aria-current", "page");
       else navigation.removeAttribute("aria-current");
     }
@@ -1232,25 +1050,23 @@ export function mountWorldEditorPage(
     }
     collectionSection.dataset.editorSection = activeSection;
     sectionHeading.textContent = SECTION_LABELS[activeSection];
-    sectionDescription.textContent = activeSection === "characters"
-      ? "Shape playable identities, narrative guidance, profiles, stats, and trackers."
-      : activeSection === "canon"
-        ? "Maintain the people, places, and relationships that define this world."
-        : activeSection === "mechanics"
-          ? "Set stats, trackers, triggers, and world defaults without mixing mechanics into narration."
-          : "Manage retained world assets and update the cover independently from draft content.";
+    sectionDescription.textContent = SECTION_DESCRIPTIONS[activeSection];
+    const extra = activeSection === "publish" ? publishing.element : activeSection === "assets" ? cover?.element : undefined;
+    // Left in place when it is already there, because moving it would take the focus away.
+    if (sectionExtra.firstElementChild !== (extra ?? null)) sectionExtra.replaceChildren(...(extra ? [extra] : []));
+    if (activeSection === "publish") {
+      sectionContent.replaceChildren();
+      updatePublishing();
+      return;
+    }
     activeCollection = SECTION_COLLECTIONS[activeSection][0]!;
     renderCollectionEditor();
   }
 
   function adoptWorld(world: WorldAggregate): void {
     authoritativeStatus = world.status;
-    currentCoverUrl = world.imageUrl;
-    coverChoice = "keep";
-    coverAssetId = "";
-    coverChanged = false;
-    coverRetryOnly = false;
-    disposePhotoControls();
+    cover ??= mountWorldCover(document, worldId, { api: worldApi, library: openImageLibrary });
+    cover.update(world.imageUrl, world.status === "archived");
     state = createWorldEditorState(world);
     rememberSavedCharacters(state.draft);
     renderWorldContext(world);
@@ -1268,22 +1084,22 @@ export function mountWorldEditorPage(
       const heading = document.createElement("h2");
       heading.textContent = "No editable draft is available";
       const guidance = document.createElement("p");
-      guidance.textContent = "This world cannot be edited because Nexus has no draft revision to update.";
+      guidance.textContent = "This world has no draft to edit. You can still use its published versions.";
       blockedState.append(heading, guidance);
       loadState.append(blockedState);
     }
     conflictHost.replaceChildren();
     authoringCharacterActions.replaceChildren();
     announcement.textContent = creationMessage;
+    creationMessage = "";
     renderOverviewFields();
     renderSection();
     renderStatus();
-    recoverCharacterHandoffPointer();
   }
 
   function renderLoadError(error: unknown): void {
     main.setAttribute("aria-busy", "false");
-    for (const field of overviewFields()) field.disabled = true;
+    for (const { name } of fieldDefinitions) overviewField(name).disabled = true;
     saveButton.disabled = true;
     loadState.replaceChildren();
     const heading = document.createElement("h2");
@@ -1302,6 +1118,20 @@ export function mountWorldEditorPage(
     }
   }
 
+  /** After a change that was not made to the draft. Edits that are not saved stay on the page. */
+  async function refreshWorld(message: string): Promise<void> {
+    const world = await loadWorld(worldId);
+    if (disposed || !state) return;
+    if (isSaved()) adoptWorld(world);
+    else {
+      authoritativeStatus = world.status;
+      state = { ...state, authoritativeWorld: world };
+      renderWorldContext(world);
+      renderStatus();
+    }
+    announcement.textContent = message;
+  }
+
   async function requestWorld(): Promise<void> {
     loadController?.abort(new DOMException("World request replaced", "AbortError"));
     const controller = new AbortController();
@@ -1312,7 +1142,9 @@ export function mountWorldEditorPage(
     try {
       const world = await loadWorld(worldId, controller.signal);
       if (!disposed && loadController === controller && !controller.signal.aborted) {
+        disposePhotoControls();
         adoptWorld(world);
+        recoverCharacterHandoffPointer();
         const jobId = new URLSearchParams(dependencies.creationStatusSearch ?? pageView.location?.search ?? "").get("authoringCharacter");
         if (jobId && dependencies.authoringJobsApi) {
           try {
@@ -1433,41 +1265,6 @@ export function mountWorldEditorPage(
     heading.focus();
   }
 
-  function requestedCoverIntent(): string | null | undefined {
-    if (!coverChanged) return undefined;
-    if (coverChoice === "remove") return null;
-    if (coverChoice === "select") return coverAssetId.trim();
-    return undefined;
-  }
-
-  async function updateCover(requestedCover: string | null, controller: AbortController): Promise<void> {
-    coverSaving = true;
-    renderStatus();
-    try {
-      const cover = await setWorldCoverAsset(worldId, requestedCover, controller.signal);
-      if (disposed || saveController !== controller || controller.signal.aborted) return;
-      currentCoverUrl = cover.assetUrl;
-      coverChoice = "keep";
-      coverAssetId = "";
-      coverChanged = false;
-      coverRetryOnly = false;
-      announcement.textContent = "Draft saved. Cover updated.";
-    } catch {
-      if (disposed || saveController !== controller || controller.signal.aborted) return;
-      coverChanged = true;
-      coverRetryOnly = true;
-      announcement.textContent = requestedCover === null
-        ? "Draft saved. The cover was not removed; cover work remains pending. Try again."
-        : "Draft saved. The cover was not attached; cover work remains pending. Check the authorized retained asset id and try again.";
-    } finally {
-      if (!disposed && saveController === controller) {
-        coverSaving = false;
-        if (activeSection === "assets") renderCollectionEditor();
-        renderStatus();
-      }
-    }
-  }
-
   function focusPendingJsonInput(pending: PendingJsonInput): void {
     const selectedItemId = pending.collection
       ? itemIdentity(pending.collection, selectedIndexes.get(pending.collection) ?? 0)
@@ -1487,15 +1284,13 @@ export function mountWorldEditorPage(
       }
     }
     const control = jsonControl(pending.key);
-    const error = jsonError(pending.key);
     control?.closest("details")?.setAttribute("open", "");
-    if (error && !pending.error) error.textContent = "Apply or discard JSON changes before saving.";
     control?.focus();
-    announcement.textContent = pending.error ?? "Apply or discard JSON changes before saving.";
+    announcement.textContent = pending.error ?? APPLY_JSON_FIRST;
   }
 
   async function saveDraft(): Promise<void> {
-    if (!state || isReadOnly() || state.status === "saving" || coverSaving) return;
+    if (!state || isReadOnly() || state.status === "saving") return;
     renderOverviewValidation();
     const firstError = validateWorldDraft(state).issues.find((issue) => issue.severity === "error");
     if (firstError) {
@@ -1511,10 +1306,7 @@ export function mountWorldEditorPage(
     }
     const pendingStructuredValidation = firstPendingStructuredValidation();
     if (pendingStructuredValidation) {
-      const section = (Object.entries(SECTION_COLLECTIONS) as Array<[
-        Exclude<EditorSection, "overview">,
-        DraftCollectionName[]
-      ]>).find(([, collections]) => collections.includes(pendingStructuredValidation.collection))?.[0];
+      const section = (Object.entries(SECTION_COLLECTIONS) as Array<[ListSection, DraftCollectionName[]]>).find(([, collections]) => collections.includes(pendingStructuredValidation.collection))?.[0];
       if (section) {
         activeSection = section;
         renderSection();
@@ -1530,33 +1322,10 @@ export function mountWorldEditorPage(
       announcement.textContent = pendingStructuredValidation.message;
       return;
     }
-    const coverValidationMessage = coverChanged && coverChoice === "select" && !coverAssetId.trim()
-      ? "Enter an authorized retained asset id."
-      : null;
-    if (coverValidationMessage) {
-      activeSection = "assets";
-      renderSection();
-      const coverError = sectionContent.querySelector<HTMLElement>("[data-cover-error]");
-      const coverInput = sectionContent.querySelector<HTMLInputElement>('[name="coverAssetId"]');
-      if (coverError) coverError.textContent = coverValidationMessage;
-      coverInput?.setAttribute("aria-invalid", "true");
-      coverInput?.focus();
-      announcement.textContent = "Enter a retained asset id before saving the cover.";
-      return;
-    }
-    const coverError = sectionContent.querySelector<HTMLElement>("[data-cover-error]");
-    const coverInput = sectionContent.querySelector<HTMLInputElement>('[name="coverAssetId"]');
-    if (coverError) coverError.textContent = "";
-    coverInput?.removeAttribute("aria-invalid");
-    const requestedCover = requestedCoverIntent();
+    if (state.status === "saved") return;
     saveController?.abort(new DOMException("Draft save replaced", "AbortError"));
     const controller = new AbortController();
     saveController = controller;
-    if (state.status === "saved" && requestedCover !== undefined && coverRetryOnly) {
-      await updateCover(requestedCover, controller);
-      return;
-    }
-    if (state.status === "saved" && requestedCover === undefined) return;
     // A photo on its way changes the revision and the character that this save sends.
     for (const control of photoControls.values()) {
       await control.settled();
@@ -1570,7 +1339,11 @@ export function mountWorldEditorPage(
     try {
       const result = await saveWorldDraft(worldId, expectedRevision, state.draft, controller.signal);
       if (disposed || saveController !== controller || controller.signal.aborted) return;
-      state = completeDraftSave(state, { revision: result.revision, content: result.content });
+      state = completeDraftSave(state, result);
+      renderWorldContext(state.authoritativeWorld);
+      // The save holds what a character session returned. Its older draft must not come back.
+      const returned = characterHandoffPointerStore?.read(worldId);
+      if (returned) clearCharacterHandoffPointer(returned);
       rememberSavedCharacters(state.draft);
       resetItemIdentities(state.draft);
       conflictHost.replaceChildren();
@@ -1578,7 +1351,6 @@ export function mountWorldEditorPage(
       renderSection();
       renderStatus();
       announcement.textContent = "Draft saved.";
-      if (requestedCover !== undefined) await updateCover(requestedCover, controller);
     } catch (error) {
       if (disposed || saveController !== controller || controller.signal.aborted) return;
       const kind = error instanceof WorldEditorApiError ? error.kind : "request_failed";
@@ -1770,8 +1542,8 @@ export function mountWorldEditorPage(
     renderStatus();
   }
 
-  function updateSelectedStructuredField(target: HTMLInputElement | HTMLTextAreaElement): void {
-    if (!state || activeSection === "overview") return;
+  function updateSelectedStructuredField(target: FieldControl): void {
+    if (!state || activeSection === "overview" || activeSection === "publish") return;
     const spec = COLLECTIONS[activeCollection];
     if (spec.kind === "asset") return;
     const index = selectedIndexes.get(activeCollection) ?? 0;
@@ -1781,11 +1553,10 @@ export function mountWorldEditorPage(
     const currentItemId = itemIdentity(activeCollection, index);
     if (!currentItemId) return;
     const validationKey = structuredValidationKey(activeCollection, currentItemId, field);
-    const fieldError = sectionContent.querySelector<HTMLElement>(`[data-structured-error="${field}"]`);
     let value: unknown = target.value;
     let validationMessage: string | undefined;
-    if (target.dataset.jsonShape) {
-      const parsed = parseAdvancedJson(target.value, target.dataset.jsonShape as AdvancedJsonShape);
+    if (target.dataset.structuredShape) {
+      const parsed = parseAdvancedJson(target.value, target.dataset.structuredShape as AdvancedJsonShape);
       validationMessage = parsed.error ?? undefined;
       value = parsed.value;
     } else if (spec.kind === "stat" && field === "value" && typeof structuredFieldsFor("stat", original).value === "number") {
@@ -1801,17 +1572,15 @@ export function mountWorldEditorPage(
         value: target.value,
         message: validationMessage
       });
-      target.setAttribute("aria-invalid", "true");
-      if (fieldError) fieldError.textContent = validationMessage;
+      setFieldError(target, validationMessage);
       renderStatus();
       return;
     }
     pendingStructuredValidations.delete(validationKey);
-    target.removeAttribute("aria-invalid");
-    if (fieldError) fieldError.textContent = "";
+    setFieldError(target, "");
     const merged = mergeStructuredFields(spec.kind, original, { [field]: value });
     state = updateCollectionItem(state, activeCollection, index, merged);
-    const advanced = sectionContent.querySelector<HTMLTextAreaElement>("[data-advanced-json]");
+    const advanced = sectionContent.querySelector<FieldControl>("[data-advanced-json]");
     if (advanced && !pendingJsonInputs.has(advanced.dataset.jsonEditorKey ?? "")) {
       advanced.value = serializeAdvancedJson(merged);
     }
@@ -1821,30 +1590,8 @@ export function mountWorldEditorPage(
   }
 
   const onInput = (event: Event) => {
-    if (!state || isReadOnly() || state.status === "saving") return;
-    const target = event.target;
-    if (!(target instanceof pageView.HTMLInputElement) && !(target instanceof pageView.HTMLTextAreaElement)) return;
-    if (target instanceof pageView.HTMLTextAreaElement && target.dataset.jsonEditorKey && target.dataset.jsonShape) {
-      const key = target.dataset.jsonEditorKey;
-      const parsed = parseAdvancedJson(target.value, target.dataset.jsonShape as AdvancedJsonShape);
-      const existing = pendingJsonInputs.get(key);
-      const section = existing?.section ?? (key === "root-extras" || key === "world-extras" ? "overview" : activeSection);
-      pendingJsonInputs.set(key, {
-        key,
-        raw: target.value,
-        shape: target.dataset.jsonShape as AdvancedJsonShape,
-        error: parsed.error ?? null,
-        section: (target.dataset.jsonSection as EditorSection | undefined) ?? section,
-        collection: target.dataset.jsonCollection as DraftCollectionName | undefined,
-        itemId: target.dataset.jsonItemId
-      });
-      const error = jsonError(key);
-      if (error) error.textContent = parsed.error ?? "Apply or discard JSON changes before saving.";
-      if (parsed.error) target.setAttribute("aria-invalid", "true");
-      else target.removeAttribute("aria-invalid");
-      renderStatus();
-      return;
-    }
+    const target = (event.target as Element | null)?.closest?.<FieldControl>(FIELD_SELECTOR);
+    if (!state || !target) return;
     if (target.dataset.collectionSearch !== undefined) {
       searches.set(activeCollection, target.value);
       const count = sectionContent.querySelector<HTMLElement>("[data-result-count]");
@@ -1853,12 +1600,24 @@ export function mountWorldEditorPage(
         const items = state.draft[activeCollection];
         const selected = selectedIndexes.get(activeCollection) ?? 0;
         renderCollectionResults(count, list, COLLECTIONS[activeCollection], items, selected, target.value);
+        renderFieldAvailability();
       }
       return;
     }
-    if (target.name === "coverAssetId") {
-      coverAssetId = target.value;
-      if (coverChoice === "select") coverChanged = true;
+    if (isReadOnly() || state.status === "saving") return;
+    if (target.dataset.jsonEditorKey && target.dataset.jsonShape) {
+      const key = target.dataset.jsonEditorKey, shape = target.dataset.jsonShape as AdvancedJsonShape;
+      const pending: PendingJsonInput = {
+        key,
+        raw: target.value,
+        shape,
+        error: parseAdvancedJson(target.value, shape).error ?? null,
+        section: target.dataset.jsonSection as EditorSection,
+        collection: target.dataset.jsonCollection as DraftCollectionName | undefined,
+        itemId: target.dataset.jsonItemId
+      };
+      pendingJsonInputs.set(key, pending);
+      showJsonState(target, pending);
       renderStatus();
       return;
     }
@@ -1866,7 +1625,7 @@ export function mountWorldEditorPage(
       updateSelectedStructuredField(target);
       return;
     }
-    const match = /^world\.(.+)$/.exec(target.name);
+    const match = /^world\.(.+)$/.exec(target.getAttribute("name") ?? "");
     const field = match?.[1] as OverviewField | undefined;
     if (!field || !fieldDefinitions.some((definition) => definition.name === field)) return;
     state = editWorldDraft(state, ["world", field], target.value);
@@ -1876,58 +1635,49 @@ export function mountWorldEditorPage(
     renderStatus();
   };
 
-  const onChange = (event: Event) => {
-    if (!state || isReadOnly() || state.status === "saving") return;
-    const target = event.target;
-    if (!(target instanceof pageView.HTMLInputElement) || target.name !== "coverChoice") return;
-    coverChoice = target.value as CoverChoice;
-    coverChanged = coverChoice !== "keep";
+  /** The list was drawn again, so the button that opened a dialog is gone and cannot take the focus back. */
+  const focusSelectedCharacter = () => focusWhenReady(sectionContent.querySelector<HTMLElement>(`[data-action="select-item"][data-item-index="${selectedIndexes.get("playableCharacters")}"]`));
+
+  function addSuggestedCast(characters: PlayableCharacter[]): void {
+    if (!state) return;
+    state = replaceWorldDraft(state, { ...state.draft, playableCharacters: [...state.draft.playableCharacters, ...characters] });
+    itemIdentities.get("playableCharacters")?.push(...characters.map(() => createItemIdentity()));
+    selectedIndexes.set("playableCharacters", state.draft.playableCharacters.length - characters.length);
+    renderCollectionEditor();
     renderStatus();
-  };
-
-  let lastPageClick: Event | null = null;
-
-  function syncRosterMenus(): void {
-    for (const menu of sectionContent.querySelectorAll<HTMLElement>("[data-roster-menu]")) menu.hidden = menu.dataset.rosterMenu !== openRosterMenu;
-    for (const trigger of sectionContent.querySelectorAll<HTMLElement>('[data-action="roster-add"]')) {
-      trigger.setAttribute("aria-expanded", String(trigger.dataset.rosterList === openRosterMenu));
-    }
+    announcement.textContent = `${characters.length} ${characters.length === 1 ? "character" : "characters"} added to the draft. Save the draft to keep them.`;
   }
 
-  function closeRosterMenu(restoreFocus: boolean): void {
-    const closing = openRosterMenu;
-    if (closing === null) return;
-    openRosterMenu = null;
-    syncRosterMenus();
-    if (restoreFocus) sectionContent.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${closing}"]`)?.focus();
-  }
+  const suggestCast = (opener: HTMLElement) => openCastSuggestions(document, {
+    content: () => state!.draft as unknown as WorldContent,
+    suggest: (content, count, direction, signal) => castApi().suggestCastPreview({ content, count, ...(direction ? { direction } : {}) }, signal),
+    expand: (content, seed, signal) => castApi().generateCharacterPreview({ content, prompt: seed.concept, seed, campaignUse: "supporting" }, signal),
+    add: addSuggestedCast,
+    closed: (added) => { if (added) void focusSelectedCharacter(); }
+  }, opener);
 
-  const onKeydown = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && openRosterMenu !== null) {
-      event.preventDefault();
-      closeRosterMenu(true);
-    }
-  };
-
-  // A click anywhere outside the open roster Add menu closes it; clicks outside the page are caught on the window.
-  const onOutsideClick = (event: Event) => {
-    // A click inside the page is handled by onClick, whose re-render may already have detached its target.
-    if (openRosterMenu === null || event === lastPageClick) return;
-    closeRosterMenu(false);
-  };
+  const convertEntities = (opener: HTMLElement) => openEntityConversion(document, state!.draft, (next, count) => {
+    const first = state!.draft.playableCharacters.length;
+    state = replaceWorldDraft(state!, next);
+    itemIdentities.get("playableCharacters")?.push(...Array.from({ length: count }, () => createItemIdentity()));
+    selectedIndexes.set("playableCharacters", first);
+    rosterAvailableOpen = true;
+    renderCollectionEditor();
+    renderStatus();
+    void focusSelectedCharacter();
+    announcement.textContent = `${count} ${count === 1 ? "entity has" : "entities have"} a character now. Save the draft to keep this.`;
+  }, opener);
 
   const onClick = (event: Event) => {
-    lastPageClick = event;
     const target = event.target;
     if (!(target instanceof pageView.Element)) return;
-    if (openRosterMenu !== null && !target.closest(".roster-add")) closeRosterMenu(false);
-    const sectionButton = target.closest<HTMLButtonElement>("button[data-section-target]");
-    if (sectionButton?.dataset.sectionTarget) {
+    const sectionButton = target.closest<HTMLElement>("wa-button[data-section-target]");
+    if (sectionButton?.dataset.sectionTarget && state) {
       activeSection = sectionButton.dataset.sectionTarget as EditorSection;
       renderSection();
       return;
     }
-    const actionButton = target.closest<HTMLButtonElement>("button[data-action]");
+    const actionButton = target.closest<HTMLElement>("wa-button[data-action]");
     const action = actionButton?.dataset.action;
     if (action === "save-draft") void saveDraft();
     if (action === "toggle-ledger") {
@@ -1941,8 +1691,12 @@ export function mountWorldEditorPage(
       renderCollectionEditor();
     }
     if (action === "select-item" && actionButton?.dataset.itemIndex) {
-      selectedIndexes.set(activeCollection, Number(actionButton.dataset.itemIndex));
+      const { itemIndex } = actionButton.dataset, listName = actionButton.closest<HTMLElement>("[data-roster-list]")?.dataset.rosterList;
+      selectedIndexes.set(activeCollection, Number(itemIndex));
       renderCollectionEditor();
+      // The list is drawn again, so the focus and the place in a long list are given back.
+      const list = listName ? sectionContent.querySelector(`[data-roster-list="${listName}"]`) : sectionContent;
+      list?.querySelector<HTMLElement>(`[data-action="select-item"][data-item-index="${itemIndex}"]`)?.focus();
     }
     if (action === "add-item" && !isReadOnly()) {
       state = addCollectionItem(state, activeCollection, {});
@@ -1953,29 +1707,11 @@ export function mountWorldEditorPage(
       renderStatus();
     }
     if (action === "add-can-start-as" && !isReadOnly()) {
-      openRosterMenu = "canStartAs";
-      syncRosterMenus();
-      sectionContent.querySelector<HTMLButtonElement>('[data-roster-menu="canStartAs"] [role="menuitem"]')?.focus();
+      rosterMenus.get("canStartAs")?.element.querySelector<HTMLElement>("wa-button")?.click();
       return;
     }
-    if (action === "roster-add" && actionButton?.dataset.rosterList) {
-      const listName = actionButton.dataset.rosterList as WorldRosterList;
-      openRosterMenu = openRosterMenu === listName ? null : listName;
-      syncRosterMenus();
-      sectionContent.querySelector<HTMLButtonElement>(
-        openRosterMenu ? `[data-roster-menu="${listName}"] [role="menuitem"]` : `[data-action="roster-add"][data-roster-list="${listName}"]`
-      )?.focus();
-      return;
-    }
-    if (action === "roster-add-option" && actionButton?.dataset.rosterList && !isReadOnly()) {
-      const listName = actionButton.dataset.rosterList as WorldRosterList;
-      closeRosterMenu(false);
-      beginCharacterHandoff(undefined, {
-        preset: addPreset(listName),
-        method: actionButton.dataset.addOption === "concept" ? "ai" : "manual"
-      });
-      return;
-    }
+    if (action === "suggest-cast" && !isReadOnly()) { suggestCast(actionButton!); return; }
+    if (action === "convert-entities" && !isReadOnly()) { convertEntities(actionButton!); return; }
     if ((action === "edit-character" || action === "refine-character") && actionButton?.dataset.characterId && !isReadOnly()) {
       beginCharacterHandoff(actionButton.dataset.characterId);
       return;
@@ -2025,7 +1761,7 @@ export function mountWorldEditorPage(
       renderCollectionEditor();
       renderStatus();
     }
-    if ((action === "discard-json" || action === "discard-advanced-json") && actionButton?.dataset.jsonEditorKey) {
+    if (action === "discard-json" && actionButton?.dataset.jsonEditorKey) {
       pendingJsonInputs.delete(actionButton.dataset.jsonEditorKey);
       if (activeSection === "overview") renderOverviewExtras();
       else renderCollectionEditor();
@@ -2048,7 +1784,7 @@ export function mountWorldEditorPage(
       }
     }
     if (action === "apply-advanced-json" && !isReadOnly()) {
-      const textarea = sectionContent.querySelector<HTMLTextAreaElement>("[data-advanced-json]");
+      const textarea = sectionContent.querySelector<FieldControl>("[data-advanced-json]");
       if (textarea) {
         const parsed = parseAdvancedJson(textarea.value, "object");
         if (parsed.error) textarea.dispatchEvent(new pageView.Event("input", { bubbles: true }));
@@ -2064,7 +1800,7 @@ export function mountWorldEditorPage(
       }
     }
     if (action === "apply-defaults-json" && !isReadOnly()) {
-      const textarea = sectionContent.querySelector<HTMLTextAreaElement>("[data-defaults-json]");
+      const textarea = sectionContent.querySelector<FieldControl>("[data-defaults-json]");
       if (textarea) {
         const parsed = parseAdvancedJson(textarea.value, "object");
         if (parsed.error) textarea.dispatchEvent(new pageView.Event("input", { bubbles: true }));
@@ -2077,7 +1813,7 @@ export function mountWorldEditorPage(
       }
     }
     if (action === "apply-collection-json" && !isReadOnly()) {
-      const textarea = sectionContent.querySelector<HTMLTextAreaElement>("[data-collection-json]");
+      const textarea = sectionContent.querySelector<FieldControl>("[data-collection-json]");
       if (textarea) {
         const parsed = parseAdvancedJson(textarea.value, "array");
         if (parsed.error) textarea.dispatchEvent(new pageView.Event("input", { bubbles: true }));
@@ -2104,16 +1840,16 @@ export function mountWorldEditorPage(
       downloadUnsavedDraft(serialized, `${worldId}-unsaved-draft.json`);
       announcement.textContent = "Unsaved draft downloaded.";
     }
-    if (action === "reload-authoritative-draft" && confirmReload()) void requestWorld();
+    if (action === "reload-authoritative-draft") void Promise.resolve(confirmReload()).then((reload) => { if (reload && !disposed) void requestWorld(); });
   };
 
   const onPageShow = () => consumeCharacterHandoff();
 
+  const onSubmit = (event: Event) => { event.preventDefault(); void saveDraft(); };
+
   root.addEventListener("input", onInput);
-  root.addEventListener("change", onChange);
   root.addEventListener("click", onClick);
-  root.addEventListener("keydown", onKeydown);
-  pageView.addEventListener("click", onOutsideClick);
+  form.addEventListener("submit", onSubmit);
   pageView.addEventListener("pageshow", onPageShow);
   void requestWorld();
 
@@ -2126,10 +1862,10 @@ export function mountWorldEditorPage(
       setDirtyGuard(false);
       disposePhotoControls();
       root.removeEventListener("input", onInput);
-      root.removeEventListener("change", onChange);
       root.removeEventListener("click", onClick);
-      root.removeEventListener("keydown", onKeydown);
-      pageView.removeEventListener("click", onOutsideClick);
+      form.removeEventListener("submit", onSubmit);
+      for (const menu of rosterMenus.values()) menu.dispose();
+      cover?.dispose();
       pageView.removeEventListener("pageshow", onPageShow);
       shell.dispose();
     }

@@ -340,7 +340,7 @@
   }
 
   .story-context { min-width: 0; flex: 1 1 auto; font-size: 0.9rem; }
-  .turn-bar-arrow { display: block; font-size: 1.5rem; line-height: 1; }
+  .turn-bar-arrow { display: block; min-width: 1.5rem; font-size: 1.5rem; line-height: 1; text-align: center; }
 
   .turn-bar-word {
     position: absolute;
