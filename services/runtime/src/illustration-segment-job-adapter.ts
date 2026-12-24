@@ -23,6 +23,7 @@ import {
   directIllustrationCast,
   directIllustrationPrompt,
   illustrationCastList,
+  illustrationDescribedPeople,
   illustrationPromptStyle,
   isIllustrationSegmentEligible,
   resolveIllustrationScene,
@@ -1251,6 +1252,7 @@ export async function listCampaignIllustrationSegments(pool: DatabasePool, campa
                 'variantIndex', assets.variant_index,
                 'prompt', COALESCE(asset_jobs.prompt, segments.resolved_prompt, segments.direct_prompt),
                 'describesPeople', COALESCE((asset_jobs.provider_request_metadata->>'describesPeople')::boolean, false),
+                'describedPeople', asset_jobs.provider_request_metadata->'describedPeople',
                 'providerType', asset_jobs.provider_type,
                 'model', asset_jobs.requested_model,
                 'createdAt', assets.created_at,
@@ -1356,20 +1358,21 @@ export async function describeSegmentIllustration(
     };
   });
   const prompts = await illustrationPrompts(providers, ownerUserId, segment.campaign_id);
-  const { cast, directPrompt } = describePassage(
+  const { cast, directCast, directPrompt } = describePassage(
     castSource, stripMechanicsLeakage(segment.source_text).text, before, promptContent(prompts, "illustration_direct")
   );
-  const described = (scene: string) => ({
+  const described = (scene: string, shown: IllustrationCast | null | undefined) => ({
     segmentId,
     prompt: composeIllustrationProviderPrompt(
       scene, reference, promptContent(prompts, "illustration_character_reference"), { artStyle: config.art_style }
     ),
     // A text without any looks still needs the reference that was saved with the passage.
-    describesPeople: cast !== null || reference !== ""
+    describesPeople: cast !== null || reference !== "",
+    ...(shown ? { describedPeople: illustrationDescribedPeople(shown) } : {})
   });
   const selected = config.segment_prompt_mode === "ai_refined"
     ? await directProvider(providers, ownerUserId, "text", config.campaign_text_provider_id) : null;
-  if (!selected) return described(directPrompt);
+  if (!selected) return described(directPrompt, directCast);
 
   const instruction = promptContent(prompts, "illustration_refinement");
   try {
@@ -1394,7 +1397,8 @@ export async function describeSegmentIllustration(
     await withTransaction(pool, (client) => recordRefinementCost(client, costPort, {
       ownerUserId, campaignId: segment.campaign_id, turnId: segment.turn_id, ...textProvider
     }, result.metadata));
-    return described(refinedScene(cast, result, instruction)?.scene ?? result.prompt);
+    const resolved = refinedScene(cast, result, instruction);
+    return described(resolved?.scene ?? result.prompt, resolved?.cast);
   } catch (error) {
     logProviderTransportError(error, {
       campaignId: segment.campaign_id,
@@ -1458,6 +1462,7 @@ export async function regenerateSegmentIllustration(
         { artStyle: illustrationPromptStyle(request.prompt) ?? config.art_style, keepReference: request.describesPeople === true }
       ),
       describesPeople: request.describesPeople === true,
+      describedPeople: request.describedPeople,
       config: { ...imageConfig(config, imageProvider.providerProfileId, imageProvider.model), imagesPerSegment: 1 }
     });
     if (!job) throw Object.assign(new Error("The edited illustration prompt could not be queued."), { statusCode: 409 });

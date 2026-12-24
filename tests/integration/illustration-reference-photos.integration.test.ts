@@ -27,6 +27,7 @@ import { runIllustrationResolutionJob } from "../../services/runtime/src/illustr
 import {
   createProvisionalSegment,
   createProvisionalSet,
+  describeSegmentIllustration,
   generateTurnIllustrationSegments,
   loadConfig,
   regenerateSegmentIllustration,
@@ -196,6 +197,39 @@ integration("portraits as reference photos", () => {
     expect(await f.jobs()).toHaveLength(4);
     await expect(f.planned()).resolves.toEqual(["Mira"]);
     await work();
+  });
+
+  it("go with a description that was written again, for people whom it words differently and people who are new in it", async () => {
+    const f = await story(["Mira", "Tomas"], { referencePhotos: true, segmentPromptMode: "ai_refined" });
+    await f.draw();
+    await write({ prompt: "Medium shot, one person. [C2] waits on a quay.", characters: [{ id: "C2", look: "a woman with silver hair" }] });
+    await work();
+    const segmentId = (await pool.query<{ segment_id: string }>("SELECT segment_id FROM image_jobs WHERE id=$1", [(await f.last()).id])).rows[0]!.segment_id;
+    const describe = (answer: { prompt: string; characters: { id: string; look: string }[] }) => describeSegmentIllustration(pool, segmentId, providers(),
+      { refinePrompt: async (request) => ({ providerRole: "text", providerProfileId: request.providerProfileId, model: request.model, metadata: {}, ...answer }) }, { recordIllustrationCost: async () => null });
+    const picture = (request: Parameters<typeof regenerateSegmentIllustration>[2]) => regenerateSegmentIllustration(pool, segmentId, request, providers());
+
+    const { segmentId: _segment, ...reworded } = await describe({ prompt: "[C2] waits on a quay.", characters: [{ id: "C2", look: "a lady whose hair is silver" }] });
+    expect(reworded.describedPeople).toEqual([{ characterId: f.people.Mira.id, look: "a lady whose hair is silver" }]);
+    await picture({ ...reworded, variantIndex: 0 });
+    const first = await work();
+    expect(first.sent).toEqual([[f.people.Mira.portrait]]);
+    expect(first.requests[0]!.prompt).toContain("The person in image 1, a lady whose hair is silver, waits on a quay.");
+
+    const { segmentId: _same, ...joined } = await describe({ prompt: "[C3] waits on a quay beside [C2].", characters: [{ id: "C3", look: "a man with a white beard" }, { id: "C2", look: "a woman with silver hair" }] });
+    await picture({ ...joined, variantIndex: 0 });
+    expect((await work()).sent).toEqual([[f.people.Tomas.portrait, f.people.Mira.portrait]]);
+
+    // The words of the request can only point to people of this campaign.
+    const other = await story(["Ilse"], { referencePhotos: true });
+    await picture({ prompt: "A woman with red curls waits.", variantIndex: 0, describesPeople: true, describedPeople: [{ characterId: other.people.Ilse.id, look: "a woman with red curls" }] });
+    await expect(f.planned()).resolves.toBeNull();
+    await work();
+
+    await f.save({ segmentPromptMode: "direct" });
+    const { segmentId: _again, ...direct } = await describe({ prompt: "Not asked.", characters: [] });
+    await picture({ ...direct, variantIndex: 0 });
+    await expect(f.planned()).resolves.toEqual(["Mira", "Tomas"]);
   });
 
   it("are those of at most four people", async () => {

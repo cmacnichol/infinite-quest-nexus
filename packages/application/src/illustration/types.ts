@@ -2,6 +2,7 @@ import type {
   IllustrationBackfillPreview,
   IllustrationBackfillRequest,
   IllustrationConfig,
+  IllustrationDescribedPerson,
   IllustrationReferencePhotoProblem,
   IllustrationRequest,
   IllustrationSegmentImageRequest,
@@ -178,6 +179,8 @@ export type IllustrationSegmentVariant = Readonly<{
   prompt: string;
   /** The prompt was written again after the passage was cut and says how the people look. */
   describesPeople?: boolean;
+  /** Whom that prompt shows. Null for a prompt that was not written again. */
+  describedPeople?: readonly IllustrationDescribedPerson[] | null;
   providerType: string | null;
   model: string | null;
   createdAt: string;
@@ -233,6 +236,8 @@ export type IllustrationSegmentDescription = Readonly<{
   prompt: string;
   /** False when nobody's looks could be read. The saved character reference is then still added to the picture. */
   describesPeople: boolean;
+  /** Whom the prompt shows. Absent when the people of the campaign could not be read. */
+  describedPeople?: readonly IllustrationDescribedPerson[];
 }>;
 
 export type RemovedIllustrationVariant = Readonly<{

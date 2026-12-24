@@ -1,5 +1,5 @@
 import type { IllustrationApi } from "@infinite-quest/client-web";
-import type { IllustrationConfigResponse, IllustrationSegment } from "@infinite-quest/contracts";
+import type { IllustrationConfigResponse, IllustrationDescribedPerson, IllustrationSegment } from "@infinite-quest/contracts";
 import { ApiContractError } from "@infinite-quest/client-core";
 import type { DelayScheduler, IdFactory } from "@infinite-quest/client-core";
 
@@ -20,8 +20,8 @@ export interface StoryIllustrationState {
   readonly messageTurnId: string | null;
 }
 
-/** `describesPeople`: the text was written again and says how the people look now. */
-export type PictureDescription = Readonly<{ text: string; describesPeople: boolean }>;
+/** `describesPeople`: the text was written again and says how the people look now. `describedPeople`: whom it shows. */
+export type PictureDescription = Readonly<{ text: string; describesPeople: boolean; describedPeople?: readonly IllustrationDescribedPerson[] }>;
 
 export interface StoryIllustrationController {
   get(): Readonly<StoryIllustrationState>;
@@ -240,18 +240,20 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
       const signal = requests?.signal;
       if (disposed || !signal || signal.aborted || !segmentById(segmentId) || !storyIllustrationCapabilities(state).canGenerate) return null;
       try {
-        const { prompt, describesPeople } = await options.illustrations.describeSegment(segmentId, signal);
-        return { text: prompt, describesPeople };
+        const { prompt, describesPeople, describedPeople } = await options.illustrations.describeSegment(segmentId, signal);
+        return { text: prompt, describesPeople, ...(describedPeople ? { describedPeople } : {}) };
       } catch {
         return null;
       }
     },
-    async regenerate(segmentId, { text, describesPeople }) {
+    async regenerate(segmentId, { text, describesPeople, describedPeople }) {
       const segment = segmentById(segmentId);
       if (!segment) return false;
       const variantIndex = segment.variants[Math.min(state.shown[segmentId] ?? 0, Math.max(segment.variants.length - 1, 0))]?.variantIndex ?? 0;
       return act("regenerate", segment.turnId, canGenerate, async (signal) => {
-        await options.illustrations.regenerateSegmentImage(segment.id, { prompt: text, variantIndex, ...(describesPeople ? { describesPeople } : {}) }, signal);
+        await options.illustrations.regenerateSegmentImage(segment.id, {
+          prompt: text, variantIndex, ...(describesPeople ? { describesPeople } : {}), ...(describedPeople ? { describedPeople } : {})
+        }, signal);
       });
     },
     async retryJob(segmentId) {

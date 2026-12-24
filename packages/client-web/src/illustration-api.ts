@@ -11,6 +11,7 @@ import {
 } from "@infinite-quest/contracts";
 import type {
   IllustrationConfigResponse,
+  IllustrationDescribedPerson,
   IllustrationRematchResponse,
   IllustrationResolutionResponse,
   IllustrationSegmentsResponse,
@@ -29,7 +30,7 @@ export interface IllustrationApi {
   retryImageJob(jobId: string, signal?: AbortSignal): Promise<ImageJobResponse>;
   /** Writes the description of one picture again. Nothing is stored and no picture is made. */
   describeSegment(segmentId: string, signal?: AbortSignal): Promise<SegmentDescriptionResponse>;
-  regenerateSegmentImage(segmentId: string, value: { prompt: string; variantIndex: number; describesPeople?: boolean }, signal?: AbortSignal): Promise<SegmentImageResponse>;
+  regenerateSegmentImage(segmentId: string, value: { prompt: string; variantIndex: number; describesPeople?: boolean; describedPeople?: readonly IllustrationDescribedPerson[] }, signal?: AbortSignal): Promise<SegmentImageResponse>;
   generateTurnSegments(turnId: string, value: { mode: "missing" | "rebuild"; idempotencyKey: string }, signal?: AbortSignal): Promise<SegmentGenerationResponse>;
   resolution(turnId: string, signal?: AbortSignal): Promise<IllustrationResolutionResponse>;
   rematch(turnId: string, signal?: AbortSignal): Promise<IllustrationRematchResponse>;

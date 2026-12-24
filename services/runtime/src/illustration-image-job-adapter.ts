@@ -7,6 +7,7 @@ import {
   type IllustrationRequest,
   type WorldCoverRequest
 } from "../../../packages/contracts/src/generation.js";
+import type { IllustrationDescribedPerson } from "../../../packages/contracts/src/illustration-cast.js";
 import type { IllustrationReferencePhotoProblem } from "../../../packages/contracts/src/illustration-reference-photos.js";
 import { DEFAULT_IMAGE_SIZE, providerImageDefaults } from "../../../packages/contracts/src/image-settings.js";
 import type {
@@ -261,15 +262,15 @@ function isDatabasePool(database: DatabasePool | DatabaseClient): database is Da
   return typeof (database as DatabasePool).totalCount === "number";
 }
 
-/** The request metadata of a job that is sent once more. */
+/** The request metadata of a job that is sent once more. What it says about a prompt that was written again stays. */
 const REPEATED_REQUEST_METADATA = `jsonb_build_object(
            'idempotencyKey', id::text || ':' || (generation_revision + 1)::text,
            'requestedModel', requested_model,
            'targetType', target_type,
            'segmentId', segment_id,
            'targetVariantIndex', provider_request_metadata->'targetVariantIndex'
-         ) || CASE WHEN provider_request_metadata ? 'describesPeople'
-           THEN jsonb_build_object('describesPeople', provider_request_metadata->'describesPeople') ELSE '{}'::jsonb END`;
+         ) || COALESCE((SELECT jsonb_object_agg(kept.key, kept.value) FROM jsonb_each(provider_request_metadata) kept
+                          WHERE kept.key IN ('describesPeople', 'describedPeople')), '{}'::jsonb)`;
 
 export async function insertImageJob(
   client: DatabaseClient | DatabasePool,
@@ -284,6 +285,8 @@ export async function insertImageJob(
     targetVariantIndex?: number | null;
     /** The prompt was written again and says how the people look now. */
     describesPeople?: boolean;
+    /** Whom that prompt shows. */
+    describedPeople?: readonly IllustrationDescribedPerson[] | undefined;
     prompt: string;
     config: Omit<ReturnType<typeof publicConfig>, "referencePhotos" | "referencePhotoProblem">;
   }
@@ -292,7 +295,7 @@ export async function insertImageJob(
   const prompt = values.prompt.trim();
   if (!prompt || containsMechanicsLanguage(prompt)) return null;
   const jobId = crypto.randomUUID();
-  const referencePhotos = values.segmentId ? await planReferencePhotos(client, { id: values.segmentId, ownerUserId: values.ownerUserId }, prompt) : null;
+  const referencePhotos = values.segmentId ? await planReferencePhotos(client, { id: values.segmentId, ownerUserId: values.ownerUserId }, prompt, values.describedPeople) : null;
   const result = await client.query<ImageJobRow>(
     `INSERT INTO image_jobs (
        id, owner_user_id, campaign_id, turn_id, world_id, target_type, segment_id, image_count,
@@ -306,7 +309,7 @@ export async function insertImageJob(
                 'targetType', $6::text,
                 'segmentId', ($7::uuid)::text,
                 'targetVariantIndex', $18::integer
-              ) || CASE WHEN $22::boolean THEN '{"describesPeople":true}'::jsonb ELSE '{}'::jsonb END,
+              ) || $22::jsonb,
               $19::uuid, $20, $21::jsonb
          FROM provider_profiles WHERE id = $9 AND owner_user_id = $2
      RETURNING ${jobColumns}`,
@@ -315,7 +318,8 @@ export async function insertImageJob(
       values.config.providerProfileId, values.config.model, prompt, sha256(prompt), values.config.size,
       values.config.aspectRatio, values.config.quality, values.config.outputFormat, values.config.maxAttempts,
       values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim(),
-      referencePhotos ? JSON.stringify(referencePhotos) : null, values.describesPeople === true]
+      referencePhotos ? JSON.stringify(referencePhotos) : null,
+      JSON.stringify({ ...(values.describesPeople ? { describesPeople: true } : {}), ...(values.describedPeople ? { describedPeople: values.describedPeople } : {}) })]
   );
   if (result.rows[0]) await captureImageActivity(client, result.rows[0].id, values.ownerUserId, "image.queued");
   return result.rows[0] || null;

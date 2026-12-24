@@ -159,7 +159,8 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
       writes.push({ method: "POST", path, body: kind === "images" ? request.postDataJSON() : null });
       return kind === "images"
         ? reply(segmentImageResponseSchema.parse({ id: jobId, segmentId, variantIndex: 0, duplicate: false, status: "queued" }), 202)
-        : reply(segmentDescriptionResponseSchema.parse({ segmentId, prompt: "Art style: Ink wash\n\nMedium shot, two people. A woman with silver hair in an oilskin coat lifts a lantern on a dark pier.", describesPeople: true }));
+        : reply(segmentDescriptionResponseSchema.parse({ segmentId, prompt: "Art style: Ink wash\n\nMedium shot, two people. A woman with silver hair in an oilskin coat lifts a lantern on a dark pier.", describesPeople: true,
+          describedPeople: [{ characterId: null, look: "a woman with silver hair in an oilskin coat" }] }));
     }
     if (path === `${base}/illustration-segments`) return reply(illustrationSegmentsResponseSchema.parse({ segments }));
     if (path === `${base}/illustration-config` && request.method() === "GET" && segments.length) {

@@ -752,7 +752,7 @@ integration("illustration accuracy", () => {
         async function outdated(change: Record<string, unknown>) {
           const f = await led(), { setId } = await refining(f);
           await pool.query("UPDATE turn_illustration_segments SET resolved_prompt='The first description.' WHERE illustration_set_id=$1", [setId]);
-          await f.create("Mira", miraHair);
+          const mira = await f.create("Mira", miraHair);
           await storeStartingProfile(pool, f.scope.campaignId, { name: "Alden", profile: { appearance: { hair: "shaved head" } } });
           await application().setIllustrationConfig(f.scope, illustrationConfigSchema.parse({ enabled: true, sourcePolicy: "generate_only", providerProfileId: imageProviderId,
             model: "accuracy-image-model", segmentWordCount: 100, artStyle: "Ink wash", ...change }));
@@ -761,7 +761,7 @@ integration("illustration accuracy", () => {
             jobs: (await pool.query("SELECT * FROM illustration_prompt_jobs WHERE campaign_id=$1 ORDER BY id", [f.scope.campaignId])).rows,
             pictures: (await pool.query("SELECT * FROM image_jobs WHERE campaign_id=$1 ORDER BY id", [f.scope.campaignId])).rows
           });
-          return { ...f, setId, state, segmentId: (await stored(setId))[0]!.id };
+          return { ...f, mira, setId, state, segmentId: (await stored(setId))[0]!.id };
         }
         /** The text provider, with an instruction that was edited after the passage was cut. */
         async function edited(content: string) {
@@ -779,7 +779,9 @@ integration("illustration accuracy", () => {
           const written = await describeSegmentIllustration(pool, f.segmentId, await edited(instruction), refinement.port,
             { recordIllustrationCost: async (_client, cost) => { costs.push(cost as never); return null; } });
 
+          const { rows: [alden] } = await pool.query<{ id: string }>("SELECT id FROM campaign_cast_characters WHERE campaign_id=$1 AND origin->>'kind'='protagonist'", [f.scope.campaignId]);
           expect(written).toEqual({ segmentId: f.segmentId, describesPeople: true,
+            describedPeople: [{ characterId: f.mira, look: "a woman with silver hair" }, { characterId: alden?.id ?? null, look: "a man with a shaved head" }],
             prompt: "Art style: Ink wash\n\nA woman with silver hair on a ferry beside a man with a shaved head." });
           expect(refinement.requests).toHaveLength(1);
           expect(refinement.requests[0]).toMatchObject({ systemPrompt: instruction, turnId: f.turns[1], requestScopeId: expect.any(String), model: "accuracy-text-model" });
@@ -828,7 +830,8 @@ integration("illustration accuracy", () => {
               return typeof value === "function" ? value.bind(inner) : value;
             } });
           } });
-          const { prompt, describesPeople } = await describeSegmentIllustration(broken, f.segmentId, providers(), capturingRefinement().port, noCosts);
+          const { prompt, describesPeople, describedPeople } = await describeSegmentIllustration(broken, f.segmentId, providers(), capturingRefinement().port, noCosts);
+          expect(describedPeople).toBeUndefined();
           expect(prompt).toMatch(/CANONICAL CHARACTER REFERENCE:[\s\S]*shaved head/u);
           expect(describesPeople).toBe(true);
           await pool.query("UPDATE image_jobs SET status='failed' WHERE segment_id=$1", [f.segmentId]);
@@ -836,7 +839,7 @@ integration("illustration accuracy", () => {
           expect((await pool.query("SELECT prompt FROM image_jobs WHERE id=$1", [id])).rows).toEqual([{ prompt }]);
         });
 
-        it("remembers with the picture that its text describes the people, also after a retry", async () => {
+        it("remembers with the picture whom its text describes, also after a retry", async () => {
           const f = await withoutCast();
           const shown = async (id: string) => {
             await pool.query("DELETE FROM turn_illustration_segment_assets WHERE segment_id=$1", [f.segmentId]);
@@ -846,15 +849,17 @@ integration("illustration accuracy", () => {
                VALUES ($1,$2,$3,'filesystem',$4,'image/png',4,$5) RETURNING id`, [ownerUserId, f.scope.campaignId, f.turns[1], `fixture/${digest}.png`, digest])).rows[0]!.id;
             await pool.query("INSERT INTO turn_illustration_segment_assets(segment_id,owner_user_id,asset_id,image_job_id,variant_index) VALUES($1,$2,$3,$4,0)", [f.segmentId, ownerUserId, asset, id]);
             const { segments } = await application().listCampaignIllustrationSegments(f.scope);
-            return segments.find((segment) => segment.id === f.segmentId)!.variants[0]!.describesPeople;
+            const { describesPeople, describedPeople } = segments.find((segment) => segment.id === f.segmentId)!.variants[0]!;
+            return { describesPeople, describedPeople };
           };
-          for (const describesPeople of [true, false]) {
+          const describedPeople = [{ characterId: null, look: "a man with a shaved head" }];
+          for (const about of [{ describesPeople: true, describedPeople }, { describesPeople: true }, { describesPeople: false }]) {
             await pool.query("UPDATE image_jobs SET status='failed' WHERE segment_id=$1", [f.segmentId]);
-            const { id } = await regenerateSegmentIllustration(pool, f.segmentId, { variantIndex: 0, prompt: "Alden on a ferry.", describesPeople }, providers());
-            expect(await shown(id)).toBe(describesPeople);
+            const { id } = await regenerateSegmentIllustration(pool, f.segmentId, { variantIndex: 0, prompt: "Alden on a ferry.", ...about }, providers());
+            expect(await shown(id)).toEqual({ describedPeople: null, ...about });
             await pool.query("UPDATE image_jobs SET status='failed' WHERE id=$1", [id]);
             await retryImageJob(pool, id);
-            expect(await shown(id)).toBe(describesPeople);
+            expect(await shown(id)).toEqual({ describedPeople: null, ...about });
           }
         });
 

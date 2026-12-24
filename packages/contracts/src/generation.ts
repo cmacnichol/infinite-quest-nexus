@@ -2,6 +2,7 @@ import { manifestSchemaPolicyIssue } from "./text-response-format.js";
 import { OPENAI_DEFAULT_CONTEXT_TOKENS, openAiOutputDefault } from "./openai-reasoning.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
+import { illustrationDescribedPeopleSchema } from "./illustration-cast.js";
 import { DEFAULT_IMAGE_SIZE, imageSizeSchema } from "./image-settings.js";
 import { MAX_PROVIDER_MODEL_ID_LENGTH, selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
 import { generationResponseFormatProjectionSchema } from "./generation-response-format-projection.js";
@@ -232,7 +233,9 @@ export const illustrationSegmentImageRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(20_000),
   variantIndex: z.coerce.number().int().min(0).max(1),
   /** The prompt was written again and says how the people look, so no saved character reference is added to it. */
-  describesPeople: z.boolean().optional()
+  describesPeople: z.boolean().optional(),
+  /** Whom it shows, so that their portraits can go along. Without it, the people of the passage's first description count. */
+  describedPeople: illustrationDescribedPeopleSchema.optional()
 }).strict();
 
 export const illustrationBackfillPreviewSchema = z.object({

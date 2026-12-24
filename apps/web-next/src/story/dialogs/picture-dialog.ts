@@ -8,7 +8,7 @@ import { openToolDialog } from "./tool-dialog.js";
 export function pictureDescription(segment: IllustrationSegment, shown = 0): PictureDescription {
   const picture = segment.variants[shown];
   return picture?.prompt
-    ? { text: picture.prompt, describesPeople: picture.describesPeople === true }
+    ? { text: picture.prompt, describesPeople: picture.describesPeople === true, ...(picture.describedPeople ? { describedPeople: picture.describedPeople } : {}) }
     : { text: segment.resolvedPrompt || segment.directPrompt, describesPeople: false };
 }
 
@@ -21,7 +21,8 @@ export interface PictureDialogPorts {
 /** Makes one picture of the latest turn again from another description. */
 export function openPictureDialog(slot: HTMLElement, opener: HTMLElement | null, initial: PictureDescription, ports: PictureDialogPorts) {
   let closed = false;
-  let { describesPeople } = initial;
+  /** What is known about the text in the box, whose words the player can change. */
+  let known = initial;
   let earlier: PictureDescription | null = null;
   const dialog = openToolDialog(slot, opener, { label: "Describe the picture", onClose: () => { closed = true; } });
   const { document } = dialog;
@@ -42,7 +43,7 @@ export function openPictureDialog(slot: HTMLElement, opener: HTMLElement | null,
   dialog.footer.append(again);
 
   const setBusy = (busy: boolean) => { for (const control of [description, rewrite, restore, again]) control.disabled = busy; };
-  const show = (next: PictureDescription) => { description.value = next.text; describesPeople = next.describesPeople; };
+  const show = (next: PictureDescription) => { description.value = next.text; known = next; };
 
   rewrite.addEventListener("click", () => {
     if (rewrite.disabled) return;
@@ -52,7 +53,7 @@ export function openPictureDialog(slot: HTMLElement, opener: HTMLElement | null,
       if (closed) return;
       setBusy(false);
       if (!written) { dialog.say("The description could not be written again. Your text is unchanged."); return; }
-      earlier = { text: description.value, describesPeople };
+      earlier = { ...known, text: description.value };
       show(written);
       restore.hidden = false;
       dialog.say("This is the new description. The picture is not made yet.");
@@ -72,7 +73,7 @@ export function openPictureDialog(slot: HTMLElement, opener: HTMLElement | null,
     if (!description.value.trim()) { dialog.say("Describe the picture first."); return; }
     setBusy(true);
     dialog.say("Sending…");
-    void ports.submit({ text: description.value, describesPeople }).then((sent) => {
+    void ports.submit({ ...known, text: description.value }).then((sent) => {
       if (closed) return;
       if (sent) { dialog.close(); return; }
       setBusy(false);

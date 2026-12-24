@@ -29,6 +29,14 @@ export const illustrationCastSchema = z.object({
   visible: z.array(z.object({ id: memberId, look }).strict()).max(MAX_ILLUSTRATION_CAST_MEMBERS).nullable()
 }).strict();
 
+/**
+ * Whom a description that was written again shows, with its words for each of them. This goes along with the request for the
+ * picture, because the passage keeps the people and words of its first description. A Starting Character without a cast row has
+ * no id.
+ */
+export const illustrationDescribedPeopleSchema = z.array(z.object({ characterId: z.uuid().nullable(), look }).strict()).max(MAX_ILLUSTRATION_CAST_MEMBERS);
+
+export type IllustrationDescribedPerson = Readonly<z.infer<typeof illustrationDescribedPeopleSchema>[number]>;
 export type IllustrationCastMember = z.infer<typeof illustrationCastMemberSchema>;
 export type IllustrationCast = z.infer<typeof illustrationCastSchema>;
 

@@ -222,21 +222,24 @@ describe("Story illustration controller", () => {
 
   it("reads a new description without touching the pictures, and sends it as one that describes the people", async () => {
     const api = illustrationApi();
-    const { subject } = controller(api);
+    const { subject } = controller(api), describedPeople = [{ characterId: null, look: "a woman with silver hair" }];
+    vi.mocked(api.describeSegment).mockResolvedValueOnce({ segmentId, prompt: "Dusk, a woman with silver hair.", describesPeople: true, describedPeople });
     await expect(subject.describe(segmentId)).resolves.toBeNull();
     await subject.load(campaignId);
     await expect(subject.describe("unknown")).resolves.toBeNull();
     const before = subject.get();
 
     const written = await subject.describe(segmentId);
-    expect(written).toEqual({ text: "Dusk, a woman with silver hair.", describesPeople: true });
+    expect(written).toEqual({ text: "Dusk, a woman with silver hair.", describesPeople: true, describedPeople });
     expect(api.describeSegment).toHaveBeenCalledExactlyOnceWith(segmentId, expect.any(AbortSignal));
     expect(subject.get()).toBe(before);
     expect(api.regenerateSegmentImage).not.toHaveBeenCalled();
 
     await subject.regenerate(segmentId, written!);
-    expect(api.regenerateSegmentImage).toHaveBeenCalledWith(segmentId, { prompt: written!.text, variantIndex: 0, describesPeople: true }, expect.any(AbortSignal));
+    expect(api.regenerateSegmentImage).toHaveBeenCalledWith(segmentId, { prompt: written!.text, variantIndex: 0, describesPeople: true, describedPeople }, expect.any(AbortSignal));
 
+    // The people of the campaign could not be read.
+    await expect(subject.describe(segmentId)).resolves.toEqual({ text: "Dusk, a woman with silver hair.", describesPeople: true });
     vi.mocked(api.describeSegment).mockRejectedValueOnce(new Error("offline"));
     await expect(subject.describe(segmentId)).resolves.toBeNull();
     expect(subject.get()).toMatchObject({ status: "ready", message: null });

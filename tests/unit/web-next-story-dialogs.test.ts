@@ -303,6 +303,10 @@ describe("describing one picture again", () => {
     expect(pictureDescription(passage, 1)).toEqual(words("Picture 2 of: Rain."));
     expect(pictureDescription({ ...passage, variants: passage.variants.map((picture) => ({ ...picture, describesPeople: picture.variantIndex === 1 })) }, 1))
       .toEqual(words("Picture 2 of: Rain.", true));
+    const describedPeople = [{ characterId: null, look: "a woman with silver hair" }];
+    expect(pictureDescription({ ...passage, variants: passage.variants.map((picture) => ({ ...picture, describesPeople: true, describedPeople })) }))
+      .toEqual({ ...words("Picture 1 of: Rain.", true), describedPeople });
+    expect(pictureDescription({ ...passage, variants: passage.variants.map((picture) => ({ ...picture, describedPeople: null })) })).toEqual(words("Picture 1 of: Rain."));
     expect(pictureDescription({ ...passage, variants: [] })).toEqual(words("Drawing of: Rain."));
     expect(pictureDescription({ ...passage, variants: [], resolvedPrompt: "", directPrompt: "A wet roof" })).toEqual(words("A wet roof"));
   });
@@ -325,12 +329,12 @@ describe("describing one picture again", () => {
     expect(base.dialog()).toBeNull();
   });
 
-  it("still says that a text describes the people when its picture is changed another time", async () => {
-    const base = fixture(), submit = vi.fn().mockResolvedValue(true);
-    openPictureDialog(base.slot, base.opener, { text: "A woman with silver hair", describesPeople: true }, { describe: vi.fn(), submit });
+  it("still says whom a text describes when its picture is changed another time", async () => {
+    const base = fixture(), submit = vi.fn().mockResolvedValue(true), describedPeople = [{ characterId: null, look: "a woman with silver hair" }];
+    openPictureDialog(base.slot, base.opener, { text: "A woman with silver hair", describesPeople: true, describedPeople }, { describe: vi.fn(), submit });
     base.fill("[data-picture-prompt]", "A woman with silver hair, at night");
     base.click("[data-action='regenerate-image']");
-    expect(submit).toHaveBeenCalledWith({ text: "A woman with silver hair, at night", describesPeople: true });
+    expect(submit).toHaveBeenCalledWith({ text: "A woman with silver hair, at night", describesPeople: true, describedPeople });
   });
 
   it("puts a new description in the box and makes no picture until the player asks", async () => {
@@ -363,6 +367,21 @@ describe("describing one picture again", () => {
     await settle();
     expect(submit.mock.calls).toEqual([[{ text: "Rain on a woman with silver hair, at night", describesPeople: true }]]);
     expect(base.dialog()).toBeNull();
+  });
+
+  it("sends the people of the text that is in the box, not those of the other one", async () => {
+    const base = fixture(), submit = vi.fn().mockResolvedValue(false);
+    const before = { text: "Rain on Mira", describesPeople: true, describedPeople: [{ characterId: null, look: "silver hair" }] };
+    const after = { text: "Rain on Tomas", describesPeople: true, describedPeople: [{ characterId: null, look: "white beard" }] };
+    openPictureDialog(base.slot, base.opener, before, { describe: async () => after, submit });
+    base.click("[data-action='rewrite-description']");
+    await settle();
+    base.click("[data-action='regenerate-image']");
+    await settle();
+    base.click("[data-action='restore-description']");
+    base.click("[data-action='regenerate-image']");
+    await settle();
+    expect(submit.mock.calls).toEqual([[after], [before]]);
   });
 
   it("keeps the player's words when no new description could be written", async () => {

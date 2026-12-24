@@ -166,7 +166,8 @@ test.describe("the page", () => {
     await text.fill("Two people on a dark pier.");
     await dialog.getByRole("button", { name: "Make this picture again", exact: true }).click();
     await expect(dialog).toBeHidden();
-    expect(requests().at(-1)).toEqual({ kind: "images", body: { prompt: "Two people on a dark pier.", variantIndex: 0, describesPeople: true } });
+    expect(requests().at(-1)).toEqual({ kind: "images", body: { prompt: "Two people on a dark pier.", variantIndex: 0, describesPeople: true,
+      describedPeople: [{ characterId: null, look: "a woman with silver hair in an oilskin coat" }] } });
     expect(story.errors).toEqual([]);
   });
 });
