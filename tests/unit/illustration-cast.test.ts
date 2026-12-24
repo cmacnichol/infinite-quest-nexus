@@ -42,6 +42,36 @@ describe("the people an illustration may show", () => {
     expect(selectIllustrationCast(people, "The river lies empty.", "").members.map((member) => member.name)).toEqual(["Mara Venn"]);
   });
 
+  describe("a name that is also an ordinary word", () => {
+    const read = (name: string, text: string) => {
+      const person = character(name, { campaignProfile: profile({ appearance: { hair: "copper curls" } }) });
+      const cast = selectIllustrationCast([people[0]!, illustrationCastPerson(person, person, false)], text, "");
+      return { listed: cast.members.some((member) => member.name === name), drawn: directIllustrationCast(cast, text).people.includes("copper curls") };
+    };
+
+    it.each(["Rose", "Wren", "Jack"])("counts %s at the start of a sentence", (name) => {
+      expect(read(name, `${name} lifts a lantern beside you.`)).toEqual({ listed: true, drawn: true });
+    });
+
+    it.each([
+      ["Rain", "Rain falls on the causeway."], ["Will", "“Will you come?” the ferryman asks."], ["Grace", "Grace fills the hall."]
+    ])("lists %s but leaves it to the text model whether the word means the person", (name, text) => {
+      expect(read(name, text)).toEqual({ listed: true, drawn: false });
+      expect(read(name, `${text} Beside you, ${name} lifts a lantern.`)).toEqual({ listed: true, drawn: true });
+    });
+
+    it("lists nobody for the ordinary word in lower case", () => {
+      expect(read("Rose", "You pick a rose.")).toEqual({ listed: false, drawn: false });
+    });
+  });
+
+  it("does not put a person in place of a word that opens a sentence", () => {
+    const rain = character("Rain", { campaignProfile: profile({ appearance: { hair: "copper curls" } }) });
+    const cast = selectIllustrationCast([people[0]!, illustrationCastPerson(rain, rain, false)], "Rain falls. Then Rain waves.", "");
+    const { scene } = resolveIllustrationScene(cast, { prompt: "Rain falls on the quay.", characters: [{ id: "C2", look: "a woman with copper curls" }] });
+    expect(scene).toBe("Rain falls on the quay.\n\nAlso in the scene: a woman with copper curls.");
+  });
+
   it("lists the Starting Character as a bystander when someone else leads", () => {
     const led = [illustrationStartingPerson(maraProfile, null, mara, mara, false), illustrationCastPerson(tomas, tomas, true)];
     expect(selectIllustrationCast(led, "You nod to Mara Venn.", "").members.map(({ name, leads, named }) => [name, leads, named]))
@@ -61,7 +91,7 @@ describe("the people an illustration may show", () => {
     expect(text.split("\n")).toEqual([
       "[C1] Mara Venn, also called Mara. Leads this turn. Pronouns: she/her. Age: early thirties; build: tall and lean; hair: black braid; wears now: a borrowed grey cloak; marks: scar through the left eyebrow.",
       "[C2] Old Tomas, also called the ferryman. Age: about seventy; hair: white beard; details: Stooped, with rope-burned hands.",
-      "[C3] Ilse. Was there just before this passage. No recorded look; use only what the passage says."
+      "[C3] Ilse. Not clearly named in this passage, but may be there. No recorded look; use only what the passage says."
     ]);
     const usual = illustrationStartingPerson(maraProfile, null, null, null, true);
     expect(usual).toMatchObject({ characterId: null, look: expect.stringContaining("usually wears: a long green coat") });

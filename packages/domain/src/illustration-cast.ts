@@ -1,7 +1,7 @@
 import type { CastCharacter } from "../../contracts/src/campaign-cast.js";
 import { MAX_ILLUSTRATION_CAST_MEMBERS, type IllustrationCast, type IllustrationCastMember } from "../../contracts/src/illustration-cast.js";
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
-import { findCastMentions } from "./campaign-cast-mentions.js";
+import { findCastMentions, sentenceInitial } from "./campaign-cast-mentions.js";
 import { projectCastName } from "./character-fiction-authority.js";
 import { directIllustrationPassage, PEOPLE_HEADING } from "./illustrations.js";
 import { castCharacterAuthority } from "./point-of-view-authority.js";
@@ -93,15 +93,23 @@ export function illustrationStartingPerson(
   };
 }
 
-/** The leader, everyone the passage names, and then the people just before it, whom the passage may call "she". */
+/**
+ * Words that can open a sentence without an article, so "Rain falls" and "Will you" do not show that a character of that name is
+ * there. Other names, such as Rose, would need "the" to mean the ordinary word.
+ */
+const SENTENCE_OPENERS = new Set(["hope", "grace", "faith", "joy", "mercy", "patience", "prudence", "charity", "will", "may", "june", "april",
+  "august", "dawn", "summer", "autumn", "winter", "sky", "storm", "rain", "river", "stone", "ash", "forest", "amber", "honey", "art", "mark",
+  "chase", "bear", "rich", "sunny", "frank", "earnest", "noble", "young"]);
+
+/** The leader, everyone the passage names or may name, and then the people just before it, whom the passage may call "she". */
 export function selectIllustrationCast(people: readonly IllustrationCastPerson[], passage: string, before: string): IllustrationCast {
   const leader = people.find((person) => person.leads);
   const characters = people.flatMap((person) => person.character ? [person.character] : []);
   // The search leaves out the leader. An empty id would stand for the Starting Character, who can be a bystander here.
-  const mentioned = (text: string) => [...new Set(findCastMentions({ paragraphs: [{ id: "passage", text }] }, characters, leader?.characterId)
+  const mentioned = (text: string) => [...new Set(findCastMentions({ paragraphs: [{ id: "passage", text }] }, characters, leader?.characterId, { atSentenceStart: true })
     .map((mention) => mention.characterId))].flatMap((id) => people.find((person) => person.characterId === id) ?? []);
-  const named = mentioned(passage);
-  const chosen = [...new Set([...leader ? [leader] : [], ...named, ...mentioned(before)])].slice(0, MAX_ILLUSTRATION_CAST_MEMBERS);
+  const inPassage = mentioned(passage), named = inPassage.filter((person) => findName(person, passage));
+  const chosen = [...new Set([...leader ? [leader] : [], ...inPassage, ...mentioned(before)])].slice(0, MAX_ILLUSTRATION_CAST_MEMBERS);
   return {
     version: 1, visible: null,
     members: chosen.map(({ character: _character, ...person }, index) => ({ id: `C${index + 1}`, ...person, named: named.some((other) => other.characterId === person.characterId) }))
@@ -112,7 +120,7 @@ export function selectIllustrationCast(people: readonly IllustrationCastPerson[]
 export function illustrationCastList(cast: IllustrationCast): string {
   return cast.members.map((member) => [
     `[${member.id}] ${member.name}${member.aliases.length ? `, also called ${member.aliases.slice(0, 4).join(", ")}` : ""}.`,
-    member.leads ? "Leads this turn." : member.named ? "" : "Was there just before this passage.",
+    member.leads ? "Leads this turn." : member.named ? "" : "Not clearly named in this passage, but may be there.",
     member.pronouns ? `Pronouns: ${member.pronouns}.` : "",
     member.look ? `${capitalized(member.look)}.` : "No recorded look; use only what the passage says."
   ].filter(Boolean).join(" ")).join("\n");
@@ -131,7 +139,7 @@ function peopleLines(members: readonly IllustrationCastMember[], text: string): 
 /** Without a text model, the leader and the people whom the shown part of the passage names are taken to be in the picture. */
 export function directIllustrationCast(cast: IllustrationCast, passage: string): { cast: IllustrationCast; people: string } {
   const shown = directIllustrationPassage(passage);
-  const members = cast.members.filter((member) => member.leads || member.named && isNamedIn(member, shown)).slice(0, DIRECT_PEOPLE);
+  const members = cast.members.filter((member) => member.leads || member.named && findName(member, shown)).slice(0, DIRECT_PEOPLE);
   return { cast: { ...cast, visible: visibleEntries(members) }, people: peopleLines(members, shown) };
 }
 
@@ -198,7 +206,7 @@ export function resolveIllustrationScene(cast: IllustrationCast, answer: Illustr
   const remaining: string[] = [];
   for (const [id, look] of unplaced) {
     const member = members.get(id)!;
-    const name = [member.name, ...member.aliases].sort((a, b) => b.length - a.length).map((term) => wholeWord(term).exec(scene)).find(Boolean);
+    const name = findName(member, scene);
     if (!name) { remaining.push(look); continue; }
     const following = scene.slice(name.index + name[0].length), words = asPerson(look, following);
     scene = `${scene.slice(0, name.index)}${startsSentence(scene, name.index) ? capitalized(words) : words}${following}`;
@@ -207,7 +215,7 @@ export function resolveIllustrationScene(cast: IllustrationCast, answer: Illustr
 
   if (!answer.characters && !used.size) {
     // Nothing says who is in the picture, so the leader and the people the scene names are taken to be in it.
-    const assumed = cast.members.filter((member) => member.leads || isNamedIn(member, scene)).slice(0, DIRECT_PEOPLE);
+    const assumed = cast.members.filter((member) => member.leads || findName(member, scene)).slice(0, DIRECT_PEOPLE);
     const people = peopleLines(assumed, "");
     if (people) scene = `${scene.trim()}\n\n${PEOPLE_HEADING}\n${people}`;
     for (const entry of visibleEntries(assumed)) visible.set(entry.id, entry.look);
@@ -216,8 +224,15 @@ export function resolveIllustrationScene(cast: IllustrationCast, answer: Illustr
 }
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-const isNamedIn = (member: IllustrationCastMember, text: string) => [member.name, ...member.aliases].some((term) => wholeWord(term).test(text));
-const wholeWord = (term: string) => new RegExp(`(?<![\\p{L}\\p{N}])${literal(term)}(?![\\p{L}\\p{N}])`, "u");
+const wholeWord = (term: string) => new RegExp(`(?<![\\p{L}\\p{N}])${literal(term)}(?![\\p{L}\\p{N}])`, "gu");
+
+/** Where a text names someone, the longest spelling first. */
+function findName(person: Pick<IllustrationCastMember, "name" | "aliases">, text: string): RegExpExecArray | undefined {
+  return [person.name, ...person.aliases].sort((a, b) => b.length - a.length).map((term) => {
+    const opener = SENTENCE_OPENERS.has(term.toLocaleLowerCase("en-US"));
+    return [...text.matchAll(wholeWord(term))].find((match) => !opener || !sentenceInitial(text, match.index));
+  }).find(Boolean);
+}
 
 /** A finished scene without how the people look, so that library matching compares what happens and not who is there. */
 export function illustrationSceneWithoutLooks(scene: string, cast: IllustrationCast | null): string {

@@ -23,8 +23,11 @@ const spellings = (character: CastCharacter) => [character.name, ...character.al
 /**
  * Text references only: no identity, portrayal, location or encounter assertions. The character who led the turn is "you" in it
  * and gets no mention. `leaderCharacterId` is the id the turn recorded; null or absent is the Starting Character.
+ * A name that is also an ordinary word is no evidence at the start of a sentence. `atSentenceStart` returns it anyway, for a
+ * reader that only needs to know who may be there.
  */
-export function findCastMentions(source: Pick<CastDiscoverySource, "paragraphs">, characters: readonly CastCharacter[], leaderCharacterId?: string | null): CastMention[] {
+export function findCastMentions(source: Pick<CastDiscoverySource, "paragraphs">, characters: readonly CastCharacter[], leaderCharacterId?: string | null,
+  { atSentenceStart = false }: { atSentenceStart?: boolean } = {}): CastMention[] {
   const leaderId = leaderCharacterId ? characters.find(character => character.id === leaderCharacterId)?.mergedIntoCharacterId ?? leaderCharacterId
     : characters.find(character => character.origin.kind === "protagonist")?.id;
   // Merge targets already carry the reviewed names. Historical source names must
@@ -40,7 +43,7 @@ export function findCastMentions(source: Pick<CastDiscoverySource, "paragraphs">
     if (character.id === leaderId || character.ignored) continue;
     for (const term of new Set(spellings(character))) {
       if (!term || term.length > 1000 || generic.test(term) || owners.get(term.normalize("NFKC").toLocaleLowerCase("en-US"))?.size !== 1) continue;
-      const ambiguousWord = !/\s/u.test(term) && commonWordNames.has(term.toLocaleLowerCase("en-US"));
+      const ambiguousWord = !atSentenceStart && !/\s/u.test(term) && commonWordNames.has(term.toLocaleLowerCase("en-US"));
       for (const paragraph of source.paragraphs) {
         for (let start = paragraph.text.indexOf(term); start !== -1; start = paragraph.text.indexOf(term, start + term.length)) {
           const end = start + term.length;

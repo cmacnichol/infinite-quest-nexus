@@ -14,6 +14,8 @@ The text model that writes prompts was asked for a comma-separated list of keywo
 
 **A passage gets a cast list.** It holds up to eight people from the campaign cast: the character who leads the turn, everyone the passage names, then people from just before it. Each has an id from `C1` to `C8`, a name with aliases, and a look with the current clothing and condition. The list is made when the passage is cut and is stored with it in `turn_illustration_segments.illustration_cast`. Retries and regenerated pictures use the stored list.
 
+A name that is also an ordinary word, such as Rose, counts at the start of a sentence too. Character tracking leaves it out there, because it needs evidence. A few words can open a sentence without an article, as in "Rain falls" or "Will you". People with such a name are on the list, and the text model decides. Without a text model they are left out, unless the passage names them more clearly.
+
 **The text model answers with ids.** It writes `[C1]` where a description belongs and returns the people that can be seen, each with a short look. Nexus puts the looks into the scene.
 
 - Only ids from the list count. Any other id becomes "another person".
