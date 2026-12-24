@@ -247,6 +247,38 @@ test("the player's default provider stays different from the same provider chose
   expect(writes).toHaveLength(2);
 });
 
+test("portraits go with a picture request only when the owner switches it on, and the page says when they did not", async ({page},info) => {
+  const {writes} = await setup(page);
+  await page.route("**/api/v1/providers",route=>route.fulfill({json:{providers:[
+    {...profileRow,id:imageId,name:"House image",providerRole:"image"}, {...profileRow,id:secondImage,isDefault:false,name:"Remote art",providerRole:"image",providerType:"sogni"}
+  ]}}));
+  await page.goto(url(a,"illustrations"));
+  const portraits = page.getByRole("checkbox",{name:"Send portraits with the picture request"}), save = page.getByRole("button",{name:"Save picture settings"});
+  await expect(portraits).not.toBeChecked();
+  await expect(page.getByText("The portraits go to your image provider")).toBeVisible();
+  await tick(portraits,true);
+  await chooseOption(page.getByRole("combobox",{name:"Provider for automatic pictures",exact:true}),secondImage);
+  const unsupported = page.getByText("The chosen image provider gets no portraits.");
+  await expect(unsupported).toBeVisible();
+  await chooseOption(page.getByRole("combobox",{name:"Provider for automatic pictures",exact:true}),imageId);
+  await expect(unsupported).toBeHidden();
+  await save.click();
+  await expect(save).toBeDisabled();
+  expect(writes.at(-1)).toMatchObject({path:"/campaigns/"+a+"/illustration-config",body:{referencePhotos:true,providerProfileId:imageId}});
+
+  await page.route("**/campaigns/"+a+"/illustration-config",route=>route.fulfill({json:{...fixture.illustrationConfig,providerProfileId:imageId,referencePhotos:true,referencePhotoProblem:"refused"}}));
+  for (const width of [1280,390]) {
+    await page.setViewportSize({width,height:900});
+    await page.reload();
+    await expect(portraits).toBeChecked();
+    const problem = page.getByText("The last picture was made without portraits, because the image provider did not accept them.");
+    await problem.scrollIntoViewIfNeeded();
+    await expect(problem).toBeVisible();
+    expect(await fits(page)).toBe(true);
+    await captureEvidence(page,{path:info.outputPath(`portraits-${width}.png`),animations:"disabled"});
+  }
+});
+
 test("automatic pictures have a provider of their own, and its models are asked for only on request", async ({page}) => {
   const {writes} = await setup(page);
   await page.route("**/api/v1/providers",route=>route.fulfill({json:{providers:[

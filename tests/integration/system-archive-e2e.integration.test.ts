@@ -1086,10 +1086,10 @@ async function seedRepresentativeOwner(pool: DatabasePool, assetRoot: string): P
        campaign_id,owner_user_id,enabled,provider_profile_id,model,size,aspect_ratio,
        quality,output_format,max_attempts,source_policy,matching_scope,confidence_profile,
        repetition_window,segment_word_count,images_per_segment,segment_prompt_mode,
-       refinement_prompt,art_style,negative_prompt
+       refinement_prompt,art_style,negative_prompt,reference_photos
      ) VALUES ($1,$2,true,$3,'image-model','1536x1024','3:2','high','webp',4,
                'library_then_generate','campaign','strict',9,250,2,'ai_refined',
-               'Preserve the fiction-only release aesthetic.','Release woodcut print','text, release frame')`,
+               'Preserve the fiction-only release aesthetic.','Release woodcut print','text, release frame',true)`,
     [campaignIds[0], ownerUserId, providerIds[1]],
   );
   const memory = await pool.query<{ id: string }>(
@@ -2993,13 +2993,14 @@ async function assertImportedAuthority(
       refinement_prompt: string;
       art_style: string;
       negative_prompt: string;
+      reference_photos: boolean;
       created_at: Date;
       updated_at: Date;
     }>(
       `SELECT campaign_id,owner_user_id,enabled,provider_profile_id,model,size,aspect_ratio,
               quality,output_format,max_attempts,source_policy,matching_scope,confidence_profile,
               repetition_window,segment_word_count,images_per_segment,segment_prompt_mode,
-              refinement_prompt,art_style,negative_prompt,created_at,updated_at
+              refinement_prompt,art_style,negative_prompt,reference_photos,created_at,updated_at
          FROM campaign_illustration_configs`,
     );
     expect(illustrationConfigs.rows).toEqual([{
@@ -3023,6 +3024,7 @@ async function assertImportedAuthority(
       refinement_prompt: "Preserve the fiction-only release aesthetic.",
       art_style: "Release woodcut print",
       negative_prompt: "text, release frame",
+      reference_photos: true,
       created_at: expect.any(Date),
       updated_at: expect.any(Date),
     }]);

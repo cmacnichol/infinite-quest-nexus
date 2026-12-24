@@ -946,7 +946,8 @@ const DOMAIN_SQL = {
                overlay(overlay(md5('illustration-config:' || config.campaign_id::text)
                  placing '5' from 13) placing '8' from 17)::uuid,
                config.campaign_id,'illustration-config',
-               jsonb_build_object(
+               -- The new key only when it is on, so that an older Nexus still reads every other archive.
+               (jsonb_build_object(
                  'enabled',config.enabled,'providerProfileId',config.provider_profile_id,
                  'model',config.model,'size',config.size,'aspectRatio',config.aspect_ratio,
                  'quality',config.quality,'outputFormat',config.output_format,
@@ -958,6 +959,8 @@ const DOMAIN_SQL = {
                  'confidenceProfile',config.confidence_profile,
                  'repetitionWindow',config.repetition_window,
                  'createdAt',config.created_at,'updatedAt',config.updated_at
+               ) || CASE WHEN config.reference_photos
+                 THEN jsonb_build_object('referencePhotos',true) ELSE '{}'::jsonb END
                )::text,config.updated_at
           FROM campaign_illustration_configs config WHERE config.owner_user_id=$1
         UNION ALL

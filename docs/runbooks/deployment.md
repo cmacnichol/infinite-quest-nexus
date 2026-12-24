@@ -735,3 +735,13 @@ Apply migration `0167_illustration_cast` before you upgrade the API and workers.
 - **Direct models need new evidence for the new answer format.** Until `illustration-prompt-refinement-v2` is in `TEXT_SCHEMA_VERIFICATION_FILE`, a model with version 1 continues with version 1. Run the smoke command of the provider with `illustration_prompt_refinement` to verify both. OpenRouter presets need nothing.
 - **Compatible image servers get `negative_prompt`.** The exclusions are no longer a sentence in the prompt, except for GPT Image and DALL·E. If a server refuses the field, clear **Keep out of pictures** for the campaign.
 - **Finish or cancel prompt jobs before a rollback.** An older worker cannot run a queued job that was frozen with version 2. It ignores the column. A finished prompt keeps its looks, but the older binary also adds the leader's reference to it.
+
+## Illustration reference photos rollout
+
+Apply migration `0170_illustration_reference_photos` before you upgrade the API and workers. It adds `reference_photos` to `campaign_illustration_configs`, false for every campaign, and a nullable column of the same name to `image_jobs`.
+
+- **Nothing changes until a campaign switches the setting on.** Image requests stay the same, and no portrait leaves the server.
+- **Workers need to read the original assets.** They already have the asset storage to save pictures. No new mount or variable is needed.
+- **An outside proxy must let larger requests through.** Up to four photos of 1,024 pixels make a request of up to about 4 MB. If a proxy in front of your own image server answers 413, Nexus makes the picture without portraits.
+- **System Archives carry the setting only when it is on.** An archive of an installation where nobody uses it can still be imported by an older version. With the setting on, the destination needs this version.
+- **A rollback needs no preparation.** An older worker ignores the stored people and sends the prompt without portraits, which is the one the job stores.

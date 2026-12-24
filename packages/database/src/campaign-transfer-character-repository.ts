@@ -403,11 +403,11 @@ async function cloneTransferredCampaign(
        campaign_id, owner_user_id, enabled, source_policy, matching_scope, confidence_profile, repetition_window,
        provider_profile_id, model, size, aspect_ratio, quality, output_format, max_attempts,
        segment_word_count, images_per_segment, segment_prompt_mode, refinement_prompt, art_style, negative_prompt,
-       created_at, updated_at
+       reference_photos, created_at, updated_at
      ) SELECT $1, owner_user_id, enabled, source_policy, matching_scope, confidence_profile, repetition_window,
               provider_profile_id, model, size, aspect_ratio, quality, output_format, max_attempts,
               segment_word_count, images_per_segment, segment_prompt_mode, refinement_prompt, art_style, negative_prompt,
-              created_at, updated_at
+              reference_photos, created_at, updated_at
          FROM campaign_illustration_configs WHERE owner_user_id = $2 AND campaign_id = $3`,
     [campaignId, scope.ownerUserId, source.id],
   );

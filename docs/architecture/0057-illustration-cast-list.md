@@ -34,6 +34,6 @@ This decision replaces the paragraph about campaign illustration sets in [ADR 00
 
 ## Consequences
 
-- The stored ids and the list of visible people show whose portrait could be sent with a request. No portrait is sent today.
+- The stored ids and the list of visible people show whose portrait can go with a request. [ADR 0058](./0058-illustration-reference-photos.md) uses them for that.
 - A branch copies the finished prompt with an empty list, because character ids belong to the source campaign. Archives leave the list out. A picture made again after an import gets the leader's reference added to its prompt.
 - Library matching leaves the looks out of the scene it searches for, so two scenes do not match only because the same person is in them.

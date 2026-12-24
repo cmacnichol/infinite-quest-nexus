@@ -13,6 +13,7 @@ import type {
   IllustrationImageArtifact,
   IllustrationImageExecutionRequest,
   IllustrationImageExecutionResult,
+  IllustrationReferencePhoto,
   IllustrationImageJob,
   IllustrationPromptRefinementRequest,
   IllustrationPromptRefinementResult,
@@ -211,6 +212,13 @@ export interface IllustrationWorkerStateMachinePort {
  */
 export interface IllustrationImageProviderPort {
   executeImage(request: IllustrationImageExecutionRequest): Promise<IllustrationImageExecutionResult>;
+  /** How many reference photos a model takes. Null when only an attempt can tell. A provider without this takes none. */
+  referencePhotoLimit?(request: Readonly<{ ownerUserId: string; providerProfileId: string; model: string }>): Promise<number | null>;
+}
+
+/** Reads the portrait of a character. Null when it is gone or damaged. */
+export interface IllustrationReferencePhotoPort {
+  loadReferencePhoto(asset: Readonly<{ ownerUserId: string; assetId: string }>): Promise<IllustrationReferencePhoto | null>;
 }
 
 /**
@@ -267,6 +275,8 @@ export type IllustrationWorkerPorts = Readonly<{
   artifactDownload: IllustrationArtifactDownloadPort;
   /** Temporary runtime binding; Task 14d owns the provider/cost replacement. */
   costs: IllustrationCostPort;
+  /** Only the image lane has the private storage that portraits are read from. */
+  referencePhotos?: IllustrationReferencePhotoPort;
 }>;
 
 export type IllustrationWorkerApplicationDependencies = Readonly<{

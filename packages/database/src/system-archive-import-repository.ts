@@ -1220,8 +1220,9 @@ async function insertLogicalRecord(
                campaign_id,owner_user_id,enabled,provider_profile_id,model,size,aspect_ratio,
                quality,output_format,max_attempts,source_policy,matching_scope,
                confidence_profile,repetition_window,segment_word_count,images_per_segment,
-               segment_prompt_mode,refinement_prompt,created_at,updated_at,art_style,negative_prompt
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+               segment_prompt_mode,refinement_prompt,created_at,updated_at,art_style,negative_prompt,
+               reference_photos
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
             [
               record.campaignId,
               ownerUserId,
@@ -1251,7 +1252,8 @@ async function insertLogicalRecord(
               historyString(record.eventType, content, "updatedAt"),
               // Archives exported before migration 0116 carry neither field.
               historyOptionalString(record.eventType, content, "artStyle") ?? "",
-              historyOptionalString(record.eventType, content, "negativePrompt") ?? ILLUSTRATION_NEGATIVE_PROMPT_DEFAULT
+              historyOptionalString(record.eventType, content, "negativePrompt") ?? ILLUSTRATION_NEGATIVE_PROMPT_DEFAULT,
+              content.referencePhotos === undefined ? false : historyBoolean(record.eventType, content, "referencePhotos")
             ]
           ), record.eventType);
           return true;
