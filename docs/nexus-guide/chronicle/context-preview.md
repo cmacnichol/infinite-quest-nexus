@@ -11,6 +11,8 @@ The latest scene is protected. With a three-turn target the writer can also rece
 
 **Sent to writer** describes the recorded primary request for the selected accepted turn. Its section sizes are estimates. The cache panel uses provider-reported input. Reads and writes are already included in that total. A reported zero means zero reuse. An unavailable count cannot establish a hit or miss. The first changed section compares adjacent compatible appends. It cannot show why a provider kept or evicted a prefix. A retry, replacement, model change or route change breaks that comparison.
 
+**Small checks** appears for a turn that was queued with an [Auxiliary model](../providers/auxiliary.md). It names the model whose answer counted for each check, for example **Events in the text**. When that was the story model, the reason follows: the Auxiliary model found a gap, did not answer, gave no usable answer or was not available, or the request was too large for it. Without this part, the story model did every check.
+
 ## Search Chronicle separately
 
 Open **Chronicle retrieval only** and choose **Preview retrieval** to inspect matching fiction. In the original interface, use **Build context preview** under **Chronicle retrieval preview**. These searches use their own compression and presentation rules. Their records may differ from the final writer selection.

@@ -30,6 +30,13 @@ retrieval, budgets, and validation. It follows the direction subject to that
 authority; it does not promise unspecified outcomes. Auto classification and
 the Intent provider role are retired.
 
+The assessment, both trigger checks, the checks of the text and the choice repair
+are small tasks. The [Auxiliary model](../nexus-guide/providers/auxiliary.md)
+does them when there is one, and the story model takes over what it cannot do.
+Both trigger checks get a short context: the rules, the facts of the world, the
+current situation and the latest turn, and after the story also the new text.
+The story model writes the story and every rewrite.
+
 Provider-reported cost is recorded when supplied and is never inferred. Campaign totals can exceed visible turn totals because failed, rewound, or unattributed calls remain part of the operational ledger.
 
-Related decisions: [ADR 0002](../architecture/0002-postgresql-worker-jobs.md), [ADR 0003](../architecture/0003-worker-owned-story-engine.md), [ADR 0005](../architecture/0005-typed-private-story-orchestration.md), [ADR 0011](../architecture/0011-provider-reported-campaign-costs.md), and [Story-only campaign policy](../architecture/story-only-campaign-policy.md).
+Related decisions: [ADR 0002](../architecture/0002-postgresql-worker-jobs.md), [ADR 0003](../architecture/0003-worker-owned-story-engine.md), [ADR 0005](../architecture/0005-typed-private-story-orchestration.md), [ADR 0011](../architecture/0011-provider-reported-campaign-costs.md), [ADR 0060](../architecture/0060-auxiliary-model.md), and [Story-only campaign policy](../architecture/story-only-campaign-policy.md).

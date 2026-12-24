@@ -26,7 +26,7 @@ Each profile owns:
 
 One vendor may serve multiple roles, but sharing a hostname does not authorize Nexus to copy credentials or infer model compatibility. Sogni profiles use the dedicated illustration adapter and keep their bearer credential separate even if the same vendor also exposes text APIs. The former Turn Intent classifier role is retired: Story Direction is selected by campaign and player input, while the Story text provider continues to generate and validate narration.
 
-The [Auxiliary model](../nexus-guide/providers/auxiliary.md) does supporting work, such as Flesh out, for every campaign. A campaign can name another Auxiliary profile, or leave the work to its Story text provider. That provider also takes over when there is no Auxiliary model or when it cannot do a task. Both pass the same checks.
+The [Auxiliary model](../nexus-guide/providers/auxiliary.md) does supporting work, such as Flesh out and the small checks during a turn, for every campaign. A campaign can name another Auxiliary profile, or leave the work to its Story text provider. That provider also takes over when there is no Auxiliary model or when it cannot do a task. Both pass the same checks.
 
 Transport diagnostics are bounded and sanitized. They can identify phase, endpoint origin, model, timeout, status class, correlation, and latency without recording prompt bodies or credentials.
 
