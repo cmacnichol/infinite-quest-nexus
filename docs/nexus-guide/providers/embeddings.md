@@ -12,9 +12,9 @@ Changing the endpoint, context window or advanced configuration also indexes eve
 
 ## Configure one campaign manually
 
-1. Open **Settings → Campaign → Chronicle** and turn on **Semantic Retrieval**.
+1. Open **Campaigns**, then the campaign, then **Chronicle**, and turn on **Semantic Retrieval**.
 2. Select an embedding profile, even if it is the default or the only one. Choose **Load embedding models** or enter a model ID that supports embeddings. Changing profiles fills in the model saved on the new profile. If the campaign's model differs from its profile's model, select **Use this model**, then save.
-3. Review the batch size and task prefixes. Select **Save & index**, then check the indexing status in Chronicle.
+3. Review the batch size and task prefixes. Select **Save and index**, then check the indexing status in Chronicle.
 
 ## Existing campaigns
 

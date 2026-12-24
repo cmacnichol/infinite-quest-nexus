@@ -273,7 +273,7 @@ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacter
       model: illustrationMode === "enabled" ? "fixture-library" : "disabled",
       size: "1024x1024",
       aspectRatio: "1:1",
-      quality: "standard",
+      quality: "auto",
       outputFormat: "png",
       maxAttempts: 1,
       segmentWordCount: 120,

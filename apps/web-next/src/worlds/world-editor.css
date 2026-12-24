@@ -164,3 +164,5 @@ html:has(.draft-ledger, .stage-actions) { scroll-padding-bottom: 10rem; }
 @media (max-height: 500px) {
   .stage-actions, .draft-ledger { position: static; }
 }
+/* The list of saved proposals is a page of its own. */
+main.authoring-actions { margin: 0; padding: clamp(1.25rem, 3vw, 2.5rem) var(--edge) 4rem; border: 0; background: none; }

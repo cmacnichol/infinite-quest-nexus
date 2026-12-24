@@ -25,7 +25,11 @@
 .creation-character-roster h3 { margin: 0 auto 0 0; font: 600 1rem/1.3 "Geologica", sans-serif; overflow-wrap: anywhere; }
 
 /* What will be created */
-.creation-review-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem 1.5rem; margin: 0; }
-.creation-review-facts dt { color: var(--text-secondary); }
-.creation-review-facts dd { margin: 0.2rem 0 0; overflow-wrap: anywhere; }
-[data-review-serialized] { max-height: 26rem; margin: 0; padding: 1rem; overflow: auto; border: 1px solid var(--rule); background: var(--surface-entry); font: 0.85rem/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft-summary { display: grid; gap: 1rem; min-width: 0; }
+.draft-summary > p { max-width: 65ch; margin: 0; color: var(--text-secondary); }
+.draft-summary dl { display: grid; gap: 0.3rem; max-width: 65ch; margin: 0; }
+.draft-summary dt { margin-top: 0.7rem; color: var(--text-secondary); }
+.draft-summary dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft-summary details { max-width: 65ch; border-top: 1px solid var(--rule); padding-top: 0.6rem; }
+.draft-summary summary { min-height: 44px; align-content: center; cursor: pointer; }
+.draft-summary ul { display: grid; gap: 0.5rem; margin: 0 0 0.6rem; padding-inline-start: 1.2rem; overflow-wrap: anywhere; }

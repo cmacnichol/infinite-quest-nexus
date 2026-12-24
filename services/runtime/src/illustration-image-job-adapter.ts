@@ -7,6 +7,7 @@ import {
   type IllustrationRequest,
   type WorldCoverRequest
 } from "../../../packages/contracts/src/generation.js";
+import { DEFAULT_IMAGE_SIZE, providerImageDefaults } from "../../../packages/contracts/src/image-settings.js";
 import type {
   IllustrationImageExecutionResult,
   IllustrationWorkerPorts
@@ -112,7 +113,7 @@ function publicConfig(row?: IllustrationConfigRow) {
     repetitionWindow: row?.repetition_window ?? 5,
     providerProfileId: row?.provider_profile_id ?? null,
     model: row?.model ?? "",
-    size: row?.size ?? "1024x1024",
+    size: row?.size ?? DEFAULT_IMAGE_SIZE,
     aspectRatio: row?.aspect_ratio ?? "1:1",
     quality: row?.quality ?? "auto",
     outputFormat: row?.output_format ?? "png",
@@ -443,11 +444,13 @@ export async function enqueueIllustration(
     config.providerProfileId = resolution.status === "resolved" ? resolution.providerProfileId : "";
     config.model = resolution.status === "resolved" ? resolution.model : "";
     if (!config.providerProfileId || !config.model) throw Object.assign(new Error("Configure an image provider and model before requesting an illustration."), { statusCode: 409 });
-    const provider = await client.query(
-      `SELECT id FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_role = 'image' AND enabled = true`,
+    const provider = await client.query<{ configuration: unknown }>(
+      `SELECT configuration FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_role = 'image' AND enabled = true`,
       [config.providerProfileId, ownerUserId]
     );
     if (!provider.rows[0]) throw Object.assign(new Error("Enabled image provider profile not found."), { statusCode: 400 });
+    // Until the campaign saves its own picture settings, the ones of the provider apply.
+    if (!configResult.rows[0]) Object.assign(config, providerImageDefaults(provider.rows[0].configuration));
     const promptSnapshot = await providers.prompts.loadIllustrationPromptSnapshot({
       ownerUserId,
       campaignId: turn.campaign_id
@@ -756,6 +759,19 @@ export async function runImageJob(
   return runImageJobThroughPorts(pool, workerId, leaseSeconds, ports, publication);
 }
 
+/** A slow provider can need more time than one lease lasts. Without this its picture would be thrown away and made again. */
+async function keepingImageLease<T>(pool: DatabasePool, jobId: string, workerId: string, leaseSeconds: number, work: () => Promise<T>): Promise<T> {
+  const timer = setInterval(() => {
+    // A renewal that fails is tried again before the lease ends. A lease that was lost stays lost.
+    void pool.query(
+      `UPDATE image_jobs SET lease_expires_at = now() + ($3::text || ' seconds')::interval
+        WHERE id = $1 AND lease_owner = $2 AND status = 'generating' AND lease_expires_at > clock_timestamp()`,
+      [jobId, workerId, leaseSeconds]
+    ).catch(() => undefined);
+  }, leaseSeconds * 1_000 / 3);
+  try { return await work(); } finally { clearInterval(timer); }
+}
+
 /** Executes the image lane only through the injected illustration/provider ports. */
 async function runImageJobThroughPorts(
   pool: DatabasePool,
@@ -789,7 +805,7 @@ async function runImageJobThroughPorts(
         permanent: true
       });
     }
-    const result = await ports.imageProvider.executeImage({
+    const result = await keepingImageLease(pool, job.id, workerId, leaseSeconds, () => ports.imageProvider.executeImage({
       ownerUserId: job.owner_user_id,
       jobId: job.id,
       providerProfileId: job.provider_profile_id,
@@ -804,7 +820,7 @@ async function runImageJobThroughPorts(
       outputFormat: job.output_format,
       negativePrompt: job.negative_prompt,
       remoteJobId: job.remote_job_id
-    });
+    }));
     if (result.status === "pending") {
       await persistPendingPortImageJob(pool, job, workerId, result);
       return true;

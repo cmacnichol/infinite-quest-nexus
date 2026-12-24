@@ -24,7 +24,7 @@
     "packages/client-core",
     "packages/client-web",
     "tests/fixtures/client-boundaries",
-    "tests/fixtures/web-next-story.ts",
+    "tests/fixtures/web-next-*.ts",
     "tests/ui",
     "tests/unit/web-next-*.test.ts"
   ]

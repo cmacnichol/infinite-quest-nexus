@@ -31,17 +31,19 @@ mechanics and independent scene-coverage work.
 
 ## Choose a memory level
 
-Use the **Memory level** dropdown in campaign settings or the Story player's
-campaign tools/settings. Legacy dropdown changes save immediately; the new
-interface provides a separate **Save memory level** or **Save Campaign Memory**
-button. Both interfaces read the same saved value.
+In the new interface, open the campaign's **Story** page (**Campaigns**, then the
+campaign, or **Campaign Tools → Campaign settings** in the story), choose a
+**Memory level** and select **Save campaign memory**. In the legacy interface, use
+the dropdown in campaign settings or in the Story player's settings; it saves
+immediately. Both interfaces read the same saved value.
 
 - **Off** uses the legacy context path without continuity review.
 - **Standard** improves authoritative character/world context and history retrieval.
 - **Enhanced** also reserves space for a recent window of up to three accepted turns.
 - **Max** also supports verified excerpts and optional evidence-based continuity review.
 
-Check **Enable continuity review** with Max memory to review each new draft before
+With Max memory, turn on **Check continuity before a turn is accepted** (**Enable
+continuity review** in the legacy interface) to review each new draft before
 acceptance. Review adds a model request and can pause a turn for a Keep or Retry
 decision. Uncheck it to skip that extra review; structure and mechanics validation
 still apply. The checkbox is disabled by default for new campaigns, branches and
@@ -49,7 +51,7 @@ imports. Existing saved review choices remain unchanged by the update.
 
 Memory level and the checkbox apply to newly queued turns. Pending jobs retain
 their frozen policy, including saved drafts awaiting review. Legacy checkbox changes
-save immediately; campaign overview uses **Save memory level**.
+save immediately; the new interface saves it with **Save campaign memory**.
 
 Story context remains a separate limit. When review is enabled, context selection
 reserves room for review instructions, selected evidence, the future draft and the
@@ -63,7 +65,7 @@ marks it as written for an earlier output shape.
 
 ## Correct current continuity
 
-Use **Edit State** in the legacy Story Player, **Campaign Tools → Edit Campaign State** in the new Story Player, or **Current state** in the new campaign editor. The editor always loads the latest campaign state, even while you are reading an earlier turn. Historical inspection remains read-only.
+Use **Edit State** in the legacy Story Player, **Campaign Tools → Edit Campaign State** in the new Story Player, or the campaign's **State** page in the new interface. The editor always loads the latest campaign state, even while you are reading an earlier turn. Historical inspection remains read-only.
 
 Edit the continuity summary, private scratchpad, open threads, and canonical facts. Each fact/thread has its own multiline row; a newline does not create a new fact. IDs are managed automatically, so editing unrelated fields preserves existing fact identities. Private scratchpad text is for fictional continuity only; it is never indexed as Chronicle memory or sent for illustrations.
 

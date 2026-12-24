@@ -52,7 +52,7 @@ function mountPanel(host: HTMLElement, panel: CataloguePanel): { dispose(): void
   reader.update({
     bar: { title: "Fixture Story", turnNumber: 1, latestTurnNumber: 1, openingTurnNumber: null }, opening: null, group: null, notice: null, earlierThan: null,
     scenes: [{
-      turn, latest: true, titled: false, locked: panel.writing === true, picturesVisible: true,
+      turn, latest: true, titled: false, locked: panel.writing === true, rewriting: false, picturesVisible: true,
       illustrations: {
         status: "ready", campaignId: "fixture", segments, shown: {}, pending: null, message: null, messageTurnId: null,
         config: { enabled: true, sourcePolicy: "library_only", aspectRatio: "2:3" } as IllustrationConfigResponse

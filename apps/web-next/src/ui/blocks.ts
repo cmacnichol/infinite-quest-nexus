@@ -1,6 +1,10 @@
 import "./blocks.css";
 
-export const problemText = (error: unknown): string => error instanceof Error && error.message ? error.message : "The request failed. Try again.";
+/** What went wrong, for the player. When a value was refused before it was sent, the message is a list for programs, and the first of its issues says it. */
+export function problemText(error: unknown): string {
+  const text = !(error instanceof Error) ? "" : error.name === "ZodError" ? (error as Error & { issues?: readonly { message: string }[] }).issues?.[0]?.message : error.message;
+  return text || "The request failed. Try again.";
+}
 
 /** A titled part of a page with what can be done there. */
 export function block(document: Document, title: string, copy: string, ...content: Node[]): HTMLElement {

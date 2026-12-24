@@ -382,10 +382,71 @@ describe("provider PostgreSQL adapter boundaries", () => {
       models: [{
         id: "openai/text-embedding-3-small",
         name: "Text Embedding 3 Small",
+        loaded: true,
         contextWindowTokens: 8_192
       }]
     });
     expect(health.recordHealth).toHaveBeenCalledWith(expect.objectContaining({ outcome: "healthy" }));
+  });
+
+  test("says why the server did not reach a provider, for every role and without the address", async () => {
+    const transport = { fetch: vi.fn(), validateSdkEndpoint: vi.fn(), close: vi.fn() };
+    const adapter = createRuntimeProviderAdapter({ database: { query: vi.fn() } as never, credentialSecret: "credential-encryption-secret", transport, health: { recordHealth: vi.fn() } });
+    const candidate = {
+      ownerUserId: "00000000-0000-4000-8000-000000000021", name: "Pictures", providerType: "openai_compatible" as const, baseUrl: "http://private-provider.test:8080/v1", defaultModel: "",
+      contextWindowTokens: 16_384, maxOutputTokens: 2_048, temperature: 0.5, requestTimeoutMs: 60_000, configuration: toSafeProviderConfiguration({}), enabled: true, isDefault: false
+    };
+    const refused = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED 10.1.2.3:8080"), { code: "ECONNREFUSED" }) });
+    const cases = [
+      [() => { throw new ProviderDestinationNotAllowedError("address"); }, "provider_address_not_allowed", /PROVIDER_NETWORK_ALLOWLIST/],
+      [() => { throw new ProviderDestinationNotAllowedError("dns"); }, "provider_host_not_found", /host name/],
+      [() => { throw new ProviderDestinationNotAllowedError("redirect"); }, "provider_redirected", /final address/],
+      [() => { throw new ProviderDestinationNotAllowedError("url"); }, undefined, /^Provider model inventory is unavailable\.$/],
+      [() => { throw refused; }, "provider_unreachable", /could not connect/],
+      [() => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); }, "provider_no_answer", /raise the request timeout/],
+      [() => new Response("private", { status: 403 }), "model_list_forbidden", /API key/],
+      [() => new Response("private", { status: 404 }), "model_list_not_found", /base URL and the provider type/],
+      // LM Studio answers an address that it does not know with HTTP 200 and an error text.
+      [() => Response.json({ error: "Unexpected endpoint. private" }), "invalid_model_list", /base URL and the provider type/],
+      [() => new Response("<html>private</html>"), "invalid_model_list", /Custom model ID/],
+      [() => Response.json({}), "invalid_model_list", /Custom model ID/]
+    ] as const;
+    for (const providerType of ["openai_compatible", "lmstudio"] as const) {
+      for (const providerRole of ["image", "embedding", "text"] as const) {
+        const discover = () => adapter.inventory.discoverCandidateModels({ ...candidate, providerType, providerRole });
+        for (const [answer, code, message] of cases) {
+          transport.fetch.mockImplementation(async () => answer());
+          const failure = await discover().catch((error: unknown) => error) as Error & { code?: string };
+          expect(failure).toMatchObject({ statusCode: 502, message: expect.stringMatching(message) });
+          expect(failure.code).toBe(code);
+          expect(String(failure)).not.toMatch(/private|10\.1\.2\.3/);
+        }
+        transport.fetch.mockImplementation(async () => Response.json({ error: { code: "invalid_api_key" } }, { status: 401 }));
+        await expect(discover()).rejects.toMatchObject({ statusCode: 502, providerFailure: { rejection: { reason: "authentication" } } });
+        transport.fetch.mockImplementation(async () => Response.json({ models: [] }));
+        await expect(discover()).resolves.toMatchObject({ models: [] });
+      }
+    }
+  });
+
+  test("records a refused or broken LM Studio list as a failed check of the profile", async () => {
+    const row = {
+      id: "00000000-0000-4000-8000-000000000041", name: "Local", provider_type: "lmstudio", provider_role: "text", base_url: "http://lmstudio.test:1234/v1", default_model: "story-model",
+      context_window_tokens: 16_384, max_output_tokens: 2_048, temperature: 0.5, request_timeout_ms: 60_000, configuration: {}, enabled: true, is_default: false,
+      health_status: "unknown", consecutive_failures: 0, created_at: new Date(), updated_at: new Date()
+    };
+    const transport = { fetch: vi.fn(), validateSdkEndpoint: vi.fn(), close: vi.fn() };
+    const health = { recordHealth: vi.fn() };
+    const adapter = createRuntimeProviderAdapter({ database: { query: vi.fn().mockResolvedValue({ rows: [row], rowCount: 1 }) } as never, credentialSecret: "credential-encryption-secret", transport, health });
+    for (const [status, body, code, diagnosticCode] of [
+      [403, "", "model_list_forbidden", "authentication_failed"],
+      [404, "", "model_list_not_found", "invalid_response"],
+      [200, '{"error":"Unexpected endpoint"}', "invalid_model_list", "invalid_response"]
+    ] as const) {
+      transport.fetch.mockImplementation(async () => new Response(body, { status }));
+      await expect(adapter.inventory.listModels({ ownerUserId: "00000000-0000-4000-8000-000000000042", providerProfileId: row.id, providerRole: "text", refresh: true })).rejects.toMatchObject({ code });
+      expect(health.recordHealth).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: "failed", diagnosticCode }));
+    }
   });
 
   test("normalizes candidate inventory failures without exposing provider details", async () => {
@@ -423,7 +484,8 @@ describe("provider PostgreSQL adapter boundaries", () => {
       () => adapter.discoverCandidateModelsWithCredential(candidate, "bearer-token")
     ]) {
       await expect(inventoryCall()).rejects.toMatchObject({
-        message: "Provider model inventory is unavailable.",
+        message: expect.not.stringMatching(/secret|private-provider|bearer/),
+        code: "provider_unreachable",
         statusCode: 502
       });
     }

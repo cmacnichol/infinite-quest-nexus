@@ -110,7 +110,7 @@ async function settle(): Promise<void> {
 }
 
 /** Characters has a button of its own in the header. */
-const COMMANDS = ["Current World Setup", "Edit Campaign State", "Campaign Memory", "Turn History & State", "Activity Log", "About", "Export Markdown", "Export HTML", "Print PDF + images"];
+const COMMANDS = ["Current World Setup", "Edit Campaign State", "Campaign settings", "Turn History & State", "Activity Log", "About", "Export Markdown", "Export HTML", "Print PDF + images"];
 
 describe("Story campaign tools", () => {
   it("mounts every approved Campaign Tools command in the Story header only", async () => {
@@ -122,7 +122,7 @@ describe("Story campaign tools", () => {
 
     expect(root.querySelector(`.site-header ${STORY.tools}`)?.textContent).toContain("Campaign Tools");
     expect([...storyTools(root).values()].map((item) => item.textContent?.trim())).toEqual(COMMANDS);
-    expect(storyTools(root).has("edit-story-memory")).toBe(true);
+    expect(storyTools(root).has("open-campaign-settings")).toBe(true);
     mounted.dispose();
   });
 

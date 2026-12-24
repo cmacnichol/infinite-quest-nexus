@@ -362,6 +362,7 @@ const surfaces = [
   {
     name: "replacement",
     url: `${webNextOrigin}/app/data-transfer`,
+    heading: { name: "Import and export", level: 2 },
     file: "[data-system-file] input",
     preview: '[data-system-preview="ready"]',
     commit: '[data-action="commit-system-import"] button',
@@ -376,6 +377,7 @@ const surfaces = [
   {
     name: "legacy Nexus",
     url: `${legacyOrigin}/nexus/index.html#data-transfer`,
+    heading: { name: "Data Transfer", level: 1 },
     file: "#systemArchiveFile",
     preview: '#systemImportPreview[data-system-preview="ready"]',
     commit: "#commitSystemImport",
@@ -412,7 +414,7 @@ for (const surface of surfaces) {
         return json(route, view());
       });
       await page.goto(surface.url);
-      await expect(page.getByRole("heading", { name: "Data Transfer", exact: true, level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { ...surface.heading, exact: true })).toBeVisible();
       const file = { name: "bounded-system.zip", mimeType: "application/zip", buffer: Buffer.alloc(size) };
       await page.locator(surface.file).setInputFiles(file);
       if (resume) {
@@ -434,7 +436,7 @@ for (const surface of surfaces) {
   test(`${surface.name} renders the mocked Task 6 preview and report evidence without client ZIP inspection`, async ({ page }, testInfo) => {
     await installDataTransferApi(page);
     await page.goto(surface.url);
-    await expect(page.getByRole("heading", { name: "Data Transfer", exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { ...surface.heading, exact: true })).toBeVisible();
     await page.locator(surface.file).setInputFiles({
       name: "owner-system.zip",
       mimeType: "application/zip",

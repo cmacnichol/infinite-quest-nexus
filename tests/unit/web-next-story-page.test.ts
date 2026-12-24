@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { StoryPlayerComposition } from "../../apps/web-next/src/story-player-composition.js";
 import { mountStoryPlayerPage } from "../../apps/web-next/src/story-player-page.js";
 import { prepareTurnSubmission } from "../../apps/web-next/src/story/submission.js";
-import { installDialogs, pressEscape } from "../helpers/dialogs.js";
+import { installDialogs, openQuestion, pressEscape } from "../helpers/dialogs.js";
 import { readerStores } from "../helpers/reader-stores.js";
 import { installLayout } from "../helpers/story-layout.js";
 import { chooseStoryTool, setStoryControl, STORY, storyControl, storyTools, type StoryControl } from "../helpers/web-next-story.js";
@@ -259,8 +259,6 @@ describe("Story Player page shell", () => {
     const state = vi.fn().mockResolvedValueOnce(base).mockRejectedValueOnce(new Error("Offline")).mockResolvedValue(refreshed);
     const updateState = vi.fn().mockRejectedValueOnce(new NexusApiError("Revision conflict", { statusCode: 409 }))
       .mockResolvedValue({ ...refreshed, revision: 6 });
-    const confirm = vi.fn(() => false);
-    Object.defineProperty(page.window, "confirm", { configurable: true, value: confirm });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition({
       syncStatus: vi.fn().mockResolvedValueOnce(loaded).mockResolvedValue({ ...loaded,
         campaign: { ...loaded.campaign, activeTurnNumber: 8 }, activeTurnNumber: 8, turns: turnWindow([7, 8]) }), state, updateState
@@ -281,17 +279,19 @@ describe("Story Player page shell", () => {
     save().click();
     expect(updateState).toHaveBeenCalledTimes(1);
     reload().click();
-    expect(confirm).toHaveBeenCalledOnce();
+    openQuestion(page.document)!.cancel();
+    await settle();
     expect(state).toHaveBeenCalledTimes(1);
     expect(draft.value).toBe("Keep this unsaved correction.");
-    confirm.mockReturnValue(true);
     reload().click();
+    openQuestion(page.document)!.confirm();
     await vi.waitFor(() => expect(state).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(reload().disabled).toBe(false));
     expect(page.document.querySelector("[data-scratchpad]")).toBe(draft);
     expect(draft.value).toBe("Keep this unsaved correction.");
     expect(save().disabled).toBe(true);
     reload().click();
+    openQuestion(page.document)!.confirm();
     await vi.waitFor(() => expect(save().disabled).toBe(false));
     expect(page.document.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!.value).toBe(refreshed.scratchpad);
     save().click();
@@ -396,7 +396,6 @@ describe("Story Player page shell", () => {
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition({
       syncStatus: vi.fn().mockResolvedValue(loaded), state: vi.fn().mockResolvedValue(base), updateState
     }));
-    Object.defineProperty(page.window, "confirm", { configurable: true, value: vi.fn(() => true) });
     await settle();
     chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-scratchpad]")).toBeTruthy());
@@ -406,6 +405,8 @@ describe("Story Player page shell", () => {
     page.document.querySelector<HTMLButtonElement>("[data-action='save-current-state']")!.click();
     await vi.waitFor(() => expect(updateState).toHaveBeenCalledTimes(1));
     page.document.querySelector<HTMLElement>("[data-story-tool-dialog] .app-dialog__close")!.click();
+    openQuestion(page.document)!.confirm();
+    await settle();
     chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-scratchpad]")).toBeTruthy());
     const reopenedDraft = page.document.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
@@ -1255,7 +1256,6 @@ describe("Story Player page shell", () => {
     const loaded = sync({
       campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1, turns: turnWindow([1])
     });
-    Object.defineProperty(page.window, "confirm", { configurable: true, value: vi.fn(() => true) });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({
       campaignStore, syncStatus: vi.fn().mockResolvedValue(loaded)
     }));
@@ -1657,8 +1657,6 @@ describe("Story Player page shell", () => {
     const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: turnWindow([6, 7]) });
     const item = (turnNumber: number) => ({ id: turnWindow([turnNumber]).turns[0]!.id, turnNumber, excerpt: `Excerpt ${turnNumber}` });
     const state = vi.fn().mockResolvedValue(historicalState(6, "Archived continuity for turn six."));
-    const confirm = vi.fn().mockReturnValue(false);
-    Object.defineProperty(page.window, "confirm", { configurable: true, value: confirm });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 7 }, composition({
       list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), state,
       searchHistory: vi.fn().mockResolvedValue({ campaignId, items: [item(7), item(6)], nextCursor: null })
@@ -1690,7 +1688,9 @@ describe("Story Player page shell", () => {
 
     dialog.querySelector<HTMLElement>("[data-history-restart]")!.click();
     page.document.querySelector<HTMLElement>("[data-action='rewind-from-turn']")!.click();
-    expect(confirm).toHaveBeenCalledWith("Rewind this campaign to persisted Turn 6?");
+    expect(openQuestion(page.document)?.title).toBe("Rewind to Turn 6?");
+    openQuestion(page.document)!.cancel();
+    await settle();
     pressEscape([...page.document.querySelectorAll<HTMLDialogElement>("[data-story-tool-dialog][open]")].at(-1)!);
 
     dialog.querySelector<HTMLElement>("[data-history-read]")!.click();
@@ -1992,8 +1992,10 @@ describe("Story Characters", () => {
     const shown = () => read === "list" ? dialog()?.querySelectorAll(".cast-roster-card").length === 2 : pageTitle() === "Iven Ash";
     const rewind = vi.fn(async () => ({}));
     Object.assign((story.api as unknown as { campaigns: object }).campaigns, { rewind });
-    Object.defineProperty(page.window, "confirm", { configurable: true, value: () => true });
-    const undoLatest = () => page.root.querySelector<HTMLButtonElement>("[data-action='undo-latest']")!.click();
+    const undoLatest = () => {
+      page.root.querySelector<HTMLButtonElement>("[data-action='undo-latest']")!.click();
+      openQuestion(page.document)!.confirm();
+    };
     cast[read].mockRejectedValueOnce(new Error("offline"));
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     await vi.waitFor(() => expect(dialog()?.textContent).toContain("offline"));
@@ -2023,7 +2025,6 @@ describe("Story Characters", () => {
   async function failedLink(hash: string, fail: (view: ReturnType<typeof charactersFixture>) => void) {
     const view = charactersFixture({ hash }), { page, story, cast, dialog, button, replaceState } = view;
     Object.assign((story.api as unknown as { campaigns: object }).campaigns, { rewind: vi.fn(async () => ({})) });
-    Object.defineProperty(page.window, "confirm", { configurable: true, value: () => true });
     fail(view);
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     const idle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -2037,6 +2038,7 @@ describe("Story Characters", () => {
       async undoLatest() {
         const loads = list.mock.calls.length;
         page.root.querySelector<HTMLButtonElement>("[data-action='undo-latest']")!.click();
+        openQuestion(page.document)!.confirm();
         await vi.waitFor(() => expect(list.mock.calls.length).toBe(loads + 1));
         await idle();
       } };

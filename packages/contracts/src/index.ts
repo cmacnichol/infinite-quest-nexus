@@ -3,6 +3,7 @@ export * from "./chat-completions.js";
 export * from "./imports.js";
 export * from "./memory.js";
 export * from "./generation.js";
+export * from "./image-settings.js";
 export * from "./point-of-view.js";
 export * from "./provider-selection.js";
 export * from "./physical-text-accounting.js";

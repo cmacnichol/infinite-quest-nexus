@@ -7,8 +7,7 @@ import { renderCharacterEditor } from "../../apps/web/src/character-editor/rende
 const pages = [
   { name: "Nexus", html: "apps/web/public/index.html", script: "apps/web/src/nexus.js", lookup: /\belements\.([A-Za-z_]\w*)/gu },
   { name: "Story", html: "apps/web/public/story.html", script: "apps/web/src/story.js", lookup: /\$\("([^"]+)"\)/gu },
-  { name: "Provider settings", html: "apps/web-next/src/settings/provider-editor.html", script: "apps/web-next/src/settings/provider-editor.js", lookup: /\belements\.([A-Za-z_]\w*)/gu },
-  { name: "Prompt settings", html: "apps/web-next/src/settings/prompt-editor.html", script: "apps/web-next/src/settings/prompt-editor.js", lookup: /\belements\.([A-Za-z_]\w*)/gu }
+  { name: "Provider settings", html: "apps/web-next/src/settings/provider-editor.html", script: "apps/web-next/src/settings/provider-editor.js", lookup: /\belements\.([A-Za-z_]\w*)/gu }
 ].map(page => {
   const source = readFileSync(page.html, "utf8");
   const { document } = parseHTML(/<html/iu.test(source) ? source : `<!doctype html><html><body>${source}</body></html>`);
@@ -42,15 +41,17 @@ describe.each(pages)("$name page", ({ document, script, lookup }) => {
 
   it("names every dialog, tab panel and form control", () => {
     const named = (element: Element) => Boolean(element.getAttribute("aria-label")?.trim() || element.getAttribute("aria-labelledby")
+      || element.getAttribute("label")?.trim() || (element.localName === "wa-checkbox" && element.textContent?.trim())
       || element.closest("label")?.textContent?.trim() || (element.id && document.querySelector(`label[for="${element.id}"]`)));
-    const controls = document.querySelectorAll("dialog, [role=dialog], [role=tabpanel], input:not([type=hidden]), select, textarea");
+    const controls = document.querySelectorAll("dialog, [role=dialog], [role=tabpanel], input:not([type=hidden]), select, textarea, wa-input, wa-textarea, wa-select, wa-checkbox, wa-radio-group");
     expect([...controls].filter(element => !named(element)).map(element => element.outerHTML.slice(0, 160))).toEqual([]);
   });
 
   it("says what every button does and never submits a form by accident", () => {
-    const buttons = [...document.querySelectorAll("button")];
+    const buttons = [...document.querySelectorAll("button, wa-button")];
     expect(buttons.filter(button => !(button.getAttribute("aria-label") || button.textContent)?.trim()).map(button => button.outerHTML)).toEqual([]);
-    expect(buttons.filter(button => button.closest("form:not([method=dialog])") && !button.getAttribute("type")).map(button => button.outerHTML)).toEqual([]);
+    // A Web Awesome button submits only when its type says so.
+    expect(buttons.filter(button => button.localName === "button" && button.closest("form:not([method=dialog])") && !button.getAttribute("type")).map(button => button.outerHTML)).toEqual([]);
   });
 });
 

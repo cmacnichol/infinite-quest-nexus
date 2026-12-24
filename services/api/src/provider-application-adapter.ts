@@ -432,7 +432,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
       return inventory.models.map((model) => ({
         id: model.id,
         displayName: model.name,
-        loaded: false,
+        loaded: model.loaded === true,
         instanceId: model.id,
         contextLength: model.contextWindowTokens ?? 0,
         ...(exposeTextResponseFormatMetadata ? modelAdvisories(model) : {}),
@@ -481,7 +481,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
       return inventory.models.map((model) => ({
         id: model.id,
         displayName: model.name,
-        loaded: false,
+        loaded: model.loaded === true,
         instanceId: model.id,
         contextLength: model.contextWindowTokens ?? 0,
         ...(input.providerRole === "text" ? modelAdvisories(model) : {}),

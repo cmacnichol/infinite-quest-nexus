@@ -28,33 +28,38 @@ test("Prompt Library confirms campaign resets and accepts longer writer instruct
   });
   await page.goto(`${origin}/app/settings?section=prompts`);
   await expect(page.getByRole("heading", { name: "Story writer", exact: true })).toBeVisible();
-  const content = page.locator("#promptLibraryContent");
+  const content = page.getByRole("textbox", { name: "Instructions" }), status = page.locator(".prompt-editor-status"), question = page.locator("dialog.confirm-action");
   await expect(content).toHaveAttribute("maxlength", "64000");
   await content.fill("a".repeat(64_000));
+  // A long text scrolls inside its field, and leaves no gap before the buttons.
+  await expect.poll(() => page.locator(".prompt-editor-form wa-textarea").evaluate(field => field.getBoundingClientRect().height < innerHeight)).toBe(true);
   await page.getByRole("button", { name: "Save prompt", exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toMatchObject({ content: "a".repeat(64_000) });
-  const reset = page.getByRole("button", { name: "Reset all campaigns to application default", exact: true });
-  page.once("dialog", async dialog => {
-    expect(dialog.type()).toBe("confirm");
-    expect(dialog.message()).toContain("overwrite all campaign overrides");
-    expect(dialog.message()).toContain("Story writer");
-    await dialog.dismiss();
-  });
+  await expect(status).toContainText("Prompt saved.");
+  // The field shows what the server keeps now.
+  await expect(content).toHaveValue("Saved application instructions.");
+  const discard = page.getByRole("button", { name: "Discard edits", exact: true });
+  const reset = page.getByRole("button", { name: "Reset all campaigns to my default", exact: true });
   await reset.click();
+  await expect(question).toContainText("Reset “Story writer” in all campaigns?");
+  await expect(question).toContainText("Every campaign that has its own version of this prompt uses your default again.");
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toHaveCount(0);
   expect(writes).toHaveLength(1);
-  page.once("dialog", dialog => dialog.accept());
   await reset.click();
-  await expect(page.locator("#promptLibraryStatus")).toContainText("All your campaigns now inherit");
+  await question.getByRole("button", { name: "Reset all campaigns", exact: true }).click();
+  await expect(status).toContainText("All campaigns now use your default for “Story writer”.");
   expect(writes[1]).toEqual({ key: "story_system", scope: "application", allCampaigns: true });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
-    await captureEvidence(page.locator("#promptLibraryEditor"), { path: join(tmpdir(), `prompt-library-reset-${width}.png`) });
+    await captureEvidence(page.locator(".prompt-editor-form"), { path: join(tmpdir(), `prompt-library-reset-${width}.png`) });
   }
   await content.fill("Unsaved application edits");
   await reset.click();
-  await expect(page.locator("#promptLibraryStatus")).toContainText("Save or discard");
+  await expect(status).toContainText("Save or discard your changes first.");
   expect(writes).toHaveLength(2);
-  await page.locator("#promptLibraryDiscard").click();
+  await discard.click();
+  await expect(content).toHaveValue("Saved application instructions.");
   expect(errors).toEqual([]);
 });

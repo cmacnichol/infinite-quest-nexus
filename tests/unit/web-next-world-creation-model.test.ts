@@ -6,7 +6,6 @@ import {
   beginCreation,
   completeCreation,
   createWorldCreationState,
-  creationReadiness,
   creationStageProgress,
   creationReview,
   editCreationDraft,
@@ -152,20 +151,13 @@ describe("World Creation local workflow", () => {
     expect(state.draft.playableCharacters).toEqual([]);
   });
 
-  it("reports readiness for all seven stages without requiring invented lore volume", () => {
-    const initial = createWorldCreationState();
-    expect(creationReadiness(initial).stages).toEqual([
-      { stage: "method", ready: false, issueCount: 1 },
-      { stage: "foundation", ready: false, issueCount: 1 },
-      { stage: "canon", ready: true, issueCount: 0 },
-      { stage: "mechanics", ready: true, issueCount: 0 },
-      { stage: "cover", ready: true, issueCount: 0 },
-      { stage: "characters", ready: true, issueCount: 0 },
-      { stage: "review", ready: false, issueCount: 2 }
-    ]);
+  it("needs a method and a title, and no invented lore volume", () => {
+    const stages = ["method", "foundation", "canon", "mechanics", "cover", "characters", "review"] as const, initial = createWorldCreationState();
+    const issues = (state: typeof initial) => stages.map((stage) => validateCreationStage(state, stage).issues.length);
+    expect(issues(initial)).toEqual([1, 1, 0, 0, 0, 0, 2]);
 
     const ready = editCreationDraft(selectCreationMethod(initial, "manual"), ["world", "title"], "Glass Atlas");
-    expect(creationReadiness(ready).stages.every((stage) => stage.ready)).toBe(true);
+    expect(issues(ready)).toEqual([0, 0, 0, 0, 0, 0, 0]);
   });
 
   it.each([
@@ -177,13 +169,7 @@ describe("World Creation local workflow", () => {
       "foundation"
     );
     const malformed = editCreationDraft(foundation, ["world"], world);
-    const foundationReadiness = creationReadiness(malformed).stages.find(({ stage }) => stage === "foundation");
-
-    expect(validateCreationStage(malformed, "foundation").issues).toContainEqual({
-      path: "world",
-      message: "World details must be an object."
-    });
-    expect(foundationReadiness).toEqual({ stage: "foundation", ready: false, issueCount: 1 });
+    expect(validateCreationStage(malformed, "foundation").issues).toEqual([{ path: "world", message: "World details must be an object." }]);
     expect(setCreationStage(malformed, "canon")).toBe(malformed);
   });
 
@@ -269,7 +255,7 @@ describe("World Creation local workflow", () => {
     expect(setCreationCoverIntent(generated, { mode: "none" }).coverIntent).toEqual({ mode: "none" });
   });
 
-  it("builds a factual review with provenance, readiness, warnings, and reviewed character counts", () => {
+  it("reviews the draft as it will be created, with its origin and its cover", () => {
     let state = selectCreationMethod(createWorldCreationState(), "ai");
     state = editCreationDraft(state, ["world", "title"], "Glass Atlas");
     state = editCreationDraft(state, ["entities"], [{ name: "City" }, { name: "Star" }]);
@@ -284,26 +270,8 @@ describe("World Creation local workflow", () => {
 
     expect(review.provenance).toBe("ai");
     expect(review.ready).toBe(true);
-    expect(review.warnings).toEqual(["No cover will be attached."]);
-    expect(review.warningCount).toBe(1);
     expect(review.coverIntent).toEqual({ mode: "none" });
-    expect(review.readiness).toEqual([
-      { stage: "method", ready: true, issueCount: 0 },
-      { stage: "foundation", ready: true, issueCount: 0 },
-      { stage: "canon", ready: true, issueCount: 0 },
-      { stage: "mechanics", ready: true, issueCount: 0 },
-      { stage: "cover", ready: true, issueCount: 0 },
-      { stage: "characters", ready: true, issueCount: 0 },
-      { stage: "review", ready: true, issueCount: 0 }
-    ]);
-    expect(review.counts).toEqual({
-      entities: 2,
-      relationships: 1,
-      stats: 1,
-      triggers: 2,
-      assets: 1,
-      characters: 1
-    });
+    expect([review.draft.entities.length, review.draft.relationships.length, review.draft.rpgStats.length, review.draft.defaultTriggers.length, review.draft.eventTriggers.length, review.draft.assets.length]).toEqual([2, 1, 1, 1, 1, 1]);
     expect(review.draft.playableCharacters).toEqual([
       expect.objectContaining({ id: "keeper", name: "Keeper" })
     ]);

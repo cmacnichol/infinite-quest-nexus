@@ -3,6 +3,7 @@ import { settingsFixture } from "../fixtures/instance-settings.js";
 import { INSTANCE_SETTING_FIELDS } from "../../packages/domain/src/instance-settings.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import type { InstanceSettingsView } from "../../packages/contracts/src/instance-settings.js";
+import { chooseOption, tick } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 import { phoneNightly } from "../helpers/test-scope.js";
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -99,19 +100,17 @@ test("conflict keeps draft, operator logout clears it and key is cleared", async
   await page.goto(`${base}/app/settings?section=diagnostics`);
   await page.getByLabel("Operator management key").fill("fixture-key");
   await page.getByRole("button", { name: "Unlock installation settings" }).click();
-  await expect(page.getByText("Application version: test-build")).toBeVisible();
-  await page.getByLabel("Log level", { exact: true }).selectOption("debug");
+  await expect(page.locator(".settings-revisions > div").filter({ hasText: "Application version" })).toContainText("test-build");
+  await chooseOption(page.getByRole("combobox", { name: "Log level", exact: true }), "debug");
   await page.getByLabel("Reason for this change").fill("Diagnostics review"); await page.getByRole("button", { name: "Save section", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Your draft is retained"); await expect(page.getByLabel("Log level", { exact: true })).toHaveValue("debug");
+  await expect(page.getByRole("alert")).toContainText("Your draft is retained"); await expect(page.getByRole("combobox", { name: "Log level", exact: true })).toHaveValue("debug");
   await page.getByRole("button", { name: "Lock installation settings", exact: true }).click();
-  await expect(page.getByLabel("Operator management key")).toHaveValue(""); await expect(page.getByLabel("Log level", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Operator management key")).toHaveValue(""); await expect(page.getByRole("combobox", { name: "Log level", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain("fixture-key");
 });
-test("foreign campaign route cannot create an editor and blocked storage works", async ({ page }) => {
+test("the provider profiles open when the browser blocks its storage", async ({ page }) => {
   await api(page);
   await page.addInitScript(() => { Object.defineProperty(window, "localStorage", { get() { throw new Error("blocked"); } }); });
-  await page.goto(`${base}/app/settings?section=campaign&campaignId=99999999-9999-4999-8999-999999999999`);
-  await expect(page.getByText("This campaign is unavailable to your account.", { exact: false })).toBeVisible(); await expect(page.getByRole("link", { name: "Open campaign editor" })).toHaveCount(0);
   await page.goto(`${base}/app/settings?section=providers`); await expect(page.getByRole("button", { name: "New provider profile" })).toBeVisible();
   await expect(page.locator('.settings-content input[type="password"]')).toBeHidden();
 });
@@ -132,33 +131,14 @@ test("retention accepts arbitrary whole seconds from minute-aligned saved defaul
   await expect(page.locator(".settings-field").filter({ has: download }).locator(".settings-comparison")).toContainText("Saved: 301 seconds");
   await captureEvidence(page, { path: `test-results/review-assets/settings-panel/retention-fix.png`, fullPage: true });
 });
-test("identity change removes loaded campaign titles and editor links", async ({ page }) => {
+test("another account sees nothing of the open settings", async ({ page }) => {
   await api(page);
-  const campaignId = quietLeafApiPayloads().campaigns.campaigns[0]!.id;
-  await page.goto(`${base}/app/settings?section=campaign&campaignId=${campaignId}`);
-  await expect(page.getByRole("link", { name: "Open campaign editor" })).toBeVisible();
+  await page.goto(`${base}/app/settings?section=diagnostics`);
+  await expect(page.getByRole("combobox", { name: "Log level", exact: true })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("app-identity-changed")));
   await expect(page.getByText("Your account changed. Reload Settings to continue.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open campaign editor" })).toHaveCount(0);
-  await expect(page.getByText("Fixture Story", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Log level", exact: true })).toHaveCount(0);
   await captureEvidence(page, { path: `test-results/review-assets/settings-panel/identity-fix.png` });
-});
-test("identity change ignores a late campaign response", async ({ page }) => {
-  await api(page);
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  let requested!: () => void;
-  const started = new Promise<void>(resolve => { requested = resolve; });
-  await page.route("**/api/v1/campaigns", async route => {
-    requested(); await gate;
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(quietLeafApiPayloads().campaigns) }).catch(() => undefined);
-  });
-  await page.goto(`${base}/app/settings?section=campaign`); await started;
-  await page.evaluate(() => window.dispatchEvent(new Event("app-identity-changed")));
-  release();
-  await expect(page.getByText("Your account changed. Reload Settings to continue.")).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Campaign", exact: true })).toHaveCount(0);
-  await expect(page.getByText("Fixture Story", { exact: true })).toHaveCount(0);
 });
 
 test("save reason recovery preserves the draft and other validation", async ({ page }) => {
@@ -235,8 +215,8 @@ for (const width of [1440, 390]) {
     // Editing and presets are on by default (tracking R1d), so only merging and context without discovery change.
     await expect(page.getByRole("checkbox", { name: "Character editing", exact: true })).toBeChecked();
     await expect(page.getByRole("checkbox", { name: "Character presets", exact: true })).toBeChecked();
-    await page.getByRole("checkbox", { name: "Character merging", exact: true }).check();
-    await page.getByRole("checkbox", { name: "Character context without discovery", exact: true }).check();
+    await tick(page.getByRole("checkbox", { name: "Character merging", exact: true }), true);
+    await tick(page.getByRole("checkbox", { name: "Character context without discovery", exact: true }), true);
     await page.getByRole("textbox", { name: "Reason for this change" }).fill("Enable character options");
     await page.getByRole("button", { name: "Save section", exact: true }).click();
     await expect(page.getByRole("status")).toHaveText("Saved — restart required");

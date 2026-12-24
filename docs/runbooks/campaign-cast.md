@@ -620,7 +620,7 @@ Release R1d of [character tracking](../superpowers/specs/2026-11-30-character-tr
 
 - The Nexus **Create campaign** dialog, under **Advanced settings** next to Play Mode. It defaults to **Track and use in story**.
 - The Nexus campaign workspace, under **Story behavior**. A change saves at once through the campaign update (`PATCH /api/v1/campaigns/:campaignId` with `characterTracking`).
-- Web-next **Settings › Campaign**, in **Story behavior** next to Play Mode. It saves with **Save story behavior**.
+- The campaign's **Characters** page in Web-next. A change saves at once.
 - A create request that names no value stores `track_and_use`, so older clients get the default as well.
 - The setting can change at any time, including after the first turn. The Play Mode lock does not apply to it.
 

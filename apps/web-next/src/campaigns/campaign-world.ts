@@ -1,11 +1,13 @@
-import type { CampaignTransferFinding } from "@infinite-quest/contracts";
+import type { CampaignTransferFinding, WorldSummary } from "@infinite-quest/contracts";
 import { CampaignEditorApiError, campaignApi } from "../campaign-editor-api.js";
 import { campaignEditorPath } from "../campaign-editor-model.js";
 import { block, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { createButton, createCheckbox, createField, createSelect, fieldError, setFieldError, setSelectOptions } from "../ui/controls.js";
+import { loadPart } from "../ui/load-part.js";
+import { loadWorld } from "../world-editor-api.js";
 import { versionOptions, type PublishedVersion } from "../worlds/world-api.js";
-import { sectionHeading, type CampaignSectionContext } from "./campaign-data.js";
+import { sectionHeading, type CampaignSectionContext, type CampaignSettingsContext } from "./section.js";
 
 /** The other worlds that this campaign can continue in. */
 export interface TransferTargets {
@@ -163,4 +165,15 @@ export function renderCampaignWorld(context: CampaignSectionContext, versions: r
 
   fragment.append(sectionHeading(document, "World & transfer", "A campaign stays with one published version of its world until you move it."), current, ...(newer.length ? [update] : []), transfer);
   return fragment;
+}
+
+export function loadCampaignWorld(context: CampaignSettingsContext): HTMLElement {
+  const { campaign, document, signal } = context;
+  return loadPart(document, { name: "the world of this campaign", live: context.live, load: async () => {
+    const [world, { worlds }] = await Promise.all([loadWorld(campaign.worldId, signal), campaignApi.general<{ worlds: readonly WorldSummary[] }>("/api/v1/worlds", signal)]);
+    return renderCampaignWorld(context, world.versions as unknown as readonly PublishedVersion[], {
+      worlds: worlds.filter((other) => other.id !== campaign.worldId && other.status !== "archived" && other.latestVersionId),
+      versions: async (worldId) => (await loadWorld(worldId, signal)).versions as unknown as readonly PublishedVersion[]
+    });
+  } });
 }

@@ -1031,7 +1031,7 @@ describe("text provider adapters", () => {
         size: "1024x1024",
         quality: "high",
         output_format: "png",
-        ...(legacy ? { response_format: "b64_json" } : {})
+        ...(legacy ? { response_format: "b64_json", seed: expect.any(Number) } : {})
       });
       return new Response(JSON.stringify({ id: "image-1", data: [{ b64_json: "aW1hZ2U=" }], usage: { cost: 0.04 } }), { status: 200 });
     });
@@ -1077,6 +1077,74 @@ describe("text provider adapters", () => {
     await callImageProvider({ ...profile, providerType: "openai_compatible", model }, {
       prompt: "A harbor.", aspectRatio: "1:1", size, quality: "medium", outputFormat: "webp"
     }, createTestProviderTransport(fetcher as typeof fetch));
+  });
+
+  it("asks again when a server makes one picture for each request, each time with another seed", async () => {
+    // mlx-serve ignores `n`, and uses the same seed whenever none is sent.
+    const requests: { n: number; seed: number }[] = [];
+    const costs = [0.1, 0.2];
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ created: requests.length, data: [{ b64_json: `cGljdHVyZS0${requests.length}` }], usage: { images: 1, cost: costs[requests.length - 1], details: { steps: 4 } } });
+    });
+    const result = await callImageProvider({ ...profile, providerType: "openai_compatible", model: "Qwen-Image-2.1-Turbo" }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "1024x1024", quality: "auto", outputFormat: "png", imageCount: 2
+    }, createTestProviderTransport(fetcher as typeof fetch));
+    expect(requests.map(({ n }) => n)).toEqual([2, 1]);
+    expect(requests[0]!.seed).not.toBe(requests[1]!.seed);
+    expect(result.artifacts).toEqual([1, 2].map((number) => ({ source: "base64", base64: `cGljdHVyZS0${number}`, mimeType: "image/png" })));
+    expect(result.usage).toEqual({ images: 2, cost: expect.closeTo(0.3), details: { steps: 8 } });
+    expect(result.reportedCost).toEqual({ amount: "0.3", currency: "USD" });
+  });
+
+  it.each([[["YQ==", "Yg=="]], [["YQ==", "Yg==", "Yw=="]], [["YQ==", "YQ==", "YQ=="]]])("asks once when all pictures come together, and hands on every one of %j, so that too many are refused", async (pictures) => {
+    const fetcher = vi.fn(async () => Response.json({ data: pictures.map((b64_json) => ({ b64_json })), usage: { cost: 0.08 } }));
+    const result = await callImageProvider({ ...profile, providerType: "openai_compatible", model: "gpt-image-2.6-flare" }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "1024x1024", quality: "auto", outputFormat: "png", imageCount: 2
+    }, createTestProviderTransport(fetcher as typeof fetch));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result.artifacts.map((artifact) => artifact.source === "base64" && artifact.base64)).toEqual(pictures);
+    expect(result.reportedCost).toEqual({ amount: "0.08", currency: "USD" });
+  });
+
+  it("does not name a cost when only one of two requests reported it, and gives up when a picture never comes", async () => {
+    const answers = [{ data: [{ b64_json: "YQ==" }], usage: { cost: 0.1 } }, { data: [{ b64_json: "Yg==" }] }, { data: [{ b64_json: "YQ==" }] }, { data: [] }];
+    const transport = createTestProviderTransport((async () => Response.json(answers.shift())) as typeof fetch);
+    const draw = () => callImageProvider({ ...profile, providerType: "openai_compatible", model: "house-renderer" }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "1024x1024", quality: "auto", outputFormat: "png", imageCount: 2
+    }, transport);
+    expect((await draw()).reportedCost).toBeNull();
+    await expect(draw()).rejects.toThrow("did not contain image data");
+    expect(answers).toEqual([]);
+
+    // A server that ignores the seed draws the same picture again. Another attempt would not help.
+    answers.push({ data: [{ b64_json: "YQ==" }] }, { data: [{ b64_json: "YQ==" }] });
+    await expect(draw()).rejects.toMatchObject({ code: "image_repeated", permanent: true, message: expect.stringContaining("Pictures per segment") });
+  });
+
+  it.each(["gpt-image-2.6-flare", "FLUX.2-klein-4B-4bit"])("leaves the size out when the provider chooses it (%s)", async (model) => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).not.toHaveProperty("size");
+      return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
+    });
+    await callImageProvider({ ...profile, providerType: "openai_compatible", model }, {
+      prompt: "A harbor.", aspectRatio: "1:1", size: "auto", quality: "auto", outputFormat: "png"
+    }, createTestProviderTransport(fetcher as typeof fetch));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["image/png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1]],
+    ["image/jpeg", [0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1]],
+    ["image/webp", [0x52, 0x49, 0x46, 0x46, 8, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 1]]
+  ] as const)("takes the type %s from the picture, whatever format was asked for", async (mimeType, bytes) => {
+    const base64 = Buffer.from(bytes).toString("base64");
+    for (const outputFormat of ["png", "jpeg", "webp"] as const) {
+      const result = await callImageProvider({ ...profile, providerType: "openai_compatible", model: "FLUX.2-klein-4B-4bit" }, {
+        prompt: "A harbor.", aspectRatio: "1:1", size: "832x1216", quality: "auto", outputFormat
+      }, createTestProviderTransport((async () => Response.json({ created: 0, data: [{ b64_json: base64 }] })) as typeof fetch));
+      expect(result.mimeType).toBe(mimeType);
+    }
   });
 
   it.each([
@@ -1264,6 +1332,46 @@ describe("text provider adapters", () => {
       instanceId: "vendor/flux-image-v2",
       contextLength: 0
     }]);
+  });
+
+  it("lists the image models of a server that names what each model can do", async () => {
+    // The rows of mlx-serve: a loaded model has no `modality`, and a chat model that sees pictures is no image model.
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const row = (id: string, capabilities: string[], more: object = {}) => ({ id, object: "model", owned_by: "mlx-serve", loaded: false, state: "unloaded", capabilities, ...more });
+    const transport = createTestProviderTransport(async () => Response.json({ object: "list", data: [
+      row("Qwen3.5-9B-4bit", ["chat", "tool_use", "streaming", "json_schema", "vision"], { input_modalities: ["text", "image"] }),
+      row("bge-small", ["embeddings"]),
+      row("FLUX.2-klein-4B-4bit", ["image"], { loaded: true, state: "ready", input_modalities: ["text"] }),
+      row("Krea-3-Turbo-8bit", ["image"], { modality: "image" }),
+      row("LTX-2.3", ["video"], { modality: "video" })
+    ] }));
+    expect((await discoverImageModels(target, transport)).map(({ id, loaded }) => [id, loaded]))
+      .toEqual([["FLUX.2-klein-4B-4bit", true], ["Krea-3-Turbo-8bit", false]]);
+  });
+
+  it("finds the image models of llama-swap by their ID, their name or what the operator configured", async () => {
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const row = (id: string, more: object = {}) => ({ id, object: "model", created: 1, owned_by: "llama-swap", status: { value: "unloaded" }, meta: { llamaswap: { type: "model" } }, ...more });
+    const transport = createTestProviderTransport(async () => Response.json({ object: "list", data: [
+      row("writer", { name: "Qwen3.5 9B", architecture: { input_modalities: ["text", "image"], output_modalities: ["text"], modality: "text+image->text" }, capabilities: { vision: true } }),
+      row("flux2-klein", { status: { value: "loaded" } }),
+      row("fast-pictures", { name: "Krea 3 Turbo" }),
+      row("house", { architecture: { input_modalities: ["text"], output_modalities: ["image"], modality: "text->image" }, capabilities: { image_generation: true } }),
+      row("plain-chat")
+    ] }));
+    expect((await discoverImageModels(target, transport)).map(({ id, displayName, loaded }) => [id, displayName, loaded]))
+      .toEqual([["flux2-klein", "flux2-klein", true], ["fast-pictures", "Krea 3 Turbo", false], ["house", "house", false]]);
+  });
+
+  it("does not hide a model that says nothing because the others say that they write text", async () => {
+    const target = { ...profile, providerType: "openai_compatible" as const };
+    const transport = createTestProviderTransport(async () => Response.json({ data: [{ id: "writer", type: "llm" }, { id: "house-renderer" }] }));
+    expect((await discoverImageModels(target, transport)).map((model) => model.id)).toEqual(["house-renderer"]);
+  });
+
+  it.each([[403, "model_list_forbidden"], [404, "model_list_not_found"]])("says that the list of image models is missing (HTTP %i)", async (status, code) => {
+    const transport = createTestProviderTransport(async () => new Response("private", { status }));
+    await expect(discoverImageModels({ ...profile, providerType: "openai_compatible" }, transport)).rejects.toMatchObject({ code });
   });
 
   it("preserves opaque compatible inventories when the endpoint exposes no capability signal", async () => {

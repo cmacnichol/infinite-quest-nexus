@@ -13,7 +13,7 @@ import type {
   ProviderRuntimeLeasePort
 } from "../../../packages/application/src/providers/index.js";
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
-import { modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type TextModelSelection } from "@infinite-quest/contracts";
+import { modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type ProviderListingProblem, type TextModelSelection } from "@infinite-quest/contracts";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
   loadPrivateProviderCredentialRow,
@@ -33,6 +33,7 @@ import {
   pollImageProvider,
   ProviderHttpError,
   ProviderModelInventoryError,
+  ProviderTransportError,
   submitImageProvider,
   type EmbeddingResult,
   type ImageProviderPollResult,
@@ -43,6 +44,7 @@ import {
   type ProviderTransport,
   type TextProviderProfile
 } from "../../../packages/story-engine/src/index.js";
+import { ProviderDestinationNotAllowedError } from "../../../packages/security/src/provider-network-policy.js";
 import { resolveAuthoringContextWindowTokens } from "./source-authoring-budget.js";
 import type { ProviderResponseFormatCapabilities } from "./provider-response-format-capabilities.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity, type ProviderCapabilityCacheKey } from "./provider-capability-cache.js";
@@ -136,12 +138,22 @@ export type RuntimeProviderAdapter = Readonly<{
   presetSaveAuthoritySnapshot(ownerUserId: string, providerProfileId: string, lock: boolean): Promise<Readonly<{ candidate: ProviderCandidate; hasCredential: boolean; readSavedCredential(): string | null; revision: string }> | null>;
 }>;
 
-function inventoryFailure(error: unknown, role: ProviderRole): Error {
+/** Says why the server did not reach the provider at all. The address itself stays out of it. */
+function connectionProblem(error: unknown): ProviderListingProblem | null {
+  // An address that is wrong in itself ("url") gets the general advice: no list of allowed addresses would help.
+  if (error instanceof ProviderDestinationNotAllowedError) return ({ url: null, dns: "provider_host_not_found", address: "provider_address_not_allowed", redirect: "provider_redirected" } as const)[error.stage];
+  if (!(error instanceof ProviderTransportError)) return null;
+  return error.transport.timedOut ? "provider_no_answer" : "provider_unreachable";
+}
+
+function inventoryFailure(error: unknown): Error {
   if (error instanceof ProviderModelInventoryError) return error;
+  const problem = connectionProblem(error);
+  if (problem) return new ProviderModelInventoryError(problem);
   const message = "Provider model inventory is unavailable.";
   // Keep the gateway status and generic message for other callers. Only editor checks
   // project the validated rejection and original HTTP status from this fresh error.
-  if ((role === "text" || role === "intent") && error instanceof ProviderHttpError) {
+  if (error instanceof ProviderHttpError) {
     const evidence = projectProviderFailureEvidence(error.providerFailure);
     if (evidence?.rejection) return new ProviderHttpError(502, null, message, evidence);
   }
@@ -149,7 +161,7 @@ function inventoryFailure(error: unknown, role: ProviderRole): Error {
 }
 
 function diagnostic(error: unknown): ProviderHealthDiagnosticCode {
-  if (error instanceof ProviderModelInventoryError) return "invalid_response";
+  if (error instanceof ProviderModelInventoryError) return error.code === "model_list_forbidden" ? "authentication_failed" : "invalid_response";
   const message = error instanceof Error ? `${error.name} ${error.message}`.toLowerCase() : "";
   if (/401|403|auth|credential|token/.test(message)) return "authentication_failed";
   if (/429|rate.?limit/.test(message)) return "rate_limited";
@@ -298,6 +310,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
               models: (await discoverModels(profile, options.transport)).map((value) => ({
                 id: value.id,
                 name: value.displayName,
+                ...(value.loaded ? { loaded: true as const } : {}),
                 ...(value.contextLength > 0 ? { contextWindowTokens: value.contextLength } : {}),
                 ...modelAdvisories(value),
                 ...(value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
@@ -317,6 +330,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           models: models.map((value) => ({
             id: value.id,
             name: "displayName" in value ? value.displayName : value.name,
+            ...(value.loaded ? { loaded: true as const } : {}),
             ...(() => { const contextWindowTokens = "contextLength" in value ? value.contextLength : value.contextWindowTokens; return contextWindowTokens !== undefined && contextWindowTokens > 0 ? { contextWindowTokens } : {}; })(),
             ...(request.providerRole === "text" ? modelAdvisories(value) : {}),
             ...(request.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
@@ -324,7 +338,8 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           }))
         };
       } catch (error) {
-        if (error instanceof ProviderModelInventoryError && error.code !== "invalid_model_list") {
+        // LM Studio lists and generates through the same interface, so there it does say something about generation.
+        if (error instanceof ProviderModelInventoryError && error.code !== "invalid_model_list" && row.providerType !== "lmstudio") {
           // A restricted list says nothing about generation health. Do not cache
           // this result, or report a successful inventory to a refresh caller.
           if (!request.refresh && request.providerRole === "text" && isExplicitResponseModel(request.directModel ?? "")
@@ -340,7 +355,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           outcome: "failed",
           diagnosticCode: diagnostic(error)
         });
-        throw inventoryFailure(error, request.providerRole);
+        throw inventoryFailure(error);
       }
     },
     discoverCandidateModels: (candidate) => discoverCandidateModels(candidate, null),
@@ -405,13 +420,14 @@ export function createRuntimeProviderAdapter(options: Readonly<{
         models: models.map((value) => ({
           id: value.id,
           name: value.displayName,
+          ...(value.loaded ? { loaded: true as const } : {}),
           ...(value.contextLength > 0 ? { contextWindowTokens: value.contextLength } : {}),
           ...(candidate.providerRole === "text" ? modelAdvisories(value) : {}),
           ...(candidate.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {})
         }))
       };
     } catch (error) {
-      throw inventoryFailure(error, candidate.providerRole);
+      throw inventoryFailure(error);
     }
   }
 

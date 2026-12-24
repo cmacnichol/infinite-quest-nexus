@@ -73,8 +73,7 @@ test("direct_hash_selects_correct_workspace", async ({ page }) => {
   await expect(page.locator("#data-transfer")).toBeVisible();
   await page.goto(`${origin}/nexus/index.html#prompt-library`);
   await expect(page).toHaveURL(/\/app\/settings\?section=prompts$/u);
-  await expect(page.locator("#prompt-library")).toBeVisible();
-  await expect(page.locator("#campaigns")).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Prompts", exact: true, level: 2 })).toBeVisible();
 });
 
 for (const target of absentTargetCases) {

@@ -6,6 +6,7 @@ import { renderPlayModeSelect } from "../../apps/web/src/play-mode-select.js";
 import { PLAY_MODE_LOCKED_NOTE } from "../../packages/client-core/src/play-mode.js";
 import { campaignCharacterProfileUpdateSchema } from "../../packages/contracts/src/world-library.js";
 import { createLegacySectionLoader } from "../../apps/web/src/legacy-section-loader.js";
+import { createButton } from "../../apps/web-next/src/ui/controls.js";
 
 const managementSourceHtml = readFileSync("apps/web/public/index.html", "utf8");
 const { document: mountedDocument } = parseHTML(managementSourceHtml);
@@ -16,19 +17,19 @@ const providerHtml = readFileSync("apps/web-next/src/settings/provider-editor.ht
 const providerScript = readFileSync("apps/web-next/src/settings/provider-editor.js", "utf8");
 describe("provider profile character tracking limit", () => {
   it("offers an optional whole number from 1 to 1000 after the request timeout", () => {
-    expect(providerHtml).toMatch(/id="providerRequestTimeoutMinutes"[\s\S]*Character tracking requests at once\s*<input id="providerTrackingConcurrency" type="number" min="1" max="1000" step="1"/u);
+    expect(providerHtml).toMatch(/id="providerRequestTimeoutMinutes"[\s\S]*<wa-input id="providerTrackingConcurrency" label="Character tracking requests at once" type="number" min="1" max="1000" step="1"/u);
     expect(providerHtml).not.toMatch(/id="providerTrackingConcurrency"[^>]*required/u);
   });
   it("saves it for a text profile, drops it when empty, and shows the saved value", () => {
     expect(providerScript).toContain("configuration.trackingConcurrency = trackingConcurrency;");
     expect(providerScript).toContain("else delete configuration.trackingConcurrency;");
     expect(providerScript).toContain('elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";');
-    expect(providerScript).toContain('elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");');
+    expect(providerScript).toContain('elements.providerTrackingConcurrency.hidden = elements.providerRole.value !== "text";');
   });
 
   it("offers Anthropic and OpenAI as text provider types with their own base URLs", () => {
-    expect(providerHtml).toContain('<option value="anthropic">Anthropic</option>');
-    expect(providerHtml).toContain('<option value="openai">OpenAI</option>');
+    expect(providerHtml).toContain('<wa-option value="anthropic">Anthropic</wa-option>');
+    expect(providerHtml).toContain('<wa-option value="openai">OpenAI</wa-option>');
     expect(providerScript).toContain('anthropic: "https://api.anthropic.com",');
     expect(providerScript).toContain('openai: "https://api.openai.com/v1",');
     expect(providerScript).toContain('const textOnly = anthropic || elements.providerType.value === "openai";');
@@ -52,8 +53,8 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toMatch(/function applyProfileModelContext\(\) \{[\s\S]*?syncTemperatureField\(\);\n  \}/u);
   });
   it("offers the Anthropic prompt cache lifetime, one hour unless five minutes is chosen", () => {
-    expect(providerHtml).toMatch(/id="providerPromptCacheLifetimeField" class="hidden"[\s\S]*<select id="providerPromptCacheLifetime"><option value="1h">One hour<\/option><option value="5m">Five minutes<\/option><\/select>/u);
-    expect(providerScript).toContain('elements.providerPromptCacheLifetimeField.classList.toggle("hidden", !anthropic);');
+    expect(providerHtml).toMatch(/<wa-select id="providerPromptCacheLifetime"[^>]* value="1h"[^>]* hidden>\s*<wa-option value="1h">One hour<\/wa-option>\s*<wa-option value="5m">Five minutes<\/wa-option>/u);
+    expect(providerScript).toContain('elements.providerPromptCacheLifetime.hidden = !anthropic;');
     expect(providerScript).toContain('if (elements.providerType.value === "anthropic" && elements.providerPromptCacheLifetime.value === "5m") configuration.promptCacheLifetime = "5m";');
     expect(providerScript).toContain("else delete configuration.promptCacheLifetime;");
     expect(providerScript).toContain('elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";');
@@ -62,15 +63,13 @@ describe("provider profile character tracking limit", () => {
   it("does not offer the automatic schema policy for Anthropic, OpenAI or Manifest, in the control or in the Model draft", () => {
     expect(providerScript).toContain('const schemaOnly = textOnly || elements.providerType.value === "manifest";');
     expect(providerScript).toContain('if (option.value === "auto") option.disabled = schemaOnly;');
-    expect(providerScript).toContain('if (schemaOnly && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";');
+    expect(providerScript).toContain('if (schemaOnly && elements.providerResponseFormatPolicy.value !== "legacy") elements.providerResponseFormatPolicy.value = "required";');
     expect(providerScript).toContain('if (schemaOnly && providerSelectionEditor?.mode === "model"');
     // A render restores the control from the Model draft, so the draft is replaced as well.
     expect(providerScript).toMatch(/providerSelectionEditor\.modelDraft\.responseFormatPolicy === "auto"\) \{\s+providerSelectionEditor = reduceSelectionEditor\(providerSelectionEditor, \{\s+type: "modelDraftChanged", modelId: providerSelectionEditor\.modelDraft\.modelId, responseFormatPolicy: "required"/u);
   });
 });
-const promptHtml = readFileSync("apps/web-next/src/settings/prompt-editor.html", "utf8");
-const promptScript = readFileSync("apps/web-next/src/settings/prompt-editor.js", "utf8");
-const splitEditorFunctions = [managementScript, providerScript, promptScript].map(source => source.replace(/^  /gm, "")).join("\n");
+const splitEditorFunctions = [managementScript, providerScript].map(source => source.replace(/^  /gm, "")).join("\n");
 const { document: managementDocument } = parseHTML(managementHtml);
 
 /** Stands in for the mounted world character editor (apps/web/src/character-editor/world-character-editor.ts). */
@@ -1182,33 +1181,6 @@ describe("Nexus management UI contracts", () => {
     expect(campaignStatusMessage.classList.contains("hidden")).toBe(true);
   });
 
-  it("sends the selected campaign to the effective-prompt preview only in campaign scope", async () => {
-    const { document } = parseHTML(promptHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, any>;
-    const template = { key: "story_system" };
-    const calls: Array<Record<string, unknown>> = [];
-    const api = vi.fn(async (_path: string, options: { body: string }) => {
-      calls.push(JSON.parse(options.body));
-      return { sections: [], unresolvedVariables: [], estimatedTokens: 0 };
-    });
-    const run = async (campaignId: string) => {
-      const functions = managementFunctions<{ renderPromptLibraryPreview: () => Promise<void> }>(
-        ["renderPromptLibraryPreview"], {
-          elements, ports: { preview: (body: unknown) => api("", {body: JSON.stringify(body)}) }, signal: new AbortController().signal, promptLibrarySelectedTemplate: () => template,
-          promptLibraryPreviewVisible: true, promptLibraryPreviewSequence: 0,
-          promptLibraryCampaignId: () => campaignId
-        });
-      await functions.renderPromptLibraryPreview();
-    };
-
-    await run("campaign-a");
-    expect(calls[0]).toMatchObject({ key: "story_system", campaignId: "campaign-a" });
-
-    await run("");
-    expect(calls[1]).toMatchObject({ key: "story_system" });
-    expect(calls[1]).not.toHaveProperty("campaignId");
-  });
-
   it("shows example placeholders in empty editable character fields", () => {
     for (const fieldId of [
       "characterName", "characterAliases", "characterPronouns", "characterRole",
@@ -1255,7 +1227,8 @@ describe("Nexus management UI contracts", () => {
       editingProviderId: "",
       createProviderPresetsApi: () => ({}),
       providerTextSelection: (provider: { defaultModel: string }) => ({ kind: "model", modelId: provider.defaultModel }),
-      window: { confirm: () => false }
+      createButton,
+      confirmAction: vi.fn()
     });
 
     renderProviderProfiles();
@@ -1263,8 +1236,8 @@ describe("Nexus management UI contracts", () => {
     const retired = rows.find((row) => row.textContent?.includes("Historical classifier"));
     const active = rows.find((row) => row.textContent?.includes("Story text"));
     expect(retired?.textContent).toContain("Retired classifier profile");
-    expect(retired?.querySelectorAll("button")).toHaveLength(0);
-    expect(active?.querySelector("button")).not.toBeNull();
+    expect(retired?.querySelectorAll("wa-button")).toHaveLength(0);
+    expect([...active!.querySelectorAll("wa-button")].map((button) => button.textContent)).toEqual(["Edit", "Delete"]);
     expect(api).not.toHaveBeenCalled();
   });
 
@@ -1723,48 +1696,6 @@ describe("Nexus management UI contracts", () => {
     const campaignArchiveErrorCode = new Function(`${errorCodeSource}; return campaignArchiveErrorCode;`)();
     expect(campaignArchiveErrorCode({ name: "archive-format-unrecognized" })).toBe("archive-format-unrecognized");
     expect(campaignArchiveErrorCode({ name: "archive-preview-stale" })).toBe("archive-preview-stale");
-  });
-
-  it("flags an unacknowledged prompt override and stays quiet for an acknowledged one", () => {
-    const { document } = parseHTML(promptHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, any>;
-    const baseTemplate = { key: "story_system", title: "Story writer", category: "Story Engine", description: "", variables: [], maxLength: 10000, campaignOverrideAllowed: true,
-      effectiveSource: "application", effectiveContent: "Saved instructions", compatibility: { acknowledged: true, requiredShapeVersion: "v2", requiredShapePreview: "{}" } };
-    const harness = (template: typeof baseTemplate) => managementFunctions<{ renderPromptLibrary: (load?: boolean) => void }>(
-      ["renderPromptLibrary", "syncMutationControls"], {
-        mutationPending: false,
-        document, elements, promptLibrary: { templates: [template] }, promptLibraryCategory: "All", selectedPromptTemplateKey: template.key,
-        promptLibrarySelectedTemplate: () => template, syncPromptLibraryCampaigns: () => {}, promptLibraryCampaignId: () => "",
-        promptLibraryEditorContext: "", promptLibraryEditorBaseline: "", renderPromptLibraryDirtyState: () => {}, promptLibraryPreviewVisible: false,
-        requestAnimationFrame: () => {}
-      });
-
-    harness(baseTemplate).renderPromptLibrary(true);
-    expect(elements.promptLibraryCompatibilityCopy.textContent).not.toContain("Save it again before generation can use it.");
-
-    const unacknowledged = { ...baseTemplate, compatibility: { ...baseTemplate.compatibility, acknowledged: false } };
-    harness(unacknowledged).renderPromptLibrary(true);
-    expect(elements.promptLibraryCompatibilityCopy.textContent).toContain("Save it again before generation can use it.");
-  });
-
-  it("resets unsaved prompt edits when renderPromptLibrary loads with fresh data", () => {
-    const { document } = parseHTML(promptHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, any>;
-    const template = { key: "story_system", title: "Story writer", category: "Story Engine", description: "", variables: [], maxLength: 10000, campaignOverrideAllowed: true,
-      effectiveSource: "application", effectiveContent: "Saved instructions", compatibility: { acknowledged: true, requiredShapeVersion: "v2", requiredShapePreview: "{}" } };
-    const functions = managementFunctions<{ renderPromptLibrary: (load?: boolean) => void }>(
-      ["renderPromptLibrary", "syncMutationControls"], {
-        mutationPending: false,
-        document, elements, promptLibrary: { templates: [template] }, promptLibraryCategory: "All", selectedPromptTemplateKey: template.key,
-        promptLibrarySelectedTemplate: () => template, syncPromptLibraryCampaigns: () => {}, promptLibraryCampaignId: () => "",
-        promptLibraryEditorContext: "", promptLibraryEditorBaseline: "", renderPromptLibraryDirtyState: () => {}, promptLibraryPreviewVisible: false,
-        requestAnimationFrame: () => {}
-      });
-    functions.renderPromptLibrary(true);
-    expect(elements.promptLibraryContent.value).toBe("Saved instructions");
-    elements.promptLibraryContent.value = "Changed instructions";
-    functions.renderPromptLibrary(true);
-    expect(elements.promptLibraryContent.value).toBe("Saved instructions");
   });
 });
 

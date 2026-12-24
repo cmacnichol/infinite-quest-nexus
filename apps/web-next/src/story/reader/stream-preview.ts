@@ -11,6 +11,10 @@ export function isWriting(generation: Generation): boolean {
     && generation.review === null && generation.unsupportedReviewVersion === null;
 }
 
+/** The latest turn is being written again. Its new text stands where the old one was. */
+export const isRewriting = (generation: Generation | null): boolean =>
+  generation !== null && generation.operation.operationKind === "replace_latest" && isWriting(generation);
+
 /** A saved turn whose structure was refused has its own preview in the review. */
 export const showsPreview = (generation: Generation | null): generation is Generation => generation !== null
   && !(generation.origin === "hydrated_recovery" && generation.review?.summary.stage === "structure")

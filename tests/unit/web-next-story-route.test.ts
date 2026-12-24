@@ -37,9 +37,9 @@ describe("replacement Story routes", () => {
 
     renderAppShell(root, "<main></main>", "story");
 
-    expect([...root.querySelectorAll<HTMLAnchorElement>('a[href="/app/story"]')]).toHaveLength(2);
-    expect(root.querySelector('a[href="/app/story"]')?.getAttribute("aria-current")).toBe("page");
-    expect(root.querySelector('nav a[href="/app/worlds"]')?.textContent).toContain("World Library");
+    expect([...root.querySelectorAll<HTMLAnchorElement>("nav a")].map((link) => [link.textContent?.trim(), link.getAttribute("href"), link.getAttribute("aria-current")])).toEqual([
+      ["Home", "/app/", null], ["Story", "/app/story", "page"], ["Campaigns", "/app/campaigns", null], ["Worlds", "/app/worlds", null], ["Settings", "/app/settings", null]
+    ]);
     expect(root.querySelector('a.brand')?.getAttribute("href")).toBe("/app/");
   });
 

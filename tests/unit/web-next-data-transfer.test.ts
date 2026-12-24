@@ -274,17 +274,12 @@ describe("web-next Data Transfer page", () => {
     mountDataTransferPage(root, { api: fakeApi(), storage: null, wait: async () => undefined });
     await vi.waitFor(() => expect(root.querySelector('[data-system-archive-state="available"]')).not.toBeNull());
 
-    expect(root.querySelector("h1")?.textContent).toContain("Data Transfer");
-    expect([...root.querySelectorAll("[data-transfer-purpose] h2")].map((heading) => heading.textContent)).toEqual([
-      "System Archive",
-      "World & Campaign Archives",
-      "World & Campaign Imports",
-      "Readable Story Exports"
-    ]);
-    expect([...root.querySelectorAll("[data-transfer-purpose] a")].map((link) => link.getAttribute("href"))).toEqual(["/app/worlds", "/app/campaigns", "#import", "/app/campaigns"]);
-    expect(root.querySelector("#import h2")?.textContent).toBe("Import a world or a campaign");
+    expect(root.querySelector("h1")?.textContent).toBe("Settings");
+    expect(root.querySelector("h1 ~ * .settings-content > h2")?.textContent).toBe("Import and export");
+    expect([...root.querySelectorAll(".settings-content h3")].map((heading) => heading.textContent)).toEqual(expect.arrayContaining(["Import a world or a campaign", "Export a world or a campaign"]));
+    expect([...root.querySelectorAll("[data-transfer-purpose] a")].map((link) => link.getAttribute("href"))).toEqual(["/app/worlds", "/app/campaigns"]);
     expect(root.querySelector('[href^="/nexus"]')).toBeNull();
-    expect(root.querySelector('nav a[href="/app/data-transfer"]')?.getAttribute("aria-current")).toBe("page");
+    expect(root.querySelector('.section-nav a[href="/app/data-transfer"]')?.getAttribute("aria-current")).toBe("page");
   });
 
   it("keeps specialized transfers usable while the System Archive capability is off", async () => {
@@ -298,7 +293,8 @@ describe("web-next Data Transfer page", () => {
     await vi.waitFor(() => expect(root.querySelector('[data-system-archive-state="disabled"]')).not.toBeNull());
     expect(root.textContent).toContain("System Archive is not enabled on this instance");
     expect(root.querySelector<HTMLInputElement>('[data-system-file] input')?.disabled).toBe(true);
-    expect(root.querySelectorAll("[data-transfer-purpose] a")).toHaveLength(4);
+    expect(root.querySelector("#import")).not.toBeNull();
+    expect(root.querySelectorAll("[data-transfer-purpose] a")).toHaveLength(2);
   });
 
   it("renders the server preview, focuses the first missing acknowledgement, and shows the durable report", async () => {

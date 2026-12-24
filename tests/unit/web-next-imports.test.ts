@@ -195,7 +195,7 @@ describe("the import screen", () => {
     paste("The whole export");
     await vi.waitFor(() => expect(status.textContent).toBe("Ready to import."));
     expect(check.mock.calls[0]![0]).toEqual({ name: "pasted-text", kind: "auto", file: null, text: "The whole export" });
-    expect(element.querySelector(".import-found h3")!.textContent).toBe("The faded mirror");
+    expect(element.querySelector(".import-found h4")!.textContent).toBe("The faded mirror");
     expect(element.querySelector("dl")!.textContent).toBe("Story7 turns");
     go.click();
     await vi.waitFor(() => expect(element.querySelector<HTMLElement>(".import-done")!.hidden).toBe(false));
@@ -281,7 +281,7 @@ describe("the import screen", () => {
     await vi.waitFor(() => expect(status.textContent).toBe("Ready to import."));
     late(checked({ title: "The first" }));
     await Promise.resolve();
-    expect(element.querySelector(".import-found h3")!.textContent).toBe("The faded mirror");
+    expect(element.querySelector(".import-found h4")!.textContent).toBe("The faded mirror");
   });
 
   it("offers a story that is still in the browser", async () => {

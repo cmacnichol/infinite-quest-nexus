@@ -65,6 +65,10 @@ describe("standard controls", () => {
     expect(select.querySelector('[value="b"]')?.hasAttribute("disabled")).toBe(true);
     setSelectOptions(select, options, "a");
     expect([select.value, select.hasAttribute("placeholder")]).toEqual(["a", false]);
+    setFieldError(select, "Choose a provider that is ready.");
+    setSelectOptions(select, options.slice(0, 1), "a");
+    expect(fieldError(select)).toBe("Choose a provider that is ready.");
+    expect(select.querySelectorAll("wa-option")).toHaveLength(1);
   });
 
   it("names a radio choice by its label and describes it with its help", () => {

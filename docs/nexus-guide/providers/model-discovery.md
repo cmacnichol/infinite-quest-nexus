@@ -13,6 +13,26 @@ For Sogni illustration profiles, Nexus queries Sogni's media catalog at `/api/v1
 
 For OpenRouter illustration profiles, Nexus uses the dedicated image-model inventory and excludes entries that explicitly advertise a non-image output modality. Endpoint pricing is shown as image pricing with its reported billing unit and remains distinct from text-model input/output token pricing.
 
+For OpenAI-compatible and LM Studio illustration profiles, Nexus lists the models that report image output, or whose ID or name contains a known image model family. Models that report another output are left out. If none is recognized, the list shows every model that does not say what it makes. Enter the ID of any other model under **Custom model ID**. An ID found this way is not proof that the server can draw with it.
+
+## Why the model list is unavailable
+
+Nexus asks for the list from its own server, not from your browser. The message says what went wrong, and names the host from the **Base URL** field where that helps. It is the same for a saved profile and for one you have not saved yet. Correct the cause, then choose **Refresh endpoint**.
+
+| Message | What to do |
+| --- | --- |
+| This installation may not connect to `192.0.2.10` | The address is in a private network or uses plain HTTP, and the operator has not allowed it. Enter a host name of the same server that is already allowed, or add the host name or IP address to [`PROVIDER_NETWORK_ALLOWLIST`](../../installation/environment-configuration.md) and restart Nexus. Allowing a host name does not allow its IP address: enter the address the way it is listed. |
+| The server does not know the host name `models.example` | Check the name. Names ending in `.local` usually do not work inside a container. Use the IP address. |
+| The server could not connect to `192.0.2.10:8080` | Check the port, and that the provider is running and listens on the network and not only on `127.0.0.1`. |
+| `192.0.2.10` did not answer in time | Check the address and the provider, or raise the request timeout. |
+| `models.example` sends the request on to another address | Nexus does not follow a provider to another address. Enter the final address. Often it is the same one with `https`. |
+| HTTP 401. Check the provider credentials and permissions | Enter the API key again. |
+| Access to the model list is forbidden (HTTP 403) | The API key is valid but may not list models. Change what the key may do, or enter the ID under **Custom model ID**. |
+| The model list endpoint was not found (HTTP 404), or the provider returned an invalid model list | The base URL or the provider type does not fit the server. LM Studio and OpenAI-compatible servers keep their lists at different addresses. If the server has no list, enter the ID under **Custom model ID**. |
+| Check the endpoint and credentials, then refresh | Nexus does not know the cause. Check the base URL, the provider type and the API key. |
+
+No message shows which addresses are allowed, or what the provider wrote in its answer.
+
 ## Check text model support
 
 Choose **Check operation** in the picker to group models by structured output support for Story, Choices, continuity review or a Game operation. **Verified** means Nexus has current evidence for the selected operation and delivery mode. **Unverified** includes listings with missing or expired records. **Incompatible** means the provider explicitly rules out text output or the operation is unsupported. All groups remain selectable. A gateway can accept a **Custom model ID** even if it omits the ID from its inventory.

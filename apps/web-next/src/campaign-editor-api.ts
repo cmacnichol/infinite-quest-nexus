@@ -1,11 +1,13 @@
 import { writeCampaignSettings } from "@infinite-quest/client-web";
-export interface CampaignSummary {
+import type { CampaignCharacterSettings } from "@infinite-quest/contracts";
+
+/** The settings of the characters are absent from an older server. */
+export interface CampaignSummary extends Partial<CampaignCharacterSettings> {
   id: string; title: string; status: "active" | "archived"; activeTurnNumber: number;
   worldId: string; worldTitle: string; worldVersionId: string; worldVersionNumber: number;
   latestWorldVersionNumber: number; worldUpdateAvailable: boolean; selectedCharacterName: string | null;
   textProviderProfileId: string | null; imageProviderProfileId: string | null;
   turnControlStyle: string; storyLengthProfile: string; storyContextBudgetTokens: number; costInformation?: unknown[];
-  characterTracking?: "off" | "track" | "track_and_use" | null;
   /** Null: the story provider tracks characters. Absent from an older server. */
   characterTrackingProviderProfileId?: string | null;
   updatedAt?: string | Date;
@@ -52,28 +54,3 @@ export const campaignApi = {
   general: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal: signal ?? null }),
   generalPost: <T>(path: string, body: unknown) => request<T>(path, { method: "POST", body: JSON.stringify(body) })
 };
-
-
-export interface CampaignSettingsContext {
-  readonly campaignId: string;
-  readonly epoch: number;
-  readonly signal: AbortSignal;
-  current(): boolean;
-}
-
-export function createCampaignSettingsScope(campaigns: ReadonlyArray<{id: string}>) {
-  let epoch = 0;
-  let controller: AbortController | null = null;
-  let disposed = false;
-  return {
-    select(id: string): CampaignSettingsContext | null {
-      controller?.abort();
-      const selection = ++epoch;
-      if (disposed || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) ||
-          !campaigns.some(campaign => campaign.id === id)) return null;
-      controller = new AbortController();
-      return {campaignId: id, epoch: selection, signal: controller.signal, current: () => !disposed && selection === epoch};
-    },
-    dispose() { disposed = true; controller?.abort(); }
-  };
-}

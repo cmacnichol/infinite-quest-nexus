@@ -2,6 +2,7 @@ import { manifestSchemaPolicyIssue } from "./text-response-format.js";
 import { OPENAI_DEFAULT_CONTEXT_TOKENS, openAiOutputDefault } from "./openai-reasoning.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
+import { DEFAULT_IMAGE_SIZE, imageSizeSchema } from "./image-settings.js";
 import { MAX_PROVIDER_MODEL_ID_LENGTH, selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
 import { generationResponseFormatProjectionSchema } from "./generation-response-format-projection.js";
 export {
@@ -193,7 +194,7 @@ export const illustrationConfigSchema = z.object({
   repetitionWindow: z.coerce.number().int().min(0).max(100).default(5),
   providerProfileId: z.uuid().nullable().default(null),
   model: z.string().trim().max(500).default(""),
-  size: z.string().trim().regex(/^\d{2,5}x\d{2,5}$/).default("1024x1024"),
+  size: imageSizeSchema.default(DEFAULT_IMAGE_SIZE),
   aspectRatio: z.string().trim().regex(/^\d{1,3}:\d{1,3}$/).default("1:1"),
   quality: z.enum(["auto", "low", "medium", "high"]).default("auto"),
   outputFormat: z.enum(["png", "jpeg", "webp"]).default("png"),

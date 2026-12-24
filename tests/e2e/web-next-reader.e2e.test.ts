@@ -444,10 +444,55 @@ test.describe("a turn that is written", () => {
     await page.locator(webNextStory.retry).click();
     await expect(dialog.getByRole("textbox")).toHaveValue("Ask about the letter first.");
     await dialog.getByRole("textbox").fill("Say nothing.");
-    page.once("dialog", (question) => void question.dismiss());
     await page.keyboard.press("Escape");
+    const question = page.locator("dialog.confirm-action");
+    await question.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(question).toHaveCount(0);
     await expect(dialog.getByRole("textbox")).toHaveValue("Say nothing.");
   });
+
+  for (const [continuousReading, pictures] of [[false, []], [false, [12]], [true, [11, 12]]] as const) {
+    test(`takes the place of the old version while it is written again${continuousReading ? ", in continuous reading" : ""}${pictures.length ? ", with pictures" : ""}`, async ({ page }) => {
+      const story = await open(page, { settings: { continuousReading }, pictures });
+      if (pictures.length) await expect(page.locator('.story-page[data-pictures="beside"]')).toBeVisible();
+      const old = (await scene(page, 12).locator(".story-narration").first().textContent())!;
+      await page.locator(webNextStory.retry).click();
+      await page.locator("[data-action='regenerate-turn']").click();
+      await expect(preview(page)).toBeVisible();
+      await expect(scene(page, 12)).toBeHidden();
+      await expect(preview(page)).toBeInViewport();
+      if (continuousReading) await expect(scene(page, 11)).toBeVisible();
+      await story.write("A different answer.");
+      await expect(preview(page)).toContainText("A different answer.");
+      await expect(scene(page, 12)).toBeHidden();
+      await expect(preview(page)).toHaveCSS("border-top-width", continuousReading ? "1px" : "0px");
+      await captureEvidence(page, { path: test.info().outputPath("reader-rewriting.png") });
+
+      // The page that is opened again meanwhile shows the same.
+      await page.reload();
+      await expect(preview(page)).toBeVisible();
+      await story.write("A different answer, and more.");
+      await expect(preview(page)).toContainText("A different answer, and more.");
+      await expect(scene(page, 12)).toBeHidden();
+
+      // It is still there, and comes back when the new one cannot be finished.
+      await story.fail();
+      await expect(page.locator("[data-story-recovery]")).toBeInViewport();
+      await expect(scene(page, 12)).toBeVisible();
+      await expect(scene(page, 12)).toContainText(old);
+      await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard generation job", exact: true }).click();
+      await expect(scene(page, 12)).toBeVisible();
+
+      await page.locator(webNextStory.retry).click();
+      await page.locator("[data-action='regenerate-turn']").click();
+      await expect(scene(page, 12)).toBeHidden();
+      await story.write("Yet another answer.");
+      await story.accept();
+      await expect(scene(page, 12)).toContainText("Yet another answer.");
+      await expect(preview(page)).toBeHidden();
+      await expect(page.locator('[data-story-leaf][data-turn-number="12"]')).toHaveCount(1);
+    });
+  }
 
   test("leaves the reader at an old turn while the latest one is written again", async ({ page }) => {
     const story = await open(page, { turnCount: 120 });
@@ -482,7 +527,7 @@ test.describe("a turn that is written", () => {
 
 test("Campaign Tools opens the dialogs on a phone without anything beside the screen", async ({ page }) => {
   await open(page, { size: phone });
-  for (const [tool, name] of [["open-campaign-history", "Turn History & State"], ["edit-campaign-state", /Campaign State/u], ["edit-story-memory", "Campaign Memory"]] as const) {
+  for (const [tool, name] of [["open-campaign-history", "Turn History & State"], ["edit-campaign-state", /Campaign State/u]] as const) {
     await chooseStoryTool(page, tool);
     const dialog = page.getByRole("dialog", { name, exact: typeof name === "string" });
     await expect(dialog).toBeVisible();

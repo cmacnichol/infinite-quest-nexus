@@ -1,6 +1,16 @@
-.campaign-library-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; }
+.campaign-library-page { width: 100%; max-width: 1440px; min-height: 70vh; margin-inline: auto; padding: clamp(1.75rem, 4vw, 3.5rem) var(--edge); }
+.campaign-library-heading h1 { margin-bottom: 0.5rem; }
+.campaign-library-heading p { margin: 0; color: var(--text-secondary); }
+.campaign-library-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; padding-block: 1.5rem; }
 .campaign-library-tools wa-input { flex: 1 1 20rem; max-width: 560px; }
 #campaign-list-message:empty { display: none; }
+.campaign-index { display: grid; border-top: 1px solid var(--rule); }
+.campaign-index > a { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1.25rem; padding-block: 1.25rem; border-bottom: 1px solid var(--rule); color: var(--text-primary); text-decoration: none; }
+.campaign-index > a > div { min-width: 0; overflow-wrap: anywhere; }
+.campaign-index > a:hover h2 { text-decoration: underline; text-underline-offset: 0.2em; }
+.campaign-index h2 { margin: 0 0 0.3rem; font: 600 1.3rem/1.25 "Literata", Georgia, serif; }
+.campaign-index :is(p, span) { margin: 0; color: var(--text-secondary); }
+.campaign-index > p { padding-block: 2rem; }
 
 .campaign-world-form { max-width: 44rem; }
 .campaign-world-form > wa-button { justify-self: start; }

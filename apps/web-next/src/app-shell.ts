@@ -2,7 +2,7 @@ import { initializeThemeControl, resolveThemeMediaQuery } from "./theme-control"
 import type { ThemeController } from "./theme";
 import type { DisplayPreferencesStore } from "./preferences/display-preferences";
 
-export type AppNavigation = "world-library" | "world-editor" | "campaigns" | "story" | "data-transfer" | "setup" | "settings";
+export type AppNavigation = "home" | "world-library" | "world-editor" | "campaigns" | "story" | "data-transfer" | "setup" | "settings";
 
 /** Static application-owned header content. Page data must never be interpolated here. */
 export interface AppShellOptions {
@@ -12,13 +12,14 @@ export interface AppShellOptions {
 }
 
 const NAVIGATION_TITLES: Readonly<Record<AppNavigation, string>> = {
-  "world-library": "World Library", "world-editor": "World Editor", campaigns: "Campaigns", story: "Story",
-  "data-transfer": "Data Transfer", setup: "Setup", settings: "Settings"
+  home: "Home", "world-library": "World Library", "world-editor": "World Editor", campaigns: "Campaigns", story: "Story",
+  "data-transfer": "Import and export", setup: "Setup", settings: "Settings"
 };
 
 function currentAttribute(current: AppNavigation, item: AppNavigation): string {
-  // A world that is open for editing belongs to the library.
-  return current === item || (current === "world-editor" && item === "world-library") ? ' aria-current="page"' : "";
+  // A world that is open for editing belongs to the library, and moving data to the settings.
+  const place = current === "world-editor" ? "world-library" : current === "data-transfer" ? "settings" : current;
+  return place === item ? ' aria-current="page"' : "";
 }
 
 export function renderAppShell(
@@ -38,16 +39,12 @@ export function renderAppShell(
           <span>Infinite Quest <b>Nexus</b></span>
         </a>
         <nav class="site-nav" aria-label="Primary navigation">
-          <a href="/app/worlds"${currentAttribute(currentNavigation, "world-library")}>World Library</a>
-          <a href="/app/campaigns"${currentAttribute(currentNavigation, "campaigns")}>Campaigns</a>
+          <a href="/app/"${currentAttribute(currentNavigation, "home")}>Home</a>
           <a href="${storyHref}"${currentAttribute(currentNavigation, "story")}>Story</a>
-          <a href="/app/data-transfer"${currentAttribute(currentNavigation, "data-transfer")}>Data Transfer</a>
-          <a data-settings-link href="/app/settings"${currentAttribute(currentNavigation, "settings")}>Settings</a>
+          <a href="/app/campaigns"${currentAttribute(currentNavigation, "campaigns")}>Campaigns</a>
+          <a href="/app/worlds"${currentAttribute(currentNavigation, "world-library")}>Worlds</a>
+          <a href="/app/settings"${currentAttribute(currentNavigation, "settings")}>Settings</a>
         </nav>
-        <a class="story-link" href="${storyHref}">
-          Enter story
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9" /></svg>
-        </a>
         <span class="app-shell-campaign-menu" data-shell-campaign-menu hidden></span>
         <wa-button class="theme-toggle" appearance="plain" aria-label="Use dark theme" title="Use dark theme">
           <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">

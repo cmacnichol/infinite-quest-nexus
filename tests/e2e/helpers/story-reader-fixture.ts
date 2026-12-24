@@ -126,7 +126,10 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
       session.user = { ...session.user, settings: { ...session.user.settings, ...request.postDataJSON().settings } };
       return reply({ user: session.user });
     }
-    if (path === `${base}/state/inspection`) return reply({ ...source.runtimeState, viewedTurnNumber: Number(url.searchParams.get("turnNumber")) });
+    if (path === `${base}/state/inspection`) {
+      const viewedTurnNumber = Number(url.searchParams.get("turnNumber"));
+      return reply({ ...source.runtimeState, viewedTurnNumber, isCurrent: viewedTurnNumber === latest() });
+    }
     if (path === `${base}/reader/history`) {
       const query = (url.searchParams.get("q") ?? "").toLowerCase();
       const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER);

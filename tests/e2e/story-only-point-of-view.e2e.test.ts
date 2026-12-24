@@ -54,8 +54,9 @@ async function replaceLatest(page: Page, client: Client): Promise<void> {
 
 async function undoLatest(page: Page, client: Client): Promise<void> {
   if (client === "legacy" && !await page.locator("#btnUndo").isVisible()) await page.locator("details[data-story-more] > summary").click();
-  page.once("dialog", (dialog) => void dialog.accept());
+  if (client === "legacy") page.once("dialog", (dialog) => void dialog.accept());
   await page.locator(client === "legacy" ? "#btnUndo" : "[data-action='undo-latest']").click();
+  if (client === "web-next") await page.locator("dialog.confirm-action").getByRole("button", { name: "Undo turn", exact: true }).click();
 }
 
 for (const client of Object.keys(clients) as Client[]) {

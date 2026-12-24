@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseOption, chosenValue, optionsOf } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 // Play Mode locks after the first turn: `campaignId` is the Storyteller campaign (already has a turn),
@@ -35,6 +36,12 @@ async function waitForTurnIncrement(page: Page, before: number, id = campaignId,
   expect(accepted.turns.at(-1)?.inputMode).toBe(inputMode);
 }
 
+/** Nexus leads to the campaign's page in Web-Next for these settings. */
+const playMode = (page: Page) => page.locator("wa-select[data-setting='play-mode']");
+const responseLength = (page: Page) => page.locator("wa-select[data-setting='response-length']");
+const saveBehavior = (page: Page) => page.getByRole("button", { name: "Save story behavior", exact: true });
+const behaviorStatus = (page: Page) => page.locator("#behavior").getByRole("status");
+
 async function openNexusCampaign(page: Page, id = campaignId): Promise<void> {
   await page.goto("/nexus/#campaigns");
   const campaign = page.locator(`#campaignList .campaign-button[data-campaign-id="${id}"]`);
@@ -53,16 +60,16 @@ test("legacy Nexus persists Story Direction and its profile without Auto", async
   });
 
   await openNexusCampaign(page);
-  await expect(page.locator("#story select[name=turnControlStyle] option")).toHaveCount(3);
-  await expect(page.locator("#story select[name=turnControlStyle]")).toHaveValue("flexible_scene");
-  await expect(page.locator("#story [data-play-mode-locked]")).toHaveText(PLAY_MODE_LOCKED_MESSAGE);
-  if (await page.locator("#story select[name=turnControlStyle]").inputValue() !== "flexible_scene") {
-    await page.locator("#story select[name=turnControlStyle]").selectOption("flexible_scene");
-    await page.locator("#story button[type=submit]").click();
-    await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
+  await expect(optionsOf(playMode(page))).toHaveCount(3);
+  await expect(playMode(page)).toHaveJSProperty("value", "flexible_scene");
+  await expect(playMode(page)).toContainText(PLAY_MODE_LOCKED_MESSAGE);
+  if (await chosenValue(playMode(page)) !== "flexible_scene") {
+    await chooseOption(playMode(page), "flexible_scene");
+    await saveBehavior(page).click();
+    await expect(behaviorStatus(page)).toHaveText("Story behavior saved.");
   }
   await openNexusCampaign(page);
-  await expect(page.locator("#story select[name=turnControlStyle]")).toHaveValue("flexible_scene");
+  await expect(playMode(page)).toHaveJSProperty("value", "flexible_scene");
 
   await page.goto("/nexus/#campaigns");
   await page.locator("#openNexusUserProfile").click();
@@ -155,19 +162,19 @@ test("legacy Story profile exposes separate automatic choice submission preferen
 
 test("legacy campaign settings switch Action only and Flexible but refuse Storyteller after turns", async ({ page }, testInfo) => {
   await openNexusCampaign(page, gameCampaignId);
-  const style = page.locator("#story select[name=turnControlStyle]");
-  await expect(page.locator("#story [data-play-mode-locked]")).toHaveText(PLAY_MODE_LOCKED_MESSAGE);
-  await expect(style.locator("option[value=flexible_scene]")).toHaveAttribute("disabled", "");
-  await style.selectOption("action_only");
-  await page.locator("#story button[type=submit]").click();
-  await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
+  const style = playMode(page);
+  await expect(playMode(page)).toContainText(PLAY_MODE_LOCKED_MESSAGE);
+  await expect(style.locator("wa-option[value=flexible_scene]")).toHaveAttribute("disabled", "");
+  await chooseOption(style, "action_only");
+  await saveBehavior(page).click();
+  await expect(behaviorStatus(page)).toHaveText("Story behavior saved.");
   await page.goto(`/story/${gameCampaignId}`);
   await expect(page.locator('[data-turn-input-mode="action"]')).toBeChecked();
   await expect(page.locator('[data-turn-input-mode="scene"]')).toBeDisabled();
   await openNexusCampaign(page, gameCampaignId);
-  await page.locator("#story select[name=turnControlStyle]").selectOption("flexible_action");
-  await page.locator("#story button[type=submit]").click();
-  await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
+  await chooseOption(playMode(page), "flexible_action");
+  await saveBehavior(page).click();
+  await expect(behaviorStatus(page)).toHaveText("Story behavior saved.");
   await page.goto(`/story/${gameCampaignId}`);
   await expect(page.locator("#turnInputModeField")).toBeVisible();
   const action = page.locator('[data-turn-input-mode="action"]');
@@ -226,11 +233,11 @@ test("action-only campaign keeps Action locked", async ({ page }) => {
 
 test("stale Nexus settings save leaves the selected draft intact", async ({ page }) => {
   await openNexusCampaign(page, gameCampaignId);
-  await expect(page.locator("#story select[name=turnControlStyle]")).toHaveValue("flexible_action");
+  await expect(playMode(page)).toHaveJSProperty("value", "flexible_action");
 
   const draftAction = "action_only";
-  await page.locator("#story select[name=turnControlStyle]").selectOption(draftAction);
-  await page.locator("#story select[name=storyLengthProfile]").selectOption("long");
+  await chooseOption(playMode(page), draftAction);
+  await chooseOption(responseLength(page), "long");
   const story = await page.context().newPage();
   const generationDiagnostics: string[] = [];
   story.on("response", async (response) => {
@@ -251,10 +258,10 @@ test("stale Nexus settings save leaves the selected draft intact", async ({ page
       await captureEvidence(story, { path: "docs/review/story-only-campaigns/screenshots/legacy/stale-generation-failure.png", fullPage: true });
       throw new Error(`${String(error)}\n${generationDiagnostics.join("\n")}`);
     }
-    await page.locator("#story button[type=submit]").click();
-    await expect(page.locator("#story [role=status]")).toContainText(/409|conflict|changed/i);
-    await expect(page.locator("#story select[name=turnControlStyle]")).toHaveValue(draftAction);
-    await expect(page.locator("#story select[name=storyLengthProfile]")).toHaveValue("long");
+    await saveBehavior(page).click();
+    await expect(behaviorStatus(page)).toContainText(/409|conflict|changed/i);
+    await expect(playMode(page)).toHaveJSProperty("value", draftAction);
+    await expect(responseLength(page)).toHaveJSProperty("value", "long");
   } finally {
     await story.close();
   }

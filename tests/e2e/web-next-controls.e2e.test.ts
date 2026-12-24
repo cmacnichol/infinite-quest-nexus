@@ -108,7 +108,7 @@ test("a ticked box shows a tick", async ({ page }) => {
   await expect(box.locator("wa-icon svg path")).toHaveAttribute("d", drawing);
 });
 
-for (const [tool, name] of [["edit-story-memory", "Campaign Memory"], ["open-campaign-history", "Turn History & State"]] as const) test(`the ${name} dialog hides the page behind it and keeps its controls apart`, async ({ page }) => {
+for (const [tool, name] of [["open-campaign-history", "Turn History & State"]] as const) test(`the ${name} dialog hides the page behind it and keeps its controls apart`, async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await openStory(page);
   await chooseStoryTool(page, tool);

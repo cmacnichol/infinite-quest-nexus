@@ -1,5 +1,5 @@
 import {
-  campaignListResponseSchema, providerListResponseSchema, providerProfileInputSchema, providerProfileUpdateSchema,
+  providerListResponseSchema, providerProfileInputSchema, providerProfileUpdateSchema,
   safeProviderProfileViewSchema, promptTemplateOverrideSchema, type PromptCatalogKey
 } from "@infinite-quest/contracts";
 import { createNexusHttpClient, createNoopSessionPort, createProviderPresetsApi } from "@infinite-quest/client-web";
@@ -52,7 +52,6 @@ export function createOwnerSettingsApis(fetchImpl: typeof fetch = fetch) {
         body: json(providerProfileInputSchema.parse(candidate)), responseSchema: inventory, signal})
     },
     prompts: {
-      campaigns: (signal: AbortSignal) => http.request({method: "GET", path: "/campaigns", responseSchema: campaignListResponseSchema, signal}),
       list: (id: string, signal: AbortSignal) => http.request({method: "GET", path: "/prompt-library" + (id ? `?campaignId=${z.uuid().parse(id)}` : ""), responseSchema: library, signal}),
       save: (value: Scope & {content: string}, signal: AbortSignal) => http.request({method: "PUT", path: "/prompt-library/overrides",
         body: json(promptTemplateOverrideSchema.parse(value)), responseSchema: z.object({library}), signal}),

@@ -1,4 +1,5 @@
 import type { StoryLengthProfile } from "@infinite-quest/contracts";
+import { confirmDiscard } from "../../ui/confirm-dialog.js";
 import { createField } from "../../ui/controls.js";
 import { actionButton, make } from "../dom.js";
 import { DRAFT_LIMIT } from "../ui/draft-field.js";
@@ -14,7 +15,6 @@ export function openRetryDialog(slot: HTMLElement, opener: HTMLElement | null, o
   campaignLength: StoryLengthProfile;
   /** Whether the new version was queued. */
   submit: (action: string, length: StoryLengthProfile | null) => Promise<boolean>;
-  confirm: (question: string) => boolean;
   onClose: () => void;
 }>) {
   let closed = false;
@@ -22,7 +22,7 @@ export function openRetryDialog(slot: HTMLElement, opener: HTMLElement | null, o
   const dialog = openToolDialog(slot, opener, {
     label: `Retry Turn ${options.turnNumber}`,
     // Text that is on its way is offered again the next time.
-    mayClose: () => submit.disabled || action.value === options.action || options.confirm("Discard your changes to this turn?"),
+    mayClose: () => submit.disabled || action.value === options.action || confirmDiscard(slot.ownerDocument, "Discard your changes to this turn?"),
     onClose: () => { closed = true; turnLength.dispose(); options.onClose(); }
   });
   const { document } = dialog;
@@ -32,7 +32,7 @@ export function openRetryDialog(slot: HTMLElement, opener: HTMLElement | null, o
   const turnLength = mountTurnLength(document, (profile) => { length = profile; updateLength(); });
   const updateLength = () => turnLength.update({ campaignDefault: options.campaignLength, override: length, disabled: action.disabled });
   updateLength();
-  dialog.body.append(make(document, "p", "", `The turn is written again${options.leader ? ` for ${options.leader}` : ""}. It stays as it is until the new version is finished.`), action, turnLength.element);
+  dialog.body.append(make(document, "p", "", `The turn is written again${options.leader ? ` for ${options.leader}` : ""}. The new version takes the place of the old one. If you cancel or it cannot be finished, the old one comes back.`), action, turnLength.element);
   const submit = actionButton(document, "regenerate-turn", "Regenerate turn", "primary");
   dialog.footer.append(submit);
 

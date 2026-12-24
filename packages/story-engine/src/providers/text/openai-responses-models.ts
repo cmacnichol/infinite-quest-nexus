@@ -1,19 +1,13 @@
-import { modelAdvisories } from "../../../../contracts/src/provider-profile-view.js";
+import { modelAdvisories, providerListingMessage, type ProviderListingProblem } from "../../../../contracts/src/provider-profile-view.js";
 import { checkedJson, ProviderHttpError, headers, openAiRoot, providerFetch } from "../../provider-http.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "../../providers.js";
 import { advertisedOutput } from "../../model-outputs.js";
 
-const listingMessages = {
-  invalid_model_list: "Provider returned an invalid model list.",
-  model_list_forbidden: "Access to the model list is forbidden (HTTP 403).",
-  model_list_not_found: "The model list endpoint was not found (HTTP 404)."
-} as const;
-
 export class ProviderModelInventoryError extends Error {
   readonly statusCode = 502;
-  constructor(readonly code: keyof typeof listingMessages) {
-    super(listingMessages[code]);
+  constructor(readonly code: ProviderListingProblem) {
+    super(providerListingMessage(code));
     this.name = "ProviderModelInventoryError";
   }
 }
@@ -22,14 +16,12 @@ function inventoryId(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-/** Compatible gateways also return a bare array or LM Studio style model records. */
-export async function openAiModelRows(profile: TextProviderProfile, transport: ProviderTransport): Promise<Record<string, any>[]> {
-  const compatible = profile.providerType === "openai_compatible";
-  const url = `${openAiRoot(profile.baseUrl)}/models`;
-  const response = await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport);
+/** Reads what a listing endpoint returned, and says so when that is not a list. */
+export async function readModelList(profile: TextProviderProfile, url: string, transport: ProviderTransport, operation: string, signal?: AbortSignal): Promise<any> {
+  const response = await providerFetch(profile, operation, url, { headers: headers(profile, url) }, transport, signal);
   // Only an HTTP response from the listing endpoint can indicate a restricted list.
   // Network policy, transport and credential failures must propagate.
-  const data = await checkedJson(response, profile, "model discovery", url).catch(error => {
+  const data = await checkedJson(response, profile, operation, url).catch(error => {
     if (error instanceof ProviderHttpError && !error.authenticationRejected) {
       if (response.status === 403) throw new ProviderModelInventoryError("model_list_forbidden");
       if (response.status === 404) throw new ProviderModelInventoryError("model_list_not_found");
@@ -39,6 +31,14 @@ export async function openAiModelRows(profile: TextProviderProfile, transport: P
   if (data?.error != null || (data?.object !== undefined && data.object !== "list")) {
     throw new ProviderModelInventoryError("invalid_model_list");
   }
+  if (![data, data?.data, data?.models].some(Array.isArray)) throw new ProviderModelInventoryError("invalid_model_list");
+  return data;
+}
+
+/** Compatible gateways also return a bare array or LM Studio style model records. */
+export async function openAiModelRows(profile: TextProviderProfile, transport: ProviderTransport, operation = "model discovery"): Promise<Record<string, any>[]> {
+  const compatible = profile.providerType === "openai_compatible";
+  const data = await readModelList(profile, `${openAiRoot(profile.baseUrl)}/models`, transport, operation);
   const rows: unknown[] | undefined = compatible && Array.isArray(data) ? data
     : compatible && Array.isArray(data?.models) ? data.models
     : Array.isArray(data?.data) ? data.data : undefined;

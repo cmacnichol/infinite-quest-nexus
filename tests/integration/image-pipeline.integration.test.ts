@@ -33,6 +33,7 @@ import { currentIntegrationProviderTransport, installIntegrationProviderTranspor
 import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/archive-io.js";
 import { createProvisionalSegment as createNativeProvisionalSegment, enqueueAcceptedTurnIllustrationSegments as enqueueNativeAcceptedTurnIllustrationSegments, enqueueIllustrationBackfill as enqueueNativeIllustrationBackfill, generateTurnIllustrationSegments as generateNativeIllustrationSegments, promoteProvisionalSet as promoteNativeProvisionalSet, runIllustrationPromptJob as runNativeIllustrationPromptJob } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { createIllustrationWorkerPorts } from "../../services/runtime/src/illustration-composition.js";
+import { runImageJob as runProductionImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { createIllustrationWorkerStateMachine } from "../../services/runtime/src/illustration-worker-state-adapter.js";
 import { workerProviderGraph } from "../helpers/provider-application-fixtures.js";
 import { reconcileNextAcceptedStreamingIllustration } from "../../packages/database/src/generation-execution-repository.js";
@@ -3585,5 +3586,47 @@ integration("independent illustration pipeline", () => {
     expect(sogniRequests).toHaveLength(1);
     expect(sogniRequests[0]?.idempotencyKey).toBe(`${queued.id}:0`);
     expect(JSON.stringify(sogniRequests[0]?.body)).not.toContain("synthetic-sogni-token");
+  });
+
+  it("keeps a picture job for as long as the provider draws", async () => {
+    const imported = await campaign();
+    const turnId = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id = $1 ORDER BY turn_number DESC LIMIT 1", [imported.campaignId])).rows[0]!.id;
+    await pool.query("UPDATE image_jobs SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL WHERE status IN ('queued', 'provider_pending', 'generating', 'downloading')");
+    const { id } = await enqueueIllustration(pool, turnId, { providerProfileId: imageProviderId, model: "slow-renderer", prompt: "A quiet violet sky above a luminous stone arch in an empty valley.", replace: true });
+    const drawn: string[] = [], finished: unknown[] = [];
+    const lane = (worker: string) => runProductionImageJob(pool, worker, 1, {
+      imageProvider: { async executeImage() { drawn.push(worker); await new Promise((resolve) => setTimeout(resolve, 2_500)); return { status: "completed" }; } }
+    } as never, {
+      async completeClaimedImageJob() { finished.push((await pool.query("SELECT lease_owner, lease_expires_at > clock_timestamp() AS held FROM image_jobs WHERE id = $1", [id])).rows[0]); return { outcome: "noop" }; }
+    } as never);
+    const first = lane("first-worker");
+    await new Promise((resolve) => setTimeout(resolve, 1_800));
+    expect(await lane("second-worker")).toBe(false);
+    await first;
+    expect(drawn).toEqual(["first-worker"]);
+    expect(finished).toEqual([{ lease_owner: "first-worker", held: true }]);
+    await pool.query("UPDATE image_jobs SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL WHERE id = $1", [id]);
+  });
+
+  it("draws with the size, quality and format of the provider until the campaign saves its own", async () => {
+    const pictures = (await createProvider(pool, {
+      name: `Synthetic portraits ${crypto.randomUUID()}`, providerType: "openai_compatible", providerRole: "image", baseUrl, defaultModel: "FLUX.2-klein-4B-4bit",
+      contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, requestTimeoutMs: 30_000, apiKey: "synthetic-image-token", enabled: true,
+      configuration: { defaultWidth: 832, defaultHeight: 1216, defaultQuality: "high", defaultOutputFormat: "webp" }
+    }, credentialSecret)).id;
+    const imported = await campaign();
+    const turnId = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id = $1 ORDER BY turn_number DESC LIMIT 1", [imported.campaignId])).rows[0]!.id;
+    await pool.query("DELETE FROM campaign_illustration_configs WHERE campaign_id = $1", [imported.campaignId]);
+    const request = { providerProfileId: pictures, model: "", prompt: "A quiet violet sky above a luminous stone arch in an empty valley.", replace: true };
+    const first = await enqueueIllustration(pool, turnId, request);
+    expect(first).toMatchObject({ size: "832x1216", quality: "high", outputFormat: "webp", aspectRatio: "1:1" });
+    await pool.query("UPDATE image_jobs SET status = 'cancelled' WHERE id = $1", [first.id]);
+
+    const config = await getIllustrationConfig(pool, imported.campaignId);
+    await setIllustrationConfig(pool, imported.campaignId, { ...config, size: "auto", providerProfileId: null, quality: "low", outputFormat: "png" });
+    expect(await getIllustrationConfig(pool, imported.campaignId)).toMatchObject({ size: "auto", quality: "low", outputFormat: "png" });
+    const second = await enqueueIllustration(pool, turnId, request);
+    expect(second).toMatchObject({ size: "auto", quality: "low", outputFormat: "png" });
+    await pool.query("UPDATE image_jobs SET status = 'cancelled' WHERE id = $1", [second.id]);
   });
 });

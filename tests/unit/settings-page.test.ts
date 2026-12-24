@@ -1,10 +1,29 @@
 import { expect, it } from "vitest";
-import { parseSettingsRoute } from "../../apps/web-next/src/settings/sections.js";
+import { safeReturnTo } from "../../apps/web-next/src/navigation/return-to.js";
+import { movedSettingsPath, parseSettingsRoute, settingsPath } from "../../apps/web-next/src/settings/sections.js";
 import { fromDisplayUnit, toDisplayUnit } from "../../apps/web-next/src/settings/instance-editor.js";
-it("allowlists routes and validates campaign identity without granting writes", () => {
-  expect(parseSettingsRoute(new URL("https://example.test/app/settings?section=personal"))).toEqual({ section: "providers", campaignId: null });
-  expect(parseSettingsRoute(new URL("https://example.test/app/settings?section=campaign&campaignId=foreign"))).toEqual({ section: "campaign", campaignId: null });
-  expect(parseSettingsRoute(new URL("https://example.test/app/story"))).toBeNull();
+const at = (address: string) => new URL(address, "https://example.test"), id = "11111111-1111-4111-8111-111111111111", story = `/app/story/${id}?turn=4`;
+it("opens only the sections that Settings has, and Providers without one", () => {
+  for (const section of ["providers", "prompts", "characters", "sharing", "performance", "diagnostics"] as const) expect(parseSettingsRoute(at(settingsPath(section)))).toEqual({ section });
+  for (const address of ["/app/settings", "/app/settings/", "/app/settings?section=personal"]) expect(parseSettingsRoute(at(address))).toEqual({ section: "providers" });
+  expect(parseSettingsRoute(at("/app/story"))).toBeNull();
+});
+it.each([
+  [`section=campaign&campaignId=${id}`, `/app/campaigns/${id}/story`], [`section=campaign&campaignId=${id}#memory`, `/app/campaigns/${id}/story#memory`], [`section=campaign&campaignId=${id}#assignments`, `/app/campaigns/${id}/story`],
+  [`section=campaign&campaignId=${id}#chronicle`, `/app/campaigns/${id}/chronicle`], [`section=campaign&campaignId=${id}#unknown`, `/app/campaigns/${id}/story`], [`section=campaign&campaignId=${id}#constructor`, `/app/campaigns/${id}/story`],
+  [`section=campaign&campaignId=${id}&returnTo=${encodeURIComponent(story)}#characters`, `/app/campaigns/${id}/characters?${new URLSearchParams({ returnTo: story })}`],
+  [`section=campaign&campaignId=${id}&returnTo=//elsewhere.example`, `/app/campaigns/${id}/story`],
+  [`section=prompts&campaignId=${id}&prompt=story_system`, `/app/campaigns/${id}/prompts?prompt=story_system`],
+  ["section=campaign", "/app/campaigns"], ["section=campaign&campaignId=../api", "/app/campaigns"], ["section=transfer", "/app/data-transfer"]
+])("leads /app/settings?%s to its new place", (query, place) => {
+  expect(movedSettingsPath(at(`/app/settings?${query}`))).toBe(place);
+});
+it("leaves every other address alone", () => {
+  for (const address of ["/app/settings", "/app/settings?section=prompts", "/app/settings?section=providers", `/app/story/${id}?section=campaign`]) expect(movedSettingsPath(at(address))).toBeNull();
+});
+it("leads back to a story or to the older campaign list, and never to another address", () => {
+  for (const address of [`/story/${id}`, `/app/story/${id}`, story, "/nexus/#campaigns"]) expect(safeReturnTo(address)).toBe(address);
+  for (const address of [null, "https://elsewhere.example/story", "//elsewhere.example", "/\\elsewhere.example", "/story/../api/v1", "/api/v1/session", "/story/%2f%2fevil", `${story}&next=//elsewhere.example`]) expect(safeReturnTo(address)).toBeNull();
 });
 it("converts readable units exactly with no rounding or unsafe integer acceptance", () => {
   expect(toDisplayUnit(1048577, 1048576)).toBe("1.00000095367431640625");

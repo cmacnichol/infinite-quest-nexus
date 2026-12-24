@@ -1,6 +1,4 @@
-import { browserDeviceStorage } from "@infinite-quest/client-web";
-import { loadUserProfile } from "./user-profile-api";
-import { parseSettingsRoute } from "./settings/sections";
+import { movedSettingsPath, parseSettingsRoute } from "./settings/sections";
 import "./styles.css";
 import "./characters/characters.css";
 import { generateWorldPreview } from "./world-creation-api";
@@ -15,9 +13,9 @@ import { worldIdFromPath } from "./world-editor-model";
 import { mountWorldEditorPage } from "./world-editor-page";
 import { mountWorldLibraryPage, type MountedPage } from "./world-library-page";
 import { mountStoryPlayerPage } from "./story-player-page";
-import { createStoryPlayerComposition } from "./story-player-composition";
 import { storyRouteFromLocation } from "./story-route";
-import { createStoryResumeStore, isAppEntryPath, resumeStoredStoryCampaign } from "./navigation/story-resume";
+import { mountHomePage } from "./home/home-page";
+import { isAppEntryPath } from "./navigation/story-resume";
 import { mountDataTransferPage } from "./data-transfer-page";
 import { provideRandomIds } from "./random-ids";
 import { ensureWebAwesome } from "./ui/web-awesome";
@@ -28,37 +26,19 @@ const appRoot: HTMLElement = root;
 
 let mountedPage: MountedPage | null = null;
 let pageDisposed = false;
-const startupController = new AbortController();
 
 async function start(): Promise<MountedPage | null> {
   provideRandomIds();
   await ensureWebAwesome();
   if (pageDisposed) return null;
-  if (isAppEntryPath(window.location.pathname)) {
-    const result = await resumeStoredStoryCampaign({
-      async store(signal) {
-        const storage = browserDeviceStorage(window);
-        const user = await loadUserProfile(signal);
-        if (!signal.aborted) storage.activate(user);
-        return createStoryResumeStore(storage);
-      },
-      list(signal) {
-        try {
-          return createStoryPlayerComposition().api.campaigns.list(signal);
-        } catch (error) {
-          return Promise.reject(error);
-        }
-      },
-      replace(path) {
-        if (pageDisposed || startupController.signal.aborted) return;
-        window.location.replace(path);
-      },
-      signal: startupController.signal
-    });
-    if (result === "resumed") return null;
-    if (pageDisposed) return null;
+  const address = new URL(window.location.href);
+  if (isAppEntryPath(address.pathname)) return mountHomePage(appRoot);
+  const moved = movedSettingsPath(address);
+  if (moved) {
+    window.location.replace(moved);
+    return null;
   }
-  const settingsRoute = parseSettingsRoute(new URL(window.location.href));
+  const settingsRoute = parseSettingsRoute(address);
   if (settingsRoute) {
     const { mountSettingsPage } = await import("./settings/page");
     return pageDisposed ? null : mountSettingsPage(appRoot, settingsRoute);
@@ -130,7 +110,6 @@ function onPageHide(event: PageTransitionEvent): void {
   if (event.persisted) return;
   window.removeEventListener("pagehide", onPageHide);
   pageDisposed = true;
-  startupController.abort();
   mountedPage?.dispose();
   mountedPage = null;
 }

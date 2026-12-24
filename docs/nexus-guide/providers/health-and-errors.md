@@ -4,7 +4,7 @@
 
 - Confirm **Profile enabled** is selected.
 - Confirm the role matches the intended story text, embedding, or image use.
-- Confirm the base URL is reachable from the application or worker container, not merely from the host browser.
+- Confirm the base URL is reachable from the application or worker container, not merely from the host browser. The model picker says [why it was not reached](./model-discovery.md#why-the-model-list-is-unavailable).
 - Confirm the selected model is available at that endpoint.
 - Confirm the role-specific API key has not been revoked.
 - Review **Request timeout (minutes)** for slow local models. For a streamed story request it limits how long nothing may arrive; for other requests it limits the whole request. See [Request timeout](text.md#request-timeout).

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createProviderNetworkPolicy } from "../../packages/security/src/provider-network-policy.js";
+import { providerListingMessage } from "../../packages/contracts/src/provider-profile-view.js";
 
 const resolver = vi.fn(async (hostname: string) => {
   const records: Record<string, Array<{ address: string; family: 4 | 6 }>> = {
@@ -46,6 +47,28 @@ const nonPublicBoundaryCases = [
 ] as const;
 
 describe("provider network policy", () => {
+  it.each([
+    ["http://10.20.30.40:8080/v1", "10.20.30.40"], ["http://Private.Test:8080/v1", "private.test"], ["http://[fd00::1]:8080/v1", "fd00::1"]
+  ])("is satisfied by the entry that the message on a refused address asks for (%s)", async (baseUrl, entry) => {
+    const answers = resolverFor({ "private.test": [{ address: "10.20.30.40", family: 4 }] });
+    await expect(createProviderNetworkPolicy({ allowlist: [], resolver: answers }).approve(new URL(baseUrl), "discovery")).rejects.toMatchObject({ stage: "address" });
+    const message = providerListingMessage("provider_address_not_allowed", new URL(baseUrl));
+    expect(message).toContain(`may not connect to ${entry}.`);
+    expect(message).toContain(`or add ${entry} to PROVIDER_NETWORK_ALLOWLIST`);
+    await expect(createProviderNetworkPolicy({ allowlist: [entry], resolver: answers }).approve(new URL(baseUrl), "discovery")).resolves.toMatchObject({ origin: new URL(baseUrl).origin });
+  });
+
+  it("names only the host of an address, and has nothing to say about an unknown failure", () => {
+    expect(providerListingMessage("provider_unreachable", new URL("http://10.20.30.40:8080/v1"))).toContain("could not connect to 10.20.30.40:8080.");
+    const secret = new URL("https://reader:secret@models.test/private?key=secret");
+    for (const problem of ["provider_address_not_allowed", "provider_host_not_found", "provider_unreachable", "provider_no_answer", "provider_redirected"]) {
+      expect(providerListingMessage(problem, secret)).toContain("models.test");
+      expect(providerListingMessage(problem, secret)).not.toMatch(/secret|reader|private/);
+      expect(providerListingMessage(problem)).not.toMatch(/undefined|models\.test/);
+    }
+    for (const unknown of ["toString", "", undefined, null, 502]) expect(providerListingMessage(unknown, secret)).toBeNull();
+  });
+
   it("allows localhost defaults and configured private networks", async () => {
     const policy = createProviderNetworkPolicy({
       allowlist: ["localhost", "127.0.0.0/8", "::1/128", "10.20.0.0/16"],

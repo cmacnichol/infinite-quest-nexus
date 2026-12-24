@@ -74,7 +74,7 @@ describe("point of view in the Story page", () => {
     const page = await open("flexible_action");
     expect(page.select()).toBeNull();
     page.click("retry");
-    expect(page.retried()).toContain("The turn is written again. It stays");
+    expect(page.retried()).toContain("The turn is written again. The new version");
     expect(page.pointOfView).not.toHaveBeenCalled();
     page.mounted.dispose();
   });

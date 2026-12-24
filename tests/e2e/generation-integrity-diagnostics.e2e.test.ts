@@ -331,15 +331,12 @@ for (const scope of ["application", "campaign"] as const) test(`Prompt Library s
     return respond({});
   });
 
-  await page.goto(`${legacyOrigin}/nexus/index.html#prompt-library`);
+  await page.goto(scope === "campaign" ? `${webNextOrigin}/app/campaigns/${campaign.campaignId}/prompts` : `${legacyOrigin}/nexus/index.html#prompt-library`);
   await expect(page.getByRole("heading", { name: "Story system", exact: true })).toBeVisible();
-  await expect(page.getByText("Required output shape version story-output-v2.")).toBeVisible();
-  await expect(page.locator("#promptLibraryRequiredShape")).toHaveText("{ narration, choices, currentContinuity }");
-  if (scope === "campaign") {
-    await page.locator("#promptLibraryScope").selectOption("campaign");
-    await page.locator("#promptLibraryCampaign").selectOption(campaign.campaignId);
-  }
-  await page.locator("#promptLibraryContent").fill("Keep the established creative voice. Edited.");
+  await page.locator(".prompt-editor-form summary").click();
+  await expect(page.locator(".prompt-editor-form details pre")).toHaveText("{ narration, choices, currentContinuity }");
+  await expect(page.getByText("This text was saved for earlier rules. Save it again before a turn can use it.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Instructions" }).fill("Keep the established creative voice. Edited.");
   await page.getByRole("button", { name: "Save prompt", exact: true }).click();
   await expect.poll(() => savedOverride).not.toBeNull();
   await captureEvidence(page, { path: join(tmpdir(), `prompt-library-default-${scope}.png`), fullPage: true });
@@ -385,13 +382,9 @@ test("Prompt Library previews current cast settings and unresolved direct-model 
     return respond({});
   });
 
-  await page.goto(`${legacyOrigin}/nexus/index.html#prompt-library`);
-  await expect(page.locator("#promptLibraryScope")).toBeVisible();
-  await page.locator("#promptLibraryScope").selectOption("campaign");
-  await expect(page.locator(`#promptLibraryCampaign option[value="${campaign.campaignId}"]`)).toHaveCount(1);
-  await page.locator("#promptLibraryCampaign").selectOption(campaign.campaignId);
-  await page.getByRole("button", { name: "Preview full request", exact: true }).click();
-  const preview = page.locator("#promptLibraryPreviewContent");
+  await page.goto(`${webNextOrigin}/app/campaigns/${campaign.campaignId}/prompts`);
+  await page.getByRole("button", { name: "Preview sample request", exact: true }).click();
+  const preview = page.getByRole("region", { name: "Sample request" });
   await expect(preview).toContainText("System prompt preview (output encoding pending)");
   await expect(preview).toContainText("Campaign cast authority:");
   await expect(preview).toContainText("Protocol story-v18-fiction-cast from the current runtime settings.");

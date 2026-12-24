@@ -76,14 +76,6 @@ export interface GeneratedWorldPreview {
   content: unknown;
 }
 
-export interface CreationReadiness {
-  stages: Array<{
-    stage: CreationStage;
-    ready: boolean;
-    issueCount: number;
-  }>;
-}
-
 export interface CreationStageProgress {
   stage: CreationStage;
   state: "completed" | "current" | "revisitable" | "upcoming";
@@ -92,18 +84,7 @@ export interface CreationStageProgress {
 export interface CreationReview {
   provenance: CreationMethod | null;
   ready: boolean;
-  warnings: string[];
-  warningCount: number;
-  readiness: CreationReadiness["stages"];
   coverIntent: CreationCoverIntent;
-  counts: {
-    entities: number;
-    relationships: number;
-    stats: number;
-    triggers: number;
-    assets: number;
-    characters: number;
-  };
   draft: EditableWorldDraft;
 }
 
@@ -336,34 +317,12 @@ export function setCreationStage(
   };
 }
 
-export function creationReadiness(state: WorldCreationState): CreationReadiness {
-  return {
-    stages: CREATION_STAGES.map((stage) => {
-      const issues = validateCreationStage(state, stage).issues;
-      return { stage, ready: issues.length === 0, issueCount: issues.length };
-    })
-  };
-}
-
 export function creationReview(state: WorldCreationState): CreationReview {
-  const draft = canonicalDraft(state.draft);
-  const warnings = state.coverIntent.mode === "none" ? ["No cover will be attached."] : [];
   return {
     provenance: state.provenance,
     ready: validateCreationStage(state, "review").issues.length === 0,
-    warnings,
-    warningCount: warnings.length,
-    readiness: creationReadiness(state).stages,
     coverIntent: clone(state.coverIntent),
-    counts: {
-      entities: draft.entities.length,
-      relationships: draft.relationships.length,
-      stats: draft.rpgStats.length,
-      triggers: draft.defaultTriggers.length + draft.eventTriggers.length,
-      assets: draft.assets.length,
-      characters: draft.playableCharacters.length
-    },
-    draft
+    draft: canonicalDraft(state.draft)
   };
 }
 

@@ -1,10 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseOption, chosenValue, optionsOf } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 // Play Mode locks after the first turn. `campaignId` is the Game campaign and `sceneCampaignId` the Storyteller
 // campaign (both already have turns); `empty*` campaigns have no turns, so only they may change Play Mode.
 const campaignId = process.env.IQ_UI_TEST_CAMPAIGN_ID!;
 const sceneCampaignId = process.env.IQ_UI_TEST_STORYTELLER_CAMPAIGN_ID!;
+const playMode = (page: Page) => page.locator("wa-select[data-setting='play-mode']");
+const responseLength = (page: Page) => page.locator("wa-select[data-setting='response-length']");
+const saveBehavior = (page: Page) => page.getByRole("button", { name: "Save story behavior", exact: true });
+const behaviorSaved = (page: Page) => expect(page.locator("#behavior").getByRole("status")).toHaveText("Story behavior saved.");
 const PLAY_MODE_LOCKED_MESSAGE = "Play Mode can't change after the first turn. Action only and Flexible can still be switched.";
 const emptyNewUiStoryCampaignId = process.env.IQ_UI_TEST_EMPTY_NEW_UI_STORY_CAMPAIGN_ID!;
 const emptyNewUiStoryCampaignMobileId = process.env.IQ_UI_TEST_EMPTY_NEW_UI_STORY_MOBILE_CAMPAIGN_ID!;
@@ -69,13 +74,12 @@ async function waitForNextSceneTurn(page: Page, before: number, id = campaignId)
 }
 
 async function saveNewTurnControlStyle(page: Page, style: "action_only" | "flexible_action" | "flexible_scene", id = campaignId): Promise<void> {
-  await page.goto(`/app/settings?section=campaign&campaignId=${id}#story`);
-  const form = page.locator("#story form");
-  await expect(form).toBeVisible();
-  if (await form.locator('select[name="turnControlStyle"]').inputValue() === style) return;
-  await form.locator('select[name="turnControlStyle"]').selectOption(style);
-  await form.locator('button[type="submit"]').click();
-  await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
+  await page.goto(`/app/campaigns/${id}/story`);
+  await expect(playMode(page)).toBeVisible();
+  if (await chosenValue(playMode(page)) === style) return;
+  await chooseOption(playMode(page), style);
+  await saveBehavior(page).click();
+  await behaviorSaved(page);
 }
 
 async function waitForProfilePatch(page: Page, mutate: () => Promise<void>): Promise<void> {
@@ -133,31 +137,27 @@ test("new UI saves Story Direction without Auto", async ({ page }, testInfo) => 
   // A campaign with no turns can still change Play Mode. Use the empty campaign for this project and restore Storyteller afterwards.
   const emptyId = testInfo.project.name === "mobile" ? emptyNewUiStoryCampaignMobileId : emptyNewUiStoryCampaignId;
   await expect.poll(() => turnCount(page, emptyId)).toBe(0);
-  await page.goto(`/app/settings?section=campaign&campaignId=${emptyId}#story`);
-  const form = page.locator("#story form");
-  await expect(form).toBeVisible();
-  const style = form.locator('select[name="turnControlStyle"]');
-  await expect(style.locator("option")).toHaveCount(3);
-  await expect(page.locator("#story [data-play-mode-locked]")).toHaveCount(0);
-  await expect(style).toHaveValue("flexible_scene");
-  await style.selectOption("flexible_action");
-  await form.locator('button[type="submit"]').click();
-  await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
-  await expect(style).toHaveValue("flexible_action");
+  await page.goto(`/app/campaigns/${emptyId}/story`);
+  const style = playMode(page);
+  await expect(optionsOf(style)).toHaveCount(3);
+  await expect(style).not.toHaveAttribute("data-locked", "");
+  await expect(style).toHaveJSProperty("value", "flexible_scene");
+  await chooseOption(style, "flexible_action");
+  await saveBehavior(page).click();
+  await behaviorSaved(page);
   await page.reload();
-  await expect(style).toHaveValue("flexible_action");
-  await style.selectOption("flexible_scene");
-  await form.locator('button[type="submit"]').click();
-  await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
-  await expect(style).toHaveValue("flexible_scene");
+  await expect(style).toHaveJSProperty("value", "flexible_action");
+  await chooseOption(style, "flexible_scene");
+  await saveBehavior(page).click();
+  await behaviorSaved(page);
   await captureEvidence(page, { path: screenshotPath("management", testInfo.project.name), fullPage: true });
   await page.reload();
-  await expect(style).toHaveValue("flexible_scene");
+  await expect(style).toHaveJSProperty("value", "flexible_scene");
 
   // The Game campaign (has turns) shows Action and Story Direction input modes and keeps Storyteller locked.
-  await page.goto(`/app/settings?section=campaign&campaignId=${campaignId}#story`);
-  await expect(page.locator("#story [data-play-mode-locked]")).toHaveText(PLAY_MODE_LOCKED_MESSAGE);
-  await expect(page.locator('#story select[name="turnControlStyle"] option[value="flexible_scene"]')).toHaveAttribute("disabled", "");
+  await page.goto(`/app/campaigns/${campaignId}/story`);
+  await expect(playMode(page)).toContainText(PLAY_MODE_LOCKED_MESSAGE);
+  await expect(playMode(page).locator('wa-option[value="flexible_scene"]')).toHaveAttribute("disabled", "");
   await page.goto(`/app/story/${campaignId}`);
   await expect(page.locator("[data-story-composer]")).toBeVisible();
   const restoredModes = page.locator("[data-story-composer] wa-radio");
@@ -167,7 +167,7 @@ test("new UI saves Story Direction without Auto", async ({ page }, testInfo) => 
 });
 
 test("the server refuses a Game to Storyteller change with play_mode_locked after the first turn", async ({ page }) => {
-  await page.goto(`/app/settings?section=campaign&campaignId=${campaignId}#story`);
+  await page.goto(`/app/campaigns/${campaignId}/story`);
   const result = await page.evaluate(async (id) => {
     const campaigns = (await (await fetch("/api/v1/campaigns")).json()) as { campaigns: Array<{ id: string; turnControlStyle: string; activeTurnNumber: number }> };
     const campaign = campaigns.campaigns.find((candidate) => candidate.id === id)!;
@@ -182,17 +182,16 @@ test("the server refuses a Game to Storyteller change with play_mode_locked afte
   expect(result.body.message).toContain(PLAY_MODE_LOCKED_MESSAGE);
 });
 
-test("new action-only campaign keeps Action locked", async ({ page }) => {
+test("new action-only campaign keeps Action locked", async ({ page }, testInfo) => {
+  // Both viewports use one campaign, and only a changed title can be saved.
+  const title = `Action-only title ${testInfo.project.name}`;
   await page.goto(`/app/campaigns/${actionOnlyCampaignId}/overview`);
-  const form = page.locator("#overview-form");
-  await expect(form).toBeVisible();
-  const title = form.locator("input[name='title']");
-  await title.fill("Action-only title save");
-  await form.locator("button[type='submit']").click();
-  await expect(page.locator("#campaign-message")).toContainText(/saved/i);
-  await page.goto(`/app/settings?section=campaign&campaignId=${actionOnlyCampaignId}#story`);
-  await expect(page.locator("#story select[name=turnControlStyle]")).toHaveValue("action_only");
-  await expect(page.locator("#story [data-play-mode-locked]")).toHaveText(PLAY_MODE_LOCKED_MESSAGE);
+  await page.getByRole("textbox", { name: "Campaign title" }).fill(title);
+  await page.getByRole("button", { name: "Save title", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+  await page.goto(`/app/campaigns/${actionOnlyCampaignId}/story`);
+  await expect(playMode(page)).toHaveJSProperty("value", "action_only");
+  await expect(playMode(page)).toContainText(PLAY_MODE_LOCKED_MESSAGE);
   await page.goto(`/app/story/${actionOnlyCampaignId}`);
   await expect(page.locator("[data-story-composer]")).toBeVisible();
   const modes = page.locator("[data-story-composer] wa-radio");
@@ -310,22 +309,21 @@ test("the same campaign saves Action only from legacy management and Flexible fr
   await legacyCampaign.click();
   await page.locator("#campaignTabStory").click();
   await page.locator("#campaignPanelStory a[data-campaign-settings-group]").click();
-  await expect(page.locator("#story [data-play-mode-locked]")).toHaveText(PLAY_MODE_LOCKED_MESSAGE);
-  await expect(page.locator('#story select[name=turnControlStyle] option[value="flexible_scene"]')).toHaveAttribute("disabled", "");
-  await page.locator("#story select[name=turnControlStyle]").selectOption("action_only");
-  await page.locator("#story button[type=submit]").click();
-  await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
+  await expect(playMode(page)).toContainText(PLAY_MODE_LOCKED_MESSAGE);
+  await expect(playMode(page).locator('wa-option[value="flexible_scene"]')).toHaveAttribute("disabled", "");
+  await chooseOption(playMode(page), "action_only");
+  await saveBehavior(page).click();
+  await behaviorSaved(page);
 
   await page.goto(`/app/story/${campaignId}`);
   await expect(page.locator("[data-story-composer]")).toBeVisible();
   await expect(page.locator("[data-story-composer] wa-radio")).toHaveCount(1);
 
-  await page.goto(`/app/settings?section=campaign&campaignId=${campaignId}#story`);
-  const form = page.locator("#story form");
-  await expect(form.locator('select[name="turnControlStyle"]')).toHaveValue("action_only");
-  await form.locator('select[name="turnControlStyle"]').selectOption("flexible_action");
-  await form.locator('button[type="submit"]').click();
-  await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
+  await page.goto(`/app/campaigns/${campaignId}/story`);
+  await expect(playMode(page)).toHaveJSProperty("value", "action_only");
+  await chooseOption(playMode(page), "flexible_action");
+  await saveBehavior(page).click();
+  await behaviorSaved(page);
 
   await page.goto(`/story/${campaignId}`);
   await expect(page.locator("#turnInputModeField")).toBeVisible();
@@ -334,10 +332,9 @@ test("the same campaign saves Action only from legacy management and Flexible fr
 
 test("new editor preserves an unsaved Action only style and response length after a real concurrent Action turn", async ({ page }) => {
   await saveNewTurnControlStyle(page, "flexible_action");
-  await page.goto(`/app/settings?section=campaign&campaignId=${campaignId}#story`);
-  const form = page.locator("#story form");
-  await form.locator('select[name="storyLengthProfile"]').selectOption("long");
-  await form.locator('select[name="turnControlStyle"]').selectOption("action_only");
+  await page.goto(`/app/campaigns/${campaignId}/story`);
+  await chooseOption(responseLength(page), "long");
+  await chooseOption(playMode(page), "action_only");
 
   const story = await page.context().newPage();
   try {
@@ -349,10 +346,10 @@ test("new editor preserves an unsaved Action only style and response length afte
     await continueStoryButton(story).click();
     await waitForNextActiveTurn(story, before, "action");
 
-    await form.locator('button[type="submit"]').click();
-    await expect(page.locator("#story [role=status]")).toContainText(/409|conflict|changed/i);
-    await expect(form.locator('select[name="turnControlStyle"]')).toHaveValue("action_only");
-    await expect(form.locator('select[name="storyLengthProfile"]')).toHaveValue("long");
+    await saveBehavior(page).click();
+    await expect(page.locator("#behavior").getByRole("status")).toContainText(/conflict|changed/i);
+    await expect(playMode(page)).toHaveJSProperty("value", "action_only");
+    await expect(responseLength(page)).toHaveJSProperty("value", "long");
   } finally {
     await story.close();
   }
