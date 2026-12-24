@@ -1,4 +1,4 @@
-export type StructuredRecordKind = "character" | "entity" | "relationship" | "stat" | "trigger" | "asset";
+export type StructuredRecordKind = "character" | "entity" | "relationship" | "stat" | "tracker" | "trigger" | "asset";
 export type AdvancedJsonShape = "object" | "array";
 
 export interface AdvancedJsonResult<T = unknown> {
@@ -31,6 +31,12 @@ const FIELD_ALIASES: Record<Exclude<StructuredRecordKind, "asset">, AliasDefinit
     name: ["name", "skill", "stat"],
     value: ["value", "score", "rating"],
     note: ["note", "covers"]
+  },
+  // The names a campaign reads its trackers by.
+  tracker: {
+    name: ["name", "label", "title"],
+    value: ["value", "currentValue"],
+    rules: ["rules", "updateRules"]
   },
   trigger: {
     name: ["name", "title", "label"],

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { completeProfile } from "../helpers/complete-profile.js";
 import { createDatabasePool, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createProvider } from "../helpers/provider-application-fixtures.js";
@@ -15,20 +16,7 @@ const integration = databaseUrl ? describe : describe.skip;
 const credentialSecret = "integration-test-credential-secret";
 
 function validProfile(role: string) {
-  return {
-    story: {
-      role,
-      background: `${role} trained for dangerous underwater expeditions.`,
-      personality: "Focused and dependable.",
-      motivations: "Protect the expedition and recover the lost archive.",
-      goals: "Return from the citadel with its history intact.",
-      fearsAndConflicts: "Fears that the ruins will claim another expedition.",
-      keyRelationships: "Trusts the other members of the expedition.",
-      narrativeHooks: "Carries a clue left by an earlier explorer.",
-      voiceAndMannerisms: "Speaks with deliberate precision.",
-      otherGuidance: ""
-    }
-  };
+  return completeProfile({ story: { role, background: `${role} trained for dangerous underwater expeditions.`, goals: "Return from the citadel with its history intact." } });
 }
 
 function characterSeed(index: number) {

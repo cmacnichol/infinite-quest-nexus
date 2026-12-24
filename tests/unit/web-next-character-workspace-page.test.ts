@@ -31,7 +31,7 @@ const generatedCharacter: PlayableCharacter = {
     preservedProfileLore: "safe"
   },
   rpgStats: [{ name: "Navigation", value: 4, preserved: true }],
-  defaultTriggers: [{ name: "Reflections", condition: "At mirrors", effect: "Recall a promise" }],
+  defaultTriggers: [{ name: "Reflections", value: "None recalled", rules: "Recall a promise at mirrors" }],
   source: { provider: "preview" },
   preservedCharacterLore: { oath: "North" }
 };
@@ -95,7 +95,7 @@ function deferred<T>() {
 }
 
 /** Picks how the character is made. */
-function chooseMethod(document: Document, window: Window, method: "manual" | "ai"): void {
+function chooseMethod(document: Document, window: Window, method: "manual" | "ai" | "import"): void {
   choose(document, window, '[name="characterMethod"]', method);
 }
 
@@ -716,6 +716,119 @@ describe("Character Workspace page", () => {
     mountCharacterWorkspacePage(second.root, "opaque-key", { sessionStore: cancelling, navigate });
     click(second.document, '[data-action="cancel-character"]');
     expect(cancelling.complete).toHaveBeenCalledWith("opaque-key", "workflow-1", { status: "cancelled" });
+  });
+});
+
+describe("imported characters", () => {
+  const imported: PlayableCharacter = { ...generatedCharacter, characterText: "", source: { type: "infinite-worlds-json", characterId: "fixture" } };
+  const methods = (document: Document) => [...document.querySelectorAll('[name="characterMethod"] wa-radio')].map((radio) => radio.getAttribute("value"));
+  function mount(active: CharacterWorkspaceSession, dependencies: Parameters<typeof mountCharacterWorkspacePage>[2] = {}) {
+    const page = fixture(), confirm = vi.fn(() => true);
+    const mounted = mountCharacterWorkspacePage(page.root, "opaque-key", {
+      sessionStore: store(active), confirmGeneratedReplacement: confirm, generationPollIntervalMs: 1,
+      loadGenerationProgress: vi.fn().mockResolvedValue({ status: "completed", phase: "completed", progressPercent: 100, message: "Ready" }), ...dependencies
+    });
+    click(page.document, '[data-character-stage="method"]');
+    return { ...page, mounted, confirm };
+  }
+
+  it("offers the imported data on the Method page of an imported character only", () => {
+    const { document, window, root } = mount(session(imported));
+    expect(methods(document)).toEqual(["import", "manual", "ai"]);
+    expect(document.querySelector<HTMLInputElement>('[name="characterMethod"]')!.value).toBe("import");
+    expect(root.textContent).toContain("Complete this imported character");
+    const generate = () => document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')!;
+    const prompt = () => document.querySelector<HTMLElement>(".prompt-field")!, note = () => document.querySelector<HTMLElement>("[data-character-import]")!;
+    expect([generate().textContent, generate().disabled, prompt().hidden, note().hidden]).toEqual(["Generate complete character", false, true, false]);
+    chooseMethod(document, window as unknown as Window, "ai");
+    expect([generate().textContent, generate().disabled, prompt().hidden, note().hidden]).toEqual(["Generate character", true, false, true]);
+    chooseMethod(document, window as unknown as Window, "import");
+    expect(generate().disabled).toBe(false);
+    for (const stage of ["identity", "story", "appearance", "mechanics", "review"]) {
+      click(document, `[data-character-stage="${stage}"]`);
+      expect(document.querySelector('[data-action="generate-character"]'), stage).toBeNull();
+    }
+    expect(document.querySelector("[data-character-review]")!.textContent).toContain("Imported draft for Glass Atlas");
+
+    for (const other of [session(generatedCharacter), session()]) expect(methods(mount(other).document)).toEqual(["manual", "ai"]);
+  });
+
+  it("generates from the imported data without a prompt or a question, and shows the result for review", async () => {
+    const completed = { ...imported, characterText: "Imported text", profile: { ...imported.profile!, story: { ...imported.profile!.story, goals: "Chart the last coast" } } };
+    const generate = vi.fn().mockResolvedValue({ character: completed });
+    const { document, window, confirm } = mount(session(imported), { generateCharacterPreview: generate });
+    click(document, '[data-action="generate-character"]');
+    await vi.waitFor(() => expect(document.querySelector("[data-character-review]")?.textContent).toContain("Chart the last coast"));
+    expect(generate.mock.calls[0]![0]).toMatchObject({ characterId: imported.id, completeImport: true, prompt: "Create the complete character from its imported data." });
+    expect(generate.mock.calls[0]![0]).not.toHaveProperty("campaignUse");
+    expect(confirm).not.toHaveBeenCalled();
+
+    // What was changed here since is not replaced without a question.
+    click(document, '[data-character-stage="identity"]');
+    input(document, window as unknown as Window, '[name="candidate.name"]', "My own name");
+    click(document, '[data-character-stage="method"]');
+    click(document, '[data-action="generate-character"]');
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  });
+
+  it("says that a failed generation can be tried again, without speaking of a prompt", async () => {
+    const { document, root } = mount(session(imported), { generateCharacterPreview: vi.fn().mockRejectedValue(new Error("offline")) });
+    click(document, '[data-action="generate-character"]');
+    await vi.waitFor(() => expect(root.textContent).toContain("Character generation failed. Try again."));
+    expect(document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')!.disabled).toBe(false);
+  });
+
+  it("says beside the button that a saved proposal is running, and then that it is ready", async () => {
+    const view = (input: Record<string, unknown>, status: string) => ({
+      id: "character-job", revision: status === "queued" ? 1 : 2, kind: "character", target: input.target, status, expiresAt: "2026-12-30T00:00:00.000Z", incomplete: false, canApply: false, request: input,
+      stages: status === "queued" ? [] : [{ id: "character-stage", key: "character:provider-id", status: "validated", generation: 1, attemptCount: 1 }], ...(status === "queued" ? {} : { result: { ...generatedCharacter, id: imported.id } })
+    });
+    let submitted: Record<string, unknown> = {}, ready = false;
+    const submit = vi.fn(async (input: Record<string, unknown>) => { submitted = input; return view(input, "queued"); });
+    const active = session(imported);
+    active.worldContext = { ...draft(), playableCharacters: [imported] } as never;
+    const { document, mounted } = mount(active, { authoringJobsApi: {
+      loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), submitAuthoringJob: submit, loadAuthoringJob: async () => view(submitted, ready ? "awaiting_review" : "queued"), listAuthoringJobs: async () => ({ jobs: [] })
+    } as never });
+    const note = () => document.querySelector('[data-character-generation-status]')!.textContent;
+    const button = () => document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')!;
+    try {
+      expect(note()).toBe("");
+      click(document, '[data-action="generate-character"]');
+      await vi.waitFor(() => expect(note()).toBe("Generating the character. This can take a minute or two."));
+      click(document, '[data-character-stage="identity"]');
+      click(document, '[data-character-stage="method"]');
+      expect(note()).toBe("Generating the character. This can take a minute or two.");
+      expect(button().disabled).toBe(true);
+      click(document, '[data-action="generate-character"]');
+      await settle();
+      expect(submit).toHaveBeenCalledOnce();
+      ready = true;
+      await vi.waitFor(() => expect(note()).toBe("The character is ready. Choose Review available results above."), { timeout: 10_000 });
+      expect(document.querySelector('[data-action="review-character-job"]')).not.toBeNull();
+      expect(button().disabled).toBe(false);
+    } finally { mounted.dispose(); }
+  }, 15_000);
+
+  it("submits a saved proposal for the imported data, and keeps its request out of the prompt", async () => {
+    const submit = vi.fn(async (input: Record<string, unknown>) => ({
+      id: "character-job", revision: 1, kind: "character", target: input.target, status: "queued", expiresAt: "2026-12-30T00:00:00.000Z", incomplete: false, canApply: false, request: input, stages: []
+    }));
+    const generate = vi.fn();
+    const active = session(imported);
+    active.worldContext = { ...draft(), playableCharacters: [imported] } as never;
+    const { document, window, mounted } = mount(active, { generateCharacterPreview: generate, authoringJobsApi: {
+      loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), submitAuthoringJob: submit, loadAuthoringJob: async () => { throw new Error("not polled"); }, listAuthoringJobs: async () => ({ jobs: [] })
+    } as never });
+    try {
+      click(document, '[data-action="generate-character"]');
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      expect(submit.mock.calls[0]![0]).toMatchObject({ kind: "character", completeImport: true, characterId: imported.id, target: { kind: "world_draft", worldId: "world-1", characterId: imported.id } });
+      expect(generate).not.toHaveBeenCalled();
+      await settle();
+      chooseMethod(document, window as unknown as Window, "ai");
+      expect(document.querySelector<HTMLTextAreaElement>('[data-prompt="compact"]')!.value).toBe("");
+    } finally { mounted.dispose(); }
   });
 });
 

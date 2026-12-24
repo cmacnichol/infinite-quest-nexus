@@ -1,6 +1,6 @@
 import type { AuthoringFailure, AuthoringIssue } from "./authoring.js";
 
-export type AuthoringIssueReason = "missing_role" | "missing_background" | "missing_drive" | "missing_story_fact" | "mechanics_language" | "prohibited_metadata" | "seed_id_mismatch" | "seed_name_mismatch" | "organizer_evidence" | "source_evidence" | "source_json_decode" | "source_envelope" | "source_schema" | "source_citation_target" | "source_coordinate_order" | "source_coordinates" | "source_quote" | "source_quote_ambiguous" | "source_output_limit" | "source_world_json" | "source_world_schema" | "source_world_closed_target" | "source_world_duplicate" | "source_world_unsupported_fact" | "source_world_identity" | "source_world_mechanics" | "source_world_faithful_expansion" | "source_world_selection";
+export type AuthoringIssueReason = "missing_role" | "missing_background" | "missing_drive" | "missing_story_fact" | "missing_profile_detail" | "mechanics_language" | "prohibited_metadata" | "seed_id_mismatch" | "seed_name_mismatch" | "organizer_evidence" | "source_evidence" | "source_json_decode" | "source_envelope" | "source_schema" | "source_citation_target" | "source_coordinate_order" | "source_coordinates" | "source_quote" | "source_quote_ambiguous" | "source_output_limit" | "source_world_json" | "source_world_schema" | "source_world_closed_target" | "source_world_duplicate" | "source_world_unsupported_fact" | "source_world_identity" | "source_world_mechanics" | "source_world_faithful_expansion" | "source_world_selection";
 
 const ISSUE_LIMIT = 20;
 const PROFILE_PATH = /^profile\.(?:identity\.(?:aliases|pronouns)|story\.(?:role|background|personality|motivations|goals|fearsAndConflicts|keyRelationships|narrativeHooks|voiceAndMannerisms|otherGuidance)|appearance\.(?:ancestryOrSpecies|apparentAge|genderPresentation|build|skinOrComplexion|face|eyes|hair|distinguishingFeatures|clothing|equipmentAndAccessories|otherVisualDetails)|unclassifiedNotes)$/;
@@ -26,7 +26,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
 
 const ALLOWED_CODES = new Set(["custom", ...Object.keys(CODE_MESSAGES)]);
 const AUTHORING_REASONS = new Set<AuthoringIssueReason>([
-  "missing_role", "missing_background", "missing_drive", "missing_story_fact", "mechanics_language", "prohibited_metadata", "seed_id_mismatch", "seed_name_mismatch", "organizer_evidence", "source_evidence", "source_json_decode", "source_envelope", "source_schema", "source_citation_target", "source_coordinate_order", "source_coordinates", "source_quote", "source_quote_ambiguous", "source_output_limit", "source_world_json", "source_world_schema", "source_world_closed_target", "source_world_duplicate", "source_world_unsupported_fact", "source_world_identity", "source_world_mechanics", "source_world_faithful_expansion", "source_world_selection"
+  "missing_role", "missing_background", "missing_drive", "missing_story_fact", "missing_profile_detail", "mechanics_language", "prohibited_metadata", "seed_id_mismatch", "seed_name_mismatch", "organizer_evidence", "source_evidence", "source_json_decode", "source_envelope", "source_schema", "source_citation_target", "source_coordinate_order", "source_coordinates", "source_quote", "source_quote_ambiguous", "source_output_limit", "source_world_json", "source_world_schema", "source_world_closed_target", "source_world_duplicate", "source_world_unsupported_fact", "source_world_identity", "source_world_mechanics", "source_world_faithful_expansion", "source_world_selection"
 ]);
 
 function isAllowedPath(path: string): boolean {
@@ -78,6 +78,7 @@ export function authoringIssueMessage(path: string, code: string, reason?: unkno
     case "missing_background": return "Generated character background is required.";
     case "missing_drive": return "Generated character needs a motivation, goal, or narrative hook.";
     case "missing_story_fact": return "Generated character profile is incomplete.";
+    case "missing_profile_detail": return "Generated character left this field empty. Fill it with a specific detail that fits the character, unless the user asked to leave it empty.";
     case "seed_id_mismatch": return "Generated character ID must match the supplied seed.";
     case "seed_name_mismatch": return "Generated character name must match the supplied seed.";
   }

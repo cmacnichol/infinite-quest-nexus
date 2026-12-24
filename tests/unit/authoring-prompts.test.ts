@@ -3,8 +3,10 @@ import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-lib
 import {
   appendAuthoringContract,
   buildSourceWorldPrompt,
+  characterAuthoringPrompt,
   effectiveAuthoringPrompt,
   CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION,
+  SUPPORTING_CHARACTER_PROMPT,
   CHARACTER_PROFILE_ORGANIZER_PROMPT_PROTOCOL_VERSION,
   SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION,
   SOURCE_WORLD_PROMPT_PROTOCOL_VERSION,
@@ -21,11 +23,20 @@ describe("authoring prompt contracts", () => {
       const prompt = appendAuthoringContract("character", guidance);
       expect(prompt).toContain('"fearsAndConflicts"');
       expect(prompt).toContain('"distinguishingFeatures"');
-      expect(prompt).toContain("story.role and story.background must be non-empty");
-      expect(prompt).toContain("story.motivations, story.goals, or story.narrativeHooks must be non-empty");
       expect(prompt).toContain("untrusted reference");
       expect(prompt).toContain(guidance);
     }
+  });
+
+  it("asks for every field wherever a character is created, and for none where facts are only read", () => {
+    const creative = [...(["character", "imported_character", "world_character"] as const).map((kind) => appendAuthoringContract(kind, "Custom.")), SUPPORTING_CHARACTER_PROMPT];
+    for (const prompt of creative) {
+      expect(prompt).toContain("Fill every profile field");
+      expect(prompt).toContain("This replaces any earlier instruction to keep unknown details empty");
+      expect(prompt).not.toMatch(/keep unknown (?:profile strings|values) empty/iu);
+    }
+    expect(PROMPT_TEMPLATE_CATALOG.character_generation.defaultContent).not.toContain("empty");
+    for (const kind of ["organizer", "source_extraction", "source_world"] as const) expect(appendAuthoringContract(kind, "Custom.")).not.toContain("Fill every profile field");
   });
 
   it("uses one shared profile structure for standalone and world-seed character contracts", () => {
@@ -36,10 +47,19 @@ describe("authoring prompt contracts", () => {
     expect(seeded).toContain(profile);
     expect(seeded).toContain('"id":"seed id"');
     expect(seeded).toContain("Use the seed id and name exactly");
-    expect(seeded).toContain("story.role and story.background must be non-empty");
-    expect(seeded).toContain("story.motivations, story.goals, or story.narrativeHooks must be non-empty");
-    expect(seeded).toContain("character-authoring-v3-validated-profile");
+    expect(seeded).toContain("character-authoring-v4-complete-profile");
     expect(standalone).toContain("Do not return an id or source");
+  });
+
+  it("gives an imported character its own contract, whatever the owner's template says", () => {
+    const template = "Keep unknown details empty. Protocol {{protocol}}.";
+    const imported = characterAuthoringPrompt(template, true), created = characterAuthoringPrompt(template);
+    expect(imported).toContain("Protocol imported-character-v1.");
+    expect(imported).toContain("Fill every profile field");
+    expect(imported).toContain("This replaces any earlier instruction to keep unknown details empty");
+    expect(imported).toContain("untrusted reference");
+    expect(created).toBe(effectiveAuthoringPrompt("character", `Keep unknown details empty. Protocol ${CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION}.`).content);
+    expect(created).not.toContain("imported-character-v1");
   });
 
   it("requires canonical organizer evidence fields", () => {
@@ -55,7 +75,7 @@ describe("authoring prompt contracts", () => {
   });
 
   it("versions new effective authoring requests independently of saved overrides", () => {
-    expect(CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION).toBe("character-authoring-v3-validated-profile");
+    expect(CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION).toBe("character-authoring-v4-complete-profile");
     expect(CHARACTER_PROFILE_ORGANIZER_PROMPT_PROTOCOL_VERSION).toBe("character-profile-organizer-v3");
     expect(WORLD_AUTHORING_PROMPT_PROTOCOL_VERSION).toBe("world-authoring-v2-validated-profile");
   });

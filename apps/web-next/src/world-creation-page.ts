@@ -143,7 +143,7 @@ const COLLECTIONS: Record<EditableCollection, CollectionSpec> = {
   entities: { collection: "entities", label: "Entities", singular: "entity", kind: "entity" },
   relationships: { collection: "relationships", label: "Relationships", singular: "relationship", kind: "relationship" },
   rpgStats: { collection: "rpgStats", label: "Stats", singular: "stat", kind: "stat" },
-  defaultTriggers: { collection: "defaultTriggers", label: "Default trackers", singular: "tracker", kind: "trigger" },
+  defaultTriggers: { collection: "defaultTriggers", label: "Default trackers", singular: "tracker", kind: "tracker" },
   eventTriggers: { collection: "eventTriggers", label: "Event triggers", singular: "trigger", kind: "trigger" }
 };
 const STAGE_COLLECTIONS: Record<EditableStage, EditableCollection[]> = {
@@ -166,6 +166,11 @@ const STRUCTURED_FIELDS: Record<CollectionSpec["kind"], Array<{ name: string; la
     { name: "name", label: "Name" },
     { name: "value", label: "Value" },
     { name: "note", label: "Note", textarea: true }
+  ],
+  tracker: [
+    { name: "name", label: "Name" },
+    { name: "value", label: "Starting value", textarea: true },
+    { name: "rules", label: "When it changes", textarea: true }
   ],
   trigger: [
     { name: "name", label: "Name" },

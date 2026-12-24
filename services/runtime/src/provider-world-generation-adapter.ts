@@ -16,11 +16,13 @@ import {
 import {
   CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION,
   buildPlayableCharacterGenerationPrompt,
+  completeCharacterReader,
+  normalizeImportedPlayableCharacter,
   normalizeGeneratedPlayableCharacter
 } from "../../../packages/domain/src/character-authoring.js";
 import { projectCastFictionText } from "../../../packages/domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../../packages/domain/src/entity-references.js";
-import { effectiveAuthoringPrompt, SUPPORTING_CHARACTER_PROMPT } from "../../../packages/domain/src/authoring-prompts.js";
+import { characterAuthoringPrompt, effectiveAuthoringPrompt, SUPPORTING_CHARACTER_PROMPT } from "../../../packages/domain/src/authoring-prompts.js";
 import {
   generatedCharacterNameKey,
   generatedWorldIssues,
@@ -617,6 +619,7 @@ export async function expandWorldCharacterSeed(options: Readonly<{
       acceptedCharacterNames: options.acceptedCharacterNames
     })
   };
+  const reader = completeCharacterReader<z.infer<typeof completeConvertedPlayableCharacterSchema>>({ path: ["playableCharacters", options.characterIndex] });
   return runAuthoringResponse({
     stage: "character",
     request: async (attempt) => {
@@ -634,13 +637,14 @@ export async function expandWorldCharacterSeed(options: Readonly<{
         ? options.preparedExecution.execute({ operation: attempt.repair ? "seedCharacterRepair" : "seedCharacter", request })
         : options.provider.execute(request);
     },
-    parse: (content) => parseGeneratedCharacterForSeed(content, {
+    usable: reader.usable,
+    parse: (content) => reader.read(() => parseGeneratedCharacterForSeed(content, {
       id: options.seed.id,
       name: options.seed.name,
       role: options.seed.role,
       concept: options.seed.concept,
       narrative_hook: options.seed.narrativeHook
-    }, options.characterIndex),
+    }, options.characterIndex)),
     delay: async (milliseconds) => { await new Promise<void>((resolve) => setTimeout(resolve, milliseconds)); },
     transportRetryOwner: options.preparedExecution ? "prepared_executor" : "outer",
     ...(options.currentClaim === undefined ? {} : { currentClaim: options.currentClaim })
@@ -1017,6 +1021,8 @@ export async function generateStandalonePlayableCharacter(options: Readonly<{
   currentCharacter?: WorldContent["playableCharacters"][number] | undefined;
   seed?: PlayableCharacterGenerationPreviewRequest["seed"];
   supporting?: boolean;
+  /** Fills the whole profile from what an import stored for `currentCharacter`. */
+  completeImport?: boolean;
   /** Durable callers supply this application-owned identity before the provider call. */
   characterId?: string | undefined;
   promptTemplate: string;
@@ -1027,7 +1033,8 @@ export async function generateStandalonePlayableCharacter(options: Readonly<{
     options.content,
     options.promptText,
     options.currentCharacter,
-    options.promptTemplate.replaceAll("{{protocol}}", CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION),
+    options.promptTemplate,
+    options.completeImport,
   );
   if (options.supporting) {
     const seed = options.seed;
@@ -1066,13 +1073,14 @@ export async function generateStandalonePlayableCharacter(options: Readonly<{
   while (!options.currentCharacter && options.content.playableCharacters.some((character) => character.id === generatedId)) {
     generatedId = randomUUID();
   }
+  const imported = options.completeImport ? options.currentCharacter : undefined;
+  const reader = completeCharacterReader<ReturnType<typeof normalizeGeneratedPlayableCharacter>>({ sameDraft: !options.supporting });
   const character = await runAuthoringResponse({
     stage: "character",
     request: async (attempt) => {
       if (attempt.repair) await options.onRepair?.();
       const request: ProviderRequest = {
         ...prompt,
-        systemPrompt: options.supporting ? prompt.systemPrompt : effectiveAuthoringPrompt("character", prompt.systemPrompt).content,
         responseFormatFallback: "forbid",
         ...(options.supporting ? { maxOutputTokens: 8192 } : {}),
         ...(attempt.repair ? {
@@ -1084,13 +1092,15 @@ export async function generateStandalonePlayableCharacter(options: Readonly<{
         ? options.preparedExecution.execute({ operation: options.supporting ? (attempt.repair ? "supportingCharacterRepair" : "supportingCharacter") : (attempt.repair ? "standaloneCharacterRepair" : "standaloneCharacter"), request })
         : options.provider.execute(request);
     },
-    parse: (content) => {
+    usable: reader.usable,
+    parse: (content) => reader.read(() => {
+      if (imported) return normalizeImportedPlayableCharacter(extractJsonObject(content), imported);
       const raw = extractJsonObject(content);
       const character = normalizeGeneratedPlayableCharacter(options.supporting ? { ...(raw as Record<string, unknown>), rpgStats: [], defaultTriggers: [] } : raw, generatedId, options.currentCharacter);
       if (options.seed && character.name !== options.seed.name) throw new z.ZodError([{ code: "custom", path: ["name"], message: "Generated character name must match the seed." }]);
       if (options.seed && worldCharacterNames(options.content, options.currentCharacter?.id).some((name) => normalizeEntityTerm(name) === normalizeEntityTerm(character.name))) throw new z.ZodError([{ code: "custom", path: ["name"], message: "Generated character name collides with an existing character." }]);
       return options.supporting ? { ...character, campaignUse: "supporting" as const, startingCastDefault: true, rpgStats: options.currentCharacter?.rpgStats ?? [], defaultTriggers: options.currentCharacter?.defaultTriggers ?? [] } : character;
-    },
+    }),
     delay: async (milliseconds) => { await new Promise<void>((resolve) => setTimeout(resolve, milliseconds)); },
     transportRetryOwner: options.preparedExecution ? "prepared_executor" : "outer",
     ...(options.currentClaim === undefined ? {} : { currentClaim: options.currentClaim })
@@ -1102,7 +1112,7 @@ async function generatePlayableCharacterCandidate(
   pool: DatabasePool,
   ownerUserId: string,
   content: WorldContent,
-  request: { prompt: string; characterId?: string | undefined; seed?: PlayableCharacterGenerationPreviewRequest["seed"]; campaignUse?: "supporting" | undefined },
+  request: { prompt: string; characterId?: string | undefined; completeImport?: true | undefined; seed?: PlayableCharacterGenerationPreviewRequest["seed"]; campaignUse?: "supporting" | undefined },
   providers: WorldGenerationProviderCollaborators,
   worldId: string,
   onProgress?: (phase: "generating" | "validating", percent: 35 | 80, message: string) => Promise<void>,
@@ -1132,12 +1142,7 @@ async function generatePlayableCharacterCandidate(
   await onProgress?.("generating", 35, "Generating character preview.");
   const promptSnapshot = (await providers.prompts.loadWorldGenerationPromptSnapshot({ ownerUserId, worldId })).snapshot;
   const promptTemplate = providers.promptTools.content(promptSnapshot, "character_generation");
-  const operationPrompt = effectiveAuthoringPrompt("character", buildPlayableCharacterGenerationPrompt(
-    content,
-    request.prompt,
-    currentCharacter,
-    promptTemplate.replaceAll("{{protocol}}", CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION),
-  ).systemPrompt).content;
+  const operationPrompt = characterAuthoringPrompt(promptTemplate, request.completeImport);
   const supportingPrompt = request.campaignUse === "supporting" ? SUPPORTING_CHARACTER_PROMPT : undefined;
   const compatibleJson = useCompatibleCharacterJson(provider, supportingPrompt ? "supporting_character" : "standalone_character",
     providers.authoringTextPlans?.responseFormatCapabilities);
@@ -1156,6 +1161,7 @@ async function generatePlayableCharacterCandidate(
     promptTemplate,
     seed: request.seed,
     supporting: request.campaignUse === "supporting",
+    ...(request.completeImport ? { completeImport: true } : {}),
     onRepair: async () => {
       await onProgress?.("generating", 35, "Generated character was incomplete. Requesting a complete replacement.");
     }

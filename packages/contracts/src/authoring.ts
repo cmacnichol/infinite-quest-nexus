@@ -92,8 +92,13 @@ const characterSubmitSchema = z.object({
   target: authoringTargetSchema,
   prompt: authoringPromptSchema,
   content: worldContentSchema,
-  characterId: authoringIdSchema.optional()
+  characterId: authoringIdSchema.optional(),
+  /** Builds the complete character from what an import stored for the selected one. */
+  completeImport: z.literal(true).optional()
 }).strict().superRefine((value, context) => {
+  if (value.completeImport && value.characterId === undefined && (value.target.kind === "new_world" || value.target.characterId === undefined)) {
+    context.addIssue({ code: "custom", path: ["completeImport"], message: "Completing an import needs a selected character." });
+  }
   if (value.target.kind === "new_world" && value.characterId !== undefined && !value.content.playableCharacters.some((character) => character.id === value.characterId)) {
     context.addIssue({ code: "custom", path: ["characterId"], message: "The selected character must belong to the submitted local world." });
   }

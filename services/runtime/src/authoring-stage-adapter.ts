@@ -46,6 +46,8 @@ export const AUTHORING_EXECUTION_PROTOCOLS = Object.freeze({
   world: WORLD_AUTHORING_PROMPT_PROTOCOL_VERSION,
   character: CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION
 });
+/** Jobs saved under an earlier version still run. The answer has the same shape; only the instructions changed. */
+const EARLIER_CHARACTER_PROTOCOL = "character-authoring-v3-validated-profile";
 
 function stableJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -280,7 +282,8 @@ function authoringReservation(stage: LoadedAuthoringStage, repair: boolean) {
 function compatibleSnapshot(snapshot: AuthoringExecutionSnapshot, execution: RuntimeTextExecution, sha256: (value: string) => string): boolean {
   const current = createAuthoringExecutionSnapshot(execution, snapshot.prompts, snapshot.protocols, sha256);
   return current.configurationHash === snapshot.configurationHash
-    && Object.entries(AUTHORING_EXECUTION_PROTOCOLS).every(([key, version]) => snapshot.protocols[key] === version)
+    && Object.entries(AUTHORING_EXECUTION_PROTOCOLS).every(([key, version]) => snapshot.protocols[key] === version
+      || (key === "character" && snapshot.protocols[key] === EARLIER_CHARACTER_PROTOCOL))
     && current.model === snapshot.model
     && current.contextWindowTokens === snapshot.contextWindowTokens
     && current.maxOutputTokens === snapshot.maxOutputTokens
@@ -641,6 +644,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
       content: stage.input.content,
       promptText: stage.input.prompt,
       currentCharacter,
+      ...(stage.input.completeImport ? { completeImport: true } : {}),
       characterId,
       promptTemplate: stage.snapshot.prompts.character_generation ?? "",
       ...(stage.currentClaim === undefined ? {} : { currentClaim: stage.currentClaim })

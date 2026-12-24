@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { worldContentSchema } from "../../packages/contracts/src/world-library.js";
 import { convertInfiniteWorldsWorld } from "../../packages/domain/src/infinite-worlds.js";
 import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
-import type { ProviderRequest, ProviderResult } from "../../packages/story-engine/src/providers.js";
+import { ProviderHttpError, type ProviderRequest, type ProviderResult } from "../../packages/story-engine/src/providers.js";
 import type { WorldGenerationProviderCollaborators } from "../../services/runtime/src/provider-application-composition.js";
 import { generatePlayableCharacterPreviewForOwner, suggestCastPreviewForOwner } from "../../services/runtime/src/provider-world-generation-adapter.js";
+import { completeProfile } from "../helpers/complete-profile.js";
 
 function providerResult(content: string): ProviderResult {
   return {
@@ -14,20 +15,31 @@ function providerResult(content: string): ProviderResult {
   };
 }
 
-function validCharacterResponse() {
+function validCharacterResponse(emptyFields: readonly string[] = []) {
+  const profile = completeProfile({ story: { role: "Cartographer", background: "Raised in a harbor", goals: "Map the inland roads" } });
+  for (const section of [profile.identity, profile.story, profile.appearance] as Record<string, unknown>[]) {
+    for (const name of emptyFields) if (name in section) section[name] = Array.isArray(section[name]) ? [] : "";
+  }
+  return { name: "Iris", profile, rpgStats: [], defaultTriggers: [] };
+}
+
+/** A complete answer, except for the named story fields. */
+function importedAnswer(emptyStoryFields: readonly string[] = []) {
+  const fill = (fields: Record<string, unknown>) => Object.fromEntries(Object.keys(fields).map((name) => [name, `Generated ${name}`]));
+  const { profile } = validCharacterResponse(), story = fill(profile.story);
+  for (const name of emptyStoryFields) story[name] = "";
   return {
-    name: "Iris",
-    profile: {
-      identity: { aliases: [], pronouns: "" },
-      story: {
-        role: "Cartographer", background: "Raised in a harbor", personality: "", motivations: "",
-        goals: "Map the inland roads", fearsAndConflicts: "", keyRelationships: "", narrativeHooks: "", voiceAndMannerisms: "", otherGuidance: ""
-      },
-      appearance: { ancestryOrSpecies: "", apparentAge: "", genderPresentation: "", build: "", skinOrComplexion: "", face: "", eyes: "", hair: "", distinguishingFeatures: [], clothing: "", equipmentAndAccessories: "", otherVisualDetails: "" },
-      unclassifiedNotes: ""
-    },
-    rpgStats: [], defaultTriggers: []
+    name: "Renamed by the model",
+    profile: { identity: { aliases: ["The Pilot"], pronouns: "she/her" }, story, appearance: { ...fill(profile.appearance), distinguishingFeatures: ["Freckled skin"] }, unclassifiedNotes: "" },
+    rpgStats: [{ name: "Invented", value: 50, note: "" }], defaultTriggers: [{ name: "Invented tracker", value: "None", rules: "Never" }]
   };
+}
+
+function importedWorld() {
+  const { content } = convertInfiniteWorldsWorld(JSON.parse(readFileSync("tests/fixtures/infinite-worlds-export.json", "utf8")));
+  const imported = content.playableCharacters.find((character) => character.name === "Mira Vale")!;
+  imported.defaultTriggers = [{ id: "debt", name: "Debt", value: "Unpaid", rules: "When she pays" }];
+  return { content, imported };
 }
 
 function providersWithExecute(execute: (request: ProviderRequest) => Promise<ProviderResult>): WorldGenerationProviderCollaborators {
@@ -65,7 +77,7 @@ describe("playable character authoring runtime", () => {
     for (const providerRequest of [initial!, repair!]) {
       expect(providerRequest.responseFormatFallback).toBe("forbid");
       expect(providerRequest).not.toHaveProperty("previousResponseId");
-      expect(providerRequest.systemPrompt).toContain("character-authoring-v3-validated-profile");
+      expect(providerRequest.systemPrompt).toContain("character-authoring-v4-complete-profile");
       expect(JSON.parse(providerRequest.input)).toMatchObject({
         task: "Create one new, distinct playable character for this world.",
         userPrompt: "Create a harbor cartographer.",
@@ -127,7 +139,7 @@ describe("playable character authoring runtime", () => {
     expect(execute.mock.calls[1]![0]).not.toHaveProperty("rejectedResponse");
     expect(result.character).toMatchObject({ name: "Iris", campaignUse: "supporting", startingCastDefault: true, rpgStats: [], defaultTriggers: [] });
     const wire = execute.mock.calls[0]![0] as ProviderRequest;
-    expect(wire.systemPrompt).toContain("supporting-character-v1");
+    expect(wire.systemPrompt).toContain("supporting-character-v2");
     expect(wire.input).not.toContain("SECRET_MECHANIC");
   });
 
@@ -148,6 +160,91 @@ describe("playable character authoring runtime", () => {
     expect(result.character.rpgStats).toEqual(content.playableCharacters[0]!.rpgStats);
     expect(result.character.defaultTriggers).toEqual(content.playableCharacters[0]!.defaultTriggers);
     expect((execute.mock.calls[0]![0] as ProviderRequest).input).not.toContain("Legacy");
+  });
+
+  it("asks once more for the fields a new character left empty and keeps what both answers say", async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce(providerResult(JSON.stringify(validCharacterResponse(["eyes", "distinguishingFeatures", "otherGuidance"]))))
+      .mockResolvedValueOnce(providerResult(JSON.stringify(validCharacterResponse(["personality"]))));
+    const { character } = await generatePlayableCharacterPreviewForOwner({} as never, "owner", {
+      content: worldContentSchema.parse({ world: { title: "Atlas" } }), prompt: "Create a harbor cartographer."
+    }, providersWithExecute(execute), {} as never);
+
+    expect(execute).toHaveBeenCalledTimes(2);
+    const repair = execute.mock.calls[1]![0] as ProviderRequest;
+    expect(JSON.parse(repair.recoveryInput!).issues.map((issue: { path: string }) => issue.path)).toEqual(["profile.appearance.eyes", "profile.appearance.distinguishingFeatures"]);
+    expect(repair.rejectedResponse).toContain("Raised in a harbor");
+    expect(character.profile).toMatchObject({ story: { personality: "Generated personality" }, appearance: { eyes: "Generated eyes", distinguishingFeatures: ["Generated distinguishingFeatures"] } });
+  });
+
+  it.each([
+    ["the provider refuses the second request", () => Promise.reject(new ProviderHttpError(400, null, "PRIVATE"))],
+    ["the second request fails in an unknown way", () => Promise.reject(new Error("PRIVATE"))],
+    ["the second answer is broken", () => Promise.resolve(providerResult('{"name":"Iris'))]
+  ])("keeps a new character with an empty field when %s", async (_label, second) => {
+    const execute = vi.fn().mockResolvedValueOnce(providerResult(JSON.stringify(validCharacterResponse(["eyes"])))).mockImplementationOnce(second);
+    const { character } = await generatePlayableCharacterPreviewForOwner({} as never, "owner", {
+      content: worldContentSchema.parse({ world: { title: "Atlas" } }), prompt: "Create a harbor cartographer."
+    }, providersWithExecute(execute), {} as never);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(character).toMatchObject({ name: "Iris", profile: { story: { background: "Raised in a harbor" }, appearance: { eyes: "" } } });
+  });
+
+  it("uses the fuller of two supporting characters, because the second request does not carry the first", async () => {
+    const first = validCharacterResponse(["eyes"]), second = validCharacterResponse(["eyes", "hair"]);
+    second.profile.story.background = "Another life";
+    const execute = vi.fn().mockResolvedValueOnce(providerResult(JSON.stringify(first))).mockResolvedValueOnce(providerResult(JSON.stringify(second)));
+    const { character } = await generatePlayableCharacterPreviewForOwner({} as never, "owner", {
+      content: worldContentSchema.parse({ world: { title: "Atlas" } }), prompt: "Expand", campaignUse: "supporting"
+    }, providersWithExecute(execute), {} as never);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(character.profile).toMatchObject({ story: { background: "Raised in a harbor" }, appearance: { eyes: "", hair: "Generated hair" } });
+  });
+
+  it("completes an imported character from its stored data and asks once more for the empty fields", async () => {
+    const { content, imported } = importedWorld(), given = structuredClone(content);
+    const execute = vi.fn()
+      .mockResolvedValueOnce(providerResult(JSON.stringify(importedAnswer(["goals", "otherGuidance"]))))
+      .mockResolvedValueOnce(providerResult(JSON.stringify(importedAnswer(["personality"]))));
+    const { character } = await generatePlayableCharacterPreviewForOwner({} as never, "owner", {
+      content, prompt: "Create the complete character from its imported data.", characterId: imported.id, completeImport: true
+    }, providersWithExecute(execute), {} as never);
+
+    expect(execute).toHaveBeenCalledTimes(2);
+    const [first, second] = execute.mock.calls.map(([request]) => request as ProviderRequest);
+    expect(first!.systemPrompt).toContain("Fill every profile field");
+    expect(first!.systemPrompt).toContain("imported-character-v1");
+    expect(first!.systemPrompt).not.toContain("Keep unknown profile strings empty");
+    expect(JSON.parse(first!.input)).toMatchObject({
+      task: "Create the complete character from the imported data in currentCharacter.",
+      currentCharacter: { name: "Mira Vale", profile: { story: { background: expect.stringContaining("every lock and every debt in Osterlock") } } }
+    });
+    // Only the field that must have a value is named, not the one that may stay empty.
+    expect(JSON.parse(second!.recoveryInput!).issues).toEqual([expect.objectContaining({ path: "profile.story.goals", message: expect.stringContaining("left this field empty") })]);
+
+    expect(character).toMatchObject({ id: imported.id, name: "Mira Vale", source: imported.source, rpgStats: imported.rpgStats, defaultTriggers: imported.defaultTriggers });
+    expect(imported.rpgStats.length).toBeGreaterThan(0);
+    expect(character.characterText).toContain("every lock and every debt in Osterlock");
+    // The second answer left out what the first one had.
+    expect(character.profile!.story).toMatchObject({ goals: "Generated goals", personality: "Generated personality" });
+    const { identity, story, appearance } = character.profile!;
+    for (const value of Object.values({ ...identity, ...story, ...appearance })) expect(value).not.toHaveLength(0);
+    expect(content).toEqual(given);
+  });
+
+  it("creates mechanics for an import without any, and uses the first answer when the second one is broken", async () => {
+    const { content, imported } = importedWorld();
+    const bare = { ...imported, rpgStats: [], defaultTriggers: [] };
+    const request = { content: { ...content, playableCharacters: [bare] }, prompt: "Complete", characterId: bare.id, completeImport: true as const };
+    const complete = vi.fn().mockResolvedValue(providerResult(JSON.stringify(importedAnswer())));
+    const result = await generatePlayableCharacterPreviewForOwner({} as never, "owner", request, providersWithExecute(complete), {} as never);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(result.character).toMatchObject({ rpgStats: [{ name: "Invented" }], defaultTriggers: [{ name: "Invented tracker" }] });
+
+    const broken = vi.fn().mockResolvedValueOnce(providerResult(JSON.stringify(importedAnswer(["goals"])))).mockResolvedValueOnce(providerResult('{"name":"Mira'));
+    const kept = await generatePlayableCharacterPreviewForOwner({} as never, "owner", request, providersWithExecute(broken), {} as never);
+    expect(broken).toHaveBeenCalledTimes(2);
+    expect(kept.character.profile!.story).toMatchObject({ role: "Generated role", goals: "" });
   });
 
   it("rejects a reviewed seed colliding with a different roster character even on an existing target", async () => {

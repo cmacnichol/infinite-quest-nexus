@@ -159,6 +159,20 @@ describe("runAuthoringResponse", () => {
     expect(acceptedThenCancelled).toHaveBeenCalledTimes(1);
   });
 
+  it("returns a usable answer when its repair fails, but not after the claim is gone", async () => {
+    const run = (currentClaim: () => Promise<boolean>) => {
+      let usable: { value: number } | undefined;
+      const request = vi.fn().mockResolvedValueOnce(providerResult('{"value":1}')).mockRejectedValue(new Error("PRIVATE"));
+      return runAuthoringResponse({
+        stage: "character", request, delay: async () => undefined, currentClaim, usable: () => usable,
+        parse: (text) => { usable = JSON.parse(text) as { value: number }; throw new z.ZodError([{ code: "custom", path: ["profile"], message: "Empty." }]); }
+      });
+    };
+    await expect(run(async () => true)).resolves.toEqual({ value: 1 });
+    const claim = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false);
+    await expect(run(claim)).rejects.toMatchObject({ authoringFailure: { code: "authoring_cancelled" } });
+  });
+
   it("uses the organizer candidate path for a malformed organizer response", async () => {
     const request = vi.fn()
       .mockResolvedValueOnce(providerResult("{"))

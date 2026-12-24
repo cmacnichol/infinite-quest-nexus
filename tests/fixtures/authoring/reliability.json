@@ -16,6 +16,21 @@
         "narrativeHooks": "Carries a star map.",
         "voiceAndMannerisms": "Speaks precisely.",
         "otherGuidance": ""
+      },
+      "identity": { "aliases": [], "pronouns": "she/her" },
+      "appearance": {
+        "ancestryOrSpecies": "Human",
+        "apparentAge": "Thirties",
+        "genderPresentation": "Feminine",
+        "build": "Lean",
+        "skinOrComplexion": "Weathered",
+        "face": "Narrow",
+        "eyes": "Grey",
+        "hair": "Black braid",
+        "distinguishingFeatures": ["Ink-stained hands"],
+        "clothing": "Blue travel coat",
+        "equipmentAndAccessories": "Brass compass",
+        "otherVisualDetails": ""
       }
     },
     "rpg_statistics": [],

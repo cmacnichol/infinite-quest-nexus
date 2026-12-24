@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { convertInfiniteWorldsWorld } from "../../packages/domain/src/infinite-worlds.js";
+import { createPhotoServer } from "./helpers/photo-server.js";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence } from "./helpers/evidence.js";
@@ -11,7 +14,7 @@ const world = { schemaVersion: 5, world: { title: "Fixture world", genre: "", to
   playableCharacters: [], entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [], defaults: {} };
 const character = { id: "fixture-guide", name: "Mira", characterText: "Retained generated source.",
   profile: characterProfileSchema.parse({ story: { role: "Guide", personality: "Patient" }, appearance: { eyes: "Green" } }),
-  rpgStats: [{ name: "Resolve", value: 12 }], defaultTriggers: [{ name: "Light", condition: "At dusk", effect: "Light a lantern" }], source: {} };
+  rpgStats: [{ name: "Resolve", value: 12 }], defaultTriggers: [{ name: "Light", value: "Unlit", rules: "Lit at dusk" }], source: {} };
 
 for (const width of [1440, 390]) {
   test(`Nexus roster displays the authored story role at ${width}px`, async ({ page }, info) => {
@@ -200,6 +203,65 @@ for (const width of [1440, 390]) test(`AI character creation goes from concept t
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+for (const width of [1440, 390]) test(`an imported character is readable in its world and completed from its import at ${width}px`, async ({ page }, info) => {
+  const { content } = convertInfiniteWorldsWorld(JSON.parse(readFileSync("tests/fixtures/infinite-worlds-export.json", "utf8")));
+  const mira = content.playableCharacters.find(({ name }) => name === "Mira Vale")!;
+  mira.defaultTriggers = [{ id: "debt", name: "Debt to the lock guild", value: "Forty crowns, due at the first frost", rules: "Lower it when Mira pays. Raise it when she asks the guild for another favour." }];
+  const id = "44444444-4444-4444-8444-444444444444", at = "2026-12-01T00:00:00.000Z", errors: string[] = [], requests: any[] = [];
+  const photos = createPhotoServer({ provider: false });
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setViewportSize({ width, height: 900 });
+  await page.route("**/api/v1/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({ json: quietLeafApiPayloads().session });
+    if (path.endsWith("/photos")) return route.fulfill({ json: photos.answer("GET", "photos", route.request()).json });
+    if (path.endsWith("/cover-job")) return route.fulfill({ json: null });
+    if (path === `/api/v1/worlds/${id}`) return route.fulfill({ json: { id, title: content.world.title, status: "draft", imageUrl: "", forkedFromWorldId: null, forkedFromWorldVersionId: null,
+      createdAt: at, updatedAt: at, draftRevision: 8, draftContent: content, draftBasedOnWorldVersionId: null, draftUpdatedAt: at, versions: [], campaigns: [] } });
+    if (path.endsWith("/authoring/capabilities")) return route.fulfill({ json: { enabled: false, supportedKinds: ["character"], limits: { activeJobsPerOwner: 5, maximumInputBytes: 2097152, listPageSize: 20 } } });
+    if (path.endsWith("/generate-progress")) return route.fulfill({ json: { status: "completed", phase: "completed", progressPercent: 100, message: "Ready" } });
+    if (path.endsWith("/generate-preview")) {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { character: { ...mira, characterText: mira.profile!.story.background, profile: { ...mira.profile, story: { ...mira.profile!.story, goals: "Buy back her mother's boat" } } } } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`${origin}/app/worlds/${id}`);
+  await page.locator('[data-section-target="characters"]').click();
+  await page.getByRole("button", { name: "Mira Vale" }).click();
+  const profile = page.locator("[data-profile-summary]");
+  await expect(profile).toContainText("Osterlock");
+  await expect(profile).not.toContainText("{");
+  await expect(page.getByLabel("Name for row 1").first()).toHaveValue("Piloting");
+  await expect(page.getByLabel("Starting value for row 1")).toHaveValue("Forty crowns, due at the first frost");
+  // The whole rule can be read without scrolling inside its field.
+  expect(await page.locator('[data-row-field="rules:0"] textarea').evaluate((field: HTMLTextAreaElement) => field.scrollHeight - field.clientHeight)).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await captureEvidence(page, { path: screenshots ? `${screenshots}/imported-world-character-${width}.png` : info.outputPath("imported-world-character.png"), fullPage: true });
+
+  await page.getByRole("button", { name: "Edit in character workspace", exact: true }).click();
+  await expect(page.locator("[data-character-review]")).toContainText("Imported draft for The Lantern Canal");
+  await expect(page.getByRole("button", { name: "Generate complete character", exact: true })).toHaveCount(0);
+  await page.locator('[data-character-stage="method"]').click();
+  const generate = page.getByRole("button", { name: "Generate complete character", exact: true });
+  await expect(page.locator('wa-radio-group[name="characterMethod"] wa-radio[value="import"]')).toBeChecked();
+  await expect(generate).toBeEnabled();
+  await expect(page.locator('[data-prompt="compact"]')).toBeHidden();
+  await captureEvidence(page, { path: screenshots ? `${screenshots}/imported-method-${width}.png` : info.outputPath("imported-method.png"), fullPage: true });
+  await page.getByRole("radio", { name: "AI-assisted" }).click();
+  await expect(page.locator('[data-prompt="compact"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "Generate character", exact: true })).toBeDisabled();
+  await page.getByRole("radio", { name: "Use imported data" }).click();
+  await generate.click();
+  await expect(page.locator("[data-character-review]")).toContainText("Buy back her mother's boat");
+  expect(requests).toEqual([expect.objectContaining({ characterId: mira.id, completeImport: true })]);
+  await captureEvidence(page, { path: screenshots ? `${screenshots}/imported-review-${width}.png` : info.outputPath("imported-review.png"), fullPage: true });
+  await page.getByRole("button", { name: "Update world draft", exact: true }).click();
+  await expect(profile).toContainText("Buy back her mother's boat");
+  await expect(page.locator("[data-editor-state]")).toContainText("Unsaved changes");
+  expect(errors).toEqual([]);
+});
+
 for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast suggestions locally at ${width}px`, phoneNightly(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   let hasProvider = false, seedRequests = 0, release!: () => void;
@@ -276,7 +338,7 @@ for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast sug
 
 for (const existing of [false, true]) test(`Web-Next Supporting preview preserves ${existing ? "existing" : "empty"} hidden mechanics with durable authoring enabled`, async ({ page }) => {
   const original = { ...character, id: "existing-support", campaignUse: "supporting", startingCastDefault: false, alwaysInContext: false,
-    rpgStats: [{ name: "Kept stat", value: 7 }], defaultTriggers: [{ name: "Kept tracker", condition: "Night", effect: "Watch" }] };
+    rpgStats: [{ name: "Kept stat", value: 7 }], defaultTriggers: [{ name: "Kept tracker", value: "Watching", rules: "At night" }] };
   const requests: Array<{ path: string; body: any }> = [];
   await page.addInitScript(({ draft, original, existing }) => sessionStorage.setItem("iqn:character-workspace:session:supporting-proof", JSON.stringify({
     version: 1, key: "supporting-proof", origin: "world-creation", mode: existing ? "edit" : "create", workflowId: "supporting-flow", parentRoute: "/app/worlds/new",

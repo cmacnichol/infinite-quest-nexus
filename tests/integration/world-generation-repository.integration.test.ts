@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { completeProfile } from "../helpers/complete-profile.js";
 import {
   type DashboardRepositoryPort,
   type SessionProfileRepositoryPort,
@@ -439,7 +440,7 @@ integration("world generation supporting PostgreSQL adapters", () => {
     ]>();
   });
   it("runs bounded cast suggestions and supporting expansion through the owner-scoped PostgreSQL collaborator", async () => {
-    const profile = { identity: { aliases: [], pronouns: "" }, story: { role: "Guide", background: "A harbor childhood", personality: "", motivations: "", goals: "Find a route", fearsAndConflicts: "", keyRelationships: "", narrativeHooks: "", voiceAndMannerisms: "", otherGuidance: "" }, appearance: { ancestryOrSpecies: "", apparentAge: "", genderPresentation: "", build: "", skinOrComplexion: "", face: "", eyes: "", hair: "", distinguishingFeatures: [], clothing: "", equipmentAndAccessories: "", otherVisualDetails: "" }, unclassifiedNotes: "" };
+    const profile = completeProfile({ story: { role: "Guide", background: "A harbor childhood", goals: "Find a route" } });
     const payloads: unknown[] = [
       { seeds: [{ name: "Hidden", role: "guide", concept: "A guide" }, { name: "Person", role: "guide", concept: "A guide" }, { name: "Iris", role: "scout", concept: "A scout" }, { name: "iris", role: "scout", concept: "Duplicate" }] },
       { name: "Wrong", profile }, { name: "Iris", profile, rpgStats: [{ name: "discard" }] }
@@ -459,7 +460,7 @@ integration("world generation supporting PostgreSQL adapters", () => {
     payloads.push({ name: "Legacy", profile, rpgStats: [], defaultTriggers: [] });
     const legacy = await collaborator.generatePlayableCharacterPreview({ ownerUserId }, { content, prompt: "Create legacy playable" });
     expect(legacy.character.campaignUse).toBe("playable");
-    expect(execute.mock.calls[3]![0].systemPrompt).toContain("character-authoring-v3-validated-profile");
+    expect(execute.mock.calls[3]![0].systemPrompt).toContain("character-authoring-v4-complete-profile");
     const unavailable = { ...providers, resolution: { resolveDirect: async () => ({ status: "unavailable" }) } } as unknown as WorldGenerationProviderCollaborators;
     const offline = createProviderWorldGenerationCollaborator(pool, unavailable, createPostgresWorldCampaignTransactionPort(pool), repositoryModule.createPostgresWorldGenerationProgressRepository());
     await expect(offline.suggestCastPreview({ ownerUserId }, { content, count: 3 })).rejects.toMatchObject({ statusCode: 409 });

@@ -675,19 +675,79 @@ describe("World Editor Overview page", () => {
     expect(document.querySelector<HTMLInputElement>('[name="structured.name"]')?.value).toBe("Mara");
     expect(document.querySelector<HTMLTextAreaElement>('[name="structured.characterText"]')?.value)
       .toBe("A patient observer.");
-    expect(document.querySelector('[name="structured.profile"]')).not.toBeNull();
-    expect(document.querySelector('[name="structured.rpgStats"]')).not.toBeNull();
-    expect(document.querySelector('[name="structured.defaultTriggers"]')).not.toBeNull();
-    expect(document.querySelector('[name="structured.narrativeGuidance"]')).toBeNull();
-    expect(document.querySelector('[name="structured.profileGroups"]')).toBeNull();
-    expect(document.querySelector('[name="structured.stats"]')).toBeNull();
-    expect(document.querySelector('[name="structured.defaultTrackers"]')).toBeNull();
+    // JSON is left in the advanced field only.
+    expect([...document.querySelectorAll("[data-structured-field]")].map((field) => field.getAttribute("name"))).toEqual(["structured.name", "structured.characterText"]);
 
     const guidance = document.querySelector<HTMLTextAreaElement>('[name="structured.characterText"]');
     if (!guidance) throw new Error("Character guidance field missing.");
     guidance.value = "A decisive observer.";
     guidance.dispatchEvent(new window.Event("input", { bubbles: true }));
     expect(document.querySelector('[data-editor-state]')?.textContent).toContain("Unsaved changes");
+  });
+
+  describe("character details", () => {
+    const imported = {
+      id: "mara", name: "Mara", characterText: "", campaignUse: "playable",
+      profile: {
+        identity: { aliases: ["The Pilot", "Red"], pronouns: "" }, story: { role: "", background: "She knows every lock.\nAnd every debt." },
+        appearance: { hair: "", distinguishingFeatures: [] }, unclassifiedNotes: ""
+      },
+      rpgStats: [{ name: "Piloting", value: 5, covers: "Boats" }],
+      defaultTriggers: [{ id: "debt", name: "Debt", value: "Unpaid", rules: "When she pays" }],
+      source: { type: "infinite-worlds-json" }
+    };
+    async function openCharacter(character: Record<string, unknown>, overrides: Partial<WorldAggregate> = {}) {
+      const fixture = editorFixture(), { document, root, window } = fixture;
+      const authoredDraft = { ...structuredClone(draft), playableCharacters: [structuredClone(character)] } as EditableWorldDraft;
+      const saveWorldDraft = vi.fn().mockResolvedValue(savedResponse(authoredDraft));
+      mountWorldEditorPage(root, worldId, { loadWorld: vi.fn().mockResolvedValue({ ...world, ...overrides, draftContent: authoredDraft }), saveWorldDraft });
+      await settle();
+      document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
+      const row = (collection: string, field: string) => document.querySelector<HTMLInputElement>(`[data-mechanics-table="${collection}"] [data-row-field="${field}:0"]`);
+      const type = (field: HTMLInputElement, value: string) => { field.value = value; field.dispatchEvent(new window.Event("input", { bubbles: true })); };
+      return { ...fixture, saveWorldDraft, row, type };
+    }
+
+    it("shows an imported profile as text, and its statistics and trackers as rows that save", async () => {
+      const { document, saveWorldDraft, row, type } = await openCharacter(imported);
+      const summary = document.querySelector("[data-profile-summary]")!;
+      expect([...summary.querySelectorAll("dt")].map((term) => [term.textContent, term.nextElementSibling!.textContent])).toEqual([
+        ["Aliases", "The Pilot\nRed"], ["Background", "She knows every lock.\nAnd every debt."]
+      ]);
+      expect([...summary.querySelectorAll("summary")].map((line) => line.textContent)).toEqual(["Identity (1 of 2 filled in)", "Story (1 of 10 filled in)"]);
+      expect(summary.querySelector("p")!.textContent).toBe("Without appearance or notes.");
+      expect(["name", "value", "note"].map((field) => row("rpgStats", field)!.value)).toEqual(["Piloting", "5", "Boats"]);
+      expect(["name", "value", "rules"].map((field) => row("defaultTriggers", field)!.value)).toEqual(["Debt", "Unpaid", "When she pays"]);
+
+      type(row("rpgStats", "value")!, "6");
+      type(row("defaultTriggers", "value")!, "Half paid");
+      expect(document.querySelector("[data-editor-state]")!.textContent).toContain("Unsaved changes");
+      const changed = { ...imported, rpgStats: [{ name: "Piloting", value: 6, covers: "Boats" }], defaultTriggers: [{ id: "debt", name: "Debt", value: "Half paid", rules: "When she pays" }] };
+      expect(JSON.parse(document.querySelector<HTMLTextAreaElement>("[data-advanced-json]")!.value)).toEqual(changed);
+      document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')!.click();
+      await settle();
+      expect(saveWorldDraft).toHaveBeenCalledWith(worldId, 8, expect.objectContaining({ playableCharacters: [changed] }), expect.any(AbortSignal));
+    });
+
+    it("says when nothing is filled in, and leaves mechanics out for a supporting character without any", async () => {
+      const { document } = await openCharacter({ id: "mara", name: "Mara", characterText: "", campaignUse: "supporting", rpgStats: [], defaultTriggers: [] });
+      expect(document.querySelector("[data-profile-summary]")!.textContent).toContain("Nothing is filled in yet.");
+      expect(document.querySelector("[data-mechanics-table]")).toBeNull();
+    });
+
+    it("lets a reader of an archived world turn the rows but not change them", async () => {
+      const { document, row } = await openCharacter({ ...imported, rpgStats: Array.from({ length: 51 }, (_, index) => ({ name: `Stat ${index + 1}` })) }, { status: "archived" });
+      const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-mechanics-table="rpgStats"] wa-button')].find((entry) => entry.textContent === label)!;
+      expect(button("Add statistic").disabled).toBe(true);
+      expect(button("Previous rows").disabled).toBe(true);
+      expect(button("Next rows").disabled).toBe(false);
+      button("Next rows").click();
+      const last = document.querySelector<HTMLInputElement & { readonly: boolean }>('[data-row-field="name:50"]')!;
+      expect(last.value).toBe("Stat 51");
+      expect(last.readonly).toBe(true);
+      expect(button("Remove").disabled).toBe(true);
+      expect(row("defaultTriggers", "value")).toMatchObject({ readonly: true });
+    });
   });
 
   it("switches Canon and Mechanics collections and supports add, reversible remove, and advanced JSON errors", async () => {
@@ -697,7 +757,7 @@ describe("World Editor Overview page", () => {
       entities: [{ id: "dome", title: "Western Dome", kind: "location", imported: { keep: true } }],
       relationships: [{ from: "dome", to: "star", kind: "observes" }],
       rpgStats: [{ skill: "Resolve", score: 7 }],
-      defaultTriggers: [{ label: "Torch", when: "lit", then: "Reveal path" }],
+      defaultTriggers: [{ label: "Torch", currentValue: "lit", updateRules: "Reveal path" }],
       eventTriggers: [{ label: "Dusk", when: "sunset", rules: "Open dome" }]
     };
     mountWorldEditorPage(root, worldId, {
@@ -1201,7 +1261,6 @@ describe("World Editor Overview page", () => {
     const { document, root, window } = editorFixture();
     const authoredDraft: EditableWorldDraft = {
       ...structuredClone(draft),
-      playableCharacters: [{ name: "Mara", profile: {}, rpgStats: [], defaultTriggers: [] }],
       entities: [{ name: "Western Dome" }],
       rpgStats: [{ name: "Resolve", value: 7 }],
       assets: [{ id: "asset-1" }]
@@ -1224,12 +1283,12 @@ describe("World Editor Overview page", () => {
       assertInvalidAssociation(control);
     }
 
-    document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-    const profile = document.querySelector<HTMLTextAreaElement>('[name="structured.profile"]');
-    if (!profile) throw new Error("Profile JSON field missing.");
-    profile.value = "{";
-    profile.dispatchEvent(new window.Event("input", { bubbles: true }));
-    assertInvalidAssociation(profile);
+    document.querySelector<HTMLButtonElement>('[data-section-target="mechanics"]')?.click();
+    const statValue = document.querySelector<HTMLInputElement>('[name="structured.value"]');
+    if (!statValue) throw new Error("Structured stat value is missing.");
+    statValue.value = "seven";
+    statValue.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assertInvalidAssociation(statValue);
 
     document.querySelector<HTMLButtonElement>('[data-section-target="canon"]')?.click();
     const recordJson = document.querySelector<HTMLTextAreaElement>("[data-advanced-json]");

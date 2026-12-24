@@ -130,7 +130,7 @@ describe("Character Workspace API boundary", () => {
   });
 
   it("sanitizes creation requests without inventing a character ID field", async () => {
-    const fetch = vi.fn().mockResolvedValue(jsonResponse({
+    const fetch = vi.fn().mockImplementation(async () => jsonResponse({
       character: { id: "server-generated-id", name: "Ilya", characterText: "A lenswright." }
     }));
     vi.stubGlobal("fetch", fetch);
@@ -143,6 +143,9 @@ describe("Character Workspace API boundary", () => {
 
     const body = JSON.parse(String(fetch.mock.calls[0]![1].body));
     expect(body).not.toHaveProperty("characterId");
+    expect(body).not.toHaveProperty("completeImport");
+    await generateCharacterPreview({ content: draft, prompt: "Complete", characterId: "trusted-edit-id", completeImport: true });
+    expect(JSON.parse(String(fetch.mock.calls[1]![1].body))).toMatchObject({ characterId: "trusted-edit-id", completeImport: true });
   });
 
   it("encodes a progress key and strictly parses bounded world-generation progress", async () => {

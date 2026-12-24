@@ -26,6 +26,13 @@ const mergeAliasCases = [
   ["stat", "value", "rating", 7, 8],
   ["stat", "note", "note", "Fear", "Pressure"],
   ["stat", "note", "covers", "Fear", "Pressure"],
+  ["tracker", "name", "name", "Torch", "Lantern"],
+  ["tracker", "name", "label", "Torch", "Lantern"],
+  ["tracker", "name", "title", "Torch", "Lantern"],
+  ["tracker", "value", "value", "Lit", "Out"],
+  ["tracker", "value", "currentValue", "Lit", "Out"],
+  ["tracker", "rules", "rules", "At dusk", "At dawn"],
+  ["tracker", "rules", "updateRules", "At dusk", "At dawn"],
   ["trigger", "name", "name", "Dusk", "Nightfall"],
   ["trigger", "name", "title", "Dusk", "Nightfall"],
   ["trigger", "name", "label", "Dusk", "Nightfall"],
@@ -43,6 +50,7 @@ describe("World Editor field adapters", () => {
     ["entity", { title: "Glass Dome", kind: "location", notes: "Faces west." }, { name: "Glass Dome", type: "location", description: "Faces west." }],
     ["relationship", { from: "dome", targetId: "star", kind: "observes", notes: "At dusk." }, { source: "dome", target: "star", type: "observes", description: "At dusk." }],
     ["stat", { skill: "Resolve", score: 7, covers: "Fear" }, { name: "Resolve", value: 7, note: "Fear" }],
+    ["tracker", { title: "Torch", currentValue: "Lit", updateRules: "At dusk" }, { name: "Torch", value: "Lit", rules: "At dusk" }],
     ["trigger", { label: "Dusk", when: "Sun sets", rules: "Open dome" }, { name: "Dusk", condition: "Sun sets", effect: "Open dome" }]
   ] as const)("reads %s aliases into canonical structured fields", (kind, record, expected) => {
     expect(structuredFieldsFor(kind, record)).toEqual(expected);

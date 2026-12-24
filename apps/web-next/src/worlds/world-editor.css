@@ -60,6 +60,13 @@
 .collection-detail { display: grid; gap: 1.25rem; min-width: 0; }
 .collection-detail > :is(h3, p) { margin: 0; }
 .collection-detail > wa-button { justify-self: start; }
+.collection-detail h4 { margin: 0; font: 600 1rem/1.3 "Geologica", sans-serif; }
+.character-profile-summary { display: grid; gap: 0.5rem; min-width: 0; }
+.character-profile-summary > details { border-top: 1px solid var(--rule); }
+.character-profile-summary summary { min-height: var(--control-min-height); align-content: center; cursor: pointer; }
+.character-profile-summary dl { display: grid; gap: 0.75rem; margin: 0; padding-bottom: 1rem; }
+.character-profile-summary :is(dt, p) { margin: 0; color: var(--text-secondary); }
+.character-profile-summary dd { max-width: 65ch; margin: 0.2rem 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .collection-empty { margin: 0; color: var(--text-secondary); }
 .pending-removals p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin: 0; color: var(--text-secondary); }
 

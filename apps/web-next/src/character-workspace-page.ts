@@ -1,5 +1,6 @@
 import "./worlds/world-editor.css";
 import "./characters/character-workspace.css";
+import "./characters/character-mechanics.css";
 import { mountSectionRefine } from "./characters/section-refine.js";
 import { sectionRefineRequest, type RefineSection } from "../../../packages/client-core/src/characters/section-refine";
 import { applyRosterPlacement, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, type RosterPlacement } from "@infinite-quest/client-core";
@@ -7,7 +8,7 @@ import { mountCharacterProposalList } from "./character-proposal-list";
 import { createNexusApiClient, createNoopSessionPort } from "@infinite-quest/client-web";
 import { renderOrganizePanel } from "./character-organize-panel";
 import { WORLD_EDITOR_FIELDS } from "../../../packages/client-core/src/characters/profile-fields";
-import { MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../../packages/contracts/src/world-library";
+import { isImportedWorldCharacter, MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../../packages/contracts/src/world-library";
 import type { AuthoringJobView, AuthoringSubmit } from "../../../packages/contracts/src/authoring";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
 import { createAuthoringJobSession, type AuthoringJobSession } from "./authoring-job-session";
@@ -65,6 +66,15 @@ const STAGES: readonly CharacterStage[] = ["method", "identity", "story", "appea
 const STAGE_LABELS: Record<CharacterStage, string> = {
   method: "Method", identity: "Identity", story: "Story", appearance: "Appearance", mechanics: "Mechanics", review: "Review"
 };
+const METHOD_LABELS: Record<CharacterMethod, string> = { manual: "Manual", ai: "AI-assisted", import: "Imported" };
+const IMPORT_REQUEST = "Create the complete character from its imported data.";
+const GENERATION_NOTES: Partial<Record<AuthoringJobView["status"], string>> = {
+  queued: "Generating the character. This can take a minute or two.",
+  running: "Generating the character. This can take a minute or two.",
+  awaiting_review: "The character is ready. Choose Review available results above.",
+  recoverable: "The character could not be generated. Retry or cancel the proposal above.",
+  failed: "The character could not be generated. Generate again to retry."
+};
 const STORY_FIELDS = [
   ["role", "Role"], ["background", "Background"], ["personality", "Personality"], ["motivations", "Motivations"],
   ["goals", "Goals"], ["fearsAndConflicts", "Fears and conflicts"], ["keyRelationships", "Key relationships"],
@@ -96,7 +106,7 @@ function candidateMethod(session: ReturnType<CharacterWorkspaceSessionStore["loa
   return metadata.generationApplied === true || metadata.method === "ai" ||
     typeof metadata.provider === "string" || typeof metadata.model === "string"
     ? "ai"
-    : "manual";
+    : isImportedWorldCharacter(session.candidate) ? "import" : "manual";
 }
 
 function workspaceMarkup(returnPath: string): string {
@@ -178,14 +188,19 @@ export function mountCharacterWorkspacePage(
     method: candidateMethod(activeSession) ?? activeSession.method ?? "ai",
     ...(activeSession.preset ? { preset: activeSession.preset } : {})
   });
-  let prompt = "";
+  const imported = activeSession.candidate !== null && isImportedWorldCharacter(activeSession.candidate);
+  const openedCandidate = JSON.stringify(state.candidate);
+  let prompt = "", generationNote = "", generating = false;
+  // A second request while a saved proposal is running would pay for another character.
+  const canGenerate = () => !generating && (state.method === "import" || Boolean(prompt.trim()));
+  const generationFailed = () => `Character generation failed. ${state.method === "import" ? "Try again." : "Review the prompt and retry."}`;
   const concept = mountPromptField(document, {
     title: "Character concept", help: "Describe this character's role, personality, history, and visual identity.", placeholder: "Describe your character",
     onInput(value) {
       if (disposed) return;
       prompt = value;
       const generate = canvas.querySelector<ButtonControl>('[data-action="generate-character"]');
-      if (generate) generate.disabled = generationController !== null || !prompt.trim();
+      if (generate) generate.disabled = generationController !== null || !canGenerate();
       markDirty();
     },
     read: () => readClipboard(), write: (value) => writeClipboard(value)
@@ -236,6 +251,7 @@ export function mountCharacterWorkspacePage(
   function detachProposal() {
     durableSession?.dispose();
     durableSession = null;
+    renderGenerationNote();
     required<HTMLElement>(resumePanel, "[data-character-job-controls]").replaceChildren();
     required<HTMLElement>(resumePanel, "[data-character-comparison]").replaceChildren();
     durableStatus("");
@@ -258,8 +274,26 @@ export function mountCharacterWorkspacePage(
   function durableStatus(message: string): void {
     if (!disposed) required<HTMLElement>(resumePanel, "[data-authoring-status]").textContent = message;
   }
+  // The saved proposal is shown above the method, so the place of the button says how far it is too.
+  function renderGenerationNote(): void {
+    const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
+    const job = durableSession?.state();
+    const note = !job || job.unavailable ? "" : GENERATION_NOTES[job.job.status] ?? "";
+    // The same note is not written again: it would be read aloud at every poll, and could hide a newer failure.
+    if (status && (note !== generationNote || !status.textContent)) {
+      status.setAttribute("role", "status");
+      status.textContent = note;
+    }
+    generationNote = note;
+    const running = Boolean(job && !job.unavailable && ["queued", "running", "cancel_requested"].includes(job.job.status));
+    if (running === generating) return;
+    generating = running;
+    const generate = canvas.querySelector<ButtonControl>('[data-action="generate-character"]');
+    if (generate) generate.disabled = generationController !== null || !canGenerate();
+  }
   function renderDurable(): void {
     if (disposed || !durableSession) return;
+    renderGenerationNote();
     const snapshot = durableSession.state();
     durableStatus(snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}`);
     const controls = required<HTMLElement>(resumePanel, "[data-character-job-controls]");
@@ -288,7 +322,7 @@ export function mountCharacterWorkspacePage(
     durableSession?.dispose();
     durableSession = createAuthoringJobSession({ job, loadAuthoringJob: authoringApi!.loadAuthoringJob, saveReview: authoringApi!.saveAuthoringReview, retryStage: authoringApi!.retryAuthoringStage, cancel: authoringApi!.cancelAuthoringJob, isHidden: () => document.hidden, onChange: renderDurable });
     if (candidateEdited) { durableSession.edit(state.candidate); durableSession.receive(job); }
-    prompt = job.request?.prompt ?? prompt;
+    if (!job.request?.completeImport) prompt = job.request?.prompt ?? prompt;
     if (pageView.location?.href) { const url = new URL(pageView.location.href); url.searchParams.set("authoringJob", job.id); pageView.history.replaceState(null, "", `${url.pathname}${url.search}`); }
     resumePanel.hidden = false; durableSession.startPolling(); renderDurable();
     if (refinePanel) render();
@@ -366,38 +400,53 @@ export function mountCharacterWorkspacePage(
   }
 
   function renderMethod(): void {
-    canvas.innerHTML = `<div class="character-stage character-method-stage"><header><h2>${activeSession.mode === "edit" ? "Regenerate with AI" : "Start with a character idea"}</h2><p>${activeSession.mode === "edit" ? "Describe changes and generate a replacement draft for review, or return to Review." : "Describe your character and generate an editable draft, or choose Manual to write it yourself."}</p></header>
+    const [title, introduction] = imported
+      ? ["Complete this imported character", "Generate every section from the imported data, describe your own changes, or return to Review."]
+      : activeSession.mode === "edit"
+        ? ["Regenerate with AI", "Describe changes and generate a replacement draft for review, or return to Review."]
+        : ["Start with a character idea", "Describe your character and generate an editable draft, or choose Manual to write it yourself."];
+    canvas.innerHTML = `<div class="character-stage character-method-stage"><header><h2>${title}</h2><p>${introduction}</p></header>
       <div data-method-choice></div>
-      <section class="character-prompt-authoring" data-character-ai-prompt hidden><div data-character-generation-status role="status" aria-live="polite"></div><div class="character-generation-actions"></div></section>
+      <section class="character-prompt-authoring" data-character-ai-prompt hidden><p data-character-import hidden>The imported text, statistics, and trackers are sent with this world's details. Imported facts, statistics, and trackers are kept, and the empty identity, story, and appearance fields are filled in. You review the result before it changes the world draft.</p><div data-character-generation-status role="status" aria-live="polite"></div><div class="character-generation-actions"></div></section>
       <div data-character-manual hidden><p>Start with a name and one story detail. Appearance and mechanics are optional.</p></div></div>`;
     const aiSection = required<HTMLElement>(canvas, "[data-character-ai-prompt]");
     const manual = required<HTMLElement>(canvas, "[data-character-manual]");
+    const importNote = required<HTMLElement>(canvas, "[data-character-import]");
     const generate = button("generate-character", "Generate character", "primary"), cancel = button("cancel-character-generation", "Cancel generation");
     cancel.hidden = true;
     concept.value = prompt;
     aiSection.prepend(concept.element);
     required<HTMLElement>(aiSection, ".character-generation-actions").append(generate, cancel);
-    const method = createRadioGroup(document, "Character method", [{ value: "manual", label: "Manual" }, { value: "ai", label: "AI-assisted" }], state.method ?? "");
+    function showMethod(): void {
+      const fromImport = state.method === "import";
+      aiSection.hidden = state.method !== "ai" && !fromImport;
+      importNote.hidden = !fromImport;
+      concept.close();
+      concept.element.hidden = fromImport;
+      manual.hidden = state.method !== "manual";
+      generate.textContent = fromImport ? "Generate complete character" : "Generate character";
+      generate.disabled = !canGenerate();
+    }
+    const method = createRadioGroup(document, "Character method", (imported ? ["import", "manual", "ai"] as const : ["manual", "ai"] as const)
+      .map(value => ({ value, label: value === "import" ? "Use imported data" : METHOD_LABELS[value] })), state.method ?? "");
     method.setAttribute("name", "characterMethod");
     method.addEventListener("change", () => {
-      if (disposed || (method.value !== "manual" && method.value !== "ai")) return;
+      const chosen = method.value;
+      if (disposed || (chosen !== "manual" && chosen !== "ai" && !(imported && chosen === "import"))) return;
       const wasGenerating = generationController !== null;
       stopGeneration();
       if (wasGenerating) {
         required<HTMLElement>(canvas, "[data-character-generation-status]").textContent = "Character generation cancelled because the creation method changed.";
         restoreGenerationActions();
       }
-      state = { ...state, method: method.value };
+      state = { ...state, method: chosen };
       markDirty();
-      aiSection.hidden = state.method !== "ai";
-      manual.hidden = state.method !== "manual";
-      generate.disabled = !prompt.trim();
+      showMethod();
       if (!canvas.querySelector(".stage-actions")) canvas.append(actions());
     });
     required<HTMLElement>(canvas, "[data-method-choice]").append(method);
-    aiSection.hidden = state.method !== "ai";
-    manual.hidden = state.method !== "manual";
-    generate.disabled = !prompt.trim();
+    showMethod();
+    if (durableSession) renderGenerationNote();
     if (state.method !== null) canvas.append(actions());
   }
 
@@ -549,7 +598,7 @@ export function mountCharacterWorkspacePage(
     const stage = document.createElement("div"); stage.className = "character-stage";
     stage.innerHTML = `<header><h2>Mechanics</h2><p>Statistics and trackers are optional. You can review your character without adding them.</p></header><div class="character-mechanics"><section><h3>Statistics</h3><p class="character-field-error" role="alert" data-mechanics-error="candidate.rpgStats"></p><div data-mechanics-table="rpgStats"></div></section><section><h3>Trackers</h3><p class="character-field-error" role="alert" data-mechanics-error="candidate.defaultTriggers"></p><div data-mechanics-table="defaultTriggers"></div></section></div>`;
     canvas.replaceChildren(stage, actions());
-    for (const [collection, kind] of [["rpgStats", "stat"], ["defaultTriggers", "trigger"]] as const) {
+    for (const [collection, kind] of [["rpgStats", "stat"], ["defaultTriggers", "tracker"]] as const) {
       const host = required<HTMLElement>(stage, `[data-mechanics-table="${collection}"]`);
       renderMechanicsTable(host, { kind, items: state.candidate[collection], max: MAX_CHARACTER_MECHANICS_ITEMS, onChange: (items) => fieldChanged([collection], items) });
     }
@@ -557,7 +606,7 @@ export function mountCharacterWorkspacePage(
 
   function renderReview(): void {
     const review = characterReview(state);
-    const provenance = review.provenance === "ai" ? "AI-assisted" : "Manual";
+    const provenance = METHOD_LABELS[review.provenance ?? "manual"];
     const plural = (count: number, singular: string) => `${count} ${singular}${count === 1 ? "" : "s"}`;
     const stage = document.createElement("div");
     stage.className = "character-stage character-review";
@@ -642,7 +691,7 @@ export function mountCharacterWorkspacePage(
     reviewSection("Appearance", "appearance", [...APPEARANCE_FIELDS.map(([name, label]) => [label, state.candidate.profile?.appearance[name]] as const), ["Distinguishing features", state.candidate.profile?.appearance.distinguishingFeatures]]);
     if (state.candidate.campaignUse !== "supporting") reviewSection("Mechanics", "mechanics", [
       ...state.candidate.rpgStats.map(item => { const fields = structuredFieldsFor("stat", item); return [`Statistic: ${fields.name || "Unnamed"}`, [fields.value, fields.note].filter(value => value !== undefined && value !== "").join(" · ") || "No value or note added."] as const; }),
-      ...state.candidate.defaultTriggers.map(item => { const fields = structuredFieldsFor("trigger", item); return [`Tracker: ${fields.name || "Unnamed"}`, [fields.condition, fields.effect].filter(Boolean).join(" → ") || "No condition or effect added."] as const; })
+      ...state.candidate.defaultTriggers.map(item => { const fields = structuredFieldsFor("tracker", item); return [`Tracker: ${fields.name || "Unnamed"}`, [fields.value, fields.rules].filter(value => value !== undefined && value !== "").join("\n") || "No starting value or update rules added."] as const; })
     ]);
     if (state.candidate.characterText.trim()) {
       const source = document.createElement("details"); const label = document.createElement("summary"); label.textContent = "Retained guidance (source only)";
@@ -705,7 +754,7 @@ export function mountCharacterWorkspacePage(
   function restoreGenerationActions(): void {
     const generate = canvas.querySelector<ButtonControl>('[data-action="generate-character"]');
     const cancel = canvas.querySelector<ButtonControl>('[data-action="cancel-character-generation"]');
-    if (generate) generate.disabled = !prompt.trim();
+    if (generate) generate.disabled = !canGenerate();
     if (cancel) cancel.hidden = true;
   }
 
@@ -733,7 +782,7 @@ export function mountCharacterWorkspacePage(
     if (completionTimer !== null) clearTimeout(completionTimer);
     completionTimer = null;
     const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
-    if (status) status.textContent = "Character generation failed. Review the prompt and retry.";
+    if (status) status.textContent = generationFailed();
     restoreGenerationActions();
   }
 
@@ -779,7 +828,7 @@ export function mountCharacterWorkspacePage(
   }
 
   function startGeneration(): void {
-    if (!prompt.trim() || generationController !== null) return;
+    if (!canGenerate() || generationController !== null) return;
     stopGeneration();
     const sequence = generationSequence;
     const controller = new AbortController(); generationController = controller;
@@ -787,20 +836,21 @@ export function mountCharacterWorkspacePage(
     const generate = required<ButtonControl>(canvas, '[data-action="generate-character"]');
     const cancel = required<ButtonControl>(canvas, '[data-action="cancel-character-generation"]');
     generate.disabled = true; cancel.hidden = false;
-    const submittedPrompt = prompt, polling = new AbortController();
+    const completeImport = state.method === "import" ? { completeImport: true as const } : {};
+    const submittedPrompt = completeImport.completeImport ? IMPORT_REQUEST : prompt, polling = new AbortController();
     controller.signal.addEventListener("abort", () => polling.abort());
     void (async () => {
       if (state.candidate.campaignUse !== "supporting" && authoringApi && await durableCapability()) {
         if (disposed || controller.signal.aborted) return null;
         const target = activeSession.origin === "world-creation" ? { kind: "new_world" as const } : { kind: "world_draft" as const, worldId: decodeURIComponent(new URL(activeSession.parentRoute, "https://local.invalid").pathname.split("/").at(-1)!), expectedRevision: activeSession.expectedWorldRevision!, ...(activeSession.mode === "edit" ? { characterId: activeSession.candidate!.id } : {}) };
-        if (!pendingSubmission || pendingSubmission.prompt !== submittedPrompt) pendingSubmission = { kind: "character", idempotencyKey: crypto.randomUUID(), target, prompt: submittedPrompt, content: worldContentSchema.parse(activeSession.worldContext), ...(activeSession.mode === "edit" ? { characterId: activeSession.candidate!.id } : {}) };
+        if (!pendingSubmission || pendingSubmission.prompt !== submittedPrompt || pendingSubmission.completeImport !== completeImport.completeImport) pendingSubmission = { kind: "character", idempotencyKey: crypto.randomUUID(), target, prompt: submittedPrompt, content: worldContentSchema.parse(activeSession.worldContext), ...(activeSession.mode === "edit" ? { characterId: activeSession.candidate!.id } : {}), ...completeImport };
         const job = await authoringApi.submitAuthoringJob(pendingSubmission, controller.signal);
         if (disposed || controller.signal.aborted) return null;
         pendingSubmission = null; beginDurable(job); return null;
       }
       if (disposed || controller.signal.aborted) return null;
       poll(progressKey, sequence, polling.signal);
-      return generatePreview({ content: activeSession.worldContext, prompt: submittedPrompt, campaignUse: state.candidate.campaignUse, ...(activeSession.mode === "edit" ? { characterId: state.candidate.id } : {}), progressKey }, controller.signal);
+      return generatePreview({ content: activeSession.worldContext, prompt: submittedPrompt, ...(completeImport.completeImport ? completeImport : { campaignUse: state.candidate.campaignUse }), ...(activeSession.mode === "edit" ? { characterId: state.candidate.id } : {}), progressKey }, controller.signal);
     })()
       .then(async (preview) => {
         if (!preview) return;
@@ -811,7 +861,8 @@ export function mountCharacterWorkspacePage(
         if (pollTimer !== null) clearTimeout(pollTimer);
         if (completionTimer !== null) clearTimeout(completionTimer);
         pollTimer = completionTimer = null;
-        if (candidateDirty && !await confirmReplacement()) {
+        // Completing an import keeps its facts, so only what changed in this workspace needs the question.
+        if ((completeImport.completeImport ? JSON.stringify(state.candidate) !== openedCandidate : candidateDirty) && !await confirmReplacement()) {
           const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
           if (status) status.textContent = "The generated character was not used. What you entered is unchanged.";
           return;
@@ -838,7 +889,7 @@ export function mountCharacterWorkspacePage(
           status.append(setup, ", then try again.");
         } else if (error instanceof CharacterWorkspaceApiError && error.authoringFailure) {
           status.textContent = authoringFailureText(error.authoringFailure);
-        } else status.textContent = "Character generation failed. Review the prompt and retry.";
+        } else status.textContent = generationFailed();
         // A delayed progress response must not replace the more useful preview failure.
         stopGeneration();
         restoreGenerationActions();
@@ -850,7 +901,7 @@ export function mountCharacterWorkspacePage(
         pollTimer = null;
         if (completionTimer !== null) clearTimeout(completionTimer);
         completionTimer = null;
-        if (canvas.contains(generate)) { generate.disabled = !prompt.trim(); cancel.hidden = true; }
+        if (canvas.contains(generate)) { generate.disabled = !canGenerate(); cancel.hidden = true; }
       });
   }
 

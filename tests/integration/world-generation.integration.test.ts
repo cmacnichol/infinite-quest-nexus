@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { completeProfile } from "../helpers/complete-profile.js";
 import {
   createDatabasePool,
   initialOwnerId,
@@ -58,20 +59,7 @@ type GeneratedCharacterRequestInput = {
 };
 
 function profile(role: string) {
-  return {
-    story: {
-      role,
-      background: `${role} background.`,
-      personality: "Curious and steady.",
-      motivations: "Protect the expedition.",
-      goals: "Reveal the citadel's secret.",
-      fearsAndConflicts: "Fears the crushing dark.",
-      keyRelationships: "Trusts the other explorers.",
-      narrativeHooks: "Carries a fragment of the old map.",
-      voiceAndMannerisms: "Speaks in short, careful sentences.",
-      otherGuidance: ""
-    }
-  };
+  return completeProfile({ story: { role, background: `${role} background.`, goals: "Reveal the citadel's secret." } });
 }
 
 function character(name: string, includeProfile: boolean, privateMarker = "", id?: string) {

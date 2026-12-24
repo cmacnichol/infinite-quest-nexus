@@ -44,6 +44,8 @@ export interface CharacterGenerationPreviewRequest {
   content: EditableWorldDraft;
   prompt: string;
   characterId?: string;
+  /** Builds the complete character from what an import stored for `characterId`. */
+  completeImport?: true;
   progressKey?: string;
 }
 
@@ -89,6 +91,7 @@ export async function generateCharacterPreview(request: CharacterGenerationPrevi
       content, prompt: request.prompt,
       ...(request.campaignUse === "supporting" ? { campaignUse: request.campaignUse } : {}),
       ...(request.characterId === undefined ? {} : { characterId: request.characterId }),
+      ...(request.completeImport ? { completeImport: request.completeImport } : {}),
       ...(request.progressKey === undefined ? {} : { progressKey: request.progressKey })
     }, signal);
     return { character: stripProhibitedRootKeys(result.character as Record<string, unknown>) as typeof result.character };
