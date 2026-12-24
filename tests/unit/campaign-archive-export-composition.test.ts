@@ -79,17 +79,19 @@ describe("campaign archive policy projection", () => {
       .toMatchObject({ characterTracking: "track_and_use", autoFleshOutNewCharacters: true, autoPhotoNewCharacters: true });
     for (const key of ["characterTracking", "autoFleshOutNewCharacters", "autoPhotoNewCharacters"]) {
       expect(Object.hasOwn(settingsOf(snapshot.campaign), key)).toBe(false);
-      expect(Object.hasOwn(settingsOf({ ...snapshot.campaign, character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: false }), key)).toBe(false);
+      expect(Object.hasOwn(settingsOf({ ...snapshot.campaign, character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: true }), key)).toBe(false);
     }
     // Any single non-default value writes all three keys.
-    expect(settingsOf({ ...snapshot.campaign, auto_photo_new_characters: true }))
-      .toMatchObject({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: true });
+    expect(settingsOf({ ...snapshot.campaign, auto_photo_new_characters: false }))
+      .toMatchObject({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false });
+    expect(settingsOf({ ...snapshot.campaign, character_tracking: "track" }))
+      .toMatchObject({ characterTracking: "track", autoFleshOutNewCharacters: false, autoPhotoNewCharacters: true });
   });
   it("keeps a campaign without character tracking data at payload v5, byte for byte, and bumps to v6 for each kind of such data", () => {
     const canonical = (source: CampaignArchiveExportSnapshot) => canonicalArchiveJson(campaignArchivePayloads(source).campaign);
     const version = (source: CampaignArchiveExportSnapshot) => (campaignArchivePayloads(source).campaign as unknown as { formatVersion: number }).formatVersion;
     const explicitDefaults: CampaignArchiveExportSnapshot = { ...snapshot,
-      campaign: { ...snapshot.campaign, character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: false },
+      campaign: { ...snapshot.campaign, character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: true },
       turns: snapshot.turns.map(turn => ({ ...turn, pov_character_id: null })) };
     expect(version(snapshot)).toBe(5);
     expect(canonical(explicitDefaults)).toBe(canonical(snapshot));
@@ -98,7 +100,7 @@ describe("campaign archive policy projection", () => {
       assetId: "77777777-7777-4777-8777-777777777777", source: "library", setAt: "2026-11-30T00:00:00.000000Z" }] } })).toBe(6);
     expect(version({ ...snapshot, campaign: { ...snapshot.campaign, character_tracking: "off" } })).toBe(6);
     expect(version({ ...snapshot, campaign: { ...snapshot.campaign, auto_flesh_out_new_characters: true } })).toBe(6);
-    expect(version({ ...snapshot, campaign: { ...snapshot.campaign, auto_photo_new_characters: true } })).toBe(6);
+    expect(version({ ...snapshot, campaign: { ...snapshot.campaign, auto_photo_new_characters: false } })).toBe(6);
   });
   it("writes the matching settings and payload v7 only when one is non-default", () => {
     const exported = (campaign: CampaignArchiveExportSnapshot["campaign"]) =>

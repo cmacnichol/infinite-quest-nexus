@@ -67,14 +67,14 @@ describe("runtime security configuration", () => {
     process.env.COMPOSE_APP_BIND_ADDRESS = "0.0.0.0";
     expect(loadRuntimeConfig().instanceSettingsAccessMode).toBe("protected");
   });
-  it("defaults cast editing, discovery, context and presets on and history scan off", () => {
+  it("defaults cast editing, discovery, context, presets and reading earlier turns on", () => {
     minimumEnvironment();
     expect(loadRuntimeConfig()).toMatchObject({
       castEditingEnabled: true,
       castDiscoveryEnabled: true,
       castContextEnabled: true,
       castPresetsEnabled: true,
-      castBackfillEnabled: false,
+      castBackfillEnabled: true,
       historyCoverageEnabled: true
     });
   });
@@ -91,9 +91,12 @@ describe("runtime security configuration", () => {
   it("an explicit CAST_DISCOVERY_ENABLED=false still turns discovery and dependent context off", () => {
     minimumEnvironment();
     process.env.CAST_DISCOVERY_ENABLED = "false";
-    expect(loadRuntimeConfig()).toMatchObject({ castEditingEnabled: true, castDiscoveryEnabled: false, castContextEnabled: false });
+    expect(loadRuntimeConfig()).toMatchObject({ castEditingEnabled: true, castDiscoveryEnabled: false, castContextEnabled: false, castBackfillEnabled: false });
+    delete process.env.CAST_DISCOVERY_ENABLED;
+    process.env.CAST_BACKFILL_ENABLED = "false";
+    expect(loadRuntimeConfig()).toMatchObject({ castDiscoveryEnabled: true, castBackfillEnabled: false });
   });
-  it("requires discovery and editing before opting into cast context and history scans", () => {
+  it("requires discovery and editing for cast context and history scans", () => {
     minimumEnvironment();
     process.env.CAST_EDITING_ENABLED = "false";
     expect(loadRuntimeConfig()).toMatchObject({ castContextEnabled: false, castBackfillEnabled: false, historyCoverageEnabled: true });

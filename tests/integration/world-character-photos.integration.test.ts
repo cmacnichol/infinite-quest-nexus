@@ -133,6 +133,7 @@ integration("World character photos", () => {
     const preview = await c.repository.fromWorldPreview!(c.scope, { characterId: "joss" });
     await c.repository.fromWorld!(c.scope, { characterId: "joss", expectedWorldVersionId: version, previewFingerprint: preview.previewFingerprint, expectedCastRevision: preview.castRevision, expectedBoundary: preview.boundary, idempotencyKey: randomUUID() });
     expect((await c.photos()).Joss).toEqual({ assetId: joss, source: "library" });
+    expect((await pool.query("SELECT id FROM image_jobs WHERE campaign_id=$1", [c.scope.campaignId])).rows).toEqual([]);
 
     await w.choose("ilya", later); await w.publish();
     expect((await c.photos()).Ilya).toEqual({ assetId: ilya, source: "library" });
@@ -143,6 +144,17 @@ integration("World character photos", () => {
     expect((await w.app.inject({ method: "DELETE", url: `/api/v1/campaigns/${c.scope.campaignId}/cast/${id}/photo`, payload: { expectedAssetId: ilya } })).statusCode).toBe(200);
     expect((await c.photos()).Ilya).toBeUndefined();
     expect((await w.photos()).ilya).toBe(later);
+  });
+
+  it("starts a portrait for each character of a new campaign that the world has no photo for", async () => {
+    const w = await world(), ilya = await asset(); await w.choose("ilya", ilya);
+    const version = await w.publish(), c = await campaign(version, ["ilya", "joss"]);
+    const wanted = async (campaignId: string) => (await pool.query("SELECT prompt,portrait_request_key FROM image_jobs WHERE campaign_id=$1 ORDER BY prompt", [campaignId])).rows;
+    expect(await wanted(c.scope.campaignId)).toEqual(["Hero", "Joss"].map(name => ({ prompt: expect.stringMatching(new RegExp(`of ${name}:[\\s\\S]*Eyes: ${name}-eyes`)), portrait_request_key: null })));
+    expect(await c.photos()).toMatchObject({ Ilya: { assetId: ilya } });
+    // A Starting Character that has only free text gets one from that text.
+    await pool.query("UPDATE world_drafts SET content=content #- '{playableCharacters,0,profile}' WHERE world_id=$1", [w.worldId]);
+    const text = await campaign(await w.publish()); expect(await wanted(text.scope.campaignId)).toEqual([{ prompt: expect.stringContaining("Description: Hero is here."), portrait_request_key: null }]);
   });
 
   it("takes a campaign character's photo along to the world draft", async () => {
@@ -200,7 +212,9 @@ integration("World character photos", () => {
 
     it("carries photos from every writer into a branch, a transfer and both archives, also for another user", async () => {
       const w = await world(uploads), hero = await asset(); await w.choose("hero", hero);
-      const version = await w.publish(), c = await campaign(version), base = `/api/v1/campaigns/${c.scope.campaignId}/cast`;
+      const version = await w.publish(), c = await campaign(version);
+      await pool.query("UPDATE campaigns SET auto_photo_new_characters=false WHERE id=$1", [c.scope.campaignId]);
+      const base = `/api/v1/campaigns/${c.scope.campaignId}/cast`;
       const add = async (name: string) => { const { revision, boundary } = await c.repository.current(c.scope);
         return (await c.repository.create(c.scope, { expectedCastRevision: revision, expectedBoundary: boundary, idempotencyKey: randomUUID(), name, aliases: [], profile: { "appearance.eyes": "grey" } })).character.id; };
       const uploaded = await add("Uploaded"), generated = await add("Generated"), library = await add("Library"), picture = await asset();

@@ -216,7 +216,7 @@ async function resolvePlanInputs(input: Omit<ResolveTextExecutionPlansInput, "op
   const providerPolicy = selection.kind === "openrouter_preset" ? config.provider ?? {} : {};
   const sharedMaxOutputTokens = Math.min(...ids.map((modelId) => outputLimit(requestedParameters, profile.maxOutputTokens, byId.get(modelId)?.maxOutputTokens)));
   if (selection.kind === "model" && contextWindowTokens <= sharedMaxOutputTokens) {
-    throw new Error("The direct model context limit must leave room for input after reserving output.");
+    throw Object.assign(new Error("The direct model context limit must leave room for input after reserving output."), { code: "context_window_too_small" });
   }
   const candidates = ids.map((modelId) => freeze({
     modelId,

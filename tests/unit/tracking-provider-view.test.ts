@@ -18,15 +18,27 @@ describe("Tracking provider select", () => {
   it("treats a profile without a role as a text profile", () => {
     expect(trackingProviderView([{ id: "g", name: "Older", providerType: "openrouter" }], null).options.map(option => option.value)).toEqual(["", "g"]);
   });
-  it("keeps native profiles selectable and warns about missing or expired verification, including inheritance", () => {
+  it("keeps native profiles selectable and does not ask for a check that the server makes by itself", () => {
     const native = { id: "native", name: "Native", providerType: "openai", defaultModel: "model" };
     expect(trackingProviderView([native], native.id).options).toContainEqual({ value: native.id, label: native.name, disabled: false });
-    expect(trackingProviderView([native], native.id).warning).toContain("Verify character tracking");
-    const expired = { ...native, responseFormatCapability: { model: "model",
-      operations: [{ operation: "cast_discovery", streaming: false, status: "unknown", reason: "expired" }] } };
-    expect(trackingProviderView([expired], null, native.id).warning).toContain("expired");
-    expect(trackingProviderView([{ ...expired, isDefault: true }], null).warning).toContain("expired");
-    expect(trackingProviderView([native, ...providers], "a", native.id).warning).toBeNull();
+    const unverified = { responseFormatCapability: { model: "model", operations: [{ operation: "cast_discovery", streaming: false, status: "unknown", reason: "unverified" }] } };
+    for (const providerType of ["openai", "openai_compatible"]) {
+      expect(trackingProviderView([{ ...native, providerType }], native.id).warning).toBeNull();
+      expect(trackingProviderView([{ ...native, ...unverified, providerType }], native.id).warning).toBeNull();
+    }
+  });
+  it("warns about an OpenRouter model that the server cannot check by itself, including inheritance", () => {
+    const routed = { id: "routed", name: "Routed", providerType: "openrouter", defaultModel: "model" };
+    const capability = (status: string, reason: string | null, expiresAt?: string) => ({ ...routed, responseFormatCapability: { model: "model",
+      operations: [{ operation: "cast_discovery", streaming: false, status, reason, expiresAt }] } });
+    // An older server and a preset say nothing about it.
+    expect(trackingProviderView([routed], routed.id).warning).toBeNull();
+    expect(trackingProviderView([capability("unknown", "unverified")], routed.id).warning).toMatch(/^Tracking is unverified\. .*OpenRouter preset/u);
+    expect(trackingProviderView([capability("unknown", "expired")], null, routed.id).warning).toContain("expired");
+    expect(trackingProviderView([{ ...capability("unknown", "expired"), isDefault: true }], null).warning).toContain("expired");
+    expect(trackingProviderView([capability("verified", null, "2026-01-01T00:00:00.000Z")], routed.id).warning).toBeNull();
+    expect(trackingProviderView([capability("verified", null, "2026-01-01T00:00:00.000Z")], routed.id, null, () => false).warning).toContain("expired");
+    expect(trackingProviderView([capability("unknown", "expired"), ...providers], "a", routed.id).warning).toBeNull();
   });
   it("selects the saved provider", () => expect(trackingProviderView(providers, "b")).toMatchObject({ value: "b", warning: null }));
   it.each([["e", "Off (unavailable)"], ["c", "LM Studio (unavailable)"], ["d", "Pictures (unavailable)"], ["zz", "Unknown provider (unavailable)"]])(

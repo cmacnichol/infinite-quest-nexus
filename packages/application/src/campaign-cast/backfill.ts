@@ -1,11 +1,15 @@
 import { castBackfillRequestSchema, type CastBackfillRequest, type CastBoundary } from "@infinite-quest/contracts";
-import type { CastScope, CastBackfillPreview, CastBackfillProgress, CastBackfillResume, CastBackfillRetry, CastBackfillRetryAll } from "@infinite-quest/contracts";
+import type { CastAutomaticScan, CastScope, CastBackfillPreview, CastBackfillProgress, CastBackfillResume, CastBackfillRetry, CastBackfillRetryAll } from "@infinite-quest/contracts";
 
 export interface CastBackfillApplication {
   enabled: boolean;
   preview(scope: CastScope, request: CastBackfillRequest): Promise<CastBackfillPreview>;
   start(scope: CastScope, request: CastBackfillRequest): Promise<CastBackfillProgress>;
   latest(scope: CastScope): Promise<CastBackfillProgress | null>;
+  /** How the scan that starts by itself stands. */
+  automatic(scope: CastScope): Promise<CastAutomaticScan>;
+  /** Asks for the scan of every earlier turn that was not read. The worker starts it. */
+  requestAutomatic(scope: CastScope): Promise<CastAutomaticScan>;
   get(scope: CastScope, id: string): Promise<CastBackfillProgress>;
   /** `options` is for resume only. */
   control(scope: CastScope, id: string, action: "pause" | "resume" | "cancel", options?: CastBackfillResume): Promise<CastBackfillProgress>;

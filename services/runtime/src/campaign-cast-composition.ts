@@ -12,6 +12,8 @@ import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-p
 import { logger } from "../../../packages/logger/src/index.js";
 import { createCastBackfillRepository } from "../../../packages/database/src/campaign-cast-backfill-repository.js";
 import { createApiCastBackfillApplication } from "./campaign-cast-backfill-composition.js";
+import { createCastAutoScanRepository } from "../../../packages/database/src/campaign-cast-auto-scan-repository.js";
+import { castTrackingLogFields, castTrackingUnavailable, withLease } from "./cast-model-verification.js";
 import { createCastFleshOut } from "./cast-flesh-out.js";
 import { createSceneSuggestions } from "./cast-scene-suggestions.js";
 
@@ -44,28 +46,70 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
           if (!campaign) throw new CampaignCastError("cast_not_found");
           provider = await resolveInheritedTrackingExecution(providers, scope.ownerUserId, campaign.text_provider_profile_id);
         }
-        execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider });
-      } catch { throw new CampaignCastError("cast_discovery_unavailable"); }
+        execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider, modelCheck: "recheck" });
+      } catch (error) {
+        if (error instanceof CampaignCastError && error.code === "cast_not_found") throw error;
+        const unavailable = castTrackingUnavailable(error);
+        logger.warn({ event: "cast_retry_unavailable", campaignId: scope.campaignId, ...castTrackingLogFields(unavailable) });
+        throw unavailable;
+      }
       // Recheck all guards after metadata I/O, including races with corrections and other retries.
       return jobs.retryFailed(scope, id, request, execution);
     }
   }, createApiCastBackfillApplication(pool, config, providers), { ...createCastFleshOut(repository, providers), sceneSuggestions: createSceneSuggestions(repository, providers) });
 }
 
+type AutomaticScanProviders = Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "prepareCastDiscoveryExecution" | "resolveCastTrackingExecution">;
+const AUTOMATIC_SCAN_LEASE_SECONDS = 60;
+/** An idle worker looks for unread turns this often. */
+const AUTOMATIC_SCAN_LOOK_MS = 10_000;
+
+/** Starts the scan of turns nobody read, for one campaign at a time. Checks the model first when nobody has checked it yet. */
+export function createAutomaticScanStarter(repository: ReturnType<typeof createCastAutoScanRepository>, pool: DatabasePool, providers: AutomaticScanProviders, now: () => number = Date.now) {
+  let nextLook = 0;
+  return async (): Promise<boolean> => {
+    if (now() < nextLook || !providers.prepareCastDiscoveryExecution) return false;
+    const claim = await repository.claim(AUTOMATIC_SCAN_LEASE_SECONDS);
+    if (!claim) { nextLook = now() + AUTOMATIC_SCAN_LOOK_MS; return false; }
+    const { scope } = claim;
+    try {
+      const execution = await withLease(() => repository.renew(claim, AUTOMATIC_SCAN_LEASE_SECONDS), async () => {
+        const provider = await providers.resolveCastTrackingExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId })
+          ?? await resolveInheritedTrackingExecution(providers, scope.ownerUserId,
+            (await pool.query("SELECT text_provider_profile_id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0]?.text_provider_profile_id ?? null);
+        return providers.prepareCastDiscoveryExecution!({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider, modelCheck: claim.asked ? "recheck" : "check" });
+      });
+      if (await repository.start(claim, execution)) logger.info({ event: "cast_automatic_scan_started", campaignId: scope.campaignId });
+    } catch (error) {
+      const unavailable = castTrackingUnavailable(error);
+      // A reason that lasts is logged once, not on every attempt.
+      if (await repository.block(claim, unavailable.problem)) logger.warn({ event: "cast_automatic_scan_blocked", campaignId: scope.campaignId, ...castTrackingLogFields(unavailable) });
+    }
+    return true;
+  };
+}
+
 export function createWorkerCampaignCastApplication(pool: DatabasePool, config: Pick<RuntimeConfig, "castPresetsEnabled" | "castDiscoveryEnabled" | "castBackfillEnabled" | "castAutoMatchEnabled" | "castContextEnabled" | "storyMemoryCapability">,
-  executor: PreparedAuthoringTextExecutor): CastDiscoveryWorkerApplication {
+  executor: PreparedAuthoringTextExecutor,
+  /** Absent: earlier turns are read only when a player starts a scan. */
+  providers?: AutomaticScanProviders): CastDiscoveryWorkerApplication {
   const repository = createCastDiscoveryJobRepository(pool, () => config.castDiscoveryEnabled === true, () => config.castBackfillEnabled === true, () => config.castPresetsEnabled === true);
   const extractor = createCastDiscoveryExtractor({ executor,
     readTrackingConcurrency: async (ownerUserId, providerProfileId) => (await pool.query<{ limit: unknown }>(
       "SELECT configuration->'trackingConcurrency' AS limit FROM provider_profiles WHERE id=$1 AND owner_user_id=$2", [providerProfileId, ownerUserId])).rows[0]?.limit ?? null });
   const scans = createCastBackfillRepository(pool, () => config.castDiscoveryEnabled === true && config.castBackfillEnabled === true);
+  const startAutomaticScan = providers ? createAutomaticScanStarter(createCastAutoScanRepository(pool, () => config.castDiscoveryEnabled === true,
+    () => config.castBackfillEnabled === true), pool, providers) : null;
   return { async runNext(workerId) {
     if (config.castDiscoveryEnabled !== true) return false;
     await scans.scheduleNext();
-    const status = await runCastDiscoveryOnce({ workerId, repository, extractor });
+    const status = await runCastDiscoveryOnce({ workerId, repository, extractor, refused: (claim, issues) => logger.warn({ event: "cast_discovery_answer_refused",
+      workerId, jobId: claim.id, campaignId: claim.scope.campaignId, turnNumber: claim.source.turnNumber, claimAttempt: claim.attempt,
+      model: claim.execution.plan.candidates[0]?.modelId, issues }) });
     if (["failed", "checkpoint_failed", "publication_failed"].includes(status)) {
       logger.warn({ event: "cast_discovery_deferred", workerId, status });
     }
+    if (status === "idle" && startAutomaticScan) return startAutomaticScan();
     return status === "complete" || status === "next_chunk";
   } };
 }

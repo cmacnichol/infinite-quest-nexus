@@ -6,7 +6,7 @@ import type { CreateCastCharacter, EditCastCharacter, CastWriteResult, CastDetai
 /** What Flesh out may read about one character. `starting` is the effective profile of the Starting Character, and null for anyone else. */
 export type CastFleshOutContext = { character: import("@infinite-quest/contracts").CastCharacter; boundary: CastBoundary; castRevision: number;
   evidence: import("@infinite-quest/contracts").CastDraftPreviewResponse["evidence"]; observedPaths: string[];
-  starting: { profile: import("@infinite-quest/contracts").CharacterProfile; revision: number } | null;
+  starting: { name: string; profile: import("@infinite-quest/contracts").CharacterProfile; legacyCharacterText: string; revision: number } | null;
   textProviderProfileId: string | null; worldContent: unknown; storyStyle: string; latestScene: string };
 
 /** What scene suggestions may read. `knownNames` holds every name in the campaign and its world, also of ignored and removed characters. */
@@ -57,6 +57,8 @@ export interface CampaignCastWritePort {
 }
 
 export class CampaignCastError extends Error {
+  /** Text a player can act on, where the code alone does not say enough. */
+  readonly explanation: string | undefined = undefined;
   constructor(readonly code: "cast_lifecycle_disabled" | "cast_character_removed" | "cast_character_merged" | "cast_not_found" | "cast_revision_conflict" | "cast_promotion_conflict" | "cast_generation_active"
     | "cast_idempotency_conflict" | "cast_invalid_request" | "cast_editing_disabled" | "cast_starting_character_fixed" | "cast_not_starting_character"
     | "cast_merge_invalid" | "cast_not_seeded" | "cast_invalid_field_class" | "cast_fixed_field_override" | "cast_world_character_unavailable"

@@ -1,4 +1,4 @@
-import { TRACKING_PROVIDER_TYPES } from "@infinite-quest/contracts";
+import { CAST_TRACKING_PROBLEM_COPY, TRACKING_PROVIDER_TYPES } from "@infinite-quest/contracts";
 export { TRACKING_PROVIDER_TYPES };
 
 export const TRACKING_PROVIDER_FIELD_LABEL = "Tracking provider";
@@ -28,14 +28,16 @@ function canTrack(provider: TrackingProviderChoice): boolean {
 function verificationWarning(provider: TrackingProviderChoice | undefined, current: (expiresAt: string) => boolean): string | null {
   if (!provider) return null;
   if (!canTrack(provider)) return TRACKING_PROVIDER_UNAVAILABLE_WARNING;
+  // The server checks these models by itself before it sends the first turn. The Characters page says when a model fails.
+  if (provider.providerType !== "openrouter") return null;
   const capability = provider.responseFormatCapability;
   const row = capability?.model === provider.defaultModel
     ? capability?.operations.find(item => item.operation === "cast_discovery" && !item.streaming) : undefined;
-  if (!row && provider.providerType !== "openai") return null; // Older servers and preset profiles.
-  if (row?.reason === "missing_metadata") return "Preview a scan to check the model’s current tracking support.";
-  if (row?.status === "verified" && typeof row.expiresAt === "string" && current(row.expiresAt)) return null;
-  const reason = row?.reason === "expired" || row?.status === "verified" ? "Tracking verification expired." : "Tracking is unverified.";
-  return reason + " Verify character tracking for this model and profile before scanning.";
+  if (!row) return null; // Older servers and preset profiles.
+  if (row.reason === "missing_metadata") return "Preview a scan to check the model’s current tracking support.";
+  if (row.status === "verified" && typeof row.expiresAt === "string" && current(row.expiresAt)) return null;
+  const reason = row.reason === "expired" || row.status === "verified" ? "Tracking verification expired." : "Tracking is unverified.";
+  return `${reason} ${CAST_TRACKING_PROBLEM_COPY.manual_check_required}`;
 }
 
 /**

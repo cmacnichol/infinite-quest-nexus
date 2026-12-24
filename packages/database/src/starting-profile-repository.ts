@@ -38,7 +38,7 @@ export async function writeStartingCharacterProfile(client: DatabaseClient, scop
   editSource: StartingProfileEditSource, organizerProtocolVersion?: string, requestHash?: string): Promise<{ profileRevision: number; castRevision: number; result?: CastWriteResult | undefined }> {
   const current = await readStartingProfile(client, scope);
   const campaignProfile = campaignCharacterProfileSchema.parse(next), profileRevision = current.revision + 1;
-  const { castRevision, result } = await appendStartingProfileWithClient(client, scope, { profileRevision, campaignProfile, editSource }, requestHash);
+  const { castRevision, result } = await appendStartingProfileWithClient(client, scope, { profileRevision, campaignProfile, editSource }, requestHash, editSource === "world_version_seed");
   await client.query("UPDATE campaigns SET updated_at=now() WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId]);
   await client.query(`INSERT INTO campaign_character_profile_edits(owner_user_id,campaign_id,revision,previous_profile,next_profile,edit_source)
     VALUES($1,$2,$3,$4,$5,$6)`, [scope.ownerUserId, scope.campaignId, profileRevision,

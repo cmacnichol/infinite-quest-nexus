@@ -35,6 +35,8 @@ integration("campaign cast lifecycle", () => {
     story.world.title = `Cast lifecycle ${randomUUID()}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "cast.story", story }));
     const scope = { ownerUserId, campaignId: imported.campaignId };
+    // Without automatic portraits, whose switch needs the newest archive format.
+    await pool.query("UPDATE campaigns SET auto_photo_new_characters=false WHERE id=$1", [imported.campaignId]);
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     return { scope, repo };
   }

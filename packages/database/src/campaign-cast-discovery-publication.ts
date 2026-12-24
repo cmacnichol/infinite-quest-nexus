@@ -1,4 +1,5 @@
 import type { CastAutomation } from "../../domain/src/campaign-cast.js";
+import { isReadingEarlierStory } from "./campaign-cast-auto-photo-repository.js";
 import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut } from "./campaign-cast-flesh-out-repository.js";
 import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
 import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
@@ -229,7 +230,8 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
         mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null })),
       ...automationCommands(characterId, automation)
     ] }, automatic && sourceRanges ? { suppressRetractedFacts: true, attachment: { characterId, basis: identityBasis, sourceRanges } } : { suppressRetractedFacts: true });
-    if (automation?.autoFleshOut) await queueAutomaticFleshOut(client, claim.scope, characterId);
+    // The turns that a scan still reads may tell what the run would otherwise make up. Its end starts what waits here.
+    if (automation?.autoFleshOut && !await isReadingEarlierStory(client, claim.scope)) await queueAutomaticFleshOut(client, claim.scope, characterId);
     observationIds.push(...receipt.observationIds);
     accepted++;
     current = await initializeCastWithClient(client, claim.scope);

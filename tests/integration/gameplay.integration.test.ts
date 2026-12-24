@@ -508,11 +508,11 @@ integration("gameplay: complete Story Engine & Story Player API integration", ()
     // The normalized character defaults (campaignUse, alwaysInContext, startingCastDefault)
     // add 76 bytes to each of the four character records in both payloads.
     // The campaign character settings characterTracking (null), autoFleshOutNewCharacters (false) and
-    // autoPhotoNewCharacters (false) appear in the sync status and in its campaign: 180 bytes in each payload.
+    // autoPhotoNewCharacters (true) appear in the sync status and in its campaign: 178 bytes in each payload.
     // The campaign matching settings characterMatching (null) and nonCharacterRules ([]) appear in the same
     // two places: 96 bytes in each payload.
     // Each turn names its pointOfViewCharacterId (null here): 30 bytes for each of the 50 turns in the initial payload.
-    expect({ initialPayloadBytes, unchangedPayloadBytes }).toEqual({ initialPayloadBytes: 21_858, unchangedPayloadBytes: 4_159 });
+    expect({ initialPayloadBytes, unchangedPayloadBytes }).toEqual({ initialPayloadBytes: 21_856, unchangedPayloadBytes: 4_157 });
     expect(unchangedPayloadBytes).toBeLessThan(initialPayloadBytes);
 
     replies.push({ content: validStory("A replacement changes the current history boundary.") });

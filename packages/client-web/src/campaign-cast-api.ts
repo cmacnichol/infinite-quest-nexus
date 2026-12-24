@@ -22,7 +22,7 @@ import { createNexusHttpClient, type NexusHttpClientOptions } from "./http-clien
 import { validatedRequest } from "./api-client.js";
 import { campaignCharacterPhotos } from "./character-photo-api.js";
 import { readerTurnResponseSchema, readerTurnNumberSchema } from "@infinite-quest/contracts";
-import { castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetryAll, type CastBackfillResume,
+import { castAutomaticScanSchema, castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetryAll, type CastBackfillResume,
   type CastBackfillRequest, type CastBackfillRetry } from "@infinite-quest/contracts";
 import { campaignUpdateSchema, castMatchPageSchema, castMatchQuerySchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
   type CharacterMatchingSetting, type ForgetCastAlias } from "@infinite-quest/contracts";
@@ -108,7 +108,12 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
     },
     scans: {
       latest: (campaignId: string) => http.request({ method: "GET", path: `${pathFor(campaignId)}/scans`,
-        responseSchema: z.object({ scan: castBackfillProgressSchema.nullable(), capabilities: z.object({ castBackfill: z.boolean() }) }) }),
+        responseSchema: z.object({ scan: castBackfillProgressSchema.nullable(), capabilities: z.object({ castBackfill: z.boolean() }),
+          /** Absent from an older server. */
+          automatic: castAutomaticScanSchema.optional() }) }),
+      /** Asks for every earlier turn that was not read. The server starts the scan by itself, also after a Cancel. */
+      readEarlier: (campaignId: string) => http.request({ method: "POST", path: `${pathFor(campaignId)}/scans/automatic`, body: { kind: "json", value: {} },
+        responseSchema: z.object({ automatic: castAutomaticScanSchema }) }),
       get: (campaignId: string, id: string) => http.request({ method: "GET", path: `${pathFor(campaignId)}/scans/${encodeURIComponent(id)}`, responseSchema: castBackfillProgressSchema }),
       async preview(campaignId: string, input: CastBackfillRequest) {
         const path = `${pathFor(campaignId)}/scans/preview`, value = validatedRequest(castBackfillRequestSchema, input, "POST", path);

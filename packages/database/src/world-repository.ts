@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { TRACKING_PROVIDER_TYPES } from "../../contracts/src/campaign-character-settings.js";
 import { withoutSensitiveKeys } from "../../contracts/src/sensitive-keys.js";
-import { ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
+import { ensureStartingCharacterCastRow, seedCampaignCastWithClient, startNewCharacterPortrait } from "./campaign-cast-repository.js";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import type {
   CampaignCreateView,
@@ -1276,10 +1276,13 @@ function createPostgresCampaignRepository(
       const campaignId = campaign.rows[0]?.id;
       if (!campaignId) throw new Error("Could not create campaign.");
       const startingCharacterId = await ensureStartingCharacterCastRow(client, { ownerUserId: scope.ownerUserId, campaignId });
+      // The world's picture comes first, so that no new one is made for a character that has one.
+      await linkWorldCharacterPhoto(client, { ownerUserId: scope.ownerUserId, campaignId }, { characterId: startingCharacterId, worldVersionId: request.worldVersionId, entityId: seed.character.id });
       if (campaignProfile) {
         await writeStartingCharacterProfile(client, { ownerUserId: scope.ownerUserId, campaignId }, campaignProfile, "world_version_seed");
+      } else {
+        await startNewCharacterPortrait(client, { ownerUserId: scope.ownerUserId, campaignId }, startingCharacterId);
       }
-      await linkWorldCharacterPhoto(client, { ownerUserId: scope.ownerUserId, campaignId }, { characterId: startingCharacterId, worldVersionId: request.worldVersionId, entityId: seed.character.id });
       const defaultTrackers = normalizeCampaignTrackers(seed.defaultTriggers);
       const initialTrackers = normalizeCampaignTrackers(
         Array.isArray(content.defaults?.trackers) && content.defaults.trackers.length > 0

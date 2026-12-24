@@ -1728,7 +1728,13 @@ describe("durable cast discovery", () => {
       await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp() WHERE campaign_id=$1", [f.scope.campaignId]);
       expect(await worker.runNext("retry")).toBe(false);
       expect(await worker.runNext("exhausted")).toBe(false);
-      expect(calls).toBe(2);
+      if (scan) {
+        // At its end a scan sends a turn that got no answer once more, with the same two tries.
+        await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp() WHERE campaign_id=$1", [f.scope.campaignId]);
+        expect(await worker.runNext("scan-retry")).toBe(false);
+        expect(await worker.runNext("scan-exhausted")).toBe(false);
+      }
+      expect(calls).toBe(scan ? 4 : 2);
       expect((await pool.query("SELECT status,diagnostic_code FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rows)
         .toEqual([{ status: "failed", diagnostic_code: diagnostic }]);
       expect((await pool.query("SELECT id,narration,accepted_at FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [f.scope.campaignId])).rows).toEqual(acceptedBefore);

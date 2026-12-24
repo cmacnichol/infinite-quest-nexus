@@ -2,6 +2,9 @@ import { resolveInheritedTrackingExecution } from "./cast-tracking-provider.js";
 import { castScopeSchema, castBackfillRequestSchema } from "../../../packages/contracts/src/index.js";
 import { CampaignCastError, type CastBackfillApplication } from "../../../packages/application/src/campaign-cast/index.js";
 import { createCastBackfillRepository } from "../../../packages/database/src/campaign-cast-backfill-repository.js";
+import { createCastAutoScanRepository } from "../../../packages/database/src/campaign-cast-auto-scan-repository.js";
+import { logger } from "../../../packages/logger/src/index.js";
+import { castTrackingLogFields, castTrackingUnavailable } from "./cast-model-verification.js";
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
 import type { RuntimeConfig } from "../../../packages/database/src/config.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
@@ -12,6 +15,7 @@ export function createApiCastBackfillApplication(pool: DatabasePool,
   providers?: Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "prepareCastDiscoveryExecution" | "resolveCastTrackingExecution">): CastBackfillApplication {
   const enabled = () => config.castEditingEnabled === true && config.castDiscoveryEnabled === true && config.castBackfillEnabled === true;
   const repository = createCastBackfillRepository(pool, enabled);
+  const automatic = createCastAutoScanRepository(pool, enabled, enabled);
   /** `providerProfileId`: the profile this scan names. Absent: the campaign's tracking provider, else its story text provider. */
   async function prepare(rawScope: Parameters<CastBackfillApplication["preview"]>[0], providerProfileId?: string) {
     const scope = castScopeSchema.parse(rawScope);
@@ -33,8 +37,12 @@ export function createApiCastBackfillApplication(pool: DatabasePool,
         if (providerProfileId) throw new Error("Provider unavailable");
         execution = await resolveInheritedTrackingExecution(providers, scope.ownerUserId, campaign.text_provider_profile_id);
       }
-      return await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution });
-    } catch { throw new CampaignCastError("cast_discovery_unavailable"); }
+      return await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution, modelCheck: "recheck" });
+    } catch (error) {
+      const unavailable = castTrackingUnavailable(error);
+      logger.warn({ event: "cast_scan_unavailable", campaignId: scope.campaignId, ...castTrackingLogFields(unavailable) });
+      throw unavailable;
+    }
   }
   return {
     get enabled() { return enabled(); },
@@ -49,6 +57,7 @@ export function createApiCastBackfillApplication(pool: DatabasePool,
       if (replay) return replay;
       return repository.start(scope, request, await prepare(scope, request.providerProfileId));
     },
+    automatic: automatic.read, requestAutomatic: automatic.request,
     latest: repository.latest, get: repository.get, control: repository.control, retry: repository.retry, retryFailed: repository.retryFailed
   };
 }

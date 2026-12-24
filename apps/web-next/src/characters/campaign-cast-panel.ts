@@ -21,6 +21,7 @@ import { answerReviewGroup, buildReviewQueue, createCharactersWorkspaceSession, 
 import type { CampaignCharacterProfileUpdate, CampaignRuntimeState, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, FleshOutReviewItem, EditStartingProfileResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
 import { editStartingProfileSchema, normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderCastScan } from "./campaign-cast-scan-panel.js";
+import { storyReading } from "./cast-story-reading.js";
 import type { CHARACTER_ACTIONS, CurrentPointOfView } from "@infinite-quest/client-core";
 import { FIELD_SELECTOR, BUTTON_SELECTOR, createButton, createCheckbox, createField, readCursor, restoreCursor, type ButtonControl, type ButtonKind } from "../ui/controls.js";
 
@@ -64,6 +65,9 @@ export function untrackedRangeText(status: CastDiscoveryStatus | null): string |
   const through = status.trackedThroughTurn !== null && status.trackedThroughTurn >= from ? from : Math.max(from, status.activeTurnNumber);
   return from === through ? `Turn ${from} is not tracked` : `Turns ${from}–${through} are not tracked`;
 }
+
+/** The list asks this often how far the reading of earlier turns is. */
+const READING_POLL_MS = 5000;
 
 export function createCastPanel(options: {
   api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "resolveFleshOut" | "setAutomation" | "photos" | "sceneSuggestions" | "createSceneCharacter" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "resolveFleshOut" | "setAutomation" | "photos" | "sceneSuggestions" | "createSceneCharacter" | "lifecycle" | "reviewDecision" | "dismissedReview">>; campaignId(): string | null; generationActive(): boolean;
@@ -175,6 +179,8 @@ export function createCastPanel(options: {
     }
     if (rosterVisible && list && next.status && next.status.revision !== list.revision) void loadRoster();
   } });
+  /** The player loaded more than the first page of the list. */
+  let moreShown = false;
   let scanData: Awaited<ReturnType<CampaignCastApi["scans"]["latest"]>> | null = null;
   const operationKeys = new Map<string, string>();
   function operationKey(operation: string, payload: unknown) { const key = `${operation}:${JSON.stringify(payload)}`; let id = operationKeys.get(key); if (!id) { id = crypto.randomUUID(); operationKeys.set(key, id); } return id; }
@@ -233,7 +239,7 @@ export function createCastPanel(options: {
   }
   const current = (token: number) => token === epoch && campaign === options.campaignId();
   async function loadRoster(cursor?: string, notice?: string, keepControls = false, passing = false) {
-    const token = ++epoch; list = cursor ? list : null; rosterVisible = true;
+    const token = ++epoch; list = cursor ? list : null; rosterVisible = true; moreShown = cursor !== undefined;
     if (!keepControls) { shell("Characters"); status("Loading characters…"); }
     try {
       const [rosterResult, discoveryResult, scanResult, workspaceResult] = await Promise.allSettled([
@@ -465,8 +471,60 @@ export function createCastPanel(options: {
         for (const item of data.omitted) result.append(node("p", `Omitted: ${names.get(item.characterId) ?? "Character unavailable"} · ${item.reason.replaceAll("_", " ")}`));
       } } catch { result.replaceChildren(node("p", "Estimate unavailable.")); } }), result);
   }
+  /** What the reading of earlier turns does by itself. Empty when it needs no word: all is read, it is off, or the player cancelled it. */
+  function readingAlert(): HTMLElement[] {
+    const state = scanData?.automatic?.state, view = storyReading(scanData?.automatic, scanData?.scan ?? null);
+    if (!view || !state || state === "up_to_date" || state === "stopped") return [];
+    const token = epoch, line = node("p", view.text); line.dataset.storyReading = state; line.setAttribute("aria-live", "polite");
+    if (view.moving) watchReading(token, line);
+    if (!view.action) return [line];
+    const feedback = node("p"); feedback.setAttribute("role", "status");
+    const start = button(view.action, async () => {
+      start.disabled = true;
+      try {
+        await options.api.scans!.readEarlier(campaign);
+        if (current(token)) await loadRoster(undefined, undefined, true, true);
+      } catch (error) {
+        if (!current(token)) return;
+        feedback.textContent = castTrackingOffMessage(error) ?? message(error); start.disabled = false;
+      }
+    });
+    return [line, start, feedback];
+  }
+  /** Draws the list again under the player's hands: the focused control and the open tools stay as they are. */
+  async function redrawRoster(token: number) {
+    const active = document.activeElement, focused = active && active.id !== "cast-search" && dialog.contains(active) ? { tag: active.localName, id: active.id, text: active.textContent } : null;
+    const toolsOpen = dialog.querySelector<HTMLDetailsElement>(".cast-roster-tools")?.open === true;
+    await loadRoster(undefined, undefined, true, true);
+    if (epoch !== token + 1 || !rosterVisible) return;
+    const tools = dialog.querySelector<HTMLDetailsElement>(".cast-roster-tools");
+    if (tools && toolsOpen) tools.open = true;
+    if (!focused || (document.activeElement && document.activeElement !== document.body)) return;
+    if (focused.id === "cast-title") { focusTitle(); return; }
+    [...dialog.querySelectorAll<HTMLElement>(focused.tag)].find(item => item.id === focused.id && item.textContent === focused.text)?.focus({ preventScroll: true });
+  }
+  /** Keeps the reading sentence current, and draws the list again when characters may have been found. */
+  function watchReading(token: number, line: HTMLElement) {
+    const live = () => current(token) && rosterVisible && line.isConnected;
+    setTimeout(async () => {
+      if (!live()) return;
+      const before = scanData, latest = document.hidden ? null : await options.api.scans!.latest(campaign).catch(() => null);
+      if (!live()) return;
+      if (!latest) { watchReading(token, line); return; }
+      const changed = latest.automatic?.state !== before?.automatic?.state || latest.scan?.id !== before?.scan?.id
+        || latest.scan?.completeTurns !== before?.scan?.completeTurns || latest.automatic?.problem !== before?.automatic?.problem;
+      // A list that is drawn again closes a choice the player is making and goes back to its first page, so it waits then.
+      const active = document.activeElement, choosing = active?.id !== "cast-search" && dialog.contains(active) && active!.matches("input, select, textarea, wa-input, wa-select, wa-checkbox, wa-textarea");
+      if (changed && !choosing && !moreShown) { await redrawRoster(token); return; }
+      const text = storyReading(latest.automatic, latest.scan)?.text;
+      if (text && line.textContent !== text) line.textContent = text;
+      watchReading(token, line);
+    }, READING_POLL_MS);
+  }
   /** The untracked range, its diagnostic, recovery and Retry character tracking; both hosts show them. */
   function trackingAlerts(toolStatus: (text: string) => HTMLElement): HTMLElement[] {
+    const reading = readingAlert();
+    if (reading.length) return reading;
     const alerts: HTMLElement[] = [];
     if (!discovery?.firstGap) return alerts;
     const range = untrackedRangeText(discovery);
@@ -989,14 +1047,14 @@ export function createCastPanel(options: {
       if (!shown || !characterId || !options.api.photos || startingOnly || shown.removed || shown.mergedIntoCharacterId) return null;
       return createPhotoControl(document, { port: options.api.photos(campaign, characterId), name: () => nameOf(subject), editable: () => enabled, changed: () => { if (stillCurrent() && writes === 0) refreshLater(); } });
     }
-    /** **Auto flesh out**, for a character that the story or the player added, and **Auto photo**. Each makes one call at most. */
+    /** **Auto flesh out**, for a character that the story or the player added, and **Auto photo**. The first makes one call at most, the second two. */
     function renderAutomation(): { region: HTMLElement; refresh(): void } | null {
       const shown = subject.detail?.character;
       if (!shown || !characterId || !options.api.setAutomation || shown.removed || shown.mergedIntoCharacterId) return null;
       const region = node("div"), result = node("p"); region.className = "cast-automation"; result.setAttribute("role", "status");
       const added = !shown.originProfile && (shown.origin.kind === "discovered" || shown.origin.kind === "manual");
       const kinds = [...(added ? [["autoFleshOut", "Auto flesh out", "Suggests details once, for you to review. Makes one provider call."] as const] : []),
-        ...(options.api.photos ? [["autoPhoto", "Auto photo", "Makes one picture when the story or you describe the appearance. Makes one image provider call."] as const] : [])];
+        ...(options.api.photos ? [["autoPhoto", "Auto photo", "Makes a portrait if there is no photo. It is made again once, when the story or you describe the appearance later."] as const] : [])];
       if (!kinds.length) return null;
       const inputs = kinds.map(([key, text, about]) => {
         const input = createCheckbox(document, text, false, about); region.append(input);

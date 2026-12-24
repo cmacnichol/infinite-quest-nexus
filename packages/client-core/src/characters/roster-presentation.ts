@@ -45,7 +45,7 @@ export function trackingSummary(status: CastDiscoveryStatus | null): TrackingSum
   const details: string[] = [];
   if (failed && status.state !== "failed") details.push(failedTurns);
   if (status.coverageStartTurn !== null) details.push(status.trackedThroughTurn !== null && status.trackedThroughTurn >= status.coverageStartTurn
-    ? `Tracked turns ${status.coverageStartTurn}–${status.trackedThroughTurn}. Earlier turns are not included.` : `Tracking starts at turn ${status.coverageStartTurn}.`);
+    ? `Tracked turns ${status.coverageStartTurn}–${status.trackedThroughTurn}.${status.coverageStartTurn > 1 ? " Earlier turns are not included." : ""}` : `Tracking starts at turn ${status.coverageStartTurn}.`);
   if (status.unresolvedCount) details.push(status.unresolvedCount === 1 ? "1 character match needs review." : `${status.unresolvedCount} character matches need review.`);
   return { ...states[status.state], details };
 }

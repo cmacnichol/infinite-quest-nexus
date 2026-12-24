@@ -34,7 +34,7 @@ integration("0139 campaign character settings migration", () => {
     }).catch(error => { if (error !== rollback) throw error; });
     return outcome;
   }
-  it("defaults to null tracking and both flags false", async () => {
+  it("defaults to null tracking, no Flesh out and a portrait", async () => {
     let row: Record<string, unknown> | undefined;
     await withTransaction(pool, async client => {
       const world = randomUUID(), version = randomUUID(), campaign = randomUUID();
@@ -44,7 +44,7 @@ integration("0139 campaign character settings migration", () => {
       row = (await client.query("SELECT character_tracking,auto_flesh_out_new_characters,auto_photo_new_characters FROM campaigns WHERE id=$1", [campaign])).rows[0];
       throw rollback;
     }).catch(error => { if (error !== rollback) throw error; });
-    expect(row).toEqual({ character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: false });
+    expect(row).toEqual({ character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: true });
   });
   it("down succeeds when every campaign holds the defaults", async () => {
     expect(await attempt({})).toBe("ok");
