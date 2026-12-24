@@ -74,7 +74,9 @@ function execution(ask: Ask) {
 const snapshot = { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: {} }), loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) };
 /** The parts of the application that an adapter asks for a model and a prompt. No plans: then an adapter sends its request as it is. */
 const providers = (ask: Ask) => ({
+  // The adapters ask for the model in the second way since they know an Auxiliary model. The comparison chooses the model itself, so there is no other one to ask.
   resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: PROVIDER_ID, model: "comparison" }) }, execution: { text: async () => execution(ask) }, prompts: snapshot,
+  resolveAuxiliaryText: async () => ({ auxiliary: null, story: async () => execution(ask) }),
   promptTools: { content: (_snapshot: unknown, key: keyof typeof PROMPT_TEMPLATE_CATALOG) => PROMPT_TEMPLATE_CATALOG[key].defaultContent }
 }) as never;
 
