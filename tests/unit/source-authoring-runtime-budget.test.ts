@@ -21,6 +21,7 @@ import {
   createRuntimeSourceAuthoringRequestBudget,
   resolveSourceAuthoringTextExecution,
   resolveAuthoringContextWindowTokens,
+  RuntimeSourceAuthoringBudgetError,
   type NativeSourceAuthoringRequestExecution
 } from "../../services/runtime/src/source-authoring-budget.js";
 
@@ -110,8 +111,9 @@ describe("runtime source authoring request budget", () => {
     }
     expect(dispatched[1]!.body).toContain("Correct the cited facts.");
     const oversized = { ...initialRequest, input: "source ".repeat(32_768) };
-    await expect(budget.executeInitial(oversized)).rejects.toThrow(/context|budget/i);
-    await expect(budget.executeRepair({ ...oversized, recoveryInput: "Correct the cited facts." })).rejects.toThrow(/context|budget/i);
+    // The native route has a limit of its own, and its error is not one that a job can store.
+    await expect(budget.executeInitial(oversized)).rejects.toBeInstanceOf(RuntimeSourceAuthoringBudgetError);
+    await expect(budget.executeRepair({ ...oversized, recoveryInput: "Correct the cited facts." })).rejects.toBeInstanceOf(RuntimeSourceAuthoringBudgetError);
     expect(execute).toHaveBeenCalledTimes(2);
     expect(provider.execute).not.toHaveBeenCalled();
   });
@@ -267,7 +269,7 @@ describe("runtime source authoring request budget", () => {
     expect(JSON.parse(uncheckedSearchBody).response_format.json_schema.name).toBe(schema.name);
     const uncheckedTokens = estimateStoryTokens(uncheckedSearchBody);
     expect(uncheckedTokens + estimatedInputSafetyAllowanceTokens(uncheckedTokens)).toBeGreaterThan(requestBudget.inputLimit);
-    await expect(requestBudget.executeInitial(oversizedSelectedChunk)).rejects.toThrow(/context|budget|requires/i);
+    await expect(requestBudget.executeInitial(oversizedSelectedChunk)).rejects.toMatchObject({ code: "authoring_context_exceeded" });
     expect(preparedExecutor).not.toHaveBeenCalled();
   });
   it("records the completed response ID when the provider sends no generation header", async () => {

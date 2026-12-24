@@ -6,6 +6,8 @@ Campaign creation requires a published version with at least one character in **
 
 When the instance enables durable AI authoring, character proposals can be resumed and reviewed after a refresh or retry. Applying a reviewed proposal updates only the selected current world draft with its expected revision; it does not publish the world or alter campaign snapshots. Proposals expire after seven days of inactivity, and reading one does not extend retention. See [Durable AI authoring operations](../../runbooks/ai-authoring.md) for enablement and rollback behavior.
 
+A request for a character also holds the details of the world. When both together are too long for the text model, the proposal can stop at once. Start a new one with a shorter description, or with a text model that has a larger context window.
+
 ## Add manually
 
 1. Open **Mechanics & Characters**.

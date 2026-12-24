@@ -38,6 +38,12 @@ export function openAiContractContent(contract: AnyPreparedResponseContract | un
   return JSON.stringify(decoded);
 }
 
+/**
+ * The server answered, and said that it did not enforce the schema. The stored diagnostic of such a response is
+ * `provider_schema_unsupported`, because the database accepts a closed list. This code carries the reason itself.
+ */
+export const SCHEMA_NOT_ENFORCED_CODE = "provider_schema_not_enforced";
+
 /** Private transport evidence for durable recovery; the message never contains provider text. */
 export class PreparedResponseContractError extends Error {
   readonly manifestRouting?: ManifestRouting;

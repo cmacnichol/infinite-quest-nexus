@@ -131,6 +131,7 @@ import {
   type TurnFollowUps,
   PreparedRouteTerminalError,
   PreparedResponseContractError,
+  SCHEMA_NOT_ENFORCED_CODE,
   performPrivateRoll,
   providerTransportErrorDetails,
   type ActivatedEvent,
@@ -881,6 +882,7 @@ const failureCategories = {
   invalid_json: "format",
   provider_schema_invalid: "format",
   provider_schema_unsupported: "format",
+  provider_schema_not_enforced: "format",
   provider_refusal: "format",
   empty_output: "output_incomplete",
   output_limit: "output_incomplete",
@@ -908,7 +910,7 @@ function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: stri
     : routeReason === "deadline" ? "provider_request_timeout" : null;
   const providerCode = errorCodeFrom(gateway);
   const rejection = providerCode === "provider_account_limit" || providerCode === "provider_invalid_prompt"
-    || providerCode === "empty_output" || providerCode === "provider_refusal" ? providerCode : null;
+    || providerCode === "empty_output" || providerCode === "provider_refusal" || providerCode === SCHEMA_NOT_ENFORCED_CODE ? providerCode : null;
   const code = rejection ?? responseContractDiagnostic ?? routeCode
     ?? (transport
     ? (transport.timedOut ? "provider_request_timeout" : "provider_transport_error")

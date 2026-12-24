@@ -470,7 +470,9 @@ export function mountSourceAuthoringPanel(host: HTMLElement, dependencies: Sourc
     }
     host.append(actions(save, synthesis));
     if (newerIntakeAvailable) appendNewSubmissionAction("Start a new proposal from the source edits made while the earlier submission was pending.");
-    for (const stage of stages.filter((stage) => stage.status === "recoverable" || stage.status === "failed")) {
+    // The server refuses Retry for a job that has ended.
+    const ended = ["cancelled", "expired", "failed", "applied"].includes(current!.status);
+    for (const stage of stages.filter((stage) => !ended && (stage.status === "recoverable" || stage.status === "failed"))) {
       const retry = button(`Retry ${stage.key}`, `retry.${stage.id}`, () => { void retryStage(stage.id); });
       retry.dataset.retryStageId = stage.id;
       retry.disabled = commandController !== null;

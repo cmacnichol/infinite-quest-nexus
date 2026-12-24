@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_PLAYABLE_CHARACTERS } from "../../packages/contracts/src/world-library.js";
+import { authoringIssueMessage } from "../../packages/contracts/src/authoring-error-projection.js";
 import { WorldCreationApiError } from "../../apps/web-next/src/world-creation-api.js";
 import {
   appendCreationCharacter,
@@ -2075,10 +2076,243 @@ function durableReviewFixture(stage: WorldCreationState["stage"] = "mechanics", 
   const save = vi.fn(async (_id: string, input: import("../../packages/contracts/src/authoring.js").AuthoringReview) => {
     server = { ...server, revision: server.revision + 1, reviewedContent: input.content } as typeof server; return server;
   });
-  const load = vi.fn(async () => server);
-  const mounted = mountWorldCreationPage(root, { initialState: { ...createWorldCreationState(), method: "ai", stage, furthestStageIndex: 6, draft: generatedPreview.content }, authoringJobsApi: { loadAuthoringCapabilities: vi.fn().mockResolvedValue({ enabled: true, supportedKinds: ["world_concept"] }), loadAuthoringJob: load, saveAuthoringReview: save } as never, ...extras });
-  return { ...fixture, mounted, save, load, getServer: () => server, setServer: (next: typeof server) => { server = next; } };
+  const load = vi.fn(async (_id?: string) => server), retry = vi.fn(async (_id: string, _input: object, _signal: AbortSignal) => server), cancel = vi.fn(async () => server);
+  const list = vi.fn(async (): Promise<{ jobs: Array<typeof server>; nextCursor?: string }> => ({ jobs: [server] }));
+  const mounted = mountWorldCreationPage(root, { initialState: { ...createWorldCreationState(), method: "ai", stage, furthestStageIndex: 6, draft: generatedPreview.content }, authoringJobsApi: { loadAuthoringCapabilities: vi.fn().mockResolvedValue({ enabled: true, supportedKinds: ["world_concept"] }), listAuthoringJobs: list, loadAuthoringJob: load, saveAuthoringReview: save, retryAuthoringStage: retry, cancelAuthoringJob: cancel } as never, ...extras });
+  return { ...fixture, mounted, save, load, retry, cancel, list, getServer: () => server, setServer: (next: typeof server) => { server = next; } };
 }
+
+it("tells why a saved world stopped, beside its Retry button", async () => {
+  vi.useFakeTimers(); const { document, mounted, getServer, setServer } = durableReviewFixture("foundation");
+  const show = async (status: string, ...stages: object[]) => {
+    setServer({ ...getServer(), revision: getServer().revision + 1, status, stages } as never);
+    await vi.advanceTimersByTimeAsync(1_500);
+  };
+  const stopped = (key: string, code: string, issues: object[] = [], changes: object = {}) =>
+    ({ id: `${key}-1`, key, generation: 1, status: "recoverable", attemptCount: 1, failure: { code, stage: "world", retryable: true, issues }, ...changes });
+  const status = document.querySelector("[data-authoring-resume-status]")!;
+  const retries = () => [...document.querySelectorAll('[data-action="retry-authoring-stage"]')].map((retry) => retry.textContent);
+  try {
+    await show("recoverable", stopped("world", "authoring_provider_unavailable", [{ path: "generatedWorld", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }]));
+    expect(status.textContent).toMatch(/^Proposal world-job is recoverable .*not verified.*Structured output/u);
+    expect(retries()).toEqual(["Retry world"]);
+
+    const outline = { id: "world-2", key: "world", generation: 2, status: "validated", attemptCount: 1 };
+    await show("recoverable", stopped("world", "authoring_provider_rejected"), outline,
+      stopped("character:char-1-ann", "authoring_provider_timeout", [], { status: "failed" }), stopped("character:char-2-bo", "authoring_provider_timeout"));
+    expect(status.textContent).toMatch(/^Proposal world-job is recoverable .*The text provider took too long to answer\. Choose Retry to try again\.$/u);
+    expect(retries()).toEqual(["Retry character:char-1-ann", "Retry character:char-2-bo"]);
+    // The section is read aloud when it changes, and the page asks for the job every second.
+    const written = status.firstChild; await vi.advanceTimersByTimeAsync(3_000); expect(status.firstChild).toBe(written);
+
+    await show("failed", stopped("world", "authoring_provider_timeout", [], { status: "failed" }));
+    expect(status.textContent).toMatch(/^Proposal world-job is failed .*took too long to answer\. Start a new proposal\.$/u);
+    expect(retries()).toEqual([]);
+  } finally { mounted.dispose(); vi.useRealTimers(); }
+});
+
+it("keeps the buttons of a saved world, and the focus on them, while polls bring nothing new", async () => {
+  vi.useFakeTimers(); const { document, window, mounted, retry, getServer, setServer } = durableReviewFixture("foundation");
+  const section = document.querySelector<HTMLElement>("[data-authoring-resume]")!, heading = section.querySelector("h2");
+  const stopped = (key: string) => ({ id: `${key}-1`, key, generation: 1, status: "recoverable", attemptCount: 1 });
+  const show = async (status: string, ...stages: object[]) => {
+    setServer({ ...getServer(), revision: getServer().revision + 1, status, stages } as never);
+    await vi.advanceTimersByTimeAsync(1_500);
+  };
+  const retries = () => [...section.querySelectorAll<HTMLButtonElement>('[data-action="retry-authoring-stage"]')];
+  const labels = () => retries().map((item) => `${item.textContent} (${item.dataset.stageId})`);
+  const cancel = section.querySelector<HTMLButtonElement>('[data-action="cancel-authoring"]')!;
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    section.querySelector<HTMLElement>('[data-action="resume-authoring"]')!.click();
+    await show("recoverable", stopped("character:bo"), stopped("character:cy"));
+    const button = retries()[0]!; button.focus();
+    // The section is read aloud when something is put in it, and the page asks for the job every second.
+    const written: string[] = [], observer = new window.MutationObserver((records) => {
+      // Linkedom reports attributes too.
+      for (const { type, target } of records) if (type === "childList") written.push(target.textContent ?? "");
+    });
+    observer.observe(section as never, { childList: true, subtree: true });
+    await vi.advanceTimersByTimeAsync(3_000);
+    observer.disconnect();
+    expect(written).toEqual([]);
+    expect(retries()[0] === button && document.activeElement === button).toBe(true);
+
+    await show("recoverable", stopped("character:ann"), stopped("character:bo"));
+    expect(labels()).toEqual(["Retry character:ann (character:ann-1)", "Retry character:bo (character:bo-1)"]);
+    expect(retries()[1] === button && document.activeElement === button).toBe(true);
+
+    const answer = deferred<ReturnType<typeof getServer>>(); retry.mockReturnValueOnce(answer.promise);
+    button.click();
+    expect(retry).toHaveBeenCalledWith("world-job", { stageId: "character:bo-1", expectedRevision: getServer().revision }, expect.any(AbortSignal));
+    expect([...retries(), cancel].map((item) => item.disabled)).toEqual([true, true, true]);
+    // A browser takes the focus from a button that is switched off.
+    expect(document.activeElement === heading).toBe(true);
+    setServer({ ...getServer(), revision: getServer().revision + 1, status: "running", stages: [stopped("character:ann"), stopped("character:bo"), { ...stopped("character:bo"), id: "character:bo-2", generation: 2, status: "queued" }] } as never);
+    answer.resolve(getServer()); await vi.advanceTimersByTimeAsync(0);
+    expect(labels()).toEqual(["Retry character:ann (character:ann-1)"]);
+    expect([...retries(), cancel].map((item) => item.disabled)).toEqual([false, false]);
+    expect(document.activeElement === heading).toBe(true);
+
+    cancel.focus();
+    await show("cancelled");
+    expect(cancel.hidden).toBe(true);
+    expect(document.activeElement === heading).toBe(true);
+  } finally { mounted.dispose(); vi.useRealTimers(); }
+});
+
+/** A saved world with a stopped step and a new result, so that each of its commands is offered. */
+async function stoppedWorldFixture() {
+  vi.useFakeTimers(); const fixture = durableReviewFixture("foundation");
+  const { document, window, getServer, setServer } = fixture;
+  const titled = (title: string) => ({ ...generatedPreview.content, world: { ...generatedPreview.content.world, title } });
+  const change = async (next: object) => {
+    setServer({ ...getServer(), revision: getServer().revision + 1, ...next } as never);
+    await vi.advanceTimersByTimeAsync(1_500);
+  };
+  const press = async (action: string) => {
+    document.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click();
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const type = (title: string) => {
+    const field = document.querySelector<HTMLInputElement>('[name="world.title"]')!;
+    field.value = title; field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  };
+  await vi.advanceTimersByTimeAsync(600);
+  await press("resume-authoring");
+  await change({ status: "recoverable", stages: [{ id: "bo-1", key: "character:bo", generation: 1, status: "recoverable", attemptCount: 1 }], result: titled("Later generated") });
+  return { ...fixture, status: document.querySelector("[data-authoring-resume-status]")!, titled, change, press, type };
+}
+
+const RETRY_FAILED = "Retry could not be confirmed. Reload the proposal before trying again.";
+
+it.each([
+  ["retry-authoring-stage", "retry", RETRY_FAILED],
+  ["cancel-authoring", "cancel", "Cancellation could not be confirmed. Reload the proposal."],
+  ["compare-authoring", "load", "Server review could not be loaded for comparison."],
+  ["reload-authoring", "load", "Server review could not be loaded."],
+  ["resume-authoring", "list", "Saved proposals could not be loaded. Try again."],
+  ["select-authoring-job", "load", "This saved proposal is unavailable or expired."]
+] as const)("keeps the message of a failed command until the saved world changes: %s", async (action, request, message) => {
+  const fixture = await stoppedWorldFixture(); const { document, mounted, save, status, titled, change, press, type } = fixture;
+  try {
+    const conflict = action === "reload-authoring";
+    if (conflict) await change({ reviewedContent: titled("Other tab") });
+    fixture[request].mockRejectedValueOnce(new Error("Service unavailable"));
+    save.mockClear();
+    await press(action);
+    expect(status.textContent).toBe(message);
+
+    // The status line is read aloud when it is written. The page asks for the job every second, and saves what the player types.
+    const written = status.firstChild;
+    await vi.advanceTimersByTimeAsync(3_000);
+    type("Typed after the failure");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(save.mock.calls.length > 0).toBe(!conflict);
+    expect(status.textContent).toBe(message);
+    expect(status.firstChild === written).toBe(true);
+
+    await change({ status: "cancelled" });
+    expect(status.textContent).toMatch(/^Proposal world-job is cancelled/u);
+    expect(document.querySelector<HTMLElement>('[data-action="cancel-authoring"]')!.hidden).toBe(true);
+  } finally { mounted.dispose(); vi.useRealTimers(); }
+});
+
+it("takes the message of a failed command away when the player gives another one, and says a second failure again", async () => {
+  const { window, mounted, retry, status, press } = await stoppedWorldFixture();
+  const said: string[] = [], observer = new window.MutationObserver(() => { if (said.at(-1) !== status.textContent) said.push(status.textContent!); });
+  try {
+    observer.observe(status as never, { childList: true });
+    const failure = deferred<never>();
+    retry.mockRejectedValueOnce(new Error("Service unavailable")).mockReturnValueOnce(failure.promise);
+    await press("retry-authoring-stage");
+    await press("retry-authoring-stage");
+    failure.reject(new Error("Service unavailable")); await vi.advanceTimersByTimeAsync(0);
+    expect(said).toEqual([RETRY_FAILED, expect.stringMatching(/^Proposal world-job is recoverable/u), RETRY_FAILED]);
+
+    await press("compare-authoring");
+    expect(status.textContent).toMatch(/^Proposal world-job is recoverable/u);
+  } finally { observer.disconnect(); mounted.dispose(); vi.useRealTimers(); }
+});
+
+it("shows newer trouble with the saved world instead of the message of a failed command", async () => {
+  const { mounted, load, retry, save, status, titled, change, press, type } = await stoppedWorldFixture();
+  const fail = async () => { retry.mockRejectedValueOnce(new Error("Service unavailable")); await press("retry-authoring-stage"); expect(status.textContent).toBe(RETRY_FAILED); };
+  try {
+    await fail();
+    save.mockRejectedValue(new Error("Service unavailable"));
+    type("Not saved"); await vi.advanceTimersByTimeAsync(600);
+    expect(status.textContent).toBe("Proposal world-job is recoverable · error.");
+    // A failed command saves the edits again. That is the same trouble as before.
+    await fail(); save.mockClear(); await vi.advanceTimersByTimeAsync(3_000);
+    expect(save).toHaveBeenCalled();
+    expect(status.textContent).toBe(RETRY_FAILED);
+
+    await change({ reviewedContent: titled("Other tab") });
+    expect(status.textContent).toContain("another tab");
+    await fail();
+    load.mockRejectedValue(Object.assign(new Error("Gone"), { status: 404 }));
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(status.textContent).toContain("unavailable or expired");
+  } finally { mounted.dispose(); vi.useRealTimers(); }
+});
+
+it("does not say that a command failed for a saved world that the player has left", async () => {
+  const { document, mounted, retry, list, getServer, setServer, status, press } = await stoppedWorldFixture();
+  try {
+    const other = { ...getServer(), id: "other-job" };
+    list.mockResolvedValueOnce({ jobs: [other] });
+    await press("resume-authoring");
+    retry.mockImplementationOnce((_id, _input, signal) => new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(new Error("Aborted"))); }));
+    await press("retry-authoring-stage");
+    setServer(other);
+    document.querySelector<HTMLElement>('[data-job-id="other-job"]')!.click();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(retry.mock.calls[0]![2].aborted).toBe(true);
+    expect(status.textContent).toMatch(/^Proposal other-job is recoverable/u);
+  } finally { mounted.dispose(); vi.useRealTimers(); }
+});
+
+it.each([
+  ["Show saved proposals", "resume-authoring", "loaded"],
+  ["Show saved proposals", "resume-authoring", "failed"],
+  ["Load more world proposals", "more-authoring", "loaded"],
+  ["the heading, when nothing more can be loaded,", "more-authoring", "ended"]
+] as const)("gives the focus back to %s after the list was asked for (%s, %s)", async (_name, action, outcome) => {
+  vi.useFakeTimers(); const { document, mounted, list, getServer } = durableReviewFixture("foundation");
+  const page = (id: string, nextCursor?: string) => ({ jobs: [{ ...getServer(), id }], ...(nextCursor ? { nextCursor } : {}) });
+  const button = document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!, heading = document.querySelector("[data-authoring-resume] h2");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    if (action === "more-authoring") {
+      list.mockResolvedValueOnce(page("first", "page-two"));
+      document.querySelector<HTMLElement>('[data-action="resume-authoring"]')!.click(); await vi.advanceTimersByTimeAsync(0);
+    }
+    const press = async (nextCursor: string, whileLoading: () => void) => {
+      const answer = deferred<ReturnType<typeof page>>(), drawn = deferred<void>();
+      list.mockReturnValueOnce(answer.promise);
+      Object.assign(button, { updateComplete: drawn.promise });
+      button.focus(); button.click();
+      expect(button.disabled).toBe(true);
+      // A browser takes the focus from a button that is switched off.
+      document.body.focus(); whileLoading();
+      if (outcome === "failed") answer.reject(new Error("Service unavailable")); else answer.resolve(page("next", outcome === "loaded" ? nextCursor : undefined));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button.disabled).toBe(false);
+      return { beforeDrawn: document.activeElement, afterDrawn: async () => { drawn.resolve(); await vi.advanceTimersByTimeAsync(0); return document.activeElement; } };
+    };
+    // The player has moved on.
+    const field = document.querySelector<HTMLElement>('[name="world.title"]')!;
+    if (outcome !== "ended") {
+      const moved = await press("page-three", () => field.focus());
+      expect(await moved.afterDrawn() === field).toBe(true);
+    }
+    // A button cannot take the focus before it is drawn as switched on.
+    const { beforeDrawn, afterDrawn } = await press("page-four", () => {});
+    expect(beforeDrawn === document.body).toBe(true);
+    expect(await afterDrawn() === (outcome === "ended" ? heading : button)).toBe(true);
+  } finally { mounted.dispose(); vi.useRealTimers(); }
+});
 
 it("P27-F2 autosaves applied defaults JSON but not its unapplied text or collection search", async () => {
   vi.useFakeTimers(); const { document, window, mounted, save } = durableReviewFixture();
