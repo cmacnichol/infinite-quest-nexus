@@ -778,8 +778,9 @@ async function keepingImageLease<T>(pool: DatabasePool, jobId: string, workerId:
 /** An automatic portrait tries a provider that is switched off again after 2, 4, 8, 16 and 32 minutes. Then the next thing the story tells about the character starts it. */
 const AUTOMATIC_PORTRAIT_TRIES = 6;
 const NOT_REACHED: readonly string[] = ["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"];
-/** True only when no connection was made, so that the provider cannot have the request. */
+/** True only when no connection was made, so that the provider cannot have the request. A redirect was an answer. */
 function providerWasNotReached(error: unknown): boolean {
+  if (error instanceof ProviderDestinationNotAllowedError) return error.stage !== "redirect";
   const transport = providerTransportErrorDetails(error);
   return transport !== null && NOT_REACHED.includes(transport.transportCode);
 }

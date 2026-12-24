@@ -5,6 +5,7 @@ import { getProviderOutputSchemaV2, lmStudioSchemaFormOf, openAiOutputSchemaVers
   type ProviderOutputSchemaOperationV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import type { SchemaVerificationV2 } from "../../../packages/contracts/src/text-response-format.js";
+import { ProviderDestinationNotAllowedError } from "../../../packages/security/src/provider-network-policy.js";
 import { ProviderHttpError, ProviderTransportError } from "../../../packages/story-engine/src/provider-http.js";
 import { PreparedResponseContractError } from "../../../packages/story-engine/src/provider-response-format.js";
 import { matchesOpenAiModel } from "../../../packages/story-engine/src/providers/text/openai-model.js";
@@ -66,6 +67,8 @@ function requestProblem(error: unknown): "form_refused" | CastTrackingProblem {
     return http.statusCode >= 400 && http.statusCode < 500 && http.statusCode !== 408 && http.statusCode !== 429 ? "provider_refused" : "provider_unreachable";
   }
   if (causes.some(cause => cause instanceof ProviderTransportError)) return "provider_unreachable";
+  const refused = causes.find((cause): cause is ProviderDestinationNotAllowedError => cause instanceof ProviderDestinationNotAllowedError);
+  if (refused) return refused.stage === "dns" ? "provider_unreachable" : "provider_not_allowed";
   // The server answered, but with nothing, a refusal, or content that breaks the response form.
   return causes.some(cause => cause instanceof PreparedResponseContractError) ? "invalid_answer" : "unexpected";
 }

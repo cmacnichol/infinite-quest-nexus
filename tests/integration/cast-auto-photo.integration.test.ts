@@ -21,6 +21,7 @@ import { retryImageJob } from "../../services/runtime/src/illustration-image-job
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import { characterPhotoFixture } from "../helpers/character-photo-fixture.js";
 import { insertImageProvider, portraitPublication, runPortraitJob } from "../helpers/character-portrait-worker.js";
+import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
 import { removeCast } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -233,7 +234,10 @@ integration("Automatic photo", () => {
 
   it("waits for a provider that is switched off, without counting a call, and then lets the next change start again", async () => {
     const f = await fixture(), id = await f.described(), off = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
-    f.execute.mockImplementation(async () => { throw transportFailure({ providerType: "openai_compatible", model: "portrait-model", configuration: {} } as never, "image generation", "http://provider.invalid", off, Date.now()); });
+    const stopped = transportFailure({ providerType: "openai_compatible", model: "portrait-model", configuration: {} } as never, "image generation", "http://provider.invalid", off, Date.now());
+    // Neither a stopped server nor a host that is unknown or not allowed yet got the request.
+    const errors = [stopped, new ProviderDestinationNotAllowedError("dns"), new ProviderDestinationNotAllowedError("address")];
+    f.execute.mockImplementation(async () => { throw errors[(f.execute.mock.calls.length - 1) % errors.length]!; });
     const wait = async () => (await pool.query("SELECT round(extract(epoch FROM next_attempt_at-now())/60)::int AS minutes FROM image_jobs WHERE campaign_id=$1", [f.campaignId])).rows[0].minutes;
     const minutes: number[] = [];
     for (let attempt = 1; attempt <= 5; attempt += 1) {
@@ -245,6 +249,11 @@ integration("Automatic photo", () => {
     expect(minutes).toEqual([2, 4, 8, 16, 32]);
     await f.run(); expect(await f.jobs()).toMatchObject([{ status: "failed" }]); expect(await f.calls()).toBe(0);
     await f.edit(id, { "appearance.hair": "Red" }); expect((await f.jobs()).slice(1)).toMatchObject([{ status: "queued" }]);
+  });
+
+  it("does not try again after a redirect, which was an answer", async () => {
+    const f = await fixture(); await f.described(); f.execute.mockImplementation(async () => { throw new ProviderDestinationNotAllowedError("redirect"); });
+    await f.run(); expect(await f.jobs()).toMatchObject([{ status: "failed", error_code: "PROVIDER_DESTINATION_NOT_ALLOWED" }]); expect(await f.calls()).toBe(1);
   });
 
   it("makes every other picture first", async () => {

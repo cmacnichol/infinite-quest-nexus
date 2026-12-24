@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Why character tracking cannot send requests now. Safe to show: it never holds a provider message or story text. */
 export const castTrackingProblemSchema = z.enum([
   "provider_missing", "provider_unsupported", "manual_check_required", "model_unnamed",
-  "schema_rejected", "invalid_answer", "model_mismatch", "output_limit", "context_too_small", "provider_refused", "provider_unreachable", "check_running", "unexpected"
+  "schema_rejected", "invalid_answer", "model_mismatch", "output_limit", "context_too_small", "provider_refused", "provider_not_allowed", "provider_unreachable", "check_running", "unexpected"
 ]);
 export type CastTrackingProblem = z.infer<typeof castTrackingProblemSchema>;
 
@@ -19,6 +19,7 @@ export const CAST_TRACKING_PROBLEM_COPY: Readonly<Record<CastTrackingProblem, st
   output_limit: "The model reached its output limit before its answer was complete. Raise the output limit in the provider's settings.",
   context_too_small: "The context window in the provider's settings leaves no room for the story. Raise it, or lower the output limit.",
   provider_refused: "The provider refused the request. Check its key and its model in the provider's settings.",
+  provider_not_allowed: "This installation may not connect to the provider's address. Add the address to PROVIDER_NETWORK_ALLOWLIST and restart Nexus, or enter another one in the provider's settings.",
   provider_unreachable: "The provider did not answer.",
   check_running: "Nexus is checking the model now. Try again in a moment.",
   unexpected: "Character tracking could not start. The server log has the reason."

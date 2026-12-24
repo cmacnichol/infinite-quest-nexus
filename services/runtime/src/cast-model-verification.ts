@@ -53,10 +53,10 @@ export function castTrackingLogFields(error: CastTrackingUnavailableError): Read
  */
 export type CastModelCheckMode = "stored" | "check" | "recheck";
 
-/** A check waits longer after each failure. A provider that was away is asked again sooner than a model that gave a wrong answer. */
+/** A check waits longer after each failure. A provider that was not reached is asked again sooner than a model that gave a wrong answer. */
 export function castCheckRetrySeconds(problem: CastTrackingProblem, failures: number): number {
-  const first = problem === "provider_unreachable" ? 120 : 1800;
-  return Math.min(problem === "provider_unreachable" ? 3600 : 86_400, first * 2 ** Math.min(10, failures));
+  const notReached = problem === "provider_unreachable" || problem === "provider_not_allowed";
+  return Math.min(notReached ? 3600 : 86_400, (notReached ? 120 : 1800) * 2 ** Math.min(10, failures));
 }
 
 /** A running check holds its lease by renewing it, so a check that a restart ended is free again after a minute. */

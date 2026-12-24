@@ -7,6 +7,7 @@ import { PreparedResponseContractError } from "../../packages/story-engine/src/p
 import type { StoredTextModelCheck, TextModelCheckOutcome, TextModelCheckRepository } from "../../packages/database/src/text-model-check-repository.js";
 import { castCheckInput, castCheckResponse, checkCastModel, compatibleOutputSchemaVersions, isCastCheckAnswer } from "../../services/runtime/src/cast-model-check.js";
 import { castCheckRetrySeconds, castTrackingLogFields, castTrackingUnavailable, CastTrackingUnavailableError, createCastModelVerification } from "../../services/runtime/src/cast-model-verification.js";
+import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 
 const NOW = Date.parse("2026-12-23T12:00:00.000Z"), OWNER = "10000000-0000-4000-8000-000000000001";
@@ -66,6 +67,7 @@ describe("the test request that shows whether a model can track characters", () 
   });
   it.each([
     ["a rejected key", http(401), "provider_refused"], ["a busy server", http(429), "provider_unreachable"], ["a broken server", http(503), "provider_unreachable"],
+    ["a host name nobody knows", new ProviderDestinationNotAllowedError("dns"), "provider_unreachable"], ["an address that is not allowed", new ProviderDestinationNotAllowedError("address"), "provider_not_allowed"],
     ["an error nobody expected", new Error("boom"), "unexpected"],
     ["a wrapped rejection", new PreparedResponseContractError(http(401), { body: "{}", payloadHash: "0" }), "provider_refused"]
   ] as const)("stops at once after %s", async (_name, error, problem) => {
@@ -132,7 +134,7 @@ describe("what is known about a model", () => {
     await expect(verification.capabilities(OWNER, fake.value, "recheck")).rejects.toBeInstanceOf(CastTrackingUnavailableError);
     expect(finished.map(outcome => outcome.status === "failed" && outcome.retryAfterSeconds)).toEqual([1800, 3600]);
     expect(castCheckRetrySeconds("invalid_answer", 20)).toBe(86_400);
-    expect([0, 1, 20].map(failures => castCheckRetrySeconds("provider_unreachable", failures))).toEqual([120, 240, 3600]);
+    for (const problem of ["provider_unreachable", "provider_not_allowed"] as const) expect([0, 1, 20].map(failures => castCheckRetrySeconds(problem, failures))).toEqual([120, 240, 3600]);
   });
   it("asks again when the evidence has run out or the profile changed", async () => {
     const { checks } = store(); let now = NOW;
