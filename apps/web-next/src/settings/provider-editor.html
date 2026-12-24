@@ -1,6 +1,6 @@
 <section id="providers" class="provider-management" aria-label="Provider profiles">
   <div class="provider-intro">
-    <p>Add independent profiles for story text, Chronicle embeddings, and image generation. API keys are encrypted before storage and are never returned to this browser.</p>
+    <p>Add independent profiles for story text, the Auxiliary model, Chronicle embeddings, and image generation. API keys are encrypted before storage and are never returned to this browser.</p>
     <wa-button id="newProviderButton" variant="brand" appearance="accent">New provider profile</wa-button>
   </div>
   <div class="provider-readiness-grid" role="group" aria-label="Provider readiness">
@@ -64,6 +64,7 @@
           </wa-select>
           <wa-select id="providerRole" label="Role" value="text" title="Limits this profile to one provider purpose so credentials and endpoints remain independent.">
             <wa-option value="text">Story text</wa-option>
+            <wa-option value="auxiliary">Auxiliary model</wa-option>
             <wa-option value="embedding">Chronicle embeddings</wa-option>
             <wa-option value="image">Illustrations</wa-option>
             <span slot="hint" id="providerRoleNote">Story text providers generate narration and other text workflows.</span>

@@ -1,5 +1,6 @@
 import { isContinuityReviewReservation } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { isDeepStrictEqual } from "node:util";
+import { isTextExecutionRole } from "../../../packages/contracts/src/provider-roles.js";
 import {
   assertDirectResponseContractRouteBasisAuthority,
   bindFrozenResponseContractInvocationV2,
@@ -175,7 +176,7 @@ export function createPreparedTextExecutor(input: Readonly<{
           const authority = contracts.get(candidateOrdinal)?.authority;
           if ((authority?.kind === "model_verified" && (current.providerType !== authority.providerType || current.model !== authority.model))
             || (authority?.kind === "preset_trusted" && current.providerType !== "openrouter")
-            || current.id !== execution.providerProfileId || current.providerRole !== "text"
+            || current.id !== execution.providerProfileId || !isTextExecutionRole(current.providerRole)
             || current.authorityRevision !== plan.authorityRevision
             || (current.endpointIdentity ?? current.id) !== plan.endpointReference) {
             throw Object.assign(new Error("The provider endpoint or credential authority was revoked."), {

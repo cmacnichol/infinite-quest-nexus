@@ -48,6 +48,7 @@ import type { DirectAuthoringTextPlanOptions, PreparedAuthoringTextExecutor } fr
 import { prepareCastDiscoveryExecution } from "./campaign-cast-discovery-adapter.js";
 import { createTextModelCheckRepository } from "../../../packages/database/src/text-model-check-repository.js";
 import { createCastModelVerification, type CastModelCheckMode } from "./cast-model-verification.js";
+import { createAuxiliaryTextResolver, type ResolveAuxiliaryText } from "./auxiliary-text.js";
 import { createCastTrackingProviderResolver, type ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { createPreparedTextExecutor } from "./prepared-text-executor.js";
@@ -72,6 +73,9 @@ type ProviderCompositionOptions = Readonly<{
   textProviderConcurrency?: number;
 }>;
 
+/** A prepared request names its profile by id only, so its authority may belong to a story model or an Auxiliary model. */
+const TEXT_EXECUTION_ROLES = ["text", "auxiliary"] as const;
+
 function characterTrackingInstallation(options: ProviderCompositionOptions): CharacterTrackingInstallation {
   return Object.freeze({ castEditingEnabled: options.castEditingEnabled === true, castDiscoveryEnabled: options.castDiscoveryEnabled === true,
     castAutoMatchEnabled: options.castAutoMatchEnabled === true, castContextEnabled: options.castContextEnabled === true });
@@ -92,6 +96,8 @@ export type ProviderPromptTools = Readonly<{
 
 export type ProviderConsumerRuntime = Readonly<{
   execution: RuntimeProviderExecutionPort;
+  /** For work that the Auxiliary model does when there is one. */
+  resolveAuxiliaryText: ResolveAuxiliaryText;
   resolution: ProviderResolutionPort;
   health: ProviderHealthPort;
   promptTools: ProviderPromptTools;
@@ -145,6 +151,7 @@ export type WorldGenerationProviderCollaborators = ProviderConsumerRuntime & Rea
 
 export type AuthoringWorkerProviderCollaborators = Readonly<{
   execution: RuntimeProviderExecutionPort;
+  resolveAuxiliaryText: ResolveAuxiliaryText;
   inventory: Pick<ProviderModelInventoryPort, "discoverCandidateModels" | "listModels">;
   resolution: Pick<ProviderResolutionPort, "resolveDirect">;
   prompts: WorldGenerationPromptPort;
@@ -279,14 +286,14 @@ function createInternals(
     ...(capacity ? { capacity } : {}),
     attempts: createPostgresPreparedTextAttemptRepository(pool),
     loadAuthority: (ownerUserId, providerProfileId, model) => base.runtime.execution.text(
-      { ownerUserId }, providerProfileId, "text", model
+      { ownerUserId }, providerProfileId, TEXT_EXECUTION_ROLES, model
     )
   });
   const authoringTextPlans: DirectAuthoringTextPlanOptions = Object.freeze({
     nativePresetPlansEnabled: options.nativeTextExecutionPlanAdmission === true,
     preparedExecutor: preparedTextExecutor,
     loadAuthority: ({ ownerUserId, providerProfileId }) => base.runtime.execution.text(
-      { ownerUserId }, providerProfileId, "text"
+      { ownerUserId }, providerProfileId, TEXT_EXECUTION_ROLES
     ),
     ports: {
       resolvePreset: async (input) => (await base.runtime.inventory.getPreset({
@@ -298,7 +305,7 @@ function createInternals(
         const inventory = await base.runtime.inventory.listModels({
           ownerUserId: input.ownerUserId,
           providerProfileId: input.providerProfileId,
-          providerRole: "text",
+          providerRole: input.providerRole ?? "text",
           ...(input.modelIds.length === 1 ? { directModel: input.modelIds[0]! } : {})
         });
         const requested = new Set(input.modelIds);
@@ -338,6 +345,12 @@ function createInternals(
   });
   const runtime: ProviderConsumerRuntime = Object.freeze({
     execution: base.runtime.execution,
+    resolveAuxiliaryText: createAuxiliaryTextResolver({
+      readCampaignChoice: async (ownerUserId, campaignId) => (await pool.query<{ choice: string }>(
+        "SELECT COALESCE(auxiliary_provider_profile_id::text,auxiliary_model_choice) AS choice FROM campaigns WHERE id=$1 AND owner_user_id=$2", [campaignId, ownerUserId])).rows[0]?.choice ?? null,
+      resolveDirect: (request) => application.resolveDirect(request),
+      loadTextExecution: (ownerUserId, providerProfileId, providerRole, model) => base.runtime.execution.text({ ownerUserId }, providerProfileId, providerRole, model)
+    }),
     resolution: application,
     health: application,
     promptTools,
@@ -505,6 +518,7 @@ export function createWorkerProviderApplicationComposition(
     chronicle: graph.chronicle,
     worldGeneration: Object.freeze({
       execution: graph.worldGeneration.execution,
+      resolveAuxiliaryText: graph.worldGeneration.resolveAuxiliaryText,
       inventory: Object.freeze({
         discoverCandidateModels: graph.runtimeAdapter.inventory.discoverCandidateModels,
         listModels: graph.runtimeAdapter.inventory.listModels

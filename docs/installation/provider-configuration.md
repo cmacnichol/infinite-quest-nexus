@@ -16,7 +16,9 @@ Nexus records response costs from OpenRouter, OpenAI-compatible endpoints and Ma
 The Manifest model picker shows listed input and output prices in USD per million tokens. When the gateway omits the charge, Nexus uses the serving model's exact listing and reported token counts. A missing price or missing usage leaves the cost unknown. This can happen with a custom route or a streamed response. See the [model picker](../review/assets/manifest-pricing/inventory.png) and [Story recovery details](../review/assets/manifest-pricing/usage-missing.png).
 
 Create separate profiles for **Story text**, **Chronicle embeddings**, and
-**Illustrations**. The Turn intent classification role is retired; new Story
+**Illustrations**. An [**Auxiliary model**](../nexus-guide/providers/auxiliary.md)
+is optional. It takes the same provider types and settings as Story text, and
+its schema verification works in the same way. The Turn intent classification role is retired; new Story
 Direction jobs do not use a classifier. Never reuse an endpoint or key across
 roles merely because the provider brand is the same.
 
@@ -422,7 +424,7 @@ For Sogni Creative Workflow or Sogni Supernet SDK, create an API key in the [Sog
 
 ## Reconfigure providers after System Import
 
-System Archive preserves only allowlisted, non-secret provider configuration and assignments, including the model prices entered on a profile whose provider lists none (see [Model prices](../nexus-guide/providers/text.md#model-prices)). Imported text, image, and embedding profiles remain separate, disabled, credentialless, and at unknown health. Nexus does not copy encrypted credentials, reuse one role's key for another, or automatically match a destination profile by name.
+System Archive preserves only allowlisted, non-secret provider configuration and assignments, including the model prices entered on a profile whose provider lists none (see [Model prices](../nexus-guide/providers/text.md#model-prices)). Imported text, Auxiliary, image, and embedding profiles remain separate, disabled, credentialless, and at unknown health. Nexus does not copy encrypted credentials, reuse one role's key for another, or automatically match a destination profile by name.
 
 After System Import:
 

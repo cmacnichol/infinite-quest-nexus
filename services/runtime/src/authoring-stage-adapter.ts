@@ -14,6 +14,7 @@ import {
 } from "@infinite-quest/contracts";
 import { bindFrozenResponseContractInvocationV2 } from "../../../packages/contracts/src/generation-response-contract.js";
 import type { AuthoringTextOperation } from "../../../packages/contracts/src/authoring.js";
+import { isTextExecutionRole } from "../../../packages/contracts/src/provider-roles.js";
 import { stableStringify } from "../../../packages/domain/src/text.js";
 import type { RuntimeProviderExecutionPort, RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { AuthoringResponseError } from "./authoring-response-adapter.js";
@@ -381,7 +382,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
         } catch {
           throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
         }
-        if (authority.id !== snapshot.providerProfileId || authority.providerRole !== "text"
+        if (authority.id !== snapshot.providerProfileId || !isTextExecutionRole(authority.providerRole)
           || authority.providerType !== snapshot.providerType
           || authority.authorityRevision !== routeBasis.authorityRevision
           || (authority.endpointIdentity ?? authority.id) !== routeBasis.endpointReference) {
@@ -448,7 +449,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
       } catch {
         throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
       }
-      if (authority.id !== snapshot.providerProfileId || authority.providerRole !== "text"
+      if (authority.id !== snapshot.providerProfileId || !isTextExecutionRole(authority.providerRole)
         || authority.authorityRevision !== initialPlan.authorityRevision) {
         throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
       }

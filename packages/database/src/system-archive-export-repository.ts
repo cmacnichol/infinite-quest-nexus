@@ -743,6 +743,9 @@ const DOMAIN_SQL = {
                  WHEN campaign.character_tracking_provider_profile_id IS NOT NULL
                  THEN jsonb_build_object('characterTrackingProviderProfileId',campaign.character_tracking_provider_profile_id)
                  ELSE '{}'::jsonb END)
+               ELSE '{}'::jsonb END || CASE
+               WHEN campaign.auxiliary_model_choice <> 'default'
+               THEN jsonb_build_object('auxiliaryModelChoice',COALESCE(campaign.auxiliary_provider_profile_id::text,campaign.auxiliary_model_choice))
                ELSE '{}'::jsonb END
            ) AS envelope
       FROM campaigns campaign

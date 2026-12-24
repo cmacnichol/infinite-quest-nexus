@@ -82,7 +82,7 @@ document, via `applyManagementView()` toggling `body[data-management-view]`
 | `#dashboard` (default) | Nexus dashboard | Activity stats, world/campaign carousels |
 | `#world-library` | World Library + Imports panel | World cards, draft editing entry, Imports panel shares this view |
 | `#campaigns` | Campaign management | Campaign list/detail, creation, transfer |
-| `#providers` | Provider Management | Text/embedding/image/intent provider profiles |
+| `#providers` | Provider Management | Text/Auxiliary/embedding/image/intent provider profiles |
 | `#prompt-library` | Prompt Library | View/override generation prompt templates |
 
 `/story` and `/story/:campaignId` load the same `story.html` (single-campaign

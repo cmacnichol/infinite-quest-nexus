@@ -120,6 +120,7 @@ describe("a text provider for a new story", () => {
     ["the only one", using(null), [provider("a"), provider("b", { providerRole: "image" })], true],
     ["the default one", using(null), [provider("a"), provider("b", { isDefault: true })], true],
     ["no clear one", using(null), [provider("a"), provider("b")], false],
+    ["no story provider, only an Auxiliary model", using(null), [provider("a", { providerRole: "auxiliary", isDefault: true })], false],
     ["no campaign", null, [provider("a")], false]
   ])("is found for %s", (_, campaign, providers, expected) => {
     expect(canResolveStoryTextProvider(campaign, providers)).toBe(expected);

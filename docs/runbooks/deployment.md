@@ -757,3 +757,16 @@ Apply migration `0170_illustration_reference_photos` before you upgrade the API 
 - **An outside proxy must let larger requests through.** Up to four photos of 1,024 pixels make a request of up to about 4 MB. If a proxy in front of your own image server answers 413, Nexus makes the picture without portraits.
 - **System Archives carry the setting only when it is on.** An archive of an installation where nobody uses it can still be imported by an older version. With the setting on, the destination needs this version.
 - **A rollback needs no preparation.** An older worker ignores the stored people and sends the prompt without portraits, which is the one the job stores.
+
+## Auxiliary model rollout
+
+Apply migrations `0171_auxiliary_provider_role` and `0172_campaign_auxiliary_model` before you upgrade the API and workers, and replace every node together. The first one lets `provider_profiles.provider_role` have the value `auxiliary`. The second one adds the campaign's choice: `auxiliary_model_choice` and `auxiliary_provider_profile_id` in `campaigns`, with `default` for every campaign, and `auxiliary_model_choice` in `campaign_cast_flesh_out_jobs`.
+
+- **Nothing changes until an Auxiliary model exists.** Without an enabled one, every task sends the same request to the same story model as before.
+- **The first enabled profile works at once, for all campaigns.** Flesh out and scene character suggestions go to it, also in campaigns with a story model of their own. For a campaign whose text must stay with its story provider, choose **Story model** under **Auxiliary model** in the campaign's **Story** settings before you enable the profile. Watch for `auxiliary_model_fallback` and `auxiliary_model_unavailable` in the log: many of them mean that the model does not fit the work. See [Set up an Auxiliary model](../nexus-guide/providers/auxiliary.md).
+- **The address needs the same approval as any other provider.** Add a private host to `PROVIDER_NETWORK_ALLOWLIST` on the API and the workers.
+- **System Archives.** An archive with an Auxiliary profile, or with a campaign that is not on **Default**, needs this version. The records of any other archive did not change, so an older version can read them if its database has the source migration of the archive or a newer one. The import check refuses an archive with a newer source migration.
+
+**Rollback.** Delete all Auxiliary profiles before you start an older version. That version does not know the role: its list of providers fails as long as one exists, enabled or not. Costs and finished work stay, without the link to the profile. Deleting a profile sets the campaigns that named it to **Story model**. An older version works with the migrations applied and ignores the choices, which count again after the next upgrade.
+
+To remove the migrations as well, run the down migrations. `0172` refuses while a campaign is not on **Default** or an unfinished automatic Flesh out was queued with another choice, because the text of these campaigns could go to another provider without the setting. Set the campaigns to **Default** first. `0171` refuses while an Auxiliary profile exists.

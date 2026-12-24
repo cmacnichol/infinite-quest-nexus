@@ -356,7 +356,7 @@ describe("provider application contracts", () => {
     await expect(application.createProfile({ ...create, configuration: { modelPrices: { m: { input: "x", output: "1" } } } as never }))
       .rejects.toMatchObject({ statusCode: 400 });
     await expect(application.createProfile({ ...create, providerRole: "image", configuration: { modelPrices: {} } as never }))
-      .rejects.toMatchObject({ statusCode: 400, message: "Model prices are available only for text or intent provider profiles." });
+      .rejects.toMatchObject({ statusCode: 400, message: "Model prices are available only for provider profiles that write text." });
     expect(ports.profiles.createProfile).not.toHaveBeenCalled();
   });
 

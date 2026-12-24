@@ -23,6 +23,7 @@ import {
   type ProviderRole,
   type SafeProviderConfiguration
 } from "../../application/src/providers/index.js";
+import { isTextExecutionRole, isTextProviderRole } from "../../contracts/src/provider-roles.js";
 import { withoutModelPrices } from "../../contracts/src/model-prices.js";
 import { resolveChatCompletions } from "../../contracts/src/chat-completions.js";
 import { matchesProfileRevision } from "../../contracts/src/provider-capability-identity.js";
@@ -87,12 +88,13 @@ function capability(role: ProviderRole): ProviderProfileView["capability"] {
   if (role === "text") return "text_generation";
   if (role === "image") return "image_generation";
   if (role === "embedding") return "embedding_generation";
+  if (role === "auxiliary") return "auxiliary_text_generation";
   return "intent_classification";
 }
 
 function profileView(row: ProviderRow): ProviderProfileView {
   let textSelection: TextModelSelection | undefined;
-  if (row.provider_role === "text" || row.provider_role === "intent") {
+  if (isTextProviderRole(row.provider_role)) {
     try {
       textSelection = normalizeTextSelection({
         providerType: row.provider_type,
@@ -149,8 +151,8 @@ function validateCreate(command: CreateProviderProfileCommand): CreateProviderPr
   const configuration = validateProviderConfiguration(command.providerType, command.configuration, command.providerRole);
   const parsed = providerProfileInputSchema.parse({ ...command, configuration });
   if (parsed.isDefault && !parsed.enabled) throw httpError("A disabled provider cannot be the default.", 400);
-  if (parsed.textSelection !== undefined && parsed.providerRole !== "text" && parsed.providerRole !== "intent") {
-    throw httpError("Text selections are available only for text or intent provider profiles.", 400);
+  if (parsed.textSelection !== undefined && !isTextProviderRole(parsed.providerRole)) {
+    throw httpError("Text selections are available only for provider profiles that write text.", 400);
   }
   const textSelection = normalizeTextSelection({
     providerType: parsed.providerType,
@@ -163,7 +165,7 @@ function validateCreate(command: CreateProviderProfileCommand): CreateProviderPr
     ...parsed,
     baseUrl: parsed.baseUrl.replace(/\/+$/, ""),
     defaultModel: selectionCompatibilityId(textSelection),
-    ...(parsed.providerRole === "text" || parsed.providerRole === "intent" ? { textSelection } : {}),
+    ...(isTextProviderRole(parsed.providerRole) ? { textSelection } : {}),
     configuration
   } as CreateProviderProfileCommand;
 }
@@ -173,7 +175,7 @@ function withRequiredTextResponseFormat(
   configuration: SafeProviderConfiguration,
   force = false,
 ): SafeProviderConfiguration {
-  if ((role === "text" || role === "intent") && (force || configuration.textResponseFormatPolicy === undefined)) {
+  if (isTextProviderRole(role) && (force || configuration.textResponseFormatPolicy === undefined)) {
     return toSafeProviderConfiguration({ ...configuration, textResponseFormatPolicy: "required" });
   }
   return configuration;
@@ -475,6 +477,10 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
         await client.query("DELETE FROM model_chains WHERE owner_user_id=$1 AND provider_profile_id=$2", [command.ownerUserId, row.id]);
         await client.query("DELETE FROM generation_jobs WHERE owner_user_id=$1 AND provider_profile_id=$2", [command.ownerUserId, row.id]);
       }
+      if (row.provider_role === "auxiliary") {
+        // The story model, not the default: the text of these campaigns must not start going to another provider unnoticed.
+        await client.query("UPDATE campaigns SET auxiliary_model_choice='story',auxiliary_provider_profile_id=NULL WHERE owner_user_id=$1 AND auxiliary_provider_profile_id=$2", [command.ownerUserId, row.id]);
+      }
       if (row.provider_role === "image") {
         await client.query("UPDATE campaigns SET image_provider_profile_id=NULL WHERE owner_user_id=$1 AND image_provider_profile_id=$2", [command.ownerUserId, row.id]);
         await client.query("UPDATE campaign_illustration_configs SET provider_profile_id=NULL,updated_at=now() WHERE owner_user_id=$1 AND provider_profile_id=$2", [command.ownerUserId, row.id]);
@@ -623,7 +629,7 @@ export async function loadPrivateProviderCredentialRow(
   const encryptedCredential = complete ? {
     ciphertext: row.encrypted_api_key!, nonce: row.credential_nonce!, authTag: row.credential_auth_tag!, keyVersion: row.credential_key_version!
   } : null;
-  const textSelection = (row.provider_role === "text" || row.provider_role === "intent")
+  const textSelection = isTextProviderRole(row.provider_role)
     ? normalizeTextSelection({ providerType: row.provider_type, providerRole: row.provider_role, defaultModel: row.default_model,
       ...(row.text_selection === null || row.text_selection === undefined ? {} : { textSelection: row.text_selection as TextModelSelection }) })
     : undefined;
@@ -636,7 +642,7 @@ export async function loadPrivateProviderCredentialRow(
     configuration: settings, enabled: row.enabled, encryptedCredential
   }));
   const historicalExecutionRevision = revision(requestSettings);
-  const executionRevision = row.provider_type === "openai_compatible" && row.provider_role === "text"
+  const executionRevision = row.provider_type === "openai_compatible" && isTextExecutionRole(row.provider_role)
     ? revision({ ...requestSettings, chatCompletions: resolveChatCompletions(requestSettings) })
     : historicalExecutionRevision;
   return {

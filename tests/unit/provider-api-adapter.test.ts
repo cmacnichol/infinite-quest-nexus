@@ -375,6 +375,19 @@ describe("provider API configuration boundary", () => {
     const embedding = await value.adapter.models(owner, id, "embedding");
     expect(embedding[0]).not.toHaveProperty("responseFormatAdvertisement");
     expect(embedding[0]).not.toHaveProperty("responseFormatRegistryDigest");
+    // An Auxiliary model writes text, so its models show what a story model's do.
+    value.application.listProfiles.mockResolvedValue([{ ...profile, providerRole: "auxiliary" }]);
+    expect((await value.adapter.models(owner, id, "auxiliary"))[0]).toMatchObject({ responseFormatAdvertisement: metadata });
+  });
+
+  it("creates an Auxiliary profile with a preset and text execution overrides", async () => {
+    const value = adapter();
+    const textSelection = { kind: "openrouter_preset", slug: "small-tasks" } as const, configuration = { textExecutionOverrides: { parameters: { temperature: 0.4 } } };
+    const auxiliary = { ...input, providerRole: "auxiliary", defaultModel: "@preset/small-tasks", textSelection, configuration };
+    value.application.createProfile.mockImplementation(async (command: object) => ({ profile: { ...command, id, hasCredential: false,
+      health: { status: "unknown", consecutiveFailures: 0, lastCheckedAt: null }, createdAt: "now", updatedAt: "now" }, configurationProjection: { kind: "sanitized_read" } }));
+    expect(await value.adapter.create(owner, auxiliary as never)).toMatchObject({ providerRole: "auxiliary", textSelection, configuration });
+    expect(value.application.createProfile).toHaveBeenCalledWith(expect.objectContaining({ providerRole: "auxiliary", textSelection }));
   });
 
   it("keeps bounded text advisories on saved and candidate inventory without treating them as schema evidence", async () => {

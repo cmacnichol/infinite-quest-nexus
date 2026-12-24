@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { characterMatchingSettingSchema, characterTrackingSettingSchema } from "./campaign-character-settings.js";
 import { campaignTurnControlStyleSchema } from "./campaign-generation-policy.js";
+import { auxiliaryModelChoiceSchema } from "./provider-roles.js";
 import {
   DEFAULT_STORY_CONTEXT_BUDGET_TOKENS,
   DEFAULT_STORY_LENGTH_PROFILE,
@@ -335,6 +336,7 @@ export const campaignUpdateSchema = z.object({
   imageProviderProfileId: z.uuid().nullable().optional(),
   /** The provider profile that tracks this campaign's characters. Null: the story text provider does. */
   characterTrackingProviderProfileId: z.uuid().nullable().optional(),
+  auxiliaryModelChoice: auxiliaryModelChoiceSchema.optional(),
   storyLengthProfile: storyLengthProfileSchema.optional(),
   storyContextBudgetTokens: storyContextBudgetTokensSchema.optional(),
   turnControlStyle: campaignTurnControlStyleSchema.optional(),
@@ -351,6 +353,7 @@ export const campaignUpdateSchema = z.object({
   value.textProviderProfileId !== undefined ||
   value.imageProviderProfileId !== undefined ||
   value.characterTrackingProviderProfileId !== undefined ||
+  value.auxiliaryModelChoice !== undefined ||
   value.storyLengthProfile !== undefined ||
   value.storyContextBudgetTokens !== undefined ||
   value.turnControlStyle !== undefined ||

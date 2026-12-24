@@ -6,6 +6,7 @@ The selected campaign provides:
 - **Status**: Active or Archived
 - **World version**
 - **Text provider profile**
+- **Auxiliary model**, in the new interface: who does supporting work such as Flesh out
 - **Default story response length**
 - **Turn control style**
 - **Memory level**: Off, Standard, Enhanced, or Max (default)
@@ -28,6 +29,12 @@ is blocked while generation is unresolved. A queued, recoverable, or accepted
 job keeps its stored policy and is never converted by a later campaign save.
 Story Direction preserves stored RPG and pending-event data while skipping
 mechanics and independent scene-coverage work.
+
+## Choose who does supporting work
+
+In the new interface, open the campaign's **Story** page. Under **Auxiliary model**, choose **Default**, **Story model** or one of your enabled Auxiliary profiles, then select **Save story behavior**. The page names the model that **Default** means now. Choose **Story model** to keep the campaign's text with its story provider. See [Choose for one campaign](../providers/auxiliary.md#choose-for-one-campaign).
+
+A branch or a transferred campaign starts with the same choice. A new campaign and an imported Campaign Archive start on **Default**.
 
 ## Choose a memory level
 

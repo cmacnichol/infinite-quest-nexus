@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { answerIssues, fleshOutPathSchema, CAST_FLESH_OUT_SYSTEM_PROMPT_V2, castAuthoredPathSchema, joinCastFeatures, type CastDraftPreviewRequest, type CastDraftPreviewResponse, type CastScope, type FleshOutPreviewRequest, type FleshOutPreviewResponse, type FleshOutProposal } from "../../../packages/contracts/src/index.js";
+import { answerIssues, fleshOutPathSchema, CAST_FLESH_OUT_SYSTEM_PROMPT_V2, castAuthoredPathSchema, joinCastFeatures, type AuxiliaryModelChoice, type CastDraftPreviewRequest, type CastDraftPreviewResponse, type CastScope, type FleshOutPreviewRequest, type FleshOutPreviewResponse, type FleshOutProposal } from "../../../packages/contracts/src/index.js";
 import { CampaignCastError, type CampaignCastWritePort, type CastFleshOutContext } from "../../../packages/application/src/campaign-cast/ports.js";
 import type { CastFleshOutJobPort, CastFleshOutWorkerApplication } from "../../../packages/application/src/campaign-cast/flesh-out.js";
 import { logger } from "../../../packages/logger/src/index.js";
@@ -9,7 +9,9 @@ import { extractJsonObject } from "../../../packages/story-engine/src/output.js"
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { prepareDirectAuthoringTextExecution } from "./authoring-text-execution-preparation.js";
 import { AuthoringResponseError, runAuthoringResponse } from "./authoring-response-adapter.js";
+import { fitsTextExecution, runWithAuxiliary, UnusableAnswerError, type AuxiliaryTextSource } from "./auxiliary-text.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
+import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 
 /**
  * The response format is cast-draft-v1, which names a path, a value and the evidence. An empty evidence list marks an invented value.
@@ -48,11 +50,8 @@ const MAX_OUTPUT_TOKENS = 8192;
 /** How much of one recorded field, and of the longer texts, goes to the provider. */
 const AUTHORED_LIMIT = 600, NOTES_LIMIT = 12_000;
 
-class CastFleshOutOutputError extends Error {
-  constructor(readonly issues: readonly string[]) { super("The answer could not be used."); }
-}
 class CastFleshOutClaimLostError extends Error {}
-export type CastTextProviders = Pick<ApiGenerationProviderCollaborators, "execution" | "authoringTextPlans"> & { resolution: Pick<ApiGenerationProviderCollaborators["resolution"], "resolveDirect"> };
+export type CastTextProviders = Pick<ApiGenerationProviderCollaborators, "resolveAuxiliaryText" | "authoringTextPlans">;
 type SafeValue = string | string[];
 const safeValue = (value: unknown, limit: number): SafeValue => Array.isArray(value)
   ? value.map((item) => projectCastFictionText(item, limit)).filter(Boolean).slice(0, 20) : projectCastFictionText(value, limit);
@@ -154,30 +153,43 @@ export function readCastFleshOutOutput(context: CastFleshOutContext, output: Fle
 
 /**
  * One Flesh out request, and one more when the answer cannot be read or leaves fields empty. `single` is an automatic run: its scope id allows one dispatched request for ever, and neither a repair
- * nor a transport retry follows.
+ * nor a transport retry follows. The Auxiliary model does it when there is one. The story model takes over what does not fit or fails there, but an automatic run only while nothing was sent.
  */
-export async function requestCastFleshOut(input: { scope: CastScope; context: CastFleshOutContext; direction?: string | undefined; providers: CastTextProviders;
-  /** The older route shows story values only, so asking again for the other fields would be of no use. */ storyOnly?: boolean;
-  single?: { scopeId: string; beforeDispatch(provider: { providerProfileId: string; model: string }): Promise<void> } }) {
+export async function requestCastFleshOut(input: FleshOutRequest) {
   const { scope, context, providers, single } = input;
-  const resolution = await providers.resolution.resolveDirect({ ownerUserId: scope.ownerUserId, providerRole: "text", ...(context.textProviderProfileId ? { selectedProviderProfileId: context.textProviderProfileId } : {}) });
-  if (resolution.status !== "resolved") throw new CampaignCastError("cast_discovery_unavailable");
-  const provider = await providers.execution.text({ ownerUserId: scope.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
+  const resolved = await providers.resolveAuxiliaryText({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, storyProviderProfileId: context.textProviderProfileId,
+    ...(single?.auxiliaryModelChoice ? { queuedChoice: single.auxiliaryModelChoice } : {}) });
+  let sending = false;
+  return runWithAuxiliary({ resolved, context: { task: "cast_flesh_out", campaignId: scope.campaignId, ...(single ? { jobId: single.scopeId } : {}) },
+    fits: (execution) => fitsTextExecution(execution, { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, input: JSON.stringify(buildCastFleshOutInput(context, input.direction)), maxOutputTokens: MAX_OUTPUT_TOKENS }, providers.authoringTextPlans?.nativePresetPlansEnabled),
+    run: (execution, source) => runCastFleshOut({ ...input, ...(single ? { single: { ...single, beforeDispatch: (provider) => { sending = true; return single.beforeDispatch(provider); } } } : {}) }, execution, source),
+    fatal: () => sending, unconfigured: () => new CampaignCastError("cast_discovery_unavailable") });
+}
+
+type FleshOutRequest = { scope: CastScope; context: CastFleshOutContext; direction?: string | undefined; providers: CastTextProviders;
+  /** The older route shows story values only, so asking again for the other fields would be of no use. */ storyOnly?: boolean;
+  single?: { scopeId: string; auxiliaryModelChoice?: AuxiliaryModelChoice | null; beforeDispatch(provider: { providerProfileId: string; model: string }): Promise<void> } };
+
+async function runCastFleshOut(input: FleshOutRequest, provider: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<FleshOutAnswer> {
+  const { scope, context, providers, single } = input;
   const prepared = await prepareDirectAuthoringTextExecution({ ownerUserId: scope.ownerUserId, execution: provider, ...(providers.authoringTextPlans ? { options: providers.authoringTextPlans } : {}),
     operationPrompts: { castDraft: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, castDraftRepair: CAST_FLESH_OUT_SYSTEM_PROMPT_V2 },
     campaign: { campaignId: scope.campaignId, operation: "cast_flesh_out" }, ...(single ? { singleDispatchScopeId: single.scopeId } : {}) });
   const available = Number.isFinite(provider.contextWindowTokens) ? Math.max(0, Math.floor(provider.contextWindowTokens * 0.9) - Math.min(provider.maxOutputTokens, MAX_OUTPUT_TOKENS)) : Number.POSITIVE_INFINITY;
   const wire = { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, input: JSON.stringify(buildCastFleshOutInput(context, input.direction, available)), responseFormatFallback: "forbid" as const, maxOutputTokens: MAX_OUTPUT_TOKENS };
   if (single) {
-    await single.beforeDispatch({ providerProfileId: resolution.providerProfileId, model: resolution.model });
+    await single.beforeDispatch({ providerProfileId: provider.id, model: provider.model });
     const { content } = prepared ? await prepared.execute({ operation: "castDraft", request: wire }) : await provider.execute(wire);
-    try { return parseCastFleshOutAnswer(content); } catch (error) { throw new CastFleshOutOutputError(error instanceof z.ZodError ? answerIssues(error) : ["not_json"]); }
+    try { return parseCastFleshOutAnswer(content); } catch (error) { throw new UnusableAnswerError(error instanceof z.ZodError ? answerIssues(error) : ["not_json"]); }
   }
   const reader = input.storyOnly ? { usable: () => undefined, recovery: () => null, read: (answer: FleshOutAnswer) => answer } : completeFleshOutReader(context);
-  return runAuthoringResponse({ stage: "character", request: (attempt) => {
+  const answer = await runAuthoringResponse({ stage: "character", request: (attempt) => {
     const request = { ...wire, ...(attempt.repair ? { recoveryInput: JSON.stringify(reader.recovery() ?? { issues: attempt.issues }) } : {}) };
     return prepared ? prepared.execute({ operation: attempt.repair ? "castDraftRepair" : "castDraft", request }) : provider.execute(request);
   }, parse: (content) => reader.read(parseCastFleshOutAnswer(content)), usable: reader.usable, delay: async () => {}, transportRetryOwner: prepared ? "prepared_executor" : "outer" });
+  // The story model's answer is the last one, so the page shows what it left out. An Auxiliary answer that offers nothing can still be replaced.
+  if (source !== "story" && !input.storyOnly && !readCastFleshOutOutput(context, answer).proposals.length) throw new UnusableAnswerError(["no_usable_value"]);
+  return answer;
 }
 
 /** The manual action. It writes nothing: the player saves the proposals they choose through the ordinary edit routes. */
@@ -234,15 +246,15 @@ export function createCastFleshOutWorker(jobs: CastFleshOutJobPort, providers: C
     const heartbeat = setInterval(() => { jobs.renew(claim).catch(() => { /* The lease runs out, and the next claim settles the job. */ }); }, 60_000);
     let dispatched = false, output: FleshOutAnswer;
     try {
-      output = await requestCastFleshOut({ scope: claim.scope, context: claim.context, providers, single: { scopeId: claim.id, async beforeDispatch(execution) {
+      output = await requestCastFleshOut({ scope: claim.scope, context: claim.context, providers, single: { scopeId: claim.id, auxiliaryModelChoice: claim.auxiliaryModelChoice, async beforeDispatch(execution) {
         if (!await jobs.markDispatched(claim, execution)) throw new CastFleshOutClaimLostError();
         dispatched = true;
       } } });
     } catch (error) {
       if (error instanceof CastFleshOutClaimLostError) return true;
-      const diagnostic = !dispatched ? "provider_unavailable" : error instanceof CastFleshOutOutputError ? "invalid_output" : "provider_failed";
+      const diagnostic = !dispatched ? "provider_unavailable" : error instanceof UnusableAnswerError ? "invalid_output" : "provider_failed";
       logger.warn({ event: "cast_flesh_out_failed", workerId, jobId: claim.id, campaignId: claim.scope.campaignId, diagnostic,
-        ...(error instanceof CastFleshOutOutputError ? { issues: error.issues } : {}) });
+        ...(error instanceof UnusableAnswerError ? { issues: error.issues } : {}) });
       await jobs.fail(claim, diagnostic);
       return true;
     } finally { clearInterval(heartbeat); }

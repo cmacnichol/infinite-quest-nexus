@@ -12,6 +12,7 @@ import { createCampaignCastApplication } from "../../packages/application/src/ca
 import { registerCampaignCastRoutes } from "../../services/api/src/campaign-cast-routes.js";
 import { buildServer } from "../../services/api/src/server.js";
 import { loadRuntimeConfig } from "../../packages/database/src/config.js";
+import { withAuxiliaryText } from "../helpers/auxiliary-text.js";
 import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 import { branchCampaign, updateCampaign } from "../helpers/memory-aware-services.js";
@@ -711,7 +712,7 @@ integration("campaign cast editing API", () => {
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const receipt = await repo.applyBatch(scope, { boundary: { turnNumber: 1, timelineRevision: 0 }, idempotencyKey: randomUUID(), commands: [{ kind: "observe", characterId: created.character.id, field: "story.role", value: "kind", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId, turnNumber: 1, narrationRevision: 0, sourceHash, paragraphId: "p1", quote: narration } }] });
     const execute = vi.fn().mockResolvedValue({ content: JSON.stringify({ proposals: [{ path: "story.personality", value: "kind", evidenceIds: receipt.observationIds }] }), responseId: "r", finishReason: "stop", outputLimited: false, modelInstanceId: "m", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCost: null, rawMetadata: {} });
-    const providers = { resolution: { resolveDirect: vi.fn().mockResolvedValue({ status: "resolved", providerProfileId: randomUUID(), model: "m" }) }, execution: { text: vi.fn().mockResolvedValue({ execute, model: "m" }) } };
+    const providers = withAuxiliaryText({ resolution: { resolveDirect: vi.fn().mockResolvedValue({ status: "resolved", providerProfileId: randomUUID(), model: "m" }) }, execution: { text: vi.fn().mockResolvedValue({ execute, model: "m" }) } });
     const app = Fastify();
     await app.register(registerCampaignCastRoutes, { application: createApiCampaignCastApplication(pool, { castEditingEnabled: true }, providers as never), enabled: true, resolveOwner: async () => ({ ownerUserId }) });
     try {

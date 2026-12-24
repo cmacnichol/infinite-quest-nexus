@@ -1,5 +1,6 @@
 import { manifestSchemaPolicyIssue } from "./text-response-format.js";
 import { OPENAI_DEFAULT_CONTEXT_TOKENS, openAiOutputDefault } from "./openai-reasoning.js";
+import { isTextExecutionRole, isTextProviderRole } from "./provider-roles.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { illustrationDescribedPeopleSchema } from "./illustration-cast.js";
@@ -32,11 +33,11 @@ import { generationFailureDiagnosticProjectionSchema, generationReviewTechnicalD
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 
 export const providerTypeSchema = z.enum(["lmstudio", "openrouter", "manifest", "openai_compatible", "sogni", "sogni_sdk", "anthropic", "openai"]);
-export const providerRoleSchema = z.enum(["text", "image", "embedding", "intent"]);
+export const providerRoleSchema = z.enum(["text", "image", "embedding", "intent", "auxiliary"]);
 
 /** Only suggest budgets on creation. Explicit limits and saved profiles take precedence. */
 export function providerTokenDefaults(providerType: string, providerRole: string, context?: number) {
-  const useStoryBudget = providerRole === "text" || providerType === "openai";
+  const useStoryBudget = isTextExecutionRole(providerRole) || providerType === "openai";
   const contextWindowTokens = context ?? (useStoryBudget ? OPENAI_DEFAULT_CONTEXT_TOKENS : 32_768);
   return { contextWindowTokens, maxOutputTokens: useStoryBudget ? openAiOutputDefault(contextWindowTokens) : 4096 };
 }
@@ -66,20 +67,20 @@ export const providerProfileInputSchema = z.object({
   const defaults = providerTokenDefaults(value.providerType, value.providerRole, value.contextWindowTokens);
   const { contextWindowTokens } = defaults;
   const maxOutputTokens = value.maxOutputTokens ?? defaults.maxOutputTokens;
-  const configuration: Record<string, unknown> = value.providerType === "manifest" && value.providerRole === "text"
+  const configuration: Record<string, unknown> = value.providerType === "manifest" && isTextExecutionRole(value.providerRole)
     ? { textResponseFormatPolicy: "legacy", ...value.configuration } : value.configuration;
   return { ...value, configuration, contextWindowTokens, maxOutputTokens };
 }).superRefine((value, context) => {
-  if (value.providerRole === "text" && value.maxOutputTokens + 512 >= value.contextWindowTokens) {
+  if (isTextExecutionRole(value.providerRole) && value.maxOutputTokens + 512 >= value.contextWindowTokens) {
     context.addIssue({ code: "custom", path: ["maxOutputTokens"], message: "Text output reserve must leave at least 512 tokens for input context." });
   }
-  if (value.providerType === "anthropic" && value.providerRole !== "text" && value.providerRole !== "intent") {
+  if (value.providerType === "anthropic" && !isTextProviderRole(value.providerRole)) {
     context.addIssue({ code: "custom", path: ["providerRole"], message: "An Anthropic profile generates text. It has no image or embedding models." });
   }
-  if (value.providerType === "openai" && value.providerRole !== "text" && value.providerRole !== "intent") {
+  if (value.providerType === "openai" && !isTextProviderRole(value.providerRole)) {
     context.addIssue({ code: "custom", path: ["providerRole"], message: "An OpenAI profile generates text. It has no image or embedding models." });
   }
-  if (value.providerType === "manifest" && value.providerRole === "text") {
+  if (value.providerType === "manifest" && isTextExecutionRole(value.providerRole)) {
     const issue = manifestSchemaPolicyIssue(value.textSelection?.kind === "model" ? value.textSelection.modelId : value.defaultModel,
       value.configuration.textResponseFormatPolicy);
     if (issue) context.addIssue({ code: "custom", path: ["configuration", "textResponseFormatPolicy"], message: issue });

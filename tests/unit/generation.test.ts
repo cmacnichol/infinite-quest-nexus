@@ -120,6 +120,22 @@ describe("generation contracts", () => {
       }
     );
 
+    it.each([["openai", "https://api.openai.com/v1"], ["openai_compatible", "https://provider.example/v1"], ["lmstudio", "http://localhost:1234/v1"],
+      ["openrouter", "https://provider.example/v1"], ["anthropic", "https://api.anthropic.com"], ["manifest", "https://provider.example/v1"]])(
+      "gives an Auxiliary profile of %s the rules and defaults of a Story profile", (providerType, baseUrl) => {
+        const profile = { name: "Profile", providerType, baseUrl, defaultModel: "vendor/model" };
+        for (const extra of [{}, { contextWindowTokens: 16_384 }, { configuration: { textResponseFormatPolicy: "auto" } }, { configuration: { textResponseFormatPolicy: "required" } },
+          { contextWindowTokens: 4000, maxOutputTokens: 3500 }, { defaultModel: "auto", configuration: { textResponseFormatPolicy: "required" } }]) {
+          const story = providerProfileInputSchema.safeParse({ ...profile, ...extra, providerRole: "text" });
+          const auxiliary = providerProfileInputSchema.safeParse({ ...profile, ...extra, providerRole: "auxiliary" });
+          expect(auxiliary.success, JSON.stringify(extra)).toBe(story.success);
+          if (story.success) expect(auxiliary.data).toEqual({ ...story.data, providerRole: "auxiliary" });
+          else expect(auxiliary.error?.issues).toEqual(story.error.issues);
+        }
+        expect(providerProfileInputSchema.parse({ ...profile, providerRole: "auxiliary" })).toMatchObject({ contextWindowTokens: 40_960, maxOutputTokens: 25_000 });
+      }
+    );
+
     it.each(["image", "embedding"])("keeps independent %s defaults", providerRole => {
       expect(providerProfileInputSchema.parse({
         name: "Auxiliary", providerType: "openai_compatible", providerRole, baseUrl: "https://provider.example/v1"

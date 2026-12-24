@@ -34,6 +34,7 @@ import {
   type QueuedResponsePolicyV2
 } from "../../../packages/contracts/src/generation-response-contract.js";
 import { effectiveProviderConfigurationFingerprint } from "../../../packages/contracts/src/story-memory-policy.js";
+import { isTextExecutionRole } from "../../../packages/contracts/src/provider-roles.js";
 import {
   estimatedInputSafetyAllowanceTokens,
   serializeBoundFrozenPresetProviderRequest,
@@ -126,7 +127,7 @@ export async function prepareAuthoringTextExecution(input: Readonly<{
     ...(input.textExecutionOverrides === undefined ? {} : { requestOverrides: input.textExecutionOverrides })
   });
   const resolved = await resolveTextExecutionPlans({
-    profile: { ownerUserId: input.ownerUserId, providerProfileId: input.execution.id, profileRevision: input.execution.executionRevision, configuration: input.execution.configuration, authorityRevision: input.execution.authorityRevision, providerType: input.execution.providerType, selection, contextWindowTokens: input.execution.contextWindowTokens, maxOutputTokens: input.execution.maxOutputTokens, requestTimeoutMs: input.execution.requestTimeoutMs, parameters: { temperature: input.execution.temperature }, endpointReference: input.execution.endpointIdentity ?? input.execution.id, credentialReference: input.execution.id, protocolVersion: input.protocolVersion ?? "authoring-text-plan-v2" },
+    profile: { ownerUserId: input.ownerUserId, providerProfileId: input.execution.id, ...(input.execution.providerRole === "auxiliary" ? { providerRole: "auxiliary" as const } : {}), profileRevision: input.execution.executionRevision, configuration: input.execution.configuration, authorityRevision: input.execution.authorityRevision, providerType: input.execution.providerType, selection, contextWindowTokens: input.execution.contextWindowTokens, maxOutputTokens: input.execution.maxOutputTokens, requestTimeoutMs: input.execution.requestTimeoutMs, parameters: { temperature: input.execution.temperature }, endpointReference: input.execution.endpointIdentity ?? input.execution.id, credentialReference: input.execution.id, protocolVersion: input.protocolVersion ?? "authoring-text-plan-v2" },
     operationPrompts: input.operationPrompts,
     ...(overrides === undefined ? {} : { overrides }),
     ports: input.ports
@@ -487,7 +488,7 @@ export async function prepareDirectAuthoringTextExecution(input: Readonly<{
       }
       const invocationId = activeInvocations.get(operationFamily)!;
       const authority = await options.loadAuthority!({ ownerUserId: input.ownerUserId, providerProfileId: input.execution.id });
-      if (authority.id !== input.execution.id || authority.providerRole !== "text"
+      if (authority.id !== input.execution.id || !isTextExecutionRole(authority.providerRole)
         || authority.authorityRevision !== plan.authorityRevision
         || authority.endpointIdentity !== input.execution.endpointIdentity) {
         throw new Error("Native authoring provider authority is unavailable.");

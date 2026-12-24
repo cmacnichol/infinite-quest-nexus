@@ -2,13 +2,17 @@ import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/c
 import { providerTokenDefaults, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
-import { DEFAULT_IMAGE_SIZE, imageSizeConfiguration, imageSizeProblem, providerImageDefaults, providerListingMessage } from "@infinite-quest/contracts";
+import { DEFAULT_IMAGE_SIZE, imageSizeConfiguration, imageSizeProblem, isTextExecutionRole, isTextProviderRole, providerImageDefaults, providerListingMessage } from "@infinite-quest/contracts";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { CONTROL_SELECTOR, createButton, createField, holdControls, setFieldError, setSelectOptions } from "../ui/controls.js";
 import { createImageSizeField } from "../ui/image-size-field.js";
 import "../ui/dialog.css";
 import "./provider-editor.css";
 import markup from "./provider-editor.html?raw";
+
+/** The work that the default Auxiliary model does. Add a task here when it moves to the Auxiliary model: the pages name the tasks nowhere else. */
+const AUXILIARY_WORK = ["Flesh out for story characters", "Suggest characters for a scene"];
+const AUXILIARY_NOTE = `The Auxiliary model does supporting work: ${new Intl.ListFormat("en").format(AUXILIARY_WORK)}. The default one works for all campaigns, also those with a story model of their own, unless a campaign chooses otherwise in its settings. The story model takes over what it cannot do, and does all of it when no Auxiliary model is set.`;
 
 export function mountProviderEditor(root, ports) {
   const document = root.ownerDocument;
@@ -83,6 +87,8 @@ export function mountProviderEditor(root, ports) {
   const rangeDefaults = [elements.providerSogniSteps, elements.providerSogniGuidance, elements.providerSogniPreviewCount]
     .map(input => ({input, min: input.min, max: input.max, step: input.step}));
   const destination = () => JSON.stringify([elements.providerType.value, elements.providerRole.value, elements.providerBaseUrl.value.trim()]);
+  /** Story text and the Auxiliary model have the same settings. */
+  const writesText = () => isTextExecutionRole(elements.providerRole.value);
   const suppliedCredential = () => elements.providerApiKey.value.trim();
   function sameSavedDestination(profile) {
     return profile && profile.providerType === elements.providerType.value && profile.providerRole === elements.providerRole.value
@@ -221,7 +227,7 @@ export function mountProviderEditor(root, ports) {
     }).format(amount);
   }
   function modelPricingLabel(model) {
-    if (elements.providerType.value === "manifest" && elements.providerRole.value === "text") {
+    if (elements.providerType.value === "manifest" && writesText()) {
       if (model.id === "auto") return "Price depends on the serving model";
       const listed = model.manifest;
       const rate = (amount, direction) => {
@@ -258,6 +264,10 @@ export function mountProviderEditor(root, ports) {
       : "";
     return `${label}${correlationId}`;
   }
+  function providerRoleName(role) {
+    return role === "auxiliary" ? "Auxiliary model" : role;
+  }
+
   function providerTypeLabel(providerType) {
     return providerType === "sogni" ? "Sogni Creative Workflow (REST)"
       : providerType === "sogni_sdk" ? "Sogni Supernet SDK"
@@ -349,7 +359,7 @@ export function mountProviderEditor(root, ports) {
   }
 
   function modelsForRole(models, role) {
-    return role === "text" ? models.filter(model => !model.textOutputUnsupported) : models;
+    return isTextExecutionRole(role) ? models.filter(model => !model.textOutputUnsupported) : models;
   }
 
   function observeInventory(profile, models, error) {
@@ -416,7 +426,7 @@ export function mountProviderEditor(root, ports) {
       summary.className = "provider-note";
       const selection = providerTextSelection(provider);
       const selectionLabel = selection.kind === "openrouter_preset" ? `Preset · ${selection.slug}` : `Model · ${selection.modelId || "not selected"}`;
-      summary.textContent = `${provider.providerRole} · ${providerTypeLabel(provider.providerType)} · ${selectionLabel} · ${Number(provider.requestTimeoutMs || 300000) / 60000} min timeout`;
+      summary.textContent = `${providerRoleName(provider.providerRole)} · ${providerTypeLabel(provider.providerType)} · ${selectionLabel} · ${Number(provider.requestTimeoutMs || 300000) / 60000} min timeout`;
       const badge = document.createElement("span");
       badge.className = "provider-badge";
       row.append(details);
@@ -428,10 +438,13 @@ export function mountProviderEditor(root, ports) {
       }
       const actions = document.createElement("div");
       actions.className = "provider-actions";
+      const auxiliary = provider.providerRole === "auxiliary";
       const remove = createButton(document, "Delete", { kind: "danger", onClick: async () => {
         if (!await confirmAction(document, {
           title: "Delete provider profile?",
-          message: `“${provider.name}” will be deleted. Campaign assignments and provider-linked jobs, chains, or derived data may be removed.`,
+          message: `“${provider.name}” will be deleted. ${auxiliary
+            ? "Campaigns that chose this profile change to Story model, so their text does not go to another Auxiliary model."
+            : "Campaign assignments and provider-linked jobs, chains, or derived data may be removed."}`,
           confirm: "Delete profile", kind: "danger"
         }, remove) || signal.aborted) return;
         remove.disabled = true;
@@ -439,7 +452,7 @@ export function mountProviderEditor(root, ports) {
           await ports.remove(provider.id, signal);
           if (editingProviderId === provider.id) resetProviderForm();
           await loadProviders();
-          providerMessage(`${provider.name} deleted. Campaigns now use another default profile when available.`, "success");
+          providerMessage(`${provider.name} deleted. ${auxiliary ? "Campaigns that chose it now use their story model." : "Campaigns now use another default profile when available."}`, "success");
         } catch (error) {
           providerMessage(error.message || String(error), "error");
           remove.disabled = false;
@@ -459,7 +472,7 @@ export function mountProviderEditor(root, ports) {
         try {
           await ports.makeDefault(provider.id, signal);
           await loadProviders();
-          providerMessage(`${provider.name} is now the default ${provider.providerRole} profile.`, "success");
+          providerMessage(`${provider.name} is now the default ${providerRoleName(provider.providerRole)} profile.`, "success");
         } catch { providerMessage("The default profile could not be changed.", "error"); makeDefault.disabled = false; }
       } });
       actions.append(makeDefault);
@@ -513,10 +526,10 @@ export function mountProviderEditor(root, ports) {
   }
 
   function syncProviderSelectionSupport() {
-    const eligible = nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
-    const candidate = elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
+    const eligible = nativeTextExecutionPlansSupportState === "supported" && writesText() && elements.providerType.value === "openrouter";
+    const candidate = writesText() && elements.providerType.value === "openrouter";
     elements.providerTextSelectionMode.hidden = !eligible;
-    const needsV2 = elements.providerRole.value === "text" && ["openai", "anthropic", "manifest"].includes(elements.providerType.value);
+    const needsV2 = writesText() && ["openai", "anthropic", "manifest"].includes(elements.providerType.value);
     const showSupport = needsV2 || (candidate && !eligible);
     const note = elements.providerTextSelectionSupport;
     note.hidden = !showSupport;
@@ -535,8 +548,10 @@ export function mountProviderEditor(root, ports) {
     if (nativeTextExecutionPlansSupportState === "unknown") return "Could not check native V2 admission. Reload Settings to check before starting a turn.";
     const enabled = nativeTextExecutionPlansSupportState === "supported";
     const status = enabled ? "Native V2 admission is enabled." : "Native V2 admission is disabled.";
-    if (policy === "legacy") return status + " Legacy JSON is selected. New turns will run without a verified schema.";
+    const auxiliary = elements.providerRole.value === "auxiliary";
+    if (policy === "legacy") return status + ` Legacy JSON is selected. New ${auxiliary ? "requests" : "turns"} will run without a verified schema.`;
     if (enabled) return status + " Each operation and delivery mode needs current verification records for this model.";
+    if (auxiliary) return status + " New requests will run without a verified schema.";
     return status + " New turns with Require verified schema are blocked. Set NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true and verify the model, or choose Legacy JSON under Advanced model and provider settings → Structured output.";
   }
 
@@ -590,7 +605,7 @@ export function mountProviderEditor(root, ports) {
   }
 
   function renderProviderOverrides() {
-    const eligible = nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
+    const eligible = nativeTextExecutionPlansSupportState === "supported" && writesText() && elements.providerType.value === "openrouter";
     elements.providerTextOverrides.hidden = !eligible;
     if (!eligible || !providerSelectionEditor) return;
     const intent = activeProviderSelectionDraft().overrideIntent;
@@ -609,7 +624,7 @@ export function mountProviderEditor(root, ports) {
   function renderProviderSelectionEditor() {
     if (!providerSelectionEditor) return;
     syncProviderSelectionSupport();
-    const eligible = nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
+    const eligible = nativeTextExecutionPlansSupportState === "supported" && writesText() && elements.providerType.value === "openrouter";
     const illustration = elements.providerRole.value === "image";
     const presetMode = providerSelectionEditor.mode === "preset";
     elements.providerTextSelectionMode.value = presetMode ? "preset" : "model";
@@ -662,7 +677,7 @@ export function mountProviderEditor(root, ports) {
   }
 
   function compatibleChat() {
-    return elements.providerType.value === "openai_compatible" && elements.providerRole.value === "text";
+    return elements.providerType.value === "openai_compatible" && writesText();
   }
 
   function chatSettings() {
@@ -717,7 +732,7 @@ export function mountProviderEditor(root, ports) {
     return {
       name: elements.providerName.value || "Unsaved OpenRouter provider",
       providerType: "openrouter",
-      providerRole: "text",
+      providerRole: elements.providerRole.value,
       baseUrl: elements.providerBaseUrl.value,
       defaultModel: discoverySelection.modelId,
       textSelection: discoverySelection,
@@ -916,7 +931,8 @@ export function mountProviderEditor(root, ports) {
     const mixed = state === "unsupported" && !capability?.requirements && operations.some(row => row.state === "verified");
     const title = state === "verified" ? "Verified schema coverage" : mixed ? "Mixed schema coverage"
       : state === "unknown" ? "Schema compatibility is unknown" : providerReadinessCapabilityLabel(state);
-    const modes = capability?.requirements && operations.length ? " · " + modeSummary(assessment) : "";
+    // The play modes say what a turn needs. The Auxiliary model writes no turns.
+    const modes = capability?.requirements && operations.length && elements.providerRole.value === "text" ? " · " + modeSummary(assessment) : "";
     status.textContent = title + modes + ".";
     if (state !== "unsupported" && operations.some(row => row.reason === "policy_mismatch"
       && (!row.streaming || elements.providerStreaming.checked))) {
@@ -1001,7 +1017,7 @@ export function mountProviderEditor(root, ports) {
     const anthropic = elements.providerType.value === "anthropic";
     const textOnly = anthropic || elements.providerType.value === "openai";
     // A list with a disabled choice has no value, so another one is chosen before.
-    if (textOnly) elements.providerRole.value = "text";
+    if (textOnly && !writesText()) elements.providerRole.value = "text";
     for (const option of elements.providerRole.querySelectorAll("wa-option")) {
       if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;
     }
@@ -1022,6 +1038,7 @@ export function mountProviderEditor(root, ports) {
         ? "Illustration providers are independent from story text and use separate credentials."
         : elements.providerRole.value === "embedding"
           ? "Embedding providers index Chronicle memory and do not generate narration. Changing the model also updates campaigns that use it and indexes them again."
+          : elements.providerRole.value === "auxiliary" ? AUXILIARY_NOTE
           : "Story text providers generate narration."
             + (elements.providerType.value === "openai" ? " For pictures from OpenAI, choose OpenAI-compatible with the base URL https://api.openai.com/v1." : "");
     elements.providerStreaming.disabled = sogni;
@@ -1132,7 +1149,7 @@ export function mountProviderEditor(root, ports) {
     const modelPrices = modelPricesFromForm();
     if (modelPrices) configuration.modelPrices = modelPrices;
     else delete configuration.modelPrices;
-    if (nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter" && providerSelectionEditor) {
+    if (nativeTextExecutionPlansSupportState === "supported" && writesText() && elements.providerType.value === "openrouter" && providerSelectionEditor) {
       const patch = serializeSelectionEditorPatch(providerSelectionEditor);
       const presetMode = providerSelectionEditor.mode === "preset";
       const hasSavedFormatPolicy = Object.prototype.hasOwnProperty.call(existingConfig, "textResponseFormatPolicy");
@@ -1146,7 +1163,7 @@ export function mountProviderEditor(root, ports) {
       return configuration;
     }
     const hasExplicitResponseFormatPolicy = Object.prototype.hasOwnProperty.call(existingConfig, "textResponseFormatPolicy");
-    if (elements.providerRole.value === "text" && (elements.providerResponseFormatPolicy.value !== "required" || hasExplicitResponseFormatPolicy || elements.providerType.value === "manifest" || (compatibleChat() && !editingProviderId))) {
+    if (writesText() && (elements.providerResponseFormatPolicy.value !== "required" || hasExplicitResponseFormatPolicy || elements.providerType.value === "manifest" || (compatibleChat() && !editingProviderId))) {
       configuration.textResponseFormatPolicy = elements.providerResponseFormatPolicy.value;
     } else {
       delete configuration.textResponseFormatPolicy;
@@ -1193,7 +1210,7 @@ export function mountProviderEditor(root, ports) {
   // Prices per model, for a provider type that lists none (`prices: "entered"` in its capability declaration).
   // The form shows US dollars per million tokens; the profile stores US dollars per token, as a model list does.
   function modelPricesApply() {
-    return takesEnteredPrices(elements.providerType.value) && (elements.providerRole.value === "text" || elements.providerRole.value === "intent");
+    return takesEnteredPrices(elements.providerType.value) && isTextProviderRole(elements.providerRole.value);
   }
 
   function syncModelPrices() {
@@ -1344,7 +1361,7 @@ export function mountProviderEditor(root, ports) {
     try {
       const existingConfig = editingProviderId ? (providers.find((item) => item.id === editingProviderId)?.configuration || {}) : {};
       const preservedSelection = providerSelectionEditor ? serializeSelectionEditorPatch(providerSelectionEditor) : null;
-      const nativeSelection = nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter" && providerSelectionEditor
+      const nativeSelection = nativeTextExecutionPlansSupportState === "supported" && writesText() && elements.providerType.value === "openrouter" && providerSelectionEditor
         ? serializeSelectionEditorPatch(providerSelectionEditor)
         : null;
       provider = await ports.save(editingProviderId, {
@@ -1575,7 +1592,7 @@ export function mountProviderEditor(root, ports) {
     const count = discoveredProfileModels.length;
     const summary = count
       ? count + " model entr" + (count === 1 ? "y" : "ies") + " found."
-      : `No compatible ${elements.providerRole.value} models were listed. You can enter a custom model ID.`;
+      : `No compatible ${writesText() ? "text" : elements.providerRole.value} models were listed. You can enter a custom model ID.`;
     const selected = elements.providerDefaultModel.value.trim();
     const unlisted = selected && !discoveredProfileModels.some(model => profileModelValue(model) === selected);
     return summary + (unlisted ? " The selected ID is unlisted. Your selection is unchanged." : "");
@@ -1604,7 +1621,7 @@ export function mountProviderEditor(root, ports) {
       .sort((left, right) => Number(right.loaded) - Number(left.loaded) || left.displayName.localeCompare(right.displayName))
       .filter((model) => !query || `${model.displayName} ${model.id} ${model.instanceId}`.toLowerCase().includes(query));
     elements.providerModelPickerList.replaceChildren();
-    const text = elements.providerRole.value === "text";
+    const text = writesText();
     const current = useSavedProviderPresetApi() && discoveredProfileModelsIdentity === responseFormatCapabilityIdentity()
       && storedProfileMatchesResponseFormatIdentity();
     const now = Date.now();
@@ -1677,7 +1694,7 @@ export function mountProviderEditor(root, ports) {
       : role === "embedding"
         ? "Models with unknown capabilities are included. Active models appear first."
         : "Groups show structured output support for the selected operation. Active models appear first in each group.";
-    elements.providerModelOperation.hidden = role !== "text";
+    elements.providerModelOperation.hidden = !isTextExecutionRole(role);
     elements.providerModelFilter.value = "";
     elements.providerCustomModel.value = elements.providerDefaultModel.value;
     if (!discoveredProfileModels.length || !elements.providerModelPickerStatus.classList.contains("error")) {

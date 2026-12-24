@@ -2,6 +2,7 @@ import { CampaignCastError } from "../../../packages/application/src/campaign-ca
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
 import { CAST_TRACKING_PROBLEM_COPY, castTrackingProblemSchema, type CastTrackingProblem } from "../../../packages/contracts/src/campaign-cast-automatic.js";
 import { TRACKING_PROVIDER_TYPES } from "../../../packages/contracts/src/campaign-character-settings.js";
+import { isTextExecutionRole } from "../../../packages/contracts/src/provider-roles.js";
 import { openAiOutputSchemaVersions, providerOutputSchemaVersionsV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import type { SchemaVerification, SchemaVerificationV2 } from "../../../packages/contracts/src/text-response-format.js";
 import type { StoredTextModelCheck, TextModelCheckRepository, TextModelCheckSubject } from "../../../packages/database/src/text-model-check-repository.js";
@@ -105,7 +106,7 @@ export function createCastModelVerification(input: {
   return {
     /** The evidence for this model, or a `CastTrackingUnavailableError` that says what is missing. */
     async capabilities(ownerUserId: string, execution: RuntimeTextExecution, mode: CastModelCheckMode): Promise<ProviderResponseFormatCapabilities> {
-      if (execution.providerRole !== "text" || !TRACKING_PROVIDER_TYPES.includes(execution.providerType)) throw new CastTrackingUnavailableError("provider_unsupported");
+      if (!isTextExecutionRole(execution.providerRole) || !TRACKING_PROVIDER_TYPES.includes(execution.providerType)) throw new CastTrackingUnavailableError("provider_unsupported");
       // A preset fixes its own model and upstream, so it needs no check. OpenRouter evidence comes from the operator's file.
       if (!canCheckCastModel(execution.providerType)) return capabilitiesFor(null);
       if (!isExplicitResponseModel(modelOf(execution))) throw new CastTrackingUnavailableError("model_unnamed");

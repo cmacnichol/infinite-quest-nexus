@@ -1210,7 +1210,7 @@ describe("Nexus management UI contracts", () => {
     const api = vi.fn();
     const { renderProviderProfiles } = managementFunctions<{
       renderProviderProfiles: () => void;
-    }>(["renderProviderProfiles"], {
+    }>(["renderProviderProfiles", "providerRoleName"], {
       elements,
       document,
       providers: [

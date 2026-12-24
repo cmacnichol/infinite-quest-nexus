@@ -30,8 +30,8 @@ export function automationCommands(characterId: string, automation: CastAutomati
 
 /** Runs in the transaction that turns the character's setting on. A second call for the same character changes nothing, whatever became of the first run. */
 export async function queueAutomaticFleshOut(client: DatabaseClient, scope: CastScope, characterId: string): Promise<void> {
-  await client.query(`INSERT INTO campaign_cast_flesh_out_jobs(owner_user_id,campaign_id,character_id,source_turn_number,timeline_revision)
-    SELECT c.owner_user_id,c.id,$3,c.active_turn_number,s.timeline_revision FROM campaigns c JOIN campaign_cast_state s ON s.campaign_id=c.id
+  await client.query(`INSERT INTO campaign_cast_flesh_out_jobs(owner_user_id,campaign_id,character_id,source_turn_number,timeline_revision,auxiliary_model_choice)
+    SELECT c.owner_user_id,c.id,$3,c.active_turn_number,s.timeline_revision,COALESCE(c.auxiliary_provider_profile_id::text,c.auxiliary_model_choice) FROM campaigns c JOIN campaign_cast_state s ON s.campaign_id=c.id
     WHERE c.id=$1 AND c.owner_user_id=$2 ON CONFLICT (campaign_id,character_id) DO NOTHING`, [scope.campaignId, scope.ownerUserId, characterId]);
 }
 
@@ -83,7 +83,7 @@ export function createCastFleshOutJobRepository(pool: DatabasePool): CastFleshOu
         // A request that may have reached the provider is never sent again.
         await client.query(`UPDATE campaign_cast_flesh_out_jobs SET status='failed',diagnostic_code='outcome_unknown',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=clock_timestamp()
           WHERE status='running' AND dispatched_at IS NOT NULL AND lease_expires_at<=clock_timestamp()`);
-        const job = (await client.query<{ id: string; owner_user_id: string; campaign_id: string; character_id: string }>(`SELECT j.id,j.owner_user_id,j.campaign_id,j.character_id FROM campaign_cast_flesh_out_jobs j
+        const job = (await client.query<{ id: string; owner_user_id: string; campaign_id: string; character_id: string; auxiliary_model_choice: string | null }>(`SELECT j.id,j.owner_user_id,j.campaign_id,j.character_id,j.auxiliary_model_choice FROM campaign_cast_flesh_out_jobs j
           JOIN campaigns c ON c.id=j.campaign_id
           WHERE (j.status='queued' OR j.status='running' AND j.lease_expires_at<=clock_timestamp())
             AND NOT EXISTS (SELECT 1 FROM campaign_cast_flesh_out_jobs live WHERE live.owner_user_id=j.owner_user_id AND live.status='running' AND live.lease_expires_at>clock_timestamp())
@@ -98,7 +98,7 @@ export function createCastFleshOutJobRepository(pool: DatabasePool): CastFleshOu
         const leaseToken = randomUUID();
         await client.query(`UPDATE campaign_cast_flesh_out_jobs SET status='running',lease_token=$2,lease_owner=$3,lease_expires_at=clock_timestamp()+make_interval(secs=>$4),updated_at=clock_timestamp() WHERE id=$1`,
           [job.id, leaseToken, workerId, LEASE_SECONDS]);
-        return { id: job.id, scope, characterId: job.character_id, leaseToken, context: subject };
+        return { id: job.id, scope, characterId: job.character_id, leaseToken, context: subject, auxiliaryModelChoice: job.auxiliary_model_choice };
       });
     },
     async renew(claim) {

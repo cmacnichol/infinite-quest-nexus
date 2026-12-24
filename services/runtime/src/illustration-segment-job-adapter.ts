@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isTextExecutionRole } from "../../../packages/contracts/src/provider-roles.js";
 import { captureSegmentActivity } from "../../../packages/database/src/illustration-activity.js";
 import type {
   IllustrationBackfillRequest,
@@ -1914,7 +1915,7 @@ export async function runIllustrationPromptJob(
         });
       }
       if (current.id !== claimed.provider_profile_id
-        || current.providerRole !== "text"
+        || !isTextExecutionRole(current.providerRole)
         || (frozen.version === 3 && current.providerType !== frozen.providerType)
         || current.authorityRevision !== frozen.routeBasis.authorityRevision
         || (current.endpointIdentity ?? current.id) !== frozen.routeBasis.endpointReference) {

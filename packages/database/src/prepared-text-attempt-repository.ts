@@ -285,7 +285,7 @@ async function lockCampaignCostAttribution(
       `SELECT job.campaign_id,job.turn_id,profile.id AS provider_profile_id,profile.provider_type
         FROM campaign_cast_discovery_jobs job JOIN provider_profiles profile
           ON profile.id::text=job.execution_snapshot->>'providerProfileId' AND profile.owner_user_id=job.owner_user_id
-        WHERE job.id=$1 AND job.owner_user_id=$2 AND profile.provider_role='text' FOR KEY SHARE OF profile`,
+        WHERE job.id=$1 AND job.owner_user_id=$2 AND profile.provider_role IN ('text','auxiliary') FOR KEY SHARE OF profile`,
       [reservation.jobId, reservation.ownerUserId]);
     const row = result.rows[0];
     return row ? { campaignId: row.campaign_id, turnId: row.turn_id, providerProfileId: row.provider_profile_id,
@@ -294,7 +294,7 @@ async function lockCampaignCostAttribution(
   if (reservation.kind === "direct" && reservation.campaign) {
     const { campaignId, providerProfileId, operation } = reservation.campaign;
     const campaign = await client.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR KEY SHARE", [campaignId, reservation.ownerUserId]);
-    const profile = (await client.query<{ provider_type: string }>("SELECT provider_type FROM provider_profiles WHERE id=$1 AND owner_user_id=$2 AND provider_role='text' FOR KEY SHARE",
+    const profile = (await client.query<{ provider_type: string }>("SELECT provider_type FROM provider_profiles WHERE id=$1 AND owner_user_id=$2 AND provider_role IN ('text','auxiliary') FOR KEY SHARE",
       [providerProfileId, reservation.ownerUserId])).rows[0];
     return campaign.rowCount && profile ? { campaignId, providerProfileId, providerType: profile.provider_type, generationJobId: null, turnId: null,
       category: operation === "illustration_prompt_refinement" ? "image" : "story", operation } : null;

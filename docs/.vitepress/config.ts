@@ -154,6 +154,7 @@ export default withMermaid({
           collapsed: true,
           items: [
             { text: "Story text", link: "/nexus-guide/providers/text" },
+            { text: "Auxiliary model", link: "/nexus-guide/providers/auxiliary" },
             { text: "Turn intent retirement", link: "/nexus-guide/providers/turn-intent" },
             { text: "Embeddings", link: "/nexus-guide/providers/embeddings" },
             { text: "Images", link: "/nexus-guide/providers/images" },

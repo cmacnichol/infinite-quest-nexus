@@ -25,7 +25,7 @@ vi.mock("../../services/runtime/src/instance-settings.js", async (original) => (
 describe("production main authoring binding", () => {
   it("exposes the shared prepared-text plans with the worker authoring capabilities", () => {
     const graph = createWorkerProviderApplicationComposition({} as never, { credentialSecret: "synthetic-test-secret", transport: {} as never });
-    expect(Object.keys(graph.worldGeneration).sort()).toEqual(["authoringTextPlans", "execution", "inventory", "promptTools", "prompts", "resolution"]);
+    expect(Object.keys(graph.worldGeneration).sort()).toEqual(["authoringTextPlans", "execution", "inventory", "promptTools", "prompts", "resolution", "resolveAuxiliaryText"]);
     expect(graph.worldGeneration.authoringTextPlans?.preparedExecutor).toBe(graph.generation.preparedTextExecutor);
     expect(graph.worldGeneration.authoringTextPlans?.nativePresetPlansEnabled).toBe(false);
     expect(Object.keys(graph.worldGeneration.inventory).sort()).toEqual(["discoverCandidateModels", "listModels"]);

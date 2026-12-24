@@ -2263,6 +2263,13 @@ integration("deterministic owner-wide System Archive export", () => {
                '{"kind":"model","modelId":"claude-test"}'::jsonb,$2::jsonb)`,
       [ownerUserId, JSON.stringify(anthropicConfiguration)]
     );
+    const auxiliaryConfiguration = { textResponseFormatPolicy: "auto", chatCompletions: { preset: "modern", streamUsageOption: true, jsonObject: false } };
+    await pool.query(
+      `INSERT INTO provider_profiles (owner_user_id,name,provider_type,provider_role,base_url,default_model,text_selection,configuration,is_default)
+       VALUES ($1,'Portable Auxiliary','openai_compatible','auxiliary','https://portable.invalid/v1','small-model',
+               '{"kind":"model","modelId":"small-model"}'::jsonb,$2::jsonb,true)`,
+      [ownerUserId, JSON.stringify(auxiliaryConfiguration)]
+    );
     const sentinel = "second-final-capability-sentinel";
     const artifactUrlSentinel = "artifact-url-authority-sentinel";
     const providerResponseSentinel = "provider-response-authority-sentinel";
@@ -2340,6 +2347,9 @@ integration("deterministic owner-wide System Archive export", () => {
       .sort((left, right) =>
         SYSTEM_ARCHIVE_DOMAINS.indexOf(left.domain) - SYSTEM_ARCHIVE_DOMAINS.indexOf(right.domain));
 
+    // An older version reads every other record: only the Auxiliary profile has the new role.
+    expect(records.filter((record) => JSON.stringify(record).includes('"auxiliary"')).map((record) => record.domain)).toEqual(["providers"]);
+
     await pool.query(
       "TRUNCATE TABLE worlds,provider_profiles,prompt_template_overrides,imports,activity_events RESTART IDENTITY CASCADE",
     );
@@ -2397,6 +2407,9 @@ integration("deterministic owner-wide System Archive export", () => {
     await expect(pool.query(
       "SELECT configuration FROM provider_profiles WHERE owner_user_id=$1 AND name='Portable Anthropic'", [ownerUserId]
     )).resolves.toMatchObject({ rows: [{ configuration: anthropicConfiguration }] });
+    await expect(pool.query(
+      "SELECT provider_role,default_model,configuration,enabled,is_default FROM provider_profiles WHERE owner_user_id=$1 AND name='Portable Auxiliary'", [ownerUserId]
+    )).resolves.toMatchObject({ rows: [{ provider_role: "auxiliary", default_model: "small-model", configuration: auxiliaryConfiguration, enabled: false }] });
     await expect(pool.query(
       "SELECT requested_model,resolved_model FROM provider_cost_events WHERE campaign_id=$1", [campaignId],
     )).resolves.toMatchObject({ rows: [{ requested_model: models[1], resolved_model: models[2] }] });

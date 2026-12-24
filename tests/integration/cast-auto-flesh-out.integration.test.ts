@@ -13,6 +13,7 @@ import { buildCastDiscoverySource } from "../../packages/domain/src/campaign-cas
 import { prepareCastDiscoveryExecution } from "../../services/runtime/src/campaign-cast-discovery-adapter.js";
 import { createCastFleshOutWorker } from "../../services/runtime/src/cast-flesh-out.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
+import { auxiliaryProfileId } from "../helpers/auxiliary-text.js";
 import { castFleshOutFixture, fleshOutAnswer } from "../helpers/cast-flesh-out-fixture.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -127,6 +128,32 @@ integration("automatic Flesh out", () => {
     if (diagnostic === "invalid_output") f.execute.mockResolvedValue({ ...fleshOutAnswer([]), content: "not json" }); else f.execute.mockRejectedValue(new Error("socket hang up"));
     await f.run(); expect(await f.run()).toBe(false);
     expect(f.execute).toHaveBeenCalledTimes(1); expect(await f.jobs()).toMatchObject([{ status: "failed", diagnostic_code: diagnostic }]);
+  });
+
+  it("asks the Auxiliary model once, names it on the run, and never sends a second request", async () => {
+    const f = await fixture(), asked: unknown[] = []; await f.add();
+    const run = async (answer: () => Promise<unknown>) => { asked.length = 0; f.auxiliary.current = { model: "auxiliary-model", execute: async (request: unknown) => { asked.push(request); return answer(); } }; await f.run(); };
+    await run(async () => fleshOutAnswer([{ path: "story.role", value: "Ferry keeper", evidenceIds: [] }]));
+    expect(asked).toHaveLength(1); expect(f.execute).not.toHaveBeenCalled();
+    const sender = async () => (await pool.query("SELECT execution_snapshot AS sent FROM campaign_cast_flesh_out_jobs WHERE campaign_id=$1 ORDER BY created_at DESC LIMIT 1", [f.campaignId])).rows[0].sent;
+    expect(await f.jobs()).toMatchObject([{ status: "ready" }]); expect(await sender()).toEqual({ providerProfileId: auxiliaryProfileId, model: "auxiliary-model" });
+    await f.add("Dana Reeve"); await run(async () => { throw new Error("socket hang up"); });
+    expect(asked).toHaveLength(1); expect(f.execute).not.toHaveBeenCalled(); expect((await f.jobs())[1]).toMatchObject({ status: "failed", diagnostic_code: "provider_failed" });
+    // Nothing was sent to a model that is too small, so the story model still can do it.
+    await f.add("Edda Marsh"); await run(async () => fleshOutAnswer([])); expect(asked).toHaveLength(1);
+    await f.add("Orrin Pell"); asked.length = 0; f.auxiliary.current = { contextWindowTokens: 1200, execute: async (request: unknown) => { asked.push(request); return fleshOutAnswer([]); } }; await f.run();
+    expect(asked).toEqual([]); expect(f.execute).toHaveBeenCalledTimes(1); expect((await sender()).model).toBe("m");
+  });
+
+  it("keeps the campaign's choice of the time a run was queued, and a new choice counts for the next one", async () => {
+    const f = await fixture(), asked: unknown[] = [], choose = (choice: string) => pool.query("UPDATE campaigns SET auxiliary_model_choice=$2 WHERE id=$1", [f.campaignId, choice]);
+    f.auxiliary.current = { model: "auxiliary-model", execute: async (request: unknown) => { asked.push(request); return fleshOutAnswer([]); } };
+    const calls = async () => { await f.run(); return [asked.splice(0).length, f.execute.mock.calls.splice(0).length]; };
+    await f.add(); await choose("story"); expect(await calls()).toEqual([1, 0]);
+    await f.add("Dana Holm"); await choose("default"); expect(await calls()).toEqual([0, 1]);
+    // A run from before the choice existed has none, so the present one counts.
+    await f.add("Edda Marsh"); await choose("story"); await pool.query("UPDATE campaign_cast_flesh_out_jobs SET auxiliary_model_choice=NULL WHERE campaign_id=$1", [f.campaignId]);
+    expect(await calls()).toEqual([0, 1]);
   });
 
   it("creates the character when no provider is configured, and the job fails", async () => {

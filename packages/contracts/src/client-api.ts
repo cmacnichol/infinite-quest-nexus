@@ -28,6 +28,7 @@ import { campaignCreateSchema, playableCharacterSchema, worldCreateSchema } from
 import { campaignTurnControlStyleSchema } from "./campaign-generation-policy.js";
 import { campaignCharacterSettingsSchema } from "./campaign-character-settings.js";
 import { safeProviderProfileViewSchema } from "./provider-profile-view.js";
+import { auxiliaryModelChoiceSchema } from "./provider-roles.js";
 
 const generationStatusSchema = generationJobStatusSchema.shape.status;
 const nullableObjectSchema = z.record(z.string(), z.unknown()).nullable();
@@ -69,6 +70,8 @@ export const campaignSummarySchema = campaignCharacterSettingsSchema.extend({
   imageProviderProfileId: z.uuid().nullable(),
   /** Null: the story text provider tracks characters. Absent from an older server reads the same. */
   characterTrackingProviderProfileId: z.uuid().nullable().default(null),
+  /** Absent from an older server, which has only the default. */
+  auxiliaryModelChoice: auxiliaryModelChoiceSchema.default("default"),
   worldVersionNumber: z.number().int().positive(),
   latestWorldVersionNumber: z.number().int().positive(),
   worldUpdateAvailable: z.boolean(),
