@@ -381,7 +381,21 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
   const paragraphs = new Map(source.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]));
   const known = new Map(knownCharacters.map((person) => [person.id, person]));
   const result: CastDiscoveryValidation = { accepted: [], rejected: [], unresolved: [] };
-  for (const candidate of output.characters) {
+  /**
+   * confident_v3: the prompt asks for the name as the narration writes it, but some models give a known person's full name where the
+   * narration has only a part of it. That part is then checked like one that the model wrote itself.
+   */
+  const asNarrated = (written: CastPersistedCandidate): CastPersistedCandidate => {
+    const person = confident && written.existingCharacterId ? known.get(written.existingCharacterId) : undefined;
+    const text = written.identityEvidence.map((evidence) => evidence.quote).join("\n");
+    if (!person || normalizeEntityTerm(written.name) !== normalizeEntityTerm(person.name) || contains(text, written.name)) return written;
+    // "You" already vouches for the full name of the Point-of-View Character.
+    if (person.id === input.pointOfViewCharacterId && written.identityEvidence.some((evidence) => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote))) return written;
+    const [part, ...more] = nameParts(person.name).filter((name) => contains(text, name));
+    return part && !more.length ? { ...written, name: part, aliases: written.aliases.filter((alias) => normalizeEntityTerm(alias) !== normalizeEntityTerm(part)) } : written;
+  };
+  for (const written of output.characters) {
+    const candidate = asNarrated(written);
     /** True when all matches are one person and nobody else has a name with the candidate's words in it. */
     const isOnlyPerson = ({ matches, worldMatches }: { matches: readonly { id: string }[]; worldMatches: readonly { entityId: string }[] }) => {
       const personOf = (identity: { characterId?: string; entityId?: string }) => identity.characterId ?? `world ${identity.entityId}`;
@@ -392,7 +406,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
         && identity.names.some((name) => words.some((word) => contains(name, word))));
     };
     const reject = (code: string) => result.rejected.push({ localKey: candidate.localKey, code });
-    const hold = (code: string) => result.unresolved.push({ candidate, code });
+    const hold = (code: string) => result.unresolved.push({ candidate: written, code });
     if (candidate.existingCharacterId && !known.has(candidate.existingCharacterId)) { reject("unknown_character_id"); continue; }
     const citations = [...candidate.identityEvidence, ...candidate.observations];
     if (citations.some((evidence) => !paragraphs.get(evidence.paragraphId)?.includes(evidence.quote))) { reject("quote_not_in_source"); continue; }
