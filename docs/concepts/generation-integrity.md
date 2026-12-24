@@ -34,4 +34,9 @@ model](../nexus-guide/providers/auxiliary.md) that was saved with the turn does
 it when there is one. The story model takes over if it cannot. See [Story-only campaign
 policy](../architecture/story-only-campaign-policy.md).
 
+With an Auxiliary model, the choices and the picture prompt can come from a
+second request after the story. The story is saved first and does not change.
+The parts are put together before validation, so a turn is still accepted as a
+whole and in one transaction. See [ADR 0060](../architecture/0060-auxiliary-model.md#the-split-turn).
+
 Illustration success is independent of story acceptance. Accepted-turn jobs start after commitment, but the streaming implementation can create provisional illustration work before final-turn validation and promote it after commitment. See [Illustration pipeline](./illustration-pipeline.md#provisional-streaming-path-and-open-contract-conflict) for the current behavior and unresolved validation-boundary conflict.

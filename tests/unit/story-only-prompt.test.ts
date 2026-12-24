@@ -14,6 +14,8 @@ import {
   currentStoryOnlyGenerationPolicy,
   storyOnlyPromptSnapshot
 } from "../../packages/story-engine/src/story-only-prompt.js";
+import { buildStoryMemoryUserPrompt, buildStoryUserPrompt } from "../../packages/story-engine/src/prompt.js";
+import { buildTurnFollowUpsInput, parseTurnFollowUps, STORY_WITHOUT_FOLLOW_UPS, TURN_FOLLOW_UPS_SYSTEM, withoutFollowUps } from "../../packages/story-engine/src/turn-follow-ups.js";
 
 describe("story-only prompt policy", () => {
   it("keeps the story-only-v1 prompt text byte-for-byte", () => {
@@ -151,5 +153,42 @@ Game trackers are inactive for this turn. Return tracker_updates as an empty arr
       .toBeGreaterThan(actionPrompt.indexOf(creativeOverride));
     expect(storyDirectionPrompt.lastIndexOf("Output canonical_facts contains strings only"))
       .toBeGreaterThan(storyDirectionPrompt.indexOf(creativeOverride));
+  });
+});
+
+describe("the prompts of a split Storyteller turn", () => {
+  const context = { authoritativeRules: ["Magic costs a memory."], currentScene: { narration: "The \u201cgate\u201d \u2028 is shut.}" } };
+
+  it("adds the contract at the very end and leaves every byte before it alone", () => {
+    for (const input of [buildStoryUserPrompt(context, "Mara waits."), buildStoryMemoryUserPrompt(context, "Mara waits.", false, [], undefined, "scene", true, "stable-prefix-v1")]) {
+      const split = withoutFollowUps(input);
+      expect(split.startsWith(input.slice(0, -1))).toBe(true);
+      expect(JSON.parse(split)).toEqual({ ...JSON.parse(input), output_contract: STORY_WITHOUT_FOLLOW_UPS });
+      expect(Object.keys(JSON.parse(split)).at(-1)).toBe("output_contract");
+    }
+    expect(() => withoutFollowUps("Write a story.")).toThrow();
+  });
+
+  it("keeps the texts of turn-follow-ups-v1, which queued turns name", () => {
+    const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+    expect(hash(STORY_WITHOUT_FOLLOW_UPS)).toBe("17e47652823b988202bc2822ebab9640e5508028f33aee87eb651e15facf2a13");
+    expect(hash(TURN_FOLLOW_UPS_SYSTEM)).toBe("7e1a66abb7e503c3766582d18cb3617c83dd2a78d026ef26ad066f5ac0161853");
+  });
+
+  it("sends the campaign's prompt, rules and point of view, and leaves out what is missing", () => {
+    const story = { continuitySummary: "Mara is at the gate.", openThreads: ["Who shut it?"], previousScene: "Rain.", newNarration: "You wait." };
+    const full = JSON.parse(buildTurnFollowUpsInput({ ...story, storyPrompt: "Write like a fable.", worldRules: ["Magic costs a memory."], pointOfViewCharacter: "Mara", people: [{ name: "Mara", pronouns: "she/her", look: "hair: black" }, { name: "Jon", look: "" }] }));
+    expect(full).toEqual({ story_prompt: "Write like a fable.", world_rules: ["Magic costs a memory."], point_of_view_character: "Mara", continuity_summary: "Mara is at the gate.", open_threads: ["Who shut it?"],
+      people: [{ name: "Mara", pronouns: "she/her", look: "hair: black" }, { name: "Jon" }], previous_scene: "Rain.", new_narration: "You wait." });
+    for (const key of ["story_prompt", "world_rules", "point_of_view_character", "new_narration"]) expect(TURN_FOLLOW_UPS_SYSTEM).toContain(key);
+    expect(Object.keys(JSON.parse(buildTurnFollowUpsInput({ ...story, worldRules: [], people: [] })))).toEqual(["continuity_summary", "open_threads", "people", "previous_scene", "new_narration"]);
+  });
+
+  it("reads the choices and the picture prompt of an answer independently", () => {
+    const choices = { choices: ["Open it.", "Knock.", "Wait.", "Leave."], custom_action_suggestion: "Call out." }, image_prompt = " Mara stands at a gate in the rain. ";
+    expect(parseTurnFollowUps(JSON.stringify({ ...choices, image_prompt }))).toEqual({ choices, imagePrompt: image_prompt.trim() });
+    expect(parseTurnFollowUps(JSON.stringify({ ...choices, choices: ["Wait."], image_prompt }))).toEqual({ choices: null, imagePrompt: image_prompt.trim() });
+    for (const bad of [undefined, "", 7, "Roll a d20 for the gate."]) expect(parseTurnFollowUps(JSON.stringify({ ...choices, image_prompt: bad }))).toEqual({ choices, imagePrompt: null });
+    for (const answer of ["", "no", "[]", "{"]) expect(parseTurnFollowUps(answer)).toEqual({ choices: null, imagePrompt: null });
   });
 });

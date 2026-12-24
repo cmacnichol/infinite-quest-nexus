@@ -398,7 +398,7 @@ test("an Auxiliary model has the settings of a text model and says what it does"
   const note = page.locator("#providerRoleNote");
   await chooseOption(page.locator("#providerType"), "openai_compatible");
   await chooseOption(page.locator("#providerRole"), "auxiliary");
-  await expect(note).toContainText("Flesh out for story characters, Suggest characters for a scene, Write picture prompts, Generate and refine a world character, Organize with AI, Suggest a cast, Character tracking, and choice repair in Storyteller.");
+  await expect(note).toContainText("Flesh out for story characters, Suggest characters for a scene, Write picture prompts, Generate and refine a world character, Organize with AI, Suggest a cast, Character tracking, and Choices and picture prompt of a Storyteller turn.");
   await expect(note).toContainText("all campaigns, also those with a story model of their own");
   await expect(note).toContainText("does all of it when no Auxiliary model is set");
   await page.locator("#providerAdvancedSettings > summary").click();

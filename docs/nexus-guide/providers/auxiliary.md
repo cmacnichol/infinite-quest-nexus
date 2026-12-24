@@ -11,9 +11,9 @@ It does this work now:
 - **Organize with AI** for a world character and for the Starting Character of a campaign
 - **Suggest a cast** for a world
 - **Character tracking** in new turns and in scans of earlier turns, unless the campaign [chooses otherwise](#character-tracking)
-- **Choice repair** in a Storyteller campaign: it writes new choices when you select Retry for a turn whose choices were not valid
+- **The choices and the picture prompt of a Storyteller turn,** [after your story model wrote the story](#storyteller-turns). It also writes new choices when you select Retry for a turn whose choices were not valid
 
-Your story model still writes the story. It also writes whole worlds with their characters, and reads the stories you import. In a Game turn, it assesses the action, and checks the events and the scene as well. In tests, a small model overlooked events and gaps in the text that the story model found, and nothing would have shown you these mistakes.
+Your story model still writes the story, and the notes that later turns are based on. It also writes whole worlds with their characters, and reads the stories you import. In a Game turn, it assesses the action, and checks the events and the scene as well. In tests, a small model overlooked events and gaps in the text that the story model found, and nothing would have shown you these mistakes.
 
 ## Create the profile
 
@@ -34,8 +34,7 @@ The profile has its own Base URL and API key. Nexus does not take them from your
 - **Work that waits keeps its models.** A picture prompt keeps the models it was queued with, and a character proposal in the background those it started with. A profile that you choose later counts from the next one on. If you turn off or delete the Auxiliary profile in the meantime, the story model does the work.
 - **Each model gets one try at a picture prompt.** If both fail, Nexus uses the segment of the story itself, and the picture is still made.
 - **Automatic Flesh out sends one request only.** If the Auxiliary model received it and failed, the run fails. You can still use **Flesh out** on the character's page.
-
-- **A Storyteller turn keeps the model it was queued with,** also through a retry. A new choice or a new default counts from the next turn. If you change the address or the key of the profile, or turn it off, the story model repairs the choices of turns that already started.
+- **A Storyteller turn keeps the model it was queued with,** also through a retry. A new choice or a new default counts from the next turn. If you change the address or the key of the profile, or turn it off, the story model does this work for turns that already started.
 
 The answers of both models pass the same checks. The campaign's costs record the model that did the work. The [Story context preview](../chronicle/context-preview.md) names the model that repaired the choices of a turn.
 
@@ -56,6 +55,34 @@ Every campaign starts on **Default**. Choose **Story model** if the campaign use
 - **Your default never replaces a profile that a campaign named.** If the profile is turned off or fails, the campaign's story model does the work. The list shows a profile that is turned off as **unavailable**.
 - **If you delete the profile, its campaigns change to Story model** and not to **Default**, so their text does not start going to another provider.
 - **Work on a world always uses the default Auxiliary model.** A world belongs to no campaign.
+
+## Storyteller turns
+
+In a Storyteller campaign, your story model writes the story and its notes. Then the Auxiliary model writes the four choices, the custom suggestion and the picture prompt. You can read the story in the meantime. In our tests, a whole turn was about 7% faster when the Auxiliary model wrote clearly faster than the story model: 7 seconds on a slow server and 2 seconds on a fast one. When both write about equally fast, you gain nothing. A long story gains less.
+
+**Each new turn sends text to the Auxiliary model:** the new story text and the scene before it, the continuity summary, the open threads, the looks of the characters in the scene, the name of the point-of-view character, the rules of the world and, if you changed it, the story prompt. Choose [**Story model**](#choose-for-one-campaign) in a campaign to prevent this.
+
+If the Auxiliary model cannot do it, the story model writes the missing parts in a small request. The story is not written again. If there are still no valid choices, the turn waits until you select Retry.
+
+**Structured output** decides whether a turn is split. You find it in both profiles, under **Advanced model and provider settings**:
+
+| Structured output of the story profile | Is the turn split? |
+| --- | --- |
+| **Legacy JSON** | Yes |
+| **Use schema when verified** | Yes, unless your model is verified for story or choices |
+| **Require verified schema** | No |
+| Never saved, as in some old profiles | Yes, but not with native text execution |
+
+With native text execution, the Auxiliary profile also needs **Legacy JSON** or **Use schema when verified**. Without native text execution, its setting does not matter here, but an OpenRouter preset cannot do this work.
+
+With the default settings, you get this:
+
+- **New OpenAI-compatible and Manifest profiles** start with **Legacy JSON**. If the story profile and the Auxiliary profile are of these types, your turns are split, with and without native text execution.
+- **New LM Studio, OpenRouter, OpenAI and Anthropic profiles** start with **Require verified schema**. With such a story profile, your turns are not split. With native text execution, the same is true for such an Auxiliary profile.
+
+In a turn that is not split, the story model writes everything in one request, and the Auxiliary model only repairs choices.
+
+If one server runs both models, it should keep both loaded. Otherwise it loads the story model again for each turn, and your turns get slower.
 
 ## Character tracking
 

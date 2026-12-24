@@ -201,6 +201,10 @@ _Avoid_: Adapter, backend, vendor
 The text model that does supporting work, such as Flesh out, so that the campaign's story model only has to write the story. It is a provider role of its own with one default for all worlds and campaigns. A campaign can name another profile, or leave the work to its story model. The story model takes over when there is none, or when it cannot do a task.
 _Avoid_: Helper model, secondary model, utility model, agent
 
+**Split turn**:
+A Storyteller turn in two requests: the story model writes the story and its notes, and then the Auxiliary model writes the choices and the picture prompt.
+_Avoid_: Two-step turn, follow-up turn
+
 **Wire dialect**:
 The published API standard a request to a provider is written in, such as Chat Completions, Responses, Messages, or LM Studio native. One Provider type may use more than one.
 _Avoid_: Protocol, format, API style

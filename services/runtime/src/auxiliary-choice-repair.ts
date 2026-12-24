@@ -52,7 +52,7 @@ async function prepareRoute(ownerUserId: string, execution: RuntimeTextExecution
 
 /**
  * Chooses the Auxiliary model of a Storyteller turn when it is queued. A Game turn has no work for it. It does provider I/O, so
- * it runs before the enqueue transaction. A problem never holds up the turn: it is logged, and the story model repairs the choices.
+ * it runs before the enqueue transaction. A problem never holds up the turn: it is logged, and the story model writes all of it.
  */
 export function createAuxiliaryTurnPreparation(pool: DatabasePool, providers: Pick<ApiGenerationProviderCollaborators, "resolveAuxiliaryText" | "authoringTextPlans">,
   options: Readonly<{ nativePlans: boolean; timeoutMs?: number }>) {
@@ -81,6 +81,8 @@ export function createAuxiliaryTurnPreparation(pool: DatabasePool, providers: Pi
 }
 
 export type AuxiliaryChoiceRepairPorts = Readonly<{
+  /** For the log. `turn_follow_ups` are the choices of a new turn, with its picture prompt. */
+  task: "choice_repair" | "turn_follow_ups";
   ownerUserId: string; campaignId: string; generationJobId: string;
   loadExecution?: ((ownerUserId: string, providerProfileId: string, model: string) => Promise<RuntimeTextExecution>) | undefined;
   preparedTextExecutor?: PreparedAuthoringTextExecutor | undefined;
@@ -92,14 +94,14 @@ export type AuxiliaryChoiceRepairPorts = Readonly<{
 }>;
 
 /**
- * Asks the Auxiliary model that was saved with the turn for new choices, once. `value` is null when the story model has to
- * repair them, and `outcome` says why. `read` throws for an answer that is of no use. The caller holds the lease, and checks it
+ * Asks the Auxiliary model that was saved with the turn for its choices, once. `value` is null when the story model has to
+ * write them, and `outcome` says why. `read` throws for an answer that is of no use. The caller holds the lease, and checks it
  * again before it asks the story model.
  */
 export async function askAuxiliaryForChoices<T extends object>(ports: AuxiliaryChoiceRepairPorts, saved: unknown, request: ProviderRequest,
   read: (content: string) => T): Promise<Readonly<{ value: T | null; outcome: AuxiliaryChoiceRepair }> | null> {
   const parsed = auxiliaryTextExecutionSnapshotSchema.safeParse(saved);
-  const context = { task: "choice_repair", ...ports.logContext, ...(parsed.success ? { providerProfileId: parsed.data.providerProfileId, source: parsed.data.source } : {}) };
+  const context = { task: ports.task, ...ports.logContext, ...(parsed.success ? { providerProfileId: parsed.data.providerProfileId, source: parsed.data.source } : {}) };
   const unavailable = (reason: string) => logger.warn({ event: "auxiliary_model_unavailable", ...context, reason });
   // Written by a newer version.
   if (!parsed.success) { unavailable("snapshot_not_readable"); return null; }

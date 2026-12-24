@@ -74,13 +74,15 @@ The story model then gets the same task from the start, with its ordinary checks
 - Picture prompts, and a new description of a picture
 - One character of a world: writing it, completing an imported one, organizing it and suggesting a cast. Organizing the Starting Character of a campaign follows the campaign's choice
 - Character tracking in new turns and in scans, for a campaign whose **Tracking provider** is **Default**
-- The choice repair of a Storyteller turn
+- The choices and the picture prompt of a Storyteller turn: writing them, and repairing the choices
 
 A whole world with its characters, an imported story, a request for text through the API and every other request of a story turn stay with the story model. An import for which the author names a provider uses that one alone.
 
 ### Inside a turn
 
-**The Auxiliary model repairs the choices of a Storyteller turn, and nothing else.** When the four choices of a story are not valid, the player can select Retry. The Auxiliary model then writes new choices (`story_choice_repair`). The server can check what matters: there have to be four different choices, and the story text cannot change. When an answer does not pass, the story model takes over.
+**The Auxiliary model writes the choices and the picture prompt of a Storyteller turn, and nothing else.** The story and its notes stay with the story model. The next section describes this split turn.
+
+**It also repairs choices.** Some turns are not split, and their story model writes the choices with the story. When these four choices are not valid, the player can select Retry, and the Auxiliary model writes new ones. The server can check what matters: there have to be four different choices, and the story text cannot change. When an answer does not pass, the story model takes over.
 
 **The checks inside a Game turn stay with the story model.** All five were measured with synthetic content:
 
@@ -98,13 +100,58 @@ The mistakes matter more than their number, because nothing notices them:
 - A missed event does not happen in the story, and nothing reports it. All four mistakes before the story missed the same condition, one that the latest scene meets and the new action does not mention.
 - The assessment named another ability of the character three times, an unknown one once, and could not be read once. Only the last two can be noticed.
 
-**A Storyteller turn saves its Auxiliary model when it is queued.** `auxiliaryTextExecution` in the private data of the job holds the profile ID, the model, the revision of the profile and, for a native route, the prepared route with its answer format. It holds no address and no key, and nothing can change it. Restarts, retries and reviews use the same model, and a turn that was queued without one stays without one. If the profile was deleted, disabled, or got another address or key, the story model repairs the choices.
+**A Storyteller turn saves its Auxiliary model when it is queued.** `auxiliaryTextExecution` in the private data of the job holds the profile ID, the model, the revision of the profile and, for a native route, the prepared route with its answer format. It holds no address and no key, and nothing can change it. Restarts, retries and reviews use the same model, and a turn that was queued without one stays without one. If the profile was deleted, disabled, or got another address or key, the story model does its work.
 
 **A problem never holds up a turn.** The model is chosen before the transaction that queues the turn, because it can need a request to the provider. If that fails or takes more than five seconds, the turn is queued without it.
 
 **The request stays out of the ledger of the turn.** That ledger is only for the frozen route of the story model. An accepted answer is saved with the finished story. If the worker stops before that, the Auxiliary model is asked again. The worker confirms that it still owns the turn before it asks either model.
 
-**The turn records who repaired its choices.** `auxiliaryChoiceRepair` holds the model and a result: `accepted`, `too_large`, `provider_failed`, `invalid_output` or `unavailable`. The Story context preview shows it. The cost record alone is not enough, because it exists only when a provider reports a price.
+**The turn records what came of asking the Auxiliary model.** The record holds the model and a result: `accepted`, `too_large`, `provider_failed`, `invalid_output` or `unavailable`. It is `auxiliaryChoiceRepair` for a repair, which the Story context preview shows, and a part of `turnFollowUps` for a split turn. The cost record alone is not enough, because it exists only when a provider reports a price.
+
+### The split turn
+
+A Storyteller turn with an Auxiliary model takes two requests:
+
+1. The story model writes the story and its notes: the continuity summary, the open threads and the facts. The player can read the story while it is written, as before.
+2. The Auxiliary model writes the four choices, the custom suggestion and the picture prompt.
+
+**It was measured first.** The content was synthetic, with about 29,400 input tokens and a brief story. The story model had 31 billion parameters, and the Auxiliary model 26 billion with 4 of them active (4-bit). During the runs the server became more than three times faster, so there are two results. These are the runs with a warm prompt cache:
+
+| | Slow server, 20 runs | Fast server, 13 runs |
+| --- | --- | --- |
+| Speed of the story model | 9 tokens a second | 32 tokens a second |
+| Whole turn in one request, median | 100.7 s | 28.8 s |
+| Split turn, median | 92.0 s | 27.1 s |
+| Time saved, on average | 7.3% (7.5 s) | 7.3% (2.2 s) |
+
+- **The Auxiliary model has to be clearly faster than the story model.** In five more runs both wrote about 25 to 30 tokens a second, and the split saved nothing.
+- **Four runs are not counted for the time,** because the server changed its speed during them.
+- **A longer story gains less in percent,** because the choices take the same time.
+- **The first version gave turns that were not valid:** 3 of 19. In all three, the story model wrote into `superseded_facts`, which has to stay empty. The request now says so in a line of its own, and 28 of 28 split turns were valid after that. Of all 47 turns in one request, one had the same mistake.
+- **The notes did not suffer.** With the present request, the story model kept all 196 facts that we looked for.
+- **All 47 answers of the Auxiliary model were usable.** They took 5 seconds on the slow server and 1.5 seconds on the fast one.
+
+**The notes stay with the story model.** The turn would be 41% faster if they moved too. But the Auxiliary model kept only 16 of 21 facts: it lost a promise, named the wrong owner of an object and removed a finished goal. The notes are what later turns know about this one, and nothing would report such a mistake. A bad choice is seen at once and changes nothing by itself.
+
+**The story request ends with the change.** `output_contract` is the last key of its input and says what to leave out. Everything before it is the same as in an unsplit turn, byte for byte, because the prompt cache of the story model saves about 50 seconds for each turn.
+
+**The second request is small.** It has the new text, the scene before it, the continuity summary, the open threads, the looks of the characters in the scene, the rules of the world, the name of the point-of-view character and, if somebody changed it, the story prompt. So the choices follow the same rules as the story.
+
+**The split is decided when the turn is queued.** `turnFollowUps` in the context options of the job says so. A turn without this key, such as one from an older version, a Game turn or a turn without an Auxiliary model, sends the same bytes as before.
+
+**A verified answer format prevents the split.** The verified schemas have no story without choices, and no choices with a picture prompt. So these turns stay in one request, and their Auxiliary model only repairs choices:
+
+- The story profile has **Require verified schema**.
+- The story profile has **Use schema when verified**, and there is a verification. The worker decides this once, before its first request, and saves it. A verification that appears later does not change the turn.
+- The Auxiliary profile has a native route, which it gets with native text execution and **Require verified schema**.
+
+A split form of the schemas would need new verifications by every operator. The gain is too small for that.
+
+**The finished story is never written again because of its choices.** It is saved with its cost before the second request, and a restart goes on from there. If the Auxiliary model fails, or its answer lacks valid choices or a usable picture prompt, the story model gets the same small request once. A usable part of either answer is kept. If there are still no valid choices, the turn waits for Retry, and the story model repairs them. If only the picture prompt is missing, the turn is accepted without one.
+
+**The parts are put together before the checks.** The saved answer of the story model then holds the choices as well, so the repair of facts, the continuity review and the acceptance see a complete turn. Acceptance stays one transaction. The attempt keeps the text that the story model really wrote.
+
+**Costs have one operation name for both.** The second request and the repair are both `story_choice_repair`. A database function limits the names in the ledger of a turn, and no page shows them: the costs of a turn and a campaign are sums. In the log, `task` is `turn_follow_ups` for the second request and `choice_repair` for a repair.
 
 ### The event check after the story gets a short context
 
@@ -132,7 +179,9 @@ So a condition can no longer refer to something that only the text of an old tur
 - A System Archive names the tracking choice only for a campaign on **Story provider**. The down migration refuses while there is such a campaign.
 - Branches and transfers copy the campaign's choice. A System Archive carries it only when it is not **Default**, so that other campaign records keep their content. A profile that is missing after the import becomes **Story model**. A Campaign Archive does not carry the choice, as it carries no other provider.
 - An older version ignores the choice. Its down migration refuses while a campaign is not on **Default**.
-- An older worker ignores the saved Auxiliary model of a turn and repairs the choices with the story model.
+- An older worker ignores the saved Auxiliary model and the split of a turn. It writes the turn in one request, and repairs the choices with the story model. If the story was already saved without choices, the turn waits for Retry and then has no picture prompt.
+- With an Auxiliary model, each split turn sends story text to it, and not only a turn that needs a repair. **Story model** in the campaign prevents that.
+- If both models run on one server, it has to keep both loaded. A server that unloads the story model for the Auxiliary model also loses its prompt cache, and the turn gets slower. The server that we measured kept both loaded, and the requests to the Auxiliary model did not push out the prompt cache of the story.
 - An older version goes on with the story model of a queued picture prompt. It cannot read a character job that stored an Auxiliary model, so its down migration refuses while one is open.
 - A character job still needs a story model to start, as before. The other tasks work with an Auxiliary model alone.
 - With an Auxiliary model, a picture prompt has two tries, whatever number the campaign has set.

@@ -703,7 +703,7 @@ async function previousPassage(client: DatabaseClient, ownerUserId: string, setI
 }
 
 /** How much of the turn before counts as "just before" its first passage. */
-const PREVIOUS_TURN_CHARACTERS = 1_500;
+export const PREVIOUS_TURN_CHARACTERS = 1_500;
 
 /** Who a passage may show, and the prompt that is used when no text model writes one. */
 function describePassage(source: IllustrationCastSource | null, passage: string, before: string, template: string) {

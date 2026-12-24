@@ -9,7 +9,8 @@ import type {
   GenerationRequest,
   GenerationReviewDetail,
   GenerationResult,
-  GenerationRetryLatestRequest
+  GenerationRetryLatestRequest,
+  TurnFollowUpsVersion
 } from "../../contracts/src/index.js";
 import { readQueuedResponsePolicyVersioned, readResponseContractInvocationAuditVersioned, type QueuedResponsePolicyVersioned } from "../../contracts/src/generation-response-contract.js";
 import { providerFailureEvidenceSchema } from "../../contracts/src/provider-failure.js";
@@ -185,7 +186,7 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     requestedTextSelection?: TextModelSelection;
   }>) => Promise<string | null>;
   /**
-   * Remote-capable preflight, called before the enqueue transaction: the Auxiliary model that repairs the choices of a
+   * Remote-capable preflight, called before the enqueue transaction: the Auxiliary model that writes or repairs the choices of a
    * Storyteller turn. Undefined, and never an error, for a Game turn, without such a model, or when it cannot be used now.
    */
   prepareAuxiliaryTextExecution?: (scope: Readonly<{ ownerUserId: string; campaignId: string }>) => Promise<AuxiliaryTextExecutionSnapshot | undefined>;
@@ -529,6 +530,14 @@ function frozenContextLayout(storyMemoryPolicy: StoryMemoryPolicySnapshot | null
     : { historyRevision: 2 };
 }
 
+/**
+ * Whether a second request writes the choices and the picture prompt of this turn. A verified format has no story without
+ * choices, and no choices with a picture prompt, so such a story model or Auxiliary model keeps the turn in one request.
+ */
+function frozenTurnFollowUps(playMode: GenerationPolicySnapshot["playMode"], auxiliary: AuxiliaryTextExecutionSnapshot | undefined, responsePolicy: QueuedResponsePolicyVersioned | undefined): { turnFollowUps?: TurnFollowUpsVersion } {
+  return playMode === "story_only" && auxiliary?.route === null && responsePolicy?.policy !== "required" ? { turnFollowUps: "turn-follow-ups-v1" } : {};
+}
+
 export function createPostgresGenerationCommandRepository(
   pool: DatabasePool,
   dependencies: PostgresGenerationCommandRepositoryDependencies,
@@ -688,6 +697,7 @@ export function createPostgresGenerationCommandRepository(
           , ...frozenContextLayout(storyMemoryPolicy)
           , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
           , ...(cacheMarkerModel ? { cacheMarkerModel } : {})
+          , ...frozenTurnFollowUps(generationPolicy.playMode, auxiliaryTextExecution, queuedResponsePolicy)
           , ...await frozenWireSettings(client, scope.ownerUserId, providerProfileId)
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
@@ -907,6 +917,7 @@ export function createPostgresGenerationCommandRepository(
           , ...frozenContextLayout(storyMemoryPolicy)
           , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
           , ...(cacheMarkerModel ? { cacheMarkerModel } : {})
+          , ...frozenTurnFollowUps(generationPolicy.playMode, auxiliaryTextExecution, queuedResponsePolicy)
           , ...await frozenWireSettings(client, scope.ownerUserId, providerProfileId)
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");

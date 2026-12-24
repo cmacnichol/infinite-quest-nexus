@@ -17,7 +17,8 @@ const repairSchema = z.object({
   custom_action_suggestion: z.string().trim().min(1).max(2000)
 }).strict();
 
-const placeholderChoices: ChoiceFields = {
+/** Stand for the choices while the rest of a story is checked. */
+export const placeholderChoices: ChoiceFields = {
   choices: ["Continue.", "Observe.", "Wait.", "Speak."],
   custom_action_suggestion: "Describe your next move."
 };

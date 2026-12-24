@@ -5,7 +5,7 @@ import { stableJsonHash } from "./provider-output-schema.js";
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 
 /**
- * The Auxiliary model of a Storyteller turn, which repairs its choices (ADR 0060). It is chosen when the turn is queued and kept
+ * The Auxiliary model of a Storyteller turn, which writes or repairs its choices (ADR 0060). It is chosen when the turn is queued and kept
  * through restarts, retries and reviews. It holds no endpoint address and no credential. Absent: the story model does it.
  */
 export const auxiliaryTextExecutionSnapshotSchema = z.object({
@@ -33,7 +33,7 @@ export function auxiliaryTextExecutionSnapshotHash(value: Omit<AuxiliaryTextExec
   return stableJsonHash(unhashed);
 }
 
-/** What came of asking the Auxiliary model for new choices. Every result except `accepted` means that the story model repaired them. */
+/** What came of asking the Auxiliary model for choices. Every result except `accepted` means that the story model was asked for them. */
 export const auxiliaryChoiceRepairSchema = z.object({
   model: z.string().max(512),
   result: z.enum(["accepted", "too_large", "provider_failed", "invalid_output", "unavailable"])

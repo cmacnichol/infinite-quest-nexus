@@ -12,6 +12,7 @@ export * from "./prompt.js";
 export * from "./story-only-prompt.js";
 export * from "./effective-story-system-prompt.js";
 export * from "./story-only-output.js";
+export * from "./turn-follow-ups.js";
 export * from "./scene-coverage.js";
 export * from "./continuity-review.js";
 export * from "./token-estimate.js";
