@@ -477,6 +477,10 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
         await client.query("DELETE FROM model_chains WHERE owner_user_id=$1 AND provider_profile_id=$2", [command.ownerUserId, row.id]);
         await client.query("DELETE FROM generation_jobs WHERE owner_user_id=$1 AND provider_profile_id=$2", [command.ownerUserId, row.id]);
       }
+      if (row.provider_role === "auxiliary") {
+        // The story model, not the default: the text of these campaigns must not start going to another provider unnoticed.
+        await client.query("UPDATE campaigns SET auxiliary_model_choice='story',auxiliary_provider_profile_id=NULL WHERE owner_user_id=$1 AND auxiliary_provider_profile_id=$2", [command.ownerUserId, row.id]);
+      }
       if (row.provider_role === "image") {
         await client.query("UPDATE campaigns SET image_provider_profile_id=NULL WHERE owner_user_id=$1 AND image_provider_profile_id=$2", [command.ownerUserId, row.id]);
         await client.query("UPDATE campaign_illustration_configs SET provider_profile_id=NULL,updated_at=now() WHERE owner_user_id=$1 AND provider_profile_id=$2", [command.ownerUserId, row.id]);

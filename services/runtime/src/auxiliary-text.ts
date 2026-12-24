@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ProviderResolutionPort } from "../../../packages/application/src/providers/index.js";
+import type { AuxiliaryModelChoice } from "../../../packages/contracts/src/index.js";
 import { logger } from "../../../packages/logger/src/index.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
 import { estimatedInputSafetyAllowanceTokens } from "../../../packages/story-engine/src/provider-request.js";
@@ -12,7 +13,7 @@ type AuxiliaryModelSource = Exclude<AuxiliaryTextSource, "story">;
 export type AuxiliaryFallbackReason = "too_large" | "provider_failed" | "invalid_output";
 
 export type ResolvedAuxiliaryText = Readonly<{
-  /** Null: no Auxiliary model is set, or it cannot be used now. The story model does the work. */
+  /** Null: no Auxiliary model is set, it cannot be used now, or the campaign chose its story model. The story model does the work. */
   auxiliary: Readonly<{ source: AuxiliaryModelSource; execution: RuntimeTextExecution }> | null;
   /** The campaign's text profile, else the owner's default one. Looked up only when it is needed. Null: there is none. */
   story(): Promise<RuntimeTextExecution | null>;
@@ -21,37 +22,47 @@ export type ResolveAuxiliaryText = (input: Readonly<{
   ownerUserId: string;
   /** Absent for work on a world, which has no campaign to choose for it. */
   campaignId?: string;
+  /** For a queued job: the campaign's choice when it was queued. Without one the campaign's present choice counts. */
+  queuedChoice?: AuxiliaryModelChoice | null;
   /** The campaign's own text profile, when it has one. */
   storyProviderProfileId?: string | null;
 }>) => Promise<ResolvedAuxiliaryText>;
 
 export type AuxiliaryTextPorts = Readonly<{
+  /** Null: there is no such campaign. */
+  readCampaignChoice(ownerUserId: string, campaignId: string): Promise<AuxiliaryModelChoice | null>;
   resolveDirect: ProviderResolutionPort["resolveDirect"];
   loadTextExecution(ownerUserId: string, providerProfileId: string, providerRole: "text" | "auxiliary", model?: string): Promise<RuntimeTextExecution>;
 }>;
 
 /**
- * Chooses who does a task that the Auxiliary model can do (ADR 0060): the default Auxiliary model, then the story model.
- * A problem with the Auxiliary model never reaches the player. It is logged, and the story model does the work.
+ * Chooses who does a task that the Auxiliary model can do (ADR 0060): the campaign's choice, the default Auxiliary model, then the
+ * story model. A problem with the Auxiliary model never reaches the player. It is logged, and the story model does the work.
+ * The default one never stands in for a profile that a campaign named, nor for a choice that cannot be read: the campaign may
+ * keep its text away from it.
  * Does provider metadata I/O, so never call it inside a database transaction.
  */
 export function createAuxiliaryTextResolver(ports: AuxiliaryTextPorts): ResolveAuxiliaryText {
-  return async ({ ownerUserId, campaignId, storyProviderProfileId }) => {
-    async function loadAuxiliary(source: AuxiliaryModelSource) {
-      let providerProfileId: string | undefined;
+  return async ({ ownerUserId, campaignId, queuedChoice, storyProviderProfileId }) => {
+    async function loadAuxiliary() {
+      let source: AuxiliaryModelSource = "campaign_auxiliary", reason = "choice_not_read", providerProfileId: string | undefined;
       try {
-        const resolution = await ports.resolveDirect({ ownerUserId, providerRole: "auxiliary" });
+        const choice = !campaignId ? "default" : queuedChoice ?? await ports.readCampaignChoice(ownerUserId, campaignId);
+        if (choice === "story") return null;
+        if (!choice) throw new Error("Campaign not found.");
+        if (choice === "default") source = "default_auxiliary"; else providerProfileId = choice;
+        reason = "profile_not_usable";
+        const resolution = await ports.resolveDirect({ ownerUserId, providerRole: "auxiliary", ...(providerProfileId ? { selectedProviderProfileId: providerProfileId } : {}) });
         if (resolution.status !== "resolved") return null;
-        providerProfileId = resolution.providerProfileId;
+        providerProfileId = resolution.providerProfileId; reason = "profile_not_loaded";
         return { source, execution: await ports.loadTextExecution(ownerUserId, providerProfileId, "auxiliary", resolution.model) };
       } catch {
-        logger.warn({ event: "auxiliary_model_unavailable", source, reason: providerProfileId ? "profile_not_loaded" : "profile_not_usable",
-          ...(campaignId ? { campaignId } : {}), ...(providerProfileId ? { providerProfileId } : {}) });
+        logger.warn({ event: "auxiliary_model_unavailable", source, reason, ...(campaignId ? { campaignId } : {}), ...(providerProfileId ? { providerProfileId } : {}) });
         return null;
       }
     }
     return {
-      auxiliary: await loadAuxiliary("default_auxiliary"),
+      auxiliary: await loadAuxiliary(),
       async story() {
         const resolution = await ports.resolveDirect({ ownerUserId, providerRole: "text", ...(storyProviderProfileId ? { selectedProviderProfileId: storyProviderProfileId } : {}) });
         return resolution.status === "resolved" ? ports.loadTextExecution(ownerUserId, resolution.providerProfileId, "text", resolution.model) : null;

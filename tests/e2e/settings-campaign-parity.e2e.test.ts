@@ -248,6 +248,38 @@ test("the player's default provider stays different from the same provider chose
   expect(writes).toHaveLength(2);
 });
 
+test("a campaign keeps the default Auxiliary model, leaves the work to its story model, or names a profile", async ({page}) => {
+  const {writes} = await setup(page);
+  const main = "77777777-7777-4777-8777-777777777777", own = "88888888-8888-4888-8888-888888888888", row: Record<string, unknown> = {...rows[0]!};
+  const auxiliary = {...profileRow,providerRole:"auxiliary"}, second = {...auxiliary,id:own,isDefault:false,name:"Desk model",defaultModel:"fixture-tiny",enabled:true};
+  await page.route("**/api/v1/campaigns",route=>route.fulfill({json:{campaigns:[row,rows[1]!]}}));
+  await page.route("**/api/v1/providers",route=>route.fulfill({json:{providers:[{...profileRow,id:textId,name:"House text",providerRole:"text"},{...auxiliary,id:main,name:"House auxiliary",defaultModel:"fixture-small"},second]}}));
+  await page.goto(url(a,"story"));
+  const choice = page.getByRole("combobox",{name:"Auxiliary model",exact:true}), save = page.getByRole("button",{name:"Save story behavior"});
+  await expect(choice).toHaveValue("Default: House auxiliary");
+  await expect(optionsOf(page.locator('wa-select[label="Auxiliary model"]'))).toHaveText(["Default: House auxiliary","Story model","House auxiliary","Desk model"]);
+  await expect(page.getByText("Default now uses fixture-small. Character tracking has a setting of its own, Tracking provider.")).toBeVisible();
+  await page.getByRole("heading",{name:"Story behavior",exact:true}).scrollIntoViewIfNeeded();
+  await captureEvidence(page,{path:"test-results/review-assets/auxiliary-choice/campaign-default.png",fullPage:true});
+  for (const value of ["story","default",own]) {
+    await chooseOption(choice,value);
+    await save.click();
+    await expect(save).toBeDisabled();
+    expect(writes.at(-1)).toEqual({path:"/campaigns/"+a,body:{auxiliaryModelChoice:value}});
+  }
+  expect(writes).toHaveLength(3);
+
+  row.auxiliaryModelChoice = own; second.enabled = false;
+  await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  await expect(choice).toHaveValue("Desk model (unavailable)");
+  const problem = page.getByText("The saved profile is unavailable. The story model does the supporting work of this campaign");
+  await problem.scrollIntoViewIfNeeded();
+  await expect(problem).toBeVisible();
+  expect(await fits(page)).toBe(true);
+  await captureEvidence(page,{path:"test-results/review-assets/auxiliary-choice/campaign-unavailable-phone.png"});
+});
+
 test("portraits go with a picture request only when the owner switches it on, and the page says when they did not", async ({page},info) => {
   const {writes} = await setup(page);
   await page.route("**/api/v1/providers",route=>route.fulfill({json:{providers:[

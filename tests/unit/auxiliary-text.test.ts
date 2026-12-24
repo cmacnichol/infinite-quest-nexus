@@ -12,14 +12,15 @@ import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 
 const ownerUserId = "11111111-1111-4111-8111-111111111111", campaignId = "22222222-2222-4222-8222-222222222222";
-const storyId = "33333333-3333-4333-8333-333333333333", auxiliaryId = "44444444-4444-4444-8444-444444444444";
+const storyId = "33333333-3333-4333-8333-333333333333", auxiliaryId = "44444444-4444-4444-8444-444444444444", namedId = "55555555-5555-4555-8555-555555555555";
 let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
 afterEach(() => { warn.mockRestore(); });
 
 describe("the choice of a model for a task", () => {
-  function ports(auxiliary: unknown, story: unknown = { status: "resolved", providerProfileId: storyId, model: "story-model" }) {
+  function ports(auxiliary: unknown, story: unknown = { status: "resolved", providerProfileId: storyId, model: "story-model" }, choice: string | null | Error = "default") {
     return {
+      readCampaignChoice: vi.fn(async (_owner: string, _campaign: string) => { if (choice instanceof Error) throw choice; return choice; }),
       resolveDirect: vi.fn(async (request: { providerRole: string }) => {
         const answer = request.providerRole === "auxiliary" ? auxiliary : story;
         if (answer instanceof Error) throw answer;
@@ -48,6 +49,43 @@ describe("the choice of a model for a task", () => {
     const p = ports(chosen); p.loadTextExecution.mockRejectedValue(new Error("private canary"));
     expect((await createAuxiliaryTextResolver(p)({ ownerUserId })).auxiliary).toBeNull();
     expect(warn).toHaveBeenLastCalledWith({ event: "auxiliary_model_unavailable", source: "default_auxiliary", reason: "profile_not_loaded", providerProfileId: auxiliaryId });
+  });
+  it("takes the profile that the campaign names, and says that the campaign chose it", async () => {
+    const p = ports({ ...chosen, providerProfileId: namedId, model: "named-model" }, undefined, namedId), resolved = await createAuxiliaryTextResolver(p)({ ownerUserId, campaignId, storyProviderProfileId: storyId });
+    expect(resolved.auxiliary).toEqual({ source: "campaign_auxiliary", execution: { id: namedId, providerRole: "auxiliary", model: "named-model" } });
+    expect(p.readCampaignChoice.mock.calls).toEqual([[ownerUserId, campaignId]]);
+    expect(p.resolveDirect.mock.calls).toEqual([[{ ownerUserId, providerRole: "auxiliary", selectedProviderProfileId: namedId }]]);
+  });
+  it("asks no Auxiliary model for a campaign that chose its story model, and logs nothing", async () => {
+    const p = ports(chosen, undefined, "story"), resolved = await createAuxiliaryTextResolver(p)({ ownerUserId, campaignId, storyProviderProfileId: storyId });
+    expect(resolved.auxiliary).toBeNull(); expect(p.resolveDirect).not.toHaveBeenCalled(); expect(p.loadTextExecution).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
+    expect(await resolved.story()).toMatchObject({ id: storyId });
+  });
+  it("never puts the default Auxiliary model in the place of a named profile that is disabled or cannot be loaded", async () => {
+    const disabled = ports(new Error("Enabled auxiliary provider profile not found."), undefined, namedId), resolved = await createAuxiliaryTextResolver(disabled)({ ownerUserId, campaignId, storyProviderProfileId: storyId });
+    expect(resolved.auxiliary).toBeNull(); expect(disabled.resolveDirect).toHaveBeenCalledTimes(1); expect(disabled.loadTextExecution).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenLastCalledWith({ event: "auxiliary_model_unavailable", source: "campaign_auxiliary", reason: "profile_not_usable", campaignId, providerProfileId: namedId });
+    expect(await resolved.story()).toMatchObject({ id: storyId });
+    const broken = ports({ ...chosen, providerProfileId: namedId }, undefined, namedId); broken.loadTextExecution.mockRejectedValue(new Error("private canary"));
+    expect((await createAuxiliaryTextResolver(broken)({ ownerUserId, campaignId })).auxiliary).toBeNull(); expect(broken.resolveDirect).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenLastCalledWith({ event: "auxiliary_model_unavailable", source: "campaign_auxiliary", reason: "profile_not_loaded", campaignId, providerProfileId: namedId });
+  });
+  it.each([["the read fails", new Error("private canary")], ["there is no such campaign", null]])("leaves the work to the story model when %s, because the campaign may keep its text away from the default one", async (_name, choice) => {
+    const p = ports(chosen, undefined, choice), resolved = await createAuxiliaryTextResolver(p)({ ownerUserId, campaignId });
+    expect(resolved.auxiliary).toBeNull(); expect(p.resolveDirect).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([[{ event: "auxiliary_model_unavailable", source: "campaign_auxiliary", reason: "choice_not_read", campaignId }]]);
+  });
+  it("keeps the choice that a job was queued with, and reads the present one for a job without any", async () => {
+    const p = ports(chosen, undefined, "story"), resolve = createAuxiliaryTextResolver(p);
+    expect((await resolve({ ownerUserId, campaignId, queuedChoice: "default" })).auxiliary).toMatchObject({ source: "default_auxiliary" });
+    expect((await resolve({ ownerUserId, campaignId, queuedChoice: auxiliaryId })).auxiliary).toMatchObject({ source: "campaign_auxiliary" });
+    expect(p.readCampaignChoice).not.toHaveBeenCalled();
+    expect((await resolve({ ownerUserId, campaignId, queuedChoice: null })).auxiliary).toBeNull(); expect(p.readCampaignChoice).toHaveBeenCalledTimes(1);
+    expect((await createAuxiliaryTextResolver(ports(chosen))({ ownerUserId, campaignId, queuedChoice: "story" })).auxiliary).toBeNull();
+  });
+  it("uses the default Auxiliary model for work without a campaign, and reads no choice", async () => {
+    const p = ports(chosen, undefined, "story");
+    expect((await createAuxiliaryTextResolver(p)({ ownerUserId })).auxiliary).toMatchObject({ source: "default_auxiliary" }); expect(p.readCampaignChoice).not.toHaveBeenCalled();
   });
   it("keeps today's answers for the story model: none, and an error for a named profile that is disabled", async () => {
     expect(await (await createAuxiliaryTextResolver(ports(unconfigured, { status: "unconfigured" }))({ ownerUserId })).story()).toBeNull();

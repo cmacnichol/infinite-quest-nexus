@@ -145,6 +145,17 @@ integration("automatic Flesh out", () => {
     expect(asked).toEqual([]); expect(f.execute).toHaveBeenCalledTimes(1); expect((await sender()).model).toBe("m");
   });
 
+  it("keeps the campaign's choice of the time a run was queued, and a new choice counts for the next one", async () => {
+    const f = await fixture(), asked: unknown[] = [], choose = (choice: string) => pool.query("UPDATE campaigns SET auxiliary_model_choice=$2 WHERE id=$1", [f.campaignId, choice]);
+    f.auxiliary.current = { model: "auxiliary-model", execute: async (request: unknown) => { asked.push(request); return fleshOutAnswer([]); } };
+    const calls = async () => { await f.run(); return [asked.splice(0).length, f.execute.mock.calls.splice(0).length]; };
+    await f.add(); await choose("story"); expect(await calls()).toEqual([1, 0]);
+    await f.add("Dana Holm"); await choose("default"); expect(await calls()).toEqual([0, 1]);
+    // A run from before the choice existed has none, so the present one counts.
+    await f.add("Edda Marsh"); await choose("story"); await pool.query("UPDATE campaign_cast_flesh_out_jobs SET auxiliary_model_choice=NULL WHERE campaign_id=$1", [f.campaignId]);
+    expect(await calls()).toEqual([0, 1]);
+  });
+
   it("creates the character when no provider is configured, and the job fails", async () => {
     const f = await fixture(); f.providers.resolution.resolveDirect.mockResolvedValue({ status: "unavailable" });
     const id = await f.add(); await f.run();

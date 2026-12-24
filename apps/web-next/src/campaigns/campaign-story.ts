@@ -5,7 +5,7 @@ import { CampaignEditorApiError, campaignApi, loadCampaign } from "../campaign-e
 import { createCheckbox, createSelect, setSelectOptions } from "../ui/controls.js";
 import { loadPart } from "../ui/load-part.js";
 import { createSettingsForm } from "../ui/settings-form.js";
-import { providerChoices, type ProviderChoice } from "./provider-choices.js";
+import { auxiliaryModelChoices, providerChoices, type ProviderChoice } from "./provider-choices.js";
 import { sectionHeading, type CampaignSettingsContext } from "./section.js";
 
 export interface CampaignStoryPorts {
@@ -15,6 +15,8 @@ export interface CampaignStoryPorts {
 
 const LENGTHS = [["brief", "Brief"], ["standard", "Standard"], ["long", "Long"], ["extended", "Extended"]] as const;
 const CONTEXT_SIZES = [[32_000, "32k"], [64_000, "64k"], [128_000, "128k"], [256_000, "256k"], [1_000_000, "1m"], [2_000_000, "2m"], [4_000_000, "4m"]] as const;
+const auxiliaryHelp = (meaning: string) => `Does all supporting work of this campaign, such as Flesh out. ${meaning} Character tracking has a setting of its own, Tracking provider.`;
+const AUXILIARY_UNAVAILABLE = "The saved profile is unavailable. The story model does the supporting work of this campaign until you turn the profile on or choose another one.";
 const MEMORY_LEVELS = [["off", "Off"], ["standard", "Standard"], ["enhanced", "Enhanced"], ["max", "Max"]] as const;
 
 const isLocked = (error: unknown): boolean => error instanceof CampaignEditorApiError && error.status === 409
@@ -54,13 +56,24 @@ async function storyForm(context: CampaignSettingsContext, ports: CampaignStoryP
     campaign.textProviderProfileId ?? "", providers ? "Writes this campaign's story." : "The providers could not be loaded. Reload the page to choose another one.");
   provider.dataset.setting = "text-provider";
   provider.disabled = !providers;
+  const auxiliary = createSelect(document, "Auxiliary model", [], "");
+  auxiliary.dataset.setting = "auxiliary-model";
+  auxiliary.disabled = !providers;
+  const savedAuxiliary = () => campaign.auxiliaryModelChoice ?? "default";
+  const showAuxiliary = (chosen = savedAuxiliary()) => {
+    const choices = providers && auxiliaryModelChoices(providers, savedAuxiliary());
+    setSelectOptions(auxiliary, choices?.options ?? [{ value: savedAuxiliary(), label: "Saved choice" }], chosen);
+    auxiliary.setAttribute("hint", !choices ? "The providers could not be loaded. Reload the page to choose another one."
+      : choices.unavailable ? AUXILIARY_UNAVAILABLE : auxiliaryHelp(choices.meaning));
+  };
+  showAuxiliary();
 
   const form = createSettingsForm(document, {
     title: "Story behavior",
     copy: "These settings apply to turns from now on.",
     submit: "Save story behavior",
-    content: [mode, length, budget, provider],
-    read: () => ({ style: mode.value ?? "", length: length.value ?? "", budget: budget.value ?? "", provider: provider.value ?? "" }),
+    content: [mode, length, budget, provider, ...(campaign.auxiliaryModelChoice === undefined ? [] : [auxiliary])],
+    read: () => ({ style: mode.value ?? "", length: length.value ?? "", budget: budget.value ?? "", provider: provider.value ?? "", auxiliary: auxiliary.value ?? "" }),
     live: context.live,
     onChange: context.unsaved,
     async save(values) {
@@ -69,7 +82,8 @@ async function storyForm(context: CampaignSettingsContext, ports: CampaignStoryP
         ...(values.style !== style() ? { turnControlStyle: values.style } : {}),
         ...(values.length !== campaign.storyLengthProfile ? { storyLengthProfile: values.length } : {}),
         ...(storyContextBudgetTokens !== campaign.storyContextBudgetTokens ? { storyContextBudgetTokens } : {}),
-        ...(textProviderProfileId !== campaign.textProviderProfileId ? { textProviderProfileId } : {})
+        ...(textProviderProfileId !== campaign.textProviderProfileId ? { textProviderProfileId } : {}),
+        ...(values.auxiliary && values.auxiliary !== savedAuxiliary() ? { auxiliaryModelChoice: values.auxiliary } : {})
       };
       try {
         // The server refuses a new play mode when the story went on in the meantime.
@@ -85,9 +99,11 @@ async function storyForm(context: CampaignSettingsContext, ports: CampaignStoryP
         form.inherit("length", () => { length.value = campaign.storyLengthProfile; });
         form.inherit("budget", showBudget);
         form.inherit("provider", () => { provider.value = campaign.textProviderProfileId ?? ""; });
+        form.inherit("auxiliary", showAuxiliary);
         throw new Error(PLAY_MODE_LOCKED_NOTE);
       }
       Object.assign(campaign, changes);
+      showAuxiliary(auxiliary.value ?? undefined);
       return "Story behavior saved.";
     }
   });

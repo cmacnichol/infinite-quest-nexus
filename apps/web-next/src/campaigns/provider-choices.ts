@@ -16,6 +16,23 @@ export function providerChoices(providers: readonly ProviderChoice[], role: "tex
   ];
 }
 
+/**
+ * Who does the campaign's supporting work: the default Auxiliary model, named as it is now, the story model, or a profile. A saved
+ * profile that cannot be used stays in the list, because the story model works in its place and not the default.
+ * `meaning` says which model the default is. In the closed list a long model name would be cut off.
+ */
+export function auxiliaryModelChoices(providers: readonly ProviderChoice[], saved: string): Readonly<{ options: ChoiceOption[]; unavailable: boolean; meaning: string }> {
+  const usable = providers.filter((provider) => provider.providerRole === "auxiliary" && provider.enabled !== false);
+  const standard = usable.find((provider) => provider.isDefault) ?? (usable.length === 1 ? usable[0] : undefined);
+  const unavailable = saved !== "default" && saved !== "story" && !usable.some((provider) => provider.id === saved);
+  return { unavailable, meaning: standard ? `Default now uses ${standard.defaultModel || standard.name}.` : "Default now uses the story model, because there is no default Auxiliary model.", options: [
+    { value: "default", label: `Default: ${standard?.name ?? "story model"}` },
+    { value: "story", label: "Story model" },
+    ...usable.map((provider) => ({ value: provider.id, label: provider.name })),
+    ...(unavailable ? [{ value: saved, label: `${providers.find((provider) => provider.id === saved)?.name ?? "Saved profile"} (unavailable)` }] : [])
+  ] };
+}
+
 /** Only enabled embedding profiles can be chosen. Another saved one is named, but it is not kept. */
 export function embeddingProviderChoices(providers: readonly ProviderChoice[], saved: string | null): ChoiceOption[] {
   const usable = providers.filter((provider) => provider.providerRole === "embedding" && provider.enabled === true);

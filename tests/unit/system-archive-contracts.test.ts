@@ -224,6 +224,12 @@ describe("System Archive contracts", () => {
     expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, nonCharacterRules: ["Guard", "the guard"] })).success).toBe(false);
     expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, unknownSetting: true })).success).toBe(false);
   });
+  it("carries an Auxiliary model choice only when it is set, and leaves other campaign records as they were", () => {
+    const envelope = (record: object) => ({ formatVersion: 1, domain: "campaigns", sourceId: campaignId, record: { ...validCampaignRecord, ...record } });
+    expect(systemRecordEnvelopeSchema.parse(envelope({})).record).not.toHaveProperty("auxiliaryModelChoice");
+    for (const auxiliaryModelChoice of ["story", worldId]) expect(systemRecordEnvelopeSchema.parse(envelope({ auxiliaryModelChoice })).record).toMatchObject({ auxiliaryModelChoice });
+    for (const auxiliaryModelChoice of ["default", "profile", null]) expect(systemRecordEnvelopeSchema.safeParse(envelope({ auxiliaryModelChoice })).success).toBe(false);
+  });
   it("accepts a UUID photo in the selected character snapshot and rejects malformed photos", () => {
     const record = { ...validCampaignRecord, selectedCharacterId: "nia", characterSnapshot: {
       id: "nia", name: "Nia", characterText: "Scholar", rpgStats: [], defaultTriggers: [], source: {},

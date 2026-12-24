@@ -157,6 +157,26 @@ integration("standard database migration runner", () => {
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
 
+  it("puts campaigns on the default Auxiliary model, and refuses to go back while one chose otherwise", async () => {
+    const [up, down] = (await readFile(resolve("database/migrations/0172_campaign_auxiliary_model.sql"), "utf8")).split("-- Down Migration");
+    const client = await pool.connect();
+    const refused = async () => { await client.query("SAVEPOINT step"); await expect(client.query(down!)).rejects.toMatchObject({ message: expect.stringContaining("campaign Auxiliary model choices in use") }); await client.query("ROLLBACK TO SAVEPOINT step"); };
+    try {
+      await client.query("BEGIN");
+      const world = (await client.query("INSERT INTO worlds(owner_user_id,title) SELECT id,'Auxiliary choice' FROM users WHERE system_key='initial-owner' RETURNING id,owner_user_id")).rows[0];
+      const version = (await client.query("INSERT INTO world_versions(world_id,owner_user_id,version_number,content) VALUES($1,$2,1,'{}') RETURNING id", [world.id, world.owner_user_id])).rows[0].id;
+      const id = (await client.query("INSERT INTO campaigns(owner_user_id,world_version_id,title) VALUES($1,$2,'Auxiliary choice') RETURNING id", [world.owner_user_id, version])).rows[0].id;
+      await client.query("UPDATE campaigns SET auxiliary_model_choice='story' WHERE id=$1", [id]);
+      await refused();
+      await client.query("UPDATE campaigns SET auxiliary_model_choice='default',auxiliary_provider_profile_id=NULL");
+      await client.query("INSERT INTO campaign_cast_flesh_out_jobs(owner_user_id,campaign_id,character_id,source_turn_number,timeline_revision,auxiliary_model_choice) VALUES($1,$2,gen_random_uuid(),0,0,'story')", [world.owner_user_id, id]);
+      await refused();
+      await client.query("UPDATE campaign_cast_flesh_out_jobs SET status='resolved',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL");
+      await client.query(down!); await client.query(up!);
+      expect((await client.query("SELECT auxiliary_model_choice AS choice,auxiliary_provider_profile_id AS profile FROM campaigns WHERE id=$1", [id])).rows).toEqual([{ choice: "default", profile: null }]);
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+
   it("backfills live Story and illustration attempt charges exactly once without attributing orphaned evidence", async () => {
     const databaseName = `infinitequest_durable_costs_${crypto.randomUUID().replaceAll("-", "")}`;
     const databaseUrlValue = new URL(databaseUrl!);
