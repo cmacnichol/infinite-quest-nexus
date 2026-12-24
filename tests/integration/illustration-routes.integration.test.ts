@@ -282,12 +282,17 @@ integration("illustration HTTP route parity", () => {
     await pool.query("UPDATE image_jobs SET status = 'failed' WHERE segment_id = $1", [segmentId]);
     const describe = await app.inject({ method: "POST", url: `/api/v1/illustration-segments/${segmentId}/description` });
     expect(describe.statusCode).toBe(200);
-    expect(describe.json()).toEqual({ segmentId, prompt: expect.stringContaining("lantern bearer"), describesPeople: true });
+    const { describedPeople } = describe.json();
+    expect(describe.json()).toEqual({ segmentId, prompt: expect.stringContaining("lantern bearer"), describesPeople: true,
+      describedPeople: [{ characterId: null, look: expect.stringContaining("Test Character") }] });
     expect((await app.inject({ method: "POST", url: "/api/v1/illustration-segments/not-an-id/description" })).statusCode).toBe(400);
+    const namedPeople = [{ characterId: null, name: "Somebody else", look: "a lantern bearer" }];
+    expect((await app.inject({ method: "POST", url: `/api/v1/illustration-segments/${segmentId}/images`,
+      payload: { prompt: "A lantern bearer.", variantIndex: 0, describedPeople: namedPeople } })).statusCode).toBe(400);
     const regenerate = await app.inject({
       method: "POST",
       url: `/api/v1/illustration-segments/${segmentId}/images`,
-      payload: { prompt: "A lantern bearer on a moonlit observatory path.", variantIndex: 0 }
+      payload: { prompt: "A lantern bearer on a moonlit observatory path.", variantIndex: 0, describesPeople: true, describedPeople }
     });
     expect(regenerate.statusCode).toBe(202);
     expect(regenerate.json()).toMatchObject({ id: expect.any(String), segmentId, variantIndex: 0, duplicate: false, status: "queued" });
