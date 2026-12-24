@@ -925,6 +925,91 @@ describe("durable character recovery", () => {
     } finally { mounted.dispose(); vi.useRealTimers(); }
   });
 
+  /** A saved character with a stopped step and a new result beside the player's own text, so that each of its commands is offered. */
+  async function stoppedCharacterFixture() {
+    vi.useFakeTimers();
+    const { root, document, window } = fixture(); const active = session();
+    active.origin = "world-creation"; active.parentRoute = "/app/worlds/new"; active.expectedWorldRevision = null;
+    let server: ReturnType<typeof durableJob> = { ...durableJob(), status: "recoverable" as never, stages: [{ id: "hero-1", key: "character:hero", generation: 1, status: "recoverable", attemptCount: 1 }] as never };
+    const load = vi.fn(async () => server), retry = vi.fn(async (_id: string, _input: object, _signal: AbortSignal) => server), cancel = vi.fn(async () => server);
+    const save = vi.fn(async (_id: string, input: { content: PlayableCharacter }) => server = { ...server, revision: server.revision + 1, reviewedContent: input.content } as never);
+    const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(active), navigate: vi.fn(), resumeJobId: "character-job", authoringJobsApi: {
+      loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), listAuthoringJobs: async () => ({ jobs: [] }),
+      loadAuthoringJob: load, retryAuthoringStage: retry, cancelAuthoringJob: cancel, saveAuthoringReview: save
+    } as never });
+    const change = async (next: object) => { server = { ...server, revision: server.revision + 1, ...next }; await vi.advanceTimersByTimeAsync(1_500); };
+    const press = async (action: string) => { click(document, `[data-action="${action}"]`); await vi.advanceTimersByTimeAsync(0); };
+    const type = (name: string) => input(document, window as unknown as Window, '[name="candidate.name"]', name);
+    await vi.advanceTimersByTimeAsync(0);
+    click(document, '[data-character-stage="identity"]');
+    type("Own name"); await vi.advanceTimersByTimeAsync(600);
+    await change({ result: { ...generatedCharacter, name: "Later generated" } });
+    return { document, window, mounted, load, retry, cancel, save, change, press, type, status: document.querySelector("[data-authoring-status]")! };
+  }
+
+  const RETRY_FAILED = "The retry could not be confirmed. Reload the proposal before trying again.";
+
+  it.each([
+    ["retry-character-job", "retry", RETRY_FAILED],
+    ["cancel-character-job", "cancel", "Cancellation could not be confirmed. Reload the proposal."],
+    ["compare-character-job", "load", "Server review could not be loaded for comparison."],
+    ["reload-character-job", "load", "Server review could not be loaded."]
+  ] as const)("keeps the message of a failed command until the saved character changes: %s", async (action, request, message) => {
+    const fixture = await stoppedCharacterFixture(); const { mounted, save, status, change, press, type } = fixture;
+    try {
+      const conflict = action === "reload-character-job";
+      if (conflict) await change({ reviewedContent: { ...generatedCharacter, name: "Other tab" } });
+      fixture[request].mockRejectedValueOnce(new Error("Service unavailable"));
+      save.mockClear();
+      await press(action);
+      expect(status.textContent).toBe(message);
+
+      // The status line is read aloud when it is written. The page asks for the job every second, and saves what the player types.
+      const written = status.firstChild;
+      await vi.advanceTimersByTimeAsync(3_000);
+      type("Typed after the failure");
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(save.mock.calls.length > 0).toBe(!conflict);
+      expect(status.textContent).toBe(message);
+      expect(status.firstChild === written).toBe(true);
+
+      await change({ status: "cancelled" });
+      expect(status.textContent).toMatch(/^Proposal character-job: cancelled/u);
+    } finally { mounted.dispose(); vi.useRealTimers(); }
+  });
+
+  it("takes the message of a failed command away when the player gives another one, and says a second failure again", async () => {
+    const { window, mounted, retry, status, press } = await stoppedCharacterFixture();
+    const said: string[] = [], observer = new window.MutationObserver(() => { if (said.at(-1) !== status.textContent) said.push(status.textContent!); });
+    try {
+      observer.observe(status as never, { childList: true });
+      retry.mockRejectedValueOnce(new Error("Service unavailable"));
+      await press("retry-character-job");
+      let fail!: (reason: Error) => void;
+      retry.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+      await press("retry-character-job");
+      fail(new Error("Service unavailable")); await vi.advanceTimersByTimeAsync(0);
+      expect(said).toEqual([RETRY_FAILED, expect.stringMatching(/^Proposal character-job: recoverable/u), RETRY_FAILED]);
+
+      await press("compare-character-job");
+      expect(status.textContent).toMatch(/^Proposal character-job: recoverable/u);
+    } finally { observer.disconnect(); mounted.dispose(); vi.useRealTimers(); }
+  });
+
+  it("does not say that a command failed for a saved character that the player has left", async () => {
+    const { document, window, mounted, retry, status, press } = await stoppedCharacterFixture();
+    try {
+      retry.mockImplementationOnce((_id, _input, signal) => new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(new Error("Aborted"))); }));
+      await press("retry-character-job");
+      choose(document, window as unknown as Window, "[data-character-story]", "starts");
+      const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
+      canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(retry.mock.calls[0]![2].aborted).toBe(true);
+      expect(status.textContent).toBe("Saved proposals remain available. Supporting generation uses a local preview.");
+    } finally { mounted.dispose(); vi.useRealTimers(); }
+  });
+
   it("offers explicit parent restoration before mounting a lost local character session", async () => {
     const { root, document } = fixture();
     const mounted = mountCharacterWorkspacePage(root, "lost", { sessionStore: store(null), resumeJobId: "character-job", authoringJobsApi: {
@@ -1035,6 +1120,70 @@ it.each([false, true])("deletes only the confirmed character proposal after a re
   expect(discard).toHaveBeenLastCalledWith("old", { expectedRevision: 5 }, expect.any(AbortSignal));
   expect(root.textContent).not.toContain("· failed ·");
   expect(root.textContent).toContain("· cancelled ·");
+  mounted.dispose();
+});
+
+it("gives the focus back in the list of saved characters after a request, unless the player has moved on", async () => {
+  const { root, document } = fixture();
+  const page = (statuses: string[], nextCursor?: string) => ({ jobs: statuses.map(status => ({ id: status, kind: "character", status, revision: 1, target: { kind: "new_world" }, expiresAt: "2030-01-02T12:00:00Z" })), ...(nextCursor ? { nextCursor } : {}) });
+  const list = vi.fn(), discard = vi.fn();
+  const mounted = mountCharacterWorkspacePage(root, "local", { sessionStore: store(session()), authoringJobsApi: {
+    loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), listAuthoringJobs: list, discardAuthoringJob: discard
+  } as never });
+  const show = '[data-action="list-character-jobs"]', more = '[data-action="more-character-jobs"]', confirm = ".proposal-confirm wa-button:last-child";
+  const focused = () => {
+    const { activeElement } = document;
+    return activeElement === document.body ? "nothing" : (activeElement as HTMLElement).dataset.action ?? activeElement!.getAttribute("aria-label")?.split(" · ")[1] ?? activeElement!.getAttribute("name");
+  };
+  /** Presses a button, and tells what has the focus when the request has ended. */
+  async function press(selector: string, request: typeof list, answer: unknown, meanwhile = () => {}): Promise<unknown> {
+    const answered = deferred<unknown>(), button = document.querySelector<HTMLButtonElement>(selector)!;
+    request.mockReturnValueOnce(answered.promise);
+    button.focus(); button.click();
+    expect(button.disabled).toBe(true);
+    // A browser takes the focus from a button that is switched off.
+    document.body.focus(); meanwhile();
+    answered.resolve(answer instanceof Error ? Promise.reject(answer) : answer);
+    await new Promise(done => setTimeout(done));
+    return focused();
+  }
+  const askToDelete = () => click(document, "[data-delete-proposal]");
+  try {
+    await settle();
+    expect(await press(show, list, page(["failed"], "two"))).toBe("list-character-jobs");
+    expect(await press(show, list, new Error("Service unavailable"))).toBe("list-character-jobs");
+    expect(await press(more, list, page(["cancelled"], "three"))).toBe("more-character-jobs");
+    expect(await press(more, list, page(["queued"]))).toBe("list-character-jobs");
+    expect(document.querySelectorAll("[data-character-jobs] li")).toHaveLength(3);
+
+    askToDelete();
+    expect(await press(confirm, discard, new Error("Service unavailable"))).toBe("list-character-jobs");
+    askToDelete();
+    expect(await press(confirm, discard, undefined)).toBe("cancelled");
+    askToDelete();
+    const field = document.createElement("input"); field.setAttribute("name", "other field"); root.append(field);
+    expect(await press(confirm, discard, undefined, () => field.focus())).toBe("other field");
+    expect(await press(show, list, page(["failed"]), () => field.focus())).toBe("other field");
+    askToDelete();
+    expect(await press(confirm, discard, undefined)).toBe("list-character-jobs");
+
+    // A button cannot take the focus before it is drawn as switched on.
+    const drawn = deferred<void>();
+    Object.assign(document.querySelector(show)!, { updateComplete: drawn.promise });
+    expect(await press(show, list, page([]))).toBe("nothing");
+    drawn.resolve(); await settle();
+    expect(focused()).toBe("list-character-jobs");
+  } finally { mounted.dispose(); }
+});
+
+it("does not take the focus when the recovery page loads the saved characters by itself", async () => {
+  const { root, document } = fixture(); document.body.focus();
+  const mounted = mountCharacterWorkspacePage(root, "local", { sessionStore: store(null), authoringJobsApi: {
+    loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), listAuthoringJobs: async () => ({ jobs: [] })
+  } as never });
+  await vi.waitFor(() => expect(root.textContent).toContain("No saved character proposals were found."));
+  await new Promise(done => setTimeout(done));
+  expect(document.activeElement === document.body).toBe(true);
   mounted.dispose();
 });
 

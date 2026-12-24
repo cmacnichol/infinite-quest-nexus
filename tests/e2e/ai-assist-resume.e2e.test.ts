@@ -150,6 +150,99 @@ for (const [name, path, id] of [["world", "/app/worlds/new", "world-job"], ["cha
   });
 }
 
+for (const [name, path, id, retryFailed] of [
+  ["world", "/app/worlds/new", "world-job", "Retry could not be confirmed. Reload the proposal before trying again."],
+  ["character", "/app/characters/lost", "character-job", "The retry could not be confirmed. Reload the proposal before trying again."]
+] as const) {
+  test(`the message of a failed command stays while a stopped ${name} is the same`, async ({ page, context }, testInfo) => {
+    const job = id === "world-job" ? worldJob() : characterJob();
+    if (job.kind === "character") { delete job.result; job.status = job.stages[0]!.status = "recoverable"; }
+    const server = await fixture(context, [job]); const errors = health(page);
+    let polls = 0; page.on("response", response => { if (response.request().method() === "GET" && response.url().endsWith(`/jobs/${id}`)) polls += 1; });
+    const morePolls = async () => { const seen = polls; await expect.poll(() => polls, { timeout: 10_000 }).toBeGreaterThanOrEqual(seen + 2); };
+    await page.route(/\/jobs\/[^/]+\/(?:retry|cancel)$/u, route => route.fulfill({ status: 503, json: { error: "unavailable" } }));
+    await page.goto(`${base}${path}?authoringJob=${id}`);
+    if (job.kind === "character") await page.getByRole("button", { name: "Restore parent draft", exact: true }).click();
+    const status = page.locator("[data-authoring-resume-status], [data-authoring-status]");
+    await expect(status).toContainText("recoverable");
+    await page.getByRole("button", { name: "Retry character:hero", exact: true }).click();
+    await expect(status).toHaveText(retryFailed);
+    // The status line is read aloud when it is written.
+    await status.evaluate(element => {
+      const written: string[] = []; Object.assign(window, { written });
+      new MutationObserver(() => written.push(element.textContent ?? "")).observe(element, { childList: true, characterData: true, subtree: true });
+    });
+    const written = () => page.evaluate(() => (window as unknown as { written: string[] }).written);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await morePolls();
+      await expect(status).toHaveText(retryFailed);
+      await captureEvidence(page, { path: testInfo.outputPath(`${name}-retry-failed-${width}.png`) });
+    }
+    expect(await written()).toEqual([]);
+
+    await page.getByRole("button", { name: "Cancel proposal", exact: true }).click();
+    await expect(status).toHaveText("Cancellation could not be confirmed. Reload the proposal.");
+    await morePolls();
+    expect(await written()).toEqual([expect.stringMatching(new RegExp(`^Proposal ${id}.* recoverable`, "u")), "Cancellation could not be confirmed. Reload the proposal."]);
+
+    const stored = server.store.get(id)!; stored.status = "running"; stored.revision += 1;
+    await expect(status).toContainText(new RegExp(`^Proposal ${id}.* running`, "u"));
+    expect(errors).toEqual([]);
+  });
+}
+
+test("the keyboard focus comes back after the saved world proposals were asked for", async ({ page, context }, testInfo) => {
+  await fixture(context, [worldJob()]); const errors = health(page);
+  const { request: _request, result: _result, ...item } = worldJob() as AuthoringJobView & { request?: unknown; result?: unknown };
+  const listed = (from: number) => Array.from({ length: 20 }, (_, index) => ({ ...item, id: `world-${from + index}` }));
+  let answer: ((next: object) => Promise<void>) | undefined;
+  await page.route(/\/authoring\/jobs(?:\?.*)?$/u, route => { answer = async next => { answer = undefined; await route.fulfill(next); }; });
+  const loaded = async (next: object) => { await expect.poll(() => answer !== undefined).toBe(true); await answer!(next); };
+  await page.goto(`${base}/app/worlds/new`);
+  const show = page.getByRole("button", { name: "Show saved proposals", exact: true }), more = page.getByRole("button", { name: "Load more world proposals", exact: true });
+  const place = () => page.evaluate(() => scrollY);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await show.focus(); await page.keyboard.press("Enter");
+    await expect(show).toBeDisabled();
+    await expect(show).not.toBeFocused();
+    await loaded({ status: 503, json: { error: "unavailable" } });
+    await expect(page.getByText("Saved proposals could not be loaded. Try again.")).toBeVisible();
+    await expect(show).toBeFocused();
+
+    // The list opens above the button. The page stays where the player reads it.
+    const before = await place();
+    await page.keyboard.press("Enter");
+    await loaded({ json: { jobs: listed(0), nextCursor: "two" } });
+    await expect(page.getByRole("button", { name: /^world-\d+ · recoverable$/u })).toHaveCount(20);
+    await expect(show).toBeFocused();
+    expect(await place()).toBe(before);
+    await captureEvidence(page, { path: testInfo.outputPath(`world-proposals-${width}.png`) });
+
+    await page.keyboard.press("Tab");
+    await expect(more).toBeFocused();
+    await page.keyboard.press("Enter");
+    await loaded({ json: { jobs: listed(20), nextCursor: "three" } });
+    await expect(more).toBeFocused();
+    await more.scrollIntoViewIfNeeded();
+    await captureEvidence(page, { path: testInfo.outputPath(`world-more-proposals-${width}.png`) });
+    await page.keyboard.press("Enter");
+    await loaded({ json: { jobs: listed(40) } });
+    await expect(more).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Resume AI Assist", exact: true })).toBeFocused();
+
+    // The player goes on while the list is loading.
+    const first = page.getByRole("radio", { name: "Manual", exact: true });
+    await show.focus(); await page.keyboard.press("Enter");
+    await first.focus();
+    await loaded({ json: { jobs: listed(0) } });
+    await expect(show).toBeEnabled();
+    await expect(first).toBeFocused();
+  }
+  expect(errors).toEqual([]);
+});
+
 test("late world results preserve human edits and stage, compare real candidates, cancel stops results", async ({ page, context }, testInfo) => {
   const initial = worldJob(); delete initial.result; initial.status = "running";
   const server = await fixture(context, [initial]); const errors = health(page);
@@ -663,6 +756,8 @@ test("delete a failed character proposal and remove a selected proposal from rec
   })), content());
   await page.goto(`${base}/app/characters/local`);
   await page.getByRole("button", { name: "Show saved character proposals" }).click();
+  const refresh = page.getByRole("button", { name: "Refresh character proposals", exact: true });
+  await expect(refresh).toBeFocused();
   const remove = page.getByRole("button", { name: /Delete New character · failed/ });
   await remove.click();
   await page.getByRole("button", { name: "Keep proposal" }).click();
@@ -676,6 +771,7 @@ test("delete a failed character proposal and remove a selected proposal from rec
   await expect(page.locator("[data-proposal-status]")).toHaveText("Proposal deleted.");
   await expect(remove).toHaveCount(0);
   await expect(page.locator("[data-character-jobs] a")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Delete New character · awaiting review/ })).toBeFocused();
   expect(server.commands).toEqual(["discard"]);
   await page.goto(`${base}/app/characters/resume`);
   await page.getByRole("button", { name: /^New character · awaiting review/ }).click();
@@ -684,6 +780,7 @@ test("delete a failed character proposal and remove a selected proposal from rec
   await page.getByRole("button", { name: /Delete New character · awaiting review/ }).click();
   await confirm.click();
   await expect(page.locator("[data-proposal-status]")).toContainText("No saved character proposals remain");
+  await expect(refresh).toBeFocused();
   await expect(restore).toBeHidden();
   expect([...server.store.keys()]).toEqual(["world-job"]);
   expect(server.commands).toEqual(["discard", "discard"]);
@@ -708,6 +805,7 @@ for (const entry of ["world", "character", "missing-character"] as const) {
     await more.click();
     const choice = page.getByRole(entry === "character" ? "link" : "button", { name: entry === "world" ? new RegExp(`${matching.id} ·`) : /^New character · awaiting review · expires/ });
     await expect(choice).toBeVisible(); await expect(more).toBeHidden(); expect(cursors).toEqual([null, "page-two"]);
+    await expect(entry === "world" ? page.getByRole("heading", { name: "Resume AI Assist", exact: true }) : page.getByRole("button", { name: "Refresh character proposals", exact: true })).toBeFocused();
     await evidence(page, testInfo, `${entry}-second-page`, errors);
     await choice.click();
     if (entry === "world") await expect(page).toHaveURL(/authoringJob=world-job/);
