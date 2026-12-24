@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { answerIssues, fleshOutPathSchema, CAST_FLESH_OUT_SYSTEM_PROMPT_V2, castAuthoredPathSchema, joinCastFeatures, type CastDraftPreviewRequest, type CastDraftPreviewResponse, type CastScope, type FleshOutPreviewRequest, type FleshOutPreviewResponse, type FleshOutProposal } from "../../../packages/contracts/src/index.js";
+import { answerIssues, fleshOutPathSchema, CAST_FLESH_OUT_SYSTEM_PROMPT_V2, castAuthoredPathSchema, joinCastFeatures, type AuxiliaryModelChoice, type CastDraftPreviewRequest, type CastDraftPreviewResponse, type CastScope, type FleshOutPreviewRequest, type FleshOutPreviewResponse, type FleshOutProposal } from "../../../packages/contracts/src/index.js";
 import { CampaignCastError, type CampaignCastWritePort, type CastFleshOutContext } from "../../../packages/application/src/campaign-cast/ports.js";
 import type { CastFleshOutJobPort, CastFleshOutWorkerApplication } from "../../../packages/application/src/campaign-cast/flesh-out.js";
 import { logger } from "../../../packages/logger/src/index.js";
@@ -157,7 +157,8 @@ export function readCastFleshOutOutput(context: CastFleshOutContext, output: Fle
  */
 export async function requestCastFleshOut(input: FleshOutRequest) {
   const { scope, context, providers, single } = input;
-  const resolved = await providers.resolveAuxiliaryText({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, storyProviderProfileId: context.textProviderProfileId });
+  const resolved = await providers.resolveAuxiliaryText({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, storyProviderProfileId: context.textProviderProfileId,
+    ...(single?.auxiliaryModelChoice ? { queuedChoice: single.auxiliaryModelChoice } : {}) });
   let sending = false;
   return runWithAuxiliary({ resolved, context: { task: "cast_flesh_out", campaignId: scope.campaignId, ...(single ? { jobId: single.scopeId } : {}) },
     fits: (execution) => fitsTextExecution(execution, { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, input: JSON.stringify(buildCastFleshOutInput(context, input.direction)), maxOutputTokens: MAX_OUTPUT_TOKENS }, providers.authoringTextPlans?.nativePresetPlansEnabled),
@@ -167,7 +168,7 @@ export async function requestCastFleshOut(input: FleshOutRequest) {
 
 type FleshOutRequest = { scope: CastScope; context: CastFleshOutContext; direction?: string | undefined; providers: CastTextProviders;
   /** The older route shows story values only, so asking again for the other fields would be of no use. */ storyOnly?: boolean;
-  single?: { scopeId: string; beforeDispatch(provider: { providerProfileId: string; model: string }): Promise<void> } };
+  single?: { scopeId: string; auxiliaryModelChoice?: AuxiliaryModelChoice | null; beforeDispatch(provider: { providerProfileId: string; model: string }): Promise<void> } };
 
 async function runCastFleshOut(input: FleshOutRequest, provider: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<FleshOutAnswer> {
   const { scope, context, providers, single } = input;
@@ -245,7 +246,7 @@ export function createCastFleshOutWorker(jobs: CastFleshOutJobPort, providers: C
     const heartbeat = setInterval(() => { jobs.renew(claim).catch(() => { /* The lease runs out, and the next claim settles the job. */ }); }, 60_000);
     let dispatched = false, output: FleshOutAnswer;
     try {
-      output = await requestCastFleshOut({ scope: claim.scope, context: claim.context, providers, single: { scopeId: claim.id, async beforeDispatch(execution) {
+      output = await requestCastFleshOut({ scope: claim.scope, context: claim.context, providers, single: { scopeId: claim.id, auxiliaryModelChoice: claim.auxiliaryModelChoice, async beforeDispatch(execution) {
         if (!await jobs.markDispatched(claim, execution)) throw new CastFleshOutClaimLostError();
         dispatched = true;
       } } });

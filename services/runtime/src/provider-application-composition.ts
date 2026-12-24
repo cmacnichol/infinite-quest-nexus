@@ -346,6 +346,8 @@ function createInternals(
   const runtime: ProviderConsumerRuntime = Object.freeze({
     execution: base.runtime.execution,
     resolveAuxiliaryText: createAuxiliaryTextResolver({
+      readCampaignChoice: async (ownerUserId, campaignId) => (await pool.query<{ choice: string }>(
+        "SELECT COALESCE(auxiliary_provider_profile_id::text,auxiliary_model_choice) AS choice FROM campaigns WHERE id=$1 AND owner_user_id=$2", [campaignId, ownerUserId])).rows[0]?.choice ?? null,
       resolveDirect: (request) => application.resolveDirect(request),
       loadTextExecution: (ownerUserId, providerProfileId, providerRole, model) => base.runtime.execution.text({ ownerUserId }, providerProfileId, providerRole, model)
     }),
