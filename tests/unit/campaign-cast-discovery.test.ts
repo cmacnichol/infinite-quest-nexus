@@ -647,6 +647,61 @@ describe("confident_v3 matching", () => {
     expectHeld(run("Aldous Vane nodded.", [full], { knownCharacters }), "Aldous Vane");
     expect(run("Aldous Vane nodded.", [full], { knownCharacters, identityPolicy: "unique_name" }).accepted).toHaveLength(1);
   });
+  describe("a name with and without \"the\"", () => {
+    const wick = { entityId: "wick", name: "Wick Farrow (Lampman)", aliases: ["Wick Farrow", "Lampman"], identityHints: [] };
+    const quote = "The lampman wears a green coat.", lampman = (existingCharacterId: string | null = null, name = "The lampman", text = quote) => named(name, text, existingCharacterId);
+    const world = (...worldCharacters: object[]) => ({ worldVersionId, worldCharacters: worldCharacters as typeof wick[] });
+    const basis = (result: ReturnType<typeof run>) => result.accepted.map(item => [item.identityBasis, item.resolvedOrigin.kind === "world" ? item.resolvedOrigin.entityId : item.existingCharacterId]);
+    const called = (...aliases: string[]): CastCharacter => ({ ...aldous, aliases });
+
+    it("finds the person of the world, whichever side has the article, and keeps the facts", () => {
+      expect(basis(run(quote, [lampman()], world(wick)))).toEqual([["unique_world_name", "wick"]]);
+      expect(basis(run("Then Watcher nodded.", [named("Watcher", "Then Watcher nodded.", null)], world({ ...wick, aliases: ["The Watcher"] })))).toEqual([["unique_world_name", "wick"]]);
+      const observations = [{ field: "state.clothing", value: "green coat", mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote }];
+      const facts = run(quote, [], { ...world(wick), factPolicy: "sentence_v2", output: { version: 2, characters: [named("The lampman", quote, null, { observations })] } });
+      expect(facts.accepted[0]?.observations).toHaveLength(1);
+    });
+    it("finds the campaign person the model named, and asks when it named nobody", () => {
+      expect(basis(run(quote, [lampman(aldousId)], { knownCharacters: [called("Lampman")] }))).toEqual([["unique_name", aldousId]]);
+      expectHeld(run(quote, [lampman()], { knownCharacters: [called("Lampman")] }), "The lampman");
+      expectHeld(run(quote, [lampman(elenaId)], { knownCharacters: [called("Lampman"), { ...elena, name: "Elena Marsh" }] }), "The lampman");
+      const owned = { ...world(wick), worldIdentityOwners: [{ entityId: "wick", characterId: aldousId }] };
+      expect(basis(run(quote, [lampman(aldousId)], { ...owned, knownCharacters: [called("Lampman")] }))).toEqual([["unique_name", aldousId]]);
+    });
+    it("prefers the exact name", () => {
+      const exact = { ...wick, entityId: "exact", name: "Corin", aliases: ["The Lampman"] };
+      expect(basis(run(quote, [lampman()], world(wick, exact)))).toEqual([["unique_world_name", "exact"]]);
+      expect(basis(run(quote, [lampman(aldousId)], { ...world(wick), knownCharacters: [called("The Lampman")] }))).toEqual([["unique_name", aldousId]]);
+    });
+    it("changes nothing when more than one person could be meant, for \"a\", or for an older policy", () => {
+      const asNew = [["new_identity", null]];
+      for (const other of [{ ...wick, entityId: "second" }, { ...wick, entityId: "second", name: "Lampman Corin", aliases: [] }]) expect(basis(run(quote, [lampman()], world(wick, other)))).toEqual(asNew);
+      expect(basis(run(quote, [lampman()], { ...world(wick), knownCharacters: [{ ...aldous, name: "Old Lampman" }] }))).toEqual(asNew);
+      expectHeld(run(quote, [lampman(aldousId)], { ...world(wick), knownCharacters: [called("Lampman")] }), "The lampman");
+      const someone = "A lampman wears a green coat.";
+      expect(basis(run(someone, [lampman(null, "A lampman", someone)], world(wick)))).toEqual(asNew);
+      expect(basis(run(quote, [lampman()], { ...world(wick), identityPolicy: "unique_name" }))).toEqual(asNew);
+    });
+    it("still needs the exact name for a plain role word", () => {
+      const guard = { ...wick, aliases: ["Guard"] }, text = "The guard nodded.";
+      expect(run(text, [named("the guard", text, null)], world(guard)).rejected).toEqual([{ localKey: "the guard", code: "non_character_phrase" }]);
+      expect(basis(run(text, [named("the guard", text, null)], world({ ...guard, aliases: ["The Guard"] })))).toEqual([["unique_world_name", "wick"]]);
+    });
+    it("shows the model a person whose name differs only by \"the\", under v3 only", () => {
+      const sent = (identityPolicy: "unique_name" | "confident_v3") => {
+        const input = JSON.parse(buildCastDiscoveryInput({ source: source("Watcher nodded to Lampman."), knownCharacters: [called("The Watcher")],
+          worldCharacters: [{ ...wick, name: "Wick Farrow", aliases: ["The Lampman"] }], worldVersionId, identityPolicy })) as Record<"knownCharacters" | "worldCharacters", unknown[]>;
+        return [input.knownCharacters.length, input.worldCharacters.length];
+      };
+      expect(sent("confident_v3")).toEqual([1, 1]);
+      expect(sent("unique_name")).toEqual([0, 0]);
+    });
+    it("keeps the checks of a Learned word", () => {
+      const knownCharacters = [{ ...aldous, learnedAliases: [{ alias: "Fox", learnedFromTurn: 1 }] }];
+      expect(basis(run("Then the Fox nodded.", [named("the Fox", "Then the Fox nodded.", aldousId)], { knownCharacters }))).toEqual([["unique_name", aldousId]]);
+      expectHeld(run("Then the fox ran.", [named("the fox", "Then the fox ran.", aldousId)], { knownCharacters }), "the fox");
+    });
+  });
   it("holds a pronoun that names nobody under v3 only", () => {
     for (const [name, quote] of [["She", "She waited."], ["you", "Then you waited."]] as const) {
       const proposal = named(name, quote, null);

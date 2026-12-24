@@ -206,6 +206,16 @@ describe("cast identity suggestions", () => {
     expect(undone("Mara", [fourth, C, B, A].map(id => person(id, "Mara")), A).targets.map(target => target.characterId)).toEqual([B, C, fourth]);
     expect(undone("Mara Venn", [mara])).toEqual({ answer: null, targets: [{ characterId: B, reason: "exact_name" }] });
   });
+  it("suggests the person whose name differs only by \"the\", unless somebody has the exact name", () => {
+    const wick = person(A, "Wick Farrow", { aliases: ["Lampman"] });
+    for (const form of ["The lampman", "Lampman"]) expect(suggest(form, [wick, mara])).toEqual({ answer: "same_as", targets: [{ characterId: A, reason: "exact_name" }] });
+    expect(suggest("the lampman", [wick, person(B, "The Lampman")]).targets).toEqual([{ characterId: B, reason: "exact_name" }]);
+    expect(suggest("the lampman", [wick, person(B, "Corin", { aliases: ["Lampman"] })]).answer).toBeNull();
+    expect(suggest("A lampman", [wick, mara]).targets).toEqual([]);
+    expect(suggest("the guard", [person(A, "Wick Farrow", { aliases: ["Guard"] })])).toEqual({ answer: "not_a_character", targets: [] });
+    // An unrepresented namesake of the world keeps it open.
+    expect(suggest("the lampman", [wick, mara], { world: [{ entityId: "w", names: ["Lampman"] }] }).answer).toBeNull();
+  });
   it("offers every namesake without choosing one", () => {
     expect(suggest("Mara", [person(B, "Mara"), person(A, "Mara")], { proposed: B })).toEqual({ answer: null,
       targets: [{ characterId: A, reason: "exact_name" }, { characterId: B, reason: "exact_name" }] });

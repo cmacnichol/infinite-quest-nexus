@@ -2474,6 +2474,31 @@ describe("durable cast discovery", () => {
       expect((await editorOf().current(f.scope)).characters.filter(person => person.origin.kind === "world"))
         .toMatchObject([{ origin: { kind: "world", worldVersionId: f.versionId, entityId: "wc-lamps-1-wick" } }]);
     });
+    it.each([true, false])("links a person whom the story calls by a nickname with an article to the world's entry (copied: %s)", async (copied) => {
+      const f = await fixture(3), narration = "The lampman is waiting at the rail.";
+      await pool.query("UPDATE campaigns SET first_appearance_eligible=$2 WHERE id=$1", [f.scope.campaignId, copied]);
+      await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ world: { title: "Lamps" }, playableCharacters: [
+        { id: "wc-lamps-1-wick", name: "Wick Farrow", campaignUse: "supporting", profile: { identity: { aliases: ["Lampman"] }, appearance: { clothing: "a patched green coat" } } }] })]);
+      await pool.query("UPDATE turns SET narration=$2 WHERE id=ANY($1::uuid[])", [f.turnIds, narration]);
+      const people = async () => (await editorOf().current(f.scope)).characters.filter(person => person.origin.kind !== "protagonist");
+      const read = async (turn: number, existing: string | null, name = "The lampman", quote = narration) => {
+        const { id } = await enqueueFrozen(f, "confident_v3", turn);
+        await pool.query("UPDATE campaign_cast_discovery_jobs SET execution_snapshot=jsonb_set(execution_snapshot,'{admission,castPresetsEnabled}','true') WHERE id=$1", [id]);
+        expect(await runCastDiscoveryOnce({ workerId: "world", repository: createCastDiscoveryJobRepository(pool, () => true, () => true, () => true),
+          extractor: { async extract() { return { version: 1, characters: [named("lampman", name, existing, quote)] }; } } })).toBe("complete");
+      };
+      await read(1, "wc-lamps-1-wick");
+      const [wick] = await people();
+      expect(await people()).toMatchObject([{ origin: { kind: "world", entityId: "wc-lamps-1-wick" }, lastObservedTurn: 1, ...copied
+        ? { name: "Wick Farrow", aliases: ["Lampman", "The lampman"], campaignProfile: { appearance: { clothing: "a patched green coat" } } } : { name: "The lampman", aliases: [] } }]);
+      await read(2, wick!.id);
+      expect(await people()).toMatchObject([{ id: wick!.id, lastObservedTurn: 2 }]);
+      // The full name never makes a second person. Without the copied names the player decides.
+      await pool.query("UPDATE turns SET narration='Wick Farrow nods.' WHERE id=$1", [f.turnIds[2]]);
+      await read(3, copied ? wick!.id : null, "Wick Farrow", "Wick Farrow nods.");
+      expect(await people()).toMatchObject([{ id: wick!.id, lastObservedTurn: copied ? 3 : 2 }]);
+      expect(await pending(f)).toMatchObject(copied ? [] : [{ reason: "identity_needs_review" }]);
+    });
     it("asks the player when an unknown ID stands beside the name of a campaign character", async () => {
       const f = await fixture(), aldous = await create(f, "Aldous Vane"), narration = "Aldous Vane nods.";
       await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], narration]);
