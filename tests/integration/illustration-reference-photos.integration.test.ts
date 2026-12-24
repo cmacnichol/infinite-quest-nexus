@@ -40,7 +40,7 @@ import { installIntegrationProviderTransport } from "./provider-transport-test-h
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
 const credentialSecret = "reference-photos-secret";
-const LOOKS = { Mira: "silver hair", Tomas: "white beard", Ilse: "red curls", Oswin: "bald head", Berta: "grey bun", Corin: "green eyes" };
+const LOOKS = { Mira: "silver hair", Tomas: "white beard", Ilse: "red curls", Oswin: "bald head", Berta: "grey bun", Corin: "green eyes", Anna: "grey bun" };
 /** A passage gets a picture from half of the campaign's segment length on. */
 const REST = " The ferry groans against the pilings and the lanterns burn low along the water. Fog rolls in from the estuary and swallows the far bank, leaving only the bells to mark the channel. A gull screams overhead, the tide turns before midnight, and the ropes slip free one after another while the lights of the harbor shrink into the mist.";
 type Name = keyof typeof LOOKS;
@@ -199,7 +199,7 @@ integration("portraits as reference photos", () => {
   });
 
   it("are those of at most four people", async () => {
-    const names = Object.keys(LOOKS) as Name[], f = await story(names, { referencePhotos: true, segmentPromptMode: "ai_refined" });
+    const names: Name[] = ["Mira", "Tomas", "Ilse", "Oswin", "Berta", "Corin"], f = await story(names, { referencePhotos: true, segmentPromptMode: "ai_refined" });
     // C1 is the leader, who has no portrait here.
     const crowd = names.map((name, index) => ({ id: `C${index + 2}`, look: `a person with ${LOOKS[name]}` }));
     const draw = async () => { await f.draw(); await write({ prompt: `Wide shot, six people. ${crowd.map(({ id }) => `[${id}]`).join(", ")} wait on a quay.`, characters: crowd }); };
@@ -329,6 +329,25 @@ integration("portraits as reference photos", () => {
     const { sent, asked } = await work();
     expect([sent, asked]).toEqual([[null], []]);
     await expect(f.problem()).resolves.toEqual([null, null]);
+  });
+
+  it("are never given to someone who looks the same", async () => {
+    const f = await story(["Anna", "Berta"], { referencePhotos: true });
+    await pool.query("UPDATE campaign_cast_character_photos SET superseded_at=clock_timestamp() WHERE campaign_id=$1 AND asset_id=$2", [f.scope.campaignId, f.people.Anna.portrait]);
+    const onlyBerta = async (unreadable: string[] = []) => {
+      const { requests, sent } = await work(drawn, { unreadable });
+      expect(sent).toEqual([[f.people.Berta.portrait]]);
+      expect(requests[0]!.prompt).toMatch(/Anna: hair: grey bun\.\sBerta: hair: grey bun\.[\s\S]*\n\nBerta is the person in image 1\. Image 1 shows/u);
+    };
+    await f.draw();
+    await expect(f.planned()).resolves.toEqual(["Berta"]);
+    expect((await f.last()).reference_photos!.others).toContainEqual({ name: "Anna", aliases: [], leads: false, look: "hair: grey bun" });
+    await onlyBerta();
+    // Anna has a portrait now, but it cannot be read when the picture is requested.
+    await f.link("Anna", await asset());
+    await f.draw();
+    await expect(f.planned()).resolves.toEqual(["Anna", "Berta"]);
+    await onlyBerta([f.people.Anna.portrait]);
   });
 
   it("do without a portrait that cannot be read", async () => {

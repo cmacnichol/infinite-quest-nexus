@@ -59,11 +59,11 @@ export async function planReferencePhotos(
     [segment.id, segment.ownerUserId]
   );
   if (!portraits.rows[0]) return null;
-  const people = planIllustrationReferencePhotos(
+  const planned = planIllustrationReferencePhotos(
     readIllustrationCast(portraits.rows[0].illustration_cast), prompt,
     new Map(portraits.rows.map((row) => [row.character_id, row.asset_id]))
   );
-  return people.length ? { version: 1, outcome: "planned", people } : null;
+  return planned.people.length ? { version: 1, outcome: "planned", ...planned } : null;
 }
 
 type PhotographedJob = Readonly<{
@@ -112,8 +112,8 @@ async function wasRefused(pool: DatabasePool, job: PhotographedJob): Promise<boo
 type PhotoPorts = Pick<IllustrationWorkerPorts, "imageProvider" | "referencePhotos">;
 type Prepared = Readonly<{ request: ReferencePhotoRequest; certain: boolean }> | IllustrationReferencePhotoProblem | null;
 
-async function prepareReferencePhotos(pool: DatabasePool, job: PhotographedJob, people: readonly IllustrationReferencePerson[], ports: PhotoPorts): Promise<Prepared> {
-  const allowed = await allowedPeople(pool, job, people);
+async function prepareReferencePhotos(pool: DatabasePool, job: PhotographedJob, planned: IllustrationReferencePhotos, ports: PhotoPorts): Promise<Prepared> {
+  const allowed = await allowedPeople(pool, job, planned.people);
   if (!allowed) return null;
   let limit: number | null = 0;
   try {
@@ -132,7 +132,8 @@ async function prepareReferencePhotos(pool: DatabasePool, job: PhotographedJob, 
     const photo = await ports.referencePhotos?.loadReferencePhoto({ ownerUserId: job.owner_user_id, assetId: person.assetId });
     if (photo) loaded.push({ ...person, photo });
   }
-  const { prompt, shown } = illustrationPromptWithPhotos(job.prompt, loaded);
+  const absent = planned.people.filter((person) => !loaded.some((other) => other.characterId === person.characterId));
+  const { prompt, shown } = illustrationPromptWithPhotos(job.prompt, loaded, [...planned.others, ...absent]);
   if (!shown.length || containsMechanicsLanguage(prompt)) return "unavailable";
   return { request: { prompt, referencePhotos: shown.map((person) => person.photo) }, certain: limit !== null };
 }
@@ -160,7 +161,7 @@ export async function sendWithReferencePhotos(
       WHERE id = $1 AND lease_owner = $2 AND reference_photos IS NOT NULL`,
     [job.id, workerId, outcome]
   );
-  const prepared = await prepareReferencePhotos(pool, job, planned.people, ports);
+  const prepared = await prepareReferencePhotos(pool, job, planned, ports);
   if (prepared === null || typeof prepared === "string") {
     if (prepared) await settle(prepared);
     return send(null);

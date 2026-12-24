@@ -1,48 +1,49 @@
 import type { IllustrationCast } from "../../contracts/src/illustration-cast.js";
-import { MAX_ILLUSTRATION_REFERENCE_PHOTOS, type IllustrationReferencePerson } from "../../contracts/src/illustration-reference-photos.js";
+import {
+  MAX_ILLUSTRATION_REFERENCE_PHOTOS,
+  type IllustrationReferencePerson,
+  type IllustrationReferencePhotos
+} from "../../contracts/src/illustration-reference-photos.js";
+import { findName } from "./illustration-cast.js";
 import { illustrationPromptStyle } from "./illustrations.js";
 
-/** What the prompt knows about someone whose portrait goes with it. */
+/** What the prompt knows about someone in the picture. */
 export type PhotographedPerson = Pick<IllustrationReferencePerson, "name" | "aliases" | "leads" | "look">;
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-const wholeWord = (term: string, flags = "u") => new RegExp(`(?<![\\p{L}\\p{N}])${literal(term)}(?![\\p{L}\\p{N}])`, flags);
-/** Holds a place in the text, so that a look already used is not found again for someone else. */
+/** Holds a place in the text, so that words already used are not found again for someone else. */
 const mark = (index: number) => `\uE000${index}\uE001`;
 const MARKS = /\uE000(\d+)\uE001/gu;
 const anyCase = (character: string) => [...new Set([character.toLowerCase(), character.toUpperCase()])].map(literal).join("|");
+const uncapitalized = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-/** The words of a prompt that stand for someone, split around them. `words` writes them again with the number of the picture. */
-type Place = Readonly<{ before: string; after: string; words(image: string): string }>;
+/** Words of a prompt that stand for someone. `withImage` writes them again with the number of the picture. */
+type Place = Readonly<{ original: string; withImage(image: string): string }>;
 
-function placeOfLook(text: string, look: string): Place | null {
-  if (!look) return null;
+/** Every place that has this look. "a person (hair: silver)" is how a prompt writes a look that is a list. */
+function placesOfLook(look: string): RegExp {
   const [first = ""] = look;
-  const found = new RegExp(`(?<![\\p{L}\\p{N}])(?:${anyCase(first)})${literal(look.slice(first.length))}(?![\\p{L}\\p{N}])`, "u").exec(text);
-  if (!found) return null;
-  const before = text.slice(0, found.index), after = text.slice(found.index + found[0].length), article = /^(?:an?|the|one)\s/iu;
-  const capital = (words: string, original: string) => original.charAt(0) === original.charAt(0).toLowerCase() ? words : words.charAt(0).toUpperCase() + words.slice(1);
-  // "a person (hair: silver)" is how a prompt writes a look that is a list.
-  const listed = /(?<![\p{L}\p{N}])a person \($/iu.exec(before);
-  if (listed) return { before: before.slice(0, listed.index), after, words: (image) => `${capital(`the person in ${image}`, listed[0])} (${look}` };
-  if (!article.test(look)) return { before, after, words: (image) => `the person in ${image} (${found[0]})` };
+  return new RegExp(`(?<![\\p{L}\\p{N}])([Aa] person \\()?((?:${anyCase(first)})${literal(look.slice(first.length))})(?![\\p{L}\\p{N}])`, "gu");
+}
+
+function placeOfLook(look: string, original: string, listed: string | undefined, found: string, after: string): Place {
+  const capital = (words: string) => original.charAt(0) === original.charAt(0).toLowerCase() ? words : words.charAt(0).toUpperCase() + words.slice(1);
+  if (listed) return { original, withImage: (image) => `${capital(`the person in ${image}`)} (${look}` };
+  if (!/^(?:an?|the|one)\s/iu.test(look)) return { original, withImage: (image) => `the person in ${image} (${found})` };
   // The comma closes the description before the sentence goes on.
-  const described = `${look.charAt(0).toLowerCase()}${look.slice(1)}${/^\s+[\p{L}\p{N}]/u.test(after) ? "," : ""}`;
-  return { before, after, words: (image) => capital(`the person in ${image}, ${described}`, found[0]) };
+  const described = `${uncapitalized(look)}${/^\s+[\p{L}\p{N}]/u.test(after) ? "," : ""}`;
+  return { original, withImage: (image) => capital(`the person in ${image}, ${described}`) };
 }
 
-/** "a person" stands for someone without a recorded look. With two of them nothing says who is who. */
-function placeOfUnknownLook(text: string): Place | null {
-  const found = [...text.matchAll(/(?<![\p{L}\p{N}])a person(?![\p{L}\p{N}]| \()/giu)];
-  if (found.length !== 1) return null;
-  const { index, 0: words } = found[0]!;
-  return { before: text.slice(0, index), after: text.slice(index + words.length), words: (image) => `${words.startsWith("A") ? "The" : "the"} person in ${image}` };
-}
+/** "a person" stands for someone without a recorded look. */
+const UNKNOWN_LOOK = /(?<![\p{L}\p{N}])[Aa] person(?![\p{L}\p{N}]| \()/gu;
 
-/** How a text that keeps the names calls someone. */
-function calledInText(text: string, person: PhotographedPerson): string | null {
-  const name = [person.name, ...person.aliases].find((term) => term && wholeWord(term).test(text));
-  return name ?? (person.leads && /\byou(?:r|rs|rself)?\b/iu.test(text) ? "\"You\"" : null);
+/** How a text that keeps the names calls someone. A name that another visible person has too says nothing. */
+function calledInText(text: string, person: PhotographedPerson, everyone: readonly PhotographedPerson[]): string | null {
+  const own = (term: string) => Boolean(term) && !everyone.some((other) => other !== person && [other.name, ...other.aliases].includes(term));
+  const [name = "", ...aliases] = [person.name, ...person.aliases].filter(own);
+  const found = name ? findName({ name, aliases }, text) : undefined;
+  return found?.[0] ?? (person.leads && /\byou(?:r|rs|rself)?\b/iu.test(text) ? "\"You\"" : null);
 }
 
 /** Only who the people are comes from the pictures. Everything else would make every scene look like the portrait. */
@@ -58,52 +59,66 @@ function photoRules(count: number, styled: boolean): string {
 
 /**
  * A finished prompt with the words that connect it to portraits: "the person in image 2, a tall man". `shown` are the people
- * the prompt speaks of, in the order in which their portraits must be sent. Someone the prompt does not speak of gets no
- * portrait, because the model could give that face to anyone.
+ * the prompt clearly speaks of, in the order in which their portraits must be sent. `others` are the visible people whose
+ * portraits do not go along. Words that fit two people, or that the prompt has twice, could mean either. Then the name says who
+ * it is, and without a name there is no portrait, because the model would give that face to somebody else.
  */
-export function illustrationPromptWithPhotos<P extends PhotographedPerson>(prompt: string, people: readonly P[]): { prompt: string; shown: P[] } {
+export function illustrationPromptWithPhotos<P extends PhotographedPerson>(
+  prompt: string, people: readonly P[], others: readonly PhotographedPerson[],
+): { prompt: string; shown: P[] } {
+  const everyone: readonly PhotographedPerson[] = [...people, ...others];
+  const places: Place[] = [], placeOf = new Map<PhotographedPerson, number>();
   let text = prompt.replace(/[\uE000\uE001]/gu, "");
-  const words = new Map<number, (image: string) => string>(), named = new Map<number, string>();
-  const place = (index: number, found: Place | null) => {
-    if (!found) return;
-    text = `${found.before}${mark(index)}${found.after}`;
-    words.set(index, found.words);
-  };
   // The longest look first, because a short one can be a part of it.
-  const order = people.map((_, index) => index).sort((a, b) => people[b]!.look.length - people[a]!.look.length);
-  for (const index of order) place(index, placeOfLook(text, people[index]!.look));
-  const unknown = order.filter((index) => !people[index]!.look);
-  if (unknown.length === 1) place(unknown[0]!, placeOfUnknownLook(text));
-  for (const [index, person] of people.entries()) {
-    const called = words.has(index) ? null : calledInText(text, person);
-    if (called) named.set(index, called);
+  const looks = [...new Set(everyone.map((person) => uncapitalized(person.look)))].filter(Boolean).sort((a, b) => b.length - a.length);
+  for (const look of looks) {
+    const owners = everyone.filter((person) => uncapitalized(person.look) === look), first = places.length;
+    text = text.replace(placesOfLook(look), (original: string, listed: string | undefined, found: string, offset: number, whole: string) =>
+      mark(places.push(placeOfLook(owners[0]!.look, original, listed, found, whole.slice(offset + original.length))) - 1));
+    if (owners.length === 1 && places.length === first + 1) placeOf.set(owners[0]!, first);
   }
 
-  const shown = people.flatMap((person, index) => words.has(index) || named.has(index) ? [{ person, index }] : []);
+  const names = new Map<PhotographedPerson, string>();
+  for (const person of people) {
+    const called = placeOf.has(person) ? null : calledInText(text, person, everyone);
+    if (called) names.set(person, called);
+  }
+  const unknown = everyone.filter((person) => !person.look);
+  if (unknown.length === 1 && !names.has(unknown[0]!) && [...text.matchAll(UNKNOWN_LOOK)].length === 1) {
+    placeOf.set(unknown[0]!, places.length);
+    text = text.replace(UNKNOWN_LOOK, (original: string) =>
+      mark(places.push({ original, withImage: (image) => `${original.startsWith("A") ? "The" : "the"} person in ${image}` }) - 1));
+  }
+
+  const shown = people.filter((person) => placeOf.has(person) || names.has(person));
   if (!shown.length) return { prompt, shown: [] };
-  const image = new Map(shown.map(({ index }, position) => [index, `image ${position + 1}`]));
-  const scene = text.replace(MARKS, (_, index: string) => words.get(Number(index))!(image.get(Number(index))!)).trim();
-  const names = [...named].map(([index, called]) => `${called} is the person in ${image.get(index)!}.`);
-  return {
-    prompt: [scene, [...names, photoRules(shown.length, Boolean(illustrationPromptStyle(prompt)))].join(" ")].join("\n\n"),
-    shown: shown.map(({ person }) => person)
-  };
+  const imageAt = new Map<number, string>(), captions: string[] = [];
+  for (const [index, person] of shown.entries()) {
+    const image = `image ${index + 1}`, place = placeOf.get(person);
+    if (place !== undefined) imageAt.set(place, image);
+    else captions.push(`${names.get(person)!} is the person in ${image}.`);
+  }
+  const scene = text.replace(MARKS, (_, index: string) => {
+    const place = places[Number(index)]!, image = imageAt.get(Number(index));
+    return image ? place.withImage(image) : place.original;
+  }).trim();
+  return { prompt: [scene, [...captions, photoRules(shown.length, Boolean(illustrationPromptStyle(prompt)))].join(" ")].join("\n\n"), shown };
 }
 
-/** The portraits for a picture: the visible people who have one and of whom the finished prompt speaks, the first four. */
+/** The portraits for a picture: those of the first four visible people who have one and of whom the finished prompt clearly speaks. */
 export function planIllustrationReferencePhotos(
   cast: IllustrationCast | null, prompt: string, portraits: ReadonlyMap<string, string>,
-): IllustrationReferencePerson[] {
+): Pick<IllustrationReferencePhotos, "people" | "others"> {
   const visible = (cast?.visible ?? []).flatMap(({ id, look }) => {
     const member = cast!.members.find((candidate) => candidate.id === id);
     return member ? [{ ...member, look }] : [];
   });
-  const lookless = visible.filter(({ look }) => !look).length;
-  const people = visible.flatMap(({ characterId, name, aliases, leads, look }) => {
-    const assetId = characterId ? portraits.get(characterId) : undefined;
-    return assetId ? [{ characterId: characterId!, assetId, name, aliases, leads, look }] : [];
+  const described = ({ name, aliases, leads, look }: PhotographedPerson): PhotographedPerson => ({ name, aliases, leads, look });
+  const portrayed = visible.flatMap((person) => {
+    const assetId = person.characterId ? portraits.get(person.characterId) : undefined;
+    return assetId ? [{ ...described(person), characterId: person.characterId!, assetId }] : [];
   });
-  // "a person" in the prompt can be someone else without a recorded look, whose portrait is missing.
-  const certain = people.filter((person) => person.look || lookless === 1 || calledInText(prompt, person));
-  return illustrationPromptWithPhotos(prompt, certain).shown.slice(0, MAX_ILLUSTRATION_REFERENCE_PHOTOS);
+  const without = visible.filter((person) => !portrayed.some((other) => other.characterId === person.characterId)).map(described);
+  const shown = illustrationPromptWithPhotos(prompt, portrayed, without).shown, people = shown.slice(0, MAX_ILLUSTRATION_REFERENCE_PHOTOS);
+  return { people, others: [...without, ...portrayed.filter((person) => !people.includes(person)).map(described)] };
 }

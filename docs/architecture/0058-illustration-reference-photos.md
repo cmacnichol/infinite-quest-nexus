@@ -14,7 +14,7 @@ Not every model does. A model that ignores the pictures would get a prompt about
 
 **The campaign decides, and the setting starts off.** `campaign_illustration_configs.reference_photos` is false until the owner switches on **Send portraits with the picture request**. It is read when a job is queued and again before its request is sent. A save that leaves the setting out keeps it.
 
-**The job stores whose portraits go with it.** `image_jobs.reference_photos` holds up to four people with their name, look, character id and asset id. They are the visible people from the cast list of the passage, in its order, who have a portrait and of whom the finished prompt speaks. The portrait must belong to the same campaign and owner. A retry sends the same portraits, also when a character got a new one since. `prompt` stays the prompt without portraits.
+**The job stores whose portraits go with it.** `image_jobs.reference_photos` holds up to four people with their name, look, character id and asset id. They are the visible people from the cast list of the passage, in its order, who have a portrait and of whom the finished prompt clearly speaks. The other visible people are stored with their name and look, so that a retry does not take their words for someone else. The portrait must belong to the same campaign and owner. A retry sends the same portraits, also when a character got a new one since. `prompt` stays the prompt without portraits.
 
 **Each photo is made small and loses its metadata.** The worker reads the original from the asset storage, turns it upright, reduces it to at most 1,024 pixels on a side and encodes it again as JPEG. Nothing is stored.
 
@@ -40,7 +40,8 @@ A model that takes no photos gets the request that it would get with the setting
 - Portraits leave the installation only for campaigns that switched the setting on. They go to the provider that makes the pictures.
 - A picture with photos can cost more. OpenAI and some OpenRouter models bill input images.
 - A provider can refuse one prompt for its content and not for its photos. Nexus cannot tell the two apart. It then sends the request without photos, and says that they were refused.
-- A character without a portrait is described in words, as before. So is anyone whom the prompt does not describe, because the model could give that face to somebody else.
+- A character without a portrait is described in words, as before.
+- A portrait goes along only when it is clear whom the prompt means. A look that two visible people share, or that the prompt has twice, does not show that. Then the name decides, if the prompt has it, as prompts without a text model do. Otherwise the person gets no portrait, because the model could give that face to somebody else.
 - A branch and a campaign moved to another world version keep the setting. A System Archive carries it when it is on. A Campaign Archive leaves it out, so an imported campaign starts with the setting off.
 - Sogni takes context images only through its SDK and reports failures later, when the job has a remote id. It needs its own way to try again without photos and is left for later.
 - Whole-turn pictures, world covers and character portraits send no reference photos.

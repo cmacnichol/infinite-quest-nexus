@@ -48,7 +48,7 @@ A description gives a slightly different person in every picture. To keep the sa
 
 The setting is off for every campaign until you switch it on. **The portraits then go to your image provider.** If a portrait shows a real person, think about whether that provider may have it. Nexus sends a copy of at most 1,024 pixels on a side, without the metadata of the file, such as the place where a photo was taken.
 
-Nexus sends the portraits of at most four people who can be seen in the segment and whom the prompt describes. The face, hair, skin tone and build come from the portrait. Clothing, pose, expression, light and background come from the description, and the art style stays the one of the campaign.
+Nexus sends the portraits of at most four people who can be seen in the segment and whom the prompt clearly describes. When two of them have the same description and the prompt does not name them, neither portrait is sent, so that nobody gets the wrong face. The face, hair, skin tone and build come from the portrait. Clothing, pose, expression, light and background come from the description, and the art style stays the one of the campaign.
 
 | Provider | Works with |
 | --- | --- |

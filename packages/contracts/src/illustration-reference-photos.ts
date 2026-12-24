@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { illustrationCastMemberSchema } from "./illustration-cast.js";
+import { illustrationCastMemberSchema, MAX_ILLUSTRATION_CAST_MEMBERS } from "./illustration-cast.js";
 
 /** With more people than this, image models start to mix up the faces. */
 export const MAX_ILLUSTRATION_REFERENCE_PHOTOS = 4;
@@ -10,18 +10,19 @@ export const MAX_ILLUSTRATION_REFERENCE_PHOTOS = 4;
  */
 export const illustrationReferencePhotoProblemSchema = z.enum(["refused", "unsupported", "unavailable"]);
 
-export const illustrationReferencePersonSchema = illustrationCastMemberSchema
-  .pick({ name: true, aliases: true, leads: true, look: true })
-  .extend({ characterId: z.uuid(), assetId: z.uuid() }).strict();
+const describedPersonSchema = illustrationCastMemberSchema.pick({ name: true, aliases: true, leads: true, look: true }).strict();
+export const illustrationReferencePersonSchema = describedPersonSchema.extend({ characterId: z.uuid(), assetId: z.uuid() }).strict();
 
 /**
  * The portraits of an image job, frozen when it is queued so that every retry sends the same ones. The words are those of the
- * passage's cast list, because the prompt says with them which picture shows whom.
+ * passage's cast list, because the prompt says with them which picture shows whom. `others` are the visible people without a
+ * portrait here: words that fit them as well do not say who is meant.
  */
 export const illustrationReferencePhotosSchema = z.object({
   version: z.literal(1),
   outcome: z.enum(["planned", "sent", ...illustrationReferencePhotoProblemSchema.options]),
-  people: z.array(illustrationReferencePersonSchema).min(1).max(MAX_ILLUSTRATION_REFERENCE_PHOTOS)
+  people: z.array(illustrationReferencePersonSchema).min(1).max(MAX_ILLUSTRATION_REFERENCE_PHOTOS),
+  others: z.array(describedPersonSchema).max(MAX_ILLUSTRATION_CAST_MEMBERS)
 }).strict();
 
 export type IllustrationReferencePhotoProblem = z.infer<typeof illustrationReferencePhotoProblemSchema>;
