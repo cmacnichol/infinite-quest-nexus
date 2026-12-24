@@ -28,6 +28,7 @@ import {
 } from "../../services/runtime/src/provider-character-organization-adapter.js";
 import { logger } from "../../packages/logger/src/index.js";
 import { auxiliaryProfileId, withAuxiliaryText, type AuxiliaryMock } from "../helpers/auxiliary-text.js";
+import { nativeTextPlans, nativeTextProfile } from "../helpers/native-text-plans.js";
 
 const profile = characterProfileSchema.parse({
   identity: { aliases: ["The Fox"], pronouns: "she/her" },
@@ -525,6 +526,30 @@ describe("strict character profile organizer validation", () => {
     expect(requests).toHaveLength(2);
     expect(requests[0]?.systemPrompt).toContain("character-profile-organizer-v3");
     expect(JSON.parse(requests[1]!.input).validationFailures).toEqual([{ path: "evidence.0.source", code: "custom", message: "Organizer evidence does not support a populated profile field." }]);
+  });
+
+  it("follows Structured output for an unverified model when native text plans are on", async () => {
+    const organized = { candidate: { appearance: { clothing: "weathered blue cloak" } }, evidence: [{ path: "appearance.clothing", source: "legacyGuidance", quote: "weathered blue cloak" }], unassignedText: [], conflicts: [], warnings: [] };
+    const content = worldContentSchema.parse({ world: { title: "Organizer world" } });
+    const organize = async (structuredOutput: "legacy" | "auto" | "required") => {
+      const profile = nativeTextProfile(structuredOutput), plans = nativeTextPlans(profile);
+      const execute = vi.fn(async () => ({ content: JSON.stringify(organized), responseId: "response", finishReason: "stop", outputLimited: false, modelInstanceId: "model", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {} }));
+      const result = organizeWorldCharacterProfileForOwner(
+        { query: async () => ({ rows: [{ status: "draft", revision: 1, content }] }) } as never,
+        "owner", "world", { expectedRevision: 1, character: { id: "mira", name: "Mira", characterText: "Mira wears a weathered blue cloak.", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } },
+        { ...withAuxiliaryText({
+          resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: profile.id, model: profile.model }) },
+          execution: { text: async () => ({ ...profile, execute }) }
+        }), prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) }, promptTools: { content: () => "Organize supplied character facts." }, authoringTextPlans: plans.options } as never
+      );
+      return { result, execute, plans };
+    };
+    for (const structuredOutput of ["legacy", "auto"] as const) {
+      const { result, execute, plans } = await organize(structuredOutput);
+      expect((await result).candidate.appearance.clothing).toBe("weathered blue cloak"); expect(execute).toHaveBeenCalledTimes(1); expect(plans.execute).not.toHaveBeenCalled();
+    }
+    const { result, execute } = await organize("required");
+    await expect(result).rejects.toMatchObject({ code: "response_contract_unverified", statusCode: 422 }); expect(execute).not.toHaveBeenCalled();
   });
 
   it("repairs malformed organizer output once and fails safely when the replacement is malformed", async () => {

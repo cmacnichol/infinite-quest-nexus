@@ -83,11 +83,13 @@ Before you go back to an older version of Nexus, set **Server software** to **Ot
 
 **Override Chat fields** changes individual fields. Turn off **Request JSON object for Legacy JSON** for servers that need a prompt-only JSON request. Changing these fields can invalidate schema verification. For the API, use `configuration.chatCompletions` with a required `preset` of `modern` or `legacy`. Optional overrides are `tokenLimitField`, `instructionRole`, and the booleans `sampling`, `streamUsageOption` and `jsonObject`.
 
+Request overrides are saved through the API only, as `configuration.textExecutionOverrides` on a text profile: `parameters`, such as `temperature`, `max_tokens` and `top_p`, and `conservativeContextWindowTokens`. They count while native text execution is on. A prepared route uses all of them. Plain JSON uses the output limit, the temperature and the context window, in turns and in the work outside turns; it does not send the other sampling parameters. An override never raises a limit of the profile, and the **Modern** preset sends a temperature only with `sampling` on.
+
 Apply migration `0163_compatible_chat_settings` before enabling these profiles. Drain revision 5 jobs before rolling back the worker. Retain the migration while saved plans contain Chat settings.
 
 ## Structured output policy for Story text
 
-The **Structured output** control appears only on Story text profiles. It changes
+The **Structured output** control appears on Story text and Auxiliary profiles. It changes
 the policy for new jobs; it never changes an accepted turn or rewrites a pending
 job's frozen response selection.
 
@@ -96,6 +98,20 @@ job's frozen response selection.
 | Legacy JSON | Uses the historical JSON path. Existing profiles that have no saved policy remain physically unchanged when saved without a policy change. |
 | Use schema when verified | Uses a schema only when the server has current verification for the selected model and operation; otherwise it chooses the compatible JSON path before dispatch. |
 | Require verified schema | Stops a new job before dispatch unless the server has current verification for the selected model and operation. |
+
+The policy also applies to the work outside turns: worlds and characters, cast
+suggestions, **Organize with AI**, **Flesh out**, scene character suggestions and
+stories imported as worlds. **Legacy JSON** always sends plain JSON there. **Use
+schema when verified** sends plain JSON if one of the operations that the task needs
+has no current verification. **Require verified schema** stops the task before
+anything is sent, and the page names this setting. **Flesh out** and scene character
+suggestions also log the reason `schema_not_verified`. A Manifest profile without a
+saved policy counts as **Legacy JSON**.
+
+Two kinds of work differ. A queued world, character or story import shows no message
+with **Require verified schema**: it waits until you change the setting, verify the
+model or cancel the job. Picture prompts always need a verified model or a preset
+while native text execution is on; otherwise the passage itself is the prompt.
 
 The provider editor shows a server-owned advisory summary for the selected model:
 **verified**, **advertised**, **unsupported**, or **unknown**. An advertised

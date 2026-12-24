@@ -54,8 +54,8 @@ import type { ProviderResponseFormatCapabilities } from "./provider-response-for
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import { resolveTextExecutionPlans, type TextExecutionPlanDiscoveryPorts } from "./provider-preset-resolution.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
-import { resolveEffectiveTextExecutionOverrides } from "./text-execution-overrides.js";
-import { acceptsResponseContracts } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import { resolveEffectiveTextExecutionOverrides, withTextExecutionOverrides } from "./text-execution-overrides.js";
+import { acceptsResponseContracts, acceptsResponseContractsV1, textProviderCapabilities } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 export type PreparedTextExecutionOperation = ResponseContractOperationV2 | AuthoringTextOperation
   | "organizer" | "organizerRepair" | "illustrationPromptRefinement";
@@ -167,18 +167,65 @@ function canonicalAuthoringRequest(request: ProviderRequest): CanonicalProviderR
   };
 }
 
-/** Decide before dispatch. A verified compatible model still goes through full plan and inventory checks. */
-export function useCompatibleCharacterJson(
-  execution: RuntimeTextExecution,
-  operation: "supporting_character" | "standalone_character",
+/** The model has no verified schema for the work, and its profile requires one. Nothing was sent. The message is for the player. */
+export class UnverifiedAuthoringModelError extends Error {
+  readonly code = "response_contract_unverified";
+  // Not 409: the character pages read that as a change of the character in the meantime.
+  readonly statusCode = 422;
+  readonly details = { code: "response_contract_unverified" };
+  constructor(cause: unknown) {
+    super("The text model is not verified for this task. Open its provider profile in Settings, then change Structured output from “Require verified schema” or verify the model.", { cause });
+    this.name = "UnverifiedAuthoringModelError";
+  }
+}
+
+/** What the profile's **Structured output** asks of direct work. It is the rule that a turn follows. */
+function structuredOutputPolicy(execution: RuntimeTextExecution, selection: TextModelSelection): "legacy" | "auto" | "required" {
+  if (selection.kind === "openrouter_preset") return "required";
+  // Manifest profiles from before named verification have no saved choice, and had only Legacy JSON.
+  if (execution.providerType === "manifest" && execution.configuration.textResponseFormatPolicy === undefined) return "legacy";
+  const policy = effectiveSchemaPolicy(execution.configuration);
+  // The other types do not offer "Use schema when verified".
+  return policy === "auto" && !acceptsResponseContractsV1(execution.providerType) ? "required" : policy;
+}
+
+/** False only when no preparation can succeed, so that the provider is not asked for its models in vain. */
+function mayBeVerified(
+  execution: RuntimeTextExecution, model: string, operations: readonly AuthoringTextOperationV2[],
   capabilities: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]
 ): boolean {
-  if (execution.providerType !== "openai_compatible" || execution.textSelection?.kind === "openrouter_preset") return false;
-  const policy = effectiveSchemaPolicy(execution.configuration);
-  if (policy !== "auto") return policy === "legacy";
-  if (!capabilities) return true;
-  const { eligible } = authoringEligibility(execution, execution.textSelection?.modelId ?? execution.model, null, capabilities);
-  return !providerOutputSchemaVersionsV2(operation).some(schema => eligible(operation, false, schema).status === "verified");
+  if (!capabilities) return false;
+  // For such a type the model list is part of the evidence, and only the preparation reads it.
+  if (textProviderCapabilities(execution.providerType)?.responseContracts?.modelEvidence === "advertised_parameters") return true;
+  const { eligible } = authoringEligibility(execution, model, null, capabilities);
+  return operations.every(operation => {
+    const { schemaOperation } = authoringResponseContractIdentity(operation);
+    return providerOutputSchemaVersionsV2(schemaOperation).some(schema => eligible(schemaOperation, false, schema).status === "verified");
+  });
+}
+
+/**
+ * Applies **Structured output** to direct work before anything is sent. Null: send plain JSON through the profile itself.
+ * `prepare` needs a verified schema for each of the operations. Work whose operations are only partly verified is not split.
+ */
+export async function prepareUnlessPlainJson<T>(input: Readonly<{
+  execution: RuntimeTextExecution;
+  selection?: TextModelSelection;
+  operations: readonly AuthoringTextOperationV2[];
+  capabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"];
+}>, prepare: () => Promise<T>): Promise<T | null> {
+  const { execution } = input;
+  const selection = input.selection ?? execution.textSelection ?? { kind: "model" as const, modelId: execution.model };
+  const policy = structuredOutputPolicy(execution, selection);
+  if (policy === "legacy") return null;
+  if (policy === "auto" && selection.kind === "model" && !mayBeVerified(execution, selection.modelId, input.operations, input.capabilities)) return null;
+  try { return await prepare(); }
+  catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code !== "response_contract_unverified" && code !== "response_contract_unavailable") throw error;
+    if (policy === "auto") return null;
+    throw new UnverifiedAuthoringModelError(error);
+  }
 }
 
 function authoringEligibility(
@@ -400,12 +447,7 @@ export function serializePreparedAuthoringRequest(input: PreparedAuthoringSerial
     });
 }
 
-/**
- * Prepares one direct workflow and carries exact route, schema, plan, and body
- * identity to the route executor. Local semantic validators and repair remain
- * owned by the caller.
- */
-export async function prepareDirectAuthoringTextExecution(input: Readonly<{
+type DirectAuthoringPreparation = Readonly<{
   ownerUserId: string;
   execution: RuntimeTextExecution;
   operationPrompts: Readonly<Partial<Record<DirectAuthoringTextOperationV2, string>>>;
@@ -415,7 +457,15 @@ export async function prepareDirectAuthoringTextExecution(input: Readonly<{
   campaign?: Readonly<{ campaignId: string; operation: string }>;
   /** A durable id that allows one dispatched request for ever, also across processes. */
   singleDispatchScopeId?: string;
-}>): Promise<PreparedDirectAuthoringTextExecution | null> {
+}>;
+
+/**
+ * Prepares one direct workflow and carries exact route, schema, plan, and body
+ * identity to the route executor. Local semantic validators and repair remain
+ * owned by the caller. Null: the caller sends plain JSON with `execution` itself,
+ * because native plans are off or the profile's Structured output says so.
+ */
+export async function prepareDirectAuthoringTextExecution(input: DirectAuthoringPreparation): Promise<PreparedDirectAuthoringTextExecution | null> {
   const options = input.options;
   const selection = input.selectionOverride ?? input.execution.textSelection
     ?? { kind: "model" as const, modelId: input.execution.model };
@@ -427,6 +477,32 @@ export async function prepareDirectAuthoringTextExecution(input: Readonly<{
     }
     return null;
   }
+  return prepareUnlessPlainJson({
+    execution: input.execution, selection,
+    operations: Object.keys(input.operationPrompts).map(operation => directAuthoringTextOperationV2Schema.parse(operation)),
+    ...(options.responseFormatCapabilities === undefined ? {} : { capabilities: options.responseFormatCapabilities })
+  }, () => prepareNativeDirectExecution(input, options, selection));
+}
+
+/**
+ * For a caller that sends the work: its prepared route, or null and the `provider` for plain JSON. That provider has the
+ * request overrides, so use it in place of `execution` for limits and requests.
+ */
+export async function prepareDirectAuthoringWork(input: DirectAuthoringPreparation): Promise<Readonly<{
+  prepared: PreparedDirectAuthoringTextExecution | null;
+  provider: RuntimeTextExecution;
+}>> {
+  const prepared = await prepareDirectAuthoringTextExecution(input);
+  if (prepared || input.options?.nativePresetPlansEnabled !== true) return { prepared, provider: input.execution };
+  return { prepared, provider: withTextExecutionOverrides(input.execution, {
+    ...(input.selectionOverride === undefined ? {} : { selection: input.selectionOverride }),
+    ...(input.textExecutionOverrides === undefined ? {} : { requestOverrides: input.textExecutionOverrides })
+  }) };
+}
+
+async function prepareNativeDirectExecution(
+  input: DirectAuthoringPreparation, options: DirectAuthoringTextPlanOptions, selection: TextModelSelection
+): Promise<PreparedDirectAuthoringTextExecution> {
   if (!options.preparedExecutor || !options.loadAuthority) {
     if (selection.kind === "openrouter_preset") {
       throw Object.assign(new Error("Native text execution is unavailable for this OpenRouter preset."), {

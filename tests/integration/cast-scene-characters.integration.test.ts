@@ -5,7 +5,8 @@ import { applyCastBoundaryChange, copyCampaignCast } from "../../packages/databa
 import { recordAcceptedTurnCastMentions } from "../../packages/database/src/campaign-cast-mentions.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
-import { castFleshOutFixture } from "../helpers/cast-flesh-out-fixture.js";
+import { castFleshOutFixture, fleshOutAnswer } from "../helpers/cast-flesh-out-fixture.js";
+import { nativeTextPlans, nativeTextProfile } from "../helpers/native-text-plans.js";
 import { removeCast } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -67,6 +68,22 @@ integration("New character for this scene", () => {
     expect((await f.suggest()).json().suggestions).toMatchObject([{ name: "Dana Reeve" }]); expect(f.execute).not.toHaveBeenCalled();
     auxiliary([{ name: "Iven", role: "Someone", concept: "Quiet." }]);
     expect((await f.suggest()).json().suggestions).toEqual([corin]); expect(asked).toHaveLength(2); expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows Structured output for a model without a verification, and tells the player what to change", async () => {
+    const f = await fixture(), id = await f.add();
+    const native = (structuredOutput: "auto" | "required") => {
+      const profile = nativeTextProfile(structuredOutput);
+      f.providers.execution.text.mockResolvedValue({ ...profile, execute: f.execute }); Object.assign(f.providers, { authoringTextPlans: nativeTextPlans(profile).options }); f.execute.mockClear();
+    };
+    native("auto"); f.answer([{ name: corin.name, role: corin.role, concept: corin.personality }]); expect((await f.suggest()).json().suggestions).toEqual([corin]);
+    f.execute.mockResolvedValue(fleshOutAnswer([{ path: "story.role", value: "Ferry keeper", evidenceIds: [] }])); expect((await f.preview(id)).json().proposals).toMatchObject([{ value: "Ferry keeper" }]);
+    native("required");
+    for (const reply of [await f.suggest(), await f.preview(id)]) {
+      expect(reply.statusCode, reply.body).toBe(503);
+      expect(reply.json()).toMatchObject({ code: "cast_model_unverified", message: expect.stringMatching(/not verified for this task.*Structured output/u), details: { code: "cast_model_unverified" } });
+    }
+    expect(f.execute).not.toHaveBeenCalled();
   });
 
   it("sends the location of the character the next turn follows", async () => {

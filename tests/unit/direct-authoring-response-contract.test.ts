@@ -6,8 +6,9 @@ import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine
 import { estimateStoryTokens } from "../../packages/story-engine/src/token-estimate.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
-import { prepareDirectAuthoringTextExecution, useCompatibleCharacterJson } from "../../services/runtime/src/authoring-text-execution-preparation.js";
+import { prepareDirectAuthoringTextExecution, prepareDirectAuthoringWork, UnverifiedAuthoringModelError } from "../../services/runtime/src/authoring-text-execution-preparation.js";
 import type { ProviderResult } from "../../packages/story-engine/src/providers.js";
+import { nativeTextPlans, nativeTextProfile, type StructuredOutput } from "../helpers/native-text-plans.js";
 
 const PROFILE_ID = "11111111-1111-4111-8111-111111111111";
 const ENDPOINT_ID = "endpoint-identity";
@@ -88,20 +89,6 @@ function discoveryPorts(preset = false,
 }
 
 describe("direct authoring v2 response contracts", () => {
-  it("selects compatible JSON only for unverified Auto character operations or explicit Legacy JSON", () => {
-    const provider = { ...execution(undefined), providerType: "openai_compatible" as const, configuration: { textResponseFormatPolicy: "auto" } };
-    const capabilities = createProviderResponseFormatCapabilities({
-      records: [{ ...verification("supporting_character"), providerType: "openai_compatible", visibleAnswer: true,
-        routeConfigHash: capabilityRouteConfigHash(provider.configuration), providerRoutingSlugs: [] }],
-      now: () => Date.parse("2026-09-20T00:00:00.000Z")
-    });
-    expect(useCompatibleCharacterJson(provider, "supporting_character", capabilities)).toBe(false);
-    expect(useCompatibleCharacterJson(provider, "standalone_character", capabilities)).toBe(true);
-    expect(useCompatibleCharacterJson({ ...provider, configuration: { textResponseFormatPolicy: "legacy" } }, "supporting_character", capabilities)).toBe(true);
-    expect(useCompatibleCharacterJson({ ...provider, configuration: {} }, "standalone_character", capabilities)).toBe(false);
-    expect(useCompatibleCharacterJson({ ...provider, providerType: "openrouter" }, "standalone_character", capabilities)).toBe(false);
-  });
-
   it("rejects a preset when native preparation is unavailable, including an explicit alias override", async () => {
     const provider = execution({ kind: "openrouter_preset", slug: "authoring" });
     await expect(prepareDirectAuthoringTextExecution({
@@ -301,7 +288,7 @@ describe("direct authoring v2 response contracts", () => {
         loadAuthority: async () => ({ id: PROFILE_ID, providerRole: "text", authorityRevision: "authority-revision", endpointIdentity: ENDPOINT_ID }),
         ports, responseFormatCapabilities: directCapabilities()
       } as never
-    })).rejects.toThrow(/verified response contract|required response contract/i);
+    })).rejects.toBeInstanceOf(UnverifiedAuthoringModelError);
     expect(preparedExecute).not.toHaveBeenCalled();
     expect(provider.execute).not.toHaveBeenCalled();
   });
@@ -373,5 +360,99 @@ describe("direct authoring v2 response contracts", () => {
       }
     })).rejects.toMatchObject({ code: "context_budget_exceeded", scope: "provider_request" });
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("Structured output of a direct authoring request", () => {
+  const advertised = ["response_format", "structured_outputs"];
+  /** Plain JSON, a request with a schema, or a refusal. */
+  async function sentAs(structuredOutput: StructuredOutput, extra: Record<string, unknown> = {}, verified: Parameters<typeof nativeTextPlans>[1] = [], parameters: string[] | null = null,
+    operationPrompts: Parameters<typeof prepareDirectAuthoringTextExecution>[0]["operationPrompts"] = { castDraft: "Draft.", castDraftRepair: "Draft." }) {
+    const profile = nativeTextProfile(structuredOutput, extra), plans = nativeTextPlans(profile, verified, parameters);
+    const outcome = await prepareDirectAuthoringTextExecution({ ownerUserId: "owner-1", execution: { ...profile, execute: vi.fn() } as never, operationPrompts, options: plans.options })
+      .then(prepared => prepared ? "schema" : "plain JSON", (error: unknown) => { if (error instanceof UnverifiedAuthoringModelError) return "refused"; throw error; });
+    return { outcome, modelLists: plans.discoverModels.mock.calls.length };
+  }
+
+  it.each([
+    ["openai_compatible", "legacy", "plain JSON"], ["openai_compatible", "auto", "plain JSON"], ["openai_compatible", "required", "refused"], ["openai_compatible", undefined, "refused"],
+    ["lmstudio", "legacy", "plain JSON"], ["lmstudio", "auto", "plain JSON"], ["lmstudio", "required", "refused"], ["lmstudio", undefined, "refused"],
+    ["openrouter", "legacy", "plain JSON"], ["openrouter", "auto", "plain JSON"], ["openrouter", "required", "refused"], ["openrouter", undefined, "refused"],
+    // Their profiles do not offer "Use schema when verified", and a Manifest profile without a saved choice uses Legacy JSON.
+    ["manifest", "legacy", "plain JSON"], ["manifest", "auto", "refused"], ["manifest", "required", "refused"], ["manifest", undefined, "plain JSON"],
+    ["openai", "legacy", "plain JSON"], ["openai", "auto", "refused"], ["openai", "required", "refused"],
+    ["anthropic", "legacy", "plain JSON"], ["anthropic", "auto", "refused"], ["anthropic", "required", "refused"]
+  ] as const)("sends work of an unverified %s model with %s as: %s", async (providerType, structuredOutput, expected) => {
+    const model = providerType === "manifest" ? "vendor/test-model" : "test-model";
+    expect((await sentAs(structuredOutput, { providerType, model }, [], providerType === "openrouter" ? advertised : null)).outcome).toBe(expected);
+  });
+
+  it.each(["openai_compatible", "lmstudio", "openrouter"] as const)("uses the schema of a verified %s model, unless Legacy JSON is chosen", async (providerType) => {
+    const parameters = providerType === "openrouter" ? advertised : null;
+    expect((await sentAs("auto", { providerType }, ["cast_draft"], parameters)).outcome).toBe("schema");
+    expect((await sentAs("required", { providerType }, ["cast_draft"], parameters)).outcome).toBe("schema");
+    expect((await sentAs("legacy", { providerType }, ["cast_draft"], parameters)).outcome).toBe("plain JSON");
+  });
+
+  it("sends plain JSON when only some operations of the task are verified", async () => {
+    const prompts = { worldOutline: "World.", seedCharacter: "Character." };
+    for (const [providerType, parameters] of [["openai_compatible", null], ["openrouter", advertised]] as const) {
+      expect((await sentAs("auto", { providerType }, ["world_outline"], parameters as string[] | null, prompts)).outcome).toBe("plain JSON");
+      expect((await sentAs("required", { providerType }, ["world_outline"], parameters as string[] | null, prompts)).outcome).toBe("refused");
+      expect((await sentAs("auto", { providerType }, ["world_outline", "world_seed_character"], parameters as string[] | null, prompts)).outcome).toBe("schema");
+    }
+  });
+
+  it("sends plain JSON when the model list rules out the schema that a record allows", async () => {
+    expect((await sentAs("auto", {}, ["cast_draft"], ["temperature"])).outcome).toBe("plain JSON");
+    expect((await sentAs("required", {}, ["cast_draft"], ["temperature"])).outcome).toBe("refused");
+  });
+
+  it("does not ask the server for its models when it will send plain JSON anyway", async () => {
+    expect(await sentAs("legacy")).toEqual({ outcome: "plain JSON", modelLists: 0 });
+    expect(await sentAs("auto")).toEqual({ outcome: "plain JSON", modelLists: 0 });
+  });
+
+  it("says what to change when it refuses a model", async () => {
+    const profile = nativeTextProfile("required");
+    await expect(prepareDirectAuthoringTextExecution({ ownerUserId: "owner-1", execution: { ...profile, execute: vi.fn() } as never, operationPrompts: { organizer: "Organize." }, options: nativeTextPlans(profile).options }))
+      .rejects.toMatchObject({ code: "response_contract_unverified", statusCode: 422, details: { code: "response_contract_unverified" }, message: expect.stringMatching(/not verified for this task.*Structured output/u) });
+  });
+
+  describe("request overrides", () => {
+    const saved = { parameters: { temperature: 0.1, max_tokens: 900, top_p: 0.5 }, conservativeContextWindowTokens: 20_000 };
+    /** What a caller gets to send its work with, and the settings of its request. */
+    async function work(options: { structuredOutput?: StructuredOutput; own?: unknown; request?: unknown; native?: boolean; verified?: "cast_draft"[]; selection?: string } = {}) {
+      const profile = nativeTextProfile("legacy", { configuration: { textResponseFormatPolicy: options.structuredOutput ?? "legacy", ...(options.own === undefined ? {} : { textExecutionOverrides: options.own }) } });
+      const execute = vi.fn(async () => ({})), plans = nativeTextPlans(profile, options.verified);
+      const { prepared, provider } = await prepareDirectAuthoringWork({ ownerUserId: "owner-1", execution: { ...profile, execute } as never, operationPrompts: { castDraft: "Draft." },
+        options: { ...plans.options, nativePresetPlansEnabled: options.native ?? true }, ...(options.request === undefined ? {} : { textExecutionOverrides: options.request as never }),
+        ...(options.selection === undefined ? {} : { selectionOverride: { kind: "model" as const, modelId: options.selection } }) });
+      if (!prepared) await provider.execute({ systemPrompt: "Draft.", input: "Mara" });
+      return { prepared, limits: [provider.contextWindowTokens, provider.maxOutputTokens, provider.temperature], settings: (execute.mock.calls as unknown[][])[0]?.[1] };
+    }
+    const unchanged = { prepared: null, limits: [100_000, 4096, 0.4], settings: undefined };
+
+    it("keeps the context window, the output limit and the temperature with plain JSON, as a turn does", async () => {
+      expect(await work({ own: saved })).toEqual({ prepared: null, limits: [20_000, 900, 0.1], settings: { maxOutputTokens: 900, temperature: 0.1 } });
+      expect(await work({ own: saved, structuredOutput: "auto" })).toMatchObject({ prepared: null, limits: [20_000, 900, 0.1] });
+      expect(await work({ own: { parameters: { max_completion_tokens: 700 } } })).toMatchObject({ limits: [100_000, 700, 0.4] });
+    });
+    it("never raises a limit of the profile, and changes nothing without overrides", async () => {
+      expect(await work({ own: { parameters: { max_tokens: 90_000 }, conservativeContextWindowTokens: 900_000 } })).toMatchObject({ limits: [100_000, 4096, 0.4] });
+      expect(await work()).toEqual(unchanged);
+    });
+    it("takes the overrides of the request in place of the saved ones, and none for null", async () => {
+      expect(await work({ own: saved, request: { parameters: { max_tokens: 300 } } })).toMatchObject({ limits: [100_000, 300, 0.4] });
+      expect(await work({ own: saved, request: null })).toEqual(unchanged);
+      expect(await work({ own: saved, selection: "another-model" })).toEqual(unchanged);
+    });
+    it("leaves the overrides to a prepared route, and to nobody while native plans are off", async () => {
+      expect(await work({ own: saved, structuredOutput: "auto", verified: ["cast_draft"] })).toMatchObject({ prepared: expect.anything(), limits: [100_000, 4096, 0.4] });
+      expect(await work({ own: saved, native: false })).toEqual(unchanged);
+    });
+    it("refuses a context window that leaves no room for the input", async () => {
+      await expect(work({ own: { conservativeContextWindowTokens: 4000 } })).rejects.toMatchObject({ code: "context_window_too_small" });
+    });
   });
 });

@@ -957,6 +957,7 @@ export function createLegacyCastPanel(options: {
         if (problem?.statusCode === 409 && !isGenerationRefusal(error) && stillCurrent()) {
           try { if (await reread(stillCurrent)) page?.update(subject, pageContext()); } catch { /* The next attempt reports the problem. */ }
         }
+        if (problem?.domainCode === "cast_model_unverified") return message(error);
         return problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 && !isGenerationRefusal(error) ? "This character changed. Generate the values again." : fallback;
       };
       const withoutRun = ({ fleshOut: _answered, ...next }: Detail): Detail => next;

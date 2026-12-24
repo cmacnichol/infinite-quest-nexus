@@ -7,9 +7,9 @@ import { projectCastFictionText } from "../../../packages/domain/src/character-f
 import { checkFleshOutProposal, fleshOutEligiblePaths, fleshOutMissingPaths, fleshOutProfile, profileValue } from "../../../packages/domain/src/cast-flesh-out.js";
 import { extractJsonObject } from "../../../packages/story-engine/src/output.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
-import { prepareDirectAuthoringTextExecution } from "./authoring-text-execution-preparation.js";
+import { prepareDirectAuthoringWork, UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 import { AuthoringResponseError, runAuthoringResponse } from "./authoring-response-adapter.js";
-import { fitsTextExecution, runWithAuxiliary, UnusableAnswerError, type AuxiliaryTextSource } from "./auxiliary-text.js";
+import { assertFitsAuxiliary, auxiliaryFallbackReason, runWithAuxiliary, UnusableAnswerError, type AuxiliaryTextSource } from "./auxiliary-text.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 
@@ -161,7 +161,6 @@ export async function requestCastFleshOut(input: FleshOutRequest) {
     ...(single?.auxiliaryModelChoice ? { queuedChoice: single.auxiliaryModelChoice } : {}) });
   let sending = false;
   return runWithAuxiliary({ resolved, context: { task: "cast_flesh_out", campaignId: scope.campaignId, ...(single ? { jobId: single.scopeId } : {}) },
-    fits: (execution) => fitsTextExecution(execution, { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, input: JSON.stringify(buildCastFleshOutInput(context, input.direction)), maxOutputTokens: MAX_OUTPUT_TOKENS }, providers.authoringTextPlans?.nativePresetPlansEnabled),
     run: (execution, source) => runCastFleshOut({ ...input, ...(single ? { single: { ...single, beforeDispatch: (provider) => { sending = true; return single.beforeDispatch(provider); } } } : {}) }, execution, source),
     fatal: () => sending, unconfigured: () => new CampaignCastError("cast_discovery_unavailable") });
 }
@@ -170,11 +169,12 @@ type FleshOutRequest = { scope: CastScope; context: CastFleshOutContext; directi
   /** The older route shows story values only, so asking again for the other fields would be of no use. */ storyOnly?: boolean;
   single?: { scopeId: string; auxiliaryModelChoice?: AuxiliaryModelChoice | null; beforeDispatch(provider: { providerProfileId: string; model: string }): Promise<void> } };
 
-async function runCastFleshOut(input: FleshOutRequest, provider: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<FleshOutAnswer> {
+async function runCastFleshOut(input: FleshOutRequest, execution: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<FleshOutAnswer> {
   const { scope, context, providers, single } = input;
-  const prepared = await prepareDirectAuthoringTextExecution({ ownerUserId: scope.ownerUserId, execution: provider, ...(providers.authoringTextPlans ? { options: providers.authoringTextPlans } : {}),
+  const { prepared, provider } = await prepareDirectAuthoringWork({ ownerUserId: scope.ownerUserId, execution, ...(providers.authoringTextPlans ? { options: providers.authoringTextPlans } : {}),
     operationPrompts: { castDraft: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, castDraftRepair: CAST_FLESH_OUT_SYSTEM_PROMPT_V2 },
     campaign: { campaignId: scope.campaignId, operation: "cast_flesh_out" }, ...(single ? { singleDispatchScopeId: single.scopeId } : {}) });
+  if (source !== "story") assertFitsAuxiliary(provider, { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, input: JSON.stringify(buildCastFleshOutInput(context, input.direction)), maxOutputTokens: MAX_OUTPUT_TOKENS }, prepared !== null);
   const available = Number.isFinite(provider.contextWindowTokens) ? Math.max(0, Math.floor(provider.contextWindowTokens * 0.9) - Math.min(provider.maxOutputTokens, MAX_OUTPUT_TOKENS)) : Number.POSITIVE_INFINITY;
   const wire = { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, input: JSON.stringify(buildCastFleshOutInput(context, input.direction, available)), responseFormatFallback: "forbid" as const, maxOutputTokens: MAX_OUTPUT_TOKENS };
   if (single) {
@@ -190,6 +190,20 @@ async function runCastFleshOut(input: FleshOutRequest, provider: RuntimeTextExec
   // The story model's answer is the last one, so the page shows what it left out. An Auxiliary answer that offers nothing can still be replaced.
   if (source !== "story" && !input.storyOnly && !readCastFleshOutOutput(context, answer).proposals.length) throw new UnusableAnswerError(["no_usable_value"]);
   return answer;
+}
+
+/** The profile of the story model requires a verified schema, and the model has none for this task. The player can change that. */
+class CastModelUnverifiedError extends CampaignCastError {
+  override readonly explanation: string;
+  constructor({ message }: UnverifiedAuthoringModelError) { super("cast_model_unverified"); this.explanation = message; }
+}
+
+/** What the page gets when both models failed. The log has the reason and the rules an answer broke, never its text. */
+export function castSuggestionFailure(error: unknown, event: string, campaignId: string): CampaignCastError {
+  if (error instanceof CampaignCastError) return error;
+  logger.warn({ event, campaignId, ...(error instanceof AuthoringResponseError
+    ? { diagnostic: error.authoringFailure.code, issues: error.authoringFailure.issues.map(({ path, code }) => `${code} ${path}`) } : { diagnostic: auxiliaryFallbackReason(error) }) });
+  return error instanceof UnverifiedAuthoringModelError ? new CastModelUnverifiedError(error) : new CampaignCastError("cast_discovery_unavailable");
 }
 
 /** The manual action. It writes nothing: the player saves the proposals they choose through the ordinary edit routes. */
@@ -210,11 +224,7 @@ export function createCastFleshOut(repository: CampaignCastWritePort, providers?
       if (JSON.stringify([latest.evidence, latest.observedPaths, latest.starting]) !== JSON.stringify([context.evidence, context.observedPaths, context.starting])) throw new CampaignCastError("cast_draft_evidence_changed");
       return { context, ...readCastFleshOutOutput(context, output) };
     } catch (error) {
-      if (error instanceof CampaignCastError) throw error;
-      // The page can only say that it failed. The rules an answer broke are logged, never its text.
-      logger.warn({ event: "cast_flesh_out_preview_failed", campaignId: scope.campaignId, ...(error instanceof AuthoringResponseError
-        ? { diagnostic: error.authoringFailure.code, issues: error.authoringFailure.issues.map(({ path, code }) => `${code} ${path}`) } : { diagnostic: "provider_failed" }) });
-      throw new CampaignCastError("cast_discovery_unavailable");
+      throw castSuggestionFailure(error, "cast_flesh_out_preview_failed", scope.campaignId);
     }
   }
   return {
@@ -254,7 +264,7 @@ export function createCastFleshOutWorker(jobs: CastFleshOutJobPort, providers: C
       if (error instanceof CastFleshOutClaimLostError) return true;
       const diagnostic = !dispatched ? "provider_unavailable" : error instanceof UnusableAnswerError ? "invalid_output" : "provider_failed";
       logger.warn({ event: "cast_flesh_out_failed", workerId, jobId: claim.id, campaignId: claim.scope.campaignId, diagnostic,
-        ...(error instanceof UnusableAnswerError ? { issues: error.issues } : {}) });
+        ...(error instanceof UnusableAnswerError ? { issues: error.issues } : error instanceof UnverifiedAuthoringModelError ? { reason: "schema_not_verified" } : {}) });
       await jobs.fail(claim, diagnostic);
       return true;
     } finally { clearInterval(heartbeat); }

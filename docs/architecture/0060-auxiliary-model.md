@@ -33,12 +33,13 @@ Every text request of a campaign goes to its story model: the story itself, and 
 
 **A task asks for the model by what it does.** `services/runtime/src/auxiliary-text.ts` is the only place that chooses. It returns the Auxiliary model, if there is one that can be used and the campaign did not choose its story model, and the story model: the one of the campaign, or the default one for work without a campaign.
 
-**The story model is the only fallback, and it is asked once.** It takes over in three cases:
+**The story model is the only fallback, and it is asked once.** It takes over in four cases:
 
 | Reason in the log | When |
 | --- | --- |
 | `too_large` | The request does not fit the context window of the Auxiliary model. Nothing was sent to it |
-| `provider_failed` | The request failed, or the profile could not prepare it |
+| `schema_not_verified` | The profile has **Require verified schema**, and the Auxiliary model has no verification for the task. Nothing was sent to it |
+| `provider_failed` | The request failed, or the profile could not prepare it for another reason |
 | `invalid_output` | The answer could not be used after the ordinary repair, it was incomplete, or it offered nothing new |
 
 The story model then gets the same task from the start, with its ordinary checks and repairs. It does not see the rejected answer. The log has `auxiliary_model_fallback` with the task, the reason and the two profile IDs, never story text. A profile that cannot be loaded is skipped and logged as `auxiliary_model_unavailable`.

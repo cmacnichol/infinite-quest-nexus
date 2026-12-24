@@ -6,11 +6,12 @@ import { ContextBudgetError } from "../../../packages/story-engine/src/context-b
 import { estimatedInputSafetyAllowanceTokens } from "../../../packages/story-engine/src/provider-request.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { AuthoringResponseError } from "./authoring-response-adapter.js";
+import { UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 
 export type AuxiliaryTextSource = "campaign_auxiliary" | "default_auxiliary" | "story";
 type AuxiliaryModelSource = Exclude<AuxiliaryTextSource, "story">;
-export type AuxiliaryFallbackReason = "too_large" | "provider_failed" | "invalid_output";
+export type AuxiliaryFallbackReason = "too_large" | "schema_not_verified" | "provider_failed" | "invalid_output";
 
 export type ResolvedAuxiliaryText = Readonly<{
   /** Null: no Auxiliary model is set, it cannot be used now, or the campaign chose its story model. The story model does the work. */
@@ -78,6 +79,7 @@ export class UnusableAnswerError extends Error {
 
 export function auxiliaryFallbackReason(error: unknown): AuxiliaryFallbackReason {
   if (error instanceof ContextBudgetError) return "too_large";
+  if (error instanceof UnverifiedAuthoringModelError) return "schema_not_verified";
   if (error instanceof UnusableAnswerError || error instanceof z.ZodError) return "invalid_output";
   if (error instanceof AuthoringResponseError) {
     const { code } = error.authoringFailure;
@@ -99,7 +101,7 @@ export function fitsTextExecution(execution: Pick<RuntimeTextExecution, "context
   return tokens + estimatedInputSafetyAllowanceTokens(tokens) <= execution.contextWindowTokens - reserve;
 }
 
-/** For a task that builds its request inside `run`: a request that is too large for the Auxiliary model is not sent. */
+/** For the start of `run`, when the route is known: a request that is too large for the Auxiliary model is not sent. */
 export function assertFitsAuxiliary(...[execution, request, nativePlans]: Parameters<typeof fitsTextExecution>): void {
   if (!fitsTextExecution(execution, request, nativePlans)) throw new ContextBudgetError("context_budget_exceeded", 0, execution.contextWindowTokens);
 }
@@ -110,8 +112,6 @@ export function assertFitsAuxiliary(...[execution, request, nativePlans]: Parame
  */
 export async function runWithAuxiliary<T>(input: Readonly<{
   resolved: ResolvedAuxiliaryText;
-  /** False: the complete request is larger than what the Auxiliary model takes. */
-  fits?(execution: RuntimeTextExecution): boolean;
   /** The whole process of the task on one model, with its own repair and checks. */
   run(execution: RuntimeTextExecution, source: AuxiliaryTextSource): Promise<T>;
   /** True for an error that another model cannot help with, such as a lost claim or a request that may have been sent. */
@@ -127,21 +127,19 @@ export async function runWithAuxiliary<T>(input: Readonly<{
     if (!story) throw input.unconfigured();
     return run(story, "story");
   }
-  let reason: AuxiliaryFallbackReason = "too_large", failure: unknown;
-  if (!input.fits || input.fits(auxiliary.execution)) {
-    try { return await run(auxiliary.execution, auxiliary.source); }
-    catch (error) {
-      if (input.fatal?.(error) || error instanceof AuthoringResponseError && error.authoringFailure.code === "authoring_cancelled") throw error;
-      reason = auxiliaryFallbackReason(error); failure = error;
-    }
+  let failure: unknown;
+  try { return await run(auxiliary.execution, auxiliary.source); }
+  catch (error) {
+    if (input.fatal?.(error) || error instanceof AuthoringResponseError && error.authoringFailure.code === "authoring_cancelled") throw error;
+    failure = error;
   }
   let story: RuntimeTextExecution | null = null;
   try { story = await resolved.story(); }
   finally {
-    logger.warn({ event: "auxiliary_model_fallback", ...input.context, source: auxiliary.source, reason,
+    logger.warn({ event: "auxiliary_model_fallback", ...input.context, source: auxiliary.source, reason: auxiliaryFallbackReason(failure),
       providerProfileId: auxiliary.execution.id, storyProviderProfileId: story?.id ?? null });
   }
-  if (!story) throw failure ?? input.unconfigured();
+  if (!story) throw failure;
   return run(story, "story");
 }
 
