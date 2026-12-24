@@ -421,6 +421,54 @@ describe("Story illustration controller", () => {
     expect(subject.get().written).toBeNull();
   });
 
+  it("asks for the pictures of a turn that was written before the page opened", async () => {
+    const written = { segments: segments(turnId, { imageJobStatus: "completed" }).segments.map((segment) => ({ ...segment, turnId: null })) };
+    const generationSegments = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(written);
+    const { subject, delay } = controller(illustrationApi({ segments: vi.fn().mockResolvedValue({ segments: [] }), generationSegments }), async () => undefined);
+    await subject.load(campaignId);
+    subject.write("job", false);
+    await vi.waitFor(() => expect(subject.get().written?.segments).toHaveLength(1));
+    await settle();
+    // The first question does not wait, and the one after a failure does.
+    expect(delay.wait).toHaveBeenCalledTimes(1);
+    expect(generationSegments).toHaveBeenCalledTimes(2);
+    subject.write("job", false);
+    await settle();
+    expect(generationSegments).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives up on a written turn whose pictures cannot be read", async () => {
+    const generationSegments = vi.fn().mockRejectedValue(new Error("offline"));
+    const { subject } = controller(illustrationApi({ segments: vi.fn().mockResolvedValue({ segments: [] }), generationSegments }), async () => undefined);
+    await subject.load(campaignId);
+    subject.write("job", false);
+    await vi.waitFor(() => expect(generationSegments).toHaveBeenCalledTimes(15));
+    await settle();
+    expect(generationSegments).toHaveBeenCalledTimes(15);
+    expect(subject.get().message).toBeNull();
+  });
+
+  it("asks once more after the text has stopped, for the last passage", async () => {
+    const waits: (() => void)[] = [];
+    const next = async () => { waits.shift()!(); await settle(); };
+    const first = segments(turnId, { imageJobStatus: "completed" }).segments.map((segment) => ({ ...segment, turnId: null }));
+    let answer: (value: unknown) => void = () => undefined;
+    const generationSegments = vi.fn().mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }))
+      .mockResolvedValue({ segments: [...first, { ...first[0]!, id: imageJobId, ordinal: 1, text: "The lamp went out." }] });
+    const { subject } = controller(illustrationApi({ segments: vi.fn().mockResolvedValue({ segments: [] }), generationSegments }), () => new Promise((resolve) => { waits.push(resolve); }));
+    await subject.load(campaignId);
+    subject.write("job", true);
+    await next();
+    // This answer was asked for while the text was still growing.
+    subject.write("job", false);
+    answer({ segments: first });
+    await settle();
+    expect(subject.get().written?.segments).toHaveLength(1);
+    await next();
+    expect(subject.get().written?.segments).toHaveLength(2);
+    expect(waits).toHaveLength(0);
+  });
+
   it("keeps the pictures of a written turn when it is accepted, and asks for the rest at once", async () => {
     const own = segments(turnId, { imageJobStatus: "completed" });
     const all = { segments: [...own.segments, { ...own.segments[0]!, id: imageJobId, ordinal: 1, text: "The lamp went out." }] };

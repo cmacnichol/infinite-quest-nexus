@@ -120,6 +120,8 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
   let watched = new Set<string>();
   const expected = new Map<string, number>();
   let growing = false;
+  /** How often to ask, at most, for the passages of a text that has stopped. One answer is enough. */
+  let owed = 0;
   /** The next question does not wait. */
   let atOnce = false;
   let accepted = "";
@@ -133,7 +135,7 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
   const stopPolling = () => { polling?.abort(); polling = null; };
 
   const turnsRemain = (): boolean => expected.size > 0 || state.segments.some((segment) => watched.has(segment.turnId) && pictureIsActive(segment));
-  const writtenRemains = (): boolean => state.written !== null && (growing || state.written.segments.some(pictureIsActive));
+  const writtenRemains = (): boolean => state.written !== null && (growing || owed > 0 || state.written.segments.some(pictureIsActive));
   const workRemains = (): boolean => turnsRemain() || writtenRemains();
 
   const readTurns = async (campaignId: string, signal: AbortSignal): Promise<readonly IllustrationSegment[]> => {
@@ -144,9 +146,12 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
   const readWritten = async (signal: AbortSignal): Promise<void> => {
     const jobId = state.written?.jobId;
     if (jobId === undefined) return;
+    const complete = !growing;
     // The turn goes on without its pictures, so a failure is not worth a message. The next question can succeed.
     const answer = await options.illustrations.generationSegments(jobId, signal).catch(() => null);
-    if (signal.aborted || answer === null || state.written?.jobId !== jobId || JSON.stringify(answer.segments) === JSON.stringify(state.written.segments)) return;
+    if (signal.aborted || state.written?.jobId !== jobId) return;
+    if (complete) owed = answer === null ? owed - 1 : 0;
+    if (answer === null || JSON.stringify(answer.segments) === JSON.stringify(state.written.segments)) return;
     publish({ ...state, written: { jobId, segments: answer.segments } });
   };
 
@@ -254,8 +259,12 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
       poll();
     },
     write(jobId, stillGrowing) {
+      const opened = (state.written?.jobId ?? null) !== jobId;
+      // The page can open on a text that is complete, and the last passage can come up just as the text stops.
+      if (opened || growing && !stillGrowing) owed = EXPECTED_POLLS;
+      if (opened && jobId !== null && !stillGrowing) atOnce = true;
       growing = jobId !== null && stillGrowing;
-      if ((state.written?.jobId ?? null) !== jobId) state = { ...state, written: jobId === null ? null : { jobId, segments: [] } };
+      if (opened) state = { ...state, written: jobId === null ? null : { jobId, segments: [] } };
       poll();
     },
     accept({ id: turnId, narration }) {
