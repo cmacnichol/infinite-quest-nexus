@@ -125,6 +125,7 @@ A Storyteller turn with an Auxiliary model takes two requests:
 | Time saved, on average | 7.3% (7.5 s) | 7.3% (2.2 s) |
 
 - **The Auxiliary model has to be clearly faster than the story model.** In five more runs both wrote about 25 to 30 tokens a second, and the split saved nothing.
+- **Four runs are not counted for the time,** because the server changed its speed during them.
 - **A longer story gains less in percent,** because the choices take the same time.
 - **The first version gave turns that were not valid:** 3 of 19. In all three, the story model wrote into `superseded_facts`, which has to stay empty. The request now says so in a line of its own, and 28 of 28 split turns were valid after that. Of all 47 turns in one request, one had the same mistake.
 - **The notes did not suffer.** With the present request, the story model kept all 196 facts that we looked for.
