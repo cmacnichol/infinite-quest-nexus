@@ -113,6 +113,32 @@ describe("earlier turns are read without the player", () => {
     expect(checks()).toBe(1);
   });
 
+  it("tries a turn that is too long to send once, and does not start the same scan again and again", async () => {
+    const { scope } = await campaign(3), { api, work } = services();
+    // More than the 32 parts a turn may have. No job is made for it, only the scan knows why it was not read.
+    const setNarration = (narration: string) => pool.query("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2", [scope.campaignId, narration]);
+    await setNarration(`Person2 is missing. ${"The road went on and on. ".repeat(24_000)}`);
+    await work();
+    expect(await names(scope)).toEqual(["Person1", "Person3"]);
+    const scans = async () => (await pool.query("SELECT status FROM campaign_cast_scans WHERE campaign_id=$1 ORDER BY created_at", [scope.campaignId])).rows.map(row => row.status);
+    expect(await scans()).toEqual(["failed"]);
+    expect(await api.scans!.automatic(scope)).toEqual({ state: "up_to_date", untrackedTurns: 0, problem: null });
+    const sent = requests.length;
+    for (let look = 0; look < 3; look++) await services().work();
+    // Asking for it does not help either: the text is the same.
+    await api.scans!.requestAutomatic(scope);
+    await services().work();
+    expect(await scans()).toEqual(["failed"]);
+    expect(requests).toHaveLength(sent);
+
+    // Another unread turn starts a scan, and the long one does not start a second one after it.
+    const turnId = await addTurn(scope);
+    await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope, turnId, admissionUnavailable: true, enabled: true }));
+    for (let look = 0; look < 3; look++) await services().work();
+    expect(await scans()).toEqual(["cancelled", "failed"]);
+    expect(await names(scope)).toEqual(["Person1", "Person3", "Person4"]);
+  });
+
   it("reads the turns that were accepted while tracking could not run, and connects them to the ones already read", async () => {
     const { scope } = await campaign(1), { api, work } = services();
     await work();

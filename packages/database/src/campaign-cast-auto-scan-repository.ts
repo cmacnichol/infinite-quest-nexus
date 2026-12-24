@@ -20,8 +20,14 @@ const ACTIVE_GENERATION = "('queued','replacement_queued','assessing','generatin
 /** The discovery job of turn `n` in campaign `c`, whose cast state is `s`. */
 const TURN_JOB = `campaign_cast_discovery_jobs j ON j.campaign_id=n.campaign_id AND j.owner_user_id=n.owner_user_id AND j.turn_id=n.turn_id
     AND j.narration_revision=n.correction_revision AND j.timeline_revision=COALESCE(s.timeline_revision,0) AND j.protocol='${CAST_DISCOVERY_PROTOCOL}' AND j.status<>'cancelled'`;
-/** A turn that was never read, or that the provider did not answer. A turn whose answer could not be used waits for the player. */
-const UNREAD = `(j.id IS NULL OR (j.status='failed' AND j.dismissed_at IS NULL AND j.scan_id IS NULL
+/** A scan already found that this text of turn `n` cannot be sent, because it has too many parts. No job is made for such a turn, so only the scan knows. */
+const NOT_SENDABLE = `EXISTS (SELECT 1 FROM campaign_cast_scans x JOIN campaign_cast_scan_sources p ON p.scan_id=x.id AND p.turn_number=n.turn_number
+    WHERE x.campaign_id=n.campaign_id AND p.diagnostic_code='source_requires_manual_scan' AND p.source->>'turnId'=n.turn_id::text AND (p.source->>'narrationRevision')::int=n.correction_revision)`;
+/**
+ * A turn that was never read, or that the provider did not answer. A turn whose answer could not be used waits for the
+ * player, and one that cannot be sent is not tried again until its text changes.
+ */
+const UNREAD = `((j.id IS NULL AND NOT ${NOT_SENDABLE}) OR (j.status='failed' AND j.dismissed_at IS NULL AND j.scan_id IS NULL
     AND j.diagnostic_code IN ('admission_unavailable','provider_timeout','provider_failed')))`;
 const UNREAD_TURNS = `FROM effective_turn_narrations n LEFT JOIN ${TURN_JOB}
   WHERE n.campaign_id=c.id AND n.owner_user_id=c.owner_user_id AND n.turn_number BETWEEN 1 AND c.active_turn_number AND ${UNREAD}`;
