@@ -43,7 +43,8 @@ export function castScanErrorMessage(error: unknown, action: "admission" | "upda
   };
   if (action === "admission" && failure?.domainCode === "cast_discovery_unavailable") return {
     discardPreview: true,
-    text: "The tracking provider is unavailable. Verify character tracking for this model and profile, then preview the scan again.", conflict: false
+    // The server says which provider setting stands in the way.
+    text: `The scan cannot start. ${error instanceof Error ? error.message : "Check the text provider."}`, conflict: false
   };
   if (failure?.statusCode === 409) return { text: "The story or cast changed. Refresh scan before trying again.", conflict: true };
   return { text: `Could not update the scan. ${error instanceof Error ? error.message : "Please try again."}`, conflict: false };

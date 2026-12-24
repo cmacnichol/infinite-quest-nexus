@@ -63,6 +63,8 @@ export const SYSTEM_ARCHIVE_TABLE_CLASSIFICATIONS = {
   campaign_cast_scene_pins: "operational",
   campaign_cast_scans: "operational",
   campaign_cast_scan_sources: "operational",
+  campaign_cast_auto_scans: "operational",
+  text_model_checks: "operational",
   text_provider_capacity_leases: "operational",
   campaign_cast_discovery_receipts: "operational",
   campaign_cast_discovery_candidates: "operational",

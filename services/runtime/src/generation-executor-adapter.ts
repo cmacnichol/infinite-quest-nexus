@@ -5,6 +5,7 @@ import type { GenerationContextLayout } from "../../../packages/contracts/src/ge
 import { readFrozenHistoryRevision } from "../../../packages/application/src/memory/generation-context.js";
 import { readStoryWriterRequest } from "../../../packages/contracts/src/story-writer-request.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
+import { castTrackingProblemSchema, type CastTrackingProblem } from "../../../packages/contracts/src/campaign-cast-automatic.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
 import { estimateContinuityReviewPlanningTokens, prepareContinuityRepair, prepareContinuityReview, validatePreparedContinuityReviewResult, continuityReviewUnavailableReason, ContinuityReviewAttemptError } from "./story-continuity-review-adapter.js";
@@ -153,7 +154,7 @@ import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
 
-type CastAdmissionFailureReason = "invalid_execution_revision" | "provider_unavailable" | "cast_tracking_provider_unavailable" | "unexpected_error";
+type CastAdmissionFailureReason = "invalid_execution_revision" | "provider_unavailable" | "cast_tracking_provider_unavailable" | "unexpected_error" | CastTrackingProblem;
 
 /**
  * Cast discovery runs after the Story route has been frozen. A native route's
@@ -187,6 +188,8 @@ export function castAdmissionFailureReason(error: unknown): CastAdmissionFailure
   if (code === "invalid_execution_revision") return code;
   if (code === "provider_unavailable") return code;
   if (code === "cast_tracking_provider_unavailable") return code;
+  // What a model check found. The worker reads the turn as soon as the problem is gone.
+  if (code === "cast_discovery_unavailable") return castTrackingProblemSchema.safeParse((error as { problem?: unknown }).problem).data ?? "unexpected_error";
   return "unexpected_error";
 }
 

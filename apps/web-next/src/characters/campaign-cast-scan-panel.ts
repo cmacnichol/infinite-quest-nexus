@@ -1,6 +1,7 @@
 import { watchCastScan, type CampaignCastApi } from "@infinite-quest/client-web";
-import type { CastBoundary, CastDiscoveryStatus, CastBackfillRequest, CastBackfillRetry } from "@infinite-quest/contracts";
+import type { CastAutomaticScan, CastBoundary, CastDiscoveryStatus, CastBackfillRequest, CastBackfillRetry } from "@infinite-quest/contracts";
 import { createButton, createField, holdControls, type ButtonKind } from "../ui/controls.js";
+import { storyReading } from "./cast-story-reading.js";
 
 export function castScanRecovery(discovery: CastDiscoveryStatus | null, boundary: number) {
   const messages: Record<NonNullable<NonNullable<CastDiscoveryStatus["firstGap"]>["diagnosticCode"]>, string> = {
@@ -44,7 +45,8 @@ export function castScanErrorMessage(error: unknown, action: "admission" | "upda
   };
   if (action === "admission" && failure?.domainCode === "cast_discovery_unavailable") return {
     discardPreview: true,
-    text: "The tracking provider is unavailable. Verify character tracking for this model and profile, then preview the scan again.", conflict: false
+    // The server says which provider setting stands in the way.
+    text: `The scan cannot start. ${error instanceof Error ? error.message : "Check the text provider."}`, conflict: false
   };
   if (failure?.statusCode === 409) return { text: "The story or cast changed. Refresh scan before trying again.", conflict: true };
   return { text: `Could not update the scan. ${error instanceof Error ? error.message : "Please try again."}`, conflict: false };
@@ -83,7 +85,22 @@ export function renderCastScan(container: HTMLElement, options: {
     }
   }
   const scan = options.data.scan, enabled = options.data.capabilities.castBackfill;
-  root.append(node("p", "Discover supporting characters from accepted story turns. Your character edits are preserved. Cancellation keeps characters already discovered."));
+  root.append(node("p", "Nexus reads your accepted turns and adds the characters it finds. Your own edits stay, and so do the characters already found if you cancel."));
+  const reading = node("p"), readingAction = node("div"); readingAction.className = "cast-toolbar"; readingAction.hidden = true;
+  reading.className = "cast-reading"; reading.setAttribute("aria-live", "polite");
+  let shownReading = "";
+  function showReading(state: CastAutomaticScan | undefined) {
+    const view = storyReading(state, scan), key = JSON.stringify(view);
+    if (key === shownReading) return;
+    shownReading = key; reading.textContent = view?.text ?? ""; reading.hidden = !view;
+    readingAction.hidden = !view?.action;
+    readingAction.replaceChildren(...(view?.action ? [button(view.action, () => { void run(() => options.api.readEarlier(options.campaignId)); }, false, "primary")] : []));
+  }
+  showReading(options.data.automatic);
+  root.append(reading, readingAction);
+  // Turn ranges and tracking details are for a closer look. They are open where nothing starts by itself.
+  const more = node("details"); more.className = "cast-scan-details"; more.open = reading.hidden;
+  more.append(node("summary", "Details, or choose turns yourself"));
   const automatic = node("p");
   automatic.setAttribute("aria-live", "polite");
   function showAutomatic(tracking: CastDiscoveryStatus | null) {
@@ -94,18 +111,18 @@ export function renderCastScan(container: HTMLElement, options: {
     if (automatic.textContent !== text) automatic.textContent = text;
   }
   showAutomatic(options.discovery);
-  root.append(automatic);
+  more.append(automatic);
   const recovery = castScanRecovery(options.discovery, options.authority.boundary.turnNumber);
   if (options.discovery) {
     const { coverageStartTurn, trackedThroughTurn, firstGap } = options.discovery;
-    if (coverageStartTurn === null) root.append(node("p", "Character tracking has not started."));
-    else if (trackedThroughTurn !== null && trackedThroughTurn >= coverageStartTurn) root.append(node("p", `Tracked turns ${coverageStartTurn}–${trackedThroughTurn}.`));
-    else root.append(node("p", `Tracking starts at turn ${coverageStartTurn}; no turns are complete yet.`));
-    if (firstGap) root.append(node("p", `First tracking gap: turn ${firstGap.turnNumber} (${firstGap.status.replaceAll("_", " ")}).${recovery.diagnostic ? ` ${recovery.diagnostic}` : ""}`));
+    if (coverageStartTurn === null) more.append(node("p", "Character tracking has not started."));
+    else if (trackedThroughTurn !== null && trackedThroughTurn >= coverageStartTurn) more.append(node("p", `Tracked turns ${coverageStartTurn}–${trackedThroughTurn}.`));
+    else more.append(node("p", `Tracking starts at turn ${coverageStartTurn}; no turns are complete yet.`));
+    if (firstGap) more.append(node("p", `First tracking gap: turn ${firstGap.turnNumber} (${firstGap.status.replaceAll("_", " ")}).${recovery.diagnostic ? ` ${recovery.diagnostic}` : ""}`));
   }
   const dismissFailed = options.dismissFailed;
   if (dismissFailed && (options.discovery?.automaticJobs?.failed || options.discovery?.firstGap?.status === "failed")) {
-    root.append(node("p", "Clearing failed turns removes them from this report. Their characters are not scanned, and no character is changed."),
+    more.append(node("p", "Clearing failed turns removes them from this report. Their characters are not scanned, and no character is changed."),
       button("Clear failed turns", () => { void run(dismissFailed); }));
   }
   if (!enabled) root.append(node("p", "New history scans are disabled. Saved progress remains available."));
@@ -130,14 +147,14 @@ export function renderCastScan(container: HTMLElement, options: {
     root.append(actions);
   }
   if (enabled && (!scan || ["complete", "cancelled"].includes(scan.status)) && options.authority.boundary.turnNumber > 0) {
-    root.append(node("p", "Choose one continuous range that touches existing tracking. Earlier turns outside the selected range will remain untracked."));
+    more.append(node("p", "Choose one continuous range that touches existing tracking. Earlier turns outside the selected range will remain untracked."));
     const form = node("form"); form.className = "cast-toolbar";
     const from = createField(document, "From turn", { type: "number", required: true, value: String(recovery.fromTurn ?? 1) });
     const through = createField(document, "Through turn", { type: "number", required: true, value: String(recovery.throughTurn ?? options.authority.boundary.turnNumber) });
     from.id = "cast-scan-from"; through.id = "cast-scan-through";
     for (const input of [from, through]) { input.setAttribute("min", "1"); input.setAttribute("max", String(options.authority.boundary.turnNumber)); input.setAttribute("step", "1"); }
-    if (recovery.fromTurn !== null) root.append(node("p", `Recommended range: turns ${recovery.fromTurn}–${recovery.throughTurn}. Preview checks saved progress before you start.`));
-    else root.append(node("p", "All turns are tracked. You can still preview a selected range."));
+    if (recovery.fromTurn !== null) more.append(node("p", `Recommended range: turns ${recovery.fromTurn}–${recovery.throughTurn}. Preview checks saved progress before you start.`));
+    else more.append(node("p", "All turns are tracked. You can still preview a selected range."));
     const preview = node("section"); preview.setAttribute("aria-label", "Scan preview");
     let request: CastBackfillRequest | null = null;
     for (const input of [from, through]) input.addEventListener("input", () => { request = null; preview.replaceChildren(); });
@@ -168,8 +185,9 @@ export function renderCastScan(container: HTMLElement, options: {
         }, options.generationActive(), "primary"));
       }, preview);
     });
-    root.append(form, preview);
+    more.append(form, preview);
   }
+  root.append(more);
   if (options.generationActive()) root.append(node("p", "Finish or resolve the current generation before starting or retrying a scan."));
   root.append(feedback);
   const connection = node("p");
@@ -181,7 +199,8 @@ export function renderCastScan(container: HTMLElement, options: {
     showAutomatic, showConnection: unavailable => {
       connection.textContent = unavailable ? "Live progress is temporarily unavailable. Retrying…" : "";
     },
-    refresh: options.refresh
+    refresh: options.refresh,
+    ...(options.data.automatic ? { reading: { read: () => options.api.latest(options.campaignId), show: showReading } } : {})
   });
   container.append(root, button("Refresh scan", () => { if (!busy) void options.refresh(); }));
 }

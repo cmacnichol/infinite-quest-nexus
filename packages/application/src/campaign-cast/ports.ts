@@ -57,6 +57,8 @@ export interface CampaignCastWritePort {
 }
 
 export class CampaignCastError extends Error {
+  /** Text a player can act on, where the code alone does not say enough. */
+  readonly explanation: string | undefined = undefined;
   constructor(readonly code: "cast_lifecycle_disabled" | "cast_character_removed" | "cast_character_merged" | "cast_not_found" | "cast_revision_conflict" | "cast_promotion_conflict" | "cast_generation_active"
     | "cast_idempotency_conflict" | "cast_invalid_request" | "cast_editing_disabled" | "cast_starting_character_fixed" | "cast_not_starting_character"
     | "cast_merge_invalid" | "cast_not_seeded" | "cast_invalid_field_class" | "cast_fixed_field_override" | "cast_world_character_unavailable"

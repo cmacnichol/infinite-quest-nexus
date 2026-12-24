@@ -139,7 +139,7 @@ export function resolveResponseContractAdmission(input: Readonly<{
   if (input.selection.kind === "openrouter_preset") return presetResponseAdmission(input.selection);
   if (!input.directEligibility) throw new Error("Direct-model response admission requires capability verification.");
   const eligibility = input.directEligibility();
-  if (eligibility.status !== "verified" || !eligibility.verification) throw new Error("The direct model does not have a verified response contract.");
+  if (eligibility.status !== "verified" || !eligibility.verification) throw Object.assign(new Error("The direct model does not have a verified response contract."), { code: "response_contract_unverified" });
   if (eligibility.verification.model !== input.selection.modelId) throw new Error("The direct-model verification does not match the selected model.");
   return { mode: "json_schema", basis: "model_verified", verification: { ...eligibility.verification, providerRoutingSlugs: [...eligibility.verification.providerRoutingSlugs] } };
 }

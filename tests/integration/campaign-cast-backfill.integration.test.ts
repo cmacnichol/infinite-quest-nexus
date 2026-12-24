@@ -130,11 +130,15 @@ describe("accepted-history scan preview", () => {
         const preview = await api.preview(f.scope, f.request);
         expect(preview).toMatchObject({ providerProfileId: profile.id, selection: { kind: "model", modelId: model } });
         expect(calls).toHaveLength(0);
-        // Start must recheck the saved profile after Preview. Never probe a paid endpoint to do so.
+        // Start must recheck the saved profile after Preview.
         await pool.query(`UPDATE provider_profiles SET configuration=configuration||'{"streaming":true}'::jsonb WHERE id=$1`, [profile.id]);
-        await expect(api.start(f.scope, f.request)).rejects.toMatchObject({ code: "cast_discovery_unavailable" });
+        await expect(api.start(f.scope, f.request)).rejects.toMatchObject({ code: "cast_discovery_unavailable",
+          problem: providerType === "openrouter" ? "manual_check_required" : "invalid_answer" });
         expect((await pool.query("SELECT 1 FROM campaign_cast_scans WHERE campaign_id=$1", [f.scope.campaignId])).rowCount).toBe(0);
-        expect(calls).toHaveLength(0);
+        // A model nobody checked with these settings is asked to copy a made-up text. The story is not sent.
+        expect(calls.length > 0).toBe(providerType !== "openrouter");
+        expect(calls.every(call => call.body.includes("Mira is missing.") && !call.body.includes(quote))).toBe(true);
+        calls.length = 0;
         await pool.query("UPDATE provider_profiles SET configuration=configuration-'streaming' WHERE id=$1", [profile.id]);
         const scan = await api.start(f.scope, f.request);
         await worker.runNext("scan-provider");
@@ -176,17 +180,18 @@ describe("accepted-history scan preview", () => {
     const f = await fixture(30000, 6), scans = createCastBackfillRepository(pool, () => true);
     const scan = await scans.start(f.scope, f.request, f.execution);
     let down = true;
-    expect(await drive(f.scope, scan.id, turn => turn === 2 && down ? "provider_failed" : "ok")).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(await drive(f.scope, scan.id, turn => turn === 2 && down ? "provider_failed" : "ok")).toEqual([1, 2, 3, 4, 5, 6, 2]);
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", completeTurns: 5, failedTurns: 1, firstFailedTurn: 2,
       failedTurnList: [{ turnNumber: 2, diagnosticCode: "provider_failed" }] });
     down = false;
     const request = await fence(f.scope, "retry-all");
     expect(await scans.retryFailed(f.scope, scan.id, request)).toMatchObject({ status: "queued", failedTurns: 0, failedTurnList: [] });
     const generation = async () => (await pool.query("SELECT retry_generation FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND turn_number=2", [f.scope.campaignId])).rows[0].retry_generation;
-    expect(await generation()).toBe(1);
+    // The scan itself sent the turn once more before it gave up.
+    expect(await generation()).toBe(2);
     // The same key grants nothing more.
     await scans.retryFailed(f.scope, scan.id, request);
-    expect(await generation()).toBe(1);
+    expect(await generation()).toBe(2);
     expect(await drive(f.scope, scan.id)).toEqual([2]);
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 6, failedTurns: 0 });
   });
@@ -973,13 +978,13 @@ describe("accepted-history scan preview", () => {
       expect(await scans.get(f.scope, unusable.id)).toMatchObject({ status: "failed", pauseReason: null, completeTurns: 3, failedTurns: 3 });
       await scans.control(f.scope, unusable.id, "cancel");
       const g = await fixture(30000, 6), spread = await scans.start(g.scope, g.request, g.execution);
-      await drive(g.scope, spread.id, turn => turn % 2 ? "provider_failed" : "ok");
-      expect(await scans.get(g.scope, spread.id)).toMatchObject({ status: "failed", pauseReason: null, completeTurns: 3, failedTurns: 3 });
+      expect(await drive(g.scope, spread.id, turn => turn === 2 || turn === 4 ? "provider_failed" : "ok")).toEqual([1, 2, 3, 4, 5, 6, 2, 4]);
+      expect(await scans.get(g.scope, spread.id)).toMatchObject({ status: "failed", pauseReason: null, completeTurns: 4, failedTurns: 2 });
       // An unusable answer between them also shows the provider is up.
-      const h = await fixture(30000, 5), mixed = await scans.start(h.scope, h.request, h.execution);
-      expect(await drive(h.scope, mixed.id, turn => turn % 2 ? "provider_failed" : "invalid_output")).toEqual([1, 2, 3, 4, 5]);
-      expect(await scans.get(h.scope, mixed.id)).toMatchObject({ status: "failed", pauseReason: null, failedTurns: 5 });
-      expect((await pool.query("SELECT provider_failures FROM campaign_cast_scans WHERE id=$1", [mixed.id])).rows[0].provider_failures).toBe(1);
+      const h = await fixture(30000, 4), mixed = await scans.start(h.scope, h.request, h.execution);
+      expect(await drive(h.scope, mixed.id, turn => turn % 2 ? "provider_failed" : "invalid_output")).toEqual([1, 2, 3, 4, 1, 3]);
+      expect(await scans.get(h.scope, mixed.id)).toMatchObject({ status: "failed", pauseReason: null, failedTurns: 4 });
+      expect((await pool.query("SELECT provider_failures FROM campaign_cast_scans WHERE id=$1", [mixed.id])).rows[0].provider_failures).toBe(2);
     });
     it("lets the user end the wait at once, or take the pause over", async () => {
       const f = await fixture(30000, 4), scans = createCastBackfillRepository(pool, () => true);

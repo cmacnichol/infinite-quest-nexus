@@ -5,8 +5,6 @@ import { callTextProvider, discoverModels, ProviderHttpError, ProviderModelInven
 import {
   getProviderOutputSchemaV2,
   lmStudioOutputSchemaVersions,
-  lmStudioSchemaFormOf,
-  openAiOutputSchemaVersions,
   originalProviderSchemaVersion,
   type ProviderOutputSchemaOperationV2,
   type ProviderOutputSchemaV2
@@ -17,6 +15,7 @@ import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packa
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
 import { matchesOpenAiModel } from "../../packages/story-engine/src/providers/text/openai-model.js";
 import { failureDetail, usageDetail } from "./anthropic-smoke.js";
+import { compatibleOutputSchemaVersions } from "../../services/runtime/src/cast-model-check.js";
 import { syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
 
 /** The provider types whose endpoint a person names: an LM Studio server, or any server that speaks Chat Completions. */
@@ -76,21 +75,14 @@ function parsesAsJsonObject(content: string): boolean {
   } catch { return false; }
 }
 
-/**
- * The versions a schema-bound request tries for an operation, preferred first. An OpenAI-compatible server is sent
- * the registered schema, then its LM Studio form when it has one, because such a server may run the engine LM Studio
- * does and refuse a keyword of the registered schema. Strict servers can require closed objects and anyOf.
- */
+/** The versions a schema-bound request tries for an operation, preferred first. */
 function schemaVersions(providerType: EndpointSmokeProviderType, operation: ProviderOutputSchemaOperationV2, version?: string): readonly ProviderOutputSchemaV2[] {
   if (providerType === "lmstudio") {
     const preferred = lmStudioOutputSchemaVersions(operation).find(schema => !version || originalProviderSchemaVersion(schema.version) === version)!;
     const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(preferred.version));
     return preferred === original ? [preferred] : [preferred, original];
   }
-  const registered = getProviderOutputSchemaV2(operation, version);
-  const fallback = lmStudioSchemaFormOf(registered);
-  const strict = openAiOutputSchemaVersions(operation).find(schema => !version || originalProviderSchemaVersion(schema.version) === version);
-  return [registered, ...(fallback ? [fallback] : []), ...(strict && strict !== registered ? [strict] : [])];
+  return compatibleOutputSchemaVersions(operation, version);
 }
 
 export function endpointChatSettings(value: string | undefined): ChatCompletions {

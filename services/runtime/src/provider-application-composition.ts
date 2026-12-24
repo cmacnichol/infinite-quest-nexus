@@ -46,6 +46,8 @@ import { createProviderResponseFormatCapabilities, type ProviderResponseFormatCa
 import type { SchemaVerification, SchemaVerificationV2 } from "@infinite-quest/contracts";
 import type { DirectAuthoringTextPlanOptions, PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import { prepareCastDiscoveryExecution } from "./campaign-cast-discovery-adapter.js";
+import { createTextModelCheckRepository } from "../../../packages/database/src/text-model-check-repository.js";
+import { createCastModelVerification, type CastModelCheckMode } from "./cast-model-verification.js";
 import { createCastTrackingProviderResolver, type ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { createPreparedTextExecutor } from "./prepared-text-executor.js";
@@ -96,9 +98,12 @@ export type ProviderConsumerRuntime = Readonly<{
   costContext(client: DatabaseClient): Parameters<ProviderCostPort["recordCost"]>[0];
 }>;
 
+/** `modelCheck` absent: only what is known about the model is used, and nothing is sent. */
+export type CastDiscoveryPreparation = { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution; modelCheck?: CastModelCheckMode };
+
 export type ApiGenerationProviderCollaborators = ProviderConsumerRuntime & Readonly<{
   authoringTextPlans?: DirectAuthoringTextPlanOptions;
-  prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
+  prepareCastDiscoveryExecution?(input: CastDiscoveryPreparation): Promise<CastDiscoveryExecution>;
   /** Present exactly when `prepareCastDiscoveryExecution` is. Null: the story text provider tracks characters. */
   resolveCastTrackingExecution?: ResolveCastTrackingExecution;
   /** Provider-free lexical mention tracking is available while editing is enabled; the campaign's level decides at commit. */
@@ -384,9 +389,15 @@ function createInternals(
     recordInfiniteWorldsCost: (database, command) => costs.recordCost(database, command)
   };
 
+  const castVerification = createCastModelVerification({ checks: createTextModelCheckRepository(pool),
+    ...(options.schemaVerifications ? { records: options.schemaVerifications } : {}),
+    ...(options.schemaVerificationDigest ? { registryDigest: options.schemaVerificationDigest } : {}),
+    ...(options.clock ? { now: options.clock } : {}) });
   /** The campaign's matching setting, read now, is frozen into the admission as its identity policy. */
-  const prepareCampaignCastDiscoveryExecution = async ({ ownerUserId, campaignId, execution }: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }) => {
+  const prepareCampaignCastDiscoveryExecution = async ({ ownerUserId, campaignId, execution, modelCheck = "stored" }: CastDiscoveryPreparation) => {
+    // Accepting a turn uses only what is known: a check may take minutes. The worker checks a new model and reads the turn after that.
     const { characterMatching } = await readCampaignMatchingSettings(pool, { ownerUserId, campaignId });
+    const responseFormatCapabilities = await castVerification.capabilities(ownerUserId, execution, modelCheck);
     return prepareCastDiscoveryExecution({ ownerUserId, execution, identityPolicy: resolveCharacterMatching(options.castAutoMatchEnabled === true, characterMatching).effective,
       castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities });
   };

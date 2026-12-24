@@ -311,7 +311,7 @@ export function loadRuntimeConfig(): RuntimeConfig {
     castAutoMatchEnabled: booleanSetting("CAST_AUTO_MATCH_ENABLED", true) && castDiscoveryEnabled,
     castContextEnabled: booleanSetting("CAST_CONTEXT_ENABLED", true) && castEditingEnabled && (castDiscoveryEnabled || castContextWithoutDiscoveryEnabled),
     historyCoverageEnabled: booleanSetting("HISTORY_COVERAGE_ENABLED", true),
-    castBackfillEnabled: booleanSetting("CAST_BACKFILL_ENABLED", false) && castDiscoveryEnabled,
+    castBackfillEnabled: booleanSetting("CAST_BACKFILL_ENABLED", true) && castDiscoveryEnabled,
     textProviderConcurrency: requiredIntegerSetting("TEXT_PROVIDER_CONCURRENCY", 2, 1, 1000),
     storyMemoryCapability: storyMemoryCapabilitySetting(),
     storyMemoryEnforceEnabled: booleanSetting("STORY_MEMORY_ENFORCE_ENABLED", true),
