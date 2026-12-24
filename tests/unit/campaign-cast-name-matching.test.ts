@@ -216,6 +216,16 @@ describe("cast identity suggestions", () => {
     // An unrepresented namesake of the world keeps it open.
     expect(suggest("the lampman", [wick, mara], { world: [{ entityId: "w", names: ["Lampman"] }] }).answer).toBeNull();
   });
+  it("offers a person whose name differs by \"the\" without choosing them while somebody else has the word in a name", () => {
+    const wick = person(A, "Wick Farrow", { aliases: ["Lampman"] }), open = { answer: null, targets: [{ characterId: A, reason: "exact_name" }] };
+    for (const changes of [{}, { ignored: true }, { removed: true }]) expect(suggest("The lampman", [wick, person(B, "Old Lampman", changes)])).toEqual(open);
+    expect(suggest("The lampman", [wick, person(B, "Corin", { learnedAliases: ["the Old Lampman"] })])).toEqual(open);
+    expect(suggest("The lampman", [wick], { world: [{ entityId: "w", names: ["Old Lampman"] }] })).toEqual(open);
+    expect(suggest("the grey fox", [person(A, "Wick Farrow", { aliases: ["Grey Fox"] }), person(B, "Old Grey Fox")]).answer).toBeNull();
+    // The person's own longer names, also in the world, and an exact name change nothing.
+    expect(suggest("The lampman", [person(A, "Wick Farrow", { aliases: ["Lampman", "Old Lampman"] })], { world: [{ entityId: "w", names: ["Old Lampman"], characterId: A }] }).answer).toBe("same_as");
+    expect(suggest("Lampman", [wick, person(B, "Old Lampman")]).answer).toBe("same_as");
+  });
   it("offers every namesake without choosing one", () => {
     expect(suggest("Mara", [person(B, "Mara"), person(A, "Mara")], { proposed: B })).toEqual({ answer: null,
       targets: [{ characterId: A, reason: "exact_name" }, { characterId: B, reason: "exact_name" }] });
