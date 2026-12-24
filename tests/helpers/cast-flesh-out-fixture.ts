@@ -27,7 +27,8 @@ export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: strin
   await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
   const execute = vi.fn(async (_request: { systemPrompt: string; input: string }) => fleshOutAnswer([]));
   const auxiliary: { current: AuxiliaryMock | null } = { current: null };
-  const providers = withAuxiliaryText({ resolution: { resolveDirect: vi.fn(async (): Promise<unknown> => ({ status: "resolved", providerProfileId: randomUUID(), model: "m" })) }, execution: { text: vi.fn(async () => ({ execute, model: "m", contextWindowTokens: 100_000, maxOutputTokens: 4096 })) } }, () => auxiliary.current);
+  const providers = withAuxiliaryText({ resolution: { resolveDirect: vi.fn(async (): Promise<unknown> => ({ status: "resolved", providerProfileId: randomUUID(), model: "m" })) }, execution: { text: vi.fn(async () => ({ execute, model: "m", contextWindowTokens: 100_000, maxOutputTokens: 4096 })) } }, () => auxiliary.current,
+    async () => (await pool.query<{ choice: string }>("SELECT COALESCE(auxiliary_provider_profile_id::text,auxiliary_model_choice) AS choice FROM campaigns WHERE id=$1", [campaignId])).rows[0]!.choice);
   const config = { castEditingEnabled: true, castPresetsEnabled: true, castLifecycleEnabled: true, castDiscoveryEnabled: true, ...context } as const;
   const repository = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true, lifecycleEnabled: true, discoveryEnabled: true });
   const app = Fastify();

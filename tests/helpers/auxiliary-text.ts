@@ -10,11 +10,13 @@ type StoryMocks = { resolution: { resolveDirect: unknown }; execution: { text: u
 
 /**
  * Adds the real Auxiliary resolver to mocked story providers. The Auxiliary model is read for each task, so a test can set it
- * later. Null, or nothing: the owner has none, which is also what the database answers for a disabled one.
+ * later. Null, or nothing: the owner has none, which is also what the database answers for a disabled one. A campaign is on
+ * Default unless a test says otherwise.
  */
-export function withAuxiliaryText<P extends StoryMocks>(providers: P, auxiliary: () => AuxiliaryMock | null = () => null) {
+export function withAuxiliaryText<P extends StoryMocks>(providers: P, auxiliary: () => AuxiliaryMock | null = () => null, choice: () => string | Promise<string> = () => "default") {
   const story = { resolve: providers.resolution.resolveDirect as (request: unknown) => Promise<never>, text: providers.execution.text as (...input: unknown[]) => Promise<object> };
   const ports: AuxiliaryTextPorts = {
+    readCampaignChoice: async () => choice(),
     async resolveDirect(request) {
       if (request.providerRole !== "auxiliary") return story.resolve(request);
       const model = auxiliary();

@@ -11,7 +11,9 @@ import {
   campaignRewindSchema,
   campaignRuntimeStateResponseSchema,
   campaignRuntimeStateUpdateRequestSchema,
+  campaignSummarySchema,
   campaignSyncStatusSchema,
+  campaignUpdateSchema,
   generationActionResponseSchema,
   generationEnqueueResponseSchema,
   generationRecoverySchema,
@@ -131,6 +133,17 @@ describe("client API response contracts", () => {
     };
 
     expect(campaignCreateResponseSchema.safeParse(response).success).toBe(false);
+  });
+
+  it("reads the Auxiliary model choice of a campaign: the default, the story model or one profile", () => {
+    const { auxiliaryModelChoice: summary } = campaignSummarySchema.shape;
+    // An older server has only the default.
+    expect(summary.parse(undefined)).toBe("default");
+    for (const choice of ["default", "story", JOB_ID]) {
+      expect(summary.parse(choice)).toBe(choice);
+      expect(campaignUpdateSchema.parse({ auxiliaryModelChoice: choice })).toEqual({ auxiliaryModelChoice: choice });
+    }
+    for (const choice of [null, "", "profile", "not-a-uuid"]) expect(campaignUpdateSchema.safeParse({ auxiliaryModelChoice: choice }).success).toBe(false);
   });
 
   it("keeps the transport error name separate from the domain detail code", () => {

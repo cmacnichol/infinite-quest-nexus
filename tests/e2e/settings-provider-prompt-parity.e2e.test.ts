@@ -419,6 +419,13 @@ test("an Auxiliary model has the settings of a text model and says what it does"
   expect(writes[0]!.configuration).not.toHaveProperty("trackingConcurrency");
   await expect(page.locator("#providerProfileList")).toContainText("Auxiliary model · ");
   await expect(page.locator("#providerProfileList")).toContainText("Default (only profile)");
+  // Deleting it changes where the text of some campaigns goes, so the question says so.
+  const question = page.getByRole("dialog",{name:"Delete provider profile?"}), remove = page.locator(".provider-profile").filter({hasText:"Fixture auxiliary"}).getByRole("button",{name:"Delete"});
+  await remove.click();
+  await expect(question).toContainText("“Fixture auxiliary” will be deleted. Campaigns that chose this profile change to Story model, so their text does not go to another Auxiliary model.");
+  await captureEvidence(page, {path:`${folder}/auxiliary-provider-delete.png`});
+  await question.getByRole("button",{name:"Cancel"}).click();
+  await expect(question).toHaveCount(0);
   // Without a story model, only the story model is missing.
   await expect(page.locator('[data-provider-readiness="text"] [data-readiness-state]')).toHaveText("Not configured");
   // Types that only write text keep the choice.
