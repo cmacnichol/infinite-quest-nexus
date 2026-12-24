@@ -99,7 +99,7 @@ export function renderCastScan(container: HTMLElement, options: {
   showReading(options.data.automatic);
   root.append(reading, readingAction);
   // Turn ranges and tracking details are for a closer look. They are open where nothing starts by itself.
-  const more = node("details"); more.className = "cast-scan-details"; more.open = reading.hidden;
+  const more = node("details"); more.className = "cast-scan-details"; more.open = Boolean(reading.hidden);
   more.append(node("summary", "Details, or choose turns yourself"));
   const automatic = node("p");
   automatic.setAttribute("aria-live", "polite");
