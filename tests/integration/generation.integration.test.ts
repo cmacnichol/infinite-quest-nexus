@@ -1365,8 +1365,8 @@ integration("durable Story Engine integration", () => {
       expect(accepted).toEqual({ status: "completed", result_turn_id: expect.any(String), streaming_segments_state: { provisionalSetId: setId, illustrationAuxiliaryText: null } });
       const queued = await prompts();
       expect(queued.length).toBeGreaterThan(1);
-      // The last passage is queued with the turn, in one transaction that cannot prepare a route.
-      expect(queued).toEqual(queued.map((_prompt, index) => ({ status: "queued", turn_id: accepted.result_turn_id, provider_profile_id: (index ? later : writer).id, text_execution_snapshot: index < queued.length - 1 ? route : null })));
+      // A story that is written a second time is not streamed. Its other passages are queued with the turn, in one transaction that cannot prepare a route.
+      expect(queued).toEqual(queued.map((_prompt, index) => ({ status: "queued", turn_id: accepted.result_turn_id, provider_profile_id: (index ? later : writer).id, text_execution_snapshot: index ? null : route })));
       const refinement = { refinePrompt: async (request: { providerProfileId: string; model: string }) => ({ providerRole: "text", providerProfileId: request.providerProfileId, model: request.model, prompt: "A quiet observatory at night", metadata: {} }) };
       for (const _prompt of queued) {
         await expect(runIllustrationPromptJob(pool, "native-prompt-worker", 30, refinement as never, { recordIllustrationCost: async () => null } as never, worker.providers.illustration)).resolves.toBe(true);
