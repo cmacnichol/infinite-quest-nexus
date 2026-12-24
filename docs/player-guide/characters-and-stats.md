@@ -47,13 +47,23 @@ In character review, **Skip for now** only moves past an item for the current re
 
 **Tracking provider** chooses which of your text providers reads the story for characters. **Story provider** uses the one that writes the story. Another provider is used for new turns and for scans of earlier turns; your story is still written by the story provider. If the chosen provider is turned off, the list shows it as unavailable and new turns are not tracked until you turn it on or choose another one. Some installations do not show this setting.
 
-OpenAI, OpenAI-compatible and OpenRouter text profiles can track characters. If the model needs verification, ask your operator to run the character tracking check for that profile. **Preview scan** checks the current model before you start. A V2 preview includes support for character status. A strict V1 preview means tracking can still run, but it will skip status. A tracking failure leaves your accepted story intact.
+OpenAI, OpenAI-compatible and OpenRouter text profiles can track characters. With an OpenAI or OpenAI-compatible profile the game checks by itself whether the model can do it: it sends the model a short made-up text and looks at the answer. It does this once for each model and settings, and again after 30 days. With OpenRouter, choose a preset, or ask your operator to check the model. If a model cannot be used, **Tracking and tools** says why and what you can do, such as choosing another model under **Tracking provider**. A tracking failure leaves your accepted story intact.
 
 You can change these settings while a story turn is being written, because they apply only to later turns. Answering a group, undoing a match, and removing a Learned alias are blocked until the turn ends, and the screen says so. Answers need character editing to be turned on for the installation. Without it, **Characters** opens only the Starting Character's page.
 
 **Sources and edit history** lists each fact the story gave for a character. **Retract fact** stops using one, and **Restore fact** brings it back. Both show the value before and after, and ask you to confirm. If a fact preview or confirmation says the story or character changed, choose **Reload character** to refresh the current character, then review the fact again.
 
-Tracking progress and review progress are separate. When some turns are not tracked, the top of the Characters list says which ones. Choose **Retry character tracking** or **Open tracking recovery** if the list offers it. Open **Tracking and tools** for the reason. On the Story page and in the new web app, **Tracking and tools** can also offer **Scan earlier story**. There you can use **Resume scan** on a paused scan, retry a failed turn, or choose **Preview scan** for the suggested range. Check the estimate before you choose **Start scan**; completed work is preserved. Opening recovery or reviewing a character does not call the text provider.
+Tracking progress and review progress are separate. When some turns are not tracked, the top of the Characters list says which ones. Choose **Retry character tracking** or **Open tracking recovery** if the list offers it. Open **Tracking and tools** for the reason. Opening it or reviewing a character does not call the text provider.
+
+### Earlier story
+
+If a campaign has turns that were never read for characters, such as an imported story, the game reads them by itself while you play. This happens in campaigns that you opened or played in the last week and that track characters. In the new web app, the top of the Characters list says how far it is, and **Tracking and tools** says it too:
+
+- **Read the earlier story** starts it in a campaign that you have not played for a while, or that you cancelled.
+- If the provider does not answer, the game waits and tries again. If the model cannot track characters, the game says why and tries again later. **Try again now** does it at once.
+- **Details, or choose turns yourself** holds the controls for one scan: pause and resume it, cancel it, retry failed turns, or preview and start a range of your own. After **Cancel**, the game does not start by itself again until you start it.
+
+Every turn is sent to your tracking provider once, so a long story can take a while and can cost money with a paid provider. To prevent it, set the campaign's character tracking to **Off**, or cancel the scan.
 
 On the Story page and in the new web app, **Likely included for this input** under **Tracking and tools** estimates which characters fit the current story context. Enter the intended story input and choose **Refresh estimate**. It explains selection and omissions within the available budget without sending a model request. Refresh after the story or characters change; later routing and action assessment can change the final selection.
 
@@ -141,7 +151,7 @@ The game can ask for these suggestions by itself when a new character joins the 
 - **For the whole campaign,** turn on **Auto flesh out for new characters** in the campaign's character settings, next to **Character matching**. It is off at first. The same place shows how many automatic calls the campaign has made.
 - **For one character,** use **Auto flesh out** on their page.
 - **What it costs.** It makes one call for each character, and never a second one, also if the call fails or you turn it off and on again.
-- **Who gets it.** It covers characters that the story introduces and characters that you add. It does not cover the Starting Character, characters from the world or characters found by **Scan earlier story**.
+- **Who gets it.** It covers characters that the story introduces and characters that you add. A character found in the earlier story gets it when the reading is finished. It does not cover the Starting Character or characters from the world, because their details are already written.
 
 An automatic run never changes a character. **Needs attention** lists it under **Suggested details**, and the character's page shows **Review suggestions**. Save the ones you want, or choose **Dismiss suggestions**. *Accept all suggestions* does not answer these.
 
@@ -158,11 +168,12 @@ Each character can have a photo. It helps you recognize them on their card, on t
 
 ### Auto photo
 
-The game can make the first picture by itself when a character's appearance is known.
+Every new character gets a portrait by itself, if you have an image provider. That covers the Starting Character of a new campaign, characters that come from the world without a photo, characters that the story introduces and characters that you add. When the earlier story has been read, the characters found there get one, and so does the Starting Character if they never had a photo.
 
-- **For the whole campaign,** turn on **Auto photo for new characters** in the campaign's character settings. It is off at first, and covers characters that the story introduces and characters that you add.
-- **For one character,** use **Auto photo** on their page. This also works for the Starting Character and characters from the world.
-- **What it costs.** It makes one picture for each character, and never a second one, also if the first fails. It does nothing for a character that has a photo.
+- **If nobody has described the character yet,** the picture shows only what is known, such as the role and the kind of world. When the story or you describe the appearance later, the game makes the portrait again, once. It does not replace a photo that you chose yourself.
+- **For the whole campaign,** turn **Auto photo for new characters** on or off in the campaign's character settings. It is on at first. In a campaign from before this was added it is off only if you had turned it off, or had turned on **Auto flesh out** without it.
+- **For one character,** use **Auto photo** on their page. This also gives a portrait to a character that joined before.
+- **What it costs.** It makes one picture for each character, or two if the first one was made without a description. A picture that fails is not made again by itself; use **Generate**. If the image provider was switched off, the game tries again for about an hour, and later when the story mentions the character again. It does nothing for a character that has a photo. Pictures for the story are made first.
 
 ### Photos in a world
 

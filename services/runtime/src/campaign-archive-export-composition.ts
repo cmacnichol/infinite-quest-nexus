@@ -131,10 +131,10 @@ function legacyPayload(snapshot: CampaignArchiveExportSnapshot, exportedAt: stri
       storyContextBudgetTokens: row.story_context_budget_tokens,
       turnControlStyle: row.turn_control_style,
       // Written only when a value is non-default, so a legacy campaign's output is unchanged.
-      ...(row.character_tracking != null || row.auto_flesh_out_new_characters === true || row.auto_photo_new_characters === true ? {
+      ...(row.character_tracking != null || row.auto_flesh_out_new_characters === true || row.auto_photo_new_characters === false ? {
         characterTracking: row.character_tracking ?? null,
         autoFleshOutNewCharacters: row.auto_flesh_out_new_characters === true,
-        autoPhotoNewCharacters: row.auto_photo_new_characters === true,
+        autoPhotoNewCharacters: row.auto_photo_new_characters !== false,
       } : {}),
       ...(campaignMatchingSettingsAreNonDefault(matching) ? matching : {}),
     },

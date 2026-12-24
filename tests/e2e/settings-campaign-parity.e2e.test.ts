@@ -133,12 +133,13 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     const inherited = "66666666-6666-4666-8666-666666666666";
     const row: Record<string, unknown> = {...rows[0]!, characterTrackingProviderProfileId:null, textProviderProfileId:inherited};
     await page.route("**/api/v1/campaigns", route => route.fulfill({json:{campaigns:[row,rows[1]]}}));
+    const expired = {version:1,model:"fixture",expectedRegistryDigest:"a".repeat(64),advertisedAt:null,
+      operations:[{operation:"cast_discovery",streaming:false,status:"unknown",reason:"expired",
+        schemaVersion:"cast-discovery-v1",schemaHash:"b".repeat(64),verifiedAt:null,expiresAt:null}]};
+    // The server checks the local model by itself, so its expired entry does not matter. It cannot check a direct OpenRouter model.
     await page.route("**/api/v1/providers", route => route.fulfill({json:{providers:[
-      {...profileRow,id:local,name:"Local model",providerRole:"text",isDefault:false},
-      {...profileRow,id:inherited,name:"OpenAI",providerType:"openai",providerRole:"text",isDefault:false, responseFormatCapability:{
-        version:1,model:"fixture",expectedRegistryDigest:"a".repeat(64),advertisedAt:null,
-        operations:[{operation:"cast_discovery",streaming:false,status:"unknown",reason:"expired",
-          schemaVersion:"cast-discovery-v1",schemaHash:"b".repeat(64),verifiedAt:null,expiresAt:null}] }},
+      {...profileRow,id:local,name:"Local model",providerRole:"text",isDefault:false,responseFormatCapability:expired},
+      {...profileRow,id:inherited,name:"OpenRouter",providerType:"openrouter",providerRole:"text",isDefault:false,responseFormatCapability:expired},
       {...profileRow,id:retired,name:"Retired text",providerRole:"text",isDefault:false,enabled:false},
       {...profileRow,id:"55555555-5555-4555-8555-555555555555",name:"House image",providerRole:"image"}]}}));
     await page.route("**/campaigns/"+a+"/cast/workspace-status", route => route.fulfill({json:{revision:0,boundary:{turnNumber:0,timelineRevision:0},
@@ -148,8 +149,8 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await page.goto(url(a, "characters"));
     const section = page.locator(".campaign-character-settings"), picker = section.getByRole("combobox",{name:"Tracking provider",exact:true});
     const list = section.locator('wa-select[label="Tracking provider"]');
-    await expect(list.locator("wa-option")).toHaveText(["Story provider","Local model","OpenAI"]);
-    await expect(section).toContainText("Tracking verification expired.");
+    await expect(list.locator("wa-option")).toHaveText(["Story provider","Local model","OpenRouter"]);
+    await expect(section).toContainText("Tracking verification expired. Nexus cannot check this OpenRouter model by itself. Choose an OpenRouter preset, or another tracking provider in the character settings.");
     await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-provider-expired-${size}.png`});
     await expect(picker).toHaveValue("Story provider");
     await expect(section).toContainText("Tracks characters in new turns and in scans of earlier turns. Story provider uses the same provider as the story.");

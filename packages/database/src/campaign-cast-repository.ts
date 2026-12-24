@@ -268,6 +268,8 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
         // A Learned alias is not an edit of the character: a confirmed match supports it through its mention, while that is current.
         for (const edit of events) if (edit.effective_turn_number <= boundary.turnNumber && edit.payload.some((item) =>
           item.command.kind !== "create" && item.command.kind !== "observe" && item.command.kind !== "mention" && item.command.kind !== "detach" && item.command.kind !== "learn_alias" && item.command.kind !== "forget_alias" && item.command.kind !== "seed_profile" && item.command.kind !== "edit_authored_profile" && item.command.characterId === row.id
+          // The setting a character starts with is written beside its evidence. Only a player's own choice stands alone.
+          && !(item.command.kind === "set_automation" && edit.payload.some((entry) => entry.command.kind !== "set_automation"))
           && !(item.command.kind === "pin" && edit.payload.some((entry) => entry.command.kind === "seed_profile" && entry.command.characterId === row.id)))) supportingTurns.push(edit.effective_turn_number);
         if (!supportingTurns.length) continue;
         firstTurn = Math.min(...supportingTurns);
@@ -920,10 +922,10 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   if (!deferMetadataRefresh && (someoneLeft || batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore", "set_starting_profile"].includes(command.kind)))) {
     await refreshCastChronicleMetadata(client, scope, value);
   }
-  // The first appearance value, or the checkbox itself, starts an automatic portrait.
+  // The checkbox that a new character starts with, or a first appearance value, starts an automatic portrait.
   const touched = new Set([...receipt.characterIds, ...batch.commands.flatMap(command => "characterId" in command && command.characterId ? [command.characterId] : [])]);
   for (const person of value.characters) if (touched.has(person.id)) await queueAutomaticPhoto(client, scope, person,
-    person.origin.kind === "protagonist" ? startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot).profile : null);
+    person.origin.kind === "protagonist" ? startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot) : null);
   if (publicCharacterId) {
     const remaining = value.characters.find((person) => person.id === publicCharacterId);
     const character = structuredClone((remaining ?? beforeUndo?.characters.find((person) => person.id === publicCharacterId))!);
@@ -949,11 +951,14 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
 export async function appendStartingProfileWithClient(client: DatabaseClient, rawScope: CastScope,
   input: Omit<Extract<CastCommand, { kind: "set_starting_profile" }>, "kind" | "characterId">,
   /** Identifies the API request, so that sending it again returns the stored result. */
-  requestHash?: string): Promise<{ castRevision: number; result?: CastWriteResult | undefined }> {
+  requestHash?: string,
+  /** The first profile of a new campaign also starts what the campaign's settings do for a new character. */
+  isNew = false): Promise<{ castRevision: number; result?: CastWriteResult | undefined }> {
   const scope = castScopeSchema.parse(rawScope), campaign = await lockCampaign(client, scope);
   const characterId = await ensureStartingCharacterCastRow(client, scope), state = (await readState(client, scope))!;
   const batch = castBatchSchema.parse({ boundary: { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision },
-    idempotencyKey: `starting-profile:${input.profileRevision}`, commands: [{ kind: "set_starting_profile", characterId, ...input }] });
+    idempotencyKey: `starting-profile:${input.profileRevision}`, commands: [{ kind: "set_starting_profile", characterId, ...input },
+      ...(isNew ? automationCommands(characterId, await newCharacterAutomation(client, scope, "authored")) : [])] });
   // The projection reads the profile from the campaign, so give it the one this event stores.
   const written = { ...campaign, character_profile: input.campaignProfile, character_profile_revision: input.profileRevision };
   const receipt = await persistBatch(client, scope, written, state, batch, requestHash ?? sha256(stableStringify(batch)),
@@ -1013,6 +1018,12 @@ export async function applyCastBatchWithClient(client: DatabaseClient, rawScope:
   return persistBatch(client, scope, campaign, state, eligibleBatch, requestHash, undefined, options.deferMetadataRefresh, options.attachment);
 }
 
+/** For a Starting Character whose portrait no profile write starts: one with only free text, or one of an imported story. */
+export async function startNewCharacterPortrait(client: DatabaseClient, scope: CastScope, characterId: string, boundary: CastBoundary = { turnNumber: 0, timelineRevision: 0 }): Promise<void> {
+  const commands = automationCommands(characterId, await newCharacterAutomation(client, scope, "authored"));
+  if (commands.length) await applyCastBatchWithClient(client, scope, { boundary, idempotencyKey: `new-character:${characterId}`, commands });
+}
+
 /** Seed a roster entry in the caller's campaign transaction with one preallocated identity. */
 export async function seedCampaignCastWithClient(client: DatabaseClient, rawScope: CastScope, input: {
   characterId: string; worldVersionId: string; entry: PlayableCharacter; index: number; boundary: CastBoundary;
@@ -1051,7 +1062,9 @@ export async function seedCampaignCastWithClient(client: DatabaseClient, rawScop
   const prior = (await client.query("SELECT request_hash,receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=$3", [scope.campaignId, scope.ownerUserId, batch.idempotencyKey])).rows[0];
   if (prior) { if (prior.request_hash !== hash) throw new CampaignCastError("cast_idempotency_conflict"); return castBatchReceiptSchema.parse(prior.receipt); }
   assertBoundary(campaign, state, batch.boundary, true);
-  return persistBatch(client, scope, campaign, state, batch, hash, input.characterId, false, attachment, true);
+  // Read after the hash: the setting may change before a repeated request, and that must not make it another request.
+  const automation = automationCommands(input.characterId, await newCharacterAutomation(client, scope, "authored"));
+  return persistBatch(client, scope, campaign, state, { ...batch, commands: [...batch.commands, ...automation] }, hash, input.characterId, false, attachment, true);
 }
 
 /** The automatic run's read. The caller's transaction holds the campaign row. */
@@ -1069,7 +1082,7 @@ async function fleshOutContext(client: DatabaseClient, scope: CastScope, campaig
   const observations = projected.details.find(item => item.characterId === id)?.observations ?? [];
   return { character, boundary, castRevision: state.revision, evidence: await collectDraftEvidence(client, scope, boundary, character, observations, projected.retractedObservationIds),
     observedPaths: [...new Set(eligibleDraftObservations(observations, projected.retractedObservationIds).map(item => item.field))],
-    starting: character.origin.kind === "protagonist" ? { profile: startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot).profile, revision: campaign.character_profile_revision } : null,
+    starting: character.origin.kind === "protagonist" ? startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot) : null,
     ...await readSceneSource(client, scope) };
 }
 /** The campaign's text provider, and what the suggestions may read about the world, the style and the latest scene. */
@@ -1378,6 +1391,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       // value, else defaulted from Character use, written only when true. A supporting entry leaves the character's value as it is.
       // A stored untick on an existing character stays.
       if (worldPointOfViewEligible(entry) && target?.pointOfViewEligible !== false) commands.push({ kind: "set_point_of_view_eligible", characterId: id, value: true });
+      if (!target) commands.push(...automationCommands(id, await newCharacterAutomation(client, scope, "authored")));
       return (await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey, commands }, hash, id, false, undefined, true, eventId)).result!;
     });
   }
@@ -1642,7 +1656,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const characterId = randomUUID();
         const { result } = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey, commands: [
           { kind: "create", name, aliases: [], origin: { kind: "manual" } }, { kind: "override", characterId, field: "story.role", value: role },
-          { kind: "override", characterId, field: "story.personality", value: personality }, { kind: "pin", characterId, value: true }] }, hash, characterId);
+          { kind: "override", characterId, field: "story.personality", value: personality }, { kind: "pin", characterId, value: true },
+          ...automationCommands(characterId, await newCharacterAutomation(client, scope, "authored"))] }, hash, characterId);
         await addScenePin(client, scope, characterId);
         return result!;
       });
@@ -1994,7 +2009,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,starting.character_profile_revision,
             c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,c.auto_flesh_out_new_characters,c.auto_photo_new_characters,
             (SELECT jsonb_build_array(count(*),count(dispatched_at),max(updated_at)) FROM campaign_cast_flesh_out_jobs j WHERE j.campaign_id=c.id) AS flesh_out_jobs,
-            (SELECT jsonb_build_array(count(*),count(dispatched_at),max(updated_at)) FROM campaign_cast_auto_photos a WHERE a.campaign_id=c.id) AS auto_photos,
+            (SELECT jsonb_build_array(count(*),count(dispatched_at)+COALESCE(sum(earlier_calls),0),max(updated_at)) FROM campaign_cast_auto_photos a WHERE a.campaign_id=c.id) AS auto_photos,
             (SELECT jsonb_build_array(count(*),max(set_at),max(superseded_at)) FROM campaign_cast_character_photos p WHERE p.campaign_id=c.id) AS photos,
             s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
             FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id

@@ -61,7 +61,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
   matchingChoice.setAttribute("hint", CHARACTER_MATCHING_HELP); matchingChoice.dataset.setting = "matching";
   matchingChoice.addEventListener("change", () => { const option = matchingOptions.find(item => item.value === matchingChoice.value); if (option) choose("characterMatching", option.value); });
   const automatic = node("div"), calls = note("", "character-settings-calls");
-  const autoHelp = { autoFleshOutNewCharacters: "Makes one provider call for each new character. You review the result.", autoPhotoNewCharacters: "Makes one picture for each new character, when its appearance is known. Makes one image provider call." };
+  const autoHelp = { autoFleshOutNewCharacters: "Makes one provider call for each new character. You review the result.", autoPhotoNewCharacters: "Makes a portrait for each new character. It is made again once, when the story or you describe the appearance later." };
   const autoChoices = AUTOMATIC.map(key => {
     const row = node("div"), input = createCheckbox(doc, LABELS[key], false, autoHelp[key]);
     input.dataset.setting = key; input.addEventListener("change", () => choose(key, input.checked)); row.append(input);

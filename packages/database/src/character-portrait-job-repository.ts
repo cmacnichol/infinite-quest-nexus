@@ -2,33 +2,35 @@ import { randomUUID } from "node:crypto";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import type { CastPhotoJob } from "../../contracts/src/campaign-cast-photos.js";
 import { DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT } from "../../contracts/src/generation.js";
-import { characterPortraitPrompt, type PortraitAppearance } from "../../domain/src/character-portrait.js";
+import { characterPortraitPrompt, type PortraitAbout, type PortraitAppearance } from "../../domain/src/character-portrait.js";
 import { containsMechanicsLanguage, sha256 } from "../../domain/src/text.js";
 import { captureImageActivity } from "./illustration-activity.js";
 import type { DatabaseClient } from "./pool.js";
 
-type JobRow = { id: string; status: string; asset_id: string | null };
+type JobRow = { id: string; status: string; asset_id: string | null; waiting?: boolean };
 export type PortraitSubject = { campaignId: string; characterId: string } | { worldId: string; characterKey: string };
 export type PortraitProvider = { providerProfileId: string; model: string };
 
 const ACTIVE = ["queued", "generating", "provider_pending", "downloading"];
-const publicPortraitJob = (row: JobRow): CastPhotoJob => ({ id: row.id, assetId: row.asset_id, status: ACTIVE.includes(row.status) ? "running" : row.status === "completed" ? "completed" : "failed" });
+/** An automatic portrait that waits for a provider which is switched off. It must not keep the player from asking for a picture. */
+const WAITING = "status='queued' AND next_attempt_at>now() AND portrait_request_key IS NULL AS waiting";
+const publicPortraitJob = (row: JobRow): CastPhotoJob => ({ id: row.id, assetId: row.asset_id, status: ACTIVE.includes(row.status) && !row.waiting ? "running" : row.status === "completed" ? "completed" : "failed" });
 
 /** A cancelled job is left out: it was an automatic one that nobody wanted any more. */
 export async function readLatestPortraitJob(client: DatabaseClient, ownerUserId: string, subject: PortraitSubject): Promise<CastPhotoJob | null> {
   const row = (await client.query<JobRow>("campaignId" in subject
-    ? "SELECT id,status,asset_id FROM image_jobs WHERE owner_user_id=$1 AND campaign_id=$2 AND character_id=$3 AND status<>'cancelled' ORDER BY created_at DESC LIMIT 1"
+    ? `SELECT id,status,asset_id,${WAITING} FROM image_jobs WHERE owner_user_id=$1 AND campaign_id=$2 AND character_id=$3 AND status<>'cancelled' ORDER BY created_at DESC LIMIT 1`
     : "SELECT id,status,asset_id FROM image_jobs WHERE owner_user_id=$1 AND world_id=$2 AND character_key=$3 AND status<>'cancelled' ORDER BY created_at DESC LIMIT 1",
   [ownerUserId, "campaignId" in subject ? subject.campaignId : subject.worldId, "campaignId" in subject ? subject.characterId : subject.characterKey])).rows[0];
   return row ? publicPortraitJob(row) : null;
 }
 
 /** Queues one square picture with the default settings. Without a request key the job is an automatic one. */
-export async function insertPortraitJob(client: DatabaseClient, ownerUserId: string, subject: PortraitSubject, input: { name: string; appearance: PortraitAppearance; worldContent: unknown;
+export async function insertPortraitJob(client: DatabaseClient, ownerUserId: string, subject: PortraitSubject, input: { name: string; appearance: PortraitAppearance; about?: PortraitAbout; worldContent: unknown;
   expectedAssetId: string | null; requestKey: string | null; provider: PortraitProvider }): Promise<CastPhotoJob> {
   const world = (input.worldContent as { world?: { genre?: unknown; tone?: unknown } } | null)?.world;
   const words = (value: unknown) => typeof value === "string" ? value : "";
-  const prompt = characterPortraitPrompt({ name: input.name, appearance: input.appearance, genre: words(world?.genre), tone: words(world?.tone) }).trim();
+  const prompt = characterPortraitPrompt({ name: input.name, appearance: input.appearance, genre: words(world?.genre), tone: words(world?.tone), ...(input.about ? { about: input.about } : {}) }).trim();
   if (!prompt || containsMechanicsLanguage(prompt)) throw new CampaignCastError("cast_photo_prompt_refused");
   const inCampaign = "campaignId" in subject;
   const row = (await client.query<JobRow>(`INSERT INTO image_jobs(id,owner_user_id,campaign_id,world_id,target_type,image_count,provider_profile_id,requested_model,prompt,prompt_hash,

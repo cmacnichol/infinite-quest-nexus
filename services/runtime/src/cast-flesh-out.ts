@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CAST_FLESH_OUT_SYSTEM_PROMPT_V1, castAuthoredPathSchema, type CastDraftPreviewRequest, type CastDraftPreviewResponse, type CastScope, type FleshOutPreviewRequest, type FleshOutPreviewResponse, type FleshOutProposal } from "../../../packages/contracts/src/index.js";
+import { answerIssues, CAST_FLESH_OUT_SYSTEM_PROMPT_V1, castAuthoredPathSchema, type CastDraftPreviewRequest, type CastDraftPreviewResponse, type CastScope, type FleshOutPreviewRequest, type FleshOutPreviewResponse, type FleshOutProposal } from "../../../packages/contracts/src/index.js";
 import { CampaignCastError, type CampaignCastWritePort, type CastFleshOutContext } from "../../../packages/application/src/campaign-cast/ports.js";
 import type { CastFleshOutJobPort, CastFleshOutWorkerApplication } from "../../../packages/application/src/campaign-cast/flesh-out.js";
 import { logger } from "../../../packages/logger/src/index.js";
@@ -12,11 +12,23 @@ import { runAuthoringResponse } from "./authoring-response-adapter.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
 
 /** The response format is cast-draft-v1, which names a path, a value and the evidence. An empty evidence list marks an invented value. */
-const outputSchema = z.object({ proposals: z.array(z.object({ path: z.string().min(1).max(200), value: z.string().min(1).max(20000), evidenceIds: z.array(z.uuid()).max(40) }).strict()).max(30) }).strict();
+const proposed = { value: z.string().min(1).max(20000), evidenceIds: z.array(z.uuid()).max(40) };
+const outputSchema = z.object({ proposals: z.array(z.object({ path: z.string().min(1).max(200), ...proposed }).strict()).max(30) }).strict();
+/** The same answer with the path as the key. Models without a forced response format write it, and leave out an empty evidence list. */
+const keyedOutputSchema = z.record(z.string().min(1).max(200), z.object({ ...proposed, evidenceIds: proposed.evidenceIds.default([]) }).strict())
+  .refine((value) => { const count = Object.keys(value).length; return count > 0 && count <= 30; });
+
+/** Reads either layout. The issues of an answer in neither layout refer to the one that was asked for. */
+export function parseCastFleshOutAnswer(content: string): z.infer<typeof outputSchema> {
+  const answer = extractJsonObject(content), keyed = keyedOutputSchema.safeParse(answer);
+  return keyed.success ? { proposals: Object.entries(keyed.data).map(([path, value]) => ({ path, ...value })) } : outputSchema.parse(answer);
+}
 const worldSchema = z.object({ world: z.object({ premise: z.string().optional(), tone: z.string().optional(), genre: z.string().optional() }).loose().optional() }).loose();
 const MAX_OUTPUT_TOKENS = 4096;
 
-class CastFleshOutOutputError extends Error {}
+class CastFleshOutOutputError extends Error {
+  constructor(readonly issues: readonly string[]) { super("The answer could not be used."); }
+}
 class CastFleshOutClaimLostError extends Error {}
 export type CastTextProviders = Pick<ApiGenerationProviderCollaborators, "execution" | "authoringTextPlans"> & { resolution: Pick<ApiGenerationProviderCollaborators["resolution"], "resolveDirect"> };
 type SafeValue = string | string[];
@@ -88,16 +100,15 @@ export async function requestCastFleshOut(input: { scope: CastScope; context: Ca
     campaign: { campaignId: scope.campaignId, operation: "cast_flesh_out" }, ...(single ? { singleDispatchScopeId: single.scopeId } : {}) });
   const available = Number.isFinite(provider.contextWindowTokens) ? Math.max(0, Math.floor(provider.contextWindowTokens * 0.9) - Math.min(provider.maxOutputTokens, MAX_OUTPUT_TOKENS)) : Number.POSITIVE_INFINITY;
   const wire = { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V1, input: JSON.stringify(buildCastFleshOutInput(context, input.direction, available)), responseFormatFallback: "forbid" as const, maxOutputTokens: MAX_OUTPUT_TOKENS };
-  const parse = (content: string) => outputSchema.parse(extractJsonObject(content));
   if (single) {
     await single.beforeDispatch({ providerProfileId: resolution.providerProfileId, model: resolution.model });
     const { content } = prepared ? await prepared.execute({ operation: "castDraft", request: wire }) : await provider.execute(wire);
-    try { return parse(content); } catch { throw new CastFleshOutOutputError(); }
+    try { return parseCastFleshOutAnswer(content); } catch (error) { throw new CastFleshOutOutputError(error instanceof z.ZodError ? answerIssues(error) : ["not_json"]); }
   }
   return runAuthoringResponse({ stage: "character", request: (attempt) => {
     const request = { ...wire, ...(attempt.repair ? { recoveryInput: JSON.stringify({ issues: attempt.issues }) } : {}) };
     return prepared ? prepared.execute({ operation: attempt.repair ? "castDraftRepair" : "castDraft", request }) : provider.execute(request);
-  }, parse, delay: async () => {}, transportRetryOwner: prepared ? "prepared_executor" : "outer" });
+  }, parse: parseCastFleshOutAnswer, delay: async () => {}, transportRetryOwner: prepared ? "prepared_executor" : "outer" });
 }
 
 /** The manual action. It writes nothing: the player saves the proposals they choose through the ordinary edit routes. */
@@ -153,7 +164,8 @@ export function createCastFleshOutWorker(jobs: CastFleshOutJobPort, providers: C
     } catch (error) {
       if (error instanceof CastFleshOutClaimLostError) return true;
       const diagnostic = !dispatched ? "provider_unavailable" : error instanceof CastFleshOutOutputError ? "invalid_output" : "provider_failed";
-      logger.warn({ event: "cast_flesh_out_failed", workerId, jobId: claim.id, campaignId: claim.scope.campaignId, diagnostic });
+      logger.warn({ event: "cast_flesh_out_failed", workerId, jobId: claim.id, campaignId: claim.scope.campaignId, diagnostic,
+        ...(error instanceof CastFleshOutOutputError ? { issues: error.issues } : {}) });
       await jobs.fail(claim, diagnostic);
       return true;
     } finally { clearInterval(heartbeat); }

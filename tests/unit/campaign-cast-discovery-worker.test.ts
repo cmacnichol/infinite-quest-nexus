@@ -46,6 +46,18 @@ describe("discovery worker application flow", () => {
     expect(f.repository.fail).toHaveBeenCalledWith(f.claim, "invalid_output");
     expect(f.repository.publish).not.toHaveBeenCalled(); expect(f.repository.checkpoint).not.toHaveBeenCalled();
   });
+  it("names the rule and the field that an unusable answer broke, and no story text", async () => {
+    const person = (extra: object) => ({ localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: "canary" }], observations: [], ...extra });
+    const claimed = { paragraphId: "p1", quote: "canary", field: "state.location", value: "canary", mode: "claim", speakerCharacterId: "canary" };
+    for (const [answer, issues] of [[null, ["not_json"]], [{ version: 1, characters: [person({ observations: [claimed, claimed] })] }, ["invalid_format characters[].observations[].speakerCharacterId"]],
+      [{ version: 1, characters: [person({}), person({})] }, ["Duplicate local character keys. (answer)"]], [{ version: 1, characters: [person({ canary: 1, name: " " })] }, ["too_small characters[].name", "unrecognized_keys characters[]"]]] as const) {
+      const f = fixture(), refused = vi.fn(); f.extractor.extract.mockResolvedValue(answer);
+      expect(await runCastDiscoveryOnce({ ...f, workerId: "worker", refused })).toBe("failed");
+      expect(refused.mock.calls).toEqual([[f.claim, issues]]);
+    }
+    const f = fixture(), refused = vi.fn();
+    expect(await runCastDiscoveryOnce({ ...f, workerId: "worker", refused })).toBe("complete"); expect(refused).not.toHaveBeenCalled();
+  });
   it("does not publish after losing its checkpoint lease", async () => {
     const f = fixture(); f.repository.checkpoint.mockResolvedValue(false);
     expect(await runCastDiscoveryOnce({ ...f, workerId: "worker" })).toBe("lost_lease");

@@ -144,7 +144,7 @@ integration("World Library and campaign version integration", () => {
     }
     const campaign = await enabled.createCampaign(scope, request);
     expect(campaign.skippedStartingCast).toEqual([{ characterId: "support-a", name: "Ally", aliases: ["Score 9"], reason: "invalid_alias" }]);
-    const events = await pool.query("SELECT idempotency_key, payload FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence", [campaign.id]);
+    const events = await pool.query("SELECT idempotency_key, payload FROM campaign_cast_events WHERE campaign_id=$1 AND idempotency_key LIKE 'campaign-seed:%' ORDER BY sequence", [campaign.id]);
     expect(events.rows).toHaveLength(2);
     expect(events.rows.map((row) => row.idempotency_key)).toEqual([`campaign-seed:${campaign.id}:support-a`, `campaign-seed:${campaign.id}:support-b`]);
     expect(events.rows[1].payload.some((item: { command: { kind: string } }) => item.command.kind === "pin")).toBe(true);
@@ -187,7 +187,7 @@ integration("World Library and campaign version integration", () => {
     const created = await app.createCampaign({ ownerUserId: await initialOwnerId(pool) }, campaignCreateSchema.parse({ worldVersionId: version.worldVersionId,
       title: "Roster identity", selectedCharacterId: draft.playableCharacters[0]!.id, startingCast: [{ characterId: "ally" }] }));
     expect(created.skippedStartingCast).toEqual([{ characterId: "ally", name: "Ally", aliases: ["Score: 12"], reason: "invalid_alias" }]);
-    const events = await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1", [created.id]);
+    const events = await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1 AND idempotency_key LIKE 'campaign-seed:%'", [created.id]);
     expect(events.rows[0].payload[0].command.aliases).toEqual(["Guide"]);
   });
 

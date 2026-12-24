@@ -235,7 +235,9 @@ quick index for implementers wiring one screen at a time.
 - Zip campaign export/import dedups by `source_hash`; a re-import of
   identical content returns 200 (duplicate) not 201 (new) — the UI must
   distinguish these two outcomes, not treat both as generic "import
-  succeeded."
+  succeeded." After the imported campaign is deleted, the same content is
+  new again and returns 201. World JSON import works the same way: 200 for
+  a repeat, 201 after its world or the imported version is deleted.
 
 ## Suspected gaps / open questions
 

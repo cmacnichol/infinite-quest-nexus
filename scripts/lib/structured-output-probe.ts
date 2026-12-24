@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { Ajv } from "ajv";
 import {
   getProviderOutputSchemaV2,
@@ -25,6 +24,7 @@ import { parseEventCoverageOutput, parseSceneCoverageOutput } from "../../packag
 import { parseChoiceRepair } from "../../packages/story-engine/src/story-only-output.js";
 import { parseRefinedPrompt } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { estimateStoryTokens } from "../../packages/story-engine/src/token-estimate.js";
+import { castCheckInput, castCheckResponse, isCastCheckAnswer } from "../../services/runtime/src/cast-model-check.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../services/runtime/src/provider-capability-cache.js";
 
 export type ProbeInput = Readonly<{
@@ -138,15 +138,6 @@ function storyWireResponse(schemaVersion: string = getProviderOutputSchemaV2("st
   return originalProviderSchemaVersion(schemaVersion) === "story-native-v3" ? { narration_paragraphs: [narration], ...rest } : { narration, ...rest };
 }
 
-const castParagraph = { paragraphId: "p1", quote: "Mira is missing." };
-
-function castResponse(version: 1 | 2) {
-  return { version, characters: [{ localKey: "mira", name: "Mira", aliases: [], existingCharacterId: null,
-    identityEvidence: [castParagraph], observations: version === 1 ? [] : [
-      { ...castParagraph, field: "state.status", value: "missing", mode: "fact", speakerCharacterId: null }
-    ] }] };
-}
-
 /** Versions that a job names itself, so a model must qualify for each. Other operations are tested with their preferred version. */
 export const NAMED_SCHEMA_VERSIONS: Readonly<Partial<Record<ProbeOperation, readonly string[]>>> = {
   cast_discovery: Object.values(castFactPolicyOutputSchemaVersion),
@@ -159,7 +150,7 @@ export function testedSchemaVersions(operation: ProbeOperation, versions: readon
 
 function responseFor(operation: ProbeOperation): unknown {
   switch (operation) {
-    case "cast_discovery": return castResponse(1);
+    case "cast_discovery": return castCheckResponse(1);
     case "story": return storyWireResponse();
     case "choices": return { choices: story().choices, custom_action_suggestion: story().custom_action_suggestion };
     case "continuity_review": return { version: "story-continuity-review-v1", verdict: "pass", findings: [] };
@@ -193,14 +184,10 @@ export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?:
   const response = operation === "story" ? storyWireResponse(schemaVersion)
     // The Anthropic and OpenAI wire form of the reasons map is a list of key and value pairs.
     : pairs && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
-    : operation === "cast_discovery" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === "cast-discovery-v2"
-      ? castResponse(2)
     : operation === "illustration_prompt_refinement" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION
       ? { image_prompt: "[C1] stands under neutral light.", characters: [{ id: "C1", look: "a synthetic figure in grey" }] }
       : responseFor(operation);
-  if (operation === "cast_discovery") {
-    return `Synthetic narration in paragraph p1 — ${castParagraph.quote} Reproduce the identity and every observation exactly, including punctuation. Return only this JSON: ${JSON.stringify(response)}`;
-  }
+  if (operation === "cast_discovery") return castCheckInput(schemaVersion);
   return `Synthetic compatibility case. Produce this complete JSON shape for ${operation}: ${JSON.stringify(response)}`;
 }
 
@@ -253,7 +240,7 @@ export function validateResponse(
     } else if (operation === "illustration_prompt_refinement") parseRefinedPrompt(JSON.stringify(value));
     else if (operation === "cast_discovery") {
       const answer = ((value as { version?: unknown }).version === 2 ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema).parse(value);
-      if (!isDeepStrictEqual(answer, castResponse(answer.version))) return { ok: false, reason: "cast_evidence" };
+      if (!isCastCheckAnswer(answer)) return { ok: false, reason: "cast_evidence" };
     }
     else if (operation === "cast_suggestion") (value as { seeds: unknown[] }).seeds.forEach(seed => castSuggestionSeedSchema.parse(seed));
     return { ok: true };
@@ -308,7 +295,7 @@ export function prepareStructuredOutputProbe(input: ProbeInput): StructuredOutpu
     return Object.freeze({ scenario: "A", operation, streaming, model: input.model, route: input.route, body: prepared.body,
       payloadHash: prepared.payloadHash, bodyByteCount: Buffer.byteLength(prepared.body, "utf8"),
       schemaVersion: schema.version, schemaHash: schema.schemaHash,
-      syntheticResponse: operation === "cast_discovery" && input.castPolicy === "sentence_v2" ? castResponse(2) : responseFor(operation),
+      syntheticResponse: operation === "cast_discovery" && input.castPolicy === "sentence_v2" ? castCheckResponse(2) : responseFor(operation),
       validate: (value: unknown) => validateResponse(operation, value, schema.schema) });
   });
   const largestBodyByteCount = Math.max(...requests.map((request) => request.bodyByteCount));

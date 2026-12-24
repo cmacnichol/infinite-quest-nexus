@@ -727,7 +727,7 @@ const DOMAIN_SQL = {
                  'legacySettings',campaign.legacy_settings
                )
              ) || CASE
-               WHEN campaign.character_tracking IS NOT NULL OR campaign.auto_flesh_out_new_characters OR campaign.auto_photo_new_characters
+               WHEN campaign.character_tracking IS NOT NULL OR campaign.auto_flesh_out_new_characters OR NOT campaign.auto_photo_new_characters
                  OR campaign.character_matching IS NOT NULL OR campaign.non_character_rules <> '[]'::jsonb
                  OR campaign.character_tracking_provider_profile_id IS NOT NULL
                THEN jsonb_build_object('characterSettings',jsonb_build_object(

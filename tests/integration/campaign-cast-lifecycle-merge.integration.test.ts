@@ -72,7 +72,7 @@ integration("cast lifecycle merge", () => {
     ];
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Seeds')", [world, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [version, world, ownerUserId, JSON.stringify({ world: { title: "Seeds" }, playableCharacters: entries })]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title) VALUES($1,$2,$3,'Seeds')", [campaignId, ownerUserId, version]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,auto_photo_new_characters) VALUES($1,$2,$3,'Seeds',false)", [campaignId, ownerUserId, version]);
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
     const boundary = { turnNumber: 0, timelineRevision: 0 };
     const add = async (characterId: string) => { const preview = await repo.fromWorldPreview!(scope, { characterId }); return repo.fromWorld!(scope, { characterId, expectedWorldVersionId: version, expectedCastRevision: preview.castRevision, expectedBoundary: boundary, previewFingerprint: preview.previewFingerprint, idempotencyKey: randomUUID() }); };
@@ -103,7 +103,7 @@ integration("cast lifecycle merge", () => {
     const world = randomUUID(), version = randomUUID(), campaignId = randomUUID(), scope = { ownerUserId, campaignId };
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Merge')", [world, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,'{}')", [version, world, ownerUserId]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title) VALUES($1,$2,$3,'Merge')", [campaignId, ownerUserId, version]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,auto_photo_new_characters) VALUES($1,$2,$3,'Merge',false)", [campaignId, ownerUserId, version]);
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
     const boundary = { turnNumber: 0, timelineRevision: 0 };
     const first = await repo.create(scope, { expectedCastRevision: 0, expectedBoundary: boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
@@ -140,7 +140,7 @@ integration("cast lifecycle merge", () => {
     const content = { world: { title: "Seeds" }, playableCharacters: entries };
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Seeds')", [world, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [version, world, ownerUserId, JSON.stringify(content)]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title) VALUES($1,$2,$3,'Seeds')", [campaignId, ownerUserId, version]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,auto_photo_new_characters) VALUES($1,$2,$3,'Seeds',false)", [campaignId, ownerUserId, version]);
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
     const boundary = { turnNumber: 0, timelineRevision: 0 };
     const add = async (characterId: string) => { const preview = await repo.fromWorldPreview!(scope, { characterId }); return repo.fromWorld!(scope, { characterId, expectedWorldVersionId: version, expectedCastRevision: preview.castRevision, expectedBoundary: boundary, previewFingerprint: preview.previewFingerprint, idempotencyKey: randomUUID() }); };

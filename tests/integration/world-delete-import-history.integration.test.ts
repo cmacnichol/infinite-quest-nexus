@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { worldImportRequestSchema } from "../../packages/contracts/src/world-library.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
 import { createPostgresWorldRepositoryAdapters } from "../../packages/database/src/world-repository.js";
@@ -95,5 +96,63 @@ integration("World deletion with durable import history", () => {
       .toEqual(beforeOperation);
     expect((await pool.query("SELECT * FROM imports WHERE id=$1", [unrelated.rows[0]!.id])).rows[0])
       .toEqual(beforeUnrelated);
+  });
+
+  it("creates one world when the same file is imported twice at once after its world was deleted", async () => {
+    const adapters = createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) });
+    const title = `Synthetic simultaneous import ${crypto.randomUUID()}`;
+    const request = worldImportRequestSchema.parse({
+      sourceName: "simultaneous.json",
+      worldExport: { format: "infinite-quest-world", formatVersion: 1, title, content: { world: { title } } }
+    });
+    const importWorld = () => adapters.transaction.command((transaction) => adapters.worlds.importWorld(
+      transaction, { ownerUserId }, request
+    ));
+    const preview = () => adapters.transaction.read((transaction) => adapters.worlds.previewWorldImport(
+      transaction, { ownerUserId }, request
+    ));
+    const first = await importWorld();
+    if (!first.ok) throw new Error("world import fixture failed");
+    expect(await preview()).toMatchObject({ duplicate: true, existingWorldId: first.value.worldId });
+
+    // Losing only its version is enough: the import would not select that world again.
+    await adapters.transaction.command((transaction) => adapters.worlds.deleteWorldVersion(
+      transaction,
+      { ownerUserId, worldId: first.value.worldId, worldVersionId: first.value.worldVersionId },
+      { confirmation: "DELETE", expectedVersionNumber: 1 }
+    ));
+    expect(await preview()).toMatchObject({ duplicate: false, existingWorldId: null });
+    const deleted = await adapters.transaction.command((transaction) => adapters.worlds.deleteWorld(
+      transaction, { ownerUserId, worldId: first.value.worldId }, { confirmation: "DELETE", expectedTitle: title }
+    ));
+    expect(deleted.ok).toBe(true);
+
+    // Holding the kept record stops the first import at its last step, so the second one overlaps it.
+    const holder = await pool.connect();
+    let imports: Promise<PromiseSettledResult<Awaited<ReturnType<typeof importWorld>>>[]>;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM imports WHERE id=$1 FOR UPDATE", [first.value.importId]);
+      imports = Promise.allSettled([importWorld(), importWorld()]);
+      await vi.waitFor(async () => {
+        const waiting = await pool.query(
+          "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'"
+        );
+        expect(waiting.rowCount).toBe(2);
+      }, { timeout: 5_000, interval: 20 });
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    const results = (await imports).map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      if (!result.value.ok) throw new Error(result.value.failure.reason);
+      return result.value.value;
+    });
+    expect(results.map((result) => result.duplicate).sort()).toEqual([false, true]);
+    expect(new Set(results.map((result) => result.worldId)).size).toBe(1);
+    expect(results.map((result) => result.importId)).toEqual([first.value.importId, first.value.importId]);
+    const worlds = await pool.query<{ id: string }>("SELECT id FROM worlds WHERE owner_user_id=$1 AND title=$2", [ownerUserId, title]);
+    expect(worlds.rows).toEqual([{ id: results[0]!.worldId }]);
   });
 });

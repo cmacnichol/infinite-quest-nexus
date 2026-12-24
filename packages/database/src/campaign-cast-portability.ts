@@ -13,6 +13,7 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
   if (!state) return undefined;
   const characters = (await client.query(`SELECT id,origin,first_observed_turn AS "firstObservedTurn"
     FROM campaign_cast_characters WHERE campaign_id=$1 AND owner_user_id=$2 ORDER BY created_at,id`, [scope.campaignId, scope.ownerUserId])).rows;
+  const protagonistIds = new Set(characters.filter(person => person.origin.kind === "protagonist").map(person => person.id));
   const events = (await client.query(`SELECT id,effective_turn_number AS "effectiveTurnNumber",(receipt->>'revision')::integer AS revision,payload AS commands,receipt,attachment
     FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 ORDER BY sequence`, [scope.campaignId, scope.ownerUserId])).rows;
   const turnIds = new Set((await client.query("SELECT id FROM turns WHERE campaign_id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows.map((row) => row.id));
@@ -26,8 +27,9 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
     return source && (detachedSeeds.has(event.id) || source.correction_revision === range.narrationRevision && sha256(source.effective_narration) === range.sourceHash);
   }) && event.attachment.observationIds.every((id: string) => observationIds.has(id))).map((event) => event.id));
   const active = (await client.query("SELECT active_turn_number FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0].active_turn_number;
+  // No format carries the photo setting of the Starting Character, and every reader refuses an archive with it. Its picture is carried.
   const retained = events.map((event) => ({ ...event, attachment: validAttachments.has(event.id) ? event.attachment : undefined, effectiveTurnNumber: Math.min(event.effectiveTurnNumber, active),
-    commands: event.commands.map((raw: unknown) => castStoredCommandSchema.parse(raw)).filter((item: ReturnType<typeof castStoredCommandSchema.parse>) => item.command.kind !== "set_starting_profile" && (item.command.kind !== "observe" || observationIds.has(item.observationId)) && (item.command.kind !== "detach" || validAttachments.has(item.command.eventId)))
+    commands: event.commands.map((raw: unknown) => castStoredCommandSchema.parse(raw)).filter((item: ReturnType<typeof castStoredCommandSchema.parse>) => item.command.kind !== "set_starting_profile" && !(item.command.kind === "set_automation" && protagonistIds.has(item.command.characterId)) && (item.command.kind !== "observe" || observationIds.has(item.observationId)) && (item.command.kind !== "detach" || validAttachments.has(item.command.eventId)))
       .map((item: ReturnType<typeof castStoredCommandSchema.parse>) => {
         const command = item.command;
         if ((command.kind === "create" || command.kind === "mention") && command.evidence?.kind === "turn") {
@@ -52,7 +54,6 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
   // An undo that took a character out of the cast marks the person in its receipt as removed, without a remove command.
   const needsV4 = retained.some(event => castBatchReceiptSchema.parse(event.receipt).result?.character.removed || event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => ["merge", "unmerge", "remove", "restore"].includes(command.kind) || command.kind === "identity" && command.aliasChanges));
   const needsV5 = retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "retract_observation" || command.kind === "restore_observation"));
-  const protagonistIds = new Set(characters.filter(person => person.origin.kind === "protagonist").map(person => person.id));
   const needsV6 = retained.some(event => {
     return castReceiptNeedsV6(castBatchReceiptSchema.parse(event.receipt));
   }) || retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "set_automation"

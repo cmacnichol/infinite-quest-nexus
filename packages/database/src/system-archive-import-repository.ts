@@ -855,7 +855,7 @@ async function insertLogicalRecord(
             "selectedCharacterWorldId" in record ? record.selectedCharacterWorldId : null,
             record.characterSettings?.characterTracking ?? null,
             record.characterSettings?.autoFleshOutNewCharacters ?? false,
-            record.characterSettings?.autoPhotoNewCharacters ?? false,
+            record.characterSettings?.autoPhotoNewCharacters ?? true,
             record.characterSettings?.characterMatching ?? null,
             json(record.characterSettings?.nonCharacterRules ?? []),
             record.characterSettings?.characterTrackingProviderProfileId ?? null

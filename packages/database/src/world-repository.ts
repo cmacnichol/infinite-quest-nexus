@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { TRACKING_PROVIDER_TYPES } from "../../contracts/src/campaign-character-settings.js";
 import { withoutSensitiveKeys } from "../../contracts/src/sensitive-keys.js";
-import { ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
+import { ensureStartingCharacterCastRow, seedCampaignCastWithClient, startNewCharacterPortrait } from "./campaign-cast-repository.js";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import type {
   CampaignCreateView,
@@ -216,6 +216,39 @@ const PRIVATE_EXACT_WORLD_SOURCE_HASH_PREFIXES = Object.freeze([
   "portable-legacy-story-world:"
 ] as const);
 
+/**
+ * Records a new World import. An owner has one record per file. The record stays after its
+ * world, version or campaign is deleted, because import operations and asset publications
+ * reference it, so a later import of the same file takes it over and it names the new world.
+ * The caller has established, under the per-file lock, that the recorded world cannot be reused.
+ */
+async function recordWorldImport(
+  client: ReturnType<typeof worldCampaignDatabaseClient>,
+  input: Readonly<{ ownerUserId: string; sourceName: string; sourceHash: string; worldId: string; worldVersionId: string }>,
+): Promise<string | undefined> {
+  const recorded = await client.query<{ id: string }>(
+    `INSERT INTO imports (
+       owner_user_id,source_type,source_name,source_hash,status,
+       world_id,world_version_id,stats,completed_at
+     ) VALUES ($1,'world_json',$2,$3,'completed',$4,$5,$6,now())
+     ON CONFLICT (owner_user_id,source_hash) DO UPDATE
+       SET source_name=EXCLUDED.source_name,world_id=EXCLUDED.world_id,
+           world_version_id=EXCLUDED.world_version_id,stats=EXCLUDED.stats,
+           created_at=now(),completed_at=EXCLUDED.completed_at
+       WHERE imports.status='completed'
+     RETURNING id`,
+    [
+      input.ownerUserId,
+      input.sourceName,
+      input.sourceHash,
+      input.worldId,
+      input.worldVersionId,
+      json({ versionNumber: 1 })
+    ],
+  );
+  return recorded.rows[0]?.id;
+}
+
 /** Private portable-import execution seam; target IDs are server-planned, never caller input. */
 export async function importPrivatePortableWorldAtExactTarget(
   transaction: Parameters<WorldRepositoryPort["importWorld"]>[0],
@@ -253,15 +286,13 @@ export async function importPrivatePortableWorldAtExactTarget(
     [scope.ownerUserId, target.sourceHash],
   );
   const existing = prior.rows[0];
-  if (existing) {
-    return existing.world_id === target.worldId && existing.world_version_id === target.worldVersionId
-      ? success({
-        importId: existing.id,
-        worldId: target.worldId,
-        worldVersionId: target.worldVersionId,
-        duplicate: true
-      })
-      : failure("invalid_transition");
+  if (existing?.world_id === target.worldId && existing.world_version_id === target.worldVersionId) {
+    return success({
+      importId: existing.id,
+      worldId: target.worldId,
+      worldVersionId: target.worldVersionId,
+      duplicate: true
+    });
   }
   await client.query(
     "INSERT INTO worlds (id,owner_user_id,title,status) VALUES ($1,$2,$3,'active')",
@@ -286,22 +317,14 @@ export async function importPrivatePortableWorldAtExactTarget(
      ) VALUES ($1,$2,$3,1,$4)`,
     [target.worldId, scope.ownerUserId, target.worldVersionId, json(content)],
   );
-  const imported = await client.query<{ id: string }>(
-    `INSERT INTO imports (
-       owner_user_id,source_type,source_name,source_hash,status,
-       world_id,world_version_id,stats,completed_at
-     ) VALUES ($1,'world_json',$2,$3,'completed',$4,$5,$6,now())
-     RETURNING id`,
-    [
-      scope.ownerUserId,
-      request.sourceName,
-      target.sourceHash,
-      target.worldId,
-      target.worldVersionId,
-      json({ versionNumber: 1 })
-    ],
-  );
-  const importId = imported.rows[0]?.id;
+  // After a campaign was deleted its earlier world stays as the owner left it.
+  const importId = await recordWorldImport(client, {
+    ownerUserId: scope.ownerUserId,
+    sourceName: request.sourceName,
+    sourceHash: target.sourceHash,
+    worldId: target.worldId,
+    worldVersionId: target.worldVersionId
+  });
   return importId
     ? success({
       importId,
@@ -505,15 +528,17 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
       try { content = withoutPlayableCharacterPhotos(validateWorldSourceMaterialForContent(portableWorldContent(request.worldExport.content, request.worldExport.title))); }
       catch { throw new WorldCampaignApplicationError("invalid_request", "invalid_transition"); }
       const sourceHash = `world:${sha256(stableStringify(content))}`;
-      const prior = await client.query<{ world_id: string | null }>(
+      // As in importWorld: a record that lost its world or version is not a duplicate.
+      const prior = await client.query<{ world_id: string }>(
         `SELECT world_id FROM imports
-          WHERE owner_user_id = $1 AND source_hash = $2 AND status = 'completed'`,
+          WHERE owner_user_id = $1 AND source_hash = $2 AND status = 'completed'
+            AND world_id IS NOT NULL AND world_version_id IS NOT NULL`,
         [scope.ownerUserId, sourceHash]
       );
       return {
         kind: "world",
         title: request.worldExport.title,
-        duplicate: Boolean(prior.rows[0]?.world_id),
+        duplicate: prior.rows.length > 0,
         existingWorldId: prior.rows[0]?.world_id ?? null,
         counts: {
           entities: request.worldExport.content.entities.length,
@@ -578,22 +603,13 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
          ) VALUES ($1,$2,$3,1,$4)`,
         [worldId, scope.ownerUserId, worldVersionId, json(content)]
       );
-      const importRow = await client.query<{ id: string }>(
-        `INSERT INTO imports (
-           owner_user_id, source_type, source_name, source_hash, status,
-           world_id, world_version_id, stats, completed_at
-         ) VALUES ($1,'world_json',$2,$3,'completed',$4,$5,$6,now())
-         RETURNING id`,
-        [
-          scope.ownerUserId,
-          request.sourceName,
-          sourceHash,
-          worldId,
-          worldVersionId,
-          json({ versionNumber: 1 })
-        ]
-      );
-      const importId = importRow.rows[0]?.id;
+      const importId = await recordWorldImport(client, {
+        ownerUserId: scope.ownerUserId,
+        sourceName: request.sourceName,
+        sourceHash,
+        worldId,
+        worldVersionId
+      });
       return importId
         ? success({ importId, worldId, worldVersionId, duplicate: false })
         : failure("invalid_transition");
@@ -1260,10 +1276,13 @@ function createPostgresCampaignRepository(
       const campaignId = campaign.rows[0]?.id;
       if (!campaignId) throw new Error("Could not create campaign.");
       const startingCharacterId = await ensureStartingCharacterCastRow(client, { ownerUserId: scope.ownerUserId, campaignId });
+      // The world's picture comes first, so that no new one is made for a character that has one.
+      await linkWorldCharacterPhoto(client, { ownerUserId: scope.ownerUserId, campaignId }, { characterId: startingCharacterId, worldVersionId: request.worldVersionId, entityId: seed.character.id });
       if (campaignProfile) {
         await writeStartingCharacterProfile(client, { ownerUserId: scope.ownerUserId, campaignId }, campaignProfile, "world_version_seed");
+      } else {
+        await startNewCharacterPortrait(client, { ownerUserId: scope.ownerUserId, campaignId }, startingCharacterId);
       }
-      await linkWorldCharacterPhoto(client, { ownerUserId: scope.ownerUserId, campaignId }, { characterId: startingCharacterId, worldVersionId: request.worldVersionId, entityId: seed.character.id });
       const defaultTrackers = normalizeCampaignTrackers(seed.defaultTriggers);
       const initialTrackers = normalizeCampaignTrackers(
         Array.isArray(content.defaults?.trackers) && content.defaults.trackers.length > 0
@@ -1521,10 +1540,9 @@ function createPostgresCampaignRepository(
           WHERE campaign_id = $1 AND owner_user_id = $2 AND status = 'cleaned'`,
         [scope.campaignId, scope.ownerUserId]
       );
-      await client.query(
-        "DELETE FROM imports WHERE campaign_id = $1 AND owner_user_id = $2",
-        [scope.campaignId, scope.ownerUserId]
-      );
+      // Import records stay, as in deleteWorld: durable portable operations and asset
+      // publications reference them. The owner-scoped foreign key clears their campaign,
+      // and the next import of the same file takes the record over.
       await client.query(
         "DELETE FROM campaigns WHERE id = $1 AND owner_user_id = $2",
         [scope.campaignId, scope.ownerUserId]

@@ -98,7 +98,7 @@ await runRuntimeLifecycle(config, abortController, {
     createWorkerMemory: createWorkerMemoryApplication,
     createWorkerIllustration: createWorkerIllustrationApplication,
     createWorkerGeneration: createWorkerGenerationApplication,
-    createWorkerCastDiscovery: (pool, config, providers) => createWorkerCampaignCastApplication(pool, config, providers.preparedTextExecutor),
+    createWorkerCastDiscovery: (pool, config, providers) => createWorkerCampaignCastApplication(pool, config, providers.preparedTextExecutor, providers),
     createWorkerCastFleshOut: (pool, providers) => createCastFleshOutWorker(createCastFleshOutJobRepository(pool), providers),
     createWorkerAuthoring: (pool, providers, signal) => createRuntimeAuthoringWorkerApplication({
       pool, providers, signal, sha256: (value) => createHash("sha256").update(value).digest("hex"),

@@ -1,4 +1,4 @@
-import { dispatchAutomaticPhoto, recordAutomaticPhotoOutcome } from "../../../packages/database/src/campaign-cast-auto-photo-repository.js";
+import { dispatchAutomaticPhoto, recordAutomaticPhotoOutcome, takeBackAutomaticPhotoDispatch } from "../../../packages/database/src/campaign-cast-auto-photo-repository.js";
 import { captureImageActivity, captureSegmentActivity } from "../../../packages/database/src/illustration-activity.js";
 import {
   DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT,
@@ -30,6 +30,7 @@ import {
 import {
   containsMechanicsLanguage,
   logProviderTransportError,
+  providerTransportErrorDetails,
   MAX_IMAGE_ARTIFACT_BYTES,
   type ImageProviderArtifact
 } from "../../../packages/story-engine/src/index.js";
@@ -586,7 +587,9 @@ async function claimImageJob(pool: DatabasePool, workerId: string, leaseSeconds:
             AND ((status = 'queued' AND next_attempt_at <= now())
              OR (status = 'provider_pending' AND next_poll_at <= now())
              OR (status IN ('generating', 'downloading') AND lease_expires_at < now()))
-          ORDER BY COALESCE(next_poll_at, next_attempt_at), created_at FOR UPDATE SKIP LOCKED LIMIT 1
+          -- Nobody waits for a portrait that Nexus makes by itself, and a scan can ask for dozens. Everything else goes first.
+          ORDER BY (target_type = 'character_portrait' AND portrait_request_key IS NULL AND remote_job_id IS NULL),
+            COALESCE(next_poll_at, next_attempt_at), created_at FOR UPDATE SKIP LOCKED LIMIT 1
        )
        UPDATE image_jobs j SET status = 'generating', attempts = attempts + CASE WHEN remote_job_id IS NULL THEN 1 ELSE 0 END, lease_owner = $1,
          lease_expires_at = now() + ($2::text || ' seconds')::interval, updated_at = now()
@@ -796,6 +799,16 @@ export async function keepingLease<T>(
   try { return await work(); } finally { clearInterval(timer); }
 }
 
+/** An automatic portrait tries a provider that is switched off again after 2, 4, 8, 16 and 32 minutes. Then the next thing the story tells about the character starts it. */
+const AUTOMATIC_PORTRAIT_TRIES = 6;
+const NOT_REACHED: readonly string[] = ["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"];
+/** True only when no connection was made, so that the provider cannot have the request. A redirect was an answer. */
+function providerWasNotReached(error: unknown): boolean {
+  if (error instanceof ProviderDestinationNotAllowedError) return error.stage !== "redirect";
+  const transport = providerTransportErrorDetails(error);
+  return transport !== null && NOT_REACHED.includes(transport.transportCode);
+}
+
 /** Executes the image lane only through the injected illustration/provider ports. */
 async function runImageJobThroughPorts(
   pool: DatabasePool,
@@ -806,7 +819,7 @@ async function runImageJobThroughPorts(
 ): Promise<boolean> {
   const job = await claimImageJob(pool, workerId, leaseSeconds);
   if (!job) return false;
-  // An automatic portrait is sent once, whatever happens to it. After the first send it only polls, and every failure is final.
+  // An automatic portrait is sent once. After the provider may have it, it only polls, and every failure is final.
   const automaticPortrait = job.target_type === "character_portrait" && job.portrait_request_key === null;
   if (automaticPortrait && !job.remote_job_id && await dispatchAutomaticPhoto(pool, { id: job.id, ownerUserId: job.owner_user_id, campaignId: job.campaign_id!, characterId: job.character_id! }, workerId) === "stop") return true;
   try {
@@ -882,14 +895,18 @@ async function runImageJobThroughPorts(
       await requeueRemoteImageJob(pool, job, workerId, code, error instanceof Error ? error.message : String(error));
       return true;
     }
-    const nextStatus = automaticPortrait ? retryablePoll && !expired ? "provider_pending" : "failed" : expired ? "expired" : retryablePoll ? "provider_pending" : retryableSubmission ? "queued" : permanent ? "failed" : "recoverable";
+    // A provider that was not reached got nothing, so the picture may be sent again.
+    const unreached = automaticPortrait && !job.remote_job_id && providerWasNotReached(error);
+    const nextStatus = automaticPortrait ? retryablePoll && !expired ? "provider_pending" : unreached && job.attempts < AUTOMATIC_PORTRAIT_TRIES ? "queued" : "failed" : expired ? "expired" : retryablePoll ? "provider_pending" : retryableSubmission ? "queued" : permanent ? "failed" : "recoverable";
     const requestedRetryDelay = typeof error === "object" && error !== null && "retryAfterMs" in error
       ? Number((error as { retryAfterMs: unknown }).retryAfterMs)
       : Number.NaN;
     const fallbackRetryDelay = retryablePoll
       ? Math.min(Math.max(job.attempts, 1), 5) * 2_000
       : Math.min(Math.max(job.attempts, 1), 5) * 15_000;
-    const retryDelayMs = Number.isFinite(requestedRetryDelay)
+    const retryDelayMs = unreached
+      ? 2 ** job.attempts * 60_000
+      : Number.isFinite(requestedRetryDelay)
       ? Math.min(300_000, Math.max(1_000, Math.round(requestedRetryDelay)))
       : fallbackRetryDelay;
     await withTransaction(pool, async (client) => {
@@ -907,6 +924,7 @@ async function runImageJobThroughPorts(
       );
       if (!persistedFailure.rows[0]) return;
       if (automaticPortrait && nextStatus === "failed") await recordAutomaticPhotoOutcome(client, job.id, code);
+      if (unreached) await takeBackAutomaticPhotoDispatch(client, job.id);
       if (nextStatus !== "provider_pending" || !job.remote_job_id) await captureImageActivity(client, job.id, job.owner_user_id, nextStatus === "queued" ? "image.retry_queued" : `image.${nextStatus}`, code);
       if (job.segment_id && ["recoverable", "failed", "expired"].includes(nextStatus)) {
         const segmentChanged = await client.query(

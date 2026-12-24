@@ -8,6 +8,7 @@ import { sha256, stableStringify } from "../../domain/src/text.js";
 import { assertCampaignTracksDiscovery, campaignLevelGrantsDiscovery, castFactPolicySql, isHeldCastDiscoverySnapshot, enqueueCastDiscoveryWithClient, readCastDiscoveryExecution } from "./campaign-cast-job-repository.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
+import { startStartingCharacterPortrait, startWaitingAutomation } from "./campaign-cast-auto-photo-repository.js";
 import { readCastReviewItems } from "./campaign-cast-review-read.js";
 import { z } from "zod";
 import { castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetry, type CastBackfillRetryAll, type CastBackfillResume } from "../../contracts/src/campaign-cast-backfill.js";
@@ -118,13 +119,14 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           ORDER BY s.resume_at,s.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
         // A scan that spent its request budget while a turn was in flight stops here: that turn can send nothing more.
         // A scan between turns stops below, after its finished turns are recorded.
-        const spent = (await client.query(`SELECT s.id FROM campaigns c JOIN campaign_cast_scans s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
+        const spent = (await client.query(`SELECT s.id,s.campaign_id,s.owner_user_id FROM campaigns c JOIN campaign_cast_scans s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
           CROSS JOIN LATERAL (${scanUsageSql}) usage
           WHERE s.status IN ('queued','running') AND s.request_budget IS NOT NULL AND usage.requests_used>=s.request_budget
             AND EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j WHERE j.scan_id=s.id AND j.status IN ('queued','running','retry_wait'))
           ORDER BY s.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
         if (spent) {
           await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='budget',updated_at=clock_timestamp() WHERE id=$1 AND status IN ('queued','running')", [spent.id]);
+          await startWaitingAutomation(client, { campaignId: spent.campaign_id, ownerUserId: spent.owner_user_id }, spent.id);
           return true;
         }
         if (waited) {
@@ -203,12 +205,14 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           // A campaign switched to Off enqueues no new scan work. Pausing keeps progress so a later level can resume it.
           if (!campaignLevelGrantsDiscovery(campaign.character_tracking)) {
             await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='tracking_off',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+            await startWaitingAutomation(client, scope, scan.id);
             return true;
           }
           // No turn starts once the request budget is spent. The scan keeps its progress until the user allows more.
           if (scan.request_budget !== null && (await client.query(`SELECT usage.requests_used FROM campaign_cast_scans s
             CROSS JOIN LATERAL (${scanUsageSql}) usage WHERE s.id=$1`, [scan.id])).rows[0].requests_used >= scan.request_budget) {
             await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='budget',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+            await startWaitingAutomation(client, scope, scan.id);
             return true;
           }
           const jobId = await enqueueCastDiscoveryWithClient(client, { scope, turnId: source.turnId,
@@ -256,9 +260,13 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
             return true;
           }
         }
-        // Every turn has an outcome. The scan is complete only when none of them failed.
+        // Every turn has an outcome. The turns the provider did not answer are sent once more before the scan gives up on them.
+        if (await requeueProviderFailures(client, scan.id, null, FINAL_RETRY_LIMIT)) return true;
+        // The scan is complete only when none of them failed.
         await client.query(`UPDATE campaign_cast_scans SET status=CASE WHEN EXISTS (SELECT 1 FROM campaign_cast_scan_sources p
           WHERE p.scan_id=$1 AND p.status='failed') THEN 'failed' ELSE 'complete' END,updated_at=clock_timestamp() WHERE id=$1`, [scan.id]);
+        await startWaitingAutomation(client, scope, scan.id);
+        await startStartingCharacterPortrait(client, scope);
         return true;
       });
     },
@@ -293,7 +301,12 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         }
         // Only a paused scan has a pause reason; the table's check holds every other status to none.
         await client.query("UPDATE campaign_cast_scans SET status=$2,pause_reason=$3,resume_at=NULL,updated_at=clock_timestamp() WHERE id=$1", [id, status, action === "pause" ? "user" : null]);
-        if (action === "cancel") await cancelScan(client, id);
+        if (action === "cancel") {
+          await cancelScan(client, id);
+          // The player does not want these turns read, so nothing starts again by itself.
+          await stopAutomaticScan(client, scope);
+        }
+        if (action !== "resume") await startWaitingAutomation(client, scope, id);
         return readProgress(client, scope, id);
       });
     },
@@ -316,24 +329,10 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         if ((await client.query("SELECT id FROM campaign_cast_scans WHERE campaign_id=$1 AND status IN ('queued','running','paused','failed')", [scope.campaignId])).rows.length) {
           throw new CampaignCastError("cast_revision_conflict");
         }
-        const execution = readCastDiscoveryExecution(rawExecution);
-        const prepared = await prepareScan(client, scope, request, execution);
-        if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
-        // A scan that ends at the current turn follows the story unless the request says otherwise. One that ends earlier cannot.
-        const reachesBoundary = request.throughTurn === prepared.preview.boundary.turnNumber;
-        if (request.follow && !reachesBoundary) throw new CampaignCastError("cast_invalid_request");
-        const follow = request.follow ?? reachesBoundary;
-        const scan = (await client.query(`INSERT INTO campaign_cast_scans(campaign_id,owner_user_id,from_turn,through_turn,boundary,
-          execution_snapshot,idempotency_key,request_hash,status,request_budget,follow) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-        [scope.campaignId, scope.ownerUserId, request.fromTurn, request.throughTurn, JSON.stringify(prepared.preview.boundary),
-          JSON.stringify(execution), request.idempotencyKey, requestHash,
-          prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued", request.requestBudget ?? null, follow])).rows[0];
-        for (const item of prepared.sources) {
-          await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
-            VALUES($1,$2,$3,$4,$5,$6,$7)`, [scan.id, scope.campaignId, scope.ownerUserId, item.source.turnNumber, JSON.stringify(item.source), item.status,
-            item.status === "failed" ? "source_requires_manual_scan" : null]);
-        }
-        return readProgress(client, scope, scan.id);
+        const id = await insertCastScanWithClient(client, scope, request, rawExecution, enabled);
+        // A scan started by hand takes back an earlier Cancel.
+        await client.query("UPDATE campaign_cast_auto_scans SET stopped=false,problem=NULL,updated_at=clock_timestamp() WHERE campaign_id=$1", [scope.campaignId]);
+        return readProgress(client, scope, id);
       });
     },
     async preview(rawScope: CastScope, rawRequest: CastBackfillRequest, rawExecution: CastDiscoveryExecution) {
@@ -352,20 +351,28 @@ const PROVIDER_DIAGNOSTICS: readonly unknown[] = ["provider_timeout", "provider_
 const PROVIDER_OUTAGE_FAILURES = 3;
 /** A turn is sent again by itself at most this many times in one scan. After that it waits for a retry by the user. */
 const AUTOMATIC_RETRY_LIMIT = 5;
+/** At the end of a scan a failed turn is sent again only once, because a following scan holds the newer turns back. */
+const FINAL_RETRY_LIMIT = 1;
+
+/** Remembers that the player does not want earlier turns read by themselves. */
+async function stopAutomaticScan(client: DatabaseClient, scope: CastScope): Promise<void> {
+  await client.query(`INSERT INTO campaign_cast_auto_scans(campaign_id,owner_user_id,stopped) VALUES($1,$2,true)
+    ON CONFLICT(campaign_id) DO UPDATE SET stopped=true,requested_at=NULL,problem=NULL,updated_at=clock_timestamp()`, [scope.campaignId, scope.ownerUserId]);
+}
 
 /**
  * Sends failed turns again without the user, for a provider that did not answer. Each turn gets a new retry generation,
  * so earlier requests stay counted, and uses one of its automatic retries. With `limit`, the turns tried least are taken first.
  * Returns how many turns were queued.
  */
-async function requeueProviderFailures(client: DatabaseClient, scanId: string, limit: number | null): Promise<number> {
+async function requeueProviderFailures(client: DatabaseClient, scanId: string, limit: number | null, retryLimit = AUTOMATIC_RETRY_LIMIT): Promise<number> {
   const turns = (await client.query(`SELECT p.turn_number,j.id AS job_id FROM campaign_cast_scan_sources p JOIN campaign_cast_discovery_jobs j
       ON j.campaign_id=p.campaign_id AND j.owner_user_id=p.owner_user_id AND j.turn_id::text=p.source->>'turnId'
       AND j.narration_revision=(p.source->>'narrationRevision')::int AND j.timeline_revision=(p.source->>'timelineRevision')::int
       AND j.source_hash=p.source->>'sourceHash' AND j.protocol=$4
     WHERE p.scan_id=$1 AND p.status='failed' AND p.diagnostic_code=ANY($2::text[]) AND p.automatic_retries<$3
       AND j.status='failed' AND j.chunk_ordinal<jsonb_array_length(j.chunks) AND j.execution_snapshot->'unavailable' IS NULL
-    ORDER BY p.automatic_retries,p.turn_number LIMIT $5`, [scanId, PROVIDER_DIAGNOSTICS, AUTOMATIC_RETRY_LIMIT, CAST_DISCOVERY_PROTOCOL, limit])).rows;
+    ORDER BY p.automatic_retries,p.turn_number LIMIT $5`, [scanId, PROVIDER_DIAGNOSTICS, retryLimit, CAST_DISCOVERY_PROTOCOL, limit])).rows;
   for (const turn of turns) {
     await client.query(`UPDATE campaign_cast_discovery_jobs SET scan_id=$2,status='queued',attempt=0,retry_generation=retry_generation+1,
       identity_snapshot=CASE WHEN checkpoint IS NULL THEN NULL ELSE identity_snapshot END,diagnostic_code=NULL,dismissed_at=NULL,
@@ -482,6 +489,28 @@ export async function cancelCastScansWithClient(client: DatabaseClient, scope: C
   const scans = (await client.query(`SELECT id FROM campaign_cast_scans WHERE campaign_id=$1 AND owner_user_id=$2
     AND status IN ('queued','running','paused','failed') FOR UPDATE`, [scope.campaignId, scope.ownerUserId])).rows;
   for (const scan of scans) await cancelScan(client, scan.id);
+}
+
+/** Creates a scan. The caller holds the campaign lock and has made sure that the campaign has no other unfinished scan. */
+export async function insertCastScanWithClient(client: DatabaseClient, scope: CastScope, request: CastBackfillRequest, rawExecution: CastDiscoveryExecution, enabled: () => boolean): Promise<string> {
+  const execution = readCastDiscoveryExecution(rawExecution);
+  const prepared = await prepareScan(client, scope, request, execution);
+  if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
+  // A scan that ends at the current turn follows the story unless the request says otherwise. One that ends earlier cannot.
+  const reachesBoundary = request.throughTurn === prepared.preview.boundary.turnNumber;
+  if (request.follow && !reachesBoundary) throw new CampaignCastError("cast_invalid_request");
+  const follow = request.follow ?? reachesBoundary;
+  const scan = (await client.query(`INSERT INTO campaign_cast_scans(campaign_id,owner_user_id,from_turn,through_turn,boundary,
+    execution_snapshot,idempotency_key,request_hash,status,request_budget,follow) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+  [scope.campaignId, scope.ownerUserId, request.fromTurn, request.throughTurn, JSON.stringify(prepared.preview.boundary),
+    JSON.stringify(execution), request.idempotencyKey, sha256(stableStringify(request)),
+    prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued", request.requestBudget ?? null, follow])).rows[0];
+  for (const item of prepared.sources) {
+    await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`, [scan.id, scope.campaignId, scope.ownerUserId, item.source.turnNumber, JSON.stringify(item.source), item.status,
+      item.status === "failed" ? "source_requires_manual_scan" : null]);
+  }
+  return scan.id as string;
 }
 
 async function prepareScan(client: DatabaseClient, scope: CastScope, request: CastBackfillRequest, execution: CastDiscoveryExecution) {

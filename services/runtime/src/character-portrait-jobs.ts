@@ -6,7 +6,7 @@ import { readCurrentPhotoAssetId } from "../../../packages/database/src/campaign
 import { lockPhotoCampaign, readPhotoCharacter } from "../../../packages/database/src/character-photo-repository.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "../../../packages/database/src/pool.js";
 import { lockWorldPhotoDraft, type WorldPhotoDraft, type WorldPhotoScope } from "../../../packages/database/src/world-character-photo-repository.js";
-import { castPortraitAppearance, hasPortraitAppearance, profilePortraitAppearance } from "../../../packages/domain/src/character-portrait.js";
+import { castPortraitAbout, castPortraitAppearance, hasPortraitAppearance, profilePortraitAppearance } from "../../../packages/domain/src/character-portrait.js";
 import { findPortraitJob, insertPortraitJob, readLatestPortraitJob } from "../../../packages/database/src/character-portrait-job-repository.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 
@@ -40,7 +40,7 @@ export async function enqueueCharacterPortrait(pool: DatabasePool, scope: CastSc
     if (existing) return existing;
     if (!provider) throw new CampaignCastError("cast_photo_provider_missing");
     if (await readCurrentPhotoAssetId(client, scope, characterId) !== request.expectedAssetId) throw new CampaignCastError("cast_photo_conflict");
-    return insertPortraitJob(client, scope.ownerUserId, subject, { name: character.name, appearance: castPortraitAppearance(character, starting?.profile), worldContent,
+    return insertPortraitJob(client, scope.ownerUserId, subject, { name: character.name, appearance: castPortraitAppearance(character, starting?.profile), about: castPortraitAbout(character, starting), worldContent,
       expectedAssetId: request.expectedAssetId, requestKey: request.idempotencyKey, provider });
   });
 }

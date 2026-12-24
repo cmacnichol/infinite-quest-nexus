@@ -1276,6 +1276,34 @@ async function existingImportResult(
   return selected.rows[0] ?? null;
 }
 
+/**
+ * Starts the import record of a new campaign. An owner has one record per file. After its
+ * campaign is deleted the record stays, because import operations and asset publications
+ * reference it, so a later import of the same file takes it over. The caller has already
+ * established, under the duplicate lock, that no campaign of this file exists.
+ */
+async function beginCampaignImport(
+  database: DatabaseClient,
+  input: Readonly<{ ownerUserId: string; sourceType: string; sourceName: string; sourceHash: string }>,
+): Promise<string> {
+  const released = await database.query<{ id: string }>(
+    `UPDATE imports
+        SET status='processing',world_id=NULL,world_version_id=NULL,stats='{}'::jsonb,
+            created_at=now(),completed_at=NULL
+      WHERE owner_user_id=$1 AND source_hash=$2 AND source_type=$3
+        AND status='completed' AND campaign_id IS NULL
+      RETURNING id`,
+    [input.ownerUserId, input.sourceHash, input.sourceType]
+  );
+  if (released.rows[0]) return released.rows[0].id;
+  const created = await database.query<{ id: string }>(
+    `INSERT INTO imports (owner_user_id,source_type,source_name,source_hash,status)
+     VALUES ($1,$2,$3,$4,'processing') RETURNING id`,
+    [input.ownerUserId, input.sourceType, input.sourceName, input.sourceHash]
+  );
+  return created.rows[0]!.id;
+}
+
 async function commitRichPortableCampaign(
   database: DatabaseClient,
   input: Readonly<{
@@ -1308,12 +1336,12 @@ async function commitRichPortableCampaign(
   }
   const duplicate = await existingImportResult(database, input.owner.ownerUserId, input.authorityFingerprint);
   if (duplicate) return existingMutationResult(duplicate, "campaign_zip");
-  const imported = await database.query<{ id: string }>(
-    `INSERT INTO imports (owner_user_id,source_type,source_name,source_hash,status)
-     VALUES ($1,'portable_campaign_zip',$2,$3,'processing') RETURNING id`,
-    [input.owner.ownerUserId, portableString(input.payload.sourceName, "campaign.zip"), input.authorityFingerprint]
-  );
-  const importId = imported.rows[0]!.id;
+  const importId = await beginCampaignImport(database, {
+    ownerUserId: input.owner.ownerUserId,
+    sourceType: "portable_campaign_zip",
+    sourceName: portableString(input.payload.sourceName, "campaign.zip"),
+    sourceHash: input.authorityFingerprint
+  });
   const turns = campaignPayload.turns;
   const sourceSettings = unknownRecord(campaignPayload.settings);
   if (hasGenerationPolicy && (campaignPayload.generationPolicyVersion !== 1
@@ -1721,12 +1749,12 @@ async function commitPortableCampaign(
   }
   const title = portableString(campaignSeed.title as PortableJsonValue | undefined,
     story.campaign?.title?.trim() || story.world.title?.trim() || "Imported campaign");
-  const imported = await database.query<{ id: string }>(
-    `INSERT INTO imports (owner_user_id,source_type,source_name,source_hash,status)
-     VALUES ($1,$2,$3,$4,'processing') RETURNING id`,
-    [input.owner.ownerUserId, sourceType, portableString(input.payload.sourceName, "portable-import"), input.authorityFingerprint]
-  );
-  const importId = imported.rows[0]!.id;
+  const importId = await beginCampaignImport(database, {
+    ownerUserId: input.owner.ownerUserId,
+    sourceType,
+    sourceName: portableString(input.payload.sourceName, "portable-import"),
+    sourceHash: input.authorityFingerprint
+  });
   const campaignId = input.targetPlan?.campaignId ?? randomUUID();
   const importedLegacySettings = Object.keys(campaignSeed).length
     ? unknownRecord(campaignSeed.legacySettings)

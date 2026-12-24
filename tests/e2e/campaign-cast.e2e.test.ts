@@ -125,6 +125,83 @@ for (const surface of ["legacy", "next"]) test(`history scan updates progress an
   await expect(dialog).toContainText("5 complete");
 });
 
+/** The scans endpoint of a campaign whose earlier turns are read by the server itself. */
+async function automaticReading(page: Page, state: { automatic: Record<string, unknown>; scan: Record<string, unknown> | null }) {
+  const asked: unknown[] = [];
+  await page.route("**/cast/scans**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/automatic")) {
+      asked.push(route.request().postDataJSON());
+      state.automatic = { state: "waiting", untrackedTurns: 6, problem: null };
+      return route.fulfill({ status: 202, json: { automatic: state.automatic } });
+    }
+    if (path.endsWith("/scans")) return route.fulfill({ json: { scan: state.scan, automatic: state.automatic, capabilities: { castBackfill: true } } });
+    return route.fulfill({ json: state.scan });
+  });
+  return asked;
+}
+const readingScan = { id: candidateId, fromTurn: 1, throughTurn: 6, completeTurns: 0, failedTurns: 0, firstFailedTurn: null, pendingReviewCount: 0, status: "running" };
+
+for (const width of [1280, 390]) test(`the character list follows the reading of the earlier story without a click at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await fixture(page);
+  const state: Parameters<typeof automaticReading>[1] = { automatic: { state: "waiting", untrackedTurns: 6, problem: null }, scan: null };
+  const asked = await automaticReading(page, state);
+  await openNext(page);
+  const dialog = page.locator("#campaignCastDialog"), line = dialog.locator("[data-story-reading]");
+  await expect(line).toHaveText("6 earlier turns have not been read for characters yet. This starts by itself in a moment.");
+  await expect(dialog.getByRole("button", { name: "Retry character tracking", exact: true })).toHaveCount(0);
+  state.automatic = { state: "scanning", untrackedTurns: 4, problem: null }; state.scan = { ...readingScan, completeTurns: 2 };
+  await expect(line).toHaveText("Reading the story for characters: 2 of 6 turns read.", { timeout: 15_000 });
+  await captureEvidence(dialog, { path: info.outputPath(`reading-${width}.png`) });
+  state.automatic = { state: "up_to_date", untrackedTurns: 0, problem: null }; state.scan = { ...readingScan, completeTurns: 6, status: "complete" };
+  await expect(line).toHaveCount(0, { timeout: 15_000 });
+  expect(asked).toEqual([]);
+  // The dialog has the same sentence. Ranges and details are there for a closer look only.
+  await openTrackingTools(dialog);
+  await dialog.getByRole("button", { name: "Scan earlier story", exact: true }).click();
+  await expect(dialog).toContainText("The whole story has been read for characters.");
+  await expect(dialog.getByRole("button", { name: "Preview scan", exact: true })).toBeHidden();
+  await dialog.getByText("Details, or choose turns yourself", { exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Preview scan", exact: true })).toBeVisible();
+  await captureEvidence(dialog, { path: info.outputPath(`reading-dialog-${width}.png`) });
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+});
+
+test("the character list says what stands in the way of reading, and tries again when asked", async ({ page }, info) => {
+  await fixture(page);
+  const state: Parameters<typeof automaticReading>[1] = { automatic: { state: "blocked", untrackedTurns: 6, problem: "invalid_answer" }, scan: null };
+  const asked = await automaticReading(page, state);
+  await openNext(page);
+  const dialog = page.locator("#campaignCastDialog"), line = dialog.locator("[data-story-reading]");
+  await expect(line).toContainText("The model did not copy a short test text correctly.");
+  await captureEvidence(dialog, { path: info.outputPath("reading-blocked.png") });
+  await dialog.getByRole("button", { name: "Try again now", exact: true }).click();
+  await expect(line).toHaveAttribute("data-story-reading", "waiting");
+  expect(asked).toEqual([{}]);
+});
+
+test("a cancelled reading starts again with one button in the scan dialog", async ({ page }) => {
+  await fixture(page);
+  const state: Parameters<typeof automaticReading>[1] = { automatic: { state: "stopped", untrackedTurns: 6, problem: null }, scan: { ...readingScan, status: "cancelled" } };
+  const asked = await automaticReading(page, state);
+  await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
+  // The player decided this, so the list does not bring it up.
+  await expect(dialog.locator(".cast-roster-card").first()).toBeVisible();
+  await expect(dialog.locator("[data-story-reading]")).toHaveCount(0);
+  await openTrackingTools(dialog);
+  await dialog.getByRole("button", { name: "Scan earlier story", exact: true }).click();
+  await expect(dialog).toContainText("You cancelled this, so it does not start by itself.");
+  await dialog.getByRole("button", { name: "Read the earlier story", exact: true }).click();
+  await expect(dialog).toContainText("This starts by itself in a moment.");
+  expect(asked).toEqual([{}]);
+  // The scan that the server starts takes the place of the cancelled one.
+  state.automatic = { state: "scanning", untrackedTurns: 6, problem: null }; state.scan = { ...readingScan, id: versionId, completeTurns: 1 };
+  await expect(dialog).toContainText("Reading the story for characters: 1 of 6 turns read.", { timeout: 15_000 });
+  await expect(dialog.getByRole("button", { name: "Pause scan", exact: true })).toBeVisible();
+});
+
 test("legacy retains a failed scan retry key and keeps cancellation available after capability loss", async ({ page }) => {
   const fixtureApi = await fixture(page);
   let enabled = true;
@@ -668,7 +745,8 @@ test("the Tracking provider in campaign settings saves, is kept when the campaig
   expect(api.campaignWrites).toHaveLength(1);
   expect(api.campaignWrites[0]).toEqual({ characterTrackingProviderProfileId: api.campaign.characterTrackingProviderProfileId });
   expect(api.campaign.characterTrackingProviderProfileId).toMatch(/^[0-9a-f-]{36}$/u);
-  await expect(section).toContainText("Verify character tracking for this model and profile before scanning.");
+  // The server checks this model by itself, so nobody is sent to do it.
+  await expect(section).not.toContainText("Verify character tracking");
   await captureEvidence(section, { path: info.outputPath("nexus-tracking-provider.png") });
   await page.reload();
   await openNexusCampaign(page);
@@ -1008,7 +1086,7 @@ for (const surface of ["legacy", "next"] as const) test(`starting another scan f
   await button("Preview scan").click();
   await expect(dialog).toContainText("Character tracking uses strict V1. Status observations are unavailable.");
   await button("Preview scan").click();
-  await expect(dialog).toContainText("Verify character tracking");
+  await expect(dialog).toContainText("The scan cannot start. Unavailable");
   await expect(button("Start scan")).toHaveCount(0);
   await button("Preview scan").click();
   await button("Start scan").click();

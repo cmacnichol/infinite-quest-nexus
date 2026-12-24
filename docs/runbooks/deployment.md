@@ -623,7 +623,7 @@ Release 10d gives characters a reference photo. Apply migrations `0150_character
 - **A reverse proxy must accept requests of a little more than 10 MB** on `/api/v1/campaigns/*/cast/*/photo/upload` and `/api/v1/worlds/*/characters/*/photo/upload`. The application sets its own limit there. The Compose and Swarm files in this repository set no limit of their own.
 - **Storage.** Plan for more pictures in the asset store and in backups. Each is stored at no more than 2,048 pixels on a side, and earlier photos are kept.
 - **Before production,** generate a few portraits with the real image provider. The automated tests use a fixture provider.
-- **Provider cost.** Nothing runs by itself until a player turns on **Auto photo**. See the [campaign cast runbook](campaign-cast.md#character-tracking-r4-reference-photos).
+- **Provider cost.** In this release nothing runs by itself until a player turns on **Auto photo**. A later release [changes that](#automatic-characters-and-portraits). See the [campaign cast runbook](campaign-cast.md#character-tracking-r4-reference-photos).
 
 ### Deleting what owns a published picture
 
@@ -701,7 +701,7 @@ Release R1b (Starting Character tracking) is the first writer of the Starting Ch
 - **Archives need no new version.** The Campaign Archive payload and the cast block stay at version 6 and carry the ids and overrides; they do not carry pending proposals.
 - **R1c (Point-of-View context) writes only the job marker.** With `CAST_EDITING_ENABLED` on, enqueue writes `context_options.pointOfView = { "characterId": null }` for a campaign with a Starting Character cast row. It adds no new identifier: no migration, context policy, prompt protocol or base identity version. A Phase 2 or R0 rollback binary does not park a marked job; it runs it without the `pointOfViewSituation` block, like an unmarked job.
 - **R1d (Character tracking setting) changes the installation defaults.**
-  - **New defaults.** `CAST_EDITING_ENABLED`, `CAST_DISCOVERY_ENABLED`, `CAST_CONTEXT_ENABLED` and `CAST_PRESETS_ENABLED` now default to `true` when unset. `CAST_BACKFILL_ENABLED` stays `false`. The dependency rules are unchanged: an explicit `CAST_DISCOVERY_ENABLED=false` still turns discovery and dependent context off.
+  - **New defaults.** `CAST_EDITING_ENABLED`, `CAST_DISCOVERY_ENABLED`, `CAST_CONTEXT_ENABLED` and `CAST_PRESETS_ENABLED` now default to `true` when unset. `CAST_BACKFILL_ENABLED` stays `false` in this release. The dependency rules are unchanged: an explicit `CAST_DISCOVERY_ENABLED=false` still turns discovery and dependent context off.
   - **Environment-mode upgrades turn the features on.** An environment-mode installation that never set these variables turns the features on when it upgrades. Its legacy (null) campaigns then start discovery, which makes one provider call per accepted turn. They also get the Point-of-View block, and they get cast context when enrolled in Story Memory. Set the variables to `false` before upgrading to keep them off.
   - **Compose and Swarm follow the runtime defaults.** `compose.yaml` and `deploy/swarm/stack.yaml` now default the same four variables to `${CAST_...:-true}` (backfill, lifecycle, auto-match and context-without-discovery stay `:-false` in that release; auto-match becomes `:-true` in [Phase 7a](#character-editor-redesign-matching-writer-rollback-boundary)). A Compose or Swarm deployment that does not set them in its environment file therefore turns the features on at upgrade, as above; set them to `false` there first to keep them off.
   - **Stored settings keep their values.** Managed-settings revisions and local single-user settings keep their stored values; only a fresh local installation seeds the new defaults.
@@ -735,6 +735,18 @@ Apply migration `0167_illustration_cast` before you upgrade the API and workers.
 - **Direct models need new evidence for the new answer format.** Until `illustration-prompt-refinement-v2` is in `TEXT_SCHEMA_VERIFICATION_FILE`, a model with version 1 continues with version 1. Run the smoke command of the provider with `illustration_prompt_refinement` to verify both. OpenRouter presets need nothing.
 - **Compatible image servers get `negative_prompt`.** The exclusions are no longer a sentence in the prompt, except for GPT Image and DALL·E. If a server refuses the field, clear **Keep out of pictures** for the campaign.
 - **Finish or cancel prompt jobs before a rollback.** An older worker cannot run a queued job that was frozen with version 2. It ignores the column. A finished prompt keeps its looks, but the older binary also adds the leader's reference to it.
+
+## Automatic characters and portraits
+
+Apply migrations `0168_automatic_character_tracking` and `0169_portraits_for_new_characters`, and replace every API and worker node together. This release makes the server do by itself what a player had to start before:
+
+- **Earlier turns are read for characters.** `CAST_BACKFILL_ENABLED` now defaults to `true`. An installation that never set it starts to read the untracked turns of the campaigns that were active in the last seven days. That makes at least one text request for each turn. Set it to `false` before the upgrade to prevent that. An explicit value stays as it is.
+- **Models are checked by the server.** Before an OpenAI or OpenAI-compatible model tracks characters for the first time, the server sends it one or two short synthetic requests. These models need no entry in `TEXT_SCHEMA_VERIFICATION_FILE` for tracking any more. Story and the other operations still do, and so does a direct OpenRouter model.
+- **New characters get a portrait.** `auto_photo_new_characters` now defaults to `true`, and `0169` turns it on for existing campaigns, except those where a player had clearly left or turned it off. That makes one image request for each new character, and a second one for some. A campaign whose earlier turns were read also gets one for its Starting Character. To prevent it, run `UPDATE campaigns SET auto_photo_new_characters = false;` and `ALTER TABLE campaigns ALTER COLUMN auto_photo_new_characters SET DEFAULT false;` after the migration.
+
+**Rollback.** An older build works with both migrations applied: it does not start scans by itself, and it reads a portrait row as sent once. It refuses tracking again for a model that is not in the verification file, and running scans of such a model fail their turns. The down migrations drop the check results and what was planned; they keep characters, photos and the campaign setting. A campaign archive without character settings now means that new characters get a portrait; an older build reads the same archive as off.
+
+See [Automatic reading of earlier turns](campaign-cast.md#automatic-reading-of-earlier-turns) and [Reference photos](campaign-cast.md#character-tracking-r4-reference-photos).
 
 ## Illustration reference photos rollout
 
