@@ -20,7 +20,9 @@ import {
   loadCharacterGenerationProgress as loadCharacterGenerationProgressRequest,
   CharacterWorkspaceApiError
 } from "./character-workspace-api";
+import { showAuthoringCommands, type AuthoringCommand } from "./authoring-commands";
 import { authoringFailureText, stoppedJobText, stoppedStages } from "./authoring-errors";
+import { keepFocus } from "./characters/keep-focus.js";
 import {
   applyGeneratedCharacter,
   characterHandoffCandidate,
@@ -299,12 +301,9 @@ export function mountCharacterWorkspacePage(
     renderGenerationNote();
     const snapshot = durableSession.state(), reason = stoppedJobText(snapshot.job);
     durableStatus(snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}${reason ? `. ${reason}` : ""}`);
-    const controls = required<HTMLElement>(resumePanel, "[data-character-job-controls]");
-    controls.replaceChildren();
+    const commands: AuthoringCommand[] = [];
     function command(action: string, label: string, stageId?: string): void {
-      const element = button(action, label);
-      if (stageId) element.dataset.stageId = stageId;
-      element.disabled = snapshot.commandPending; controls.append(element);
+      commands.push({ action, label, disabled: snapshot.commandPending, ...(stageId ? { stageId } : {}) });
     }
     const terminal = snapshot.unavailable || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status);
     if (!terminal && durableSession.currentCandidate()) command("review-character-job", "Review available results");
@@ -314,6 +313,9 @@ export function mountCharacterWorkspacePage(
       for (const stage of stoppedStages(snapshot.job)) command("retry-character-job", `Retry ${stage.key}`, stage.id);
       command("cancel-character-job", "Cancel proposal");
     }
+    const restoreFocus = keepFocus(resumePanel);
+    showAuthoringCommands(required<HTMLElement>(resumePanel, "[data-character-job-controls]"), commands);
+    restoreFocus();
   }
   function beginDurable(job: AuthoringJobView): void {
     if (disposed || job.kind !== "character") return;
