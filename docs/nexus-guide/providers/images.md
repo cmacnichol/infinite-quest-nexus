@@ -41,7 +41,7 @@ An instruction that you never edited changes to the new default with the update.
 
 A description gives a slightly different person in every picture. To keep the same face, let Nexus send the portraits of the characters:
 
-1. Give the characters who appear often a portrait on the campaign's **Characters** page.
+1. See on the campaign's **Characters** page whether the characters who appear often have a portrait you like. Nexus makes one for each new character, unless [**Auto photo**](../../player-guide/characters-and-stats.md#auto-photo) is off.
 2. Open the campaign and choose **Illustrations**.
 3. Under **Automatic pictures**, select **Send portraits with the picture request**.
 4. Select **Save picture settings**.

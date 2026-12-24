@@ -16,6 +16,7 @@ import { createPostgresIllustrationRepositories } from "../../packages/database/
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { segmentIllustrationText } from "../../packages/domain/src/illustrations.js";
+import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
 import { ProviderHttpError } from "../../packages/story-engine/src/index.js";
 import { createPrivateIllustrationAssetPublicationComposition } from "../../services/runtime/src/illustration-asset-publication-composition.js";
 import { createIllustrationWorkerPorts } from "../../services/runtime/src/illustration-composition.js";
@@ -82,15 +83,18 @@ integration("portraits as reference photos", () => {
     fixture.world.title = `Quay ${crypto.randomUUID().replaceAll("-", "").replace(/[0-9]/g, (digit) => String.fromCharCode(103 + Number(digit)))}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "photos.story", story: fixture }));
     const scope = { ownerUserId, campaignId: imported.campaignId };
+    // The portraits that Nexus makes by itself would stand in the same queue.
+    await pool.query("UPDATE campaigns SET auto_photo_new_characters=false WHERE id=$1", [scope.campaignId]);
     const save = (change: Record<string, unknown> = {}) => application().setIllustrationConfig(scope, illustrationConfigSchema.parse({ enabled: true, sourcePolicy: "generate_only", providerProfileId: providerId,
       model: "photo-fixture", segmentWordCount: 100, segmentPromptMode: "direct", maxAttempts: 3, ...config, ...change }));
     await save();
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true }), people = {} as Record<Name, { id: string; portrait: string }>;
-    for (const name of names) {
+    const add = async (name: Name) => {
       const { revision, boundary } = await repo.current(scope);
       const { character } = await repo.create(scope, { expectedCastRevision: revision, expectedBoundary: boundary, idempotencyKey: crypto.randomUUID(), name, aliases: [], profile: { "appearance.hair": LOOKS[name] } });
       people[name] = { id: character.id, portrait: "" };
-    }
+    };
+    for (const name of names) await add(name);
     const link = async (name: Name, assetId: string) => {
       await pool.query("UPDATE campaign_cast_character_photos SET superseded_at=clock_timestamp() WHERE campaign_id=$1 AND character_id=$2 AND superseded_at IS NULL", [scope.campaignId, people[name].id]);
       await pool.query("INSERT INTO campaign_cast_character_photos(owner_user_id,campaign_id,character_id,asset_id,source) VALUES($1,$2,$3,$4,'uploaded')", [ownerUserId, scope.campaignId, people[name].id, assetId]);
@@ -102,7 +106,7 @@ integration("portraits as reference photos", () => {
       "SELECT id,status,prompt,reference_photos,attempts FROM image_jobs WHERE campaign_id=$1 ORDER BY created_at", [scope.campaignId])).rows;
     const last = async () => (await jobs()).at(-1)!;
     return {
-      scope, imported, people, turnId, save, link, jobs, last,
+      scope, imported, people, turnId, save, add, link, jobs, last,
       draw: () => generateTurnIllustrationSegments(pool, turnId, { mode: "rebuild" }, providers()),
       again: async () => { await pool.query("UPDATE image_jobs SET next_attempt_at=now() WHERE campaign_id=$1", [scope.campaignId]); },
       planned: async () => (await last()).reference_photos?.people.map((person) => person.name) ?? null,
@@ -298,6 +302,24 @@ integration("portraits as reference photos", () => {
     const f = await story(["Mira"], { referencePhotos: true });
     await f.draw();
     expect((await work(refuse(500))).sent).toEqual([[f.people.Mira.portrait], null]);
+  });
+
+  it("change nothing for a portrait that Nexus makes by itself, which waits behind the passage and is tried again when the provider was not reached", async () => {
+    const f = await story(["Mira"], { referencePhotos: true });
+    await pool.query("UPDATE campaigns SET auto_photo_new_characters=true WHERE id=$1", [f.scope.campaignId]);
+    await f.add("Berta");
+    expect(await f.jobs()).toMatchObject([{ status: "queued", reference_photos: null }]);
+    await f.draw();
+    const [portrait, passage] = (await f.jobs()).map((job) => job.id);
+    const first = await work(refuse(400));
+    expect(first.requests.map((request) => request.jobId)).toEqual([passage, passage]);
+    expect(first.sent).toEqual([[f.people.Mira.portrait], null]);
+    const second = await work(() => { throw new ProviderDestinationNotAllowedError("dns"); });
+    expect(second).toMatchObject({ requests: [{ jobId: portrait }], sent: [null], asked: [] });
+    expect(Object.keys(second.requests[0]!)).not.toContain("referencePhotos");
+    expect(await f.jobs()).toMatchObject([{ status: "queued", reference_photos: null }, { status: "completed", reference_photos: { outcome: "refused" } }]);
+    await f.again();
+    await expect(work()).resolves.toMatchObject({ requests: [{ jobId: portrait }], sent: [null] });
   });
 
   it("stay here when the campaign switches them off before the job is sent", async () => {
