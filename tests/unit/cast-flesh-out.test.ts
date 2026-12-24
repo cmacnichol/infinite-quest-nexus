@@ -1,17 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { characterProfileSchema } from "../../packages/contracts/src/index.js";
-import { checkFleshOutProposal, fleshOutEligiblePaths } from "../../packages/domain/src/cast-flesh-out.js";
+import { checkFleshOutProposal, fleshOutEligiblePaths, fleshOutMissingPaths } from "../../packages/domain/src/cast-flesh-out.js";
 
 const profile = (value: object = {}) => characterProfileSchema.parse(value);
 const world = (campaignProfile: object = {}, tracked = {}) => ({ origin: { kind: "starting_cast", worldCharacterId: "w", worldVersionId: "v" }, campaignProfile: profile(campaignProfile), profile: tracked }) as never;
 const person = (kind: string, tracked = {}) => ({ origin: { kind, selectedCharacterId: null }, profile: tracked }) as never;
-const NEVER = ["name", "identity.aliases", "story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description", "unclassifiedNotes"];
+const NEVER = ["name", "identity.aliases", "state.location", "state.condition", "state.status", "appearance.description", "unclassifiedNotes"];
 
 describe("which fields Flesh out offers", () => {
-  it.each([["Starting", person("protagonist"), profile()], ["world", world(), null], ["Discovered", person("discovered"), null], ["Added", person("manual"), null]])("never offers a name, a goal, the situation or notes of a %s Character", (_name, who, starting) => {
+  it.each([["Starting", person("protagonist"), profile()], ["world", world(), null], ["Discovered", person("discovered"), null], ["Added", person("manual"), null]])("never offers a name, where they are, their condition or notes of a %s Character", (_name, who, starting) => {
     const paths = fleshOutEligiblePaths(who, starting);
     expect(paths).toContain("story.role"); expect(paths).toContain("appearance.eyes");
     for (const path of NEVER) expect(paths).not.toContain(path);
+  });
+  it("offers goals to everyone, and the current clothing to a character that has no usual clothing", () => {
+    expect(fleshOutEligiblePaths(person("protagonist"), profile())).toEqual(expect.arrayContaining(["story.goals", "appearance.clothing"])); expect(fleshOutEligiblePaths(person("protagonist"), profile())).not.toContain("state.clothing");
+    expect(fleshOutEligiblePaths(world(), null)).toEqual(expect.arrayContaining(["story.goals", "appearance.clothing"])); expect(fleshOutEligiblePaths(world({ story: { goals: "Win the race" } }), null)).not.toContain("story.goals");
+    expect(fleshOutEligiblePaths(person("manual"), null)).toEqual(expect.arrayContaining(["story.goals", "state.clothing"]));
+  });
+  it("needs a value for every field but goals and the two open-ended ones", () => {
+    const paths = fleshOutEligiblePaths(person("manual"), null);
+    expect(fleshOutMissingPaths(paths, ["story.role"])).toEqual(paths.filter(path => !["story.role", "story.goals", "story.otherGuidance", "appearance.otherVisualDetails"].includes(path)));
+    expect(fleshOutMissingPaths(paths, [])).toEqual(expect.arrayContaining(["story.personality", "story.background", "appearance.eyes", "appearance.hair", "state.clothing"]));
   });
   it("leaves out a field that has a value, in the profile or as a tracked value", () => {
     const filled = { story: { role: "Guard" }, appearance: { distinguishingFeatures: ["A scar"] } };
@@ -41,6 +51,15 @@ describe("whether a proposal may be shown", () => {
     expect(check({ path: "story.goals" })).toMatchObject({ reason: "unavailable" });
     expect(check({ value: "  " })).toMatchObject({ ok: false });
     expect(check({ value: "a".repeat(2001) })).toEqual({ ok: false, reason: "too_long" });
+  });
+  it("keeps a value that has line breaks or speaks of a secret", () => {
+    expect(check({ path: "story.background", value: "Raised at sea.\n\nNow  a secret replacement rower. " })).toEqual({ ok: true, tag: "suggested", value: "Raised at sea. Now a secret replacement rower." });
+    expect(check({ path: "appearance.distinguishingFeatures", value: "A scar\nA limp", hasProfile: true })).toMatchObject({ value: ["A scar", "A limp"] });
+  });
+  it("takes goals and clothing as suggestions only, and as short as a turn sends them", () => {
+    const goals = (value: string, evidence: { quote: string }[] = []) => check({ path: "story.goals", eligiblePaths: ["story.goals"], value, evidence });
+    expect(goals("To win the race.")).toMatchObject({ tag: "suggested" }); expect(goals("a".repeat(601))).toEqual({ ok: false, reason: "too_long" });
+    expect(goals("To win the race.", [{ quote: "Mara wants to win the race." }])).toEqual({ ok: false, reason: "unsupported" });
   });
   it("drops hidden reasoning", () => { expect(check({ value: "blue <think>canary</think>" })).toEqual({ ok: false, reason: "unsafe" }); });
   it("stores distinguishing features the way the character does", () => {

@@ -272,7 +272,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
       }
       if (action === "flesh-out-preview") {
         fleshOutPreviewRequestSchema.parse(request.postDataJSON());
-        return reply(route, fleshOutPreviewResponseSchema, { boundary, castRevision, characterRevision: characters[id!].revision, profileRevision: null, proposals: tobin, omitted: [] });
+        return reply(route, fleshOutPreviewResponseSchema, { boundary, castRevision, characterRevision: characters[id!].revision, profileRevision: null, proposals: tobin, omitted: [{ path: "appearance.hair", reason: "not_proposed" }] });
       }
       const body = request.postDataJSON(), refused = refusal(body, characters[id!]);
       if (refused) return refuse(route, refused);

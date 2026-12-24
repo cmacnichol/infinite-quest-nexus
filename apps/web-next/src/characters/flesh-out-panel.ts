@@ -1,27 +1,29 @@
-import { joinCastFeatures, type CastDraftEvidenceFence, type FleshOutPath, type FleshOutProposal } from "@infinite-quest/contracts";
+import { fleshOutPathSchema, joinCastFeatures, type CastDraftEvidenceFence, type FleshOutPath, type FleshOutProposal } from "@infinite-quest/contracts";
 import { createFieldInput, fieldInputError, fieldInputText, readFieldInput, type FieldLimit } from "./sheet-field-parts.js";
 import { createButton, createCheckbox, createField, type ButtonKind } from "../ui/controls.js";
 
 export type FleshOutChoice = { path: FleshOutPath; value: string | string[]; fence: CastDraftEvidenceFence | null };
+/** What one request returned. `omitted` names the fields that got no usable value. */
+export type FleshOutAnswer = { proposals: readonly FleshOutProposal[]; omitted: readonly { path: string }[] };
 /** Proposals an automatic run left for review. The panel shows them instead of asking for new ones. */
 export type FleshOutJobProposals = { jobId: string; proposals: readonly FleshOutProposal[] };
 type Row = { path: FleshOutPath; proposal: FleshOutProposal; text: string; ticked: boolean };
 
 /**
- * The Flesh out panel. Every proposal is its own choice: a checkbox, its tag, an editable value, and the quote of a story value.
- * Nothing is written until the player saves the ticked ones.
+ * The Flesh out panel. It asks for a value for every blank field. Every proposal is its own choice: a checkbox, its tag, an editable
+ * value, and the quote of a story value. All of them start ticked, and nothing is written until the player saves the ticked ones.
  */
 export function createFleshOutPanel(doc: Document, options: {
   /** The field's value on the page now; a proposal for a filled field cannot be chosen. */
   value(path: string): string; label(path: string): string; limit(path: string): FieldLimit;
-  locked(): boolean; /** The reason shown for a lock; it goes away with the lock. */ lockedNote: string; suggest(direction: string): Promise<readonly FleshOutProposal[]>;
+  locked(): boolean; /** The reason shown for a lock; it goes away with the lock. */ lockedNote: string; suggest(direction: string): Promise<FleshOutAnswer>;
   /** Each resolves to null when saved, or to why it was not. */
   save(choices: FleshOutChoice[], jobId: string | null): Promise<string | null>; dismiss(jobId: string): Promise<string | null>;
   /** The finished automatic run of this character, if one waits. */
   job(): FleshOutJobProposals | null;
   openTurn(turn: number): void; explain(error: unknown): string;
 }) {
-  let rows: Row[] = [], jobId: string | null = null, direction = "", note = "", busy = false, failed = false;
+  let rows: Row[] = [], empty: string[] = [], jobId: string | null = null, direction = "", note = "", busy = false, failed = false;
   let question: { promise: Promise<boolean>; resolve(discard: boolean): void } | null = null;
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", name = "") => { const node = doc.createElement(tag); node.textContent = text; if (name) node.className = name; return node; };
   const button = (text: string, action: () => void, disabled = false, kind: ButtonKind = "secondary") => createButton(doc, text, { onClick: action, disabled, kind });
@@ -30,17 +32,16 @@ export function createFleshOutPanel(doc: Document, options: {
   action.setAttribute("aria-expanded", "false"); action.setAttribute("aria-controls", region.id);
 
   const filled = (row: Row) => options.value(row.path).trim().length > 0;
-  const startsTicked = (proposal: FleshOutProposal) => proposal.tag === "story";
   const changed = (row: Row) => row.text !== fieldInputText(row.proposal.value);
   /** A choice or a text the player made here and has not saved. */
-  const dirty = () => !region.hidden && rows.some(row => !filled(row) && (changed(row) || row.ticked !== startsTicked(row.proposal)));
+  const dirty = () => !region.hidden && rows.some(row => !filled(row) && (changed(row) || !row.ticked));
   const chosen = () => rows.filter(row => row.ticked && !filled(row));
-  function propose(proposals: readonly FleshOutProposal[]) { rows = proposals.map(proposal => ({ path: proposal.path, proposal, text: fieldInputText(proposal.value), ticked: startsTicked(proposal) })); }
+  function propose(proposals: readonly FleshOutProposal[]) { rows = proposals.map(proposal => ({ path: proposal.path, proposal, text: fieldInputText(proposal.value), ticked: true })); }
   function setOpen(open: boolean) { region.hidden = !open; action.setAttribute("aria-expanded", String(open)); render(); }
   /** Opens under the page header; focus follows it so a narrow screen shows it. */
   function show() {
     const job = rows.length && !jobId ? null : options.job();
-    if (job && job.jobId !== jobId) { jobId = job.jobId; propose(job.proposals); note = ""; }
+    if (job && job.jobId !== jobId) { jobId = job.jobId; propose(job.proposals); empty = []; note = ""; }
     setOpen(true); region.tabIndex = -1; region.focus();
   }
   function confirmLeave(): Promise<boolean> {
@@ -63,10 +64,13 @@ export function createFleshOutPanel(doc: Document, options: {
   }
   async function suggest() {
     if (!await confirmLeave()) return;
-    await run("Reading the character, the story and the world…", async () => {
-      const proposals = await options.suggest(direction.trim());
+    await run("Writing the blank fields from the character, the story and the world…", async () => {
+      const { proposals, omitted } = await options.suggest(direction.trim());
       propose(proposals);
-      note = proposals.length ? "Choose what to keep. Nothing is saved yet." : "There is nothing to suggest. Every field that Flesh out can fill has a value, or no suggestion fitted.";
+      // The model can also name a field that does not exist. The page only lists the character's own blank fields.
+      empty = [...new Set(omitted.map(({ path }) => path))].filter(path => fleshOutPathSchema.safeParse(path).success && !options.value(path).trim() && !proposals.some(item => item.path === path));
+      note = proposals.length ? "Check the values and clear what you do not want. Nothing is saved yet."
+        : empty.length ? "No value could be used. Try again." : "There is nothing to fill in. Every field that Flesh out can fill has a value.";
     });
   }
   async function save() {
@@ -84,7 +88,7 @@ export function createFleshOutPanel(doc: Document, options: {
     await run("Saving…", async () => {
       const problem = await options.save(choices, jobId);
       if (problem) { note = problem; return; }
-      rows = []; jobId = null; note = "";
+      rows = []; empty = []; jobId = null; note = "";
       region.hidden = true; action.setAttribute("aria-expanded", "false");
     });
     if (region.hidden) action.focus();
@@ -113,15 +117,19 @@ export function createFleshOutPanel(doc: Document, options: {
     if (region.hidden) return;
     if (note === options.lockedNote && !options.locked()) note = "";
     const off = busy || options.locked() || question !== null;
-    region.append(el("h2", "Flesh out"), el("p", jobId ? "These suggestions were made when the character was added." : "Suggests values for blank fields, from the story and the world. Makes one provider call, and sometimes one more to repair the answer."));
+    region.append(el("h2", "Flesh out"), el("p", jobId ? "These suggestions were made when the character was added. Save or dismiss them, and then Flesh out can fill the fields that are still blank." : "Fills in every blank field, such as personality and appearance, from what is known about the character, the story and the world. What is already filled in stays as it is. Makes one provider call, and one more if fields are missing."));
     if (!jobId) {
       const input = createField(doc, "Direction (optional)", { rows: 2, value: direction, maxLength: 2000, disabled: off }); input.id = "flesh-out-direction";
       input.addEventListener("input", () => { direction = input.value; });
-      region.append(input, button(failed ? "Try again" : rows.length ? "Suggest again" : "Suggest details", () => { void suggest(); }, off, rows.length ? "secondary" : "primary"));
+      region.append(input, button(failed ? "Try again" : rows.length ? "Generate again" : "Generate complete character", () => { void suggest(); }, off, rows.length ? "secondary" : "primary"));
     }
     const status = el("p", note); status.setAttribute("role", "status"); region.append(status);
     const controls = el("div", "", "flesh-out-actions"), saving = button("Save selected", () => { void save(); }, false, "primary");
-    const sync = () => { saving.disabled = off || !chosen().length; }; sync();
+    const open = rows.filter(row => !filled(row)), all = button("", () => { const ticked = !chosen().length; for (const row of open) row.ticked = ticked; render(); region.querySelector<HTMLElement>("[data-flesh-out-all]")?.focus(); }, off);
+    all.dataset.fleshOutAll = "";
+    const sync = () => { saving.disabled = off || !chosen().length; all.textContent = chosen().length ? "Clear all" : "Select all"; }; sync();
+    if (empty.length) { const missing = el("p", `Still empty: ${empty.map(options.label).join(", ")}. ${rows.length ? "Save the values below and generate again to fill these fields too." : ""}`.trim(), "flesh-out-missing"); region.append(missing); }
+    if (open.length > 1) region.append(all);
     rows.forEach((row, index) => region.append(renderRow(row, index, sync)));
     if (rows.length) controls.append(saving);
     if (jobId) controls.append(button("Dismiss suggestions", () => { void dismiss(); }, off));

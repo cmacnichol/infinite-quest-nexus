@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { characterProfileSchema } from "../../packages/contracts/src/index.js";
 import { CampaignCastError } from "../../packages/application/src/campaign-cast/ports.js";
 import { createCastFleshOut, createCastFleshOutWorker, parseCastFleshOutAnswer } from "../../services/runtime/src/cast-flesh-out.js";
+import { fleshOutEligiblePaths, fleshOutMissingPaths } from "../../packages/domain/src/cast-flesh-out.js";
 import { logger } from "../../packages/logger/src/index.js";
 
 const ownerUserId = "11111111-1111-4111-8111-111111111111", campaignId = "22222222-2222-4222-8222-222222222222", id = "33333333-3333-4333-8333-333333333333", evidenceId = "44444444-4444-4444-8444-444444444444";
@@ -11,7 +12,9 @@ const quote = "Mara has blue eyes.";
 const evidence = { evidenceId, characterId: id, turnId: "55555555-5555-4555-8555-555555555555", turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", start: 0, end: quote.length, quote };
 const character = { id, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, revision: 4, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 1 };
 const result = (content: unknown) => ({ content: JSON.stringify(content), responseId: "x", finishReason: "stop", outputLimited: false, modelInstanceId: "m", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCost: null, rawMetadata: {} });
-const contextOf = (extra: Record<string, unknown> = {}) => ({ character, boundary, castRevision: 1, evidence: [evidence], observedPaths: [], starting: null, textProviderProfileId: id, worldContent: { world: {} }, storyStyle: "", latestScene: "", ...extra });
+/** Leaves the character only these blank fields, so an answer with them is complete. */
+const blank = (...paths: string[]) => ({ observedPaths: fleshOutEligiblePaths(character as never, null).filter(path => !paths.includes(path)) });
+const contextOf = (extra: Record<string, unknown> = {}) => ({ character, boundary, castRevision: 1, evidence: [evidence], observedPaths: [], starting: null, textProviderProfileId: id, worldContent: { world: {} }, storyStyle: "", latestScene: "", you: { world: "Iven", latestScene: "Mara" }, ...extra });
 function setup(proposals: unknown, extra: Record<string, unknown> = {}, contextWindowTokens = Number.POSITIVE_INFINITY) {
   const execute = vi.fn().mockResolvedValue(result({ proposals }));
   const repository = { draftPreviewContext: vi.fn().mockResolvedValue(contextOf(extra)) };
@@ -21,18 +24,19 @@ function setup(proposals: unknown, extra: Record<string, unknown> = {}, contextW
 
 describe("Flesh out preview", () => {
   it("tags each proposal on the server", async () => {
-    const view = setup([{ path: "appearance.eyes", value: "blue eyes", evidenceIds: [evidenceId] }, { path: "story.personality", value: "Patient with strangers.", evidenceIds: [] }]);
+    const view = setup([{ path: "appearance.eyes", value: "blue eyes", evidenceIds: [evidenceId] }, { path: "story.personality", value: "Patient with strangers.", evidenceIds: [] }], blank("appearance.eyes", "story.personality"));
     expect(await view.service.preview(scope, id, request)).toEqual({ boundary, castRevision: 1, characterRevision: 4, profileRevision: null, omitted: [], proposals: [
       { path: "appearance.eyes", value: "blue eyes", tag: "story", evidence: [evidence] }, { path: "story.personality", value: "Patient with strangers.", tag: "suggested", evidence: [] }] });
     expect(view.providers.resolution.resolveDirect).toHaveBeenCalledWith({ ownerUserId, providerRole: "text", selectedProviderProfileId: id });
   });
   it("drops a story proposal whose quote does not support it, and an unknown citation", async () => {
-    const { proposals, omitted } = await setup([{ path: "appearance.eyes", value: "green eyes", evidenceIds: [evidenceId] }, { path: "story.role", value: "guard", evidenceIds: ["66666666-6666-4666-8666-666666666666"] }]).service.preview(scope, id, request);
+    const { proposals, omitted } = await setup([{ path: "appearance.eyes", value: "green eyes", evidenceIds: [evidenceId] }, { path: "story.role", value: "guard", evidenceIds: ["66666666-6666-4666-8666-666666666666"] }], blank("appearance.eyes", "story.role")).service.preview(scope, id, request);
     expect(proposals).toEqual([]); expect(omitted).toEqual([{ path: "appearance.eyes", reason: "unsupported" }, { path: "story.role", reason: "unsupported" }]);
   });
   it("keeps the first of two proposals for one field", async () => {
-    const { proposals, omitted } = await setup([{ path: "story.role", value: "Guard", evidenceIds: [] }, { path: "story.role", value: "Thief", evidenceIds: [] }]).service.preview(scope, id, request);
-    expect(proposals.map(item => item.value)).toEqual(["Guard"]); expect(omitted).toEqual([{ path: "story.role", reason: "unavailable" }]);
+    const { proposals, omitted } = await setup([{ path: "story.role", value: "Guard", evidenceIds: [] }, { path: "story.role", value: "Thief", evidenceIds: [] }], blank("story.role")).service.preview(scope, id, request);
+    // The field has a value, so nothing is reported as left empty.
+    expect(proposals.map(item => item.value)).toEqual(["Guard"]); expect(omitted).toEqual([]);
   });
   it("asks the provider about a character with no evidence, and not about one with no blank field", async () => {
     const bare = setup([{ path: "story.role", value: "Guard", evidenceIds: [] }], { evidence: [] });
@@ -50,6 +54,10 @@ describe("Flesh out preview", () => {
     for (const part of ["Campaign guide", "A sailor.", "An island.", "Quiet", "Mystery", "Close and slow.", "The ferry lands.", "Older than they look", quote]) expect(text).toContain(part);
     expect(text).not.toMatch(/canary|Old guide|Grit/);
   });
+  it("says whom the world and the scene call you", async () => {
+    const view = setup([]); await view.service.preview(scope, id, request); expect(view.sent()).toMatchObject({ name: "Mara", you: { world: "Iven", latestScene: "Mara" } });
+    const nobody = setup([], { you: { world: null, latestScene: null } }); await nobody.service.preview(scope, id, request); expect(nobody.sent().you).toEqual({});
+  });
   it("cuts the scene first when the model is small", async () => {
     const view = setup([], { latestScene: "The ferry lands. ".repeat(300), storyStyle: "Close and slow." }, 2800);
     await view.service.preview(scope, id, request);
@@ -64,34 +72,79 @@ describe("Flesh out preview", () => {
     const view = setup([]); view.repository.draftPreviewContext.mockResolvedValueOnce(contextOf()).mockRejectedValueOnce(new CampaignCastError("cast_revision_conflict"));
     await expect(view.service.preview(scope, id, request)).rejects.toMatchObject({ code: "cast_draft_evidence_changed" });
   });
-  it("rejects a malformed answer whole, after one repair that does not repeat it", async () => {
+  it("asks once more for the fields an answer left empty, and keeps what it already had", async () => {
+    const view = setup([], { ...blank("story.role", "story.personality", "appearance.eyes", "story.goals"), evidence: [] });
+    view.execute.mockReset().mockResolvedValueOnce(result({ proposals: [{ path: "story.role", value: "Guard", evidenceIds: [] }] }))
+      .mockResolvedValueOnce(result({ proposals: [{ path: "story.role", value: "Thief", evidenceIds: [] }, { path: "story.personality", value: "Patient.", evidenceIds: [] }] }));
+    const { proposals, omitted } = await view.service.preview(scope, id, request);
+    expect(proposals.map(({ path, value }) => [path, value])).toEqual([["story.role", "Guard"], ["story.personality", "Patient."]]);
+    expect(omitted).toEqual([{ path: "appearance.eyes", reason: "not_proposed" }]); expect(view.execute).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(view.execute.mock.calls[1]![0].recoveryInput)).toEqual({ missingPaths: ["story.personality", "appearance.eyes"], accepted: { "story.role": "Guard" } });
+  });
+  it("keeps the first answer when the second cannot be read", async () => {
+    const view = setup([], blank("story.role", "story.personality"));
+    view.execute.mockReset().mockResolvedValueOnce(result({ proposals: [{ path: "story.role", value: "Guard", evidenceIds: [] }] })).mockResolvedValueOnce({ ...result(null), content: "I cannot." });
+    expect(await view.service.preview(scope, id, request)).toMatchObject({ proposals: [{ path: "story.role", value: "Guard" }], omitted: [{ path: "story.personality", reason: "not_proposed" }] });
+  });
+  it("takes a second answer that leaves fields empty when the first could not be read", async () => {
+    const view = setup([], blank("story.role", "story.personality"));
+    view.execute.mockReset().mockResolvedValueOnce({ ...result(null), content: "I cannot." }).mockResolvedValueOnce(result({ proposals: [{ path: "story.role", value: "Guard" }] }));
+    expect(await view.service.preview(scope, id, request)).toMatchObject({ proposals: [{ path: "story.role", value: "Guard" }], omitted: [{ path: "story.personality", reason: "not_proposed" }] });
+    expect(view.execute).toHaveBeenCalledTimes(2);
+  });
+  it("asks again for a value whose citation is wrong, and takes the new value as a suggestion", async () => {
+    const view = setup([], blank("appearance.eyes"));
+    view.execute.mockReset().mockResolvedValueOnce(result({ proposals: [{ path: "appearance.eyes", value: "green eyes", evidenceIds: [evidenceId] }] }))
+      .mockResolvedValueOnce(result({ proposals: [{ path: "appearance.eyes", value: "grey", evidenceIds: [] }] }));
+    expect(await view.service.preview(scope, id, request)).toMatchObject({ proposals: [{ path: "appearance.eyes", value: "grey", tag: "suggested" }], omitted: [] });
+  });
+  it.each([["no citation list", {}], ["a part of the input as a citation", { evidenceIds: ["latestScene", "current.appearance.eyes"] }], ["an object as a citation", { evidenceIds: [{ quote }] }], ["an extra key", { evidenceIds: [], tag: "suggested" }]])("reads a complete answer in which every value has %s in one request", async (_name, extra) => {
+    const paths = fleshOutMissingPaths(fleshOutEligiblePaths(character as never, null), []);
+    const view = setup(paths.map(path => ({ path, value: path === "identity.pronouns" ? "she/her" : "Plain", ...extra })), { evidence: [] });
+    const { proposals, omitted } = await view.service.preview(scope, id, request);
+    expect(proposals.map(({ path }) => path)).toEqual(paths); expect(proposals.every(({ tag }) => tag === "suggested")).toBe(true); expect(omitted).toEqual([]); expect(view.execute).toHaveBeenCalledTimes(1);
+  });
+  it("lets one value that cannot be used cost only its own field", async () => {
+    const view = setup([{ path: "story.role", value: "Guard", evidenceIds: [] }, { path: "story.personality", value: "", evidenceIds: [] }, { path: "appearance.apparentAge", value: 17, evidenceIds: [] }, { path: "appearance.eyes", value: { color: "grey" }, evidenceIds: [] }, "note"],
+      blank("story.role", "story.personality", "appearance.apparentAge", "appearance.eyes"));
+    const { proposals, omitted } = await view.service.preview(scope, id, request);
+    expect(proposals.map(({ path, value }) => [path, value])).toEqual([["story.role", "Guard"], ["appearance.apparentAge", "17"]]);
+    expect(omitted.map(({ path }) => path).sort()).toEqual(["appearance.eyes", "story.personality"]);
+  });
+  it("sends the text of an import that is longer than a field holds", async () => {
+    const tail = "She keeps a brass compass from the harbour.", profile = characterProfileSchema.parse({ story: { background: `${"She rows. ".repeat(80)}\n${tail}` }, unclassifiedNotes: "Hair: copper.\nDiscipline: 14" });
+    const view = setup([], { character: { ...character, origin: { kind: "starting_cast" }, campaignProfile: profile } });
+    await view.service.preview(scope, id, request); const sent = view.sent();
+    expect(sent.authored["story.background"].length).toBeLessThanOrEqual(600); expect(sent.notes).toContain(tail); expect(JSON.stringify(sent)).toContain("Hair: copper."); expect(sent.eligiblePaths).toContain("appearance.hair");
+  });
+  it("rejects an answer without any usable value, after one repair that does not repeat it", async () => {
     const view = setup([]);
-    view.execute.mockReset().mockResolvedValue(result({ proposals: [{ path: "story.role", value: 12, evidenceIds: [] }], secret: "<think>private canary</think>" }));
+    view.execute.mockReset().mockResolvedValue(result({ proposals: [{ path: "story.role", value: null, evidenceIds: [] }], secret: "<think>private canary</think>" }));
     await expect(view.service.preview(scope, id, request)).rejects.toMatchObject({ code: "cast_discovery_unavailable" });
     expect(view.execute).toHaveBeenCalledTimes(2); expect(JSON.stringify(view.execute.mock.calls[1])).not.toContain("private canary");
   });
   it("shows the model the layout it has to answer in", async () => {
     const view = setup([]); await view.service.preview(scope, id, request);
-    const prompt = (view.execute.mock.calls[0]![0] as { systemPrompt: string }).systemPrompt, layout = /\{"proposals":.*\}\]\}/u.exec(prompt)![0];
+    const prompt = (view.execute.mock.calls[0]![0] as { systemPrompt: string }).systemPrompt, layout = /\{"proposals":.*?\}\]\}/u.exec(prompt)![0];
     expect(parseCastFleshOutAnswer(layout)).toEqual({ proposals: [{ path: "story.role", value: "...", evidenceIds: [] }] });
   });
   it("reads an answer that uses the path as the key, and checks its values as usual", async () => {
-    const view = setup([]);
+    const view = setup([], blank("appearance.eyes", "story.personality", "story.goals"));
     view.execute.mockReset().mockResolvedValue(result({ "appearance.eyes": { value: "blue eyes", evidenceIds: [evidenceId] }, "story.personality": { value: "Patient with strangers." },
-      "appearance.hair": { value: "red hair", evidenceIds: [evidenceId] }, "secret.field": { value: "x" } }));
+      "story.goals": { value: "To rest.", evidenceIds: [evidenceId] }, "secret.field": { value: "x" } }));
     const { proposals, omitted } = await view.service.preview(scope, id, request);
     expect(proposals).toEqual([{ path: "appearance.eyes", value: "blue eyes", tag: "story", evidence: [evidence] }, { path: "story.personality", value: "Patient with strangers.", tag: "suggested", evidence: [] }]);
-    expect(omitted).toEqual([{ path: "appearance.hair", reason: "unsupported" }, { path: "secret.field", reason: "unavailable" }]);
+    expect(omitted).toEqual([{ path: "story.goals", reason: "unsupported" }, { path: "secret.field", reason: "unavailable" }]);
     expect(view.execute).toHaveBeenCalledTimes(1);
   });
-  it.each([["nothing", {}], ["bare texts", { "story.role": "Guard" }], ["another shape", { "story.role": { value: "Guard", note: "x" } }], ["a wrong citation", { "story.role": { value: "Guard", evidenceIds: ["p1"] } }],
+  it.each([["nothing", {}], ["bare texts", { "story.role": "Guard" }], ["another shape", { "story.role": { text: "Guard" } }], ["a list without any usable value", { proposals: [{ path: "story.role" }, "story.eyes"] }],
     ["more fields than there are", Object.fromEntries(Array.from({ length: 31 }, (_, index) => [`story.${index}`, { value: "x" }]))]])("still refuses %s", (_name, answer) => {
     expect(() => parseCastFleshOutAnswer(JSON.stringify(answer))).toThrow();
   });
   it("logs which rule and field an automatic answer broke, without its text", async () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never);
     try {
-      for (const [content, issues] of [[JSON.stringify({ proposals: [{ path: "story.role", value: 12, evidenceIds: ["private canary"] }], "private canary": 1 }), ["invalid_type proposals[].value", "invalid_format proposals[].evidenceIds[]", "unrecognized_keys answer"]],
+      for (const [content, issues] of [[JSON.stringify({ proposals: [{ path: "story.role", value: { "private canary": 1 }, evidenceIds: ["private canary"] }], "private canary": 1 }), ["invalid_union proposals[].value"]],
         ["I cannot help with the private canary.", ["not_json"]]] as const) {
         const view = setup([]); view.execute.mockReset().mockResolvedValue({ ...result(null), content });
         const jobs = { claim: vi.fn().mockResolvedValue({ id, scope, context: contextOf() }), markDispatched: vi.fn().mockResolvedValue(true), renew: vi.fn().mockResolvedValue(undefined), fail: vi.fn(), complete: vi.fn() };
@@ -102,16 +155,26 @@ describe("Flesh out preview", () => {
       expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
     } finally { warn.mockRestore(); }
   });
+  it("stores what an automatic answer got right, in its one request", async () => {
+    const view = setup([{ path: "story.role", value: "Guard", evidenceIds: ["latestScene"] }, { path: "story.personality", value: "Patient." }, { path: "appearance.eyes", value: "" }]);
+    const jobs = { claim: vi.fn().mockResolvedValue({ id, scope, context: contextOf() }), markDispatched: vi.fn().mockResolvedValue(true), renew: vi.fn().mockResolvedValue(undefined), fail: vi.fn(), complete: vi.fn() };
+    expect(await createCastFleshOutWorker(jobs as never, view.providers as never).runNext("worker")).toBe(true);
+    expect(jobs.complete).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ path: "story.role", tag: "suggested" }), expect.objectContaining({ path: "story.personality", tag: "suggested" })]);
+    expect(jobs.fail).not.toHaveBeenCalled(); expect(view.execute).toHaveBeenCalledTimes(1);
+  });
   it("allows the Starting Character and names its profile revision", async () => {
     const starting = { revision: 7, profile: characterProfileSchema.parse({ story: { role: "Scout" } }) };
     const view = setup([{ path: "story.role", value: "Guard", evidenceIds: [] }, { path: "appearance.distinguishingFeatures", value: "A scar; a limp", evidenceIds: [] }], { character: { ...character, origin: { kind: "protagonist", selectedCharacterId: null } }, starting });
-    expect(await view.service.preview(scope, id, request)).toMatchObject({ profileRevision: 7, proposals: [{ path: "appearance.distinguishingFeatures", value: ["A scar", "a limp"], tag: "suggested" }], omitted: [{ path: "story.role", reason: "unavailable" }] });
+    expect(await view.service.preview(scope, id, request)).toMatchObject({ profileRevision: 7, proposals: [{ path: "appearance.distinguishingFeatures", value: ["A scar", "a limp"], tag: "suggested" }], omitted: expect.arrayContaining([{ path: "story.role", reason: "unavailable" }, { path: "story.personality", reason: "not_proposed" }]) });
     await expect(view.service.draftPreview(scope, id, { ...request, expectedCharacterRevision: 4 })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
   });
   it("answers an older client with story values only, in the old shape", async () => {
     const proposals = [{ path: "appearance.eyes", value: "blue eyes", evidenceIds: [evidenceId] }, { path: "story.personality", value: "Patient.", evidenceIds: [] }];
-    expect(await setup(proposals).service.draftPreview(scope, id, { ...request, expectedCharacterRevision: 4 })).toEqual({ boundary, characterRevision: 4, evidence: [evidence], omitted: [],
+    const older = setup(proposals);
+    expect(await older.service.draftPreview(scope, id, { ...request, expectedCharacterRevision: 4 })).toEqual({ boundary, characterRevision: 4, evidence: [evidence], omitted: [],
       proposals: [{ path: "appearance.eyes", value: "blue eyes", evidenceIds: [evidenceId], draftEvidenceFence: { path: "appearance.eyes", value: "blue eyes", evidence: [evidence] } }] });
+    // It shows no suggestions, so the fields without a story value are not asked for again.
+    expect(older.execute).toHaveBeenCalledTimes(1);
     const bare = setup(proposals, { evidence: [] });
     expect((await bare.service.draftPreview(scope, id, { ...request, expectedCharacterRevision: 4 })).proposals).toEqual([]); expect(bare.execute).not.toHaveBeenCalled();
   });

@@ -5,6 +5,7 @@ import {
   mechanicsLanguageMatches,
   removeProviderSecrets,
   stableStringify,
+  stripCredentialLeakage,
   stripMechanicsLeakage
 } from "../../packages/domain/src/text.js";
 
@@ -64,6 +65,16 @@ describe("fiction-safe text handling", () => {
     expect(mechanicsLanguageMatches("She rolls a 17 and opens the lock.")).toEqual([
       { category: "dice", text: "rolls a 17", index: 4 }
     ]);
+  });
+
+  it("keeps fiction that uses the words secret, token or password", () => {
+    for (const text of ["A shy rower who serves as the crew's secret replacement.", "She found a secret passage behind the wall.", "He keeps the password somewhere safe.",
+      "A token gratitude.", "Her authorization expired.", "They run a secret organization.", "A secret half-brother from the coast"]) expect(stripCredentialLeakage(text), text).toBe(text);
+  });
+
+  it("removes a credential that follows such a word", () => {
+    for (const text of ["password hunter2024", "secret abcDEFghi", "token ghp_abcdefgh", "secret=swordfish", "password: swordfish", "authorization bearer swordfish", "api key swordfish",
+      "access token swordfish", "token abcdefghijklmnopqrstuvwxyz", "secret ABCdefgh", "password Swordfish", "credential swordfisH"]) expect(stripCredentialLeakage(`Before ${text} after`), text).toBe("Before  after");
   });
 
   it("removes provider credentials while retaining memory settings", () => {

@@ -160,11 +160,16 @@ export function removeProviderSecrets(settings: Record<string, unknown> | undefi
   return Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, secretKeys.has(key) ? "" : value]));
 }
 
+/** A word such as "replacement" is fiction after "secret". A credential has a digit, a symbol or letters in mixed case, in any order. */
+const looksLikeCredential = (value: string) => { const text = value.replace(/[.:-]+$/u, ""); return /[\d_/+=:]/u.test(text) || /[a-z]/u.test(text) && /[A-Z]/u.test(text) || text.length >= 24; };
+
 /** Removes explicit credential/config assignments from otherwise fictional text. */
 export function stripCredentialLeakage(value: string): string {
   return value
     .replace(/https?:\/\/[^\s?]+\?[^\s]*(?:api[_-]?key|token|secret|password|credential|authorization)=[^\s&#]+[^\s]*/giu, "")
-    .replace(/\b(?:api[\s_-]*key|provider[\s_-]*token|access[\s_-]*token|refresh[\s_-]*token|token|secret|password|credential|authorization)\b\s*(?:[:=]\s*|\s+)(?:bearer\s+)?[A-Za-z0-9_./+=:-]{8,}/giu, "")
+    .replace(/\b(?:api[\s_-]*key|provider[\s_-]*token|access[\s_-]*token|refresh[\s_-]*token)\b\s*(?:[:=]\s*|\s+)(?:bearer\s+)?[A-Za-z0-9_./+=:-]{8,}/giu, "")
+    .replace(/\b(?:token|secret|password|credential|authorization)\b(\s*[:=]\s*(?:bearer\s+)?|\s+bearer\s+|\s+)([A-Za-z0-9_./+=:-]{8,})/giu,
+      (match: string, separator: string, found: string) => separator.trim() || looksLikeCredential(found) ? "" : match)
     .replace(/\b(?:bearer\s+|sk-|AKIA)[A-Za-z0-9_./+=:-]{8,}/gu, "")
     .replace(/[ \t]+\n/gu, "\n")
     .replace(/\n{3,}/gu, "\n\n")

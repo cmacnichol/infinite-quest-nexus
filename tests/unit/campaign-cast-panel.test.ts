@@ -584,7 +584,7 @@ describe("legacy cast panel", () => {
     expect(toggle.textContent).toBe("Flesh out"); toggle.click();
     // The region opens right under the page header, not at the end of the dialog.
     expect(dialog.querySelector(".character-page > header")?.nextElementSibling?.className).toContain("cast-flesh-out");
-    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Suggest details")!.click();
+    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Generate complete character")!.click();
     await vi.waitFor(() => expect(dialog.querySelector(".cast-flesh-out")?.querySelector("[data-path='story.role'] input, [data-path='story.role'] textarea")).toBeTruthy());
     expect(fleshOutPreview).toHaveBeenCalledWith("campaign", MARA, { expectedCastRevision: 1, expectedBoundary: boundary });
     expect(edit).not.toHaveBeenCalled();
@@ -626,21 +626,21 @@ describe("legacy cast panel", () => {
       return { ...setup(castApi), resolveFleshOut, setAutomation, edit };
     }
     const open = async (view: ReturnType<typeof waiting>) => { await view.panel.open(MARA); await vi.waitFor(() => expect(view.dialog.querySelector(".character-page")).not.toBeNull()); };
-    const tick = (view: ReturnType<typeof waiting>, path: string) => { const check = view.dialog.querySelector<HTMLInputElement>(`[data-path="${path}"] input[type=checkbox]`)!; check.checked = true; check.dispatchEvent(new view.window.Event("change")); };
+    const clear = (view: ReturnType<typeof waiting>, path: string) => { const check = view.dialog.querySelector<HTMLInputElement>(`[data-path="${path}"] input[type=checkbox]`)!; check.checked = false; check.dispatchEvent(new view.window.Event("change")); };
 
     it("is reviewed from Needs attention and saved in one request", async () => {
       const view = waiting(); await view.panel.open();
       [...view.dialog.querySelectorAll("button")].find(entry => entry.textContent?.startsWith("Needs attention"))!.click();
       await vi.waitFor(() => expect(view.find("Mara · 2 suggestions")).toBeDefined()); view.click("Mara · 2 suggestions");
       await vi.waitFor(() => expect(view.dialog.querySelector(".cast-flesh-out fieldset")).not.toBeNull());
-      expect(view.dialog.querySelector(".cast-flesh-out b")).toBeNull(); expect(view.find("Suggest details")).toBeUndefined();
-      tick(view, "story.role"); view.click("Save selected");
+      expect(view.dialog.querySelector(".cast-flesh-out b")).toBeNull(); expect(view.find("Generate complete character")).toBeUndefined();
+      clear(view, "story.personality"); view.click("Save selected");
       await vi.waitFor(() => expect(view.dialog.textContent).toContain("Saved Role"));
       expect(view.resolveFleshOut.mock.calls).toEqual([["campaign", SERA, expect.objectContaining({ expectedCastRevision: 1, expectedBoundary: boundary, accept: [{ path: "story.role", value: "Ferryman" }] })]]);
       expect(view.edit).not.toHaveBeenCalled(); expect(view.find("Undo")).toBeDefined(); expect(view.find("Flesh out")).toBeDefined(); view.panel.requestClose();
     });
     it("asks about the open section and the suggestions before leaving, and keeps both until each is answered", async () => {
-      const view = waiting(); await open(view); view.click("Review suggestions"); tick(view, "story.personality");
+      const view = waiting(); await open(view); view.click("Review suggestions"); clear(view, "story.personality");
       const fleshOut = () => view.dialog.querySelector(".cast-flesh-out")!, answer = (root: Element, text: string) => [...root.querySelectorAll("button")].find(item => item.textContent === text)!.click();
       view.editSection("Identity"); view.type("identity.pronouns", "she/her");
       view.panel.requestClose(); await view.settle();
@@ -648,7 +648,7 @@ describe("legacy cast panel", () => {
       view.click("Discard changes"); await view.settle();
       expect(fleshOut().textContent).toContain("Discard your choices in Flesh out?"); expect(view.dialog.hasAttribute("open")).toBe(true);
       answer(fleshOut(), "Keep editing"); await view.settle();
-      expect(view.dialog.hasAttribute("open")).toBe(true); expect(view.dialog.querySelector<HTMLInputElement>(".cast-flesh-out [data-path='story.personality'] input[type=checkbox]")!.checked).toBe(true);
+      expect(view.dialog.hasAttribute("open")).toBe(true); expect(view.dialog.querySelector<HTMLInputElement>(".cast-flesh-out [data-path='story.personality'] input[type=checkbox]")!.checked).toBe(false);
       view.panel.requestClose(); await view.settle();
       if (view.find("Discard changes")) { view.click("Discard changes"); await view.settle(); }
       answer(fleshOut(), "Discard"); await view.settle(); expect(view.dialog.hasAttribute("open")).toBe(false);
@@ -688,7 +688,7 @@ describe("legacy cast panel", () => {
     await panel.open(); click("Mara"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
     dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-flesh-out']")!.click();
-    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Suggest details")!.click();
+    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Generate complete character")!.click();
     await vi.waitFor(() => expect(dialog.querySelector(".cast-flesh-out")?.querySelector("[data-path='story.role'] input, [data-path='story.role'] textarea")).toBeTruthy());
     const apply = find("Save selected") as HTMLButtonElement, check = dialog.querySelector<HTMLInputElement>(".cast-flesh-out input[type=checkbox]")!;
     expect(apply.disabled).toBe(false);
@@ -714,7 +714,7 @@ describe("legacy cast panel", () => {
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
     dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-flesh-out']")!.click();
     active = true;
-    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Suggest details")!.click();
+    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Generate complete character")!.click();
     await vi.waitFor(() => expect(dialog.querySelector(".cast-flesh-out")?.textContent).toContain("Finish or resolve the current generation before editing characters."));
     expect(fleshOutPreview).not.toHaveBeenCalled();
     panel.requestClose();
@@ -1171,7 +1171,7 @@ describe("the generation lock on an open page", () => {
     const edit = vi.fn(async () => { throw refusedFor("cast_generation_active"); });
     const view = lockPage({}, undefined, { fleshOutPreview, edit, detail: async () => detailOf(mara, { castEditing: true }) });
     await view.panel.open(MARA); await view.tick(); view.dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-flesh-out']")!.click();
-    [...view.dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Suggest details")!.click(); await view.tick();
+    [...view.dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Generate complete character")!.click(); await view.tick();
     view.click("Save selected"); await view.tick(); expect(edit).toHaveBeenCalledTimes(1);
     const region = () => view.dialog.querySelector(".cast-flesh-out")!.textContent;
     expect(view.locked()).toBe(true); expect(region()).toContain(LOCK); expect(region()).not.toContain("This character changed");

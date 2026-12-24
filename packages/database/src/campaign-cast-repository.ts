@@ -1079,20 +1079,24 @@ async function fleshOutContext(client: DatabaseClient, scope: CastScope, campaig
   if (!character) throw new CampaignCastError("cast_not_found");
   if (character.removed) throw new CampaignCastError("cast_character_removed");
   if (character.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
-  const observations = projected.details.find(item => item.characterId === id)?.observations ?? [];
+  const observations = projected.details.find(item => item.characterId === id)?.observations ?? [], { latestSceneLeaderId, ...source } = await readSceneSource(client, scope);
+  const person = (found: CastCharacter | undefined) => projected.snapshot.characters.find(item => item.id === found?.mergedIntoCharacterId) ?? found;
+  // A turn from before the point of view was recorded was the Starting Character's.
+  const first = projected.snapshot.characters.find(item => item.origin.kind === "protagonist"), leader = projected.snapshot.characters.find(item => item.id === latestSceneLeaderId) ?? first;
   return { character, boundary, castRevision: state.revision, evidence: await collectDraftEvidence(client, scope, boundary, character, observations, projected.retractedObservationIds),
     observedPaths: [...new Set(eligibleDraftObservations(observations, projected.retractedObservationIds).map(item => item.field))],
     starting: character.origin.kind === "protagonist" ? startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot) : null,
-    ...await readSceneSource(client, scope) };
+    you: { world: person(first)?.name ?? null, latestScene: person(leader)?.name ?? null }, ...source };
 }
 /** The campaign's text provider, and what the suggestions may read about the world, the style and the latest scene. */
 async function readSceneSource(client: DatabaseClient, scope: CastScope) {
-  const source = (await client.query<{ text_provider_profile_id: string | null; content: unknown; story_style: string | null; latest_scene: string | null }>(
+  const source = (await client.query<{ text_provider_profile_id: string | null; content: unknown; story_style: string | null; latest_scene: string | null; leader_id: string | null }>(
     `SELECT c.text_provider_profile_id,w.content,
         (SELECT o.content FROM prompt_template_overrides o WHERE o.owner_user_id=c.owner_user_id AND o.prompt_key='story_system' AND (o.campaign_id=c.id OR o.campaign_id IS NULL) ORDER BY o.campaign_id NULLS LAST LIMIT 1) AS story_style,
-        (SELECT n.effective_narration FROM effective_turn_narrations n WHERE n.campaign_id=c.id AND n.owner_user_id=c.owner_user_id AND n.turn_number=c.active_turn_number LIMIT 1) AS latest_scene
+        (SELECT n.effective_narration FROM effective_turn_narrations n WHERE n.campaign_id=c.id AND n.owner_user_id=c.owner_user_id AND n.turn_number=c.active_turn_number LIMIT 1) AS latest_scene,
+        (SELECT t.pov_character_id FROM effective_turn_narrations n JOIN turns t ON t.id=n.turn_id WHERE n.campaign_id=c.id AND n.owner_user_id=c.owner_user_id AND n.turn_number=c.active_turn_number LIMIT 1) AS leader_id
       FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
-  return { textProviderProfileId: source?.text_provider_profile_id ?? null, worldContent: source?.content ?? null, storyStyle: source?.story_style ?? "", latestScene: source?.latest_scene ?? "" };
+  return { textProviderProfileId: source?.text_provider_profile_id ?? null, worldContent: source?.content ?? null, storyStyle: source?.story_style ?? "", latestScene: source?.latest_scene ?? "", latestSceneLeaderId: source?.leader_id ?? null };
 }
 
 async function verifyDraftFences(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State, boundary: CastBoundary,
@@ -1937,7 +1941,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           return result;
         }
         await resolveFleshOutJob(client, jobId);
-        const { observedPaths } = await fleshOutContext(client, scope, campaign, state, person.id), open = fleshOutEligiblePaths(person, null, observedPaths);
+        const { observedPaths } = await fleshOutContext(client, scope, campaign, state, person.id);
+        // The run was made for a character without a profile. One who was linked to a world character since then has one.
+        const open = [...new Set([...fleshOutEligiblePaths(person, null, observedPaths), ...fleshOutEligiblePaths({ ...person, campaignProfile: undefined }, null, observedPaths).filter(isCastUpdatingPath)])];
         const closed = request.accept.filter(({ path }) => !open.includes(path) || !job.proposals.some(item => item.path === path));
         if (closed.length) throw new CampaignCastError("cast_invalid_request", closed.map(({ path }) => ({ path, code: "unavailable" })));
         const textOf = (value: string | string[]) => Array.isArray(value) ? joinCastFeatures(value) : value;
@@ -1948,7 +1954,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         });
         const { accept, ...base } = request, values = Object.fromEntries(accept.map(({ path, value }) => [path, value]));
         const edit = { ...base, expectedCharacterRevision: person.revision, ...(draftEvidenceFences.length ? { draftEvidenceFences } : {}) };
-        return person.campaignProfile ? applyAuthoredProfileEditWithClient(client, scope, person.id, editAuthoredCastProfileSchema.parse({ ...edit, set: values }), options.editingEnabled)
+        // A profile holds the fixed fields. What the story keeps up to date is a State Edit for every character.
+        const only = (updating: boolean) => Object.fromEntries(Object.entries(values).filter(([path]) => isCastUpdatingPath(path) === updating));
+        return person.campaignProfile ? applyAuthoredProfileEditWithClient(client, scope, person.id, editAuthoredCastProfileSchema.parse({ ...edit, set: only(false), setOverrides: only(true) }), options.editingEnabled)
           : writeWithClient(client, scope, person.id, editCastCharacterSchema.parse({ ...edit, setOverrides: values }));
       });
     },

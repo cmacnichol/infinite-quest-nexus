@@ -27,7 +27,7 @@ import { FIELD_SELECTOR, BUTTON_SELECTOR, createButton, createCheckbox, createFi
 
 const fields = SUPPORTING_FIELDS.map(field => [field.path as CastField, field.label] as const);
 const CAST_EDITING_OFF = "Character editing for other Cast members is turned off for this installation.";
-const STALE_EVIDENCE = "The story or this character changed. Suggest details again.";
+const STALE_EVIDENCE = "The story or this character changed. Generate the values again.";
 /** The actions that need the cast lifecycle API and capability. */
 const LIFECYCLE_ACTIONS: readonly string[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge"];
 type List = Awaited<ReturnType<CampaignCastApi["list"]>>;
@@ -1003,7 +1003,7 @@ export function createCastPanel(options: {
         if (problem?.statusCode === 409 && !isGenerationRefusal(error) && stillCurrent()) {
           try { if (await reread(stillCurrent)) page?.update(subject, pageContext()); } catch { /* The next attempt reports the problem. */ }
         }
-        return problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 && !isGenerationRefusal(error) ? "This character changed. Suggest details again." : fallback;
+        return problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 && !isGenerationRefusal(error) ? "This character changed. Generate the values again." : fallback;
       };
       const withoutRun = ({ fleshOut: _answered, ...next }: Detail): Detail => next;
       return createFleshOutPanel(document, {
@@ -1014,7 +1014,7 @@ export function createCastPanel(options: {
         async suggest(direction) {
           if (await readLock()) { pushLock?.(); throw new Error(GENERATION_LOCK); }
           const { revision, boundary } = subject.detail!;
-          try { return (await options.api.fleshOutPreview!(campaign, characterId, { expectedCastRevision: revision, expectedBoundary: boundary, ...(direction ? { direction } : {}) })).proposals; }
+          try { return await options.api.fleshOutPreview!(campaign, characterId, { expectedCastRevision: revision, expectedBoundary: boundary, ...(direction ? { direction } : {}) }); }
           catch (error) { throw new Error(await explain(error, "Suggestions are unavailable. Check the campaign's text provider, then try again.")); }
         },
         job: () => options.api.resolveFleshOut ? (subject.detail as Detail | null)?.fleshOut ?? null : null,
