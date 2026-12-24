@@ -19,7 +19,7 @@ export type AuxiliaryTurnOperation = keyof typeof AUXILIARY_TURN_INVOCATION_KEYS
  * that are already queued: the worker reads this list before each check.
  */
 export const AUXILIARY_TURN_OPERATIONS: readonly AuxiliaryTurnOperation[] = [
-  "scene_coverage_validation", "event_coverage_validation", "story_choice_repair"
+  "rpg_assessment", "event_trigger_before", "event_trigger_after", "scene_coverage_validation", "event_coverage_validation", "story_choice_repair"
 ];
 
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/u);

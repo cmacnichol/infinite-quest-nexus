@@ -29,6 +29,7 @@ import type {
 import {
   PUBLIC_GENERATION_FAILURE_CODE,
   PUBLIC_GENERATION_FAILURE_MESSAGE,
+  eventTriggerDecisionOutputSchema,
   storyTurnOutputSchema,
   type PlayerEventTrigger,
   type StoryTurnOutput
@@ -88,6 +89,7 @@ import {
   buildStoryMemoryUserPrompt,
   buildStoryUserPrompt,
   containsMechanicsLanguage,
+  extractJsonObject,
   extractPartialNarration,
   ContextBudgetError,
   resolveEffectiveContextWindowTokens,
@@ -151,7 +153,7 @@ import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, matches
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
-import { createAuxiliaryTurnChecks } from "./auxiliary-turn-checks.js";
+import { createAuxiliaryTurnChecks, type AuxiliaryTurnChecks } from "./auxiliary-turn-checks.js";
 import type { AuxiliaryTurnOperation } from "../../../packages/contracts/src/auxiliary-text-execution.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
@@ -2140,6 +2142,7 @@ export async function callCampaignTextProvider(
 
 async function evaluateTriggers(
   dependencies: GenerationExecutorDependencies,
+  auxiliary: AuxiliaryTurnChecks,
   provider: GenerationTextProvider,
   phase: "before" | "after",
   context: unknown,
@@ -2149,25 +2152,16 @@ async function evaluateTriggers(
 ): Promise<ActivatedEvent[]> {
   if (!triggers.length) return [];
   const operationPrompt = dependencies.collaborators.promptFromSnapshot(job.prompt_snapshot, "event_trigger");
-  const textExecutionPlan = deriveCampaignTextExecutionPlan(job, operationPrompt);
-  const response = await callCampaignTextProvider(
-    dependencies,
-    provider,
-    job,
-    phase === "before" ? "event_trigger_before" : "event_trigger_after",
-    {
-      systemPrompt: operationPrompt,
-      input: buildEventTriggerPrompt(
-        phase,
-        context,
-        job.action,
-        job.expected_turn_number,
-        triggers,
-        narration
-      )
-    },
-    textExecutionPlan
-  );
+  const operation = phase === "before" ? "event_trigger_before" : "event_trigger_after";
+  const request = { systemPrompt: operationPrompt, input: buildEventTriggerPrompt(phase, context, job.action, job.expected_turn_number, triggers, narration) };
+  const checked = await auxiliary.ask(operation, request, (content) => {
+    const { activated_trigger_ids: ids } = eventTriggerDecisionOutputSchema.parse(extractJsonObject(content));
+    // The story model's answer ignores an unknown event. Here it means that the answer is not reliable.
+    if (ids.some((id) => !triggers.some((trigger) => trigger.id === id))) throw new Error("The answer names an unknown event.");
+    return activatedEventsFromResponse(content, triggers, job.expected_turn_number);
+  });
+  if (checked) return checked;
+  const response = await callCampaignTextProvider(dependencies, provider, job, operation, request, deriveCampaignTextExecutionPlan(job, operationPrompt));
   if (response.outputLimited) throw new Error("The private event evaluation reached its output limit.");
   return activatedEventsFromResponse(response.content, triggers, job.expected_turn_number);
 }
@@ -2781,6 +2775,8 @@ async function executeLoadedGeneration(
       currentScene: generationContext.authority.latestTurn ?? null,
       chronicle: []
     };
+    // For the checks. Planning replaces `promptContext` with the much larger context of the story request.
+    const checkContext = promptContext;
     const choiceRepairPointOfViewName = isPointOfViewStoryProtocol(frozenStoryMemoryPolicySnapshot?.promptProtocol)
       ? generationContext.authority.characterAuthority?.name : undefined;
     const inputs = await phase("orchestration_loading", async () => job.orchestration_inputs);
@@ -2898,19 +2894,19 @@ async function executeLoadedGeneration(
       await phase("rpg_assessment", async () => {
         if (job.resolved_input_mode === "action" && inputs.useRpgStats
             && job.expected_turn_number > 1 && inputs.rpgStats.length) {
-          let assessment;
+          const request = {
+            systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "rpg_assessment"),
+            input: buildRpgAssessmentPrompt(checkContext, job.action, inputs.rpgStats)
+          };
+          let assessment = await auxiliary.ask("rpg_assessment", request, (content) => {
+            const answer = parseRpgAssessment(content);
+            // A roll for an unknown stat silently uses the first one, so the story model gets a try before that.
+            if (!inputs.rpgStats.some((stat) => stat.id.toLowerCase() === answer.stat_id.toLowerCase())) throw new Error("The answer names an unknown stat.");
+            return answer;
+          });
           let assessmentError = "";
-          try {
-            const response = await callCampaignTextProvider(
-              ledgerDependencies,
-              provider,
-              job,
-              "rpg_assessment",
-              {
-                systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "rpg_assessment"),
-                input: buildRpgAssessmentPrompt(promptContext, job.action, inputs.rpgStats)
-              }
-            );
+          if (!assessment) try {
+            const response = await callCampaignTextProvider(ledgerDependencies, provider, job, "rpg_assessment", request);
             if (response.outputLimited) throw new Error("The private RPG assessment reached its output limit.");
             assessment = parseRpgAssessment(response.content);
           } catch (error) {
@@ -2937,9 +2933,10 @@ async function executeLoadedGeneration(
           try {
             activated = await evaluateTriggers(
               ledgerDependencies,
+              auxiliary,
               provider,
               "before",
-              promptContext,
+              checkContext,
               job,
               triggers
             );
@@ -4278,9 +4275,10 @@ async function executeLoadedGeneration(
           try {
             activated = await evaluateTriggers(
               ledgerDependencies,
+              auxiliary,
               provider,
               "after",
-              promptContext,
+              checkContext,
               job,
               triggers,
               currentMainStory.narration

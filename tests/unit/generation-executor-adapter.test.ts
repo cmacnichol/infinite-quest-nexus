@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { PreparedRouteTerminalError } from "../../packages/story-engine/src/preset-route-execution.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CampaignTrackerUpdateError } from "../../packages/domain/src/campaign-trackers.js";
 import { deriveTextExecutionPlan, presetPromptInjectedRemotely, STORY_PRESET_ROUTE_PROTOCOL_V2, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
 import type {
@@ -10,6 +10,7 @@ import type {
 import type { FactFormatRepairApplication, GenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
 import type { GenerationExecutionPayload } from "../../packages/database/src/generation-execution-repository.js";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
+import { AUXILIARY_TURN_OPERATIONS, auxiliaryTextExecutionSnapshotHash, type AuxiliaryTurnOperation } from "../../packages/contracts/src/auxiliary-text-execution.js";
 import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
 import { storyTurnOutputSchema } from "../../packages/contracts/src/generation.js";
 import { defaultStoryMemoryPolicy, effectiveProviderConfigurationFingerprint, storyMemoryPolicyHash, storyMemoryPolicySchema } from "../../packages/contracts/src/story-memory-policy.js";
@@ -18,9 +19,10 @@ import { queuedResponsePolicyV2Schema } from "../../packages/contracts/src/gener
 import { characterFictionAuthority, sha256, stableStringify } from "../../packages/domain/src/index.js";
 import { canonicalEvidenceJson, readStoryEvidenceFromSource } from "../../packages/application/src/memory/generation-context.js";
 import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
+import { ProviderTransportError } from "../../packages/story-engine/src/provider-http.js";
 import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine/src/provider-request.js";
 import { continuityReviewCheckpointSchema, reviewBindingHash } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
-import { currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot } from "../../packages/story-engine/src/index.js";
+import { currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot, type ProviderRequest } from "../../packages/story-engine/src/index.js";
 import {
   createGenerationExecutor,
   castAdmissionFailureReason,
@@ -3632,5 +3634,275 @@ describe("generation executor adapter", () => {
       reviewerContextWindow: reviewerSnapshot.primary!.effectiveContextWindowTokens,
       reviewerBudget: reviewerRequest.preparedRequest.budgetAudit, accepted: true
     } })}\n`);
+  });
+});
+
+describe("small checks of a turn on the Auxiliary model", () => {
+  const auxiliaryId = "00000000-0000-4000-8000-0000000000a1", stat = { id: "courage", name: "Courage", value: 60, note: "Brave deeds" };
+  const bell = { id: "bell-event", sourceTriggerId: "bell-trigger", name: "Bell", timing: "before", condition: "", effect: "", instructions: "A bell rings in the hall.", reason: "", sourceTurn: 2 };
+  const trigger = (id: string, timing: "before" | "after") => ({ id, label: id, timing, condition: `The condition of ${id}`, effect: "The lantern goes out.", addTextAfter: false, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null });
+  const story = (narration = "A bell rings as the door opens.", choices = ["Enter.", "Wait.", "Study.", "Call."]) => JSON.stringify({ narration, choices, custom_action_suggestion: "Look up.", scratchpad: "", tracker_updates: [],
+    image_prompt: "A hall.", continuity_summary: "The door is open.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] });
+  const scene = (covered: boolean) => JSON.stringify({ covered, missing_required_beats: covered ? [] : ["PRIVATE_BEAT_CANARY"], contradictions: [] });
+  const event = (covered: boolean) => JSON.stringify({ event_results: [{ event_id: bell.id, covered, missing_required_beats: covered ? [] : ["PRIVATE_BEAT_CANARY"], contradictions: [] }] });
+  const assessment = (stat_id = stat.id) => JSON.stringify({ stat_id, difficulty_modifier: 5, rationale: "Brave.", favorable_outcome: "The door moves.", setback_outcome: "The door moves." });
+  const triggers = (...activated_trigger_ids: string[]) => JSON.stringify({ activated_trigger_ids, reasons: {} });
+  const choices = (...choices: string[]) => JSON.stringify({ choices, custom_action_suggestion: "Look up." });
+  const cut = (content: string) => ({ content, outputLimited: true });
+  const down = () => new ProviderTransportError("The PRIVATE_HOST_CANARY server refused the connection.", { providerType: "openai_compatible", operation: "text", endpoint: "PRIVATE_HOST_CANARY", timeoutMs: 1_000, timedOut: false } as never);
+  type Reply = string | Error | { content: string; outputLimited: boolean };
+  type Answers = Partial<Record<string, Reply | Reply[]>>;
+  const frozen = (changes: object = {}) => {
+    const snapshot = { version: 1 as const, source: "default_auxiliary" as const, providerProfileId: auxiliaryId, model: "auxiliary-model", authorityRevision: "a".repeat(64), endpointIdentity: "auxiliary-endpoint", route: null, ...changes };
+    return { ...snapshot, snapshotHash: auxiliaryTextExecutionSnapshotHash(snapshot) };
+  };
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
+  afterEach(() => { warn.mockRestore(); });
+  const logged = (event: string) => (warn.mock.calls as unknown as Array<[Record<string, unknown>]>).map(([entry]) => entry).filter((entry) => entry.event === event);
+  const fallbacks = () => logged("auxiliary_model_fallback").map((entry) => entry.reason);
+
+  /** One turn with a saved Auxiliary model. `calls` lists each request as `model operation`, in order. */
+  function turn(options: { auxiliary?: Answers; story?: Answers; sceneMode?: boolean; storyteller?: boolean; events?: readonly object[]; triggers?: readonly object[]; stats?: readonly object[]; snapshot?: object | null;
+    operations?: readonly AuxiliaryTurnOperation[]; profile?: object; context?: object; load?: () => Promise<never> }) {
+    const job = completeGenerationExecutionPayload(), calls: string[] = [], requests: Array<{ call: string; systemPrompt: string; input: string }> = [], costs: Array<[string, string, string]> = [];
+    job.generation_base_identity = { ...job.generation_base_identity!, stateFingerprint: "a".repeat(64) };
+    if (options.sceneMode || options.storyteller) job.resolved_input_mode = "scene";
+    if (options.storyteller) {
+      job.generation_policy = currentStoryOnlyGenerationPolicy();
+      job.prompt_protocol_version = generationExecutionProtocolIdentity(snapshotProtocolIdentity(job.prompt_snapshot), job.generation_policy);
+    }
+    Object.assign(job.orchestration_inputs, { suppressEventTriggers: !(options.events || options.triggers), pendingEventTriggers: options.events ?? [], eventTriggers: options.triggers ?? [], useRpgStats: Boolean(options.stats), rpgStats: options.stats ?? [] });
+    const snapshot = options.snapshot === undefined ? frozen() : options.snapshot;
+    if (snapshot) job.orchestration_private = { auxiliaryTextExecution: snapshot } as never;
+    let operation = "";
+    const model = (name: "auxiliary" | "story", answers: Answers) => vi.fn(async (request: ProviderRequest) => {
+      calls.push(`${name} ${operation}`); requests.push({ call: `${name} ${operation}`, systemPrompt: request.systemPrompt, input: String(request.input) });
+      const saved = answers[operation], reply = Array.isArray(saved) ? saved.shift() : saved;
+      if (reply === undefined) throw new Error(`No ${name} answer for ${operation}.`);
+      if (reply instanceof Error) throw reply;
+      return { responseId: `${name}-${calls.length}`, finishReason: "stop", outputLimited: false, modelInstanceId: "i", usage: {}, reportedCost: null, rawMetadata: {}, ...(typeof reply === "string" ? { content: reply } : reply) };
+    });
+    const base = { name: "Provider", providerType: "openai_compatible" as const, contextWindowTokens: 32_000, maxOutputTokens: 2_000, temperature: 0, requestTimeoutMs: 1_000, configuration: {} };
+    const storyModel = { ...base, id: claim.providerProfileId, providerRole: "text" as const, model: "test-model", execute: model("story", { story_generation: story(), ...options.story }) };
+    const auxiliaryModel = { ...base, id: auxiliaryId, providerRole: "auxiliary" as const, model: "auxiliary-model", authorityRevision: "a".repeat(64), endpointIdentity: "auxiliary-endpoint", execute: model("auxiliary", options.auxiliary ?? {}), ...options.profile };
+    const active = { lease: true };
+    const repository = {
+      loadExecutionPayload: vi.fn(async () => job), renewLease: vi.fn(async () => active.lease), markGenerating: vi.fn(async () => true),
+      saveOrchestration: vi.fn(async (_scope, value) => { if (active.lease) job.orchestration_private = JSON.parse(JSON.stringify(value)); return active.lease; }),
+      pauseForReview: vi.fn(async (_scope, checkpoint) => { if (active.lease) job.orchestration_private = { ...job.orchestration_private, generationReview: checkpoint }; return active.lease; }),
+      savePartialNarration: vi.fn(async () => true), saveStreamingSegments: vi.fn(async () => true), recordAttempt: vi.fn(async () => undefined),
+      markRecoverable: vi.fn(async (_failure: object) => true), markValidating: vi.fn(async () => true), markCommitting: vi.fn(async () => true),
+      commitAcceptedTurn: vi.fn(async () => ({ turnId: "00000000-0000-4000-8000-000000000006" })), markFailed: vi.fn(async (_failure: object) => true)
+    };
+    const loadAuxiliaryTextExecution = vi.fn(options.load ?? (async () => auxiliaryModel));
+    const collaborators = {
+      memory: { loadGenerationContext: vi.fn(async () => ({ authority: {}, candidates: [], baseIdentity: job.generation_base_identity, chronicleRetrieval: DEDICATED_CHUNKED_AUDIT, ...options.context })) },
+      illustration: { loadStreamingIllustrationConfig: vi.fn(async () => null) }, loadTextExecution: vi.fn(async () => storyModel), loadAuxiliaryTextExecution,
+      promptFromSnapshot: (_snapshot: unknown, key: keyof typeof PROMPT_TEMPLATE_CATALOG) => PROMPT_TEMPLATE_CATALOG[key].defaultContent,
+      onProviderDispatch: (next: string) => { operation = next; },
+      recordProfileCost: vi.fn(async (_pool, execution, attribution) => { costs.push([execution.id, attribution.operation, attribution.generationJobId]); }), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
+    } as unknown as GenerationExecutionCollaborators;
+    let attempts = 0;
+    const run = async (next = collaborators) => {
+      attempts += 1; job.attempts = attempts;
+      return createGenerationExecutor({ pool: {} as DatabasePool, repository: repository as unknown as GenerationExecutionRepository, collaborators: next, ...(options.operations ? { auxiliaryTurnOperations: options.operations } : {}) })
+        .execute({ workerId: `worker-${attempts}`, leaseSeconds: 30, claim: { ...claim, attempts } });
+    };
+    return { job, calls, requests, costs, repository, collaborators, storyModel, auxiliaryModel, loadAuxiliaryTextExecution, active, run,
+      committed: () => repository.commitAcceptedTurn.mock.calls.length, checks: () => job.orchestration_private.auxiliaryChecks ?? [], review: () => job.orchestration_private.generationReview as GenerationReviewCheckpoint | undefined };
+  }
+  /** Each kind of check: how to make a turn that needs it, a usable answer, and one that has the right format but cannot be used. */
+  const kinds = [
+    { operation: "scene_coverage_validation", needs: { sceneMode: true }, good: scene(true), wrong: "{\"covered\":\"yes\"}" },
+    { operation: "event_coverage_validation", needs: { events: [bell] }, good: event(true), wrong: event(true).replace(bell.id, "another-event") },
+    { operation: "rpg_assessment", needs: { stats: [stat] }, good: assessment(), wrong: assessment("no-such-stat") },
+    { operation: "event_trigger_before", needs: { triggers: [trigger("before-1", "before")] }, good: triggers(), wrong: triggers("no-such-trigger") },
+    { operation: "event_trigger_after", needs: { triggers: [trigger("after-1", "after")] }, good: triggers(), wrong: triggers("after-1", "no-such-trigger") }
+  ] as const;
+
+  it("has a case here for every operation that asks the Auxiliary model", () => {
+    expect([...kinds.map((kind) => kind.operation), "story_choice_repair"].sort()).toEqual([...AUXILIARY_TURN_OPERATIONS].sort());
+  });
+
+  describe.each(kinds)("$operation", ({ operation, needs, good, wrong }) => {
+    const checks = (calls: string[]) => calls.filter((call) => call !== "story story_generation");
+    it("needs no story model when the answer is usable", async () => {
+      const t = turn({ ...needs, auxiliary: { [operation]: good } });
+      await t.run();
+      expect(checks(t.calls)).toEqual([`auxiliary ${operation}`]); expect(t.committed()).toBe(1);
+      expect(t.checks()).toEqual([{ operation, model: "auxiliary-model", storyModel: "test-model", result: "accepted" }]);
+      // The cost belongs to the profile that did the work, and to the same turn.
+      expect(t.costs).toContainEqual([auxiliaryId, operation, claim.jobId]); expect(t.costs).toContainEqual([claim.providerProfileId, "story_generation", claim.jobId]);
+      expect(fallbacks()).toEqual([]);
+    });
+    it.each([
+      ["a provider that is down", down(), "provider_failed"], ["an answer that was cut", cut(good), "invalid_output"],
+      ["text that is no JSON", "I cannot say.", "invalid_output"], ["an answer that does not fit the turn", wrong, "invalid_output"]
+    ])("asks the story model once after %s", async (_name, answer, reason) => {
+      const t = turn({ ...needs, auxiliary: { [operation]: answer }, story: { [operation]: good } });
+      await t.run();
+      expect(checks(t.calls)).toEqual([`auxiliary ${operation}`, `story ${operation}`]); expect(t.committed()).toBe(1);
+      expect(t.checks()).toEqual([{ operation, model: "auxiliary-model", storyModel: "test-model", result: reason }]);
+      expect(fallbacks()).toEqual([reason]);
+      expect(logged("auxiliary_model_fallback")).toEqual([expect.objectContaining({ task: "turn_checks", storyOperation: operation, source: "default_auxiliary", providerProfileId: auxiliaryId, reason })]);
+      expect(JSON.stringify(logged("auxiliary_model_fallback"))).not.toContain("CANARY");
+      const [first, second] = t.requests.filter(({ call }) => call.endsWith(operation));
+      expect({ ...second, call: "" }).toEqual({ ...first, call: "" });
+    });
+    it("sends a request that is too large to the story model only", async () => {
+      const t = turn({ ...needs, profile: { contextWindowTokens: 700, maxOutputTokens: 600 }, story: { [operation]: good } });
+      await t.run();
+      expect(checks(t.calls)).toEqual([`story ${operation}`]); expect(t.committed()).toBe(1); expect(fallbacks()).toEqual(["too_large"]);
+    });
+    it("stays on the story model when it is not in the list", async () => {
+      const t = turn({ ...needs, operations: AUXILIARY_TURN_OPERATIONS.filter((other) => other !== operation), story: { [operation]: good } });
+      await t.run();
+      expect(checks(t.calls)).toEqual([`story ${operation}`]); expect(t.committed()).toBe(1); expect(t.checks()).toEqual([]); expect(warn).not.toHaveBeenCalled();
+    });
+    it("sends the story model the same requests as a turn without an Auxiliary model", async () => {
+      const without = turn({ ...needs, snapshot: null, story: { [operation]: good } }), failed = turn({ ...needs, auxiliary: { [operation]: down() }, story: { [operation]: good } });
+      await without.run(); await failed.run();
+      expect(without.storyModel.execute.mock.calls).toEqual(failed.storyModel.execute.mock.calls);
+      expect(without.loadAuxiliaryTextExecution).not.toHaveBeenCalled(); expect(without.job.orchestration_private).not.toHaveProperty("auxiliaryChecks"); expect(without.committed()).toBe(1);
+    });
+  });
+
+  describe.each([["scene_coverage_validation", { sceneMode: true }, scene, "scene_coverage"], ["event_coverage_validation", { events: [bell] }, event, "event_coverage"]] as const)("a gap found by %s", (operation, needs, coverage, stage) => {
+    it("does not stop the turn when the story model finds the text complete", async () => {
+      const t = turn({ ...needs, auxiliary: { [operation]: coverage(false) }, story: { [operation]: coverage(true) } });
+      await t.run();
+      expect(t.calls).toEqual(["story story_generation", `auxiliary ${operation}`, `story ${operation}`]);
+      expect(t.committed()).toBe(1); expect(t.review()).toBeUndefined(); expect(t.checks()).toMatchObject([{ result: "not_covered" }]);
+    });
+    it("stops the turn when the story model confirms it, and the retry rewrites and checks the text again", async () => {
+      const t = turn({ ...needs, auxiliary: { [operation]: [coverage(false), coverage(true)] }, story: { story_generation: [story("The door opens."), story()], [operation]: [coverage(false), coverage(false)], scene_coverage_rewrite: story() } });
+      await t.run();
+      expect(t.committed()).toBe(0); expect(t.review()).toMatchObject({ state: "pending", stage });
+      authorizeReviewRetry(t.job, t.review()!);
+      const before = t.calls.length;
+      await t.run();
+      expect(t.committed()).toBe(1);
+      // The rewrite needs the story model's list of what is missing; only the new text is checked by the Auxiliary model.
+      expect(t.calls.slice(before).filter((call) => call.endsWith(operation)).at(-1)).toBe(`auxiliary ${operation}`);
+      expect(t.calls.slice(before).filter((call) => call === `auxiliary ${operation}`)).toHaveLength(1);
+    });
+  });
+
+  it("uses today's fallbacks when both models fail: a local assessment, and no events", async () => {
+    const bad = { rpg_assessment: "no", event_trigger_before: "no", event_trigger_after: "no" };
+    const t = turn({ stats: [stat], triggers: [trigger("before-1", "before"), trigger("after-1", "after")], auxiliary: bad, story: bad });
+    await t.run();
+    expect(t.calls).toEqual(["auxiliary rpg_assessment", "story rpg_assessment", "auxiliary event_trigger_before", "story event_trigger_before", "story story_generation", "auxiliary event_trigger_after", "story event_trigger_after"]);
+    expect(t.committed()).toBe(1); expect(t.job.orchestration_private).toMatchObject({ roll: { statId: stat.id, rationale: expect.stringContaining("matched locally") }, beforeEvents: [], afterEvents: [], beforeTriggerError: expect.any(String), afterTriggerError: expect.any(String) });
+  });
+  it("activates the events that the Auxiliary model names", async () => {
+    const t = turn({ triggers: [trigger("before-1", "before"), trigger("before-2", "before"), trigger("after-1", "after")],
+      auxiliary: { event_trigger_before: triggers("before-2"), event_trigger_after: triggers("after-1"), event_coverage_validation: "no" },
+      story: { event_coverage_validation: JSON.stringify({ covered: true, missing_required_beats: [], contradictions: [] }) } });
+    await t.run();
+    expect(t.job.orchestration_private).toMatchObject({ beforeEvents: [{ sourceTriggerId: "before-2" }], afterEvents: [{ sourceTriggerId: "after-1" }] });
+  });
+  it("stops asking a server that cannot be reached, but only until the next claim", async () => {
+    const t = turn({ stats: [stat], triggers: [trigger("before-1", "before")], auxiliary: { rpg_assessment: down(), event_trigger_before: triggers() }, story: { rpg_assessment: assessment(), event_trigger_before: triggers() } });
+    await t.run();
+    expect(t.calls).toEqual(["auxiliary rpg_assessment", "story rpg_assessment", "story event_trigger_before", "story story_generation"]);
+    expect(t.checks()).toMatchObject([{ result: "provider_failed" }, { result: "provider_failed" }]);
+  });
+  it.each([
+    ["a new key", { authorityRevision: "b".repeat(64) }, "profile_changed"], ["a new address", { endpointIdentity: "another-endpoint" }, "profile_changed"], ["another role", { providerRole: "text" }, "profile_changed"]
+  ])("does not use a profile that got %s after the turn was queued", async (_name, profile, reason) => {
+    const t = turn({ stats: [stat], events: [bell], profile, story: { rpg_assessment: assessment(), event_coverage_validation: event(true) } });
+    await t.run();
+    expect(t.calls).toEqual(["story rpg_assessment", "story story_generation", "story event_coverage_validation"]); expect(t.committed()).toBe(1);
+    expect(t.checks()).toMatchObject([{ operation: "rpg_assessment", result: "unavailable" }, { operation: "event_coverage_validation", result: "unavailable" }]);
+    expect(logged("auxiliary_model_unavailable")).toEqual([expect.objectContaining({ task: "turn_checks", providerProfileId: auxiliaryId, reason })]);
+  });
+  it("finishes with the story model when the saved profile was deleted, or the saved data cannot be read", async () => {
+    const deleted = turn({ stats: [stat], load: async () => { throw new Error("gone"); }, story: { rpg_assessment: assessment() } });
+    await deleted.run(); expect(deleted.calls).toEqual(["story rpg_assessment", "story story_generation"]); expect(deleted.committed()).toBe(1);
+    const newer = turn({ stats: [stat], snapshot: { ...frozen(), version: 2 }, story: { rpg_assessment: assessment() } });
+    await newer.run(); expect(newer.calls).toEqual(["story rpg_assessment", "story story_generation"]); expect(newer.committed()).toBe(1); expect(newer.loadAuxiliaryTextExecution).not.toHaveBeenCalled();
+    expect(logged("auxiliary_model_unavailable").map((entry) => entry.reason)).toEqual(["profile_not_loaded", "snapshot_not_readable"]);
+  });
+  it("starts the check again after a restart between the two models, and keeps what was already decided", async () => {
+    const t = turn({ stats: [stat], events: [bell], auxiliary: { rpg_assessment: assessment(), event_coverage_validation: "no" }, story: { event_coverage_validation: event(true) } });
+    // The worker stops when the story model is about to be asked.
+    const stopped = { ...t.collaborators, onProviderDispatch: (operation: string) => {
+      t.collaborators.onProviderDispatch!(operation as never);
+      if (t.calls.at(-1) === "auxiliary event_coverage_validation") { t.active.lease = false; throw new Error("The process stopped."); }
+    } } as GenerationExecutionCollaborators;
+    await t.run(stopped).catch(() => undefined);
+    expect(t.committed()).toBe(0); expect(t.review()).toBeUndefined();
+    const roll = t.job.orchestration_private.roll; expect(roll).toMatchObject({ statId: stat.id });
+    t.active.lease = true;
+    await t.run();
+    expect(t.committed()).toBe(1); expect(t.job.orchestration_private.roll).toEqual(roll);
+    expect(t.calls.filter((call) => call.endsWith("rpg_assessment"))).toHaveLength(1);
+    expect(t.calls.slice(-2)).toEqual(["auxiliary event_coverage_validation", "story event_coverage_validation"]);
+    expect(t.loadAuxiliaryTextExecution.mock.calls).toEqual(Array(2).fill([claim.ownerUserId, auxiliaryId, "auxiliary-model"]));
+  });
+  it("does not pay the story model for a turn that was cancelled during the check", async () => {
+    const t = turn({ stats: [stat] });
+    t.auxiliaryModel.execute.mockImplementation(async () => { t.calls.push("auxiliary rpg_assessment"); t.active.lease = false; throw down(); });
+    await t.run().catch(() => undefined);
+    expect(t.calls).toEqual(["auxiliary rpg_assessment"]); expect(t.committed()).toBe(0);
+  });
+
+  describe("choice repair in Storyteller", () => {
+    const four = ["Enter the tower.", "Call the keeper.", "Study the lock.", "Wait outside."];
+    const broken = story("The door opens.", ["Wait.", " wait. ", "Listen.", "Look."]);
+    const repair = async (options: Parameters<typeof turn>[0]) => {
+      const t = turn({ storyteller: true, triggers: [trigger("before-1", "before"), trigger("after-1", "after")], events: [bell], stats: [stat], ...options, story: { story_generation: broken, ...options.story } });
+      await t.run();
+      expect(t.calls).toEqual(["story story_generation"]); expect(t.review()).toMatchObject({ state: "pending", stage: "choices" });
+      authorizeReviewRetry(t.job, t.review()!);
+      await t.run();
+      return t;
+    };
+    const accepted = expect.objectContaining({ story: expect.objectContaining({ narration: "The door opens.", choices: four }) });
+    it("is the only check that runs, and needs no story model for four valid choices", async () => {
+      const t = await repair({ auxiliary: { story_choice_repair: choices(...four) } });
+      expect(t.calls).toEqual(["story story_generation", "auxiliary story_choice_repair"]); expect(t.committed()).toBe(1);
+      expect(t.repository.commitAcceptedTurn).toHaveBeenCalledWith(accepted);
+      expect(t.job.orchestration_private.choiceRepair).toBeUndefined(); expect(t.job.orchestration_private.validatedMainDraft).toMatchObject({ story: { choices: four } });
+      expect(t.checks()).toEqual([{ operation: "story_choice_repair", model: "auxiliary-model", storyModel: "test-model", result: "accepted" }]);
+    });
+    it.each([
+      ["a provider that is down", down(), "provider_failed"], ["an answer that was cut", cut(choices(...four)), "invalid_output"], ["text that is no JSON", "no", "invalid_output"],
+      ["three choices", choices("A.", "B.", "C."), "invalid_output"], ["two equal choices", choices("Wait.", "wait.", "Listen.", "Look."), "invalid_output"]
+    ])("asks the story model once after %s", async (_name, answer, reason) => {
+      const t = await repair({ auxiliary: { story_choice_repair: answer }, story: { story_choice_repair: choices(...four) } });
+      expect(t.calls.slice(1)).toEqual(["auxiliary story_choice_repair", "story story_choice_repair"]); expect(fallbacks()).toEqual([reason]);
+      expect(t.committed()).toBe(1); expect(t.repository.commitAcceptedTurn).toHaveBeenCalledWith(accepted); expect(t.job.orchestration_private.choiceRepair).toMatchObject({ status: "validated" });
+    });
+    it("asks the story model alone when it is not in the list, or the request is too large", async () => {
+      const listed = await repair({ operations: ["rpg_assessment"], story: { story_choice_repair: choices(...four) } });
+      expect(listed.calls.slice(1)).toEqual(["story story_choice_repair"]); expect(fallbacks()).toEqual([]);
+      const large = await repair({ profile: { contextWindowTokens: 700, maxOutputTokens: 600 }, story: { story_choice_repair: choices(...four) } });
+      expect(large.calls.slice(1)).toEqual(["story story_choice_repair"]); expect(fallbacks()).toEqual(["too_large"]);
+      const without = await repair({ snapshot: null, story: { story_choice_repair: choices(...four) } });
+      expect(without.storyModel.execute.mock.calls).toEqual(large.storyModel.execute.mock.calls);
+    });
+  });
+
+  it("checks the events after the story against the short context and the new narration, whichever model does it", async () => {
+    const fact = (index: number) => `Record ${index}: the harbor guild stores numbered crates of glass near the old light.`;
+    const context = {
+      authority: { rules: ["Magic is rare."], worldCanon: { premise: "A harbor town." }, selectedCharacterId: null, currentContinuity: { summary: "The keeper is missing." }, latestTurn: { turnNumber: 2, narration: "Rain falls on the pier." } },
+      candidates: Array.from({ length: 60 }, (_, index) => ({ id: `memory-${index}`, kind: "event", ordinal: index, sourceTurnNumber: 1, content: `${fact(index)} ${"The clerk writes down every name and every hour. ".repeat(8)}`, estimatedTokens: 120, pinned: false, relevance: 1 - index / 100 }))
+    };
+    const needs = { context, triggers: [trigger("before-1", "before"), trigger("after-1", "after")] }, none = { event_trigger_before: triggers(), event_trigger_after: triggers() };
+    const auxiliary = turn({ ...needs, auxiliary: none }), story = turn({ ...needs, snapshot: null, story: none });
+    for (const t of [auxiliary, story]) {
+      await t.run(); expect(t.committed()).toBe(1);
+      const find = (operation: string) => t.requests.find(({ call }) => call.endsWith(operation))!, [before, main, after] = [find("event_trigger_before"), find("story_generation"), find("event_trigger_after")];
+      const input = JSON.parse(after.input);
+      expect(input.generated_narration).toBe("A bell rings as the door opens.");
+      expect(input.authoritative_fiction_context).toEqual(JSON.parse(before.input).authoritative_fiction_context);
+      expect(input.authoritative_fiction_context).toEqual({ authoritativeRules: context.authority.rules, worldCanon: context.authority.worldCanon, selectedCharacterId: null, currentContinuity: context.authority.currentContinuity, currentScene: context.authority.latestTurn, chronicle: [] });
+      expect(main.input).toContain(fact(0)); expect(after.input).not.toContain("Record 0");
+    }
+    expect(auxiliary.requests.find(({ call }) => call === "auxiliary event_trigger_after")!.input).toBe(story.requests.find(({ call }) => call === "story event_trigger_after")!.input);
   });
 });

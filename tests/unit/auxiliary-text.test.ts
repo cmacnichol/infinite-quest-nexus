@@ -163,7 +163,7 @@ describe("the Auxiliary model of a turn, chosen when the turn is queued", () => 
     const some = await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("scene_coverage", "event_coverage") }).run();
     expect(Object.keys(some!.route!.responseContracts.contracts).sort()).toEqual(["event_coverage:nonstream", "scene_coverage:nonstream"]);
     expect(some!.route).toMatchObject({ providerType: "openai", effectiveContextWindowTokens: 16_000, effectiveOutputTokens: 2000 });
-    expect(warn).toHaveBeenCalledExactlyOnceWith(unavailable("schema_not_verified", { checks: ["story_choice_repair"] }));
+    expect(warn).toHaveBeenCalledExactlyOnceWith(unavailable("schema_not_verified", { checks: ["rpg_assessment", "event_trigger_before", "event_trigger_after", "story_choice_repair"] }));
     expect(await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("cast_draft") }).run()).toBeUndefined();
     expect(warn).toHaveBeenLastCalledWith(unavailable("schema_not_verified"));
   });
