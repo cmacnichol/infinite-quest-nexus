@@ -6,7 +6,7 @@ import { createStoryTestDom, createStoryTestComposition, settleStoryTest } from 
 it("prepares Retry without immediately appending a turn", async () => {
   const page = createStoryTestDom();
   const composition = createStoryTestComposition({ turnControlStyle: "flexible_action" });
-  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition, { uiImplementation: "web-awesome" });
+  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition);
   await settleStoryTest();
 
   const retry = page.root.querySelector<HTMLElement>("[data-retry-turn]");
@@ -22,7 +22,7 @@ it("prepares Retry without immediately appending a turn", async () => {
 it("uses the mounted Core shell for the validated campaign context", async () => {
   const page = createStoryTestDom();
   const composition = createStoryTestComposition({ turnControlStyle: "flexible_action" });
-  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition, { uiImplementation: "web-awesome" });
+  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition);
   await settleStoryTest();
 
   expect(page.root.dataset.storyCampaignId).toBe("11111111-1111-4111-8111-111111111111");
@@ -30,15 +30,13 @@ it("uses the mounted Core shell for the validated campaign context", async () =>
   mounted.dispose();
 });
 
-it("keeps idle Core Story free of native command status and width controls", async () => {
+it("keeps the idle Story page free of status and width controls", async () => {
   const page = createStoryTestDom();
   const composition = createStoryTestComposition({ turnControlStyle: "flexible_action" });
-  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition, { uiImplementation: "web-awesome" });
+  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition);
   await settleStoryTest();
 
-  const commandRow = page.root.querySelector<HTMLElement>(".story-command-row");
-  expect(commandRow?.hidden).toBe(true);
-  expect(commandRow?.textContent).not.toContain("Story Engine ready");
+  expect(page.root.textContent).not.toContain("Story Engine ready");
   expect(page.root.querySelector("[data-reading-width]")).toBeNull();
   mounted.dispose();
 });
@@ -48,7 +46,6 @@ it("routes a Core artwork command through display preferences", async () => {
   const display = createDisplayPreferences(null);
   const composition = createStoryTestComposition({ turnControlStyle: "flexible_action" });
   const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition, {
-    uiImplementation: "web-awesome",
     displayPreferences: display
   });
   await settleStoryTest();
@@ -65,7 +62,7 @@ it("routes a Core artwork command through display preferences", async () => {
 it("submits a direct Action without a confirmation control", async () => {
   const page = createStoryTestDom();
   const composition = createStoryTestComposition({ turnControlStyle: "flexible_action" });
-  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition, { uiImplementation: "web-awesome" });
+  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition);
   await settleStoryTest();
   const draft = page.root.querySelector<HTMLElement & { value: string }>("wa-textarea");
   const continueStory = page.root.querySelector<HTMLElement>("[data-continue-story]");
@@ -87,7 +84,6 @@ it("preserves a real typed draft through display preference refreshes", async ()
   const display = createDisplayPreferences(null);
   const composition = createStoryTestComposition({ turnControlStyle: "flexible_action" });
   const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition, {
-    uiImplementation: "web-awesome",
     displayPreferences: display
   });
   await settleStoryTest();
@@ -110,7 +106,6 @@ it("keeps refreshed Quiet Leaf narration and history commands connected to the S
   const display = createDisplayPreferences(null);
   const composition = createStoryTestComposition();
   const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition, {
-    uiImplementation: "web-awesome",
     displayPreferences: display
   });
   await settleStoryTest();
@@ -127,7 +122,7 @@ it("keeps refreshed Quiet Leaf narration and history commands connected to the S
 it("keeps a direct Quiet Leaf draft free of retired confirmation controls", async () => {
   const page = createStoryTestDom();
   const composition = createStoryTestComposition({ turnControlStyle: "flexible_action" });
-  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition, { uiImplementation: "web-awesome" });
+  const mounted = mountStoryPlayerPage(page.root, { campaignId: "11111111-1111-4111-8111-111111111111", turnNumber: null }, composition);
   await settleStoryTest();
   const draft = page.root.querySelector<HTMLElement & { value: string }>("wa-textarea");
   if (!draft) throw new Error("Quiet Leaf draft control is missing.");

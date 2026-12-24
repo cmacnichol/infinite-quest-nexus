@@ -5,7 +5,6 @@ import { captureEvidence } from "./helpers/evidence.js";
 
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 const legacy = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
-const mode = process.env.VITE_UI_COMPONENTS === "web-awesome" ? "web-awesome" : "native";
 const folder = "test-results/review-assets/settings-panel";
 const fixture = quietLeafApiPayloads();
 const template = { ...PROMPT_TEMPLATE_CATALOG.story_system, effectiveSource: "shipped", effectiveContent: "Fixture instructions." };
@@ -61,7 +60,7 @@ async function api(page: Page) {
   return {requests,writes};
 }
 for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
-  test(`${mode} ${label} user icon and independent provider roles`, async ({page}) => {
+  test(`${label} user icon and independent provider roles`, async ({page}) => {
     const {requests,writes} = await api(page);
     await page.setViewportSize({width,height:900});
     if (label === "desktop") await page.emulateMedia({colorScheme:"dark"});
@@ -69,16 +68,14 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     await expect(page.getByRole("button",{name:"New provider profile"})).toBeVisible();
     expect(requests.some(path=>/models|presets|preview|settings\/instance/.test(path))).toBe(false);
     await expect(page.locator(".settings-content").getByText("On this device")).toHaveCount(0);
-    await captureEvidence(page, {path:`${folder}/${mode}-providers-${label}.png`,fullPage:true});
-    if (mode === "web-awesome") {
-      await page.getByRole("button",{name:"Profile",exact:true}).click();
-      await page.getByRole("menuitem",{name:"User Profile"}).click();
-    } else await page.getByRole("button",{name:"User profile and settings"}).click();
+    await captureEvidence(page, {path:`${folder}/providers-${label}.png`,fullPage:true});
+    await page.getByRole("button",{name:"Profile",exact:true}).click();
+    await page.getByRole("menuitem",{name:"User Profile"}).click();
     const dialog = page.getByRole("dialog",{name:/User Profile/i});
     await expect(dialog.getByText("On this device",{exact:true})).toBeVisible();
-    await captureEvidence(page, {path:`${folder}/${mode}-user-profile-${label}.png`});
+    await captureEvidence(page, {path:`${folder}/user-profile-${label}.png`});
     await dialog.getByText("Reading appearance",{exact:true}).click();
-    await expect(dialog.getByLabel("Reader theme",{exact:true})).toBeVisible();
+    await expect(dialog.getByRole("combobox",{name:"Reader theme",exact:true})).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button",{name:"New provider profile"}).click();
     await page.locator("#providerContextTokens").evaluate((input: HTMLInputElement) => { input.value = "8192"; });
@@ -86,7 +83,7 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     await expect(page.locator("#providerBaseUrl")).toHaveValue("https://api.sogni.ai");
     await page.locator("#providerType").selectOption("sogni_sdk");
     await expect(page.locator("#providerRole")).toHaveValue("image");
-    await captureEvidence(page, {path:`${folder}/${mode}-provider-dialog-${label}.png`});
+    await captureEvidence(page, {path:`${folder}/provider-dialog-${label}.png`});
     await page.locator("#providerAdvancedSettings > summary").click();
     for (const id of ["Network","TokenType","ContentFilter","SizePreset","Steps","Guidance","Seed","Sampler","Scheduler","PreviewCount","ImageCount","Width","Height","AspectRatio","OutputFormat","Quality","PollIntervalSeconds","MaximumPollIntervalSeconds","GenerationTimeoutSeconds","MaximumAttempts","ModelDiscoveryEnabled"]) {
       await expect(page.locator("#providerSogni"+id)).toBeVisible();
@@ -109,7 +106,7 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     expect(requests.some(path=>path.includes("/settings/instance"))).toBe(false);
   });
 }
-test(`${mode} authorizes campaign prompt selection, validates and previews on demand`, async ({page}) => {
+test("authorizes campaign prompt selection, validates and previews on demand", async ({page}) => {
   const {requests,writes} = await api(page);
   const foreign = "99999999-9999-4999-8999-999999999999";
   await page.goto(base + "/app/settings?section=prompts&campaignId="+foreign);
@@ -129,11 +126,11 @@ test(`${mode} authorizes campaign prompt selection, validates and previews on de
   await page.getByRole("button",{name:"Save prompt"}).click();
   await expect.poll(()=>writes.length).toBe(1);
   expect(writes[0]).toMatchObject({scope:"campaign",campaignId:fixture.campaignId});
-  await captureEvidence(page, {path:`${folder}/${mode}-prompts-campaign.png`,fullPage:true});
+  await captureEvidence(page, {path:`${folder}/prompts-campaign.png`,fullPage:true});
   await page.evaluate(() => window.dispatchEvent(new Event("app-identity-changed")));
   await expect(page.locator("#promptLibraryContent")).toHaveCount(0);
 });
-test(`${mode} legacy bookmarks retain the section and campaign`, async ({page}) => {
+test("legacy bookmarks retain the section and campaign", async ({page}) => {
   await api(page);
   await page.goto(legacy+"/nexus/index.html#providers");
   await expect(page.getByRole("button",{name:"New provider profile"})).toBeVisible();
@@ -142,7 +139,7 @@ test(`${mode} legacy bookmarks retain the section and campaign`, async ({page}) 
   await expect(page.locator("#promptLibraryContent")).toHaveValue(template.effectiveContent);
 });
 
-test(`${mode} keeps User Profile usable with blocked device storage and cancels the active owner's save`, async ({page}) => {
+test("keeps User Profile usable with blocked device storage and cancels the active owner's save", async ({page}) => {
   await page.addInitScript(() => Object.defineProperty(window, "localStorage", {get() { throw new DOMException("blocked", "SecurityError"); }}));
   await api(page);
   let started = 0;
@@ -154,10 +151,8 @@ test(`${mode} keeps User Profile usable with blocked device storage and cancels 
     await route.fulfill({json:{user:{...fixture.session.user, displayName:"Stale owner"}}}).catch(() => undefined);
   });
   await page.goto(base + "/app/settings?section=providers");
-  if (mode === "web-awesome") {
-    await page.getByRole("button",{name:"Profile",exact:true}).click();
-    await page.getByRole("menuitem",{name:"User Profile"}).click();
-  } else await page.getByRole("button",{name:"User profile and settings"}).click();
+  await page.getByRole("button",{name:"Profile",exact:true}).click();
+  await page.getByRole("menuitem",{name:"User Profile"}).click();
   const dialog = page.getByRole("dialog",{name:/User Profile/i});
   const name = dialog.getByRole("textbox",{name:"Display name",exact:true});
   await expect(name).toHaveValue("Fixture Reader");
@@ -171,7 +166,7 @@ test(`${mode} keeps User Profile usable with blocked device storage and cancels 
   expect(started).toBe(1);
 });
 
-test(`${mode} enters, edits and clears model prices on an Anthropic profile`, async ({page}) => {
+test("enters, edits and clears model prices on an Anthropic profile", async ({page}) => {
   const {writes} = await api(page);
   await page.goto(base + "/app/settings?section=providers");
   await page.getByRole("button",{name:"New provider profile"}).click();
@@ -201,7 +196,7 @@ test(`${mode} enters, edits and clears model prices on an Anthropic profile`, as
   await expect(prices.getByLabel("Cache write per 1M tokens", {exact:true})).toHaveCount(0);
   await shortWrite.fill("3.75");
   await longWrite.fill("6");
-  await captureEvidence(prices, {path:`${folder}/${mode}-provider-model-prices.png`});
+  await captureEvidence(prices, {path:`${folder}/provider-model-prices.png`});
   await page.locator("#saveProvider").click();
   await expect.poll(()=>writes.length).toBe(1);
   expect((writes[0]!.configuration as Record<string, unknown>).modelPrices).toEqual({
@@ -217,7 +212,7 @@ test(`${mode} enters, edits and clears model prices on an Anthropic profile`, as
   await expect.poll(() => prices.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   const row = prices.locator(".provider-model-price");
   await row.evaluate(el => el.scrollIntoView({block:"center"}));
-  await captureEvidence(row, {path:`${folder}/${mode}-provider-model-prices-mobile.png`});
+  await captureEvidence(row, {path:`${folder}/provider-model-prices-mobile.png`});
   await prices.getByLabel("Output per 1M tokens").fill("16");
   await shortWrite.fill("");
   await page.locator("#saveProvider").click();
@@ -237,7 +232,7 @@ test(`${mode} enters, edits and clears model prices on an Anthropic profile`, as
   expect(writes[2]!.configuration).not.toHaveProperty("modelPrices");
 });
 
-test(`${mode} keeps Anthropic rates out of a new OpenAI profile when switching provider types`, async ({page}) => {
+test("keeps Anthropic rates out of a new OpenAI profile when switching provider types", async ({page}) => {
   const {writes} = await api(page);
   await page.goto(base + "/app/settings?section=providers");
   await page.getByRole("button",{name:"New provider profile"}).click();
@@ -266,7 +261,7 @@ test(`${mode} keeps Anthropic rates out of a new OpenAI profile when switching p
   await expect(write).toHaveValue("0");
 });
 
-test(`${mode} changes the embedding default and deletes only the selected profile`, async ({page}) => {
+test("changes the embedding default and deletes only the selected profile", async ({page}) => {
   const {requests,writes} = await api(page);
   await page.goto(base + "/app/settings?section=providers");
   for (const name of ["First embeddings","Second embeddings"]) {
@@ -292,7 +287,7 @@ test(`${mode} changes the embedding default and deletes only the selected profil
   expect(requests.some(path => /discover|models|settings\/instance/.test(path))).toBe(false);
 });
 
-test(`${mode} hydrates only the active account and filters cross-tab theme changes`, async ({page}) => {
+test("hydrates only the active account and filters cross-tab theme changes", async ({page}) => {
   const secondOwner = "22222222-2222-4222-8222-222222222222";
   const firstOwner = fixture.session.user.id;
   let second = false;
@@ -319,7 +314,7 @@ test(`${mode} hydrates only the active account and filters cross-tab theme chang
   await expect(html).toHaveAttribute("data-theme","dark");
 });
 
-test(`${mode} Manifest model prices distinguish listed zero from unknown`, async ({ page }) => {
+test("Manifest model prices distinguish listed zero from unknown", async ({ page }) => {
   await api(page);
   await page.route("**/api/v1/providers/discover-models", route => route.fulfill({ json: { models: [
     { id: "auto", displayName: "auto" },
@@ -341,7 +336,7 @@ test(`${mode} Manifest model prices distinguish listed zero from unknown`, async
   await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/model");
 });
 
-test(`${mode} changing provider destinations clears credentials and previously discovered models`, async ({page}) => {
+test("changing provider destinations clears credentials and previously discovered models", async ({page}) => {
   await api(page);
   const discoveries: Record<string, unknown>[] = [];
   await page.route("**/api/v1/providers/discover-models", async route => {
@@ -380,7 +375,7 @@ test(`${mode} changing provider destinations clears credentials and previously d
   expect(discoveries[3]?.providerRole).toBe("embedding");
   expect(discoveries[3]).not.toHaveProperty("apiKey");
 });
-test(`${mode} prompt search and a delayed save keep the newer draft`, async ({page}) => {
+test("prompt search and a delayed save keep the newer draft", async ({page}) => {
   await api(page);
   let release!: () => void;
   const held = new Promise<void>(resolve => {release = resolve;});
@@ -406,7 +401,7 @@ test(`${mode} prompt search and a delayed save keep the newer draft`, async ({pa
   await page.locator("#promptLibraryDiscard").click();
   await expect(content).toHaveValue("Saved version");
 });
-test(`${mode} invalid or empty campaign links require an owned campaign`, async ({page}) => {
+test("invalid or empty campaign links require an owned campaign", async ({page}) => {
   const {requests,writes} = await api(page);
   for (const invalid of ["","bad-id"]) {
     await page.goto(base + "/app/settings?section=prompts&campaignId="+invalid);
@@ -417,7 +412,7 @@ test(`${mode} invalid or empty campaign links require an owned campaign`, async 
   expect(requests).not.toContain("GET /api/v1/prompt-library");
   expect(writes).toHaveLength(0);
 });
-test(`${mode} stalled optional identity at the app entry still opens World Library`, async ({page}) => {
+test("stalled optional identity at the app entry still opens World Library", async ({page}) => {
   await api(page);
   let release!: () => void;
   const held = new Promise<void>(resolve => {release=resolve;});
@@ -429,7 +424,7 @@ test(`${mode} stalled optional identity at the app entry still opens World Libra
   await expect(page).toHaveURL(/\/app\/?$/);
 });
 for (const switchPrompt of [false, true]) {
-  test(`${mode} delayed reset retains edits to ${switchPrompt ? "another" : "the same"} prompt`, async ({page}) => {
+  test(`delayed reset retains edits to ${switchPrompt ? "another" : "the same"} prompt`, async ({page}) => {
     await api(page);
     const override = {...template, effectiveSource: "application", effectiveContent: "Saved override."};
     const other = {...PROMPT_TEMPLATE_CATALOG.story_recovery_schema, effectiveSource: "shipped", effectiveContent: "Other prompt."};
@@ -455,7 +450,7 @@ for (const switchPrompt of [false, true]) {
     } finally { release(); }
     await expect(page.getByRole("button", {name:"Save prompt"})).toBeEnabled();
     await expect(content).toHaveValue("Keep this newer draft.");
-    if (switchPrompt) await captureEvidence(page, {path:`${folder}/${mode}-retained-prompt-draft.png`});
+    if (switchPrompt) await captureEvidence(page, {path:`${folder}/retained-prompt-draft.png`});
     await page.locator("#promptLibraryDiscard").click();
     await expect(content).toHaveValue(switchPrompt ? other.effectiveContent : template.effectiveContent);
     if (switchPrompt) await page.locator(`[data-prompt-key="${template.key}"]`).click();

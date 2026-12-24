@@ -71,23 +71,9 @@ While the gate is `false`, compatible workers continue their ordinary bounded au
 
 See [Durable AI authoring operations](./ai-authoring.md) for the retention deadlines, rendered configuration checks, worker cadence, and recovery procedure.
 
-### Replacement Story UI build selection and rollback
+### Web interface build and rollback
 
-`VITE_UI_COMPONENTS` is a Docker **build argument** consumed while Vite compiles the replacement Story static bundle. It is not a runtime service setting: changing a container or server environment after image creation cannot switch the already-built bundle. The current application default remains native until separately approved release gates are complete.
-
-Build a native rollback image without starting a service, changing a database, or removing browser preference keys:
-
-```powershell
-docker build --build-arg VITE_UI_COMPONENTS=native -t infinitequest-nexus:ui-native .
-```
-
-For Compose image creation only:
-
-```powershell
-docker compose build --build-arg VITE_UI_COMPONENTS=native infinitequest-app
-```
-
-Both commands create images only. Deploying either image requires separate approval. A Swarm update must use a prebuilt, tested image; do not rely on a runtime environment value to choose the renderer.
+The `/app/` interface has one build. The former `VITE_UI_COMPONENTS` build argument no longer exists; remove it from any image build command that still passes it. To return to an earlier interface, deploy the previous tested image. No database change or browser preference change is involved.
 
 Use structured logs with correlation IDs for campaign, generation job, model request, and accepted turn. Record prompt size, retrieved-memory identifiers, context utilization, model and endpoint identity, recovery attempts, validation results, and latency without logging credentials, private reasoning, or unnecessary sensitive story content.
 

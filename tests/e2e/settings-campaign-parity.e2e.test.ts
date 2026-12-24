@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { chooseOption } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
-const mode = process.env.VITE_UI_COMPONENTS === "web-awesome" ? "web-awesome" : "native";
 const fixture = quietLeafApiPayloads();
 const a = fixture.campaignId;
 const b = "22222222-2222-4222-8222-222222222222";
@@ -46,7 +46,7 @@ test("requires an owned campaign and rejects external returns", async ({page}) =
   expect(writes).toEqual([]);
 });
 for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
-  test(`${mode} campaign settings parity at ${size}`, async ({page}) => {
+  test(`campaign settings parity at ${size}`, async ({page}) => {
     await page.setViewportSize({width,height:900});
     const {writes} = await setup(page);
     await page.goto(url(a,"/app/story/"+a+"?turn=2"));
@@ -62,7 +62,7 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await expect(page.getByRole("link",{name:"Characters",exact:true}).last()).toBeVisible();
     await expect(page.locator('button[data-action="rebuild-images"],#narration-correction-form,input[name=displayName]')).toHaveCount(0);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await captureEvidence(page, {path:`test-results/review-assets/settings-panel/${mode}-campaign-${size}.png`,fullPage:true});
+    await captureEvidence(page, {path:`test-results/review-assets/settings-panel/campaign-${size}.png`,fullPage:true});
   });
 }
 for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
@@ -79,22 +79,24 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     const section = page.locator("section#characters");
     await expect(section.getByRole("heading",{name:"Character tracking and matching",exact:true})).toBeInViewport();
     const select = section.getByRole("combobox",{name:"Character tracking",exact:true});
-    await expect(select.locator("option:checked")).toHaveText("Installation default");
-    await expect(select.locator("option:not([disabled])")).toHaveText(["Off","Track characters","Track and use in story"]);
+    // A choice that cannot be made again is named by the placeholder.
+    await expect(select).toHaveAttribute("placeholder", "Installation default");
+    const list = section.locator('wa-select[label="Character tracking"]');
+    await expect(list.locator("wa-option:not([disabled])")).toHaveText(["Off","Track characters","Track and use in story"]);
     await expect(section).toContainText("Track and use in story sends supporting characters to the story only when Story Memory is on. The point-of-view character's situation is always sent.");
     await expect(section).toContainText("Character tracking: Installation default (Track and use in story).");
     await expect(page.locator("#story form")).toBeVisible();
     await expect(page.locator("#story form")).not.toContainText("Character tracking");
     await expect(section.getByRole("listitem")).toContainText("the crowd");
-    for (const control of [select,section.locator("label",{hasText:"Always ask"}),section.getByRole("button",{name:"Remove “the crowd”",exact:true})]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-characters-${size}.png`});
+    for (const control of [list.locator('[part~="combobox"]'),section.getByRole("radio",{name:"Always ask",exact:true}),section.getByRole("button",{name:"Remove “the crowd”",exact:true})]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/characters-${size}.png`});
     tracking = {setting:"track_and_use",effective:"track_and_use",limitedBy:"context_disabled"};
-    await select.selectOption("track_and_use");
+    await chooseOption(select, "track_and_use");
     await expect.poll(()=>writes.length).toBe(1);
     expect(writes[0]).toEqual({path:"/campaigns/"+a,body:{characterTracking:"track_and_use"}});
     await expect(section).toContainText("Character tracking: Track and use in story. Character context is turned off for this installation.");
     matching = {setting:"strict",effective:"strict",limitedBy:null};
-    await section.getByRole("radio",{name:"Always ask",exact:true}).check();
+    await section.getByRole("radio",{name:"Always ask",exact:true}).click();
     await expect.poll(()=>writes.length).toBe(2);
     expect(writes[1]).toEqual({path:"/campaigns/"+a,body:{characterMatching:"strict"}});
     await expect(section).toContainText("Character matching: Always ask.");
@@ -125,31 +127,32 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await page.route("**/campaigns/"+a+"/cast/non-character-rules", route => route.fulfill({json:{rules:[]}}));
     await page.goto(url(a)+"#characters");
     const section = page.locator("section#characters"), picker = section.getByRole("combobox",{name:"Tracking provider",exact:true});
-    await expect(picker.locator("option")).toHaveText(["Story provider","Local model","OpenAI"]);
+    const list = section.locator('wa-select[label="Tracking provider"]');
+    await expect(list.locator("wa-option")).toHaveText(["Story provider","Local model","OpenAI"]);
     await expect(section).toContainText("Tracking verification expired.");
-    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-tracking-provider-expired-${size}.png`});
-    await expect(picker.locator("option:checked")).toHaveText("Story provider");
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-provider-expired-${size}.png`});
+    await expect(picker).toHaveValue("Story provider");
     await expect(section).toContainText("Tracks characters in new turns and in scans of earlier turns. Story provider uses the same provider as the story.");
-    expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    await picker.selectOption(local);
+    expect((await list.locator('[part~="combobox"]').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await chooseOption(picker, local);
     await expect(section).not.toContainText("Tracking verification expired.");
     await expect(section.getByRole("status").filter({hasText:"Tracking provider saved. It applies to turns from now on."})).toBeVisible();
     expect(writes).toEqual([{path:"/campaigns/"+a,body:{characterTrackingProviderProfileId:local}}]);
-    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-tracking-provider-${size}.png`});
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-provider-${size}.png`});
     // Opened again, the saved provider is still chosen.
     row.characterTrackingProviderProfileId = local;
     await page.reload();
-    await expect(picker.locator("option:checked")).toHaveText("Local model");
-    await picker.selectOption("");
+    await expect(picker).toHaveValue("Local model");
+    await chooseOption(picker, "");
     await expect.poll(()=>writes.length).toBe(2);
     expect(writes[1]).toEqual({path:"/campaigns/"+a,body:{characterTrackingProviderProfileId:null}});
-    await expect(picker.locator("option:checked")).toHaveText("Story provider");
+    await expect(picker).toHaveValue("Story provider");
     // A saved provider that was turned off stays in the list, with a warning.
     row.characterTrackingProviderProfileId = retired;
     await page.reload();
-    await expect(picker.locator("option:checked")).toHaveText("Retired text (unavailable)");
+    await expect(picker).toHaveAttribute("placeholder", "Retired text (unavailable)");
     await expect(section).toContainText("This provider cannot track characters now. New turns are not tracked until you choose another provider or enable it.");
-    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-tracking-provider-unavailable-${size}.png`});
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-provider-unavailable-${size}.png`});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
@@ -328,7 +331,7 @@ test("keeps old text assignments inactive until an embedding profile and model a
   await expect(warning).toBeVisible();
   await expect(provider).toHaveValue("");
   await expect(inventory).toBeDisabled();
-  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-warning.png`});
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/embedding-warning.png`});
   await provider.selectOption(embeddingId);
   await expect(model).toHaveValue("fixture");
   await model.fill("");
@@ -348,7 +351,7 @@ test("keeps old text assignments inactive until an embedding profile and model a
   await expect(provider).toHaveValue(embeddingId);
   await expect(model).toHaveValue("vector-model");
   await expect(warning).toBeHidden();
-  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-saved.png`});
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/embedding-saved.png`});
 });
 
 test("offers the provider's current embedding model when the campaign has a different one", async ({page}) => {
@@ -377,11 +380,11 @@ test("offers the provider's current embedding model when the campaign has a diff
   await expect(model).toHaveValue("old-model");
   await expect(notice).toBeVisible();
   await expect(save).toBeDisabled();
-  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-model-differs.png`});
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/embedding-model-differs.png`});
   await page.setViewportSize({width:390,height:900});
   await expect(use).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/${mode}-embedding-model-differs-mobile.png`});
+  await captureEvidence(provider.locator("xpath=ancestor::form"), {path:`test-results/review-assets/settings-panel/embedding-model-differs-mobile.png`});
 
   await provider.selectOption(second);
   await expect(model).toHaveValue("backup-model");
@@ -419,9 +422,9 @@ test("returning to A reloads a committed save whose response was delayed during 
   await page.getByRole("button",{name:"Save story behavior"}).click();
   await expect.poll(()=>committed).toBe(true);
   page.once("dialog",dialog=>dialog.accept());
-  await picker.selectOption(b);
+  await chooseOption(picker, b);
   await expect(page.getByLabel("Art style",{exact:true})).toHaveValue("B watercolor");
-  await picker.selectOption(a);
+  await chooseOption(picker, a);
   release();
   await expect(page.getByLabel("Response length")).toHaveValue("extended");
   await expect(page.getByRole("button",{name:"Save story behavior"})).toBeDisabled();

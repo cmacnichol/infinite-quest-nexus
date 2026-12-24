@@ -1,3 +1,5 @@
+import { createButton, createField } from "../../ui/controls.js";
+
 export interface DraftFieldState {
   readonly ownerKey: string;
   readonly value: string;
@@ -12,12 +14,6 @@ export interface DraftField {
   clear(): void;
   dispose(): void;
 }
-
-type DraftTextarea = HTMLElement & {
-  value: string | null;
-  disabled: boolean;
-  focus(options?: FocusOptions): void;
-};
 
 const MAX_LENGTH = 12_000;
 let nextFieldId = 0;
@@ -35,16 +31,11 @@ export function mountDraftField(
   const element = document.createElement("section");
   element.className = "story-draft-field";
 
-  const textarea = document.createElement("wa-textarea") as DraftTextarea;
-  textarea.setAttribute("label", "Custom Action");
-  textarea.setAttribute("resize", "auto");
-  textarea.setAttribute("maxlength", String(MAX_LENGTH));
+  const textarea = createField(document, "Custom Action", { rows: 4, maxLength: MAX_LENGTH });
   textarea.setAttribute("aria-describedby", `${fieldId}-help ${fieldId}-count`);
 
-  const clearButton = document.createElement("button");
-  clearButton.type = "button";
-  clearButton.className = "story-clear-draft";
-  clearButton.textContent = "Clear";
+  const clearButton = createButton(document, "Clear");
+  clearButton.classList.add("story-clear-draft");
   clearButton.setAttribute("aria-label", "Clear custom action");
 
   const help = document.createElement("p");
@@ -63,7 +54,7 @@ export function mountDraftField(
   let ownerKey: string | undefined;
   let composing = false;
 
-  const currentValue = () => textarea.value ?? "";
+  const currentValue = () => textarea.value;
   const renderCount = () => {
     count.textContent = draftCount(currentValue());
     clearButton.disabled = !currentValue() || textarea.disabled;

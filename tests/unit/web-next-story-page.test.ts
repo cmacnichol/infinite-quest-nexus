@@ -4,6 +4,7 @@ import { characterProfileSchema, type CampaignRuntimeStateResponse, type Campaig
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { StoryPlayerComposition } from "../../apps/web-next/src/story-player-composition.js";
 import { mountStoryPlayerPage, prepareTurnSubmission } from "../../apps/web-next/src/story-player-page.js";
+import { chooseStoryTool, setStoryControl, STORY, storyControl, storyTools, type StoryControl } from "../helpers/web-next-story.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const worldVersionId = "22222222-2222-4222-8222-222222222222";
@@ -212,7 +213,7 @@ afterEach(() => {
 });
 
 describe("Story Player page shell", () => {
-  it.each(["native", "web-awesome"] as const)("edits current state from a historical reader in %s without enabling story submission", async (uiImplementation) => {
+  it("edits current state from a historical reader without enabling story submission", async () => {
     const page = fixture();
     const base = historicalState(7, "The observatory waits.");
     const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: turnWindow([6, 7]) });
@@ -220,23 +221,11 @@ describe("Story Player page shell", () => {
     const updateState = vi.fn().mockResolvedValue({ ...base, revision: 5, scratchpad: "Current correction from an older view." });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 6 }, composition({
       syncStatus: vi.fn().mockResolvedValue(loaded), state, updateState
-    }), { uiImplementation });
+    }));
     await settle();
 
-    if (uiImplementation === "web-awesome") {
-      const command = page.root.querySelector<HTMLElement>("wa-dropdown-item[value='edit-campaign-state']");
-      expect(command).not.toBeNull();
-      expect(command?.hasAttribute("disabled")).toBe(false);
-      expect(page.root.querySelector("[data-continue-story]")?.hasAttribute("disabled")).toBe(true);
-      command?.closest("wa-dropdown")?.dispatchEvent(new page.window.CustomEvent("wa-select", {
-        detail: { item: { value: "edit-campaign-state" } }
-      }));
-    } else {
-      const command = page.root.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']");
-      expect(command).not.toBeNull();
-      expect(command?.disabled).toBe(false);
-      command?.click();
-    }
+    expect(storyControl(page.root, "submit").disabled).toBe(true);
+    chooseStoryTool(page.root, "edit-campaign-state");
     await vi.waitFor(() => expect(page.root.querySelector("[data-scratchpad]")).not.toBeNull());
     const scratchpad = page.root.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
     scratchpad.value = "Current correction from an older view.";
@@ -266,7 +255,7 @@ describe("Story Player page shell", () => {
         campaign: { ...loaded.campaign, activeTurnNumber: 8 }, activeTurnNumber: 8, turns: turnWindow([7, 8]) }), state, updateState
     }));
     await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']")!.click();
+    chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-scratchpad]")).toBeTruthy());
     const draft = page.document.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
     draft.value = "Keep this unsaved correction.";
@@ -300,7 +289,7 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it("keeps the native composer node and pending input across same-turn background refreshes", async () => {
+  it("keeps the draft field and its text across same-turn background refreshes", async () => {
     const page = fixture();
     const campaignStore = createCampaignStore();
     const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: turnWindow([7]) });
@@ -308,24 +297,22 @@ describe("Story Player page shell", () => {
       campaignStore, syncStatus: vi.fn().mockResolvedValue(loaded)
     }));
     await settle();
-    const draft = page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")!;
-    // Native input may change before its input event is delivered. A background
-    // projection must not detach that input target or reset its pending value.
+    const draft = page.document.querySelector<StoryControl>(STORY.draft)!;
     draft.value = "The harbor draft is still being typed.";
+    draft.dispatchEvent(new page.window.Event("input", { bubbles: true }));
     campaignStore.load({ ...loaded, syncToken: "background-refresh" });
-    expect(page.document.querySelector("[data-story-draft]")).toBe(draft);
+    expect(page.document.querySelector(STORY.draft)).toBe(draft);
     expect(draft.value).toBe("The harbor draft is still being typed.");
     draft.dispatchEvent(new page.window.Event("input", { bubbles: true }));
     campaignStore.load({ ...loaded, syncToken: "another-refresh" });
-    expect(page.document.querySelector("[data-story-draft]")).toBe(draft);
+    expect(page.document.querySelector(STORY.draft)).toBe(draft);
     expect(draft.value).toBe("The harbor draft is still being typed.");
-    page.document.querySelector<HTMLButtonElement>("[data-action='clear-story-draft']")!.click();
+    page.document.querySelector<StoryControl>(STORY.clearDraft)!.click();
     expect(draft.value).toBe("");
     draft.value = "A new draft on the old turn.";
     draft.dispatchEvent(new page.window.Event("input", { bubbles: true }));
     campaignStore.load({ ...loaded, campaign: { ...loaded.campaign, activeTurnNumber: 8 }, activeTurnNumber: 8, turns: turnWindow([8]) });
-    expect(page.document.querySelector("[data-story-draft]")).not.toBe(draft);
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")!.value).toBe("");
+    expect(page.document.querySelector<StoryControl>(STORY.draft)!.value).toBe("");
     mounted.dispose();
   });
 
@@ -340,19 +327,19 @@ describe("Story Player page shell", () => {
     }));
     await settle();
     const typeDraft = (value: string) => {
-      const draft = page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")!;
+      const draft = page.document.querySelector<StoryControl>(STORY.draft)!;
       draft.value = value;
       draft.dispatchEvent(new page.window.Event("input", { bubbles: true }));
     };
     typeDraft("Keep my original direction.");
-    page.document.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']")!.click();
+    chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-scratchpad]")).toBeTruthy());
     page.document.querySelector<HTMLButtonElement>("[data-action='save-current-state']")!.click();
     await vi.waitFor(() => expect(updateState).toHaveBeenCalledTimes(1));
     if (newerEdit) typeDraft("Keep my newer direction.");
     pendingSave.resolve({ ...base, revision: 5 });
     await vi.waitFor(() => expect(page.document.querySelector("[data-story-tool-dialog]")).toBeNull());
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")!.value)
+    expect(page.document.querySelector<StoryControl>(STORY.draft)!.value)
       .toBe(newerEdit ? "Keep my newer direction." : "Keep my original direction.");
     mounted.dispose();
   });
@@ -368,7 +355,7 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']")?.click();
+    chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-fact-content]")).toBeTruthy());
     expect(page.document.querySelector("[data-state-field='canonicalFacts']")).toBeNull();
     const scratchpad = page.document.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
@@ -400,7 +387,7 @@ describe("Story Player page shell", () => {
     }));
     Object.defineProperty(page.window, "confirm", { configurable: true, value: vi.fn(() => true) });
     await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']")!.click();
+    chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-scratchpad]")).toBeTruthy());
     const firstDraft = page.document.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
     firstDraft.value = "The first session's correction.";
@@ -408,7 +395,7 @@ describe("Story Player page shell", () => {
     page.document.querySelector<HTMLButtonElement>("[data-action='save-current-state']")!.click();
     await vi.waitFor(() => expect(updateState).toHaveBeenCalledTimes(1));
     page.document.querySelector<HTMLButtonElement>("[data-action='close-story-tool-dialog']")!.click();
-    page.document.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']")!.click();
+    chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-scratchpad]")).toBeTruthy());
     const reopenedDraft = page.document.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
     expect(reopenedDraft).not.toBe(firstDraft);
@@ -464,7 +451,7 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']")?.click();
+    chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-scratchpad]")).toBeTruthy());
     const scratchpad = page.document.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
     scratchpad.value = "Keep this unsaved correction.";
@@ -493,9 +480,7 @@ describe("Story Player page shell", () => {
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition({ meta }));
     await settle();
 
-    const about = page.document.querySelector<HTMLButtonElement>("[data-tool-action='open-about']");
-    expect(about?.disabled).toBe(false);
-    about?.click();
+    chooseStoryTool(page.document, "open-about");
     await settle();
 
     expect(meta).toHaveBeenCalledWith(undefined);
@@ -513,7 +498,7 @@ describe("Story Player page shell", () => {
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition({ readableExport }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-tool-action='export-markdown']")?.click();
+    chooseStoryTool(page.document, "export-markdown");
     await vi.waitFor(() => expect(readableExport).toHaveBeenCalledWith(campaignId, "markdown"));
     expect(createObjectUrl).toHaveBeenCalledTimes(1);
     expect(revokeObjectUrl).toHaveBeenCalledWith("blob:story-export");
@@ -531,15 +516,12 @@ describe("Story Player page shell", () => {
     vi.stubGlobal("URL", { createObjectURL: vi.fn().mockReturnValue("blob:story-export"), revokeObjectURL: vi.fn() });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition());
     await settle();
-    const summary = page.document.querySelector<HTMLElement>("[data-campaign-tools] summary");
+    const summary = page.document.querySelector<HTMLElement>(STORY.tools);
     if (!summary) throw new Error("Campaign Tools summary is missing.");
     const focus = vi.spyOn(summary, "focus");
 
     for (const action of ["export-markdown", "export-html", "export-pdf"] as const) {
-      const button = page.document.querySelector<HTMLButtonElement>(`[data-tool-action='${action}']`);
-      if (!button) throw new Error(`Missing ${action} control.`);
-      button.focus();
-      button.click();
+      chooseStoryTool(page.document, action);
       expect(focus).toHaveBeenCalledTimes(action === "export-markdown" ? 1 : action === "export-html" ? 2 : 3);
       await settle();
     }
@@ -586,7 +568,7 @@ describe("Story Player page shell", () => {
     } as StoryPlayerComposition);
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-tool-action='export-pdf']")?.click();
+    chooseStoryTool(page.document, "export-pdf");
     await vi.waitFor(() => expect(printWindow.print).toHaveBeenCalledTimes(1));
 
     expect(segments).toHaveBeenCalledWith(campaignId, expect.any(AbortSignal));
@@ -607,17 +589,12 @@ describe("Story Player page shell", () => {
     expect(list).toHaveBeenCalledTimes(1);
     const main = page.document.querySelector<HTMLElement>('main[data-page="story-player"]');
     expect(main?.getAttribute("aria-busy")).toBe("false");
-    expect([...main?.querySelectorAll(":scope > *") ?? []].map((element) => element.className)).toEqual([
-      "story-command-row",
-      "story-foldout"
+    expect([...main?.querySelectorAll(":scope > .story-reader > .quiet-leaf-layout > *") ?? []].map((element) => element.className)).toEqual([
+      "quiet-leaf-history", "quiet-leaf"
     ]);
-    expect([...main?.querySelectorAll(":scope > .story-foldout > *") ?? []].map((element) => element.className)).toEqual([
-      "story-reader",
-      "story-campaign-spine",
-      "story-illustration-wing"
-    ]);
-    expect(main?.querySelector("aside.story-campaign-spine")?.getAttribute("aria-label")).toBe("Campaign spine");
-    expect(main?.querySelector("aside.story-illustration-wing")?.getAttribute("aria-label")).toBe("Current turn illustration");
+    expect([...main?.querySelectorAll(".quiet-leaf > *") ?? []].map((element) => element.className).slice(0, 1)).toEqual(["quiet-leaf-prose"]);
+    expect(main?.querySelector<HTMLElement>(".quiet-leaf-composer")?.hidden).toBe(true);
+    expect(main?.querySelector<HTMLElement>(".quiet-leaf-footer")?.hidden).toBe(true);
     mounted.dispose();
   });
 
@@ -711,7 +688,7 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it.each(["native", "web-awesome"] as const)("allows %s Begin Story through an enabled default text provider and keeps Story Direction opening mode", async (uiImplementation) => {
+  it("allows Begin Story through an enabled default text provider and keeps Story Direction opening mode", async () => {
     const page = fixture();
     const submit = vi.fn().mockResolvedValue({
       campaignId, jobId: "55555555-5555-4555-8555-555555555555", operationKind: "append", replacementTurnId: null,
@@ -725,7 +702,7 @@ describe("Story Player page shell", () => {
       ...base,
       workflow: { ...base.workflow, submit },
       idFactory: { ...base.idFactory, create: vi.fn(() => "opening-idempotency-key") }
-    } as StoryPlayerComposition, { uiImplementation });
+    } as StoryPlayerComposition);
     await settle();
 
     const begin = page.document.querySelector<HTMLButtonElement>("[data-action='begin-story']");
@@ -738,16 +715,14 @@ describe("Story Player page shell", () => {
   });
 
   it.each([
-    ["native", "missing", []],
-    ["web-awesome", "missing", []],
-    ["native", "disabled", [{ id: "44444444-4444-4444-8444-444444444444", name: "Disabled default", providerType: "openai_compatible", providerRole: "text", enabled: false, isDefault: true }]],
-    ["web-awesome", "disabled", [{ id: "44444444-4444-4444-8444-444444444444", name: "Disabled default", providerType: "openai_compatible", providerRole: "text", enabled: false, isDefault: true }]]
-  ] as const)("keeps %s Begin Story unavailable when the default text provider is %s", async (uiImplementation, _reason, providers) => {
+    ["missing", []],
+    ["disabled", [{ id: "44444444-4444-4444-8444-444444444444", name: "Disabled default", providerType: "openai_compatible", providerRole: "text", enabled: false, isDefault: true }]]
+  ] as const)("keeps Begin Story unavailable when the default text provider is %s", async (_reason, providers) => {
     const page = fixture();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition({
       list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ textProviderProfileId: null })] }),
       providers: vi.fn().mockResolvedValue({ providers })
-    }), { uiImplementation });
+    }));
     await settle();
 
     expect(page.document.querySelector<HTMLButtonElement>("[data-action='begin-story']")?.disabled).toBe(true);
@@ -768,12 +743,12 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it.each(["native", "web-awesome"] as const)("allows an enabled explicit text-provider override without a default in %s", async (uiImplementation) => {
+  it("allows an enabled explicit text-provider override without a default", async () => {
     const page = fixture();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition({
       list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ textProviderProfileId: "55555555-5555-4555-8555-555555555555" })] }),
       providers: vi.fn().mockResolvedValue({ providers: [{ id: "55555555-5555-4555-8555-555555555555", name: "Explicit text", providerType: "openai_compatible", providerRole: "text", enabled: true, isDefault: false }] })
-    }), { uiImplementation });
+    }));
     await settle();
 
     expect(page.document.querySelector<HTMLButtonElement>("[data-action='begin-story']")?.disabled).toBe(false);
@@ -832,13 +807,10 @@ describe("Story Player page shell", () => {
   });
 
   it.each([
-    ["native", "flexible_scene", "scene"],
-    ["web-awesome", "flexible_scene", "scene"],
-    ["native", "flexible_action", "action"],
-    ["web-awesome", "flexible_action", "action"],
-    ["native", "action_only", "action"],
-    ["web-awesome", "action_only", "action"]
-  ] as const)("submits the %s %s opening with the campaign's %s mode", async (uiImplementation, turnControlStyle, expectedMode) => {
+    ["flexible_scene", "scene"],
+    ["flexible_action", "action"],
+    ["action_only", "action"]
+  ] as const)("submits the %s opening with the campaign's %s mode", async (turnControlStyle, expectedMode) => {
     const page = fixture();
     const run = {
       campaignId,
@@ -860,7 +832,7 @@ describe("Story Player page shell", () => {
       ...base,
       workflow: { ...base.workflow, submit },
       idFactory: { ...base.idFactory, create: vi.fn(() => "opening-idempotency-key") }
-    } as StoryPlayerComposition, { uiImplementation });
+    } as StoryPlayerComposition);
     await settle();
 
     const begin = page.document.querySelector<HTMLButtonElement>("[data-action='begin-story']");
@@ -895,14 +867,14 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-input-mode='scene']")?.click();
-    expect(page.document.querySelector("[data-input-mode='scene']")?.getAttribute("aria-checked")).toBe("true");
+    setStoryControl(page.document, "inputMode", "scene");
+    expect(storyControl(page.document, "inputMode").value).toBe("scene");
 
     campaignStore.prependOlderTurns(turnWindow([0]));
     campaignStore.loadRuntimeState({ ...historicalState(1, "The observatory waits."), activeTurnNumber: 1, viewedTurnNumber: 1 });
     await settle();
 
-    expect(page.document.querySelector("[data-input-mode='scene']")?.getAttribute("aria-checked")).toBe("true");
+    expect(storyControl(page.document, "inputMode").value).toBe("scene");
     mounted.dispose();
   });
 
@@ -953,6 +925,10 @@ describe("Story Player page shell", () => {
     expect(reader?.textContent).not.toMatch(/Resolve Check|mechanics|difficulty/i);
     expect(page.document.querySelector('[data-story-recovery]')?.textContent).toContain("Try again");
     expect(page.document.querySelector('[data-story-recovery]')?.textContent).toContain("Review the campaign context settings");
+    // The next turn can be written while the failed one waits for a decision, but not sent.
+    expect(storyControl(page.document, "draft").disabled).toBe(false);
+    expect(storyControl(page.document, "length").disabled).toBe(false);
+    expect(storyControl(page.document, "submit").disabled).toBe(true);
     mounted.dispose();
   });
 
@@ -984,7 +960,7 @@ describe("Story Player page shell", () => {
     } as StoryPlayerComposition);
     await settle();
 
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value)
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value)
       .toBe("Return the lantern to its keeper.");
     mounted.dispose();
   });
@@ -1094,9 +1070,9 @@ describe("Story Player page shell", () => {
     } as StoryPlayerComposition);
     await settle();
 
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("Return the lantern to its keeper.");
-    expect(page.document.querySelector("[data-input-mode='action']")?.getAttribute("aria-checked")).toBe("true");
-    expect(page.document.querySelector("[data-input-mode='scene']")).toBeNull();
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("Return the lantern to its keeper.");
+    expect(storyControl(page.document, "inputMode").value).toBe("action");
+    expect(page.document.querySelector(`${STORY.inputMode} [value="scene"]`)).toBeNull();
     mounted.dispose();
   });
 
@@ -1130,7 +1106,7 @@ describe("Story Player page shell", () => {
     const base = composition({ campaignStore, syncStatus: vi.fn().mockResolvedValue(initial) });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, { ...base, pendingSubmissions } as StoryPlayerComposition);
     await settle();
-    const textarea = page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]");
+    const textarea = page.document.querySelector<StoryControl>(STORY.draft);
     if (!textarea) throw new Error("Story composer is missing.");
     textarea.value = "Newer unsaved draft.";
     textarea.dispatchEvent(new page.window.Event("input", { bubbles: true }));
@@ -1138,7 +1114,7 @@ describe("Story Player page shell", () => {
     campaignStore.load(sync({ campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1, generationRecovery: { ...recovery, status: "failed", attempts: 2 }, turns: turnWindow([1]) }));
     await settle();
 
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("Newer unsaved draft.");
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("Newer unsaved draft.");
     mounted.dispose();
   });
 
@@ -1159,7 +1135,7 @@ describe("Story Player page shell", () => {
     } as StoryPlayerComposition);
     await settle();
 
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("");
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("");
     mounted.dispose();
   });
 
@@ -1202,7 +1178,7 @@ describe("Story Player page shell", () => {
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ syncStatus: vi.fn().mockResolvedValue(loaded) }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-action='open-complete-history']")?.click();
+    page.document.querySelector<StoryControl>(STORY.history)?.click();
     await settle();
     expect(page.document.querySelector<HTMLButtonElement>("[data-action='restart-from-turn']")?.disabled).toBe(true);
     mounted.dispose();
@@ -1220,7 +1196,7 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-action='open-complete-history']")?.click();
+    page.document.querySelector<StoryControl>(STORY.history)?.click();
     await settle();
     page.document.querySelector<HTMLButtonElement>("[data-action='restart-from-turn']")?.click();
     await settle();
@@ -1452,7 +1428,7 @@ describe("Story Player page shell", () => {
     } as StoryPlayerComposition);
     await settle();
 
-    const summary = page.document.querySelector<HTMLElement>("[data-campaign-tools] summary");
+    const summary = page.document.querySelector<HTMLElement>(STORY.tools);
     if (!summary) throw new Error("Campaign Tools summary is missing.");
     const focus = vi.spyOn(summary, "focus");
     page.document.querySelector<HTMLButtonElement>("[data-action='edit-response']")?.click();
@@ -1476,14 +1452,14 @@ describe("Story Player page shell", () => {
       syncStatus: vi.fn().mockResolvedValue(loaded)
     }));
     await settle();
-    const textarea = page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]");
+    const textarea = page.document.querySelector<StoryControl>(STORY.draft);
     if (!textarea) throw new Error("Story composer is missing.");
     textarea.value = "Unsaved stale text.";
     textarea.dispatchEvent(new page.window.Event("input", { bubbles: true }));
 
-    page.document.querySelector<HTMLButtonElement>("[data-action='retry-latest-generation']")?.click();
+    page.document.querySelector<StoryControl>(STORY.retry)?.click();
 
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")?.value).toBe("Action 1");
+    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("Action 1");
     mounted.dispose();
   });
 
@@ -1517,11 +1493,11 @@ describe("Story Player page shell", () => {
     expect(config).toHaveBeenCalledWith(campaignId, expect.any(AbortSignal));
     expect(page.document.querySelector("[data-story-illustration-status]")?.textContent).toContain("unavailable");
     expect(page.document.querySelector("[data-story-reader]")?.textContent).toContain("Narration 1.");
-    expect(page.document.querySelector<HTMLButtonElement>("[data-action='continue-story']")).toBeTruthy();
+    expect(page.document.querySelector<StoryControl>(STORY.submit)).toBeTruthy();
     mounted.dispose();
   });
 
-  it("renders a text-safe foldout reader from the campaign projection without normal-leaf mechanics", async () => {
+  it("renders a text-safe reader from the campaign projection without normal-leaf mechanics", async () => {
     const page = fixture();
     const loaded = sync({
       campaign: { ...sync().campaign, activeTurnNumber: 5 },
@@ -1552,15 +1528,9 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    const commandRow = page.document.querySelector(".story-command-row");
-    expect(commandRow?.textContent).toContain("Campaign under test");
-    expect(commandRow?.textContent).toContain("World under test · Version 1");
-    expect(commandRow?.textContent).toContain("Active turn 5");
-    expect(commandRow?.textContent).toContain("Viewing latest turn");
-    expect(commandRow?.textContent).toContain("Story Engine ready");
-
+    expect(page.document.querySelector("[data-story-title]")?.textContent).toBe("Campaign under test");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5");
     const leaf = page.document.querySelector("[data-story-leaf]");
-    expect(leaf?.querySelector("h1")?.textContent).toBe("Turn 5");
     expect(leaf?.textContent).toContain("Cross the flooded bridge.");
     expect(leaf?.textContent).toContain("0.0123 USD");
     expect([...leaf?.querySelectorAll(".story-narration") ?? []].map((paragraph) => paragraph.textContent)).toEqual([
@@ -1605,10 +1575,9 @@ describe("Story Player page shell", () => {
       syncStatus: vi.fn().mockResolvedValue(loaded),
       turns
     }));
-    await vi.waitFor(() => expect(page.document.querySelector("[data-story-leaf] h1")?.textContent).toBe("Turn 2"));
+    await vi.waitFor(() => expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 2"));
 
     expect(turns).toHaveBeenCalledWith(campaignId, { before: "older-turns-available", limit: 200 }, undefined);
-    expect(page.document.querySelector(".story-command-row")?.textContent).toContain("Viewing turn 2 of 9");
     mounted.dispose();
   });
 
@@ -1627,69 +1596,6 @@ describe("Story Player page shell", () => {
 
     await vi.waitFor(() => expect(page.document.querySelector("[data-story-error]")?.textContent).toContain("not found"));
     expect(page.document.querySelector("[data-story-leaf]")).toBeNull();
-    mounted.dispose();
-  });
-
-  it("renders labelled local width controls and persisted-number reader navigation", async () => {
-    const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 9 },
-      activeTurnNumber: 9,
-      pendingGeneration: {
-        id: "55555555-5555-4555-8555-555555555555",
-        status: "generating",
-        action: "Continue",
-        expectedTurnNumber: 10,
-        createdAt: "2026-08-18T00:00:00.000Z",
-        updatedAt: "2026-08-18T00:00:00.000Z",
-        operationKind: "append",
-        replacementTurnId: null
-      },
-      turns: {
-        campaignId,
-        nextCursor: null,
-        turns: [2, 4, 9].map((turnNumber) => ({
-          id: turnNumber === 2
-            ? "66666666-6666-4666-8666-666666666666"
-            : turnNumber === 4 ? "77777777-7777-4777-8777-777777777777" : "88888888-8888-4888-8888-888888888888",
-          turnNumber,
-          action: `Action ${turnNumber}`,
-          inputMode: "action" as const,
-          inputModeSource: "explicit" as const,
-          narration: `Narration ${turnNumber}.`,
-          choices: [],
-          customActionSuggestion: "",
-          imagePrompt: "",
-          imageUrl: null,
-          acceptedAt: "2026-08-18T00:00:00.000Z",
-          chronicleRetrieval: null,
-          reportedCost: null
-        }))
-      }
-    });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 4 }, composition({
-      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 9 })] }),
-      syncStatus: vi.fn().mockResolvedValue(loaded)
-    }));
-    await settle();
-
-    const controls = page.document.querySelector("[aria-label=\"Reading width\"]");
-    expect(controls?.getAttribute("role")).toBe("group");
-    expect([...controls?.querySelectorAll<HTMLButtonElement>("button") ?? []].map((button) => [button.textContent, button.getAttribute("aria-pressed")]))
-      .toEqual([["Narrow", "false"], ["Standard", "true"], ["Wide", "false"]]);
-    expect(page.document.querySelector<HTMLElement>(".story-foldout")?.dataset.readingWidth).toBe("standard");
-
-    const previous = page.document.querySelector<HTMLButtonElement>('[data-action="previous-turn"]');
-    const next = page.document.querySelector<HTMLButtonElement>('[data-action="next-turn"]');
-    expect(previous).toBeNull();
-    expect(next).toBeNull();
-
-    const focus = vi.spyOn(page.window.HTMLElement.prototype, "focus");
-    page.document.querySelector<HTMLButtonElement>('[data-reading-width="wide"]')?.click();
-    expect(page.document.querySelector<HTMLElement>(".story-foldout")?.dataset.readingWidth).toBe("wide");
-    expect(page.document.querySelector<HTMLButtonElement>('[data-reading-width="wide"]')?.getAttribute("aria-pressed")).toBe("true");
-    expect(page.document.querySelector("[data-reading-width-status]")?.textContent).toBe("Reading width set to Wide.");
-    expect(focus).toHaveBeenCalledTimes(1);
     mounted.dispose();
   });
 
@@ -1719,13 +1625,13 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    const spine = page.document.querySelector(".story-campaign-spine");
+    const spine = page.document.querySelector(".story-campaign-spine-content");
     expect([...spine?.querySelectorAll<HTMLButtonElement>("[data-turn-number]") ?? []].map((button) => button.dataset.turnNumber))
       .toEqual(["5", "6", "7", "8", "9"]);
     expect(spine?.querySelector("[aria-current='step']")).toBeNull();
     page.document.querySelector<HTMLButtonElement>("[data-turn-number='5']")?.click();
-    expect(page.document.querySelector("[data-story-leaf] h1")?.textContent).toBe("Turn 5");
-    expect(spine?.querySelector("[aria-current='step']")?.getAttribute("data-turn-number")).toBe("5");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5");
+    expect(page.document.querySelector(".story-campaign-spine-content [aria-current='step']")?.getAttribute("data-turn-number")).toBe("5");
     mounted.dispose();
   });
 
@@ -1778,7 +1684,7 @@ describe("Story Player page shell", () => {
     await settle();
 
     expect(turns).toHaveBeenCalledWith(campaignId, { before: "before-6", limit: 200 }, undefined);
-    expect(page.document.querySelector("[data-story-leaf] h1")?.textContent).toBe("Turn 5");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5");
     mounted.dispose();
   });
 
@@ -1798,7 +1704,7 @@ describe("Story Player page shell", () => {
     page.document.querySelector<HTMLButtonElement>("[data-story-reader] [data-action='previous-turn']")?.click();
     await settle();
 
-    expect(page.document.querySelector("[data-story-leaf] h1")?.textContent).toBe("Turn 7");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7");
     mounted.dispose();
   });
 
@@ -1818,7 +1724,7 @@ describe("Story Player page shell", () => {
     page.document.querySelector<HTMLButtonElement>("[data-story-reader] [data-action='next-turn']")?.click();
     await settle();
 
-    expect(page.document.querySelector("[data-story-leaf] h1")?.textContent).toBe("Turn 7");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7");
     mounted.dispose();
   });
 
@@ -1838,13 +1744,13 @@ describe("Story Player page shell", () => {
       list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), turns
     }));
     await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-action='open-complete-history']")?.click();
+    page.document.querySelector<StoryControl>(STORY.history)?.click();
     await settle();
 
     const dialog = page.document.querySelector<HTMLElement>("[data-story-history]");
     expect(dialog?.hasAttribute("open")).toBe(true);
     expect(dialog?.textContent).toContain("History unavailable");
-    expect(page.document.querySelector("[data-story-leaf] h1")?.textContent).toBe("Turn 7");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7");
     expect(page.document.querySelector<HTMLButtonElement>("[data-action='retry-complete-history']")).toBeTruthy();
     mounted.dispose();
   });
@@ -1869,7 +1775,7 @@ describe("Story Player page shell", () => {
       list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), state
     }));
     await settle();
-    const opener = page.document.querySelector<HTMLButtonElement>("[data-action='open-complete-history']");
+    const opener = page.document.querySelector<StoryControl>(STORY.history);
     opener?.click();
     await settle();
 
@@ -1880,10 +1786,9 @@ describe("Story Player page shell", () => {
     if (jump) jump.dataset.turnNumber = "6";
     jump?.click();
     await settle();
-    expect(page.document.querySelector("[data-story-leaf] h1")?.textContent).toBe("Turn 6");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 6");
     expect(page.document.querySelector("[data-story-history]")).toBeNull();
-    const liveOpener = page.document.querySelector<HTMLButtonElement>("[data-action='open-complete-history']");
-    expect(liveOpener).not.toBe(opener);
+    const liveOpener = page.document.querySelector<StoryControl>(STORY.history);
     expect(focus.mock.instances).toContain(liveOpener);
 
     liveOpener?.click();
@@ -1903,7 +1808,7 @@ describe("Story Player page shell", () => {
     expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Midnight bell");
     expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Bell echo");
     expect(page.document.querySelector("[data-story-reader]")?.textContent).not.toContain("Archived continuity for turn six.");
-    expect(page.document.querySelector(".story-campaign-spine")?.textContent).not.toContain("Archived continuity for turn six.");
+    expect(page.document.querySelector(".story-campaign-spine-content")?.textContent).not.toContain("Archived continuity for turn six.");
 
     dialog = page.document.querySelector<HTMLDialogElement>("[data-story-history]");
     dialog?.querySelector<HTMLButtonElement>("[data-action='restart-from-turn']")?.click();
@@ -1923,7 +1828,7 @@ describe("Story Player page shell", () => {
 
     dialog?.dispatchEvent(new page.window.Event("cancel", { cancelable: true }));
     expect(page.document.querySelector("[data-story-history]")).toBeNull();
-    expect(focus.mock.instances).toContain(page.document.querySelector("[data-action='open-complete-history']"));
+    expect(focus.mock.instances).toContain(page.document.querySelector<StoryControl>(STORY.history));
     mounted.dispose();
   });
 
@@ -1989,8 +1894,8 @@ describe("Story Player page shell", () => {
     expect(page.document.querySelector("[data-story-reader]")?.textContent).not.toContain("Reader inspection is dialog-only.");
     expect(page.document.querySelector("[data-story-reader]")?.textContent).not.toContain("Inspector-only mechanics.");
     expect(page.document.querySelector("[data-story-reader]")?.textContent).not.toContain("Resolve Check");
-    expect(page.document.querySelector(".story-campaign-spine")?.textContent).not.toContain("Resolve Check");
-    expect(page.document.querySelector(".story-campaign-spine")?.textContent).not.toContain("Inspector-only mechanics.");
+    expect(page.document.querySelector(".story-campaign-spine-content")?.textContent).not.toContain("Resolve Check");
+    expect(page.document.querySelector(".story-campaign-spine-content")?.textContent).not.toContain("Inspector-only mechanics.");
     mounted.dispose();
   });
 
@@ -2013,7 +1918,7 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-action='open-complete-history']")?.click();
+    page.document.querySelector<StoryControl>(STORY.history)?.click();
     await settle();
     page.document.querySelector<HTMLButtonElement>("[data-story-history] [data-action='inspect-state']")?.click();
     await settle();
@@ -2154,17 +2059,17 @@ describe("Story Characters", () => {
     const cast = castApi();
     const dialog = () => page.document.querySelector<HTMLDialogElement>("#campaignCastDialog");
     const pageTitle = () => dialog()?.querySelector(".character-page h1")?.textContent;
-    const button = (text: string) => [...(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(item => item.textContent === text);
+    const button = (text: string) => [...(dialog()?.querySelectorAll<HTMLElement>("wa-button") ?? [])].find(item => item.textContent === text);
     return { page, story, cast, loaded, dialog, pageTitle, button, replaceState };
   }
 
   it("the story header has a visible Characters button that opens the workspace", async () => {
     const { page, story, cast, dialog, button } = charactersFixture();
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
-    const characters = page.root.querySelector<HTMLButtonElement>(".site-header [data-story-characters]");
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
+    await vi.waitFor(() => expect(page.root.querySelector(STORY.characters)).not.toBeNull());
+    const characters = page.root.querySelector<StoryControl>(`.site-header ${STORY.characters}`);
     expect(characters?.textContent).toBe("Characters");
-    expect(characters?.closest("[data-campaign-tools]")).toBeNull();
-    expect(characters?.disabled).toBe(true);
+    expect(storyTools(page.root).has("open-characters")).toBe(false);
     await vi.waitFor(() => expect(characters?.disabled).toBe(false));
 
     const focus = vi.spyOn(characters!, "focus");
@@ -2183,7 +2088,7 @@ describe("Story Characters", () => {
     const pending = deferred<CampaignSyncStatus>();
     const syncStatus = vi.fn().mockReturnValueOnce(pending.promise).mockImplementation(async () => sync());
     const { page, story, cast, dialog, pageTitle, loaded } = charactersFixture({ hash: "#characters/starting", syncStatus });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     await settle();
     expect(dialog()?.hasAttribute("open") ?? false).toBe(false);
 
@@ -2195,7 +2100,7 @@ describe("Story Characters", () => {
 
   it("#characters opens the workspace after the campaign loads", async () => {
     const { page, story, cast, dialog } = charactersFixture({ hash: "#characters" });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     await vi.waitFor(() => expect(dialog()?.querySelectorAll(".cast-roster-card").length).toBe(2));
     mounted.dispose();
   });
@@ -2204,7 +2109,7 @@ describe("Story Characters", () => {
     const pending = deferred<CampaignSyncStatus>();
     const syncStatus = vi.fn().mockReturnValueOnce(pending.promise).mockImplementation(async () => sync());
     const { page, story, cast, dialog, loaded, replaceState } = charactersFixture({ hash: "#characters", syncStatus });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     await settle();
     expect(replaceState).not.toHaveBeenCalled();
 
@@ -2219,7 +2124,7 @@ describe("Story Characters", () => {
     const syncStatus = vi.fn().mockRejectedValueOnce(new Error("offline"));
     const { page, story, cast, dialog, pageTitle, loaded, replaceState } = charactersFixture({ hash: "#characters/starting", syncStatus });
     syncStatus.mockImplementation(async () => loaded);
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     const retry = await vi.waitFor(() => {
       const control = page.root.querySelector<HTMLButtonElement>('[data-action="retry-story"]');
       expect(control).not.toBeNull();
@@ -2244,7 +2149,7 @@ describe("Story Characters", () => {
     Object.defineProperty(page.window, "confirm", { configurable: true, value: () => true });
     const undoLatest = () => page.root.querySelector<HTMLButtonElement>("[data-action='undo-latest']")!.click();
     cast[read].mockRejectedValueOnce(new Error("offline"));
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     await vi.waitFor(() => expect(dialog()?.textContent).toContain("offline"));
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(replaceState).not.toHaveBeenCalled();
@@ -2274,7 +2179,7 @@ describe("Story Characters", () => {
     Object.assign((story.api as unknown as { campaigns: object }).campaigns, { rewind: vi.fn(async () => ({})) });
     Object.defineProperty(page.window, "confirm", { configurable: true, value: () => true });
     fail(view);
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     const idle = () => new Promise(resolve => setTimeout(resolve, 0));
     await vi.waitFor(() => expect(dialog()?.textContent).toContain("offline"));
     await idle();
@@ -2282,7 +2187,7 @@ describe("Story Characters", () => {
     const list = vi.mocked(story.api.campaigns.list);
     return { ...view, idle, mounted,
       close() { button("Close")!.click(); expect(dialog()?.hasAttribute("open")).toBe(false); },
-      openWithButton: () => page.root.querySelector<HTMLButtonElement>("[data-story-characters]")!.click(),
+      openWithButton: () => page.root.querySelector<StoryControl>(STORY.characters)!.click(),
       async undoLatest() {
         const loads = list.mock.calls.length;
         page.root.querySelector<HTMLButtonElement>("[data-action='undo-latest']")!.click();
@@ -2334,7 +2239,7 @@ describe("Story Characters", () => {
     const { page, story, cast, dialog, replaceState } = charactersFixture({ hash: "#characters" });
     const roster = await cast.list(), pending = deferred<typeof roster>();
     cast.list.mockClear().mockReturnValueOnce(pending.promise);
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     await vi.waitFor(() => expect(cast.list).toHaveBeenCalled());
     mounted.dispose();
     pending.resolve(roster);
@@ -2343,29 +2248,12 @@ describe("Story Characters", () => {
     expect(replaceState).not.toHaveBeenCalled();
   });
 
-  it("the web-awesome campaign menu's Characters command opens the workspace", async () => {
-    const { page, story, cast, dialog } = charactersFixture();
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "web-awesome", cast: cast as never });
-    const command = await vi.waitFor(() => {
-      const item = page.root.querySelector<HTMLElement>("wa-dropdown-item[value='open-characters']");
-      expect(item).not.toBeNull();
-      expect(item!.hasAttribute("disabled")).toBe(false);
-      return item!;
-    });
-    command.closest("wa-dropdown")?.dispatchEvent(new page.window.CustomEvent("wa-select", {
-      detail: { item: { value: "open-characters" } }
-    }));
-    await vi.waitFor(() => expect(dialog()?.querySelectorAll(".cast-roster-card").length).toBe(2));
-    expect(dialog()?.hasAttribute("open")).toBe(true);
-    mounted.dispose();
-  });
-
   it("the story draft is unchanged after opening Characters, saving and closing", async () => {
     const { page, story, cast, dialog, pageTitle, button } = charactersFixture();
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
-    const characters = page.root.querySelector<HTMLButtonElement>("[data-story-characters]")!;
-    await vi.waitFor(() => expect(characters.disabled).toBe(false));
-    const draft = page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")!;
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
+    await vi.waitFor(() => expect(page.root.querySelector<StoryControl>(STORY.characters)?.disabled).toBe(false));
+    const characters = storyControl(page.root, "characters");
+    const draft = page.document.querySelector<StoryControl>(STORY.draft)!;
     draft.value = "Ask the ferryman about the lantern.";
     draft.dispatchEvent(new page.window.Event("input", { bubbles: true }));
 
@@ -2373,8 +2261,8 @@ describe("Story Characters", () => {
     await vi.waitFor(() => expect(dialog()?.querySelectorAll(".cast-roster-card").length).toBe(2));
     button("Iven Ash")!.click();
     await vi.waitFor(() => expect(pageTitle()).toBe("Iven Ash"));
-    [...dialog()!.querySelectorAll<HTMLButtonElement>('[data-section="Identity"] button')].find(item => item.textContent === "Edit")!.click();
-    const name = dialog()!.querySelector<HTMLInputElement>('[data-path="name"] input')!;
+    [...dialog()!.querySelectorAll<HTMLElement>('[data-section="Identity"] wa-button')].find(item => item.textContent === "Edit")!.click();
+    const name = dialog()!.querySelector<StoryControl>('[data-path="name"] wa-input')!;
     name.value = "Iven Vale";
     name.dispatchEvent(new page.window.Event("input"));
     button("Save")!.click();
@@ -2383,7 +2271,7 @@ describe("Story Characters", () => {
     button("Close")!.click();
     expect(dialog()?.hasAttribute("open")).toBe(false);
 
-    expect(page.document.querySelector<HTMLTextAreaElement>("[data-story-draft]")!.value).toBe("Ask the ferryman about the lantern.");
+    expect(page.document.querySelector<StoryControl>(STORY.draft)!.value).toBe("Ask the ferryman about the lantern.");
     mounted.dispose();
   });
 
@@ -2396,9 +2284,9 @@ describe("Story Characters", () => {
     const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target);
     target.addEventListener = ((name: string, listener: never, ...rest: []) => { if (name === "beforeunload") added = listener; return add(name, listener, ...rest); }) as typeof target.addEventListener;
     target.removeEventListener = ((name: string, listener: never, ...rest: []) => { removed(name, listener); return remove(name, listener, ...rest); }) as typeof target.removeEventListener;
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
-    const characters = page.root.querySelector<HTMLButtonElement>("[data-story-characters]")!;
-    await vi.waitFor(() => expect(characters.disabled).toBe(false));
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
+    await vi.waitFor(() => expect(page.root.querySelector<StoryControl>(STORY.characters)?.disabled).toBe(false));
+    const characters = storyControl(page.root, "characters");
     characters.click();
     await vi.waitFor(() => expect(dialog()?.querySelectorAll(".cast-roster-card").length).toBe(2));
 
@@ -2409,9 +2297,9 @@ describe("Story Characters", () => {
     expect(removed).toHaveBeenCalledWith("beforeunload", added);
   });
 
-  it.each(["native", "web-awesome"] as const)("no \"main character\" text and no Edit Character Profile control anywhere in the story page (%s)", async (uiImplementation) => {
+  it("no \"main character\" text and no Edit Character Profile control anywhere in the story page", async () => {
     const { page, story, cast } = charactersFixture();
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation, cast: cast as never });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { cast: cast as never });
     await settle();
     await settle();
     const html = page.document.body.innerHTML;
@@ -2419,7 +2307,6 @@ describe("Story Characters", () => {
     expect(html).not.toMatch(/main character/iu);
     expect(html).not.toContain("Edit Character Profile");
     expect(html).not.toContain("edit-character-profile");
-    expect(page.document.querySelector("[data-tool-action='open-characters']")).toBeNull();
     mounted.dispose();
   });
 });

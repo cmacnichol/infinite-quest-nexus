@@ -7,13 +7,6 @@
   gap: 0.3rem;
 }
 
-.story-input-mode-control wa-radio-group::part(form-control-label) {
-  color: var(--text-secondary);
-  font: 600 0.75rem/1.2 var(--font-ui, sans-serif);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 .story-input-mode-control wa-radio::part(control) {
   border-radius: 0;
 }

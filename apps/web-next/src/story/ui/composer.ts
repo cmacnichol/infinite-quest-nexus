@@ -1,5 +1,6 @@
 import type { StoryTurnInputMode } from "@infinite-quest/client-core";
 import type { StoryLengthProfile } from "@infinite-quest/contracts";
+import { createButton } from "../../ui/controls.js";
 import { mountChoices, type ChoicesState } from "./choices.js";
 import { mountDraftField, type DraftFieldState } from "./draft-field.js";
 import { mountInputMode, type InputModeState } from "./input-mode.js";
@@ -41,14 +42,6 @@ export interface Composer {
   dispose(): void;
 }
 
-function button(document: Document, text: string, dataAttribute: string): HTMLButtonElement {
-  const element = document.createElement("button");
-  element.type = "button";
-  element.textContent = text;
-  element.dataset[dataAttribute] = "";
-  return element;
-}
-
 export function mountComposer(document: Document, actions: ComposerActions): Composer {
   const element = document.createElement("section");
   element.className = "quiet-leaf-composer-control";
@@ -65,18 +58,20 @@ export function mountComposer(document: Document, actions: ComposerActions): Com
   const retryZone = document.createElement("div");
   retryZone.className = "quiet-leaf-composer-retry";
   retryZone.dataset.retryZone = "";
-  const retry = button(document, "Retry Turn", "retryTurn");
+  const retry = createButton(document, "Retry Turn");
+  retry.dataset.retryTurn = "";
   retryZone.append(retry);
 
   const primaryZone = document.createElement("div");
   primaryZone.className = "quiet-leaf-composer-primary";
   primaryZone.dataset.primaryZone = "";
   const length = mountTurnLength(document, actions.length);
-  const continueStory = button(document, "Continue Story", "continueStory");
-  continueStory.classList.add("quiet-leaf-composer-continue");
+  const continueStory = createButton(document, "Continue Story", { kind: "primary" });
+  continueStory.dataset.continueStory = "";
   primaryZone.append(length.element, continueStory);
 
-  const history = button(document, "History", "history");
+  const history = createButton(document, "History");
+  history.dataset.history = "";
   history.classList.add("quiet-leaf-composer-history");
   const status = document.createElement("p");
   status.className = "quiet-leaf-composer-status";

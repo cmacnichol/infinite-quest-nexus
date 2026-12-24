@@ -1,12 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { campaignId, fixture } from "./helpers/web-next-sheet-fixture.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { webNextStory } from "./helpers/web-next-story.js";
 
 /** Opens Mara's page in the shared Characters panel from web-next's story header. */
 async function openMara(page: Page) {
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  await expect(page.locator("[data-story-characters]")).toBeEnabled();
-  await page.locator("[data-story-characters]").click();
+  await expect(page.locator(webNextStory.characters)).toBeEnabled();
+  await page.locator(webNextStory.characters).click();
   const dialog = page.locator("dialog.cast-dialog");
   await dialog.getByRole("button", { name: "Mara", exact: true }).click();
   await expect(dialog.locator(".character-page h1")).toHaveText("Mara");

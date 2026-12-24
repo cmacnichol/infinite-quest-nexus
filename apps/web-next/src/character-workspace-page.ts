@@ -1,4 +1,4 @@
-import { mountSectionRefine } from "../../web/src/character-editor/section-refine";
+import { mountSectionRefine } from "./characters/section-refine.js";
 import { sectionRefineRequest, type RefineSection } from "../../../packages/client-core/src/characters/section-refine";
 import { applyRosterPlacement, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, type RosterPlacement } from "@infinite-quest/client-core";
 import { mountCharacterProposalList } from "./character-proposal-list";
@@ -84,7 +84,7 @@ function required<T extends Element>(root: ParentNode, selector: string): T {
 function unavailableMarkup(returnPath: string | null): string {
   return `<main id="main-content" class="character-unavailable" data-page="character-workspace-unavailable">
     <section><h1>Character workspace unavailable</h1><p>This character workspace is unavailable or expired. No world data was changed. Return to the world and start again.</p>
-    <a href="${returnPath ?? "/app/"}">Return to world</a></section></main>`;
+    <a href="${returnPath ?? "/app/worlds"}">Return to world</a></section></main>`;
 }
 
 function candidateMethod(session: ReturnType<CharacterWorkspaceSessionStore["load"]>): CharacterMethod | null {
@@ -947,7 +947,7 @@ export function mountCharacterWorkspacePage(
           }), " ");
           const setup = document.createElement("a");
           setup.href = "/app/settings?section=providers";
-          setup.textContent = "Provider Setup";
+          setup.textContent = "Provider settings";
           status.append(setup, ", then try again.");
         } else if (error instanceof CharacterWorkspaceApiError && error.authoringFailure) {
           status.textContent = authoringFailureText(error.authoringFailure);

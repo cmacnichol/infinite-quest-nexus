@@ -38,7 +38,7 @@ describe("mountDialog", () => {
     expect(dialog.body.classList.contains("app-dialog__body")).toBe(true);
     expect(dialog.footer.classList.contains("app-dialog__footer")).toBe(true);
     expect(dialog.element.getAttribute("aria-modal")).toBe("true");
-    expect(dialog.element.querySelector("button")?.textContent).toBe("Close");
+    expect(dialog.element.querySelector("wa-button")?.textContent).toBe("Close");
   });
 
   it("uses native modal methods and restores a connected opener after a native close event", () => {
@@ -92,7 +92,7 @@ describe("mountDialog", () => {
     const native = installNativeDialogStubs(dialog.element, Event);
 
     dialog.open();
-    const closeButton = dialog.element.querySelector<HTMLButtonElement>("button");
+    const closeButton = dialog.element.querySelector<HTMLElement>("wa-button");
     closeButton?.dispatchEvent(new Event("click"));
     dialog.close();
     dialog.dispose();

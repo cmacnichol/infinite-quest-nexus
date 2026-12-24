@@ -2,7 +2,11 @@ import { characterProfileSchema } from "../../packages/contracts/src/index.js";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCampaignCharacters } from "../../apps/web-next/src/campaign-characters.js";
+import { renderCastRoster } from "../../apps/web-next/src/characters/cast-roster-view.js";
+import { mountCharacterSettings } from "../../apps/web-next/src/characters/character-settings-view.js";
 
+/** In linkedom a Web Awesome control is a plain element whose properties are set directly. */
+type Control = HTMLElement & { value: string; disabled: boolean };
 const MARA = "11111111-1111-4111-8111-111111111111", IVEN = "22222222-2222-4222-8222-222222222222";
 const GENERATION_LOCK = "Finish or resolve the current generation before editing characters.";
 const CAST_EDITING_OFF = "Character editing for other Cast members is turned off for this installation.";
@@ -45,8 +49,8 @@ function setup(options: { cast?: unknown; api?: ReturnType<typeof nexusApi>["api
   Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") });
   dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
   const click = (text: string) => { const target = find(dialog, text); if (!target) throw new Error(`No button ${text}`); target.click(); };
-  const editSection = (name: string) => [...dialog.querySelectorAll(`[data-section="${name}"] button`)].find(button => button.textContent === "Edit")!.dispatchEvent(new window.Event("click"));
-  const type = (path: string, value: string) => { const input = dialog.querySelector<HTMLInputElement>(`[data-path="${path}"] input, [data-path="${path}"] textarea`)!; input.value = value; input.dispatchEvent(new window.Event("input")); };
+  const editSection = (name: string) => [...dialog.querySelectorAll(`[data-section="${name}"] wa-button`)].find(button => button.textContent === "Edit")!.dispatchEvent(new window.Event("click"));
+  const type = (path: string, value: string) => { const input = dialog.querySelector<Control>(`[data-path="${path}"] :is(wa-input, wa-textarea)`)!; input.value = value; input.dispatchEvent(new window.Event("input")); };
   const pageTitle = () => dialog.querySelector(".character-page h1")?.textContent;
   return { document, dialog, characters, api, click, editSection, type, pageTitle };
 }
@@ -94,7 +98,7 @@ describe("web-next campaign Characters", () => {
       await vi.waitFor(() => expect(pageTitle()).toBe("Iven Ash"));
       await vi.waitFor(() => expect(api.generation.syncStatus).toHaveBeenCalledWith("campaign"));
       await vi.waitFor(() => expect(dialog.textContent?.includes(GENERATION_LOCK)).toBe(held));
-      const identityEdit = [...dialog.querySelectorAll<HTMLButtonElement>('[data-section="Identity"] button')].find(button => button.textContent === "Edit");
+      const identityEdit = [...dialog.querySelectorAll<Control>('[data-section="Identity"] wa-button')].find(button => button.textContent === "Edit");
       expect(identityEdit?.disabled).toBe(held);
       characters.dispose();
     }
@@ -142,15 +146,14 @@ describe("web-next campaign Characters", () => {
       worldChoices: vi.fn(async () => ({ characters: [{ characterId: WORLD, name: "World Mara", alwaysInContext: false }] })),
       fromWorldPreview: vi.fn(async () => preview), fromWorld: vi.fn(async () => ({ character: people[1] })) };
     const { characters, dialog, document, click, pageTitle } = setup({ cast });
-    vi.stubGlobal("Option", function (label: string, value: string) { const option = document.createElement("option"); option.textContent = label; option.value = value; return option; });
     try {
       await characters.open();
       await vi.waitFor(() => expect(find(dialog, "Add from world")).toBeDefined());
       click("Add from world");
       await vi.waitFor(() => expect(dialog.textContent).toContain("World Mara"));
-      const select = dialog.querySelector("select")!;
-      if (![...select.querySelectorAll("option")].some(option => option.value === WORLD)) throw new Error("World choice is missing.");
-      Object.defineProperty(select, "value", { configurable: true, value: WORLD });
+      const select = [...dialog.querySelectorAll<Control>("wa-select")].find(item => item.querySelector(`wa-option[value="${WORLD}"]`));
+      if (!select) throw new Error("World choice is missing.");
+      select.value = WORLD;
       select.dispatchEvent(new document.defaultView!.Event("change"));
       await vi.waitFor(() => expect(find(dialog, "Add to campaign")).toBeDefined());
       click("Add to campaign");
@@ -206,5 +209,53 @@ describe("web-next campaign Characters", () => {
 });
 
 function find(dialog: HTMLElement, text: string) {
-  return [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === text);
+  return [...dialog.querySelectorAll<Control>("wa-button")].find(button => button.textContent === text);
 }
+
+describe("web-next character list", () => {
+  function roster(changes: object = {}) {
+    const { document, window } = parseHTML("<html><body><div id=host></div></body></html>");
+    const host = document.querySelector<HTMLElement>("#host")!, onQuery = vi.fn();
+    let pending: (() => void) | undefined;
+    const view = renderCastRoster(host, { characters: [person(MARA, "<img src=x>"), starting()], attention: {}, tracking: null, attentionTotal: 5, filters: [["all", "All"], ["recent", "Recent"]], filter: "all", query: "",
+      canAdd: false, addDisabledReason: "Saving", secondaryActions: [], tools: [], onQuery, onOpen: vi.fn(), onAttention: vi.fn(), onAdd: vi.fn(),
+      cards: { context: { playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, startingCharacterCastWrites: true } },
+      schedule: (run: () => void) => { pending = run; return () => { pending = undefined; }; }, ...changes } as never);
+    const send = (target: Element, name: string) => target.dispatchEvent(new window.Event(name, { bubbles: true, cancelable: true }));
+    return { host, view, onQuery, send, flush: () => pending?.(), search: host.querySelector<Control>("wa-input")! };
+  }
+
+  it("shows the Starting Character's card first, names as text, and why nobody can be added", () => {
+    const { host } = roster();
+    expect([...host.querySelectorAll(".cast-roster-card")].map(card => card.querySelector("wa-button")?.textContent)).toEqual(["Iven Ash", "<img src=x>"]);
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.querySelector<HTMLElement>(".cast-roster-status")?.dataset.tone).toBe("warning");
+    expect(find(host, "Needs attention (5)")).toBeDefined();
+    expect(find(host, "Add character")?.disabled).toBe(true);
+    expect(host.querySelector(".cast-roster-add-reason")?.textContent).toBe("Saving");
+  });
+
+  it("asks the server after a pause in typing, and at once for Search and a filter", () => {
+    const { host, view, onQuery, send, flush, search } = roster();
+    for (const value of ["m", "ma", "mar"]) { search.value = value; send(search, "input"); }
+    expect(onQuery).not.toHaveBeenCalled(); flush(); expect(onQuery.mock.calls).toEqual([["mar", "all"]]);
+    find(host, "Recent")!.click(); expect(onQuery).toHaveBeenLastCalledWith("mar", "recent");
+    send(host.querySelector("form")!, "submit"); expect(onQuery).toHaveBeenCalledTimes(3);
+    send(search, "input"); view.dispose(); flush(); expect(onQuery).toHaveBeenCalledTimes(3);
+  });
+});
+
+it("character settings names each choice and explains it where it is made", async () => {
+  const { document } = parseHTML("<html><body><section id=host></section></body></html>");
+  const host = document.querySelector<HTMLElement>("#host")!;
+  const settings = mountCharacterSettings(host, { campaignId: "campaign", current: { characterTracking: "track", characterMatching: "strict", characterTrackingProviderProfileId: "a" },
+    providers: () => [{ id: "a", name: "Local model", providerRole: "text", providerType: "openai_compatible", enabled: true }] as never,
+    api: { workspaceStatus: async () => { throw new Error("unavailable"); }, nonCharacterRules: { list: async () => ({ rules: [] }) } } as never, save: vi.fn(), isCurrent: () => true });
+  await settings.refresh();
+  const controls = [...host.querySelectorAll<Control>("wa-select, wa-radio-group")];
+  expect(controls.map(item => [item.getAttribute("label"), item.value])).toEqual([["Character tracking", "track"], ["Tracking provider", "a"], ["Character matching", "strict"]]);
+  expect(controls.every(item => item.getAttribute("hint"))).toBe(true);
+  expect([...controls[2]!.querySelectorAll("wa-radio")].map(option => option.querySelector("small")?.textContent)).toEqual([
+    "Clear matches are made for you and can be undone. Unclear names still wait for your answer.", "Every new name waits for your answer."]);
+  settings.dispose();
+});

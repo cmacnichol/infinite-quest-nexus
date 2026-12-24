@@ -1,10 +1,11 @@
 import { PLAY_MODE_DEFAULT_FIELD_LABEL, playModeOptions } from "@infinite-quest/client-core";
-import { mountReaderPreferenceFields } from "../../../shared-ui/profile/profile-controls.js";
 import {
   userProfileUpdateSchema,
   type UserProfile,
   type UserProfileUpdate
 } from "@infinite-quest/contracts";
+import { createButton, createCheckbox, createField, createSelect } from "../ui/controls.js";
+import { mountReaderPreferenceFields } from "./reader-preference-fields.js";
 
 export interface ProfilePort {
   load(signal?: AbortSignal): Promise<UserProfile>;
@@ -15,17 +16,6 @@ export interface ProfileEditor {
   readonly element: HTMLElement;
   load(): Promise<void>;
   dispose(): void;
-}
-
-type ValueControl = HTMLElement & { value?: string | null; checked?: boolean; disabled?: boolean };
-
-function setControlValue(control: ValueControl, value: string): void {
-  control.value = value;
-  control.setAttribute("value", value);
-}
-
-function controlValue(control: ValueControl): string {
-  return typeof control.value === "string" ? control.value : control.getAttribute("value") ?? "";
 }
 
 function message(error: unknown, fallback: string): string {
@@ -43,33 +33,22 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
   fields.disabled = true;
   fields.dataset.profileFields = "";
 
-  const displayName = document.createElement("wa-input") as ValueControl;
-  displayName.setAttribute("label", "Display name");
-  displayName.setAttribute("type", "text");
-  displayName.setAttribute("maxlength", "120");
+  const displayName = createField(document, "Display name", { type: "text", maxLength: 120 });
   displayName.setAttribute("autocomplete", "name");
   displayName.dataset.profile = "display-name";
 
-  const autoSubmit = document.createElement("wa-checkbox") as ValueControl;
+  const autoSubmit = createCheckbox(document, "Submit turn choices automatically");
   autoSubmit.dataset.profile = "auto-submit";
-  autoSubmit.textContent = "Submit turn choices automatically";
 
-  const continuousReading = document.createElement("wa-checkbox") as ValueControl;
+  const continuousReading = createCheckbox(document, "Continue reading through accepted turns");
   continuousReading.dataset.profile = "continuous-reading";
-  continuousReading.textContent = "Continue reading through accepted turns";
   const appliesOnNextLoad = document.createElement("p");
   appliesOnNextLoad.dataset.profileLoadNote = "";
   appliesOnNextLoad.textContent = "Applies when Story next loads.";
 
-  const turnStyle = document.createElement("wa-select") as ValueControl;
-  turnStyle.setAttribute("label", PLAY_MODE_DEFAULT_FIELD_LABEL);
+  const turnStyle = createSelect(document, PLAY_MODE_DEFAULT_FIELD_LABEL,
+    playModeOptions({ current: null, activeTurnNumber: 0, includeActionOnly: true }).map(({ value, label }) => ({ value, label })), "");
   turnStyle.dataset.profile = "turn-control-style";
-  for (const mode of playModeOptions({ current: null, activeTurnNumber: 0, includeActionOnly: true })) {
-    const option = document.createElement("wa-option");
-    option.setAttribute("value", mode.value);
-    option.textContent = mode.label;
-    turnStyle.append(option);
-  }
   const reader = mountReaderPreferenceFields(document);
   fields.append(displayName, autoSubmit, continuousReading, appliesOnNextLoad, turnStyle, reader.element);
 
@@ -77,9 +56,7 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
   status.dataset.profileStatus = "";
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
-  const retry = document.createElement("button");
-  retry.type = "button";
-  retry.textContent = "Retry";
+  const retry = createButton(document, "Retry");
   retry.hidden = true;
   retry.dataset.profileRetry = "";
   element.append(heading, fields, status, retry);
@@ -96,6 +73,7 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
   const setFieldsDisabled = (disabled: boolean): void => {
     fields.disabled = disabled;
     for (const control of [displayName, autoSubmit, continuousReading, turnStyle]) control.disabled = disabled;
+    reader.setDisabled(disabled);
   };
 
   const setStatus = (next: string, state: "idle" | "saving" | "error", canRetry = false): void => {
@@ -107,25 +85,25 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
 
   const applyProfile = (profile: UserProfile): void => {
     reader.set(profile.settings.readerPreferences);
-    setControlValue(displayName, profile.displayName);
+    displayName.value = profile.displayName;
     autoSubmit.checked = profile.settings.autoSubmitTurnChoices;
     continuousReading.checked = profile.settings.continuousReading;
-    setControlValue(turnStyle, profile.settings.defaultTurnControlStyle);
+    turnStyle.value = profile.settings.defaultTurnControlStyle;
   };
 
   const applySavedSettings = (profile: UserProfile): void => {
     autoSubmit.checked = profile.settings.autoSubmitTurnChoices;
     continuousReading.checked = profile.settings.continuousReading;
-    setControlValue(turnStyle, profile.settings.defaultTurnControlStyle);
+    turnStyle.value = profile.settings.defaultTurnControlStyle;
   };
 
   const captureUpdate = (): UserProfileUpdate | null => {
     const parsed = userProfileUpdateSchema.safeParse({
-      displayName: controlValue(displayName).trim(),
+      displayName: displayName.value.trim(),
       settings: {
-        autoSubmitTurnChoices: autoSubmit.checked === true,
-        continuousReading: continuousReading.checked === true,
-        defaultTurnControlStyle: controlValue(turnStyle),
+        autoSubmitTurnChoices: autoSubmit.checked,
+        continuousReading: continuousReading.checked,
+        defaultTurnControlStyle: turnStyle.value,
         readerPreferences: reader.get()
       }
     });

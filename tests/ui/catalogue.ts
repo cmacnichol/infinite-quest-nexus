@@ -210,7 +210,6 @@ function stateFor(panel: CataloguePanel): StoryPlayerViewState {
     ui: {
       phase: "loaded",
       viewTurnNumber: 1,
-      readingWidth: "standard",
       draft: panel.draft,
       choiceSelection: [],
       choiceBaseText: panel.draft,
@@ -297,7 +296,6 @@ function actions(): ComposerActions {
 export function mountCatalogue(root: HTMLElement, panelId: string | null = null): { dispose(): void } {
   const document = root.ownerDocument;
   root.replaceChildren();
-  root.dataset.uiImplementation = "web-awesome";
   root.dataset.catalogue = "quiet-leaf";
   const mounted: Array<{ dispose(): void }> = [];
   const themeControls = document.createElement("div");
@@ -320,7 +318,6 @@ export function mountCatalogue(root: HTMLElement, panelId: string | null = null)
     const host = document.createElement("main");
     host.className = "quiet-leaf-catalogue__story";
     host.dataset.page = "story-player";
-    host.dataset.uiImplementation = "web-awesome";
     section.append(heading, host);
     root.append(section);
 
@@ -328,7 +325,7 @@ export function mountCatalogue(root: HTMLElement, panelId: string | null = null)
     display.setStoryWidth(panel.width);
     if (!panel.artworkVisible) display.setCampaignArtwork(campaignId, false);
     const presenter = mountQuietLeafPresenter(host, display, actions());
-    presenter.render(stateFor(panel), { canContinue: !panel.disabled, canRetry: !panel.disabled });
+    presenter.render(stateFor(panel), { canWrite: !panel.disabled, canContinue: !panel.disabled, canRetry: !panel.disabled });
     mounted.push({ dispose: () => { presenter.dispose(); display.dispose(); } });
   }
 

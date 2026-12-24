@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { campaignId, fixture } from "./helpers/web-next-sheet-fixture.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { webNextStory } from "./helpers/web-next-story.js";
+import { chooseOption } from "./helpers/controls.js";
 
 /** Web-next's story view hosts the shared Characters panel: lifecycle actions live in the page's More actions menu. */
 for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo merge, Remove and Restore at ${width}px`, async ({ page }, info) => {
@@ -25,8 +27,8 @@ for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo m
     return route.fallback();
   });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  await expect(page.locator("[data-story-characters]")).toBeEnabled();
-  await page.locator("[data-story-characters]").click();
+  await expect(page.locator(webNextStory.characters)).toBeEnabled();
+  await page.locator(webNextStory.characters).click();
   const workspace = page.locator("dialog.cast-dialog");
   await workspace.locator(`.cast-roster-card[data-character-id="${id}"]`).getByRole("button", { name: "Mara", exact: true }).click();
   await expect(workspace.locator(".character-page h1")).toHaveText("Mara");
@@ -47,7 +49,7 @@ for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo m
   let modal = page.locator("dialog.cast-lifecycle");
   await modal.getByRole("button", { name: "Sera", exact: true }).click(); await expect(modal).toContainText("Merge Sera into Mara.");
   await captureEvidence(page, { path: info.outputPath(`lifecycle-merge-${width}.png`) });
-  await modal.locator("select").selectOption("source"); await modal.getByRole("button", { name: "Confirm merge" }).click();
+  await chooseOption(modal.locator("wa-select"), "source"); await modal.getByRole("button", { name: "Confirm merge" }).click();
   await expect(modal).toHaveCount(0);
   // The merged page names its source and offers Undo merge.
   await expect(workspace.locator(".character-page h1")).toHaveText("Mara");

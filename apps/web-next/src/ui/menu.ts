@@ -4,6 +4,8 @@ export interface MenuItem {
   readonly id: string;
   readonly label: string;
   readonly disabled?: boolean;
+  /** Why the item is disabled. */
+  readonly title?: string;
 }
 
 export interface MenuHandle {
@@ -64,6 +66,7 @@ export function mountMenu(document: Document, label: string, items: readonly Men
       if (element.getAttribute("value") !== item.id) element.setAttribute("value", item.id);
       if (element.hasAttribute("disabled") !== (item.disabled === true)) element.toggleAttribute("disabled", item.disabled === true);
       if (element.textContent !== item.label) element.textContent = item.label;
+      if (item.title) element.title = item.title; else element.removeAttribute("title");
     }
     for (const [id, element] of itemElements) {
       if (nextIds.has(id)) continue;

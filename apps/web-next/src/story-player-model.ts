@@ -6,16 +6,11 @@ import {
 } from "@infinite-quest/client-core";
 import type { StoryLengthProfile } from "@infinite-quest/contracts";
 
-export type ReadingWidth = "narrow" | "standard" | "wide";
-
-export const STORY_READING_WIDTH_STORAGE_KEY = "infinite-quest.story.reading-width";
-
 export type StoryUiPhase = "chooser" | "loading" | "loaded" | "error" | "not_found";
 
 export interface StoryUiState {
   readonly phase: StoryUiPhase;
   readonly viewTurnNumber: number | null;
-  readonly readingWidth: ReadingWidth;
   readonly draft: string;
   readonly choiceSelection: readonly number[];
   readonly choiceBaseText: string;
@@ -35,7 +30,6 @@ export interface StoryUiState {
 export interface StoryUiModel {
   get(): Readonly<StoryUiState>;
   subscribe(listener: (state: Readonly<StoryUiState>) => void): () => void;
-  setReadingWidth(width: ReadingWidth): void;
   setViewTurnNumber(turnNumber: number | null): void;
   setHistory(status: StoryUiState["history"]): void;
   setActiveDialog(dialog: string | null): void;
@@ -58,7 +52,6 @@ export interface StoryUiModel {
 const DEFAULT_STATE: StoryUiState = {
   phase: "loading",
   viewTurnNumber: null,
-  readingWidth: "standard",
   draft: "",
   choiceSelection: [],
   choiceBaseText: "",
@@ -75,34 +68,17 @@ const DEFAULT_STATE: StoryUiState = {
   message: null
 };
 
-function readingWidthFromStorage(storage: Pick<Storage, "getItem"> | null | undefined): ReadingWidth {
-  try {
-    const stored = storage?.getItem(STORY_READING_WIDTH_STORAGE_KEY);
-    return isReadingWidth(stored) ? stored : "standard";
-  } catch {
-    return "standard";
-  }
-}
-
-function isReadingWidth(value: unknown): value is ReadingWidth {
-  return value === "narrow" || value === "wide" || value === "standard";
-}
-
 function isStoryLengthProfile(value: unknown): value is StoryLengthProfile {
   return value === "brief" || value === "standard" || value === "long" || value === "extended";
 }
 
-function localInitialState(
-  initial: Partial<StoryUiState>,
-  storage: Pick<Storage, "getItem"> | null
-): StoryUiState {
+function localInitialState(initial: Partial<StoryUiState>): StoryUiState {
   const value = initial !== null && typeof initial === "object" && !Array.isArray(initial) ? initial : {};
   return {
     phase: value.phase === "chooser" || value.phase === "loading" || value.phase === "loaded"
       || value.phase === "error" || value.phase === "not_found" ? value.phase : DEFAULT_STATE.phase,
     viewTurnNumber: typeof value.viewTurnNumber === "number" && Number.isSafeInteger(value.viewTurnNumber)
       ? value.viewTurnNumber : value.viewTurnNumber === null ? null : DEFAULT_STATE.viewTurnNumber,
-    readingWidth: isReadingWidth(value.readingWidth) ? value.readingWidth : readingWidthFromStorage(storage),
     draft: typeof value.draft === "string" ? value.draft : DEFAULT_STATE.draft,
     choiceSelection: Array.isArray(value.choiceSelection)
       ? value.choiceSelection.filter((choice): choice is number => typeof choice === "number" && Number.isSafeInteger(choice) && choice >= 0)
@@ -134,12 +110,9 @@ function snapshot(state: StoryUiState): StoryUiState {
   return { ...state, choiceSelection: [...state.choiceSelection] };
 }
 
-export function createStoryUiModel(
-  initial: Partial<StoryUiState> = {},
-  storage: Pick<Storage, "getItem" | "setItem"> | null = null
-): StoryUiModel {
+export function createStoryUiModel(initial: Partial<StoryUiState> = {}): StoryUiModel {
   const listeners = new Set<(state: Readonly<StoryUiState>) => void>();
-  let state = localInitialState(initial, storage);
+  let state = localInitialState(initial);
   let disposed = false;
   let composerPolicy: "action_only" | "flexible_action" | "flexible_scene" | null = null;
 
@@ -155,15 +128,6 @@ export function createStoryUiModel(
       if (disposed) return () => undefined;
       listeners.add(listener);
       return () => listeners.delete(listener);
-    },
-    setReadingWidth(readingWidth) {
-      if (disposed || !isReadingWidth(readingWidth) || state.readingWidth === readingWidth) return;
-      try {
-        storage?.setItem(STORY_READING_WIDTH_STORAGE_KEY, readingWidth);
-      } catch {
-        // Reader controls continue to work when browser storage is blocked.
-      }
-      publish({ ...state, readingWidth });
     },
     setViewTurnNumber(viewTurnNumber) {
       if (state.viewTurnNumber !== viewTurnNumber) publish({ ...state, viewTurnNumber });

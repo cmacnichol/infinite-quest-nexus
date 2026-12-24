@@ -2,20 +2,12 @@ import { expect, test, type Route, type Page } from "@playwright/test";
 import { installStoryApi } from "../fixtures/quiet-leaf-api.js";
 import { storyMemorySettingsUpdateSchema } from "../../packages/contracts/src/story-memory-policy.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
+import { chooseStoryTool, webNextStory } from "./helpers/web-next-story.js";
 
 type MemoryLevel = "off" | "standard" | "enhanced" | "max";
 
-const webAwesome = process.env.VITE_UI_COMPONENTS === "web-awesome";
-const draftField = (page: Page) => webAwesome ? page.getByRole("textbox",{name:"Custom Action",exact:true}) : page.locator("[data-story-draft]");
-async function openMemory(page: Page) {
-  if (webAwesome) {
-    await page.getByRole("button",{name:"Campaign settings",exact:true}).click();
-    await page.getByRole("menuitem",{name:"Campaign Memory",exact:true}).click();
-  } else {
-    await page.locator("[data-campaign-tools] summary").click();
-    await page.getByRole("button",{name:"Campaign Memory",exact:true}).click();
-  }
-}
+const draftField = (page: Page) => page.locator(webNextStory.draft);
+const openMemory = (page: Page) => chooseStoryTool(page, "edit-story-memory");
 
 test.use({ baseURL: process.env.STORY_MEMORY_TEST_BASE_URL ?? `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}` });
 

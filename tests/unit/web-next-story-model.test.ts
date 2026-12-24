@@ -16,10 +16,9 @@ function memoryStorage(values: Record<string, string> = {}): Storage {
 }
 
 describe("Story Player local UI model", () => {
-  it("defaults reading width to Standard and exposes only local UI state", () => {
+  it("exposes only local UI state", () => {
     const model = createStoryUiModel({}, memoryStorage());
 
-    expect(model.get().readingWidth).toBe("standard");
     expect(Object.keys(model.get()).sort()).toEqual([
       "activeDialog",
       "activity",
@@ -34,39 +33,19 @@ describe("Story Player local UI model", () => {
       "illustration",
       "message",
       "phase",
-      "readingWidth",
       "requestedInputMode",
       "storyLengthProfileOverride",
       "viewTurnNumber"
     ]);
   });
 
-  it("restores a valid persisted reading width", () => {
-    const model = createStoryUiModel({}, memoryStorage({ [STORY_READING_WIDTH_STORAGE_KEY]: "wide" }));
-
-    expect(model.get().readingWidth).toBe("wide");
-  });
-
-  it("falls back to Standard when persisted reading width is invalid or storage is unavailable", () => {
-    const invalid = createStoryUiModel({}, memoryStorage({ [STORY_READING_WIDTH_STORAGE_KEY]: "expanded" }));
-    const blockedStorage = {
-      getItem: () => { throw new Error("storage blocked"); },
-      setItem: () => { throw new Error("storage blocked"); }
-    } as Storage;
-
-    expect(invalid.get().readingWidth).toBe("standard");
-    expect(createStoryUiModel({}, blockedStorage).get().readingWidth).toBe("standard");
-  });
-
-  it("keeps the local draft intact when changing the viewed turn or reading width", () => {
+  it("keeps the local draft intact when changing the viewed turn", () => {
     const model = createStoryUiModel({ draft: "Wait at the bridge." }, memoryStorage());
     const externalCampaignId = "campaign-authority-remains-outside-the-model";
 
     model.setViewTurnNumber(7);
-    model.setReadingWidth("narrow");
 
     expect(model.get().viewTurnNumber).toBe(7);
-    expect(model.get().readingWidth).toBe("narrow");
     expect(model.get().draft).toBe("Wait at the bridge.");
     expect(externalCampaignId).toBe("campaign-authority-remains-outside-the-model");
   });
@@ -196,15 +175,5 @@ describe("Story Player local UI model", () => {
 
     expect(model.get().draft).toBe("");
     expect(model.get().choiceSelection).toEqual([]);
-  });
-
-  it("ignores an invalid runtime reading width without adopting or persisting it", () => {
-    const values: Record<string, string> = {};
-    const model = createStoryUiModel({}, memoryStorage(values));
-
-    model.setReadingWidth("unbounded" as never);
-
-    expect(model.get().readingWidth).toBe("standard");
-    expect(values[STORY_READING_WIDTH_STORAGE_KEY]).toBeUndefined();
   });
 });

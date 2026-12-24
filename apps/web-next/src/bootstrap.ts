@@ -1,11 +1,8 @@
 import { browserDeviceStorage } from "@infinite-quest/client-web";
-import { loadUserProfile } from "./user-profile-menu";
+import { loadUserProfile } from "./user-profile-api";
 import { parseSettingsRoute } from "./settings/sections";
 import "./styles.css";
-import "../../web/public/cast-roster.css";
-import "../../web/public/campaign-cast.css";
-import "../../web/public/character-page.css";
-import "./campaign-characters.css";
+import "./characters/characters.css";
 import { generateWorldPreview } from "./world-creation-api";
 import { createAuthoringJobsApi } from "./authoring-jobs-api";
 import { mountCampaignEditorPage } from "./campaign-editor-page";
@@ -22,7 +19,6 @@ import { createStoryPlayerComposition } from "./story-player-composition";
 import { storyRouteFromLocation } from "./story-route";
 import { createStoryResumeStore, isAppEntryPath, resumeStoredStoryCampaign } from "./navigation/story-resume";
 import { mountDataTransferPage } from "./data-transfer-page";
-import { uiImplementation } from "./ui/feature-policy";
 import { ensureWebAwesome } from "./ui/web-awesome";
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -34,7 +30,7 @@ let pageDisposed = false;
 const startupController = new AbortController();
 
 async function start(): Promise<MountedPage | null> {
-  if (uiImplementation() === "web-awesome") await ensureWebAwesome();
+  await ensureWebAwesome();
   if (pageDisposed) return null;
   if (isAppEntryPath(window.location.pathname)) {
     const result = await resumeStoredStoryCampaign({
@@ -115,7 +111,7 @@ function showStartFailure(error: unknown): void {
 
 async function boot(): Promise<void> {
   if (pageDisposed || mountedPage) return;
-  if (uiImplementation() === "web-awesome") showLoading();
+  showLoading();
   try {
     const page = await start();
     if (page === null || pageDisposed) {

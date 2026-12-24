@@ -6,6 +6,7 @@ import { tabTo } from "./keyboard.js";
 import { captureViewport, setZoom, zoomContext } from "./native-zoom.js";
 import { captureEvidence } from "./evidence.js";
 import { nightlyWhen } from "../../helpers/test-scope.js";
+import { chooseOption } from "./controls.js";
 
 /** Where a person uses the Characters panel, and where that person finds the campaign's character settings. */
 export type MatchingHost = {
@@ -31,7 +32,8 @@ const questions = (dialog: Locator, count: number) => dialog.getByRole("heading"
 const settingsSection = (page: Page) => page.getByRole("region", { name: "Character tracking and matching", exact: true });
 /** Whether a focused field's ring covers the text of the label around it. */
 const ringCoversLabel = (field: Locator) => field.evaluate(node => {
-  const text = document.createRange(); text.selectNode(node.closest("label")!.firstChild!);
+  const text = document.createRange(); text.selectNodeContents((node as HTMLInputElement).labels![0]!);
+  if (node.closest("label")) text.selectNode(node.closest("label")!.firstChild!);
   const label = text.getBoundingClientRect(), box = node.getBoundingClientRect(), style = getComputedStyle(node), ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
   return label.bottom > box.top - ring && label.top < box.bottom + ring && label.right > box.left - ring && label.left < box.right + ring;
 });
@@ -104,7 +106,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
     // The badge counts the passage too.
     await button(dialog, "Back to characters").click();
     await openReview(dialog, 6);
-    await passage.getByLabel("Existing character", { exact: true }).selectOption(ids.added);
+    await chooseOption(passage.getByLabel("Existing character", { exact: true }), ids.added);
     await expect(passage.getByRole("radio", { name: "Same as Tobin", exact: true })).toBeChecked();
     await button(passage, "Accept").click();
     await expect(status(dialog, "Saved “Aldous” as Tobin.")).toBeVisible();
@@ -254,7 +256,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
     for (const name of ["Mara", "Captain Holt", "the crowd", "Vane"]) {
       const card = group(dialog, name);
       await expect(card.getByRole("radio", { disabled: true })).toHaveCount(3);
-      for (const control of [button(card, "Accept"), button(card, "Dismiss"), card.getByLabel("Existing character", { exact: true })]) await expect(control).toBeDisabled();
+      for (const control of [button(card, "Accept"), button(card, "Dismiss"), card.getByRole("combobox", { name: "Existing character", exact: true })]) await expect(control).toBeDisabled();
     }
     await expect(questions(dialog, 5)).toBeVisible();
     setGenerationPending(false);
@@ -297,7 +299,8 @@ export function characterMatchingJourneys(host: MatchingHost) {
     const shoot = async (name: string, shown: Locator) => {
       expect(await fits(shown)).toBe(true);
       for (const control of await shown.locator("button:visible, select:visible, input:not([type=radio], [type=checkbox]):visible, .cast-choice, .character-settings-choice").all())
-        expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        // A Web Awesome field draws its frame around the input.
+        expect(await control.evaluate(node => (node.closest('[part~="base"]') ?? node.closest('[part~="combobox"]') ?? node).getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
       await mkdir(screenshotRoot, { recursive: true });
       await captureEvidence(page, { path: resolve(screenshotRoot, `${host.name}-${name}-${width}${theme ? `-${theme}` : ""}.png`) });
     };

@@ -11,8 +11,8 @@ import {
 } from "@infinite-quest/client-core";
 import type { PlayableCharacter } from "@infinite-quest/contracts";
 import { createWorldCharacterPhotos } from "@infinite-quest/client-web";
-import { characterAvatar } from "../../web/src/character-editor/character-avatar.js";
-import { createPhotoControl, type CharacterPhotoControl } from "../../web/src/character-editor/photo-control.js";
+import { characterAvatar } from "./characters/character-avatar.js";
+import { createPhotoControl, type CharacterPhotoControl } from "./characters/photo-control.js";
 import { renderInfiniteWorldsOriginal } from "../../shared-ui/world/infinite-worlds-original.js";
 import { mountAppShell } from "./app-shell-lifecycle";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
@@ -241,7 +241,7 @@ const editorMarkup = `
   <main id="main-content" class="editor-main" data-page="world-editor" aria-busy="true">
     <section class="editor-command-row" aria-labelledby="editor-title">
       <div class="editor-identity">
-        <a href="/app/">World Library</a>
+        <a href="/app/worlds">World Library</a>
         <h1 id="editor-title">World Editor</h1>
         <div class="editor-readonly-context" aria-label="Published world context">
           <p data-version-context></p>

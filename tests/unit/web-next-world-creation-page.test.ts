@@ -290,7 +290,7 @@ describe("World Creation Method stage", () => {
     mountWorldCreationPage(root, { generateWorldPreview: vi.fn().mockResolvedValue(generatedPreview) });
 
     expect(document.querySelector('[data-page="world-creation"]')).not.toBeNull();
-    expect(document.querySelector('a[href="/app/"]')?.textContent).toContain("World Library");
+    expect(document.querySelector('[data-page="world-creation"] a[href="/app/worlds"]')?.textContent).toContain("World Library");
     expect(document.querySelector(".theme-toggle")).not.toBeNull();
     expect(document.querySelector('[data-creation-stage="method"]')).not.toBeNull();
     const methods = [...document.querySelectorAll<HTMLElement>(".creation-method-control")];
@@ -585,7 +585,7 @@ describe("World Creation Method stage", () => {
     }), expect.any(AbortSignal));
     expect(document.querySelector('[data-generation-status]')?.textContent).toContain("unavailable");
     expect(document.querySelector<HTMLAnchorElement>('[data-generation-status] a[href="/app/settings?section=providers"]')?.textContent)
-      .toContain("Provider Setup");
+      .toContain("Provider settings");
   });
 });
 
@@ -1528,7 +1528,7 @@ describe("World Creation authoritative creation", () => {
     expect(generateCreatedWorldCover).toHaveBeenCalledTimes(1);
     expect(generateCreatedWorldCover.mock.invocationCallOrder[0]).toBeGreaterThan(createWorld.mock.invocationCallOrder[0]!);
     expect(navigate).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-cover-error]')?.textContent).toContain("Provider Setup");
+    expect(document.querySelector('[data-cover-error]')?.textContent).toContain("Provider settings");
     const openWorld = document.querySelector<HTMLButtonElement>('[data-action="open-created-world"]');
     expect(openWorld?.textContent).toBe("Open world");
     openWorld?.click();

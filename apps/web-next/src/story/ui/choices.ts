@@ -1,3 +1,4 @@
+import { createButton, type ButtonControl } from "../../ui/controls.js";
 import { mountDialog } from "../../ui/dialog.js";
 import "./choices.css";
 
@@ -14,13 +15,6 @@ export interface ChoicesControl {
   dispose(): void;
 }
 
-type ChoiceButton = HTMLElement & { disabled: boolean };
-
-function setDisabled(button: ChoiceButton, disabled: boolean) {
-  button.disabled = disabled;
-  button.toggleAttribute("disabled", disabled);
-}
-
 function choiceButton(
   document: Document,
   choice: string,
@@ -28,14 +22,12 @@ function choiceButton(
   selected: readonly number[],
   disabled: boolean,
   attribute: string,
-  onClick: (button: ChoiceButton) => void
-): ChoiceButton {
-  const button = document.createElement("wa-button") as ChoiceButton;
+  onClick: (button: ButtonControl) => void
+): ButtonControl {
+  const button = createButton(document, choice, { disabled });
   button.setAttribute(attribute, "");
   button.dataset.choiceIndex = String(index);
-  button.textContent = choice;
   button.setAttribute("aria-pressed", String(selected.includes(index)));
-  setDisabled(button, disabled);
   button.addEventListener("click", () => onClick(button));
   return button;
 }
@@ -49,10 +41,9 @@ export function mountChoices(document: Document, onChoose: (index: number) => vo
   element.className = "story-choice-controls";
   const inlineChoices = document.createElement("div");
   inlineChoices.className = "story-choices__inline";
-  const expandButton = document.createElement("wa-button") as ChoiceButton;
-  expandButton.className = "story-choices__expand";
+  const expandButton = createButton(document, "All Story Actions");
+  expandButton.classList.add("story-choices__expand");
   expandButton.setAttribute("data-expand-choices", "");
-  expandButton.textContent = "All Story Actions";
 
   const dialog = mountDialog(document, { label: "All Story Actions" });
   dialog.element.classList.add("story-choices__dialog");
@@ -62,10 +53,10 @@ export function mountChoices(document: Document, onChoose: (index: number) => vo
   let state: ChoicesState = { choices: [], selected: [], disabled: false };
   let disposed = false;
   let renderedChoices: readonly string[] = [];
-  let inlineButtons: ChoiceButton[] = [];
-  let dialogButtons: ChoiceButton[] = [];
+  let inlineButtons: ButtonControl[] = [];
+  let dialogButtons: ButtonControl[] = [];
 
-  const choose = (index: number, button: ChoiceButton) => {
+  const choose = (index: number, button: ButtonControl) => {
     if (disposed || state.disabled || !button.isConnected) return;
     onChoose(index);
     dialog.close();
@@ -76,7 +67,7 @@ export function mountChoices(document: Document, onChoose: (index: number) => vo
     element.toggleAttribute("hidden", !hasChoices);
     if (!hasChoices) {
       dialog.close();
-      setDisabled(expandButton, true);
+      expandButton.disabled = true;
       inlineChoices.replaceChildren();
       dialog.body.replaceChildren();
       renderedChoices = [];
@@ -89,9 +80,9 @@ export function mountChoices(document: Document, onChoose: (index: number) => vo
       [...inlineButtons, ...dialogButtons].forEach((button) => {
         const index = Number(button.dataset.choiceIndex);
         button.setAttribute("aria-pressed", String(state.selected.includes(index)));
-        setDisabled(button, state.disabled);
+        button.disabled = state.disabled;
       });
-      setDisabled(expandButton, state.disabled);
+      expandButton.disabled = state.disabled;
       return;
     }
 
@@ -126,7 +117,7 @@ export function mountChoices(document: Document, onChoose: (index: number) => vo
       inlineChoices.append(inlineButton);
       dialogChoices.append(dialogButton);
     });
-    setDisabled(expandButton, state.disabled);
+    expandButton.disabled = state.disabled;
     dialog.body.append(dialogChoices);
     renderedChoices = state.choices;
   };

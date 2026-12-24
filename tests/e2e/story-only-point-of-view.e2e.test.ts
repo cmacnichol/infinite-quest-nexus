@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseOption, chosenValue } from "./helpers/controls.js";
+import { webNextStory } from "./helpers/web-next-story.js";
 
 // The other point-of-view journeys answer from a fixture. This one plays a switch, a replacement and an undo against a real server and database.
 const storytellerCampaignId = process.env.IQ_UI_TEST_STORYTELLER_CAMPAIGN_ID!;
 const clients = {
   legacy: { path: "/story/", draft: "#freeAction", submit: "#btnTakeAction" },
-  "web-next": { path: "/app/story/", draft: "[data-story-draft]", submit: "[data-action='continue-story']" }
+  "web-next": { path: "/app/story/", draft: webNextStory.draft, submit: webNextStory.submit }
 } as const;
 
 type Client = keyof typeof clients;
@@ -45,7 +47,7 @@ async function replaceLatest(page: Page, client: Client): Promise<void> {
     await page.locator("#btnRetryPromptSubmit").click();
     return;
   }
-  await page.locator("[data-action='retry-latest-generation']").or(page.getByRole("button", { name: "Retry Turn", exact: true })).first().click();
+  await page.locator(webNextStory.retry).click();
   await page.locator(clients[client].draft).fill("She waits for the signal instead.");
   page.once("dialog", (dialog) => void dialog.accept());
   await page.locator(clients[client].submit).click();
@@ -71,11 +73,11 @@ for (const client of Object.keys(clients) as Client[]) {
     };
 
     await page.goto(`${ui.path}${campaignId}`);
-    await expect(selector).toHaveValue(starting);
-    await selector.selectOption(sera);
+    await expect.poll(() => chosenValue(selector)).toBe(starting);
+    await chooseOption(selector, sera);
     await play("She climbs the stairs.", 2);
     expect((await latest()).pointOfViewCharacterId).toBe(sera);
-    await expect(selector).toHaveValue(sera);
+    await expect.poll(() => chosenValue(selector)).toBe(sera);
 
     // A replacement keeps the character of the turn it replaces.
     const replaced = (await latest()).id;
@@ -83,18 +85,18 @@ for (const client of Object.keys(clients) as Client[]) {
     await expect.poll(async () => (await latest()).id, { timeout: 30_000 }).not.toBe(replaced);
     expect(await latest()).toMatchObject({ turnNumber: 2, pointOfViewCharacterId: sera });
     await expect(selector).toBeEnabled({ timeout: 30_000 });
-    await expect(selector).toHaveValue(sera);
+    await expect.poll(() => chosenValue(selector)).toBe(sera);
 
-    await selector.selectOption(starting);
+    await chooseOption(selector, starting);
     await play("The traveler studies the map.", 3);
     expect((await latest()).pointOfViewCharacterId).toBe(starting);
-    await expect(selector).toHaveValue(starting);
+    await expect.poll(() => chosenValue(selector)).toBe(starting);
 
     // Undo returns to the turn Sera led, so the next turn follows Sera again.
     await undoLatest(page, client);
     await expect.poll(async () => (await latest()).turnNumber, { timeout: 30_000 }).toBe(2);
-    await expect(selector).toHaveValue(sera);
+    await expect.poll(() => chosenValue(selector)).toBe(sera);
     await page.reload();
-    await expect(selector).toHaveValue(sera);
+    await expect.poll(() => chosenValue(selector)).toBe(sera);
   });
 }

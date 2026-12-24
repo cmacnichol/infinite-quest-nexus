@@ -21,7 +21,6 @@ async function main(): Promise<void> {
 
   const root = document.querySelector<HTMLElement>("#fixture");
   if (!root) throw new Error("Fixture root is missing.");
-  root.dataset.uiImplementation = "web-awesome";
 
   if (new URLSearchParams(window.location.search).get("catalogue") === "1") {
     const { mountCatalogue } = await import("./catalogue.js");

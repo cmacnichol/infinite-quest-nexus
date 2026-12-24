@@ -980,7 +980,7 @@ it("refines the unsaved workspace candidate without changing its roster", async 
   const preview = vi.fn(async (request) => { const result = structuredClone(request.content.playableCharacters[0]); result.profile.story.role = "Sailor"; return { character: result }; });
   mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(context), generateCharacterPreview: preview as any, navigate: vi.fn() });
   click(document, '[data-character-stage="story"]'); input(document, window as unknown as Window, '[name="candidate.profile.story.role"]', 'Unsaved');
-  click(document, '[data-refine-open]'); input(document, window as unknown as Window, '[data-refine-panel] textarea', 'Make bolder'); click(document, '[data-refine-generate]'); await settle();
+  click(document, '[data-refine-open]'); input(document, window as unknown as Window, '[data-refine-panel] wa-textarea', 'Make bolder'); click(document, '[data-refine-generate]'); await settle();
   expect(preview.mock.calls[0]![0].characterId).toBe('existing'); expect(preview.mock.calls[0]![0].content.playableCharacters[0].profile.story.role).toBe('Unsaved');
   expect(context.worldContext.playableCharacters[0]!.profile!.story.role).toBe('Guide'); click(document, '[data-refine-apply]'); expect(document.querySelector<HTMLTextAreaElement>('[name="candidate.profile.story.role"]')!.value).toBe('Sailor');
 });
@@ -993,7 +993,7 @@ it("discards a late refinement when navigating to another stage", async () => {
   click(document, '[data-character-stage="story"]');
   input(document, window as unknown as Window, '[name="candidate.profile.story.role"]', "Unsaved role");
   click(document, '[data-refine-open]');
-  input(document, window as unknown as Window, '[data-refine-panel] textarea', "Make bolder");
+  input(document, window as unknown as Window, '[data-refine-panel] wa-textarea', "Make bolder");
   click(document, '[data-refine-generate]');
   const panel = document.querySelector<HTMLElement>('[data-refine-panel]')!;
   const signal = preview.mock.calls[0]![1] as AbortSignal;

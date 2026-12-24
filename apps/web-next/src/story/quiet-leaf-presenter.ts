@@ -12,6 +12,8 @@ import { mountStoryReader } from "./ui/reader.js";
 import "./ui/secondary-controls.css";
 
 export interface StoryAvailability {
+  /** The next turn can be written, although it cannot be sent while a failed one waits for a decision. */
+  readonly canWrite: boolean;
   readonly canContinue: boolean;
   readonly canRetry: boolean;
 }
@@ -72,6 +74,8 @@ export function mountQuietLeafPresenter(
 
   const artwork = mountStoryArtwork(document, display, () => requestRender());
   const unsubscribeDisplay = display.subscribe(() => {
+    // The first notice comes at once, before there is anything to show.
+    if (current === null) return;
     requestRender();
     onDisplayRefresh?.();
   });
@@ -96,29 +100,31 @@ export function mountQuietLeafPresenter(
       history: renderStoryNavigation(document, state),
       artwork: displayedTurn ? artwork.element() : null
     });
-    const composerDisabled = !availability.canContinue;
+    // The composer continues an accepted turn. Without one, the page shows only what is loading, wrong or to choose.
+    const showsStory = !["loading", "error", "not_found", "chooser"].includes(state.ui.phase) && displayedTurn !== null;
+    reader.composerRoot.hidden = reader.footerRoot.hidden = !showsStory;
     composer.update({
       draft: {
         ownerKey: state.ui.draftOwnerKey ?? "story-empty",
         value: state.ui.draft,
-        disabled: composerDisabled,
+        disabled: !availability.canWrite,
         ...(state.pointOfView ? { placeholder: state.pointOfView.view.placeholder } : {})
       },
       input: {
         style: state.selectedCampaign?.turnControlStyle ?? "action_only",
         value: state.ui.requestedInputMode,
-        disabled: composerDisabled
+        disabled: !availability.canWrite
       },
       choices: {
         // The choices were written for the character who led that turn.
         choices: state.pointOfView?.view.choicesVisible === false ? [] : selectableTurn?.choices ?? [],
         selected: state.ui.choiceSelection,
-        disabled: composerDisabled
+        disabled: !availability.canContinue
       },
       length: {
         campaignDefault: lengthProfile(state),
         override: state.ui.storyLengthProfileOverride,
-        disabled: composerDisabled
+        disabled: !availability.canWrite
       },
       pointOfView: state.pointOfView?.element ?? null,
       canContinue: availability.canContinue,

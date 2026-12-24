@@ -1,22 +1,18 @@
 import type { UserProfile } from "@infinite-quest/contracts";
 import type { ProfilePort } from "./preferences/profile-editor";
-import { mountDevicePreferenceFields } from "../../shared-ui/profile/device-profile-controls.js";
 import { initializeAppTheme, renderAppShell, type AppNavigation, type AppShellOptions } from "./app-shell";
 import { createDisplayPreferences, DISPLAY_PREFERENCES_STORAGE_KEY, type DisplayPreferencesStore } from "./preferences/display-preferences";
 import { createDeviceStorage } from "./preferences/device-storage";
 import { THEME_STORAGE_KEY, type ThemeController } from "./theme";
-import { initializeUserProfileMenu } from "./user-profile-menu";
-import { loadUserProfile, updateUserProfile } from "./user-profile-menu";
-import type { MenuItem } from "./ui/menu";
-import { mountShellMenus } from "./app-shell-menus";
+import { loadUserProfile, updateUserProfile } from "./user-profile-api";
+import { mountShellMenus, type CampaignCommand } from "./app-shell-menus";
 import { mountPreferencesDialog, type PreferencesDialog } from "./preferences/preferences-dialog";
-import { uiImplementation } from "./ui/feature-policy";
 import "./app-shell.css";
 
 export interface MountedAppShell {
   readonly theme: ThemeController;
   readonly display: DisplayPreferencesStore;
-  setCampaignCommands(items: readonly MenuItem[], onSelect: (id: string) => void): void;
+  setCampaignCommands(items: readonly CampaignCommand[], onSelect: (id: string) => void): void;
   setStoryContext(campaignId: string | null): void;
   dispose(): void;
 }
@@ -36,9 +32,7 @@ export function mountAppShell(
   navigation: AppNavigation,
   options: AppShellOptions = {}
 ): MountedAppShell {
-  const implementation = options.uiImplementation ?? uiImplementation();
   renderAppShell(root, pageMarkup, navigation, options);
-  root.querySelector<HTMLElement>(".app-shell")?.setAttribute("data-ui-implementation", implementation);
   const storage = createDeviceStorage(browserStorage(root));
   const identity = new AbortController();
   const theme = initializeAppTheme(root, storage);
@@ -57,7 +51,6 @@ export function mountAppShell(
       storage.activate(user);
       theme.reload?.();
       display.reload();
-      if (deviceFields) deviceFields.element.disabled = false;
     }
     return user;
   };
@@ -65,8 +58,6 @@ export function mountAppShell(
     load: signal => loadUserProfile(signal).then(acceptProfile),
     save: (request, signal) => updateUserProfile(request, signal).then(acceptProfile)
   };
-  const disposeProfile = implementation === "native" ? initializeUserProfileMenu(root, profile) : () => undefined;
-  const coreMenus = implementation === "web-awesome" ? mountShellMenus(root, { theme, display }) : null;
   let preferences: PreferencesDialog | null = null;
   let preferenceCampaignId: string | null = null;
   const openPreferences = (): void => {
@@ -81,13 +72,7 @@ export function mountAppShell(
     }
     void preferences.open();
   };
-  const deviceFields = implementation === "native" ? mountDevicePreferenceFields(root.ownerDocument, theme, display) : null;
-  if (deviceFields) {
-    deviceFields.element.disabled = true;
-    root.querySelector(".user-profile-dialog form")?.append(deviceFields.element);
-  }
-  const onOpenPreferences = () => openPreferences();
-  if (implementation === "web-awesome") root.addEventListener("app-shell-open-preferences", onOpenPreferences);
+  const menus = mountShellMenus(root, openPreferences);
   const view = root.ownerDocument.defaultView;
   let disposed = false;
   let storyCampaignId: string | null = null;
@@ -98,10 +83,9 @@ export function mountAppShell(
     storage.activate(null);
     theme.reload?.();
     display.reload();
-    disposeProfile();
     preferences?.dispose();
     preferences = null;
-    coreMenus?.dispose();
+    menus.dispose();
     if (navigation !== "settings") {
       root.replaceChildren();
       view?.location?.reload();
@@ -120,7 +104,7 @@ export function mountAppShell(
     display,
     setCampaignCommands(items, onSelect): void {
       if (disposed) return;
-      coreMenus?.setCampaignCommands(items, onSelect);
+      menus.setCampaignCommands(items, onSelect);
     },
     setStoryContext(campaignId): void {
       if (disposed || storyCampaignId === campaignId) return;
@@ -134,9 +118,8 @@ export function mountAppShell(
       }
       const preferenceContextChanged = preferenceCampaignId !== campaignId;
       preferenceCampaignId = campaignId;
-      deviceFields?.setCampaign(campaignId);
-      coreMenus?.setStoryContext(campaignId);
-      if (implementation === "web-awesome" && preferences && preferenceContextChanged) {
+      menus.setStoryContext(campaignId);
+      if (preferences && preferenceContextChanged) {
         preferences.close();
         preferences.dispose();
         preferences = null;
@@ -149,11 +132,8 @@ export function mountAppShell(
       identity.abort();
       view?.removeEventListener("app-identity-changed", onIdentityChange);
       view?.removeEventListener("storage", onStorage);
-      root.removeEventListener("app-shell-open-preferences", onOpenPreferences);
       preferences?.dispose();
-      deviceFields?.dispose();
-      coreMenus?.dispose();
-      disposeProfile();
+      menus.dispose();
       theme.dispose();
       if (!borrowedDisplay) display.dispose();
     }

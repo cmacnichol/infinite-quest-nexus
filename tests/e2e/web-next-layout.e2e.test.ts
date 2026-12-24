@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installStoryApi } from "../fixtures/quiet-leaf-api.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { webNextStory } from "./helpers/web-next-story.js";
 
 test.use({ baseURL: `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}` });
 
@@ -28,7 +29,7 @@ const pages = [
     open: async (page: Page) => {
       const api = await installStoryApi(page);
       await page.goto(`/app/story/${api.campaignId}`);
-      await expect(page.locator("[data-story-draft]")).toBeVisible();
+      await expect(page.locator(webNextStory.draft)).toBeVisible();
     }
   }
 ];
