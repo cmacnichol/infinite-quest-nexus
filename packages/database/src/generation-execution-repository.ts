@@ -1112,6 +1112,8 @@ function factFormatRepairApplicationsMatchExecutionJob(
 export type GenerationStreamingState = Record<string, unknown> & {
   provisionalSetId?: string | null;
   illustrationTextExecutionSnapshot?: unknown;
+  /** The Auxiliary model for the picture prompts of this turn, frozen with the story model. Null: it has none. Absent: not chosen yet. */
+  illustrationAuxiliaryText?: unknown;
 };
 
 export type GenerationOrchestrationInputs = {
@@ -1235,6 +1237,7 @@ export type AcceptedGenerationCommit = Readonly<{
   fictionAction: string;
   /** Prepared outside the accepted-turn transaction; private illustration job state only. */
   illustrationTextExecutionSnapshot?: unknown;
+  illustrationAuxiliaryText?: unknown;
   collaborators: AcceptedGenerationCommitCollaborators;
   onIllustrationEnqueueError(error: unknown, turnId: string): void;
 }>;
@@ -1297,7 +1300,8 @@ export async function reconcileNextAcceptedStreamingIllustration(
       ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, turnId: job.result_turn_id
     }, { finalNarration: job.narration, config,
       ...(job.streaming_segments_state.illustrationTextExecutionSnapshot
-        ? { textExecutionSnapshot: job.streaming_segments_state.illustrationTextExecutionSnapshot } : {}) });
+        ? { textExecutionSnapshot: job.streaming_segments_state.illustrationTextExecutionSnapshot } : {}),
+      ...(job.streaming_segments_state.illustrationAuxiliaryText ? { auxiliaryText: job.streaming_segments_state.illustrationAuxiliaryText } : {}) });
     await client.query(
       `UPDATE generation_jobs
           SET streaming_segments_state = streaming_segments_state - 'provisionalIllustrationReconciliation', updated_at=now()
@@ -1944,6 +1948,8 @@ async function commitAcceptedTurn(
     worldVersionId: campaign.world_version_id
   });
   await client.query("SAVEPOINT accepted_turn_illustration_enqueue");
+  const frozenAuxiliaryText = job.streaming_segments_state?.illustrationAuxiliaryText;
+  const auxiliaryText = frozenAuxiliaryText === undefined ? input.illustrationAuxiliaryText : frozenAuxiliaryText;
   try {
     if (job.streaming_segments_state?.provisionalSetId) {
       const illustrationConfig = await collaborators.illustration.loadStreamingIllustrationConfig(
@@ -1956,14 +1962,16 @@ async function commitAcceptedTurn(
           { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, turnId },
           { finalNarration: story.narration, config: illustrationConfig,
             ...((job.streaming_segments_state?.illustrationTextExecutionSnapshot ?? input.illustrationTextExecutionSnapshot)
-              ? { textExecutionSnapshot: job.streaming_segments_state?.illustrationTextExecutionSnapshot ?? input.illustrationTextExecutionSnapshot } : {}) }
+              ? { textExecutionSnapshot: job.streaming_segments_state?.illustrationTextExecutionSnapshot ?? input.illustrationTextExecutionSnapshot } : {}),
+            ...(auxiliaryText ? { auxiliaryText } : {}) }
         );
       } else {
         await collaborators.illustration.enqueueAcceptedTurnIllustrationSegments(
           client,
           { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, turnId },
           { generationJobId: job.id,
-            ...(input.illustrationTextExecutionSnapshot ? { textExecutionSnapshot: input.illustrationTextExecutionSnapshot } : {}) }
+            ...(input.illustrationTextExecutionSnapshot ? { textExecutionSnapshot: input.illustrationTextExecutionSnapshot } : {}),
+            ...(auxiliaryText ? { auxiliaryText } : {}) }
         );
       }
     } else {
@@ -1971,7 +1979,8 @@ async function commitAcceptedTurn(
         client,
         { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, turnId },
         { generationJobId: job.id,
-          ...(input.illustrationTextExecutionSnapshot ? { textExecutionSnapshot: input.illustrationTextExecutionSnapshot } : {}) }
+          ...(input.illustrationTextExecutionSnapshot ? { textExecutionSnapshot: input.illustrationTextExecutionSnapshot } : {}),
+          ...(auxiliaryText ? { auxiliaryText } : {}) }
       );
     }
     await client.query("RELEASE SAVEPOINT accepted_turn_illustration_enqueue");

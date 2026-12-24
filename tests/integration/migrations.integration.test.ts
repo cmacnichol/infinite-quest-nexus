@@ -177,6 +177,39 @@ integration("standard database migration runner", () => {
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
 
+  it("keeps the two models of a queued picture prompt apart, and goes back to the story model", async () => {
+    const [up, down] = (await readFile(resolve("database/migrations/0173_auxiliary_pictures_and_characters.sql"), "utf8")).split("-- Down Migration");
+    const client = await pool.connect();
+    const shape = async () => (await client.query("SELECT column_name FROM information_schema.columns WHERE table_name='illustration_prompt_jobs' ORDER BY ordinal_position")).rows.map((row) => row.column_name);
+    // The same rule on an empty copy, so no campaign is needed. A copy has the checks and no foreign keys.
+    const add = (values: string) => client.query(`INSERT INTO prompt_job_copy(id,owner_user_id,campaign_id,segment_id,status,auxiliary_source,auxiliary_provider_profile_id,auxiliary_requested_model,prompt_model_role)
+      VALUES (gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'queued',${values})`);
+    try {
+      await client.query("BEGIN");
+      await client.query("CREATE TEMP TABLE prompt_job_copy (LIKE illustration_prompt_jobs INCLUDING DEFAULTS INCLUDING CONSTRAINTS) ON COMMIT DROP");
+      await add("NULL,NULL,NULL,NULL");
+      await add("'default_auxiliary',gen_random_uuid(),'small-model','auxiliary'");
+      // The profile was deleted, and the story model wrote the prompt.
+      await add("'campaign_auxiliary',NULL,'small-model','story'");
+      for (const values of ["'story',NULL,'small-model','story'", "'default_auxiliary',NULL,NULL,'story'", "'default_auxiliary',NULL,'small-model',NULL", "NULL,NULL,NULL,'story'", "NULL,NULL,'small-model',NULL"]) {
+        await client.query("SAVEPOINT step");
+        await expect(add(values)).rejects.toMatchObject({ constraint: "illustration_prompt_jobs_auxiliary_check" });
+        await client.query("ROLLBACK TO SAVEPOINT step");
+      }
+      const current = await shape(), added = ["auxiliary_source", "auxiliary_provider_profile_id", "auxiliary_requested_model", "auxiliary_text_execution_snapshot", "prompt_model_role"];
+      expect(current.slice(-5)).toEqual(added);
+      await client.query(down!);
+      expect(await shape()).toEqual(current.slice(0, -5));
+      await client.query(up!);
+      expect(await shape()).toEqual(current);
+      // An older version cannot read a character job that stored an Auxiliary model, so it has to be finished first.
+      const authored = await client.query(`INSERT INTO authoring_jobs(owner_user_id,kind,target,input,request_hash,idempotency_key,execution_snapshot)
+        SELECT id,'character','{}','{}',repeat('a',64),gen_random_uuid(),'{"auxiliary":{}}' FROM users WHERE system_key='initial-owner' RETURNING id`);
+      await client.query("SAVEPOINT step"); await expect(client.query(down!)).rejects.toThrow("Character jobs with an Auxiliary model in use"); await client.query("ROLLBACK TO SAVEPOINT step");
+      await client.query("DELETE FROM authoring_jobs WHERE id=$1", [authored.rows[0].id]); await client.query(down!);
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+
   it("backfills live Story and illustration attempt charges exactly once without attributing orphaned evidence", async () => {
     const databaseName = `infinitequest_durable_costs_${crypto.randomUUID().replaceAll("-", "")}`;
     const databaseUrlValue = new URL(databaseUrl!);

@@ -47,7 +47,7 @@ export function createIllustrationPlatformBindings(
       loadTextExecution: (ownerUserId, providerProfileId, model) => providers.execution.text(
         { ownerUserId },
         providerProfileId,
-        "text",
+        ["text", "auxiliary"],
         model
       ),
       ...(providers.illustrationTextPlans?.preparedExecutor

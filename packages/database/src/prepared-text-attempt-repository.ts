@@ -48,10 +48,13 @@ type CampaignCostAttribution = Readonly<{
   operation: string;
 }>;
 
+/** A prompt job names two models when it was queued with an Auxiliary model. The cost belongs to the one that is asked now. */
+const ASKED_PROMPT_PROVIDER = "CASE WHEN prompt_model_role='auxiliary' THEN auxiliary_provider_profile_id ELSE provider_profile_id END";
+
 function reservationKey(value: LogicalReservation): string {
   if (value.kind === "cast_discovery") return `${value.jobId}:${value.chunkOrdinal}:${value.claimAttempt}${value.retryGeneration ? `:retry:${value.retryGeneration}` : ""}`;
   if (value.kind === "story") return `${value.generationJobId}:${value.invocationId}`;
-  if (value.kind === "authoring") return `${value.jobId}:${value.stageId}:${value.jobGeneration}:${value.stageGeneration}:${value.operation}`;
+  if (value.kind === "authoring") return `${value.jobId}:${value.stageId}:${value.jobGeneration}:${value.stageGeneration}:${value.operation}${value.providerProfileId ? `:${value.providerProfileId}` : ""}`;
   if (value.kind === "illustration") return `${value.promptJobId}:${value.claimAttempt}:${value.operation}`;
   return `${value.requestScopeId}:${value.invocationId}:${value.operation}`;
 }
@@ -306,7 +309,7 @@ async function lockCampaignCostAttribution(
       [reservation.generationJobId, reservation.ownerUserId]
     )
     : await client.query<{ provider_profile_id: string | null }>(
-      "SELECT provider_profile_id FROM illustration_prompt_jobs WHERE id=$1 AND owner_user_id=$2",
+      `SELECT ${ASKED_PROMPT_PROVIDER} AS provider_profile_id FROM illustration_prompt_jobs WHERE id=$1 AND owner_user_id=$2`,
       [reservation.promptJobId, reservation.ownerUserId]
     );
   const providerProfileId = parent.rows[0]?.provider_profile_id;
@@ -362,9 +365,9 @@ async function lockCampaignCostAttribution(
   const locked = await client.query<{
     campaign_id: string; turn_id: string; provider_profile_id: string;
   }>(
-    `SELECT campaign_id,turn_id,provider_profile_id FROM illustration_prompt_jobs
+    `SELECT campaign_id,turn_id,${ASKED_PROMPT_PROVIDER} AS provider_profile_id FROM illustration_prompt_jobs
       WHERE id=$1 AND owner_user_id=$2 AND status='refining' AND attempts=$3
-        AND lease_owner=$4 AND lease_expires_at > now() AND provider_profile_id=$5
+        AND lease_owner=$4 AND lease_expires_at > now() AND ${ASKED_PROMPT_PROVIDER}=$5
       FOR UPDATE`,
     [reservation.promptJobId, reservation.ownerUserId, reservation.claimAttempt, reservation.leaseOwner, providerProfileId]
   );

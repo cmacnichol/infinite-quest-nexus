@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildPlayableCharacterGenerationPrompt } from "../../packages/domain/src/character-authoring.js";
+import { logger } from "../../packages/logger/src/index.js";
 import { worldContentSchema } from "../../packages/contracts/src/world-library.js";
 import { convertInfiniteWorldsWorld } from "../../packages/domain/src/infinite-worlds.js";
 import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
@@ -7,6 +9,7 @@ import { ProviderHttpError, type ProviderRequest, type ProviderResult } from "..
 import type { WorldGenerationProviderCollaborators } from "../../services/runtime/src/provider-application-composition.js";
 import { generatePlayableCharacterPreviewForOwner, suggestCastPreviewForOwner } from "../../services/runtime/src/provider-world-generation-adapter.js";
 import { completeProfile } from "../helpers/complete-profile.js";
+import { auxiliaryProfileId, withAuxiliaryText, type AuxiliaryMock } from "../helpers/auxiliary-text.js";
 
 function providerResult(content: string): ProviderResult {
   return {
@@ -42,13 +45,13 @@ function importedWorld() {
   return { content, imported };
 }
 
-function providersWithExecute(execute: (request: ProviderRequest) => Promise<ProviderResult>): WorldGenerationProviderCollaborators {
-  return {
-    resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
+function providersWithExecute(execute: (request: ProviderRequest) => Promise<ProviderResult>, auxiliary: AuxiliaryMock | null = null, status = "resolved"): WorldGenerationProviderCollaborators {
+  return withAuxiliaryText({
+    resolution: { resolveDirect: async () => ({ status, providerProfileId: "provider", model: "model" }) },
     execution: { text: async () => ({ execute }) },
     prompts: { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: {} }) },
     promptTools: { content: () => "Write a playable character." }
-  } as unknown as WorldGenerationProviderCollaborators;
+  }, () => auxiliary) as unknown as WorldGenerationProviderCollaborators;
 }
 
 describe("playable character authoring runtime", () => {
@@ -148,8 +151,7 @@ describe("playable character authoring runtime", () => {
     const execute = vi.fn().mockResolvedValue(providerResult(JSON.stringify({ seeds: [{ name: "Iris", role: "guide", concept: "Guide" }] })));
     expect((await suggestCastPreviewForOwner("owner", { content, count: 3 }, providersWithExecute(execute))).seeds).toEqual([]);
     expect(execute).toHaveBeenCalledOnce();
-    const unavailable = providersWithExecute(execute);
-    unavailable.resolution.resolveDirect = async () => ({ status: "unavailable" } as never);
+    const unavailable = providersWithExecute(execute, null, "unavailable");
     await expect(suggestCastPreviewForOwner("owner", { content, count: 3 }, unavailable)).rejects.toMatchObject({ statusCode: 409 });
     expect(content.entities).toEqual([{ type: "npc", name: "Iris" }]);
   });
@@ -276,4 +278,84 @@ describe("playable character authoring runtime", () => {
     }
   });
 
+});
+
+describe("world characters with an Auxiliary model (issue 487)", () => {
+  const content = worldContentSchema.parse({ world: { title: "Atlas", premise: "Roads move." }, entities: [{ type: "npc", name: "Iris Vale" }] });
+  const { content: imports, imported } = importedWorld();
+  const seeds = (...names: string[]) => ({ seeds: names.map((name) => ({ name, role: "Guide", concept: "A traveler" })) });
+  const preview = (request: object) => async (providers: WorldGenerationProviderCollaborators) =>
+    (await generatePlayableCharacterPreviewForOwner({} as never, "owner", request as never, providers, {} as never)).character;
+  /** Each task with a complete answer, one that is not complete, and what its result says about who wrote it. */
+  const tasks = [
+    { name: "writes a character", task: "world_character", run: preview({ content, prompt: "Create a canary mapmaker." }),
+      answer: (by: string, empty: string[] = []) => { const value = validCharacterResponse(empty); value.profile.story.background = by; return value; }, incomplete: ["eyes"], calls: 2,
+      by: (result: any) => result.profile.story.background, shown: (result: any) => result.profile.appearance.eyes,
+      request: buildPlayableCharacterGenerationPrompt(content, "Create a canary mapmaker.", undefined, "Write a playable character.") },
+    { name: "writes a supporting character", task: "world_character", run: preview({ content, prompt: "Create a canary guide.", campaignUse: "supporting" }),
+      answer: (by: string, empty: string[] = []) => { const value = validCharacterResponse(empty); value.profile.story.background = by; return value; }, incomplete: ["eyes"], calls: 2,
+      by: (result: any) => result.profile.story.background, shown: (result: any) => result.profile.appearance.eyes, request: { maxOutputTokens: 8192 } },
+    { name: "completes an imported character", task: "world_character", run: preview({ content: imports, prompt: "Complete the canary.", characterId: imported.id, completeImport: true }),
+      answer: (by: string, empty: string[] = []) => { const value = importedAnswer(empty); value.profile.story.personality = by; return value; }, incomplete: ["goals"], calls: 2,
+      by: (result: any) => result.profile.story.personality, shown: (result: any) => result.profile.story.goals,
+      request: buildPlayableCharacterGenerationPrompt(imports, "Complete the canary.", imported, "Write a playable character.", true) },
+    { name: "suggests a cast", task: "cast_suggestion", run: async (providers: WorldGenerationProviderCollaborators) => (await suggestCastPreviewForOwner("owner", { content, count: 3, direction: "Canary roads" }, providers)).seeds,
+      // An answer without a new person is of no more use than an unfinished character. It has the right shape, so it is not repaired.
+      answer: (by: string, empty: string[] = []) => empty.length ? seeds("Iris Vale") : seeds(by), incomplete: ["Iris Vale"], calls: 1,
+      by: (result: any) => result[0]?.name, shown: (result: any) => result.length ? "someone" : "", request: { maxOutputTokens: 2048 } }
+  ];
+  const reply = (value: unknown) => vi.fn(async (_request: ProviderRequest) => providerResult(JSON.stringify(value)));
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
+  afterEach(() => { warn.mockRestore(); });
+
+  it.each(tasks)("$name on the Auxiliary model, and does not ask the story model", async ({ run, answer, by }) => {
+    const story = reply(answer("Story")), execute = reply(answer("Auxiliary"));
+    expect(by(await run(providersWithExecute(story, { execute })))).toBe("Auxiliary");
+    expect(execute).toHaveBeenCalledTimes(1); expect(story).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each(tasks)("$name with the same request as before when there is no Auxiliary model", async ({ run, answer, by, request }) => {
+    const alone = reply(answer("Story")); expect(by(await run(providersWithExecute(alone)))).toBe("Story");
+    expect(alone).toHaveBeenCalledTimes(1); expect(alone.mock.calls[0]![0]).toMatchObject({ ...request, responseFormatFallback: "forbid" });
+    expect(Object.keys(alone.mock.calls[0]![0]).sort()).toEqual(["input", ...("maxOutputTokens" in request ? ["maxOutputTokens"] : []), "responseFormatFallback", "systemPrompt"]); expect(warn).not.toHaveBeenCalled();
+    // One that cannot be used is the same as none. The story model gets the same bytes as when it is asked second.
+    const unusable = reply(answer("Story")), second = reply(answer("Story"));
+    await run(providersWithExecute(unusable, new Error("Select a model."))); await run(providersWithExecute(second, { execute: vi.fn().mockRejectedValue(new Error("down")) }));
+    expect(JSON.stringify(unusable.mock.calls)).toBe(JSON.stringify(alone.mock.calls)); expect(JSON.stringify(second.mock.calls)).toBe(JSON.stringify(alone.mock.calls));
+  });
+
+  it.each(tasks)("$name once more on the story model after a failed, a broken, an incomplete or an oversized try", async ({ task, run, answer, incomplete, calls, by }) => {
+    const tries = [
+      ["provider_failed", 1, vi.fn().mockRejectedValue(new Error("private canary")), {}],
+      ["invalid_output", 2, vi.fn(async () => providerResult("I cannot help with the private canary.")), {}],
+      ["invalid_output", calls, reply(answer("Auxiliary", incomplete)), {}],
+      ["too_large", 0, reply(answer("Auxiliary")), { contextWindowTokens: 1200 }]
+    ] as const;
+    for (const [reason, asked, execute, limits] of tries) {
+      const story = reply(answer("Story")); warn.mockClear();
+      expect(by(await run(providersWithExecute(story, { execute, ...limits })))).toBe("Story");
+      expect(execute).toHaveBeenCalledTimes(asked); expect(story).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls).toEqual([[{ event: "auxiliary_model_fallback", task, source: "default_auxiliary", reason, providerProfileId: auxiliaryProfileId, storyProviderProfileId: "provider" }]]);
+    }
+  });
+
+  it.each(tasks)("$name incompletely only when the story model does", async ({ run, answer, incomplete, calls, by, shown }) => {
+    const story = reply(answer("Story", incomplete)), result = await run(providersWithExecute(story, { execute: reply(answer("Auxiliary", incomplete)) }));
+    expect(shown(result)).toBe(""); expect(story).toHaveBeenCalledTimes(calls); if (calls === 2) expect(by(result)).toBe("Story");
+  });
+
+  it.each(tasks)("$name without a story model, and shows its own error when nothing works", async ({ run, answer, by }) => {
+    expect(by(await run(providersWithExecute(vi.fn(), { execute: reply(answer("Auxiliary")) }, "unavailable")))).toBe("Auxiliary");
+    await expect(run(providersWithExecute(vi.fn(), { execute: vi.fn(async () => providerResult("no")) }, "unavailable"))).rejects.toMatchObject({ authoringFailure: { code: "invalid_authoring_output" } });
+    await expect(run(providersWithExecute(vi.fn(), null, "unavailable"))).rejects.toMatchObject({ statusCode: 409, details: { code: "default_text_provider_unavailable" } });
+    const story = vi.fn(async () => providerResult("no"));
+    await expect(run(providersWithExecute(story, { execute: vi.fn().mockRejectedValue(new Error("down")) }))).rejects.toMatchObject({ authoringFailure: { code: "invalid_authoring_output" } }); expect(story).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not ask another model for a request that is wrong itself", async () => {
+    const story = vi.fn(), execute = vi.fn();
+    await expect(preview({ content, prompt: "Expand", campaignUse: "supporting", seed: { name: "<think>x</think>Iris", role: "guide", concept: "A guide" } })(providersWithExecute(story, { execute }))).rejects.toMatchObject({ statusCode: 400 });
+    expect(story).not.toHaveBeenCalled(); expect(execute).not.toHaveBeenCalled();
+  });
 });

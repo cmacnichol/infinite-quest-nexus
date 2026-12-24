@@ -63,7 +63,8 @@ const CAMPAIGN_COST_ROWS = `WITH ledger_scope AS (
     FROM prepared_text_physical_attempts attempt
     JOIN illustration_prompt_jobs job ON job.id::text=attempt.logical_reservation->>'promptJobId'
       AND job.owner_user_id=attempt.owner_user_id
-    JOIN provider_profiles profile ON profile.id=job.provider_profile_id AND profile.owner_user_id=job.owner_user_id
+    JOIN provider_profiles profile ON profile.owner_user_id=job.owner_user_id
+      AND profile.id::text=COALESCE(attempt.logical_reservation->>'providerProfileId', job.provider_profile_id::text)
    WHERE attempt.owner_user_id=$1 AND attempt.logical_kind='illustration' AND job.campaign_id=$2
      AND attempt.status='completed'
 ), ledger_costs AS (

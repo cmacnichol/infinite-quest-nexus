@@ -191,6 +191,7 @@ export function createIllustrationGenerationTransactionPort(
       providers,
       request.visualReference,
       request.textExecutionSnapshot as never,
+      request.auxiliaryText as never,
     ),
     promoteProvisionalSet: (database, scope, request) => promoteProvisionalSet(
       database as DatabaseClient,
@@ -203,6 +204,7 @@ export function createIllustrationGenerationTransactionPort(
       providers,
       request.visualReference,
       request.textExecutionSnapshot as never,
+      request.auxiliaryText as never,
     ),
     orphanProvisionalSet: (database, scope) => orphanProvisionalSet(
       database as DatabaseClient,
@@ -217,6 +219,7 @@ export function createIllustrationGenerationTransactionPort(
       providers,
       request?.textExecutionSnapshot as import("./illustration-segment-job-adapter.js").IllustrationTextExecutionSnapshot | undefined,
       request?.generationJobId,
+      request?.auxiliaryText as never,
     )
   };
 }
@@ -282,7 +285,7 @@ export function createIllustrationRepositoryFactories(
         return generateTurnIllustrationSegments(pool, scope.turnId, request, providers);
       },
       enqueueAcceptedTurnIllustrationSegments: async (scope) => {
-        const textExecutionSnapshot = await prepareCampaignIllustrationTextExecution(
+        const prepared = await prepareCampaignIllustrationTextExecution(
           pool, scope.ownerUserId, scope.campaignId, providers
         );
         return withTransaction(pool, (client) => enqueueAcceptedTurnIllustrationSegments(
@@ -291,8 +294,9 @@ export function createIllustrationRepositoryFactories(
           scope.campaignId,
           scope.turnId,
           providers,
-          textExecutionSnapshot,
+          prepared.textExecutionSnapshot,
           undefined,
+          prepared.auxiliaryText,
         ));
       },
       async previewIllustrationBackfill(scope, request) {
@@ -350,12 +354,12 @@ export function createIllustrationRepositoryFactories(
       createProvisionalSegment: (scope, request) => createProvisionalSegment(
         pool, scope.ownerUserId, scope.campaignId, scope.generationJobId, scope.setId,
         request.segment, segmentConfig(request.config), providers, request.visualReference,
-        request.textExecutionSnapshot as never,
+        request.textExecutionSnapshot as never, request.auxiliaryText as never,
       ),
       promoteProvisionalSet: (scope, request) => promoteProvisionalSet(
         pool, scope.ownerUserId, scope.generationJobId, scope.turnId, scope.campaignId,
         request.finalNarration, segmentConfig(request.config), providers, request.visualReference,
-        request.textExecutionSnapshot as never,
+        request.textExecutionSnapshot as never, request.auxiliaryText as never,
       ),
       orphanProvisionalSet: (scope) => orphanProvisionalSet(pool, scope.ownerUserId, scope.generationJobId)
     }),

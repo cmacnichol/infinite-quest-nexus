@@ -99,6 +99,11 @@ export function fitsTextExecution(execution: Pick<RuntimeTextExecution, "context
   return tokens + estimatedInputSafetyAllowanceTokens(tokens) <= execution.contextWindowTokens - reserve;
 }
 
+/** For a task that builds its request inside `run`: a request that is too large for the Auxiliary model is not sent. */
+export function assertFitsAuxiliary(...[execution, request, nativePlans]: Parameters<typeof fitsTextExecution>): void {
+  if (!fitsTextExecution(execution, request, nativePlans)) throw new ContextBudgetError("context_budget_exceeded", 0, execution.contextWindowTokens);
+}
+
 /**
  * Runs a task on the Auxiliary model, and once more on the story model when the request is too large for it, the provider
  * fails, or the answer is of no use. Without an Auxiliary model the story model is the first and only one, as it always was.
@@ -138,4 +143,17 @@ export async function runWithAuxiliary<T>(input: Readonly<{
   }
   if (!story) throw failure ?? input.unconfigured();
   return run(story, "story");
+}
+
+/**
+ * For queued work. A job saves who is asked next before the story model is asked, so it cannot use `runWithAuxiliary`: a
+ * worker that stops between the two must not ask the Auxiliary model again.
+ */
+export type { AuxiliaryModelSource };
+export const auxiliaryFallbackReason = fallbackReason;
+export function logAuxiliaryFallback(input: Readonly<{
+  task: string; campaignId?: string; jobId?: string; source: AuxiliaryModelSource; reason: AuxiliaryFallbackReason;
+  providerProfileId: string | null; storyProviderProfileId: string | null;
+}>): void {
+  logger.warn({ event: "auxiliary_model_fallback", ...input });
 }

@@ -2847,8 +2847,12 @@ describe("generation executor adapter", () => {
     expect(repository.commitAcceptedTurn).not.toHaveBeenCalled();
   });
 
-  it("hands one opaque prepared illustration snapshot through streamed provisional work and the accepted commit", async () => {
+  it.each(["prepared", "stored", "none", "failed", "stored-none", "older-version"] as const)("hands one opaque prepared illustration snapshot and the Auxiliary model (%s) through streamed provisional work and the accepted commit", async (auxiliary) => {
     const job = completeGenerationExecutionPayload();
+    const auxiliaryText = { source: "default_auxiliary", providerProfileId: "auxiliary-profile", model: "auxiliary-model" } as never;
+    if (auxiliary === "stored") job.streaming_segments_state = { illustrationAuxiliaryText: auxiliaryText };
+    if (auxiliary === "stored-none") job.streaming_segments_state = { provisionalSetId: "provisional-set", illustrationAuxiliaryText: null };
+    if (auxiliary === "older-version") job.streaming_segments_state = { provisionalSetId: "provisional-set" };
     const frozenSnapshot = {
       version: 2, state: "prepared",
       routeBasis: { credentialReference: "illustration-profile", authorityRevision: "authority", endpointReference: "endpoint" },
@@ -2888,6 +2892,11 @@ describe("generation executor adapter", () => {
     const collaborators = {
       memory: { loadGenerationContext: vi.fn(async () => ({ authority: {}, candidates: [], baseIdentity: job.generation_base_identity, chronicleRetrieval: DEDICATED_CHUNKED_AUDIT })) },
       illustration, prepareIllustrationTextExecution: vi.fn(async () => frozenSnapshot), loadTextExecution: vi.fn(async () => provider),
+      // Somebody sets up an Auxiliary model while the story is written. It counts from the next turn on.
+      prepareIllustrationAuxiliaryText: vi.fn(async () => auxiliaryText).mockImplementationOnce(async () => {
+        if (auxiliary === "failed") throw new Error("synthetic metadata outage");
+        return auxiliary === "none" ? undefined as never : auxiliaryText;
+      }),
       promptFromSnapshot: vi.fn(() => "Write fiction."), recordProfileCost: vi.fn(async () => undefined), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
     } as unknown as GenerationExecutionCollaborators;
 
@@ -2902,6 +2911,16 @@ describe("generation executor adapter", () => {
       (request as { textExecutionSnapshot?: unknown }).textExecutionSnapshot === frozenSnapshot
     )).toBe(true);
     expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ illustrationTextExecutionSnapshot: frozenSnapshot }));
+    const carried = [vi.mocked(repository.saveStreamingSegments).mock.calls[0]![1], (illustration.createProvisionalSegment as ReturnType<typeof vi.fn>).mock.calls[0]![2],
+      vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0]] as Record<string, unknown>[];
+    if (auxiliary === "prepared" || auxiliary === "stored") expect(carried.map((value) => value.illustrationAuxiliaryText ?? value.auxiliaryText)).toEqual([auxiliaryText, auxiliaryText, auxiliaryText]);
+    else {
+      // The state and each passage say it, so that nobody looks for one again.
+      expect(carried[0]!.illustrationAuxiliaryText).toBeNull(); expect(carried[1]!.auxiliaryText).toBeNull(); expect(carried[2]).not.toHaveProperty("illustrationAuxiliaryText");
+    }
+    // What the generation stored is used again and not chosen a second time, also when that is no Auxiliary model.
+    expect(collaborators.prepareIllustrationAuxiliaryText).toHaveBeenCalledTimes(["stored", "stored-none", "older-version"].includes(auxiliary) ? 0 : 1);
+    expect(repository.markRecoverable).not.toHaveBeenCalled();
   });
 
   it.each(["unavailable", "ready", "saved", "saved-unavailable", "disabled", "tracking", "tracking-unavailable"] as const)("commits accepted story with illustration metadata outage and %s discovery admission", async (discovery) => {

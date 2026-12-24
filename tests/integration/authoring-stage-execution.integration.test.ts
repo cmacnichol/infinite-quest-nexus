@@ -35,6 +35,7 @@ import { createApiProviderApplicationComposition, createWorkerProviderApplicatio
 import { createProvider, openAiVerificationFixture } from "../helpers/provider-application-fixtures.js";
 import { currentIntegrationProviderTransport, installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 import fixture from "../fixtures/authoring/reliability.json" with { type: "json" };
+import { auxiliaryProfileId, withAuxiliaryText, type AuxiliaryMock } from "../helpers/auxiliary-text.js";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -468,7 +469,7 @@ integration("durable authoring real repository and stage dispatcher", () => {
     const provider: RuntimeTextExecution = { id: "00000000-0000-4000-8000-000000000012", name: "Native", providerRole: "text", providerType: "openrouter", model: "default-model", contextWindowTokens: 8192, maxOutputTokens: 1024, temperature: 0.7, requestTimeoutMs: 30_000, endpointIdentity: "endpoint-a", executionRevision: "ordinary-a", authorityRevision: "authority-a", textSelection: { kind: "openrouter_preset", slug: "authoring" }, configuration: {}, execute: async () => result(JSON.stringify(fixture.character)) };
     const getPreset = vi.fn(async (_input?: unknown) => ({ preset: { slug: "authoring", name: "Authoring", versionId: "v1", version: 1, configHash: "a".repeat(64), config: { models: ["native-model"] }, systemPrompt: "Preset system." } }));
     const listModels = vi.fn(async (_input?: unknown) => ({ models: [{ id: "native-model", name: "Native", contextWindowTokens: 8192 }] }));
-    const worker = createRuntimeAuthoringWorkerApplication({ repository, nativePresetPlansEnabled, sha256, providers: { resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: provider.id, model: provider.model }) }, execution: { text: async () => provider }, inventory: { getPreset, listModels }, prompts: { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: { character_generation: { content: "Character template." } } }) }, promptTools: { content: (snapshot: any, key: string) => snapshot[key]?.content ?? "" }, authoringTextPlans: { nativePresetPlansEnabled, preparedExecutor: { execute: async () => result("{}") }, loadAuthority: async () => provider, ports: { resolvePreset: async (input: any) => (await getPreset(input)).preset, discoverModels: async (input: any) => (await listModels(input)).models } } } as never, dispatch: (async (stage: { stageKey: string }) => ({ kind: "character", character: { ...fixture.character, id: stage.stageKey.slice("character:".length) } })) as never });
+    const worker = createRuntimeAuthoringWorkerApplication({ repository, nativePresetPlansEnabled, sha256, providers: withAuxiliaryText({ resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: provider.id, model: provider.model }) }, execution: { text: async () => provider }, inventory: { getPreset, listModels }, prompts: { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: { character_generation: { content: "Character template." } } }) }, promptTools: { content: (snapshot: any, key: string) => snapshot[key]?.content ?? "" }, authoringTextPlans: { nativePresetPlansEnabled, preparedExecutor: { execute: async () => result("{}") }, loadAuthority: async () => provider, ports: { resolvePreset: async (input: any) => (await getPreset(input)).preset, discoverModels: async (input: any) => (await listModels(input)).models } } }) as never, dispatch: (async (stage: { stageKey: string }) => ({ kind: "character", character: { ...fixture.character, id: stage.stageKey.slice("character:".length) } })) as never });
     await expect(worker.runNext({ workerId: "gate", leaseSeconds: 60 })).resolves.toBe(true);
     const persisted = (await pool.query<{ execution_snapshot: unknown }>("SELECT execution_snapshot FROM authoring_jobs WHERE id = $1", [job.id])).rows[0]!.execution_snapshot as Record<string, unknown>;
     expect("version" in persisted).toBe(nativePresetPlansEnabled);
@@ -1201,7 +1202,7 @@ integration("durable authoring real repository and stage dispatcher", () => {
     let providerACalls = 0;
     let providerBCalls = 0;
     const provider = (execute: (request: ProviderRequest) => Promise<ProviderResult>): RuntimeTextExecution => ({ id: "00000000-0000-4000-8000-000000000011", name: "Synthetic", providerRole: "text", providerType: "lmstudio", model: "pinned-model", contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0.7, requestTimeoutMs: 30000, endpointIdentity: "opaque-endpoint", configuration: {}, execute });
-    const providers = (execute: (request: ProviderRequest) => Promise<ProviderResult>) => ({
+    const providers = (execute: (request: ProviderRequest) => Promise<ProviderResult>) => withAuxiliaryText({
       resolution: { resolveDirect: async () => ({ status: "resolved" as const, providerProfileId: "00000000-0000-4000-8000-000000000011", model: "pinned-model" }) },
       execution: { text: async () => provider(execute) },
       prompts: { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: { character_generation: { content: "Pinned character prompt." } } }) },
@@ -1219,6 +1220,82 @@ integration("durable authoring real repository and stage dispatcher", () => {
     const output = await pool.query<{ output: any }>("SELECT output FROM authoring_job_stages WHERE id = $1", [running.rows[0]!.id]);
     expect(output.rows[0]!.output.character.name).not.toBe("Late output");
     expect({ providerACalls, providerBCalls }).toEqual({ providerACalls: 1, providerBCalls: 1 });
+  });
+
+  it("keeps both models of a queued character job after a restart, whatever the owner chose since (issue 487)", async () => {
+    const repository = createPostgresAuthoringRepository(pool), auxiliary: AuxiliaryMock = { execute: vi.fn(), name: "Auxiliary", providerType: "lmstudio", model: "auxiliary-model", contextWindowTokens: 16_384, maxOutputTokens: 2_048, temperature: 0.2, requestTimeoutMs: 10_000, endpointIdentity: "auxiliary-endpoint", configuration: {} };
+    const started = deferred<void>(), finish = deferred<ProviderResult>(), storyA = vi.fn();
+    const runtimeA = authoringRuntimeFixture(storyA, () => ({ ...auxiliary, execute: async () => { started.resolve(); return finish.promise; } }));
+    const loadModels = (runtime: ReturnType<typeof authoringRuntimeFixture>, execute: unknown) => ({ ...runtime.providers, execution: { ...runtime.providers.execution,
+      text: vi.fn(async (_scope: unknown, id: string, role: string) => role === "auxiliary" ? { id, providerRole: role, ...auxiliary, execute } as never : { ...runtime.provider, id }) } });
+    const input = () => ({ ...runtimeA.input, idempotencyKey: randomUUID() }), submit = async () => { const request = input(); return repository.submit({ ownerUserId }, request, sha256(JSON.stringify(request))); };
+    const stored = async (id: string) => (await pool.query("SELECT execution_snapshot FROM authoring_jobs WHERE id=$1", [id])).rows[0].execution_snapshot;
+    const job = await submit(), lost = vi.fn(async () => { await started.promise; return false; });
+    const running = createRuntimeAuthoringWorkerApplication({ repository: { ...repository, heartbeat: lost }, providers: loadModels(runtimeA, async () => { started.resolve(); return finish.promise; }) as never, sha256, heartbeatMilliseconds: 10 }).runNext({ workerId: "worker-a", leaseSeconds: 30 });
+    await started.promise; await expect.poll(() => lost.mock.calls.length).toBeGreaterThan(0); const frozen = await stored(job.id); finish.resolve(result(JSON.stringify(fixture.character)));
+    // The first worker lost the job, so it asks nobody else and saves nothing.
+    expect(await running).toBe(false); expect(storyA).not.toHaveBeenCalled(); expect((await repository.read({ ownerUserId }, job.id))!.status).toBe("running");
+    expect(frozen).toMatchObject({ providerProfileId: runtimeA.provider.id, model: "pinned-model", auxiliary: { source: "default_auxiliary", snapshot: { providerProfileId: auxiliaryProfileId, model: "auxiliary-model" } } });
+    await pool.query("UPDATE authoring_job_stages SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE job_id = $1", [job.id]);
+
+    const storyB = vi.fn(async (_request: ProviderRequest) => result(JSON.stringify(fixture.character))), auxiliaryB = vi.fn(async () => result(fixture.malformed)), runtimeB = authoringRuntimeFixture(storyB), changed = vi.fn(async () => { throw new Error("A stored job must not look up a default."); });
+    const providersB = { ...loadModels(runtimeB, auxiliaryB), resolveAuxiliaryText: changed, resolution: { ...runtimeB.providers.resolution, resolveDirect: changed } };
+    expect(await createRuntimeAuthoringWorkerApplication({ repository, providers: providersB as never, sha256 }).runNext({ workerId: "worker-b", leaseSeconds: 30 })).toBe(true);
+    expect(changed).not.toHaveBeenCalled(); expect(auxiliaryB).toHaveBeenCalledTimes(2); expect(storyB).toHaveBeenCalledTimes(1); expect(await stored(job.id)).toEqual(frozen);
+    expect(providersB.execution.text.mock.calls.map(([, id, role]) => [id, role])).toEqual([[auxiliaryProfileId, "auxiliary"], [runtimeB.provider.id, "text"]]);
+    expect((await repository.read({ ownerUserId }, job.id))!.status).toBe("awaiting_review");
+
+    // A job that a worker stored before there was an Auxiliary model stays on the story model alone.
+    const older = await submit(), claim = (await repository.claim("older", 30))!; await repository.initializeExecutionSnapshot(claim, runtimeB.snapshot);
+    await pool.query("UPDATE authoring_job_stages SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE job_id = $1", [older.id]); auxiliaryB.mockClear(); storyB.mockClear();
+    expect(await createRuntimeAuthoringWorkerApplication({ repository, providers: providersB as never, sha256 }).runNext({ workerId: "worker-b", leaseSeconds: 30 })).toBe(true);
+    expect(await stored(older.id)).toEqual(runtimeB.snapshot); expect(auxiliaryB).not.toHaveBeenCalled(); expect(storyB).toHaveBeenCalledTimes(1);
+  });
+
+  it("records each prepared request of a character job under the model that got it, and never sends one twice (issue 487)", async () => {
+    const credentialSecret = "task-5c-auxiliary-secret", asked: string[] = [], held = deferred<void>(), release = deferred<void>(); let hold = false;
+    installIntegrationProviderTransport();
+    const server = createServer(async (request, response) => {
+      let body = ""; for await (const chunk of request) body += chunk;
+      const send = (value: unknown) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
+      if (request.url?.endsWith("/models")) return send({ data: ["story-model", "auxiliary-model"].map((id) => ({ id, context_length: 16_384, supported_parameters: ["response_format", "structured_outputs"] })) });
+      const slug = request.url?.split("/presets/")[1];
+      if (slug) return send({ data: { slug, name: slug, status: "active", designated_version: { id: `${slug}-v1`, version: 1, system_prompt: `Preset of ${slug}.`, config: { model: slug, temperature: 0.2 } } } });
+      const { model } = JSON.parse(body); asked.push(model);
+      if (hold && model === "auxiliary-model") { held.resolve(); await release.promise; }
+      // The Auxiliary model leaves a field empty each time, so the story model has to do it.
+      const { appearance, ...profile } = fixture.character.profile as Record<string, any>;
+      const content = { ...fixture.character, profile: { ...profile, appearance: { ...appearance, ...(model === "auxiliary-model" ? { eyes: "" } : {}) } } };
+      send({ id: randomUUID(), model, choices: [{ message: { content: JSON.stringify(content) }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12, cost: model === "story-model" ? "0.2" : "0.01", currency: "USD" } });
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    try {
+      const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+      const profile = (providerRole: "text" | "auxiliary", slug: string) => createProvider(pool, { name: `task-5c-${slug}-${randomUUID()}`, providerType: "openrouter", providerRole, baseUrl, defaultModel: `@preset/${slug}`,
+        textSelection: { kind: "openrouter_preset", slug }, contextWindowTokens: 16_384, maxOutputTokens: 2_048, temperature: 0.2, enabled: true, isDefault: true, configuration: {}, apiKey: "test" }, credentialSecret);
+      const story = await profile("text", "story-model"), auxiliary = await profile("auxiliary", "auxiliary-model");
+      const graph = createWorkerProviderApplicationComposition(pool, { credentialSecret, transport: currentIntegrationProviderTransport(), nativeTextExecutionPlanAdmission: true });
+      const authoring = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+      const worker = () => createRuntimeAuthoringWorkerApplication({ pool, repository: createPostgresAuthoringRepository(pool, { textPlanProtocol: 2 }), providers: graph.worldGeneration, nativePresetPlansEnabled: true, sha256 });
+      const submit = () => authoring.submit({ ownerUserId }, authoringSubmitSchema.parse({ kind: "character", target: { kind: "new_world" }, idempotencyKey: randomUUID(), prompt: "Create a cartographer.", content: worldContentSchema.parse({ world: { title: "Two models" } }) }));
+      const attempts = async (jobId: string) => (await pool.query(`SELECT logical_reservation->>'operation' AS operation, COALESCE(logical_reservation->>'providerProfileId','') AS profile, requested_model, outcome, reservation_key
+        FROM prepared_text_physical_attempts WHERE logical_kind='authoring' AND logical_reservation->>'jobId'=$1 ORDER BY id`, [jobId])).rows;
+
+      const job = await submit(); expect(await worker().runNext({ workerId: "both", leaseSeconds: 60 })).toBe(true); expect(asked).toEqual(["auxiliary-model", "auxiliary-model", "story-model"]);
+      const rows = await attempts(job.id), read = (await authoring.get({ ownerUserId }, job.id))!;
+      expect(rows.map(({ operation, profile: id, requested_model: model, outcome }) => [operation, id, model, outcome]).sort()).toEqual([["initial", "", "story-model", "succeeded"], ["initial", auxiliary.id, "auxiliary-model", "succeeded"], ["repair", auxiliary.id, "auxiliary-model", "succeeded"]]);
+      for (const row of rows) expect(row.reservation_key.endsWith(`:${auxiliary.id}`)).toBe(row.profile === auxiliary.id);
+      expect(read).toMatchObject({ status: "awaiting_review", physicalAccounting: { attemptCount: 3, completedCount: 3, reportedCosts: [{ amount: "0.22", currency: "USD" }] } });
+      const { execution_snapshot: frozen, text_plan_protocol: protocol } = (await pool.query("SELECT execution_snapshot, text_plan_protocol FROM authoring_jobs WHERE id=$1", [job.id])).rows[0];
+      expect(frozen).toMatchObject({ version: 3, providerProfileId: story.id, auxiliary: { source: "default_auxiliary", snapshot: { version: 3, providerProfileId: auxiliary.id } } }); expect(protocol).toBe(2);
+
+      // The first worker stops while the Auxiliary model answers. Nobody knows what came of that request, so it is not sent again.
+      asked.length = 0; hold = true; const second = await submit(), stopped = worker().runNext({ workerId: "stopped", leaseSeconds: 60 }).catch((error: Error) => error.message); await held.promise;
+      await pool.query("UPDATE authoring_job_stages SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE job_id = $1", [second.id]);
+      expect(await worker().runNext({ workerId: "next", leaseSeconds: 60 })).toBe(true); expect(asked).toEqual(["auxiliary-model", "story-model"]);
+      expect((await authoring.get({ ownerUserId }, second.id))!.status).toBe("awaiting_review"); release.resolve(); expect(await stopped).toContain("lost its logical lease"); expect(asked).toEqual(["auxiliary-model", "story-model"]);
+      expect((await attempts(second.id)).map(({ profile: id, requested_model: model }) => [id, model]).sort()).toEqual([["", "story-model"], [auxiliary.id, "auxiliary-model"]]);
+    } finally { release.resolve(); await new Promise<void>((closed) => server.close(() => closed())); }
   });
 
   it("checkpoints outline and first character, fails the second twice, and retries only missing work with successful bytes unchanged", async () => {

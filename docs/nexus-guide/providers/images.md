@@ -21,7 +21,7 @@ Accepted-turn image jobs receive a fiction-only prompt after acceptance. Provisi
 
 **Picture prompt** in the campaign's picture settings has two choices:
 
-- **Written by AI** is preselected for a campaign that has no saved picture settings. The campaign's text model picks one moment of the segment and describes it. This is one text request for each segment. If it keeps failing, or no text provider is available, Nexus uses the segment itself.
+- **Written by AI** is preselected for a campaign that has no saved picture settings. Your [Auxiliary model](./auxiliary.md) or, without one, the campaign's story model picks one moment of the segment and describes it. This is one text request for each segment. If the Auxiliary model fails, the story model is asked once. If that fails too, or no text provider is available, Nexus uses the segment itself. To keep the text of a campaign away from the Auxiliary model, [choose **Story model**](./auxiliary.md#choose-for-one-campaign) in its settings.
 - **The text of the segment** sends the segment to the image model, shortened to about 1,500 characters.
 
 Campaigns that already saved their picture settings keep their choice.
@@ -41,7 +41,7 @@ An instruction that you never edited changes to the new default with the update.
 
 In the story, open **Change picture** on a picture of the latest turn and select **Describe it differently**. The box has the description that the picture was made from. Edit it, or select **Write the description again** to get a new one from the current instruction, art style and character details. Use it after you changed a character or the instruction.
 
-The new description replaces the text in the box, and no picture is made yet. Read it, change what you want, and select **Make this picture again**. **Back to the earlier text** returns your own words. With **Written by AI**, each new description is one text request. With **The text of the segment**, it needs none.
+The new description replaces the text in the box, and no picture is made yet. Read it, change what you want, and select **Make this picture again**. **Back to the earlier text** returns your own words. With **Written by AI**, each new description is one text request, and a second one if the Auxiliary model fails. With **The text of the segment**, it needs none.
 
 ### Send portraits with the picture request
 

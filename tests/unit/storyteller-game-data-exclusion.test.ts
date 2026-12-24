@@ -22,6 +22,7 @@ import type { PreparedAuthoringTextExecutor } from "../../services/runtime/src/a
 import type { CastDiscoveryClaim } from "../../packages/application/src/campaign-cast/discovery.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import type { MemoryGenerationAuthorityContext } from "../../packages/application/src/index.js";
+import { withAuxiliaryText } from "../helpers/auxiliary-text.js";
 
 const SENTINELS = ["SENTINEL_STAT_STRENGTH_17", "SENTINEL_TRIGGER_AMBUSH", "SENTINEL_PENDING_EVENT_FLOOD", "SENTINEL_TRACKER_WEST_DOOR"] as const;
 const id = "11111111-1111-4111-8111-111111111111";
@@ -213,7 +214,7 @@ describe("Storyteller prompts carry no game data", () => {
           world_content: { world: { title: "World", genre: "g", tone: "t", premise: "p", backgroundStory: "b" }, entities: [], relationships: [] },
           rpg_stats: stats, default_triggers: triggers, trackers }] };
       }) };
-      const providers = {
+      const providers = withAuxiliaryText({
         resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
         execution: { text: async () => ({ execute: async (request: { input: string; systemPrompt: string }) => {
           requests.push(request.input);
@@ -222,7 +223,7 @@ describe("Storyteller prompts carry no game data", () => {
         } }) },
         prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
         promptTools: { content: () => "Organize supplied character facts." }
-      } as never;
+      }) as never;
       const run = () => organizeCampaignCharacterProfileForOwner(pool as never, id, id, { expectedRevision: 1, character: {
         id: "character-one", name: "Character One", characterText: "Character One wears a blue coat.", campaignUse: "playable", startingCastDefault: true,
         alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } } as never, providers);

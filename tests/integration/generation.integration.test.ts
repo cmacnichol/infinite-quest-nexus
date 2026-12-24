@@ -1249,6 +1249,8 @@ integration("durable Story Engine integration", () => {
       expect(pending.rows).toEqual([{
         streaming_segments_state: {
           provisionalSetId: expect.any(String),
+          // The turn began without an Auxiliary model, and its later pictures stay without one.
+          illustrationAuxiliaryText: null,
           provisionalIllustrationReconciliation: "pending"
         }
       }]);

@@ -18,6 +18,7 @@ import { isTextExecutionRole } from "../../../packages/contracts/src/provider-ro
 import { stableStringify } from "../../../packages/domain/src/text.js";
 import type { RuntimeProviderExecutionPort, RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { AuthoringResponseError } from "./authoring-response-adapter.js";
+import { auxiliaryFallbackReason, logAuxiliaryFallback } from "./auxiliary-text.js";
 import {
   allocateOutlineCharacterIds,
   assembleExpandedWorldCharacter,
@@ -262,7 +263,10 @@ export async function executeAuthoringStage(options: Readonly<{
   }, jobGeneration: options.claim.jobGeneration, leaseToken: options.claim.leaseToken });
 }
 
-function authoringReservation(stage: LoadedAuthoringStage, repair: boolean) {
+/** Which model of a job does the stage. The Auxiliary one names itself, because both can ask in one claim. */
+type StageRole = "text" | "auxiliary";
+
+function authoringReservation(stage: LoadedAuthoringStage, repair: boolean, role: StageRole) {
   if (!stage.stageId || stage.jobGeneration === undefined || stage.stageGeneration === undefined || !stage.leaseToken) {
     throw Object.assign(new Error("Prepared authoring execution requires the durable stage claim identity."), {
       code: "prepared_route_reservation_required"
@@ -276,7 +280,8 @@ function authoringReservation(stage: LoadedAuthoringStage, repair: boolean) {
     jobGeneration: stage.jobGeneration,
     stageGeneration: stage.stageGeneration,
     leaseToken: stage.leaseToken,
-    operation: repair ? "repair" as const : "initial" as const
+    operation: repair ? "repair" as const : "initial" as const,
+    ...(role === "auxiliary" ? { providerProfileId: stage.snapshot.providerProfileId } : {})
   };
 }
 
@@ -299,6 +304,7 @@ function providerFailureStage(stage: LoadedAuthoringStage): "world" | "character
 /**
  * Provider-bound half of the durable adapter. It reloads credentials by exact
  * pinned profile/model and rejects drift instead of resolving a newer default.
+ * A job with an Auxiliary model asks that one first, and its story model once when that fails.
  */
 export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
   execution: RuntimeProviderExecutionPort;
@@ -307,6 +313,18 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
   preparedExecutor?: PreparedAuthoringTextExecutor;
 }>): (stage: LoadedAuthoringStage) => Promise<AuthoringStageOutput> {
   return async (stage) => {
+    const { auxiliary, ...storySnapshot } = stage.snapshot;
+    if (!auxiliary) return dispatch(stage, "text");
+    try { return await dispatch({ ...stage, snapshot: auxiliary.snapshot }, "auxiliary"); }
+    catch (error) {
+      if (error instanceof AuthoringResponseError && error.authoringFailure.code === "authoring_cancelled" || stage.currentClaim && !await stage.currentClaim()) throw error;
+      logAuxiliaryFallback({ task: "world_character", jobId: stage.jobId, source: auxiliary.source, reason: auxiliaryFallbackReason(error),
+        providerProfileId: auxiliary.snapshot.providerProfileId, storyProviderProfileId: storySnapshot.providerProfileId });
+    }
+    return dispatch({ ...stage, snapshot: storySnapshot }, "text");
+  };
+
+  async function dispatch(stage: LoadedAuthoringStage, role: StageRole): Promise<AuthoringStageOutput> {
     let provider: RuntimeTextExecution;
     let preparedExecution: PreparedDirectAuthoringTextExecution | undefined;
     let nativeSourceExecution: NativeSourceAuthoringRequestExecution | undefined;
@@ -378,7 +396,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
         const trustedOperationPrompt = trustedOperationPrompts[operation]!;
         let authority: RuntimeTextExecution;
         try {
-          authority = await options.execution.text({ ownerUserId: stage.ownerUserId }, snapshot.providerProfileId, "text");
+          authority = await options.execution.text({ ownerUserId: stage.ownerUserId }, snapshot.providerProfileId, role);
         } catch {
           throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
         }
@@ -402,14 +420,14 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
           providerProfileId: snapshot.providerProfileId,
           request: executorRequest,
           preparedRequest: checkedRequest,
-          logicalReservation: authoringReservation(stage, operation.endsWith("Repair")),
+          logicalReservation: authoringReservation(stage, operation.endsWith("Repair"), role),
           ...(stage.currentClaim === undefined ? {} : { currentClaim: stage.currentClaim })
         });
       };
       provider = {
         id: snapshot.providerProfileId,
         name: "Frozen authoring contract",
-        providerRole: "text",
+        providerRole: role,
         providerType: snapshot.providerType,
         model: candidate.modelId,
         contextWindowTokens: candidate.contextWindowTokens,
@@ -445,7 +463,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
       }
       let authority: RuntimeTextExecution;
       try {
-        authority = await options.execution.text({ ownerUserId: stage.ownerUserId }, snapshot.providerProfileId, "text");
+        authority = await options.execution.text({ ownerUserId: stage.ownerUserId }, snapshot.providerProfileId, role);
       } catch {
         throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
       }
@@ -457,7 +475,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
       provider = {
         id: stage.snapshot.providerProfileId,
         name: "Frozen authoring plan",
-        providerRole: "text",
+        providerRole: role,
         providerType: "openrouter",
         model: candidate.modelId,
         contextWindowTokens: candidate.contextWindowTokens,
@@ -477,7 +495,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
             ownerUserId: stage.ownerUserId,
             providerProfileId: snapshot.providerProfileId,
             request: { ...request, systemPrompt: plan.prompt },
-            logicalReservation: authoringReservation(stage, request.rejectedResponse !== undefined),
+            logicalReservation: authoringReservation(stage, request.rejectedResponse !== undefined, role),
             ...(stage.currentClaim === undefined ? {} : { currentClaim: stage.currentClaim })
           });
         }
@@ -486,7 +504,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
     } else {
       try {
         provider = await options.execution.text(
-          { ownerUserId: stage.ownerUserId }, stage.snapshot.providerProfileId, "text", stage.snapshot.model,
+          { ownerUserId: stage.ownerUserId }, stage.snapshot.providerProfileId, role, stage.snapshot.model,
           stage.snapshot.contextWindowTokens
         );
       } catch {
@@ -648,8 +666,9 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
       ...(stage.input.completeImport ? { completeImport: true } : {}),
       characterId,
       promptTemplate: stage.snapshot.prompts.character_generation ?? "",
+      ...(role === "auxiliary" ? { auxiliary: provider } : {}),
       ...(stage.currentClaim === undefined ? {} : { currentClaim: stage.currentClaim })
     });
     return { kind: "character", character: generated.character };
-  };
+  }
 }
