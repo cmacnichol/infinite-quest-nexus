@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { characterProfileSchema } from "../../packages/contracts/src/index.js";
 import { CampaignCastError } from "../../packages/application/src/campaign-cast/ports.js";
-import { createCastFleshOut } from "../../services/runtime/src/cast-flesh-out.js";
+import { createCastFleshOut, createCastFleshOutWorker, parseCastFleshOutAnswer } from "../../services/runtime/src/cast-flesh-out.js";
+import { logger } from "../../packages/logger/src/index.js";
 
 const ownerUserId = "11111111-1111-4111-8111-111111111111", campaignId = "22222222-2222-4222-8222-222222222222", id = "33333333-3333-4333-8333-333333333333", evidenceId = "44444444-4444-4444-8444-444444444444";
 const scope = { ownerUserId, campaignId }, boundary = { turnNumber: 1, timelineRevision: 0 };
@@ -68,6 +69,38 @@ describe("Flesh out preview", () => {
     view.execute.mockReset().mockResolvedValue(result({ proposals: [{ path: "story.role", value: 12, evidenceIds: [] }], secret: "<think>private canary</think>" }));
     await expect(view.service.preview(scope, id, request)).rejects.toMatchObject({ code: "cast_discovery_unavailable" });
     expect(view.execute).toHaveBeenCalledTimes(2); expect(JSON.stringify(view.execute.mock.calls[1])).not.toContain("private canary");
+  });
+  it("shows the model the layout it has to answer in", async () => {
+    const view = setup([]); await view.service.preview(scope, id, request);
+    const prompt = (view.execute.mock.calls[0]![0] as { systemPrompt: string }).systemPrompt, layout = /\{"proposals":.*\}\]\}/u.exec(prompt)![0];
+    expect(parseCastFleshOutAnswer(layout)).toEqual({ proposals: [{ path: "story.role", value: "...", evidenceIds: [] }] });
+  });
+  it("reads an answer that uses the path as the key, and checks its values as usual", async () => {
+    const view = setup([]);
+    view.execute.mockReset().mockResolvedValue(result({ "appearance.eyes": { value: "blue eyes", evidenceIds: [evidenceId] }, "story.personality": { value: "Patient with strangers." },
+      "appearance.hair": { value: "red hair", evidenceIds: [evidenceId] }, "secret.field": { value: "x" } }));
+    const { proposals, omitted } = await view.service.preview(scope, id, request);
+    expect(proposals).toEqual([{ path: "appearance.eyes", value: "blue eyes", tag: "story", evidence: [evidence] }, { path: "story.personality", value: "Patient with strangers.", tag: "suggested", evidence: [] }]);
+    expect(omitted).toEqual([{ path: "appearance.hair", reason: "unsupported" }, { path: "secret.field", reason: "unavailable" }]);
+    expect(view.execute).toHaveBeenCalledTimes(1);
+  });
+  it.each([["nothing", {}], ["bare texts", { "story.role": "Guard" }], ["another shape", { "story.role": { value: "Guard", note: "x" } }], ["a wrong citation", { "story.role": { value: "Guard", evidenceIds: ["p1"] } }],
+    ["more fields than there are", Object.fromEntries(Array.from({ length: 31 }, (_, index) => [`story.${index}`, { value: "x" }]))]])("still refuses %s", (_name, answer) => {
+    expect(() => parseCastFleshOutAnswer(JSON.stringify(answer))).toThrow();
+  });
+  it("logs which rule and field an automatic answer broke, without its text", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never);
+    try {
+      for (const [content, issues] of [[JSON.stringify({ proposals: [{ path: "story.role", value: 12, evidenceIds: ["private canary"] }], "private canary": 1 }), ["invalid_type proposals[].value", "invalid_format proposals[].evidenceIds[]", "unrecognized_keys answer"]],
+        ["I cannot help with the private canary.", ["not_json"]]] as const) {
+        const view = setup([]); view.execute.mockReset().mockResolvedValue({ ...result(null), content });
+        const jobs = { claim: vi.fn().mockResolvedValue({ id, scope, context: contextOf() }), markDispatched: vi.fn().mockResolvedValue(true), renew: vi.fn().mockResolvedValue(undefined), fail: vi.fn(), complete: vi.fn() };
+        expect(await createCastFleshOutWorker(jobs as never, view.providers as never).runNext("worker")).toBe(true);
+        expect(jobs.fail).toHaveBeenCalledWith(expect.anything(), "invalid_output"); expect(jobs.complete).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenLastCalledWith(expect.objectContaining({ event: "cast_flesh_out_failed", diagnostic: "invalid_output", issues }));
+      }
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
+    } finally { warn.mockRestore(); }
   });
   it("allows the Starting Character and names its profile revision", async () => {
     const starting = { revision: 7, profile: characterProfileSchema.parse({ story: { role: "Scout" } }) };

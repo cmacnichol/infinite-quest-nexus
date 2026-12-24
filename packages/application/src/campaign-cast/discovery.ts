@@ -1,4 +1,4 @@
-import { castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot, type CastDiscoveryOutput, type CastDiscoverySource,
+import { answerIssues, castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot, type CastDiscoveryOutput, type CastDiscoverySource,
   type CastScope, type TextExecutionPlan, type TextExecutionRouteBasis, type FrozenResponseContractsV2, type CastFactPolicy, type CastIdentityPolicy, type CastDiscoveryPromptIdentifier } from "@infinite-quest/contracts";
 import type { ResponseContractProviderType } from "@infinite-quest/contracts";
 
@@ -38,6 +38,8 @@ export class CastDiscoveryExtractionError extends Error {
 /** One durable chunk per tick. Story acceptance and its provider calls are never retried here. */
 export async function runCastDiscoveryOnce(input: {
   workerId: string; repository: CastDiscoveryJobPort; extractor: CastDiscoveryExtractorPort;
+  /** Told which rules and fields an unusable answer broke. It gets no story text. */
+  refused?(claim: CastDiscoveryClaim, issues: readonly string[]): void;
 }): Promise<CastDiscoveryPublication | "idle" | "failed" | "deferred" | "checkpoint_failed" | "publication_failed"> {
   const claim = await input.repository.claim(input.workerId);
   if (!claim) return "idle";
@@ -50,7 +52,10 @@ export async function runCastDiscoveryOnce(input: {
       return await input.repository.fail(claim, diagnostic) ? diagnostic === "dispatch_deferred" ? "deferred" : "failed" : "lost_lease";
     }
     const parsed = castDiscoveryOutputSchemaFor(claim.execution.admission?.factPolicy).safeParse(value);
-    if (!parsed.success) return await input.repository.fail(claim, "invalid_output") ? "failed" : "lost_lease";
+    if (!parsed.success) {
+      input.refused?.(claim, value === null ? ["not_json"] : answerIssues(parsed.error));
+      return await input.repository.fail(claim, "invalid_output") ? "failed" : "lost_lease";
+    }
     try {
       if (!await input.repository.checkpoint(claim, parsed.data)) return "lost_lease";
     } catch {

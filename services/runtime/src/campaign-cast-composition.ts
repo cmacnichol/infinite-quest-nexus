@@ -103,7 +103,9 @@ export function createWorkerCampaignCastApplication(pool: DatabasePool, config: 
   return { async runNext(workerId) {
     if (config.castDiscoveryEnabled !== true) return false;
     await scans.scheduleNext();
-    const status = await runCastDiscoveryOnce({ workerId, repository, extractor });
+    const status = await runCastDiscoveryOnce({ workerId, repository, extractor, refused: (claim, issues) => logger.warn({ event: "cast_discovery_answer_refused",
+      workerId, jobId: claim.id, campaignId: claim.scope.campaignId, turnNumber: claim.source.turnNumber, claimAttempt: claim.attempt,
+      model: claim.execution.plan.candidates[0]?.modelId, issues }) });
     if (["failed", "checkpoint_failed", "publication_failed"].includes(status)) {
       logger.warn({ event: "cast_discovery_deferred", workerId, status });
     }

@@ -51,6 +51,7 @@ export * from "./campaign-cast-context.js";
 export * from "./campaign-cast-discovery.js";
 export * from "./campaign-cast-backfill.js";
 export * from "./campaign-cast-automatic.js";
+export * from "./answer-issues.js";
 export * from "./reader-history.js";
 
 export * from "./provider-failure.js";
