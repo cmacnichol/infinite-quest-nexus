@@ -2460,6 +2460,29 @@ describe("durable cast discovery", () => {
       expect(await jobs.publish(job)).toBe("complete");
       expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0].status).toBe("complete");
     });
+    it.each([["the ID of the world person", () => "wc-lamps-1-wick"], ["an invented ID", () => randomUUID()]])("adds a person of the world when the model gives %s as a known character", async (_name, idOf) => {
+      const f = await fixture(), narration = "Wick is waiting at the rail.";
+      await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ entities: [
+        { id: "wc-lamps-1-wick", kind: "npc", name: "Lamplighter Wick Farrow", aliases: ["Wick"] }] })]);
+      await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], narration]);
+      const { id } = await enqueueFrozen(f);
+      expect(await runCastDiscoveryOnce({ workerId: "world", repository: createCastDiscoveryJobRepository(pool, () => true), extractor: { async extract(claim) {
+        expect(claim.identities.worldCharacters).toMatchObject([{ entityId: "wc-lamps-1-wick" }]);
+        return { version: 1, characters: [named("wick", "Wick", idOf(), narration)] };
+      } } })).toBe("complete");
+      expect((await pool.query("SELECT validation_summary FROM campaign_cast_discovery_receipts WHERE job_id=$1", [id])).rows[0].validation_summary).toMatchObject({ accepted: 1, unresolved: 0, rejected: [] });
+      expect((await editorOf().current(f.scope)).characters.filter(person => person.origin.kind === "world"))
+        .toMatchObject([{ origin: { kind: "world", worldVersionId: f.versionId, entityId: "wc-lamps-1-wick" } }]);
+    });
+    it("asks the player when an unknown ID stands beside the name of a campaign character", async () => {
+      const f = await fixture(), aldous = await create(f, "Aldous Vane"), narration = "Aldous Vane nods.";
+      await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], narration]);
+      await enqueueFrozen(f);
+      expect(await runCastDiscoveryOnce({ workerId: "world", repository: createCastDiscoveryJobRepository(pool, () => true),
+        extractor: { async extract() { return { version: 1, characters: [named("vane", "Aldous Vane", randomUUID(), narration)] }; } } })).toBe("complete");
+      expect(await pending(f)).toEqual([{ local_key: "vane", reason: "identity_needs_review" }]);
+      expect((await editorOf().detail(f.scope, aldous.id)).character.revision).toBe(aldous.revision);
+    });
     it("requeues a failed job on retry and claims it", async () => {
       const f = await fixture(), { id, execution } = await enqueueFrozen(f);
       await pool.query("UPDATE campaign_cast_discovery_jobs SET status='failed',attempt=2,diagnostic_code='provider_failed' WHERE id=$1", [id]);

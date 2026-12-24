@@ -153,7 +153,8 @@ integration("Automatic photo", () => {
     await pool.query("UPDATE campaign_cast_scans SET created_at=now()-interval '1 hour' WHERE id=$1", [scanId]);
     if (end === "complete") { while (await scans.scheduleNext()) { /* until nothing is left */ } } else await scans.control(f.scope, scanId, end === "cancelled" ? "cancel" : "pause");
     expect((await pool.query("SELECT status FROM campaign_cast_scans WHERE id=$1", [scanId])).rows).toEqual([{ status: end }]);
-    expect((await f.jobs())[0]).toMatchObject({ character_id: id, status: "queued", prompt: expect.stringContaining("of Mara") });
+    // One transaction can create both portraits, so their order says nothing.
+    expect((await f.jobs()).filter(job => job.character_id === id)).toMatchObject([{ status: "queued", prompt: expect.stringContaining("of Mara") }]);
     // Only a story that is read to the end also has a portrait for its Starting Character.
     expect((await f.jobs()).length).toBe(end === "complete" ? 2 : 1);
   });

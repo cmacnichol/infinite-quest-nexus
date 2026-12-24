@@ -67,9 +67,12 @@ export function createCastAutoScanRepository(pool: DatabasePool, enabled: () => 
           ORDER BY a.requested_at NULLS LAST,c.updated_at DESC,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), RECENT_DAYS])).rows[0];
         if (!row || !campaignLevelGrantsDiscovery(row.character_tracking)) return null;
         const token = randomUUID();
-        await client.query(`INSERT INTO campaign_cast_auto_scans(campaign_id,owner_user_id,lease_token,lease_expires_at) VALUES($1,$2,$3,clock_timestamp()+$4*interval '1 second')
-          ON CONFLICT(campaign_id) DO UPDATE SET lease_token=EXCLUDED.lease_token,lease_expires_at=EXCLUDED.lease_expires_at,updated_at=clock_timestamp()`,
+        // Another worker can have claimed it between the start of the query above and the lock on the campaign, so the lease is read again.
+        const claimed = await client.query(`INSERT INTO campaign_cast_auto_scans AS a(campaign_id,owner_user_id,lease_token,lease_expires_at) VALUES($1,$2,$3,clock_timestamp()+$4*interval '1 second')
+          ON CONFLICT(campaign_id) DO UPDATE SET lease_token=EXCLUDED.lease_token,lease_expires_at=EXCLUDED.lease_expires_at,updated_at=clock_timestamp()
+          WHERE (a.lease_expires_at IS NULL OR a.lease_expires_at<=clock_timestamp()) AND (a.next_attempt_at IS NULL OR a.next_attempt_at<=clock_timestamp())`,
         [row.id, row.owner_user_id, token, leaseSeconds]);
+        if (!claimed.rowCount) return null;
         return { scope: { campaignId: row.id, ownerUserId: row.owner_user_id }, token, scan: row.scan, asked: row.asked };
       });
     },

@@ -48,8 +48,8 @@ describe("discovery worker application flow", () => {
   });
   it("names the rule and the field that an unusable answer broke, and no story text", async () => {
     const person = (extra: object) => ({ localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: "canary" }], observations: [], ...extra });
-    const claimed = { paragraphId: "p1", quote: "canary", field: "state.location", value: "canary", mode: "claim", speakerCharacterId: "canary" };
-    for (const [answer, issues] of [[null, ["not_json"]], [{ version: 1, characters: [person({ observations: [claimed, claimed] })] }, ["invalid_format characters[].observations[].speakerCharacterId"]],
+    const claimed = { paragraphId: "p1", quote: "canary", field: "state.location", value: "canary", mode: "canary", speakerCharacterId: null };
+    for (const [answer, issues] of [[null, ["not_json"]], [{ version: 1, characters: [person({ observations: [claimed, claimed] })] }, ["invalid_value characters[].observations[].mode"]],
       [{ version: 1, characters: [person({}), person({})] }, ["Duplicate local character keys. (answer)"]], [{ version: 1, characters: [person({ canary: 1, name: " " })] }, ["too_small characters[].name", "unrecognized_keys characters[]"]]] as const) {
       const f = fixture(), refused = vi.fn(); f.extractor.extract.mockResolvedValue(answer);
       expect(await runCastDiscoveryOnce({ ...f, workerId: "worker", refused })).toBe("failed");
@@ -57,6 +57,26 @@ describe("discovery worker application flow", () => {
     }
     const f = fixture(), refused = vi.fn();
     expect(await runCastDiscoveryOnce({ ...f, workerId: "worker", refused })).toBe("complete"); expect(refused).not.toHaveBeenCalled();
+  });
+  it("ignores an ID that is not one of the campaign's characters, and keeps the rest of the answer", async () => {
+    const known = "22222222-2222-4222-8222-222222222222", invented = "33333333-3333-4333-8333-333333333333", cite = { paragraphId: "p1", quote: "Wick waits." };
+    const person = (localKey: string, existingCharacterId: string | null, observations: object[] = []) => ({ localKey, name: localKey, aliases: [], existingCharacterId, identityEvidence: [cite], observations });
+    const said = (mode: string, speakerCharacterId: string | null) => ({ ...cite, field: "story.role", value: "keeper", mode, speakerCharacterId });
+    const answer = (ids: (string | null)[], observations: object[]) => ({ version: 1, characters: ids.map((id, index) => person(`person ${index}`, id, index ? [] : observations)) });
+    const f = fixture(), refused = vi.fn();
+    f.claim.identities = { ...f.claim.identities, characters: [{ id: known, name: "Mara" }] as never, worldCharacters: [{ entityId: "wc-lamps-1-wick", name: "Wick Farrow", aliases: ["Wick"] }] };
+    f.extractor.extract.mockResolvedValue(answer([known, "wc-lamps-1-wick", invented, "null", "", null],
+      [said("claim", known), said("fact", null), said("fact", "wc-lamps-1-wick"), said("claim", invented)]));
+    expect(await runCastDiscoveryOnce({ ...f, workerId: "worker", refused })).toBe("complete"); expect(refused).not.toHaveBeenCalled();
+    // What an unknown speaker says stays a claim: only a known speaker or a person can turn it into a fact.
+    expect(f.repository.checkpoint).toHaveBeenCalledWith(f.claim, answer([known, null, null, null, null, null],
+      [said("claim", known), said("fact", null), said("claim", null), said("claim", null)]));
+  });
+  it.each([["a list", []], ["a text", "wc-lamps-1-wick"], ["people that are no list", { version: 1, characters: "wc-lamps-1-wick" }], ["a person that is no object", { version: 1, characters: ["wc-lamps-1-wick", null] }],
+    ["observations that are no list", { version: 1, characters: [{ existingCharacterId: "x", observations: { speakerCharacterId: "x" } }] }]])("still refuses %s", async (_name, answer) => {
+    const f = fixture(), refused = vi.fn(); f.extractor.extract.mockResolvedValue(answer);
+    expect(await runCastDiscoveryOnce({ ...f, workerId: "worker", refused })).toBe("failed");
+    expect(f.repository.fail).toHaveBeenCalledWith(f.claim, "invalid_output"); expect(refused).toHaveBeenCalledTimes(1);
   });
   it("does not publish after losing its checkpoint lease", async () => {
     const f = fixture(); f.repository.checkpoint.mockResolvedValue(false);
