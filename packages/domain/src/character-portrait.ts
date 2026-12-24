@@ -2,7 +2,7 @@ import { isCastFeatureList, joinCastFeatures, type CastCharacter } from "../../c
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
 import { stripMechanicsLeakage, truncateAtBoundary } from "./text.js";
 
-export const PORTRAIT_TEMPLATE_VERSION = "character-portrait-v1";
+export const PORTRAIT_TEMPLATE_VERSION = "character-portrait-v2";
 
 /** The template's order. Nothing outside this list reaches the picture's prompt. */
 const PORTRAIT_FIELDS = {
@@ -52,15 +52,34 @@ export function castPortraitAbout(person: Pick<CastCharacter, "profile" | "campa
     description: text(starting?.legacyCharacterText ?? person.originProfile?.legacyCharacterText) };
 }
 
+/** Species that wear clothes, and the words for the gender presentation of a person ("male" and "female" also fit an animal). */
+const HUMANLIKE = /(?<!\bnon-|\bnon |\bnot )\b(?:human|humanoid|person|man|woman|boy|girl|masculine|feminine|androgynous|elf|elven|dwarf|dwarven|orc|orcish|halfling|gnome|goblin|vampire|werewolf|android)\b/iu;
+const CREATURE = /\b(?:animal|beast|creature|monster|wolf|dog|hound|cat|horse|pony|fox|bear|bird|raven|crow|owl|hawk|falcon|eagle|snake|serpent|spider|rat|mouse|lion|tiger|lizard|fish|dragon|fur|feathers|scales|paws|hooves|muzzle|snout|robot|drone|machine|automaton|golem)\b(?!-|\s+(?:hair|tattoo))/iu;
+
+/**
+ * Without a word about clothes, image models often draw bare shoulders. But a model that follows such a line also dresses a wolf or a robot, even when
+ * the line makes an exception for them. So the line is only there for a character that seems to be a person. In doubt the prompt says nothing.
+ */
+function clothingWhenUnknown(appearance: PortraitAppearance, described: readonly string[], genre: string): string {
+  const species = usable(appearance.ancestryOrSpecies);
+  if (species ? !HUMANLIKE.test(`${species}, ${usable(appearance.genderPresentation)}`) : CREATURE.test([...Object.values(appearance).map(usable), ...described].join("\n"))) return "";
+  // It names a garment, because "simple clothes" is not enough for some models. A free text may name other clothes, and then they count.
+  return `${PORTRAIT_FIELDS.clothing}: ${described.length ? "as described above, otherwise " : ""}a plain shirt that covers the shoulders${usable(genre) ? " and suits the genre" : ""}`;
+}
+
 /** A fixed template with the world's genre and tone (D18). It has no campaign art style, no story text and no game data. */
 export function characterPortraitPrompt(input: { name: string; appearance: PortraitAppearance; genre: string; tone: string; about?: PortraitAbout }): string {
   const line = (label: string, value: string | undefined, limit: number) => { const clean = usable(value); return clean ? `${label}: ${truncateAtBoundary(clean, limit)}` : ""; };
-  const name = usable(input.name), fields = (Object.keys(PORTRAIT_FIELDS) as PortraitField[]).map((field) => line(PORTRAIT_FIELDS[field], input.appearance[field], 400)).filter(Boolean);
+  const name = usable(input.name), known = (Object.keys(PORTRAIT_FIELDS) as PortraitField[]).some((field) => usable(input.appearance[field]));
+  const described = (known ? [] : [
+    ...(input.about && !hasPortraitAppearance(input.appearance) ? [line("Role", input.about.role, 300), line("Description", input.about.description, 800)] : []),
+    line("Appearance", input.appearance.otherVisualDetails, 1_500)
+  ]).filter(Boolean);
+  const fields = (Object.keys(PORTRAIT_FIELDS) as PortraitField[]).map((field) => line(PORTRAIT_FIELDS[field], input.appearance[field], 400) || (field === "clothing" ? clothingWhenUnknown(input.appearance, described, input.genre) : "")).filter(Boolean);
   return [
     `Create a character portrait${name ? ` of ${name}` : ""}: one person, head and shoulders, facing the viewer, soft even light, plain background.`,
     ...(input.about && !usable(input.appearance.genderPresentation) ? [line("Pronouns", input.about.pronouns, 100)] : []),
-    ...(input.about && !hasPortraitAppearance(input.appearance) ? [line("Role", input.about.role, 300), line("Description", input.about.description, 800)] : []),
-    ...(fields.length ? fields : [line("Appearance", input.appearance.otherVisualDetails, 1_500)]),
+    ...described, ...fields,
     line("Genre", input.genre, 200), line("Tone", input.tone, 200),
     "Show only this person. No text, no logos, no frame and no interface elements."
   ].filter(Boolean).join("\n");
