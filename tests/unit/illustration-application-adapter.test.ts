@@ -225,14 +225,11 @@ describe("illustration provider adapters", () => {
       }
     );
 
-    await expect(adapter.refinePrompt({
+    const request: Parameters<typeof adapter.refinePrompt>[0] = {
       ownerUserId,
       campaignId,
       turnId: "33333333-3333-4333-8333-333333333333",
       segmentId: "44444444-4444-4444-8444-444444444444",
-      promptJobId: "55555555-5555-4555-8555-555555555555",
-      claimAttempt: 3,
-      leaseOwner: "illustration-worker-1",
       providerProfileId,
       model: "text-model",
       systemPrompt: "Return only a fiction-only visual prompt.",
@@ -256,6 +253,9 @@ describe("illustration provider adapters", () => {
         routeBasisHash: "c".repeat(64),
         planHash: "d".repeat(64)
       }
+    };
+    await expect(adapter.refinePrompt({
+      ...request, promptJobId: "55555555-5555-4555-8555-555555555555", claimAttempt: 3, leaseOwner: "illustration-worker-1"
     })).resolves.toMatchObject({ prompt: "Moonlit observatory, silver lens, cinematic fantasy illustration" });
 
     expect(legacyExecution).not.toHaveBeenCalled();
@@ -273,6 +273,18 @@ describe("illustration provider adapters", () => {
         input: expect.stringContaining("Moonlight fills the observatory.")
       }
     }));
+
+    // A player waits for this one. It has no prompt job, and its cost goes to the campaign.
+    const requestScopeId = "77777777-7777-4777-8777-777777777777";
+    await adapter.refinePrompt({ ...request, requestScopeId });
+    expect(preparedExecute).toHaveBeenLastCalledWith(expect.objectContaining({
+      logicalReservation: {
+        kind: "direct", ownerUserId, requestScopeId, invocationId: requestScopeId, operation: "initial",
+        campaign: { campaignId, providerProfileId, operation: "illustration_prompt_refinement" }
+      }
+    }));
+    await expect(adapter.refinePrompt(request)).rejects.toMatchObject({ code: "prepared_route_reservation_required" });
+    expect(preparedExecute).toHaveBeenCalledTimes(2);
   });
 
   it.each(["preset", "model", "openai"] as const)("dispatches the full frozen %s illustration contract with a typed one-field envelope and preserves local fiction validation", async (routeKind) => {

@@ -148,6 +148,12 @@ export const segmentImageResponseSchema = z.object({
   status: normalizedLifecycleSchema(["queued"] as const).optional()
 });
 
+export const segmentDescriptionResponseSchema = z.object({
+  segmentId: z.uuid(),
+  prompt: z.string().trim().min(1),
+  describesPeople: z.boolean()
+});
+
 export const segmentGenerationResponseSchema = z.object({
   setId: z.uuid(),
   duplicate: z.boolean(),
@@ -192,6 +198,7 @@ export type IllustrationSegment = z.infer<typeof illustrationSegmentSchema>;
 export type IllustrationSegmentsResponse = z.infer<typeof illustrationSegmentsResponseSchema>;
 export type ImageJobResponse = z.infer<typeof imageJobResponseSchema>;
 export type ImageJobsResponse = z.infer<typeof imageJobsResponseSchema>;
+export type SegmentDescriptionResponse = z.infer<typeof segmentDescriptionResponseSchema>;
 export type SegmentImageResponse = z.infer<typeof segmentImageResponseSchema>;
 export type SegmentGenerationResponse = z.infer<typeof segmentGenerationResponseSchema>;
 export type IllustrationResolutionResponse = z.infer<typeof illustrationResolutionResponseSchema>;

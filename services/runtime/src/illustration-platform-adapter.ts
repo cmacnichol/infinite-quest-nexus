@@ -248,7 +248,16 @@ export function createIllustrationPromptRefinementAdapter(
             leaseOwner: request.leaseOwner,
             operation: "initial" as const
           }
-          : undefined;
+          : request.requestScopeId
+            ? {
+              kind: "direct" as const,
+              ownerUserId: request.ownerUserId,
+              requestScopeId: request.requestScopeId,
+              invocationId: request.requestScopeId,
+              operation: "initial" as const,
+              campaign: { campaignId: request.campaignId, providerProfileId: request.providerProfileId, operation: "illustration_prompt_refinement" }
+            }
+            : undefined;
         const providerRequest = {
           systemPrompt: request.textExecutionPlan?.prompt ?? request.systemPrompt,
           input: dependencies.buildRefinementInput(request.fictionText, request.storyContext, request.castList)

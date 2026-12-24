@@ -34,6 +34,7 @@ import {
 import {
   createProvisionalSegment,
   createProvisionalSet,
+  describeSegmentIllustration,
   enqueueAcceptedTurnIllustrationSegments,
   enqueueIllustrationBackfill,
   generateTurnIllustrationSegments,
@@ -47,6 +48,8 @@ import {
   removeSegmentIllustrationVariant,
   type SegmentConfigRow
 } from "./illustration-segment-job-adapter.js";
+import { createIllustrationPromptRefinementAdapter } from "./illustration-platform-adapter.js";
+import { createIllustrationPlatformBindings } from "./illustration-platform-bindings.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 
 function notFound(resource: string): Error & { statusCode: number } {
@@ -301,6 +304,13 @@ export function createIllustrationRepositoryFactories(
       async listCampaignIllustrationSegments(scope) {
         await assertInitialOwner(pool, scope.ownerUserId);
         return segmentViews(await listCampaignIllustrationSegments(pool, scope.campaignId));
+      },
+      async describeSegmentIllustration(scope) {
+        await assertInitialOwner(pool, scope.ownerUserId);
+        const { promptRefinement, costs } = createIllustrationPlatformBindings(pool, providers);
+        return describeSegmentIllustration(
+          pool, scope.segmentId, providers, createIllustrationPromptRefinementAdapter(pool, promptRefinement), costs
+        );
       },
       async regenerateSegmentIllustration(scope, request) {
         await assertInitialOwner(pool, scope.ownerUserId);

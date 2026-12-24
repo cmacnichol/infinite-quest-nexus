@@ -37,6 +37,12 @@ You can edit both instructions on the campaign's **Prompts** page:
 
 An instruction that you never edited changes to the new default with the update. To use the new default in place of your own, select **Use my default** or **Restore shipped default** there.
 
+#### Change one picture
+
+In the story, open **Change picture** on a picture of the latest turn and select **Describe it differently**. The box has the description that the picture was made from. Edit it, or select **Write the description again** to get a new one from the current instruction, art style and character details. Use it after you changed a character or the instruction.
+
+The new description replaces the text in the box, and no picture is made yet. Read it, change what you want, and select **Make this picture again**. **Back to the earlier text** returns your own words. With **Written by AI**, each new description is one text request. With **The text of the segment**, it needs none.
+
 ### GPT Image and compatible servers
 
 Select **OpenAI-compatible** with the **Illustrations** role. Enter the image endpoint and its own credential. The native OpenAI Story profile handles text only.

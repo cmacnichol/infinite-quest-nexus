@@ -222,7 +222,8 @@ describe("createNexusApiClient", () => {
       () => client.illustrations.regenerateSegmentImage("segment / id", { prompt: "A quiet road", variantIndex: 0 }, signal),
       () => client.illustrations.generateTurnSegments("turn / id", { mode: "missing", idempotencyKey: jobId }, signal),
       () => client.illustrations.resolution("turn / id", signal),
-      () => client.illustrations.rematch("turn / id", signal)
+      () => client.illustrations.rematch("turn / id", signal),
+      () => client.illustrations.describeSegment("segment / id", signal)
     ];
 
     for (const call of calls) expectResponseSchemaError(await call().catch((error: unknown) => error));
@@ -265,11 +266,12 @@ describe("createNexusApiClient", () => {
       "/api/v1/illustration-segments/segment%20%2F%20id/images",
       "/api/v1/turns/turn%20%2F%20id/illustration-segments",
       "/api/v1/turns/turn%20%2F%20id/illustration-resolution",
-      "/api/v1/turns/turn%20%2F%20id/illustration-match"
+      "/api/v1/turns/turn%20%2F%20id/illustration-match",
+      "/api/v1/illustration-segments/segment%20%2F%20id/description"
     ]);
     expect(queue.options.map((option) => option.method)).toEqual([
       "GET", "POST", "GET", "GET", "POST", "GET", "GET", "GET", "GET", "GET", "PATCH", "GET", "PATCH", "POST", "POST",
-      "GET", "GET", "POST", "POST", "GET", "GET", "POST", "POST", "POST", "GET", "POST", "GET", "GET", "PATCH", "GET", "GET", "GET", "GET", "POST", "POST", "POST", "GET", "POST"
+      "GET", "GET", "POST", "POST", "GET", "GET", "POST", "POST", "POST", "GET", "POST", "GET", "GET", "PATCH", "GET", "GET", "GET", "GET", "POST", "POST", "POST", "GET", "POST", "POST"
     ]);
     expect(queue.options[17]?.body).toBe(JSON.stringify(generationRequest));
     expect(queue.options[18]?.body).toBe(JSON.stringify(replacementRequest));

@@ -24,6 +24,8 @@
 
 .story-dialog-status:empty { display: none; }
 
+.story-picture-tools { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
 .story-restart-choice { display: grid; justify-items: start; gap: 0.5rem; }
 .story-restart-choice > p { margin: 0; }
 .story-restart-choice + .story-restart-choice { padding-block-start: 1rem; border-top: 1px solid var(--rule); }

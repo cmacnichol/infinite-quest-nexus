@@ -23,10 +23,12 @@ import { runIllustrationResolutionJob } from "../../services/runtime/src/illustr
 import {
   createProvisionalSegment,
   createProvisionalSet,
+  describeSegmentIllustration,
   generateTurnIllustrationSegments,
   loadConfig,
   orphanProvisionalSet,
   promoteProvisionalSet,
+  regenerateSegmentIllustration,
   runIllustrationPromptJob
 } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { importLegacyStory } from "../helpers/memory-aware-services.js";
@@ -743,6 +745,83 @@ integration("illustration accuracy", () => {
         await run(capturingRefinement({ prompt: "Mira on a ferry, foggy quay", characters: [] }).port);
         const [segment] = await stored(setId);
         expect(segment!.resolved_prompt).toMatch(/^Mira on a ferry, foggy quay\n\nPeople in the picture:\nAlden: hair: copper braid\.\nMira: hair: silver hair/u);
+      });
+
+      describe("when the player asks for a new description of a picture", () => {
+        /** A passage that was cut before Alden changed and Mira was known. */
+        async function outdated(change: Record<string, unknown>) {
+          const f = await led(), { setId } = await refining(f);
+          await pool.query("UPDATE turn_illustration_segments SET resolved_prompt='The first description.' WHERE illustration_set_id=$1", [setId]);
+          await f.create("Mira", miraHair);
+          await storeStartingProfile(pool, f.scope.campaignId, { name: "Alden", profile: { appearance: { hair: "shaved head" } } });
+          await application().setIllustrationConfig(f.scope, illustrationConfigSchema.parse({ enabled: true, sourcePolicy: "generate_only", providerProfileId: imageProviderId,
+            model: "accuracy-image-model", segmentWordCount: 100, artStyle: "Ink wash", ...change }));
+          const state = async () => ({
+            segments: (await pool.query("SELECT * FROM turn_illustration_segments WHERE illustration_set_id=$1 ORDER BY ordinal", [setId])).rows,
+            jobs: (await pool.query("SELECT * FROM illustration_prompt_jobs WHERE campaign_id=$1 ORDER BY id", [f.scope.campaignId])).rows,
+            pictures: (await pool.query("SELECT * FROM image_jobs WHERE campaign_id=$1 ORDER BY id", [f.scope.campaignId])).rows
+          });
+          return { ...f, setId, state, segmentId: (await stored(setId))[0]!.id };
+        }
+        /** The text provider, with an instruction that was edited after the passage was cut. */
+        async function edited(content: string) {
+          const value = (await withTextProvider())(providers()), load = value.prompts.loadIllustrationPromptSnapshot;
+          return { ...value, prompts: { ...value.prompts, loadIllustrationPromptSnapshot: async (scope: Parameters<typeof load>[0]) => {
+            const current = await load(scope);
+            return { ...current, snapshot: { ...current.snapshot, illustration_refinement: { ...current.snapshot.illustration_refinement, content } } };
+          } } } as Collaborators;
+        }
+
+        it("asks with the current instruction, style and people, and stores nothing", async () => {
+          const f = await outdated({ segmentPromptMode: "ai_refined" }), before = await f.state(), costs: Record<string, unknown>[] = [];
+          const refinement = capturingRefinement({ prompt: "[C2] on a ferry beside [C1].", characters: [{ id: "C2", look: "a woman with silver hair" }, { id: "C1", look: "a man with a shaved head" }] });
+          const instruction = 'Draw it as an etching. Answer with "image_prompt" and "characters".';
+          const written = await describeSegmentIllustration(pool, f.segmentId, await edited(instruction), refinement.port,
+            { recordIllustrationCost: async (_client, cost) => { costs.push(cost as never); return null; } });
+
+          expect(written).toEqual({ segmentId: f.segmentId, describesPeople: true,
+            prompt: "Art style: Ink wash\n\nA woman with silver hair on a ferry beside a man with a shaved head." });
+          expect(refinement.requests).toHaveLength(1);
+          expect(refinement.requests[0]).toMatchObject({ systemPrompt: instruction, turnId: f.turns[1], requestScopeId: expect.any(String), model: "accuracy-text-model" });
+          expect(refinement.requests[0]!.castList).toMatch(/^\[C1\] Alden\. Leads this turn\. Hair: shaved head\.\n\[C2\] Mira\. Hair: silver hair/u);
+          expect(refinement.requests[0]!.storyContext).toContain("Ink wash");
+          expect(refinement.requests[0]!.promptJobId).toBeUndefined();
+          expect(costs).toEqual([expect.objectContaining({ campaignId: f.scope.campaignId, turnId: f.turns[1], operation: "illustration_prompt_refinement" })]);
+          expect(await f.state()).toEqual(before);
+        });
+
+        it("uses the text of the segment without a text request when the campaign does so", async () => {
+          const f = await outdated({ segmentPromptMode: "direct" }), before = await f.state(), refinement = capturingRefinement();
+          const { prompt, describesPeople } = await describeSegmentIllustration(pool, f.segmentId, (await withTextProvider())(providers()), refinement.port, noCosts);
+          expect(prompt).toMatch(/^Art style: Ink wash\n\n[\s\S]*hair: shaved head[\s\S]*Mira: hair: silver hair/u);
+          expect(prompt).not.toContain("copper braid");
+          expect(describesPeople).toBe(true);
+          expect(refinement.requests).toEqual([]);
+          expect(await f.state()).toEqual(before);
+        });
+
+        it("reports a failed text request and an older turn, and changes nothing", async () => {
+          const f = await outdated({ segmentPromptMode: "ai_refined" }), before = await f.state(), collaborators = (await withTextProvider())(providers());
+          const refusing: IllustrationPromptRefinementPort = { refinePrompt: async () => { throw new Error("The text provider refused."); } };
+          await expect(describeSegmentIllustration(pool, f.segmentId, collaborators, refusing, noCosts)).rejects.toMatchObject({ statusCode: 502 });
+          expect(await f.state()).toEqual(before);
+          const older = await generateTurnIllustrationSegments(pool, f.turns[0]!, { mode: "rebuild" }, collaborators) as { setId: string };
+          await expect(describeSegmentIllustration(pool, (await stored(older.setId))[0]!.id, collaborators, refusing, noCosts)).rejects.toMatchObject({ statusCode: 409 });
+        });
+
+        it("does not add the old reference of a passage without a cast list to a new description", async () => {
+          const f = await outdated({ segmentPromptMode: "direct" });
+          await pool.query("UPDATE turn_illustration_segments SET illustration_cast=NULL WHERE id=$1", [f.segmentId]);
+          await pool.query("UPDATE turn_illustration_sets SET character_visual_reference='Alden; hair: copper braid' WHERE id=$1", [f.setId]);
+          const { prompt, describesPeople } = await describeSegmentIllustration(pool, f.segmentId, providers(), capturingRefinement().port, noCosts);
+          const sent = async (request: { prompt: string; describesPeople?: boolean }) => {
+            await pool.query("UPDATE image_jobs SET status='failed' WHERE segment_id=$1", [f.segmentId]);
+            const { id } = await regenerateSegmentIllustration(pool, f.segmentId, { variantIndex: 0, ...request }, providers());
+            return (await pool.query<{ prompt: string }>("SELECT prompt FROM image_jobs WHERE id=$1", [id])).rows[0]!.prompt;
+          };
+          expect(await sent({ prompt, describesPeople })).toBe(prompt);
+          expect(await sent({ prompt: "Alden on a ferry." })).toContain("copper braid");
+        });
       });
 
       it("keeps the leader's reference when the people cannot be read, and the transaction stays usable", async () => {

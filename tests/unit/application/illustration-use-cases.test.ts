@@ -194,6 +194,10 @@ describe("illustration application use cases", () => {
         calls.push({ method: "listCampaignIllustrationSegments", args });
         return { segments: [] };
       },
+      describeSegmentIllustration: async (...args) => {
+        calls.push({ method: "describeSegmentIllustration", args });
+        return { segmentId, prompt: "Moonlit observatory", describesPeople: true };
+      },
       regenerateSegmentIllustration: async (...args) => {
         calls.push({ method: "regenerateSegmentIllustration", args });
         return { id: jobId, duplicate: false, segmentId, variantIndex: 0, status: "queued" };
@@ -286,6 +290,7 @@ describe("illustration application use cases", () => {
     await expect(application.previewIllustrationBackfill(campaignScope, previewRequest)).resolves.toBe(backfillPreview);
     await expect(application.enqueueIllustrationBackfill(campaignScope, backfillRequest)).resolves.toBe(backfill);
     await expect(application.listCampaignIllustrationSegments(campaignScope)).resolves.toEqual({ segments: [] });
+    await expect(application.describeSegmentIllustration(segmentScope)).resolves.toEqual({ segmentId, prompt: "Moonlit observatory", describesPeople: true });
     await expect(application.regenerateSegmentIllustration(segmentScope, segmentImageRequest)).resolves.toMatchObject({ id: jobId });
     await expect(application.removeSegmentIllustrationVariant(segmentScope, 0)).resolves.toMatchObject({ removedAssetId: jobId });
     await expect(application.getTurnIllustrationResolution(turnScope)).resolves.toBe(resolution);
@@ -319,6 +324,7 @@ describe("illustration application use cases", () => {
       { method: "previewIllustrationBackfill", args: [campaignScope, previewRequest] },
       { method: "enqueueIllustrationBackfill", args: [campaignScope, backfillRequest] },
       { method: "listCampaignIllustrationSegments", args: [campaignScope] },
+      { method: "describeSegmentIllustration", args: [segmentScope] },
       { method: "regenerateSegmentIllustration", args: [segmentScope, segmentImageRequest] },
       { method: "removeSegmentIllustrationVariant", args: [segmentScope, 0] },
       { method: "getTurnIllustrationResolution", args: [turnScope] },

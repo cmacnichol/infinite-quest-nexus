@@ -10,6 +10,7 @@ import { openPictureDialog, pictureDescription } from "../../apps/web-next/src/s
 import { openRetryDialog } from "../../apps/web-next/src/story/dialogs/retry-dialog.js";
 import { mountStateDialog } from "../../apps/web-next/src/story/dialogs/state-dialog.js";
 import { sayInOpenDialog } from "../../apps/web-next/src/story/dialogs/tool-dialog.js";
+import type { PictureDescription } from "../../apps/web-next/src/story-player-illustrations.js";
 import { installDialogs, openQuestion, pressEscape } from "../helpers/dialogs.js";
 import { storyCampaignId as campaignId, storyPassage, storyTurn, storyTurnId } from "../helpers/story-turns.js";
 
@@ -306,7 +307,7 @@ describe("describing one picture again", () => {
   it("closes once the request was sent, and keeps the words otherwise", async () => {
     const base = fixture();
     const submit = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
-    openPictureDialog(base.slot, base.opener, "Rain", submit);
+    openPictureDialog(base.slot, base.opener, "Rain", { describe: vi.fn(), submit });
     base.fill("[data-picture-prompt]", "");
     base.click("[data-action='regenerate-image']");
     expect(submit).not.toHaveBeenCalled();
@@ -317,8 +318,64 @@ describe("describing one picture again", () => {
     expect(base.find("[data-picture-prompt]")!.value).toBe("Rain at night");
     base.click("[data-action='regenerate-image']");
     await settle();
-    expect(submit.mock.calls).toEqual([["Rain at night"], ["Rain at night"]]);
+    expect(submit.mock.calls).toEqual([[{ text: "Rain at night", describesPeople: false }], [{ text: "Rain at night", describesPeople: false }]]);
     expect(base.dialog()).toBeNull();
+  });
+
+  it("puts a new description in the box and makes no picture until the player asks", async () => {
+    const base = fixture(), answer = deferred<PictureDescription | null>();
+    const describe = vi.fn(() => answer.promise), submit = vi.fn().mockResolvedValue(true);
+    openPictureDialog(base.slot, base.opener, "Rain", { describe, submit });
+    const text = () => base.find("[data-picture-prompt]")!, restore = () => base.find("[data-action='restore-description']")!;
+    base.fill("[data-picture-prompt]", "Rain, my words");
+    expect(restore().hidden).toBe(true);
+    base.click("[data-action='rewrite-description']");
+    expect(base.says()).toBe("Writing the description…");
+    for (const selector of ["[data-picture-prompt]", "[data-action='rewrite-description']", "[data-action='regenerate-image']"]) expect(base.find(selector)!.disabled).toBe(true);
+    base.click("[data-action='rewrite-description']");
+    base.click("[data-action='regenerate-image']");
+
+    answer.resolve({ text: "Rain on a woman with silver hair", describesPeople: true });
+    await settle();
+    expect(describe).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+    expect(text()).toMatchObject({ value: "Rain on a woman with silver hair", disabled: false });
+    expect(base.says()).toBe("This is the new description. The picture is not made yet.");
+
+    restore().click();
+    expect(text().value).toBe("Rain, my words");
+    expect(restore().hidden).toBe(true);
+    base.click("[data-action='rewrite-description']");
+    await settle();
+    base.fill("[data-picture-prompt]", "Rain on a woman with silver hair, at night");
+    base.click("[data-action='regenerate-image']");
+    await settle();
+    expect(submit.mock.calls).toEqual([[{ text: "Rain on a woman with silver hair, at night", describesPeople: true }]]);
+    expect(base.dialog()).toBeNull();
+  });
+
+  it("keeps the player's words when no new description could be written", async () => {
+    const base = fixture(), submit = vi.fn().mockResolvedValue(true);
+    openPictureDialog(base.slot, base.opener, "Rain", { describe: async () => null, submit });
+    base.fill("[data-picture-prompt]", "Rain, my words");
+    base.click("[data-action='rewrite-description']");
+    await settle();
+    expect(base.says()).toBe("The description could not be written again. Your text is unchanged.");
+    expect(base.find("[data-picture-prompt]")).toMatchObject({ value: "Rain, my words", disabled: false });
+    expect(base.find("[data-action='restore-description']")!.hidden).toBe(true);
+    base.click("[data-action='regenerate-image']");
+    expect(submit).toHaveBeenCalledWith({ text: "Rain, my words", describesPeople: false });
+  });
+
+  it("drops a description that arrives after the dialog was closed", async () => {
+    const base = fixture(), answer = deferred<PictureDescription | null>();
+    const dialog = openPictureDialog(base.slot, base.opener, "Rain", { describe: () => answer.promise, submit: vi.fn() });
+    base.click("[data-action='rewrite-description']");
+    dialog.close();
+    answer.resolve({ text: "Too late", describesPeople: true });
+    await settle();
+    expect(base.dialog()).toBeNull();
+    expect(base.slot.textContent).not.toContain("This is the new description");
   });
 });
 

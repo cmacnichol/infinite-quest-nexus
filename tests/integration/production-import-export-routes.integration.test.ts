@@ -383,6 +383,7 @@ integration("active production-composed parity", () => {
         ["POST", "/api/v1/campaigns/:campaignId/illustration-backfill"],
         ["POST", "/api/v1/turns/:turnId/illustrations"],
         ["POST", "/api/v1/turns/:turnId/illustration-segments"],
+        ["POST", "/api/v1/illustration-segments/:segmentId/description"],
         ["POST", "/api/v1/illustration-segments/:segmentId/images"],
         ["DELETE", "/api/v1/illustration-segments/:segmentId/images/:variantIndex"],
         ["GET", "/api/v1/image-jobs/:jobId"],

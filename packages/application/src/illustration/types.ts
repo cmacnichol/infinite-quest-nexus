@@ -222,6 +222,14 @@ export type IllustrationSegmentImageResult = Readonly<{
   status?: "queued";
 }>;
 
+export type IllustrationSegmentDescription = Readonly<{
+  segmentId: string;
+  /** The finished image prompt, for the player to read and change. */
+  prompt: string;
+  /** False when nobody's looks could be read. The saved character reference is then still added to the picture. */
+  describesPeople: boolean;
+}>;
+
 export type RemovedIllustrationVariant = Readonly<{
   segmentId: string;
   variantIndex: number;
@@ -394,6 +402,8 @@ export type IllustrationPromptRefinementRequest = IllustrationSegmentExecutionSc
   claimAttempt?: number;
   leaseOwner?: string;
   currentClaim?(): Promise<boolean>;
+  /** Identity of a request that a player waits for. It has no prompt job. */
+  requestScopeId?: string;
   providerProfileId: string;
   model: string;
   systemPrompt: string;

@@ -60,7 +60,7 @@ Each passage stores a cast list in `turn_illustration_segments.illustration_cast
 - **With a text model,** the model gets the list and answers with ids such as `[C1]` and with the people that can be seen. Nexus writes in the looks. Ids that are not on the list become "another person".
 - **Without one,** the direct prompt lists the leader and the people that the passage names.
 
-The list does not change afterwards. Retries, the fallback after a failed prompt, and regenerated pictures use the same people. If the cast cannot be read, the column stays null and the leader's visual reference is added to the prompt, as for passages from before migration `0167`. [ADR 0057](../architecture/0057-illustration-cast-list.md) records the decision.
+The list does not change afterwards. Retries, the fallback after a failed prompt, and pictures made again from the same text use the same people. **Write the description again** in the story reader is the exception: it reads the campaign's people, instructions and art style as they are now, and returns the text for the player to check. It stores nothing, and it is available only for the latest turn. If the cast cannot be read, the column stays null and the leader's visual reference is added to the prompt, as for passages from before migration `0167`. [ADR 0057](../architecture/0057-illustration-cast-list.md) records the decision.
 
 A finished prompt has the art style first, then the scene. Exclusions travel apart from it; see [Style and exclusions](../nexus-guide/providers/images.md#style-and-exclusions).
 

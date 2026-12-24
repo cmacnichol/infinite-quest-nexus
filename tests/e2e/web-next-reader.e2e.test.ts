@@ -144,6 +144,31 @@ test.describe("the page", () => {
     await expect.poll(async () => (await picture.boundingBox())!.x < 40).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   });
+
+  for (const [name, size] of [["desktop", desktop], ["phone", phone]] as const) test(`writes the description of a picture again and waits for the player on a ${name}`, async ({ page }, info) => {
+    const story = await open(page, { pictures: [12], size });
+    const requests = () => story.writes.filter(({ path }) => path.includes("/illustration-segments/")).map(({ path, body }) => ({ kind: path.split("/").at(-1), body }));
+    await page.getByRole("button", { name: "Change picture", exact: true }).first().click();
+    await page.getByText("Describe it differently…", { exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Describe the picture", exact: true });
+    const text = dialog.getByRole("textbox", { name: "What the picture shows", exact: true });
+    await expect(text).toHaveValue("A ferryman on a dark pier, with a lantern between two people.");
+    await captureEvidence(page, { path: info.outputPath(`picture-dialog-${name}.png`) });
+
+    await dialog.getByRole("button", { name: "Write the description again", exact: true }).click();
+    await expect(text).toHaveValue(/^Art style: Ink wash\n\nMedium shot, two people\. A woman with silver hair/u);
+    await expect(dialog).toContainText("This is the new description. The picture is not made yet.");
+    await expect(dialog.getByRole("button", { name: "Back to the earlier text", exact: true })).toBeVisible();
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    await captureEvidence(page, { path: info.outputPath(`picture-dialog-new-${name}.png`) });
+    expect(requests()).toEqual([{ kind: "description", body: null }]);
+
+    await text.fill("Two people on a dark pier.");
+    await dialog.getByRole("button", { name: "Make this picture again", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    expect(requests().at(-1)).toEqual({ kind: "images", body: { prompt: "Two people on a dark pier.", variantIndex: 0, describesPeople: true } });
+    expect(story.errors).toEqual([]);
+  });
 });
 
 test.describe("going through the story", () => {

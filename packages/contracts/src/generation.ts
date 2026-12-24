@@ -228,7 +228,9 @@ export const illustrationSegmentRequestSchema = z.object({
 
 export const illustrationSegmentImageRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(20_000),
-  variantIndex: z.coerce.number().int().min(0).max(1)
+  variantIndex: z.coerce.number().int().min(0).max(1),
+  /** The prompt was written again and says how the people look, so no saved character reference is added to it. */
+  describesPeople: z.boolean().optional()
 }).strict();
 
 export const illustrationBackfillPreviewSchema = z.object({

@@ -75,7 +75,8 @@ AI call distinct from full turn generation).
 - **Main path (classification):** STORY-PLAYER input bar, Auto mode → `POST /turn-input/classify` → resolved mode (Action/Scene) shown before generation proceeds.
 - **Error paths:** Image job `recoverable`/`failed` → retry action (`POST /image-jobs/:jobId/retry`); today, polling failures are silently swallowed (`CURRENT_UI_AUDIT.md` UI-003) — the replacement flow must instead surface a visible degraded-polling state.
 - **Completion state:** New/updated illustration variant, or a resolved turn-input mode ready for full generation.
-- **APIs:** `POST /illustration-segments/:segmentId/images`, `GET/POST /image-jobs/:jobId(/retry)`, `POST /turn-input/classify`.
+- **Optional step (illustration):** before regenerating, **Write the description again** → `POST /illustration-segments/:id/description` → the new text replaces the one in the box for review. Nothing is stored and no picture is made.
+- **APIs:** `POST /illustration-segments/:segmentId/description`, `POST /illustration-segments/:segmentId/images`, `GET/POST /image-jobs/:jobId(/retry)`, `POST /turn-input/classify`.
 - **Screens:** STORY-PLAYER.
 - **Current implementation status:** Implemented and wired (illustration); Implemented and wired (classification).
 
