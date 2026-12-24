@@ -26,13 +26,15 @@ export function fleshOutJourneys(host: FleshOutHost) {
   test(`${host.name}: suggestions are chosen field by field, saved together and undone together`, async ({ page }) => {
     const { dialog, sent, overrides, characters, errors } = await open(page), tobin = Object.values(characters).find(person => person.name === "Tobin")!.id;
     await openCard(dialog, "added");
-    await button(dialog, "Flesh out").click(); await button(panel(dialog), "Suggest details").click();
+    await button(dialog, "Flesh out").click(); await button(panel(dialog), "Generate complete character").click();
     const role = row(dialog, "Role"), motivations = row(dialog, "Motivations"), eyes = row(dialog, "Eyes");
-    // A value with a quote starts ticked; an invented one does not.
+    // Every value starts ticked, and a field without a value is named.
     await expect(role.getByRole("checkbox")).toBeChecked(); await expect(role).toContainText("From the story"); await expect(role.getByText("Tobin, the smith, lowers his hammer.", { exact: true })).toBeVisible();
-    await expect(motivations.getByRole("checkbox")).not.toBeChecked(); await expect(motivations).toContainText("Suggested");
+    await expect(panel(dialog)).toContainText("Still empty: Hair.");
+    await expect(motivations.getByRole("checkbox")).toBeChecked(); await expect(eyes.getByRole("checkbox")).toBeChecked(); await expect(motivations).toContainText("Suggested");
+    await button(panel(dialog), "Clear all").click(); await expect(motivations.getByRole("checkbox")).not.toBeChecked(); await expect(button(panel(dialog), "Save selected")).toBeDisabled(); await expect(button(panel(dialog), "Select all")).toBeFocused();
     await motivations.getByRole("textbox").fill("Buy the forge"); await expect(motivations.getByRole("checkbox")).toBeChecked();
-    await tick(eyes.getByRole("checkbox"), true); await tick(role.getByRole("checkbox"), false);
+    await tick(eyes.getByRole("checkbox"), true); await expect(role.getByRole("checkbox")).not.toBeChecked();
     expect(overrides[tobin]).toEqual({});
     await button(panel(dialog), "Save selected").click();
     await expect(panel(dialog)).toHaveCount(0);
@@ -52,7 +54,7 @@ export function fleshOutJourneys(host: FleshOutHost) {
     await button(panel(dialog), "Save selected").click();
     await expect(panel(dialog)).toHaveCount(0);
     await expect(section(dialog, "Story")).toContainText("Keep the gate shut until dawn");
-    expect(overrides[mara]).toEqual({ "story.motivations": "Keep the gate shut until dawn" });
+    expect(overrides[mara]).toEqual({ "story.motivations": "Keep the gate shut until dawn", "story.personality": "Patient and dry" });
     await button(dialog, "Back to review").click();
     await expect(dialog.getByText("No identity questions.", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("heading", { name: /^Suggested details/u })).toHaveCount(0);
@@ -85,7 +87,7 @@ export function fleshOutJourneys(host: FleshOutHost) {
   test(`${host.name}: the suggestions fit a narrow screen`, async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { dialog, errors } = await open(page);
-    await openCard(dialog, "added"); await button(dialog, "Flesh out").click(); await button(panel(dialog), "Suggest details").click();
+    await openCard(dialog, "added"); await button(dialog, "Flesh out").click(); await button(panel(dialog), "Generate complete character").click();
     await expect(row(dialog, "Role")).toBeVisible();
     for (const target of [dialog, panel(dialog)]) expect(await target.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     for (const label of ["Role", "Motivations", "Eyes"]) { const box = (await row(dialog, label).boundingBox())!; expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(390); }

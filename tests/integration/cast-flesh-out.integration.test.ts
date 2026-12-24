@@ -20,7 +20,10 @@ integration("Flesh out, asked for by the player", () => {
       expect(reply.statusCode).toBe(200);
       expect(reply.json()).toMatchObject({ boundary: f.boundary, profileRevision: null, proposals: [{ path: "appearance.eyes", tag: "story", evidence: [{ turnNumber: 1 }] }, { path: "story.role", value: "Ferry keeper", tag: "suggested", evidence: [] }] });
       const sent = f.execute.mock.calls[0]![0], input = JSON.parse(sent.input);
-      expect(input).toMatchObject({ direction: "Someone steady", world: { premise: "A drowned coast.", tone: "Quiet", genre: "Mystery" }, latestScene: f.narration });
+      expect(input).toMatchObject({ direction: "Someone steady", world: { premise: "A drowned coast.", tone: "Quiet", genre: "Mystery" }, latestScene: f.narration, you: { world: "Iven", latestScene: "Iven" } });
+      // The character who led the latest turn is "you" in its scene, and never in the world.
+      await pool.query("UPDATE turns SET pov_character_id=$2 WHERE id=$1", [f.turnId, id]); f.execute.mockClear(); await f.preview(id);
+      expect(JSON.parse(f.execute.mock.calls[0]![0].input).you).toEqual({ world: "Iven", latestScene: "Mara" });
       expect(JSON.stringify(sent)).not.toMatch(/STAT-CANARY|\b41\b/);
       expect(await f.events()).toBe(before);
     } finally { await f.app.close(); }
@@ -46,7 +49,7 @@ integration("Flesh out, asked for by the player", () => {
       f.execute.mockResolvedValue(fleshOutAnswer([{ path: "appearance.eyes", value: "green eyes", evidenceIds: [mention.eventId] }, { path: "story.role", value: "Guard", evidenceIds: [] }, { path: "story.background", value: "Raised at sea.", evidenceIds: [] }]));
       const proposal = (await f.preview(starting.id)).json();
       expect(proposal.proposals.map((item: { path: string; tag: string }) => [item.path, item.tag])).toEqual([["appearance.eyes", "story"], ["story.background", "suggested"]]);
-      expect(proposal.omitted).toEqual([{ path: "story.role", reason: "unavailable" }]);
+      expect(proposal.omitted).toEqual(expect.arrayContaining([{ path: "story.role", reason: "unavailable" }, { path: "story.personality", reason: "not_proposed" }]));
       const view = (await f.detail(starting.id)).startingProfile, save = async (evidence: unknown, eyes: string) => {
         const { expectedCastRevision, expectedBoundary, idempotencyKey } = await f.write();
         return f.app.inject({ method: "PUT", url: `${f.base}/${starting.id}/starting-profile`, payload: { expectedCastRevision, expectedBoundary, idempotencyKey, expectedProfileRevision: view.revision, name: view.name, editSource: "manual",
@@ -75,9 +78,23 @@ integration("Flesh out, asked for by the player", () => {
     try {
       const id = await f.addFromWorld();
       f.execute.mockResolvedValue(fleshOutAnswer([{ path: "appearance.distinguishingFeatures", value: "A burn; a limp", evidenceIds: [] }, { path: "story.role", value: "Guard", evidenceIds: [] }, { path: "story.goals", value: "Escape", evidenceIds: [] }]));
-      const { proposals } = (await f.preview(id)).json(); expect(proposals).toEqual([{ path: "appearance.distinguishingFeatures", value: ["A burn", "a limp"], tag: "suggested", evidence: [] }]);
-      const detail = await f.detail(id), saved = await f.app.inject({ method: "POST", url: `${f.base}/${id}/authored-profile`, payload: { ...await f.write(), expectedCharacterRevision: detail.character.revision, set: { "appearance.distinguishingFeatures": proposals[0].value } } });
-      expect(saved.statusCode).toBe(200); expect(saved.json().character.campaignProfile.appearance.distinguishingFeatures).toEqual(["A burn", "a limp"]);
+      const { proposals } = (await f.preview(id)).json(); expect(proposals).toEqual([{ path: "appearance.distinguishingFeatures", value: ["A burn", "a limp"], tag: "suggested", evidence: [] }, { path: "story.goals", value: "Escape", tag: "suggested", evidence: [] }]);
+      const detail = await f.detail(id), saved = await f.app.inject({ method: "POST", url: `${f.base}/${id}/authored-profile`, payload: { ...await f.write(), expectedCharacterRevision: detail.character.revision, set: { "appearance.distinguishingFeatures": proposals[0].value }, setOverrides: { "story.goals": "Escape" } } });
+      expect(saved.statusCode).toBe(200); expect(saved.json().character.profile["story.goals"]).toBe("Escape"); expect(saved.json().character.campaignProfile.appearance.distinguishingFeatures).toEqual(["A burn", "a limp"]);
+    } finally { await f.app.close(); }
+  });
+
+  it("fills every blank field of an added character, and has nothing left to ask for once they are saved", async () => {
+    const f = await castFleshOutFixture(pool, ownerUserId);
+    try {
+      const id = await f.add(); await f.preview(id);
+      const paths: string[] = JSON.parse(f.execute.mock.calls[0]![0].input).eligiblePaths; expect(paths).toEqual(expect.arrayContaining(["story.personality", "appearance.hair", "state.clothing", "story.goals"]));
+      f.execute.mockClear(); f.execute.mockResolvedValue(fleshOutAnswer(paths.map(path => ({ path, value: path === "identity.pronouns" ? "she/her" : "Plain", evidenceIds: ["latestScene"] }))));
+      const answer = (await f.preview(id)).json(); expect(answer.proposals.map((item: { path: string }) => item.path)).toEqual(paths); expect(answer.omitted).toEqual([]); expect(f.execute).toHaveBeenCalledTimes(1);
+      const saved = await f.app.inject({ method: "PATCH", url: `${f.base}/${id}`, payload: { ...await f.write(), expectedCharacterRevision: (await f.detail(id)).character.revision,
+        setOverrides: Object.fromEntries(answer.proposals.map((item: { path: string; value: string }) => [item.path, item.value])) } });
+      expect(saved.statusCode, saved.body).toBe(200); expect(Object.keys(saved.json().character.profile).sort()).toEqual([...paths].sort());
+      expect((await f.preview(id)).json()).toMatchObject({ proposals: [], omitted: [] }); expect(f.execute).toHaveBeenCalledTimes(1);
     } finally { await f.app.close(); }
   });
 

@@ -135,12 +135,12 @@ You cannot save character changes while a story turn is being written or is wait
 
 ## Flesh out a character
 
-**Flesh out** asks the campaign's text model for details that a character does not have yet. It is at the top of each character's page, also the Starting Character's. Each time you ask, it makes one call to your text provider, and sometimes a second call to repair the answer.
+**Flesh out** fills in what a character does not have yet, such as personality, background and appearance. It does the same for a character of your story as **Generate complete character** does in a world. It is at the top of each character's page, also the Starting Character's. Each time you ask, it makes one call to your text provider, and a second call if fields are missing or the answer cannot be read.
 
 1. Choose **Flesh out**. You can write a **Direction (optional)**, such as "older than they look".
-2. Choose **Suggest details**. Only blank fields get a suggestion.
-3. Review the suggestions. **From the story** marks a value that a passage states. Its quote and turn are below it, and it starts ticked. **Suggested** marks a value that the model invented. It starts without a tick.
-4. Tick what you want, change the text if you like, and choose **Save selected**.
+2. Choose **Generate complete character**. Every blank field gets a value, and what is already filled in stays as it is. Goals, **Other guidance** and **Other visual details** may stay empty.
+3. Review the values. All of them start ticked. **From the story** marks a value that a passage states, with its quote and turn below it. **Suggested** marks a value that the model invented. If a field got no usable value, **Still empty** names it.
+4. Clear what you do not want, change the text if you like, and choose **Save selected**. **Clear all** and **Select all** change every tick at once.
 
 Nothing is saved before that. The saved values are your own edits, and one **Undo** takes back all of them.
 
@@ -152,6 +152,8 @@ The game can ask for these suggestions by itself when a new character joins the 
 - **For one character,** use **Auto flesh out** on their page.
 - **What it costs.** It makes one call for each character, and never a second one, also if the call fails or you turn it off and on again.
 - **Who gets it.** It covers characters that the story introduces and characters that you add. A character found in the earlier story gets it when the reading is finished. It does not cover the Starting Character or characters from the world, because their details are already written.
+
+Because it never makes a second call, an automatic run can leave fields blank. Save or dismiss its suggestions, and then use **Flesh out** to fill the rest.
 
 An automatic run never changes a character. **Needs attention** lists it under **Suggested details**, and the character's page shows **Review suggestions**. Save the ones you want, or choose **Dismiss suggestions**. *Accept all suggestions* does not answer these.
 

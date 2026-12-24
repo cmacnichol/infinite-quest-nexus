@@ -7,6 +7,8 @@ import type { CreateCastCharacter, EditCastCharacter, CastWriteResult, CastDetai
 export type CastFleshOutContext = { character: import("@infinite-quest/contracts").CastCharacter; boundary: CastBoundary; castRevision: number;
   evidence: import("@infinite-quest/contracts").CastDraftPreviewResponse["evidence"]; observedPaths: string[];
   starting: { name: string; profile: import("@infinite-quest/contracts").CharacterProfile; legacyCharacterText: string; revision: number } | null;
+  /** Whom "you" names. A world speaks to the Starting Character, and a scene to the character who led its turn. */
+  you: { world: string | null; latestScene: string | null };
   textProviderProfileId: string | null; worldContent: unknown; storyStyle: string; latestScene: string };
 
 /** What scene suggestions may read. `knownNames` holds every name in the campaign and its world, also of ignored and removed characters. */

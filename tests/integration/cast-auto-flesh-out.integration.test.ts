@@ -221,6 +221,14 @@ integration("automatic Flesh out", () => {
       expect(await f.events()).toBe(before + 1); expect(await f.jobs()).toMatchObject([{ status: "resolved" }]);
       expect((await f.answer(f.jobId, [])).statusCode).toBe(409);
     });
+    it("saves goals and clothing beside the profile of a character that got one after the run", async () => {
+      const f = await fixture(), id = await f.add("Ilya"); f.execute.mockResolvedValue(fleshOutAnswer([{ path: "story.personality", value: "Patient.", evidenceIds: [] }, { path: "story.goals", value: "Reach the coast.", evidenceIds: [] }, { path: "state.clothing", value: "A grey coat", evidenceIds: [] }]));
+      await f.run(); const [job] = await f.jobs(), person = (await f.detail(id)).character, preview = await f.repository.fromWorldPreview!(f.scope, { characterId: "ilya", targetCastCharacterId: id });
+      await f.repository.fromWorld!(f.scope, { ...await f.write(), characterId: "ilya", targetCastCharacterId: id, expectedCharacterRevision: person.revision, expectedWorldVersionId: f.versionId, previewFingerprint: preview.previewFingerprint });
+      expect((await f.detail(id)).character.campaignProfile).toBeDefined();
+      const saved = await f.answer(job!.id, [{ path: "story.personality", value: "Patient." }, { path: "story.goals", value: "Reach the coast." }, { path: "state.clothing", value: "A grey coat" }]); expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json().character).toMatchObject({ profile: { "story.goals": "Reach the coast.", "state.clothing": "A grey coat" }, campaignProfile: { story: { role: "Keeper", personality: "Patient.", goals: "" } } });
+    });
     it("dismisses with an empty list, changes nothing, and answers a repeated request the same way", async () => {
       const f = await ready(), before = await f.events(), payload = { ...await f.write(), accept: [] }, url = `${f.base}/flesh-out/${f.jobId}/resolve`;
       const first = await f.app.inject({ method: "POST", url, payload }); expect(first.statusCode, first.body).toBe(200);

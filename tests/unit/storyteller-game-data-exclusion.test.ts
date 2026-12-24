@@ -188,7 +188,7 @@ describe("Storyteller prompts carry no game data", () => {
     const source = { boundary, castRevision: 1, textProviderProfileId: null, storyStyle: "Slow.", latestScene: "Mara waits.", worldContent: { ...mechanics, world: { premise: "A lighthouse coast.", ...mechanics }, playableCharacters: [{ id: "mara", name: "Mara", ...mechanics }] } };
     const character = { id, name: "Mara", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, pinned: true, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, profile: { "story.role": "Keeper", ...mechanics } };
     for (const starting of [null, { profile: { ...characterProfileSchema.parse({ story: { background: "Raised here." } }), ...mechanics }, revision: 1 }]) {
-      const sent = JSON.stringify(buildCastFleshOutInput({ ...source, character, evidence: [], observedPaths: [], starting } as never, "Older"));
+      const sent = JSON.stringify(buildCastFleshOutInput({ ...source, character, evidence: [], observedPaths: [], starting, you: { world: "Mara", latestScene: "Mara" } } as never, "Older"));
       expect(sent).toContain("A lighthouse coast."); expectNoGameData(sent);
     }
     const scene = JSON.stringify(buildSceneSuggestionInput({ ...source, knownNames: ["Mara"], nonCharacterRules: [], location: "Pier", ...mechanics } as never, "A sailor"));
