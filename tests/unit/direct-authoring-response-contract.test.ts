@@ -6,7 +6,7 @@ import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine
 import { estimateStoryTokens } from "../../packages/story-engine/src/token-estimate.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
-import { prepareDirectAuthoringTextExecution, UnverifiedAuthoringModelError } from "../../services/runtime/src/authoring-text-execution-preparation.js";
+import { prepareDirectAuthoringTextExecution, prepareDirectAuthoringWork, UnverifiedAuthoringModelError } from "../../services/runtime/src/authoring-text-execution-preparation.js";
 import type { ProviderResult } from "../../packages/story-engine/src/providers.js";
 import { nativeTextPlans, nativeTextProfile, type StructuredOutput } from "../helpers/native-text-plans.js";
 
@@ -417,5 +417,42 @@ describe("Structured output of a direct authoring request", () => {
     const profile = nativeTextProfile("required");
     await expect(prepareDirectAuthoringTextExecution({ ownerUserId: "owner-1", execution: { ...profile, execute: vi.fn() } as never, operationPrompts: { organizer: "Organize." }, options: nativeTextPlans(profile).options }))
       .rejects.toMatchObject({ code: "response_contract_unverified", statusCode: 422, details: { code: "response_contract_unverified" }, message: expect.stringMatching(/not verified for this task.*Structured output/u) });
+  });
+
+  describe("request overrides", () => {
+    const saved = { parameters: { temperature: 0.1, max_tokens: 900, top_p: 0.5 }, conservativeContextWindowTokens: 20_000 };
+    /** What a caller gets to send its work with, and the settings of its request. */
+    async function work(options: { structuredOutput?: StructuredOutput; own?: unknown; request?: unknown; native?: boolean; verified?: "cast_draft"[]; selection?: string } = {}) {
+      const profile = nativeTextProfile("legacy", { configuration: { textResponseFormatPolicy: options.structuredOutput ?? "legacy", ...(options.own === undefined ? {} : { textExecutionOverrides: options.own }) } });
+      const execute = vi.fn(async () => ({})), plans = nativeTextPlans(profile, options.verified);
+      const { prepared, provider } = await prepareDirectAuthoringWork({ ownerUserId: "owner-1", execution: { ...profile, execute } as never, operationPrompts: { castDraft: "Draft." },
+        options: { ...plans.options, nativePresetPlansEnabled: options.native ?? true }, ...(options.request === undefined ? {} : { textExecutionOverrides: options.request as never }),
+        ...(options.selection === undefined ? {} : { selectionOverride: { kind: "model" as const, modelId: options.selection } }) });
+      if (!prepared) await provider.execute({ systemPrompt: "Draft.", input: "Mara" });
+      return { prepared, limits: [provider.contextWindowTokens, provider.maxOutputTokens, provider.temperature], settings: (execute.mock.calls as unknown[][])[0]?.[1] };
+    }
+    const unchanged = { prepared: null, limits: [100_000, 4096, 0.4], settings: undefined };
+
+    it("keeps the context window, the output limit and the temperature with plain JSON, as a turn does", async () => {
+      expect(await work({ own: saved })).toEqual({ prepared: null, limits: [20_000, 900, 0.1], settings: { maxOutputTokens: 900, temperature: 0.1 } });
+      expect(await work({ own: saved, structuredOutput: "auto" })).toMatchObject({ prepared: null, limits: [20_000, 900, 0.1] });
+      expect(await work({ own: { parameters: { max_completion_tokens: 700 } } })).toMatchObject({ limits: [100_000, 700, 0.4] });
+    });
+    it("never raises a limit of the profile, and changes nothing without overrides", async () => {
+      expect(await work({ own: { parameters: { max_tokens: 90_000 }, conservativeContextWindowTokens: 900_000 } })).toMatchObject({ limits: [100_000, 4096, 0.4] });
+      expect(await work()).toEqual(unchanged);
+    });
+    it("takes the overrides of the request in place of the saved ones, and none for null", async () => {
+      expect(await work({ own: saved, request: { parameters: { max_tokens: 300 } } })).toMatchObject({ limits: [100_000, 300, 0.4] });
+      expect(await work({ own: saved, request: null })).toEqual(unchanged);
+      expect(await work({ own: saved, selection: "another-model" })).toEqual(unchanged);
+    });
+    it("leaves the overrides to a prepared route, and to nobody while native plans are off", async () => {
+      expect(await work({ own: saved, structuredOutput: "auto", verified: ["cast_draft"] })).toMatchObject({ prepared: expect.anything(), limits: [100_000, 4096, 0.4] });
+      expect(await work({ own: saved, native: false })).toEqual(unchanged);
+    });
+    it("refuses a context window that leaves no room for the input", async () => {
+      await expect(work({ own: { conservativeContextWindowTokens: 4000 } })).rejects.toMatchObject({ code: "context_window_too_small" });
+    });
   });
 });

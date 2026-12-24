@@ -15,6 +15,7 @@ import {
   createAuthoringExecutionSnapshot,
   createRuntimeAuthoringStageDispatcher,
   executeAuthoringStage,
+  PLAIN_TEXT_OVERRIDES,
   type LoadedAuthoringStage
 } from "./authoring-stage-adapter.js";
 import { buildSourceExtractionPrompt, buildSourceWorldPrompt, characterAuthoringPrompt, effectiveAuthoringPrompt, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION } from "../../../packages/domain/src/authoring-prompts.js";
@@ -23,6 +24,7 @@ import { logger } from "../../../packages/logger/src/index.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { SourceExtractionSplitNeededError } from "./source-authoring-adapter.js";
 import { resolveSourceAuthoringTextExecution } from "./source-authoring-budget.js";
+import { withTextExecutionOverrides } from "./text-execution-overrides.js";
 import { prepareAuthoringResponseContractExecution, prepareUnlessPlainJson, UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 
 type RuntimeRepository = AuthoringExecutionRepository;
@@ -224,7 +226,8 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
     }));
     // Worlds and sources use the key too. Its name is from the time when only a character could be plain JSON, and stored jobs have it.
     return prepared ? createAuthoringExecutionSnapshot(provider, prompts, protocols, options.sha256, prepared)
-      : createAuthoringExecutionSnapshot(provider, prompts, { ...protocols, characterResponse: "compatible-json-v1" }, options.sha256);
+      : createAuthoringExecutionSnapshot(withTextExecutionOverrides(provider), prompts,
+        { ...protocols, characterResponse: "compatible-json-v1", textOverrides: PLAIN_TEXT_OVERRIDES }, options.sha256);
   }
   return {
     runNext: (input) => options.signal?.aborted === true ? Promise.resolve(false) : application.runNext(input),
