@@ -45,7 +45,6 @@ import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
 import { createApiIllustrationApplication } from "../helpers/runtime-application-fixtures.js";
 import { storeStartingProfile } from "../helpers/starting-profile.js";
-import { serveModelList } from "./provider-transport-test-helper.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -857,13 +856,21 @@ integration("illustration accuracy", () => {
       let sent: { model: string; response_format?: { type?: string } }[] = [], down: string[] = [];
       beforeAll(async () => {
         server = createServer((request, response) => {
-          if (serveModelList(request, response, "story-writer")) return;
+          if (request.method === "GET") {
+            const slug = request.url?.split("/presets/")[1];
+            const data = slug ? { slug, name: slug, status: "active", designated_version: { id: `${slug}-v1`, version: 1, system_prompt: "Fixture preset.", config: { model: "preset-writer" } } }
+              : [{ id: "story-writer", object: "model" }, { id: "preset-writer", object: "model", context_length: 32768, supported_parameters: ["response_format", "structured_outputs"] }];
+            response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ object: "list", data }));
+            return;
+          }
           let body = "";
           request.on("data", (chunk) => { body += chunk; });
           request.on("end", () => {
             const received = JSON.parse(body); sent.push(received);
+            // A request with a schema gets an answer that fits it.
+            const content = received.response_format?.type === "json_schema" ? { image_prompt: `A lantern bridge by ${received.model}`, characters: [] } : { prompt: `A lantern bridge by ${received.model}` };
             const answer = down.includes(received.model) ? { error: { message: "down" } }
-              : { id: crypto.randomUUID(), choices: [{ message: { role: "assistant", content: JSON.stringify({ prompt: `A lantern bridge by ${received.model}` }) }, finish_reason: "stop" }] };
+              : { id: crypto.randomUUID(), model: received.model, choices: [{ message: { role: "assistant", content: JSON.stringify(content) }, finish_reason: "stop" }] };
             response.writeHead("error" in answer ? 400 : 200, { "content-type": "application/json" }); response.end(JSON.stringify(answer));
           });
         });
@@ -1045,6 +1052,23 @@ integration("illustration accuracy", () => {
         expect(await pictures(turn.id)).toEqual([{ generation_job_id: generationId, prompt_source: direct ? "direct" : "ai_refined" }]);
         // What the turn itself was written with stays on record.
         expect((await pool.query("SELECT streaming_segments_state FROM generation_jobs WHERE id=$1", [generationId])).rows).toEqual([{ streaming_segments_state: { illustrationTextExecutionSnapshot: unavailable } }]);
+      });
+
+      it("makes the pictures again for a turn that was written with a preset", async () => {
+        const { campaignId, generationId } = await streamed("required");
+        const preset = await createProvider(pool, { name: `preset ${crypto.randomUUID()}`, providerType: "openrouter", providerRole: "text", baseUrl, defaultModel: "@preset/picture-prompts",
+          textSelection: { kind: "openrouter_preset", slug: "picture-prompts" }, contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, configuration: {}, apiKey: "test" }, credentialSecret);
+        await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [campaignId, preset.id]);
+        const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!;
+        // Older versions of the story worker saved this for every turn of a preset.
+        await pool.query("UPDATE generation_jobs SET status='completed',result_turn_id=$2,expected_turn_number=2,streaming_segments_state=$3 WHERE id=$1",
+          [generationId, turn.id, JSON.stringify({ illustrationTextExecutionSnapshot: unavailable })]);
+        await expect(generateTurnIllustrationSegments(pool, turn.id, { mode: "rebuild" }, native())).resolves.toMatchObject({ duplicate: false });
+        expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "queued", generation_job_id: null, text_execution_snapshot: expect.objectContaining({ version: 3, state: "prepared" }) })]);
+        await expect(work()).resolves.toBe(true);
+        expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "completed" })]);
+        expect(sent).toEqual([expect.objectContaining({ model: "preset-writer", response_format: expect.objectContaining({ type: "json_schema" }) })]);
+        expect(await pictures(turn.id)).toEqual([{ generation_job_id: generationId, prompt_source: "ai_refined" }]);
       });
 
       it("writes a new description for the player as plain JSON", async () => {
