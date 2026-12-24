@@ -153,10 +153,10 @@ describe("the Auxiliary model of a turn, chosen when the turn is queued", () => 
   const scope = { ownerUserId, campaignId }, endpointIdentity = "e".repeat(64);
   const execution = (changes: object = {}) => ({ id: auxiliaryId, providerRole: "auxiliary", providerType: "openai_compatible", model: "auxiliary-model", authorityRevision: "a".repeat(64), endpointIdentity, contextWindowTokens: 32_000, maxOutputTokens: 4000,
     configuration: { textResponseFormatPolicy: "auto" }, baseUrl: "http://private-host.test", ...changes }) as unknown as RuntimeTextExecution;
-  function prepare(options: { auxiliary?: RuntimeTextExecution | null | Error; nativePlans?: boolean; operations?: typeof AUXILIARY_TURN_OPERATIONS; ports?: object; capabilities?: object; timeoutMs?: number } = {}) {
+  function prepare(options: { auxiliary?: RuntimeTextExecution | null | Error; nativePlans?: boolean; ports?: object; capabilities?: object; timeoutMs?: number } = {}) {
     const query = vi.fn(async () => ({ rows: [{ story: storyId }] })), answer = options.auxiliary === undefined ? execution() : options.auxiliary;
     const resolveAuxiliaryText = vi.fn(async (_request: object) => { if (answer instanceof Error) throw answer; return { auxiliary: answer && { source: "campaign_auxiliary" as const, execution: answer }, story: async () => null }; });
-    const run = createAuxiliaryTurnPreparation({ query } as never, { resolveAuxiliaryText, ...(options.ports ? { authoringTextPlans: { ports: options.ports, responseFormatCapabilities: options.capabilities } } : {}) } as never, { nativePlans: options.nativePlans ?? false, ...(options.operations ? { operations: options.operations } : {}), ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) });
+    const run = createAuxiliaryTurnPreparation({ query } as never, { resolveAuxiliaryText, ...(options.ports ? { authoringTextPlans: { ports: options.ports, responseFormatCapabilities: options.capabilities } } : {}) } as never, { nativePlans: options.nativePlans ?? false, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) });
     return { resolveAuxiliaryText, query, run: () => run(scope) };
   }
   const unavailable = (reason: string, extra: object = {}) => ({ event: "auxiliary_model_unavailable", task: "turn_checks", source: "campaign_auxiliary", providerProfileId: auxiliaryId, campaignId, reason, ...extra });
@@ -172,9 +172,8 @@ describe("the Auxiliary model of a turn, chosen when the turn is queued", () => 
     expect(auxiliaryTextExecutionSnapshotSchema.safeParse(changed).success).toBe(false);
     expect(auxiliaryTextExecutionSnapshotSchema.safeParse({ ...changed, snapshotHash: auxiliaryTextExecutionSnapshotHash(changed) }).success).toBe(true);
   });
-  it("saves nothing without an Auxiliary model, and asks for none when the story model does every check", async () => {
+  it("saves nothing without an Auxiliary model", async () => {
     expect(await prepare({ auxiliary: null }).run()).toBeUndefined();
-    const none = prepare({ operations: [] }); expect(await none.run()).toBeUndefined(); expect(none.query).not.toHaveBeenCalled(); expect(none.resolveAuxiliaryText).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
   });
   it("never holds up the turn: it logs a reason by ids only", async () => {
@@ -198,10 +197,10 @@ describe("the Auxiliary model of a turn, chosen when the turn is queued", () => 
     }) });
     const auxiliary = execution({ providerType: "openai", model, configuration, executionRevision: "b".repeat(64), name: "Small", temperature: 0, requestTimeoutMs: 30_000 });
     const ports = { resolvePreset: async () => { throw new Error("Unexpected preset."); }, discoverModels: async ({ modelIds }: { modelIds: string[] }) => modelIds.map((id) => ({ id, contextWindowTokens: 16_000, maxOutputTokens: 2000 })) };
-    const some = await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("scene_coverage", "event_coverage") }).run();
-    expect(Object.keys(some!.route!.responseContracts.contracts).sort()).toEqual(["event_coverage:nonstream", "scene_coverage:nonstream"]);
+    const some = await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("choices") }).run();
+    expect(Object.keys(some!.route!.responseContracts.contracts)).toEqual(["choices:nonstream"]);
     expect(some!.route).toMatchObject({ providerType: "openai", effectiveContextWindowTokens: 16_000, effectiveOutputTokens: 2000 });
-    expect(warn).toHaveBeenCalledExactlyOnceWith(unavailable("schema_not_verified", { checks: ["rpg_assessment", "event_trigger_before", "event_trigger_after", "story_choice_repair"] }));
+    expect(warn).toHaveBeenCalledExactlyOnceWith(unavailable("schema_not_verified", { checks: AUXILIARY_TURN_OPERATIONS.filter((operation) => operation !== "story_choice_repair") }));
     expect(await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("cast_draft") }).run()).toBeUndefined();
     expect(warn).toHaveBeenLastCalledWith(unavailable("schema_not_verified"));
   });

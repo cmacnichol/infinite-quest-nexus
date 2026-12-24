@@ -3,24 +3,19 @@ import { frozenContinuityReviewerRouteSchema } from "./continuity-review-executi
 import { stableJsonHash } from "./provider-output-schema.js";
 import type { ResponseInvocationKeyV2 } from "./text-response-format.js";
 
-/** Every check inside a turn that the Auxiliary model can do, with the answer format it needs on a native route. */
+/**
+ * The checks inside a turn that ask the Auxiliary model first, with the answer format they need on a native route. To give one
+ * back to the story model, remove its line and the call that then no longer compiles. The two coverage checks are not here: a
+ * wrong pass is not checked again (ADR 0060).
+ */
 export const AUXILIARY_TURN_INVOCATION_KEYS = {
   rpg_assessment: "rpg_assessment:nonstream",
   event_trigger_before: "event_trigger_before:nonstream",
   event_trigger_after: "event_trigger_after:nonstream",
-  scene_coverage_validation: "scene_coverage:nonstream",
-  event_coverage_validation: "event_coverage:nonstream",
   story_choice_repair: "choices:nonstream"
 } as const satisfies Readonly<Record<string, ResponseInvocationKeyV2>>;
 export type AuxiliaryTurnOperation = keyof typeof AUXILIARY_TURN_INVOCATION_KEYS;
-
-/**
- * The checks that ask the Auxiliary model first. Remove an operation to leave that check on the story model, also for turns
- * that are already queued: the worker reads this list before each check.
- */
-export const AUXILIARY_TURN_OPERATIONS: readonly AuxiliaryTurnOperation[] = [
-  "rpg_assessment", "event_trigger_before", "event_trigger_after", "scene_coverage_validation", "event_coverage_validation", "story_choice_repair"
-];
+export const AUXILIARY_TURN_OPERATIONS = Object.keys(AUXILIARY_TURN_INVOCATION_KEYS) as [AuxiliaryTurnOperation, ...AuxiliaryTurnOperation[]];
 
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 
@@ -53,16 +48,13 @@ export function auxiliaryTextExecutionSnapshotHash(value: Omit<AuxiliaryTextExec
   return stableJsonHash(unhashed);
 }
 
-/**
- * What came of asking the Auxiliary model. Every result except `accepted` means that the story model did the check.
- * `not_covered`: the Auxiliary model found something missing, which the story model has to confirm.
- */
-export const auxiliaryCheckResultSchema = z.enum(["accepted", "not_covered", "too_large", "provider_failed", "invalid_output", "unavailable"]);
+/** What came of asking the Auxiliary model. Every result except `accepted` means that the story model did the check. */
+export const auxiliaryCheckResultSchema = z.enum(["accepted", "too_large", "provider_failed", "invalid_output", "unavailable"]);
 export type AuxiliaryCheckResult = z.infer<typeof auxiliaryCheckResultSchema>;
 
 /** Which model did a check of a turn: names and codes only, no text of the story. */
 export const auxiliaryTurnCheckSchema = z.object({
-  operation: z.enum(Object.keys(AUXILIARY_TURN_INVOCATION_KEYS) as [AuxiliaryTurnOperation, ...AuxiliaryTurnOperation[]]),
+  operation: z.enum(AUXILIARY_TURN_OPERATIONS),
   model: z.string().max(512),
   storyModel: z.string().max(512),
   result: auxiliaryCheckResultSchema

@@ -3398,20 +3398,18 @@ integration("durable Story Engine integration", () => {
 integration("small checks of a turn on the Auxiliary model", () => {
   type Reply = object | string | number;
   type Sent = { model: string; check: string; body: Record<string, any>; input: Record<string, any> };
-  let pool: DatabasePool, ownerUserId = "", storyId = "", replies: Record<string, Reply | Reply[]> = {};
+  let pool: DatabasePool, ownerUserId = "", storyId = "", replies: Record<string, Reply> = {};
   const created: string[] = [], sent: Sent[] = [];
   /** Which check a request is for, read from what it asks. */
-  const readInput = (text: string): Record<string, any> => { try { return JSON.parse(text); } catch { return {}; } }; // A rewrite is asked for in prose.
-  const checkOf = (input: Record<string, any>) => input.available_stats ? "assessment" : input.triggers ? `triggers ${input.phase}` : input.required_events ? "events" : input.scene_direction ? "scene" : input.final_narration ? "choices" : "story";
-  const covered = (value: boolean) => ({ covered: value, missing_required_beats: value ? [] : ["The bell."], contradictions: [] });
-  const events = (value: boolean) => ({ event_results: [{ event_id: "bell-event", ...covered(value) }] });
+  const readInput = (text: string): Record<string, any> => JSON.parse(text);
+  const checkOf = (input: Record<string, any>) => input.available_stats ? "assessment" : input.triggers ? `triggers ${input.phase}` : input.required_events ? "events" : input.final_narration ? "choices" : "story";
   const transport = { validateSdkEndpoint: async () => undefined, close: async () => undefined, async fetch(_profile: unknown, _operation: unknown, url: string, init?: { body?: unknown }) {
     const slug = /\/presets\/([a-z-]+)$/u.exec(url)?.[1];
     if (slug) return Response.json({ data: { slug, name: slug, status: "active", designated_version: { id: `${slug}-v1`, version: 1, system_prompt: "Fixture preset.", config: { model: `vendor/${slug}` } } } });
     if (!url.endsWith("/chat/completions")) return Response.json({ data: ["story-work", "vendor/auxiliary-work", "auxiliary-work"].map(id => ({ id, name: id, context_length: 32_768, top_provider: { context_length: 32_768, max_completion_tokens: 4096 } })) });
     const body = JSON.parse(String(init?.body)), input = readInput(body.messages.at(-1).content), check = checkOf(input), model = String(body.model).includes("auxiliary") ? "auxiliary" : "story";
     sent.push({ model, check, body, input });
-    const saved = replies[`${model} ${check}`] ?? replies[check], reply = Array.isArray(saved) ? saved.shift() : saved;
+    const reply = replies[`${model} ${check}`] ?? replies[check];
     if (reply === undefined || typeof reply === "number") return Response.json({ error: { message: "Private text" } }, { status: reply ?? 400 });
     return Response.json({ id: crypto.randomUUID(), model: body.model, choices: [{ message: { content: typeof reply === "string" ? reply : JSON.stringify(reply) }, finish_reason: "stop" }],
       usage: { prompt_tokens: 100, completion_tokens: 10, cost: model === "auxiliary" ? 0.001 : 0.02 } });
@@ -3461,16 +3459,17 @@ integration("small checks of a turn on the Auxiliary model", () => {
   });
   beforeEach(() => {
     sent.length = 0;
-    replies = { story: validStory("A bell rings and Location Gamma opens."), events: events(true), scene: covered(true), "triggers before": { activated_trigger_ids: [], reasons: {} }, "triggers after": { activated_trigger_ids: [], reasons: {} },
+    replies = { story: validStory("A bell rings and Location Gamma opens."), events: { event_results: [{ event_id: "bell-event", covered: true, missing_required_beats: [], contradictions: [] }] }, "triggers before": { activated_trigger_ids: [], reasons: {} }, "triggers after": { activated_trigger_ids: [], reasons: {} },
       assessment: { stat_id: "test_stat", difficulty_modifier: 0, rationale: "Synthetic.", favorable_outcome: "The door opens.", setback_outcome: "The door opens slowly." } };
   });
   // The Auxiliary model belongs to the whole instance, so it must not stay for another test.
   afterEach(async () => { await pool.query("UPDATE provider_profiles SET enabled=false WHERE provider_role='auxiliary' AND id=ANY($1::uuid[])", [created]); });
   afterAll(async () => { await pool.end(); });
 
-  const everyCheck = ["auxiliary assessment", "auxiliary triggers before", "story story", "auxiliary triggers after", "auxiliary events"];
+  // The story model checks the text itself.
+  const everyCheck = ["auxiliary assessment", "auxiliary triggers before", "story story", "auxiliary triggers after", "story events"];
 
-  it.each([["a model without a route", false], ["a preset with a verified answer format", true]])("does every check of a Game turn on %s, and charges the turn for both models", async (_name, native) => {
+  it.each([["a model without a route", false], ["a preset with a verified answer format", true]])("does the small checks of a Game turn on %s, and charges the turn for both models", async (_name, native) => {
     const auxiliaryId = await profile("auxiliary", native ? "auxiliary-work" : undefined), { application, campaignId, job, saved } = await queued({ native });
     const frozen = (await saved()).data.auxiliaryTextExecution;
     expect(frozen).toMatchObject({ version: 1, source: "default_auxiliary", providerProfileId: auxiliaryId, model: native ? "@preset/auxiliary-work" : "auxiliary-work", route: native ? expect.any(Object) : null });
@@ -3480,14 +3479,14 @@ integration("small checks of a turn on the Auxiliary model", () => {
     const row = await saved();
     expect(row).toMatchObject({ status: "completed", code: null }); expect(calls()).toEqual(everyCheck);
     expect(row.data.auxiliaryTextExecution).toEqual(frozen);
-    expect(row.data.auxiliaryChecks.map((check: { operation: string; result: string }) => `${check.operation} ${check.result}`)).toEqual(["rpg_assessment accepted", "event_trigger_before accepted", "event_trigger_after accepted", "event_coverage_validation accepted"]);
+    expect(row.data.auxiliaryChecks.map((check: { operation: string; result: string }) => `${check.operation} ${check.result}`)).toEqual(["rpg_assessment accepted", "event_trigger_before accepted", "event_trigger_after accepted"]);
     // Only a verified format is sent to a preset; the turn's own ledger holds nothing of the Auxiliary route.
     for (const { model, body } of sent) if (model === "auxiliary") expect(body.response_format?.type === "json_schema").toBe(native);
     expect(JSON.stringify(row.data.responseContractInvocations ?? [])).not.toContain("auxiliary-work");
     const charge = (profileId: string, operation: string, amount: number) => ({ profile: profileId, operation, turn: row.turn, amount });
-    expect(await costs(campaignId)).toEqual([charge(auxiliaryId, "event_coverage_validation", 0.001), charge(auxiliaryId, "event_trigger_after", 0.001), charge(auxiliaryId, "event_trigger_before", 0.001), charge(auxiliaryId, "rpg_assessment", 0.001), charge(storyId, "story_generation", 0.02)]);
+    expect(await costs(campaignId)).toEqual([charge(storyId, "event_coverage_validation", 0.02), charge(auxiliaryId, "event_trigger_after", 0.001), charge(auxiliaryId, "event_trigger_before", 0.001), charge(auxiliaryId, "rpg_assessment", 0.001), charge(storyId, "story_generation", 0.02)]);
     const last = await readAcceptedStoryContext(pool, ownerUserId, campaignId);
-    expect(last?.checks).toEqual(row.data.auxiliaryChecks); expect(storyContextPreviewSchema.parse({ estimate: null, unavailable: null, last }).last?.checks).toHaveLength(4);
+    expect(last?.checks).toEqual(row.data.auxiliaryChecks); expect(storyContextPreviewSchema.parse({ estimate: null, unavailable: null, last }).last?.checks).toHaveLength(3);
     if (native) {
       const attempts = await pool.query("SELECT DISTINCT generation_job_id AS job FROM provider_cost_events WHERE campaign_id=$1 AND provider_profile_id=$2", [campaignId, auxiliaryId]);
       expect(attempts.rows).toEqual([{ job: job.id }]);
@@ -3516,40 +3515,25 @@ integration("small checks of a turn on the Auxiliary model", () => {
     await pool.query("UPDATE campaigns SET auxiliary_model_choice='story',auxiliary_provider_profile_id=NULL WHERE id=$1", [named.campaignId]);
     await work();
     expect(await named.saved()).toMatchObject({ status: "completed" }); expect(calls()).toEqual(everyCheck);
-    expect(new Set((await costs(named.campaignId)).filter(({ operation }) => operation !== "story_generation").map(({ profile: id }) => id))).toEqual(new Set([own]));
+    expect((await costs(named.campaignId)).filter(({ profile: id }) => id !== storyId)).toMatchObject(["event_trigger_after", "event_trigger_before", "rpg_assessment"].map((operation) => ({ profile: own, operation })));
   });
 
   it("continues with the saved model after a worker stops between the two models", async () => {
     const auxiliaryId = await profile("auxiliary"), { campaignId, saved } = await queued();
-    replies["auxiliary events"] = events(false);
+    replies["auxiliary triggers after"] = "no";
     await work(async (value, jobId) => {
-      if (value.auxiliaryChecks?.at(-1)?.result !== "not_covered") return;
+      if (value.auxiliaryChecks?.at(-1)?.result !== "invalid_output") return;
       await pool.query("UPDATE generation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [jobId]);
       throw Object.assign(new Error("The worker stopped."), { code: "generation_cancelled" });
     });
-    expect(await saved()).toMatchObject({ turn: null }); expect(calls()).toEqual(everyCheck);
+    expect(await saved()).toMatchObject({ turn: null }); expect(calls()).toEqual(everyCheck.slice(0, -1));
     // A new default does not change a turn that has started.
     const later = await profile("auxiliary"); await pool.query("UPDATE provider_profiles SET is_default=true,default_model='auxiliary-later' WHERE id=$1", [later]);
     await work();
     expect(await saved()).toMatchObject({ status: "completed" });
-    expect(calls().slice(everyCheck.length)).toEqual(["auxiliary events", "story events"]); expect(sent.at(-2)!.body.model).toBe("auxiliary-work");
-    expect((await costs(campaignId)).map(({ profile: id, operation }) => [id, operation])).toContainEqual([auxiliaryId, "event_coverage_validation"]);
+    expect(calls().slice(everyCheck.length - 1)).toEqual(["auxiliary triggers after", "story triggers after", "story events"]); expect(sent.at(-3)!.body.model).toBe("auxiliary-work");
+    expect((await costs(campaignId)).map(({ profile: id, operation }) => [id, operation])).toContainEqual([auxiliaryId, "event_trigger_after"]);
     expect((await pool.query("SELECT count(*)::int AS turns FROM turns WHERE campaign_id=$1 AND turn_number=3", [campaignId])).rows).toEqual([{ turns: 1 }]);
-  });
-
-  it("stops for the player only when the story model confirms a gap, and keeps the Auxiliary model through the review", async () => {
-    await profile("auxiliary");
-    const { application, job, saved } = await queued({ scene: true }), scope = { ownerUserId, jobId: job.id };
-    replies.scene = covered(false); replies["auxiliary scene"] = [covered(false), covered(true)];
-    await work();
-    expect(await saved()).toMatchObject({ status: "recoverable", code: "generation_review_required", turn: null }); expect(calls()).toEqual(["story story", "auxiliary scene", "story scene"]);
-    const frozen = (await saved()).data.auxiliaryTextExecution, review = await application.getReview(scope);
-    expect(review).toMatchObject({ stage: "scene_coverage", state: "pending" });
-    await application.decideReview(scope, { reviewId: review.reviewId, revision: review.revision, decision: "retry" });
-    expect((await saved()).data.auxiliaryTextExecution).toEqual(frozen);
-    await work();
-    // One rewrite by the story model, and the new text is checked once.
-    expect(await saved()).toMatchObject({ status: "completed" }); expect(calls().slice(3)).toEqual(["story story", "auxiliary scene"]);
   });
 
   it("commits a Storyteller turn in one step after the Auxiliary model repaired its choices", async () => {
@@ -3558,10 +3542,10 @@ integration("small checks of a turn on the Auxiliary model", () => {
     const { choices: _choices, ...rest } = JSON.parse(validStory("Location Gamma opens.")); replies.story = { ...rest, choices: ["Wait.", " wait. ", "Listen.", "Look."] };
     replies.choices = { choices: four, custom_action_suggestion: "Look up." };
     await work();
-    const review = await application.getReview(scope); expect(review).toMatchObject({ stage: "choices", state: "pending" });
+    const frozen = (await saved()).data.auxiliaryTextExecution, review = await application.getReview(scope); expect(review).toMatchObject({ stage: "choices", state: "pending" });
     await application.decideReview(scope, { reviewId: review.reviewId, revision: review.revision, decision: "retry" });
     await work();
-    const row = await saved();
+    const row = await saved(); expect(frozen).toBeDefined(); expect(row.data.auxiliaryTextExecution).toEqual(frozen);
     expect(row).toMatchObject({ status: "completed", data: { auxiliaryChecks: [{ operation: "story_choice_repair", result: "accepted" }] } }); expect(row.data).not.toHaveProperty("choiceRepair");
     expect(calls()).toEqual(["story story", "auxiliary choices"]);
     expect((await pool.query("SELECT id,narration,choices FROM turns WHERE campaign_id=$1 AND turn_number=3", [campaignId])).rows).toEqual([{ id: row.turn, narration: "Location Gamma opens.", choices: four }]);
@@ -3569,8 +3553,8 @@ integration("small checks of a turn on the Auxiliary model", () => {
 
   it.each([
     ["was queued by an older version", async (jobId: string) => { await pool.query("UPDATE generation_jobs SET orchestration_private=orchestration_private-'auxiliaryTextExecution' WHERE id=$1", [jobId]); }, 0],
-    ["has a profile that got a new key", async (_jobId: string, id: string) => { await createApiProviderApplicationComposition(pool, options).runtime.storeCredential(ownerUserId, id, "rotated-test-key"); }, 4],
-    ["has a profile that was disabled", async (_jobId: string, id: string) => { await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=$1", [id]); }, 4]
+    ["has a profile that got a new key", async (_jobId: string, id: string) => { await createApiProviderApplicationComposition(pool, options).runtime.storeCredential(ownerUserId, id, "rotated-test-key"); }, 3],
+    ["has a profile that was disabled", async (_jobId: string, id: string) => { await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=$1", [id]); }, 3]
   ])("finishes with the story model a turn that %s", async (_name, change, checks) => {
     const id = await profile("auxiliary"), { job, saved } = await queued();
     await change(job.id, id); await work();

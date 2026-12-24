@@ -69,11 +69,11 @@ const COMPARISONS = {
 
 const CHECKS: Record<AuxiliaryTurnCheck["operation"], string> = {
   rpg_assessment: "Action assessment", event_trigger_before: "Events before the story", event_trigger_after: "Events after the story",
-  scene_coverage_validation: "Scene in the text", event_coverage_validation: "Events in the text", story_choice_repair: "Choice repair"
+  story_choice_repair: "Choice repair"
 };
 /** The model whose answer counted, and why it was not the Auxiliary model. */
 const checkedBy = ({ model, storyModel, result }: AuxiliaryTurnCheck) => result === "accepted" ? model : `${storyModel} (${{
-  not_covered: `${model} found a gap`, too_large: `the request was too large for ${model}`, provider_failed: `${model} did not answer`,
+  too_large: `the request was too large for ${model}`, provider_failed: `${model} did not answer`,
   invalid_output: `${model} gave no usable answer`, unavailable: `${model} was not available`
 }[result]})`;
 

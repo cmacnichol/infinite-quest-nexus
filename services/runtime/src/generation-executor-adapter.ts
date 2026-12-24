@@ -154,7 +154,6 @@ import { composePresetPrompt } from "../../../packages/story-engine/src/preset-p
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
 import { createAuxiliaryTurnChecks, type AuxiliaryTurnChecks } from "./auxiliary-turn-checks.js";
-import type { AuxiliaryTurnOperation } from "../../../packages/contracts/src/auxiliary-text-execution.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
 
@@ -365,8 +364,6 @@ export type GenerationExecutorDependencies = Readonly<{
   pool: DatabasePool;
   repository: GenerationExecutionRepository;
   collaborators: GenerationExecutionCollaborators;
-  /** Replaces the list of checks that ask the Auxiliary model first. For tests. */
-  auxiliaryTurnOperations?: readonly AuxiliaryTurnOperation[];
   /** Present only while one leased executor invocation is active. */
   responseContractScope?: GenerationLeaseScope;
   observeProviderPhaseFailure?(error: unknown, trace: ProviderPhaseFailure): void;
@@ -2590,7 +2587,7 @@ async function executeLoadedGeneration(
       ? loadedProvider : { ...loadedProvider, dialectRevision, ...(cacheMarkerModel === null ? {} : { cacheMarkerModel }) };
     const auxiliary = createAuxiliaryTurnChecks({
       ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id,
-      snapshot: job.orchestration_private?.auxiliaryTextExecution, storyModel: provider.model, operations: dependencies.auxiliaryTurnOperations,
+      snapshot: job.orchestration_private?.auxiliaryTextExecution, storyModel: provider.model,
       loadExecution: collaborators.loadAuxiliaryTextExecution, preparedTextExecutor: collaborators.preparedTextExecutor,
       recordCost: (execution, operation, result) => collaborators.recordProfileCost(pool, execution, {
         ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, category: "story", operation,
@@ -4030,42 +4027,8 @@ async function executeLoadedGeneration(
         code: "generation_checkpoint_incompatible"
       });
     }
-    // A clear pass of the Auxiliary model is enough. When it finds something missing, or gives no usable answer, the story
-    // model decides, as it does without an Auxiliary model.
-    const passedByAuxiliary = (read: (content: string) => ReturnType<typeof parseSceneCoverageOutput>) => (content: string) => {
-      const coverage = read(content);
-      return coveragePassed(coverage) ? coverage : null;
-    };
-    const checkSceneCoverage = async (narration: string) => {
-      const request = {
-        systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
-        input: buildSceneCoveragePrompt(safeAction, narration)
-      };
-      const replay = replayValidatedSceneCoverage(provider, job, request);
-      const checked = replay ? null : await phase("scene_coverage_validation", async () => {
-        const coverage = await auxiliary.ask("scene_coverage_validation", request, passedByAuxiliary(parseSceneCoverageOutput));
-        return coverage ? { coverage } : { result: await callCampaignTextProvider(ledgerDependencies, provider, job, "scene_coverage_validation", request) };
-      });
-      if (checked?.coverage) return { request, coverage: checked.coverage, outputLimited: false, storyResult: null };
-      const { content, outputLimited } = replay ?? checked!.result!;
-      let coverage: ReturnType<typeof parseSceneCoverageOutput> | null = null;
-      if (!outputLimited) try { coverage = parseSceneCoverageOutput(content); } catch { /* An unreadable answer is not a pass. */ }
-      return { request, coverage, outputLimited, storyResult: checked?.result ?? null };
-    };
-    /** `confirmed`: the story model already found this gap and the player asked for a rewrite, so only the story model can say what is missing. */
-    const checkEventCoverage = async (events: readonly ActivatedEvent[], narration: string, confirmed = false) => {
-      const request = {
-        systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
-        input: buildEventCoveragePrompt(eventCoverageRequirement(events), narration, eventCoveragePromptOptions(job))
-      };
-      const read = (content: string) => parseRequiredEventCoverage(content, events);
-      const answer = await phase("scene_coverage_validation", async () =>
-        (confirmed ? null : await auxiliary.ask("event_coverage_validation", request, passedByAuxiliary(read)))
-          ?? await callCampaignTextProvider(ledgerDependencies, provider, job, "event_coverage_validation", request));
-      return "covered" in answer ? answer : answer.outputLimited ? null : read(answer.content);
-    };
     if (stages.allowSceneCoverage && job.resolved_input_mode === "scene" && !activeSceneKeep) {
-      let coverage: ReturnType<typeof parseSceneCoverageOutput> | null;
+      let coverage;
       let coverageOutputLimited = true;
       const authorizedSceneRetry = Boolean(sceneRetryReceipt && savedReview.success
         && savedReview.data.gateCandidate.storyHash === sha256(canonicalEvidenceJson(sceneStory)));
@@ -4077,7 +4040,17 @@ async function executeLoadedGeneration(
         coverage = { covered: false, missing_required_beats: ["The approved scene coverage review requires the authorized rewrite."], contradictions: [] };
       } else {
         try {
-          ({ coverage, outputLimited: coverageOutputLimited } = await checkSceneCoverage(parsedNarration));
+          const coverageRequest = {
+            systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
+            input: buildSceneCoveragePrompt(safeAction, parsedNarration)
+          };
+          const replay = replayValidatedSceneCoverage(provider, job, coverageRequest);
+          const coverageResponse = replay ?? await phase("scene_coverage_validation", () =>
+            callCampaignTextProvider(ledgerDependencies, provider, job, "scene_coverage_validation", coverageRequest));
+          coverageOutputLimited = coverageResponse.outputLimited;
+          coverage = coverageResponse.outputLimited
+            ? null
+            : parseSceneCoverageOutput(coverageResponse.content);
         } catch (error) {
           if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
           coverage = null;
@@ -4167,17 +4140,30 @@ async function executeLoadedGeneration(
         });
         result = sceneRewriteResponse;
         parsed = parseStoryOutput(result.content, storyMemoryDefaults, storyOutputOptions);
-        let repairedCoverage: ReturnType<typeof parseSceneCoverageOutput> | null = null;
+        let repairedCoverage = null;
         let repairedCoverageOutputLimited = true;
         if (parsed.ok && !result.outputLimited) {
+          const repairedNarration = parsed.story.narration;
+          const repairedCoverageRequest = {
+            systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
+            input: buildSceneCoveragePrompt(safeAction, repairedNarration)
+          };
           try {
-            const checked = await checkSceneCoverage(parsed.story.narration);
-            repairedCoverageOutputLimited = checked.outputLimited;
-            repairedCoverage = checked.coverage;
-            // Only an answer of the story model can be bound to the turn's ledger and used again after a restart.
-            if (repairedCoverage?.covered && checked.storyResult) {
-              const observedCoverage = checked.storyResult;
-              const actualCoverage = preparedRequestForResult(observedCoverage, provider, checked.request);
+            const replay = replayValidatedSceneCoverage(provider, job, repairedCoverageRequest);
+            const coverageResponse = replay ?? await phase("scene_coverage_validation", () => callCampaignTextProvider(
+                ledgerDependencies,
+                provider,
+                job,
+                "scene_coverage_validation",
+                repairedCoverageRequest
+              ));
+            repairedCoverageOutputLimited = coverageResponse.outputLimited;
+            repairedCoverage = coverageResponse.outputLimited
+              ? null
+              : parseSceneCoverageOutput(coverageResponse.content);
+            if (repairedCoverage?.covered && !replay) {
+              const observedCoverage = coverageResponse as ProviderResult;
+              const actualCoverage = preparedRequestForResult(observedCoverage, provider, repairedCoverageRequest);
               const result = {
                 content: observedCoverage.content,
                 outputLimited: observedCoverage.outputLimited,
@@ -4293,15 +4279,21 @@ async function executeLoadedGeneration(
     }
     const dueBeforeOrPendingEvents = stages.allowEventEvaluation ? orchestration.beforeEvents || [] : [];
     if (stages.allowSceneCoverage && dueBeforeOrPendingEvents.length) {
-      const eventRetryAuthorized = Boolean(eventRetryReceipt && savedReview.success
-        && savedReview.data.candidateScope === "main"
-        && savedReview.data.gateCandidate.storyHash === sha256(canonicalEvidenceJson(currentMainStory)));
       let mainEventCoverage: ReturnType<typeof parseSceneCoverageOutput> | null = null;
       try {
-        mainEventCoverage = await checkEventCoverage(dueBeforeOrPendingEvents, currentMainStory.narration, eventRetryAuthorized);
+        const coverageResponse = await phase("scene_coverage_validation", () =>
+          callCampaignTextProvider(ledgerDependencies, provider, job, "event_coverage_validation", {
+            systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
+            input: buildEventCoveragePrompt(eventCoverageRequirement(dueBeforeOrPendingEvents), currentMainStory.narration, eventCoveragePromptOptions(job))
+          })
+        );
+        mainEventCoverage = coverageResponse.outputLimited ? null : parseRequiredEventCoverage(coverageResponse.content, dueBeforeOrPendingEvents);
       } catch (error) {
         if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
       }
+      const eventRetryAuthorized = Boolean(eventRetryReceipt && savedReview.success
+        && savedReview.data.candidateScope === "main"
+        && savedReview.data.gateCandidate.storyHash === sha256(canonicalEvidenceJson(currentMainStory)));
       if (!coveragePassed(mainEventCoverage) || eventRetryAuthorized) {
         const rejectedMainHash = sha256(stableStringify(currentMainStory));
         if (!eventRetryAuthorized && !orchestration.eventCoverageRepair) {
@@ -4423,7 +4415,15 @@ async function executeLoadedGeneration(
         const repairedStory = repairedMain.story;
         let repairedCoverage: ReturnType<typeof parseSceneCoverageOutput> | null = null;
         try {
-          repairedCoverage = await checkEventCoverage(dueBeforeOrPendingEvents, repairedStory.narration);
+          const coverageResponse = await phase("scene_coverage_validation", () =>
+            callCampaignTextProvider(ledgerDependencies, provider, job, "event_coverage_validation", {
+              systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
+              input: buildEventCoveragePrompt(eventCoverageRequirement(dueBeforeOrPendingEvents), repairedStory.narration, eventCoveragePromptOptions(job))
+            })
+          );
+          repairedCoverage = coverageResponse.outputLimited
+            ? null
+            : parseRequiredEventCoverage(coverageResponse.content, dueBeforeOrPendingEvents);
         } catch (error) {
           if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
         }
@@ -4581,12 +4581,15 @@ async function executeLoadedGeneration(
       throw new Error("Mechanics validation invariant failed after event extension.");
     }
     if (immediateEvents.length) {
-      const eventRetryAuthorized = Boolean(eventRetryReceipt && savedReview.success
-        && savedReview.data.candidateScope === "final"
-        && savedReview.data.gateCandidate.storyHash === sha256(canonicalEvidenceJson(committedStory)));
       let eventCoverage: ReturnType<typeof parseSceneCoverageOutput> | null = null;
       try {
-        eventCoverage = await checkEventCoverage(immediateEvents, committedStory.narration, eventRetryAuthorized);
+        const coverageResponse = await phase("scene_coverage_validation", () =>
+          callCampaignTextProvider(ledgerDependencies, provider, job, "event_coverage_validation", {
+            systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
+            input: buildEventCoveragePrompt(eventCoverageRequirement(immediateEvents), committedStory.narration, eventCoveragePromptOptions(job))
+          })
+        );
+        eventCoverage = coverageResponse.outputLimited ? null : parseRequiredEventCoverage(coverageResponse.content, immediateEvents);
       } catch (error) {
         if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
       }
@@ -4594,12 +4597,21 @@ async function executeLoadedGeneration(
         const appendedNarration = formatNarrationParagraphs(committedStory.narration)
           .slice(formatNarrationParagraphs(parsed.story.narration).length).trim();
         try {
-          eventCoverage = await checkEventCoverage(immediateEvents, appendedNarration, eventRetryAuthorized);
+          const coverageResponse = await phase("scene_coverage_validation", () =>
+            callCampaignTextProvider(ledgerDependencies, provider, job, "event_coverage_validation", {
+              systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
+              input: buildEventCoveragePrompt(eventCoverageRequirement(immediateEvents), appendedNarration, eventCoveragePromptOptions(job))
+            })
+          );
+          eventCoverage = coverageResponse.outputLimited ? null : parseRequiredEventCoverage(coverageResponse.content, immediateEvents);
         } catch (error) {
           if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
           eventCoverage = null;
         }
       }
+      const eventRetryAuthorized = Boolean(eventRetryReceipt && savedReview.success
+        && savedReview.data.candidateScope === "final"
+        && savedReview.data.gateCandidate.storyHash === sha256(canonicalEvidenceJson(committedStory)));
       if (!coveragePassed(eventCoverage) || eventRetryAuthorized) {
         const rejectedFinalStoryHash = stableStringify(committedStory);
         if (!eventRetryAuthorized && !orchestration.eventCoverageRepair) {
@@ -4757,11 +4769,25 @@ async function executeLoadedGeneration(
           committedStory = repairedStory;
           finalSentFactIds = repairSentFactIds;
           try {
-            eventCoverage = await checkEventCoverage(immediateEvents, repairedStory.narration);
+            const coverageResponse = await phase("scene_coverage_validation", () =>
+              callCampaignTextProvider(ledgerDependencies, provider, job, "event_coverage_validation", {
+                systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
+                input: buildEventCoveragePrompt(eventCoverageRequirement(immediateEvents), repairedStory.narration, eventCoveragePromptOptions(job))
+              })
+            );
+            eventCoverage = coverageResponse.outputLimited ? null : parseRequiredEventCoverage(coverageResponse.content, immediateEvents);
             if (coveragePassed(eventCoverage)) {
               const appendedNarration = formatNarrationParagraphs(repairedStory.narration)
                 .slice(formatNarrationParagraphs(parsed.story.narration).length).trim();
-              eventCoverage = await checkEventCoverage(immediateEvents, appendedNarration);
+              const appendedCoverageResponse = await phase("scene_coverage_validation", () =>
+                callCampaignTextProvider(ledgerDependencies, provider, job, "event_coverage_validation", {
+                  systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "scene_coverage"),
+                  input: buildEventCoveragePrompt(eventCoverageRequirement(immediateEvents), appendedNarration, eventCoveragePromptOptions(job))
+                })
+              );
+              eventCoverage = appendedCoverageResponse.outputLimited
+                ? null
+                : parseRequiredEventCoverage(appendedCoverageResponse.content, immediateEvents);
             }
           } catch (error) {
             if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;

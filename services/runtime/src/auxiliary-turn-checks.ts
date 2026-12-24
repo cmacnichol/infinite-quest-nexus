@@ -34,7 +34,7 @@ function withinTime<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
 }
 
 /** The route of a profile that requires a verified answer format, for the checks that its model has verified. */
-async function prepareRoute(ownerUserId: string, execution: RuntimeTextExecution, operations: readonly AuxiliaryTurnOperation[],
+async function prepareRoute(ownerUserId: string, execution: RuntimeTextExecution,
   plans: NonNullable<ApiGenerationProviderCollaborators["authoringTextPlans"]>, timeoutMs: number): Promise<Readonly<{ route: FrozenRoute; unverified: AuxiliaryTurnOperation[] }>> {
   const selection = execution.textSelection ?? { kind: "model" as const, modelId: execution.model };
   // The route does not depend on a prompt. The worker derives a plan for each check from the turn's own prompts.
@@ -45,7 +45,7 @@ async function prepareRoute(ownerUserId: string, execution: RuntimeTextExecution
     return resolveGenerationResponseContractsV2({ queuedPolicy: admission.queuedPolicy, routeProtocolVersion: routeBasis.protocolVersion,
       ...(admission.eligible ? { eligible: admission.eligible } : {}), capabilityEvidenceHash: admission.capabilityEvidenceHash });
   };
-  const verified = operations.filter((operation) => {
+  const verified = AUXILIARY_TURN_OPERATIONS.filter((operation) => {
     try { contractsFor([operation]); return true; } catch { return false; }
   });
   if (!verified.length) throw Object.assign(new Error("The Auxiliary model has no verified answer format for a check."), { reason: "schema_not_verified" });
@@ -53,7 +53,7 @@ async function prepareRoute(ownerUserId: string, execution: RuntimeTextExecution
   return {
     route: { providerType: execution.providerType as FrozenRoute["providerType"], routeBasis, effectiveContextWindowTokens: candidate.contextWindowTokens,
       effectiveOutputTokens: candidate.maxOutputTokens, responseContracts: contractsFor(verified) as FrozenRoute["responseContracts"] },
-    unverified: operations.filter((operation) => !verified.includes(operation))
+    unverified: AUXILIARY_TURN_OPERATIONS.filter((operation) => !verified.includes(operation))
   };
 }
 
@@ -62,10 +62,8 @@ async function prepareRoute(ownerUserId: string, execution: RuntimeTextExecution
  * A problem never holds up the turn: it is logged, and the story model does the checks.
  */
 export function createAuxiliaryTurnPreparation(pool: DatabasePool, providers: Pick<ApiGenerationProviderCollaborators, "resolveAuxiliaryText" | "authoringTextPlans">,
-  options: Readonly<{ nativePlans: boolean; operations?: readonly AuxiliaryTurnOperation[]; timeoutMs?: number }>) {
-  const operations = options.operations ?? AUXILIARY_TURN_OPERATIONS;
+  options: Readonly<{ nativePlans: boolean; timeoutMs?: number }>) {
   return async ({ ownerUserId, campaignId }: Readonly<{ ownerUserId: string; campaignId: string }>): Promise<AuxiliaryTextExecutionSnapshot | undefined> => {
-    if (!operations.length) return undefined;
     let ids: Readonly<{ source?: AuxiliaryTextSource; providerProfileId?: string }> = {};
     const unavailable = (reason: string, checks?: readonly AuxiliaryTurnOperation[]) => logger.warn({ event: "auxiliary_model_unavailable", task: "turn_checks", ...ids, campaignId, reason, ...(checks ? { checks } : {}) });
     try {
@@ -82,7 +80,7 @@ export function createAuxiliaryTurnPreparation(pool: DatabasePool, providers: Pi
       let route: FrozenRoute | null = null;
       if (native) {
         if (!providers.authoringTextPlans) { unavailable("native_text_execution_unavailable"); return undefined; }
-        const prepared = await prepareRoute(ownerUserId, execution, operations, providers.authoringTextPlans, options.timeoutMs ?? PREPARATION_TIMEOUT_MS);
+        const prepared = await prepareRoute(ownerUserId, execution, providers.authoringTextPlans, options.timeoutMs ?? PREPARATION_TIMEOUT_MS);
         if (prepared.unverified.length) unavailable("schema_not_verified", prepared.unverified);
         route = prepared.route;
       }
@@ -98,10 +96,10 @@ export function createAuxiliaryTurnPreparation(pool: DatabasePool, providers: Pi
 export type AuxiliaryTurnChecks = Readonly<{
   /**
    * Asks the Auxiliary model to do a check. Null: the story model has to do it, because there is no Auxiliary model for it,
-   * the request does not fit, the provider failed, or `read` does not take the answer. `read` throws for an answer that is of
-   * no use, and returns null for one that the story model has to confirm. It throws only when the turn is no longer ours.
+   * the request does not fit, the provider failed, or `read` throws for the answer. It throws only when the turn is no longer
+   * ours.
    */
-  ask<T extends object>(operation: AuxiliaryTurnOperation, request: ProviderRequest, read: (content: string) => T | null): Promise<T | null>;
+  ask<T extends object>(operation: AuxiliaryTurnOperation, request: ProviderRequest, read: (content: string) => T): Promise<T | null>;
 }>;
 
 /**
@@ -113,7 +111,6 @@ export function createAuxiliaryTurnChecks(input: Readonly<{
   /** What was saved when the turn was queued. Absent, or not readable by this version: the story model does every check. */
   snapshot: unknown;
   storyModel: string;
-  operations?: readonly AuxiliaryTurnOperation[] | undefined;
   loadExecution?: ((ownerUserId: string, providerProfileId: string, model: string) => Promise<RuntimeTextExecution>) | undefined;
   preparedTextExecutor?: PreparedAuthoringTextExecutor | undefined;
   recordCost(execution: RuntimeTextExecution, operation: AuxiliaryTurnOperation, result: ProviderResult): Promise<unknown>;
@@ -127,7 +124,7 @@ export function createAuxiliaryTurnChecks(input: Readonly<{
   logContext: Readonly<Record<string, unknown>>;
 }>): AuxiliaryTurnChecks {
   const parsed = input.snapshot === undefined ? null : auxiliaryTextExecutionSnapshotSchema.safeParse(input.snapshot);
-  const snapshot = parsed?.success ? parsed.data : null, operations = input.operations ?? AUXILIARY_TURN_OPERATIONS;
+  const snapshot = parsed?.success ? parsed.data : null;
   const context = { ...input.logContext, ...(snapshot ? { providerProfileId: snapshot.providerProfileId, source: snapshot.source } : {}) };
   const unavailable = (reason: string) => logger.warn({ event: "auxiliary_model_unavailable", task: "turn_checks", ...context, reason });
   if (parsed && !parsed.success) unavailable("snapshot_not_readable");
@@ -187,7 +184,7 @@ export function createAuxiliaryTurnChecks(input: Readonly<{
 
   return {
     async ask(operation, request, read) {
-      if (!snapshot || !operations.includes(operation)) return null;
+      if (!snapshot) return null;
       const { route } = snapshot;
       // Recording checks the lease, so a turn that somebody cancelled in the meantime does not pay the story model.
       const settle = async (result: AuxiliaryCheckResult) => {
@@ -213,7 +210,6 @@ export function createAuxiliaryTurnChecks(input: Readonly<{
       }
       if (result.outputLimited) return settle("invalid_output");
       try { value = read(result.content); } catch { return settle("invalid_output"); }
-      if (value === null) return settle("not_covered");
       await settle("accepted");
       return value;
     }

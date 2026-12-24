@@ -217,7 +217,7 @@ for (const width of [1280, 390]) test(`Story context compares the estimate with 
       cache: { inputTokens: 4000, cachedInputTokens: 3200, cacheWriteInputTokens: null, reusePercent: 80,
         firstChange: "protectedFacts", elapsedSeconds: 30, comparison: "adjacent_append" },
       checks: [{ operation: "rpg_assessment", model: "small-model", storyModel: "story-model", result: "accepted" },
-        { operation: "event_coverage_validation", model: "small-model", storyModel: "story-model", result: "not_covered" }] } } });
+        { operation: "event_trigger_after", model: "small-model", storyModel: "story-model", result: "invalid_output" }] } } });
   });
   await page.getByLabel("Next direction").fill("Visit the harbor.");
   await page.getByLabel("Compare with turn").fill("6");
@@ -228,7 +228,7 @@ for (const width of [1280, 390]) test(`Story context compares the estimate with 
   await expect(report).toContainText("4–5");
   const checks = report.getByLabel("Models of the small checks");
   await expect(checks.locator("div").nth(0)).toHaveText("Action assessmentsmall-model");
-  await expect(checks.locator("div").nth(1)).toHaveText("Events in the textstory-model (small-model found a gap)");
+  await expect(checks.locator("div").nth(1)).toHaveText("Events after the storystory-model (small-model gave no usable answer)");
   await report.getByText("Estimated tokens by section").first().click();
   await report.getByText("Coverage and omissions").last().click();
   await expect(report.getByText("Request limit").last()).toBeVisible();
