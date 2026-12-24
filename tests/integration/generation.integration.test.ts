@@ -2,13 +2,17 @@ import { createServer, type Server } from "node:http";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { generationRequestSchema, generationRetryLatestRequestSchema, illustrationConfigSchema } from "../../packages/contracts/src/generation.js";
 import { setIllustrationConfig } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { createProvider } from "../helpers/provider-application-fixtures.js";
+import { createPostgresProviderRepositories } from "../../packages/database/src/provider-repository.js";
+import { storyContextPreviewSchema } from "../../packages/contracts/src/memory.js";
+import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
+import { readAcceptedStoryContext } from "../../services/runtime/src/story-context-report.js";
 import { createApiGenerationApplication } from "../helpers/runtime-application-fixtures.js";
 import { createWorkerGenerationApplication } from "../helpers/runtime-application-fixtures.js";
 import { createWorkerGenerationApplication as composeWorkerGenerationApplication } from "../../services/runtime/src/generation-worker-composition.js";
@@ -3388,6 +3392,187 @@ integration("durable Story Engine integration", () => {
     const result = await getGenerationResult(pool, job.id);
     expect(result.mechanics).toMatchObject({ roll: persistedRoll });
     expect(requests.length - requestCount).toBe(1);
+  });
+});
+
+integration("small checks of a turn on the Auxiliary model", () => {
+  type Reply = object | string | number;
+  type Sent = { model: string; check: string; body: Record<string, any>; input: Record<string, any> };
+  let pool: DatabasePool, ownerUserId = "", storyId = "", replies: Record<string, Reply | Reply[]> = {};
+  const created: string[] = [], sent: Sent[] = [];
+  /** Which check a request is for, read from what it asks. */
+  const readInput = (text: string): Record<string, any> => { try { return JSON.parse(text); } catch { return {}; } }; // A rewrite is asked for in prose.
+  const checkOf = (input: Record<string, any>) => input.available_stats ? "assessment" : input.triggers ? `triggers ${input.phase}` : input.required_events ? "events" : input.scene_direction ? "scene" : input.final_narration ? "choices" : "story";
+  const covered = (value: boolean) => ({ covered: value, missing_required_beats: value ? [] : ["The bell."], contradictions: [] });
+  const events = (value: boolean) => ({ event_results: [{ event_id: "bell-event", ...covered(value) }] });
+  const transport = { validateSdkEndpoint: async () => undefined, close: async () => undefined, async fetch(_profile: unknown, _operation: unknown, url: string, init?: { body?: unknown }) {
+    const slug = /\/presets\/([a-z-]+)$/u.exec(url)?.[1];
+    if (slug) return Response.json({ data: { slug, name: slug, status: "active", designated_version: { id: `${slug}-v1`, version: 1, system_prompt: "Fixture preset.", config: { model: `vendor/${slug}` } } } });
+    if (!url.endsWith("/chat/completions")) return Response.json({ data: ["story-work", "vendor/auxiliary-work", "auxiliary-work"].map(id => ({ id, name: id, context_length: 32_768, top_provider: { context_length: 32_768, max_completion_tokens: 4096 } })) });
+    const body = JSON.parse(String(init?.body)), input = readInput(body.messages.at(-1).content), check = checkOf(input), model = String(body.model).includes("auxiliary") ? "auxiliary" : "story";
+    sent.push({ model, check, body, input });
+    const saved = replies[`${model} ${check}`] ?? replies[check], reply = Array.isArray(saved) ? saved.shift() : saved;
+    if (reply === undefined || typeof reply === "number") return Response.json({ error: { message: "Private text" } }, { status: reply ?? 400 });
+    return Response.json({ id: crypto.randomUUID(), model: body.model, choices: [{ message: { content: typeof reply === "string" ? reply : JSON.stringify(reply) }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 10, cost: model === "auxiliary" ? 0.001 : 0.02 } });
+  } };
+  const options = { credentialSecret, transport: transport as never };
+  const calls = () => sent.map(({ model, check }) => `${model} ${check}`);
+
+  async function profile(providerRole: "text" | "auxiliary", preset?: string) {
+    const id = (await createPostgresProviderRepositories(pool as never).profiles.createProfile({ ownerUserId, name: `${providerRole} ${crypto.randomUUID()}`, providerRole, providerType: preset ? "openrouter" : "openai_compatible", baseUrl: "https://models.fixture.invalid/v1",
+      ...(preset ? { defaultModel: `@preset/${preset}`, textSelection: { kind: "openrouter_preset" as const, slug: preset } } : { defaultModel: providerRole === "auxiliary" ? "auxiliary-work" : "story-work" }),
+      contextWindowTokens: 32_768, maxOutputTokens: 4096, temperature: 0.4, requestTimeoutMs: 60_000, configuration: { textResponseFormatPolicy: preset ? "required" : "auto" } as never, enabled: true, isDefault: false })).id;
+    created.push(id); return id;
+  }
+  /** A queued Game turn with a pending event, a stat and two triggers, so that every check of a Game turn runs. */
+  async function queued({ scene = false, native = false, storyteller = false } = {}) {
+    const fixture = JSON.parse(await readFile(resolve(repositoryRoot, "tests/fixtures/legacy-story.json"), "utf8"));
+    fixture.world.title = `Auxiliary checks ${crypto.randomUUID()}`; if (storyteller) fixture.settings.turnControlStyle = "flexible_scene";
+    const { campaignId } = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "checks.story", story: fixture }));
+    await pool.query("UPDATE campaign_story_memory_enrollments SET review_mode='off' WHERE campaign_id=$1", [campaignId]);
+    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [campaignId, storyId]);
+    const trigger = (id: string, timing: string) => ({ id, label: id, timing, condition: "The lantern goes out", effect: "The hall is dark.", addTextAfter: false, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null });
+    await syncPlayerCampaignConfig(pool, campaignId, { expectedTurnNumber: 2, useRpgStats: true, suppressEventTriggers: false, rpgStats: [{ id: "test_stat", name: "Test Stat", value: 60, note: "" }],
+      eventTriggers: scene ? [] : [trigger("before-lantern", "before"), trigger("after-lantern", "after")] as never,
+      pendingEventTriggers: scene ? [] : [{ id: "bell-event", sourceTriggerId: "bell-trigger", name: "Bell", timing: "before", condition: "", effect: "", instructions: "A bell rings.", reason: "", sourceTurn: 2 }] as never });
+    const graph = createApiProviderApplicationComposition(pool, { ...options, nativeTextExecutionPlanAdmission: native });
+    const application = composeApiGenerationApplication(pool, graph.generation, undefined, undefined, native);
+    const job = await application.enqueueAppend({ ownerUserId, campaignId }, generationRequestSchema.parse({ action: "Open Location Gamma.", providerProfileId: storyId, idempotencyKey: crypto.randomUUID(),
+      ...(scene ? { requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit" } : {}), context: { budgetTokens: 16000, compression: "full", recentTurns: 8 } }));
+    const saved = async () => (await pool.query<{ status: string; turn: string | null; code: string | null; data: Record<string, any> }>("SELECT status,result_turn_id AS turn,error_code AS code,orchestration_private AS data FROM generation_jobs WHERE id=$1", [job.id])).rows[0]!;
+    return { application, campaignId, job, saved };
+  }
+  /** `afterSave` runs after each saved state of the turn, and can stop the worker by throwing. */
+  async function work(afterSave: (value: Record<string, any>, jobId: string) => Promise<void> = async () => undefined) {
+    const providers = createWorkerProviderApplicationComposition(pool, options), repository = createPostgresGenerationExecutionRepository(pool);
+    const application = composeWorkerGenerationApplication(pool, createApiIllustrationApplication(pool, credentialSecret), apiMemoryApplication(pool, credentialSecret), providers.generation, {
+      createRepository: () => ({ ...repository, async saveOrchestration(...args: Parameters<typeof repository.saveOrchestration>) { const saved = await repository.saveOrchestration(...args); await afterSave(args[1] as never, args[0].jobId); return saved; } }),
+      createCollaborators: createGenerationExecutionCollaborators, createExecutor: createGenerationExecutor, createApplication: createGenerationWorkerApplication
+    });
+    await (await startNextGeneration(application, `auxiliary-checks-${crypto.randomUUID()}`, 30))?.execution;
+  }
+  const costs = async (campaignId: string) => (await pool.query("SELECT provider_profile_id AS profile,operation,turn_id AS turn,sum(amount)::float AS amount FROM provider_cost_events WHERE campaign_id=$1 GROUP BY 1,2,3 ORDER BY 2", [campaignId])).rows;
+
+  beforeAll(async () => {
+    pool = createDatabasePool(databaseUrl!, 5);
+    await migrateDatabase(pool, resolve(repositoryRoot, "database/migrations"));
+    ownerUserId = await initialOwnerId(pool); storyId = await profile("text");
+  });
+  beforeEach(() => {
+    sent.length = 0;
+    replies = { story: validStory("A bell rings and Location Gamma opens."), events: events(true), scene: covered(true), "triggers before": { activated_trigger_ids: [], reasons: {} }, "triggers after": { activated_trigger_ids: [], reasons: {} },
+      assessment: { stat_id: "test_stat", difficulty_modifier: 0, rationale: "Synthetic.", favorable_outcome: "The door opens.", setback_outcome: "The door opens slowly." } };
+  });
+  // The Auxiliary model belongs to the whole instance, so it must not stay for another test.
+  afterEach(async () => { await pool.query("UPDATE provider_profiles SET enabled=false WHERE provider_role='auxiliary' AND id=ANY($1::uuid[])", [created]); });
+  afterAll(async () => { await pool.end(); });
+
+  const everyCheck = ["auxiliary assessment", "auxiliary triggers before", "story story", "auxiliary triggers after", "auxiliary events"];
+
+  it.each([["a model without a route", false], ["a preset with a verified answer format", true]])("does every check of a Game turn on %s, and charges the turn for both models", async (_name, native) => {
+    const auxiliaryId = await profile("auxiliary", native ? "auxiliary-work" : undefined), { application, campaignId, job, saved } = await queued({ native });
+    const frozen = (await saved()).data.auxiliaryTextExecution;
+    expect(frozen).toMatchObject({ version: 1, source: "default_auxiliary", providerProfileId: auxiliaryId, model: native ? "@preset/auxiliary-work" : "auxiliary-work", route: native ? expect.any(Object) : null });
+    expect(JSON.stringify(frozen)).not.toMatch(/fixture\.invalid|https?:|Bearer|apiKey/u);
+    expect(JSON.stringify(await application.getJob({ ownerUserId, jobId: job.id }))).not.toContain("auxiliary");
+    await work();
+    const row = await saved();
+    expect(row).toMatchObject({ status: "completed", code: null }); expect(calls()).toEqual(everyCheck);
+    expect(row.data.auxiliaryTextExecution).toEqual(frozen);
+    expect(row.data.auxiliaryChecks.map((check: { operation: string; result: string }) => `${check.operation} ${check.result}`)).toEqual(["rpg_assessment accepted", "event_trigger_before accepted", "event_trigger_after accepted", "event_coverage_validation accepted"]);
+    // Only a verified format is sent to a preset; the turn's own ledger holds nothing of the Auxiliary route.
+    for (const { model, body } of sent) if (model === "auxiliary") expect(body.response_format?.type === "json_schema").toBe(native);
+    expect(JSON.stringify(row.data.responseContractInvocations ?? [])).not.toContain("auxiliary-work");
+    const charge = (profileId: string, operation: string, amount: number) => ({ profile: profileId, operation, turn: row.turn, amount });
+    expect(await costs(campaignId)).toEqual([charge(auxiliaryId, "event_coverage_validation", 0.001), charge(auxiliaryId, "event_trigger_after", 0.001), charge(auxiliaryId, "event_trigger_before", 0.001), charge(auxiliaryId, "rpg_assessment", 0.001), charge(storyId, "story_generation", 0.02)]);
+    const last = await readAcceptedStoryContext(pool, ownerUserId, campaignId);
+    expect(last?.checks).toEqual(row.data.auxiliaryChecks); expect(storyContextPreviewSchema.parse({ estimate: null, unavailable: null, last }).last?.checks).toHaveLength(4);
+    if (native) {
+      const attempts = await pool.query("SELECT DISTINCT generation_job_id AS job FROM provider_cost_events WHERE campaign_id=$1 AND provider_profile_id=$2", [campaignId, auxiliaryId]);
+      expect(attempts.rows).toEqual([{ job: job.id }]);
+    }
+  });
+
+  it("saves nothing and sends the same requests without an Auxiliary model, except for the ids of the turn", async () => {
+    const without = await queued();
+    expect((await without.saved()).data).not.toHaveProperty("auxiliaryTextExecution");
+    await work();
+    expect((await without.saved()).status).toBe("completed"); expect((await without.saved()).data).not.toHaveProperty("auxiliaryChecks");
+    expect(calls()).toEqual(everyCheck.map((call) => call.replace("auxiliary", "story"))); expect((await readAcceptedStoryContext(pool, ownerUserId, without.campaignId))?.checks).toEqual([]);
+    const [before, after] = [sent.find(({ check }) => check === "triggers before")!, sent.find(({ check }) => check === "triggers after")!];
+    expect(after.input.authoritative_fiction_context).toEqual(before.input.authoritative_fiction_context); expect(after.input.generated_narration).toBe("A bell rings and Location Gamma opens.");
+  });
+
+  it("continues with the saved model after a worker stops between the two models", async () => {
+    const auxiliaryId = await profile("auxiliary"), { campaignId, saved } = await queued();
+    replies["auxiliary events"] = events(false);
+    await work(async (value, jobId) => {
+      if (value.auxiliaryChecks?.at(-1)?.result !== "not_covered") return;
+      await pool.query("UPDATE generation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [jobId]);
+      throw Object.assign(new Error("The worker stopped."), { code: "generation_cancelled" });
+    });
+    expect(await saved()).toMatchObject({ turn: null }); expect(calls()).toEqual(everyCheck);
+    // A new default does not change a turn that has started.
+    const later = await profile("auxiliary"); await pool.query("UPDATE provider_profiles SET is_default=true,default_model='auxiliary-later' WHERE id=$1", [later]);
+    await work();
+    expect(await saved()).toMatchObject({ status: "completed" });
+    expect(calls().slice(everyCheck.length)).toEqual(["auxiliary events", "story events"]); expect(sent.at(-2)!.body.model).toBe("auxiliary-work");
+    expect((await costs(campaignId)).map(({ profile: id, operation }) => [id, operation])).toContainEqual([auxiliaryId, "event_coverage_validation"]);
+    expect((await pool.query("SELECT count(*)::int AS turns FROM turns WHERE campaign_id=$1 AND turn_number=3", [campaignId])).rows).toEqual([{ turns: 1 }]);
+  });
+
+  it("stops for the player only when the story model confirms a gap, and keeps the Auxiliary model through the review", async () => {
+    await profile("auxiliary");
+    const { application, job, saved } = await queued({ scene: true }), scope = { ownerUserId, jobId: job.id };
+    replies.scene = covered(false); replies["auxiliary scene"] = [covered(false), covered(true)];
+    await work();
+    expect(await saved()).toMatchObject({ status: "recoverable", code: "generation_review_required", turn: null }); expect(calls()).toEqual(["story story", "auxiliary scene", "story scene"]);
+    const frozen = (await saved()).data.auxiliaryTextExecution, review = await application.getReview(scope);
+    expect(review).toMatchObject({ stage: "scene_coverage", state: "pending" });
+    await application.decideReview(scope, { reviewId: review.reviewId, revision: review.revision, decision: "retry" });
+    expect((await saved()).data.auxiliaryTextExecution).toEqual(frozen);
+    await work();
+    // One rewrite by the story model, and the new text is checked once.
+    expect(await saved()).toMatchObject({ status: "completed" }); expect(calls().slice(3)).toEqual(["story story", "auxiliary scene"]);
+  });
+
+  it("commits a Storyteller turn in one step after the Auxiliary model repaired its choices", async () => {
+    await profile("auxiliary");
+    const { application, campaignId, job, saved } = await queued({ scene: true, storyteller: true }), scope = { ownerUserId, jobId: job.id }, four = ["Enter.", "Call out.", "Study the lock.", "Wait."];
+    const { choices: _choices, ...rest } = JSON.parse(validStory("Location Gamma opens.")); replies.story = { ...rest, choices: ["Wait.", " wait. ", "Listen.", "Look."] };
+    replies.choices = { choices: four, custom_action_suggestion: "Look up." };
+    await work();
+    const review = await application.getReview(scope); expect(review).toMatchObject({ stage: "choices", state: "pending" });
+    await application.decideReview(scope, { reviewId: review.reviewId, revision: review.revision, decision: "retry" });
+    await work();
+    const row = await saved();
+    expect(row).toMatchObject({ status: "completed", data: { auxiliaryChecks: [{ operation: "story_choice_repair", result: "accepted" }] } }); expect(row.data).not.toHaveProperty("choiceRepair");
+    expect(calls()).toEqual(["story story", "auxiliary choices"]);
+    expect((await pool.query("SELECT id,narration,choices FROM turns WHERE campaign_id=$1 AND turn_number=3", [campaignId])).rows).toEqual([{ id: row.turn, narration: "Location Gamma opens.", choices: four }]);
+  });
+
+  it.each([
+    ["was queued by an older version", async (jobId: string) => { await pool.query("UPDATE generation_jobs SET orchestration_private=orchestration_private-'auxiliaryTextExecution' WHERE id=$1", [jobId]); }, 0],
+    ["has a profile that got a new key", async (_jobId: string, id: string) => { await createApiProviderApplicationComposition(pool, options).runtime.storeCredential(ownerUserId, id, "rotated-test-key"); }, 4],
+    ["has a profile that was disabled", async (_jobId: string, id: string) => { await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=$1", [id]); }, 4]
+  ])("finishes with the story model a turn that %s", async (_name, change, checks) => {
+    const id = await profile("auxiliary"), { job, saved } = await queued();
+    await change(job.id, id); await work();
+    const row = await saved();
+    expect(row).toMatchObject({ status: "completed" }); expect(calls()).toEqual(everyCheck.map((call) => call.replace("auxiliary", "story")));
+    expect((row.data.auxiliaryChecks ?? []).map((check: { result: string }) => check.result)).toEqual(Array(checks).fill("unavailable"));
+  });
+
+  it("queues the turn when the Auxiliary model cannot be prepared", async () => {
+    const id = await profile("auxiliary", "auxiliary-work"), warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never);
+    try {
+      // A preset needs a native route, which this instance does not use.
+      const { campaignId, saved } = await queued();
+      expect((await saved()).data).not.toHaveProperty("auxiliaryTextExecution");
+      expect(warn).toHaveBeenCalledWith({ event: "auxiliary_model_unavailable", task: "turn_checks", source: "default_auxiliary", providerProfileId: id, campaignId, reason: "native_text_execution_unavailable" });
+    } finally { warn.mockRestore(); }
+    await work(); expect(calls()).toEqual(everyCheck.map((call) => call.replace("auxiliary", "story")));
   });
 });
 

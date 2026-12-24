@@ -215,7 +215,9 @@ for (const width of [1280, 390]) test(`Story context compares the estimate with 
     await route.fulfill({ json: { estimate: plan, unavailable: null, last: { turnNumber: 6,
       plan: { ...plan, recentTurns: [3, 4], ledgerTurns: [1, 2], chronicleTurns: [1, 2] },
       cache: { inputTokens: 4000, cachedInputTokens: 3200, cacheWriteInputTokens: null, reusePercent: 80,
-        firstChange: "protectedFacts", elapsedSeconds: 30, comparison: "adjacent_append" } } } });
+        firstChange: "protectedFacts", elapsedSeconds: 30, comparison: "adjacent_append" },
+      checks: [{ operation: "rpg_assessment", model: "small-model", storyModel: "story-model", result: "accepted" },
+        { operation: "event_coverage_validation", model: "small-model", storyModel: "story-model", result: "not_covered" }] } } });
   });
   await page.getByLabel("Next direction").fill("Visit the harbor.");
   await page.getByLabel("Compare with turn").fill("6");
@@ -224,6 +226,9 @@ for (const width of [1280, 390]) test(`Story context compares the estimate with 
   await expect(report).toContainText("80% reused");
   await expect(report).toContainText("First change in protected facts");
   await expect(report).toContainText("4–5");
+  const checks = report.getByLabel("Models of the small checks");
+  await expect(checks.locator("div").nth(0)).toHaveText("Action assessmentsmall-model");
+  await expect(checks.locator("div").nth(1)).toHaveText("Events in the textstory-model (small-model found a gap)");
   await report.getByText("Estimated tokens by section").first().click();
   await report.getByText("Coverage and omissions").last().click();
   await expect(report.getByText("Request limit").last()).toBeVisible();

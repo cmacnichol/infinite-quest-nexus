@@ -1,5 +1,5 @@
 import { formatChronicleRetrievalAudit } from "@infinite-quest/client-core";
-import { storyContextPreviewSchema, type StoryPlanSummary } from "@infinite-quest/contracts";
+import { storyContextPreviewSchema, type AuxiliaryTurnCheck, type StoryPlanSummary } from "@infinite-quest/contracts";
 import { describe, record } from "./chronicle-status.js";
 
 type Audit = Parameters<typeof formatChronicleRetrievalAudit>[0];
@@ -67,6 +67,16 @@ const COMPARISONS = {
   retry_or_repair: "Includes a retry or repair", worker_recovery: "Includes a recovered worker job", unavailable: "No comparable previous turn"
 } as const;
 
+const CHECKS: Record<AuxiliaryTurnCheck["operation"], string> = {
+  rpg_assessment: "Action assessment", event_trigger_before: "Events before the story", event_trigger_after: "Events after the story",
+  scene_coverage_validation: "Scene in the text", event_coverage_validation: "Events in the text", story_choice_repair: "Choice repair"
+};
+/** The model whose answer counted, and why it was not the Auxiliary model. */
+const checkedBy = ({ model, storyModel, result }: AuxiliaryTurnCheck) => result === "accepted" ? model : `${storyModel} (${{
+  not_covered: `${model} found a gap`, too_large: `the request was too large for ${model}`, provider_failed: `${model} did not answer`,
+  invalid_output: `${model} gave no usable answer`, unavailable: `${model} was not available`
+}[result]})`;
+
 /** What the next turn would be written with, beside what an accepted turn was written with. */
 export function renderStoryContextPreview(document: Document, value: unknown): DocumentFragment {
   const { estimate, last, unavailable } = storyContextPreviewSchema.parse(value), fragment = document.createDocumentFragment();
@@ -81,6 +91,11 @@ export function renderStoryContextPreview(document: Document, value: unknown): D
         ...(cache.firstChange === "identical_prompt" ? ["Identical prompt"] : cache.firstChange ? [`First change in ${words(cache.firstChange).toLowerCase()}`] : [])].join(" · "))
     );
     fragment.append(section);
+    if (last.checks.length) {
+      const checks = describe(document, "campaign-facts story-checks", last.checks.map((check) => [CHECKS[check.operation], checkedBy(check)]));
+      checks.setAttribute("aria-label", "Models of the small checks");
+      fragment.append(line(document, "h4", `Turn ${last.turnNumber} · Small checks`), checks);
+    }
   } else fragment.append(line(document, "p", "No recorded writer request for this turn."));
   const plans = document.createElement("div");
   plans.className = "story-plan-comparison";
