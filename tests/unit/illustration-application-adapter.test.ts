@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { getProviderOutputSchemaV2 } from "@infinite-quest/contracts";
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import type { DatabaseClient, DatabasePool } from "../../packages/database/src/pool.js";
+import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
 import {
   createIllustrationArtifactDownloadAdapter,
   createIllustrationImageProviderAdapter,
@@ -285,6 +286,28 @@ describe("illustration provider adapters", () => {
     }));
     await expect(adapter.refinePrompt(request)).rejects.toMatchObject({ code: "prepared_route_reservation_required" });
     expect(preparedExecute).toHaveBeenCalledTimes(2);
+
+    // The prompt job names the story model, so a request of the Auxiliary model names its own profile. The rest is the same.
+    const queued = { ...request, promptJobId: "55555555-5555-4555-8555-555555555555", claimAttempt: 1, leaseOwner: "illustration-worker-1" };
+    await adapter.refinePrompt(queued); await adapter.refinePrompt({ ...queued, auxiliary: true });
+    const [story, auxiliary] = (preparedExecute.mock.calls as unknown as [{ logicalReservation: object }][]).slice(-2).map(([call]) => call);
+    expect(story!.logicalReservation).toEqual({ kind: "illustration", ownerUserId, promptJobId: queued.promptJobId, claimAttempt: 1, leaseOwner: "illustration-worker-1", operation: "initial" });
+    expect(auxiliary).toEqual({ ...story, logicalReservation: { ...story!.logicalReservation, providerProfileId } });
+  });
+
+  it("does not send a passage that is too large for the Auxiliary model, and still sends it to the story model", async () => {
+    const execute = vi.fn(async (_request: unknown) => ({ content: "A quiet observatory", responseId: "r", finishReason: "stop", usage: {}, reportedCost: null }));
+    const adapter = createIllustrationPromptRefinementAdapter({} as DatabasePool, {
+      loadTextExecution: (async () => ({ contextWindowTokens: 2048, maxOutputTokens: 512, execute })) as never,
+      recordProviderHealth: vi.fn(async () => undefined) as never,
+      buildRefinementInput: (fictionText) => fictionText, parseRefinedIllustration: (content) => ({ prompt: content })
+    });
+    const request = { ownerUserId, campaignId, turnId: null, segmentId, providerProfileId, model: "text-model", systemPrompt: "Refine fiction only.", fictionText: "Moonlight.", storyContext: "" };
+    const long = { ...request, fictionText: "Moonlight fills the observatory. ".repeat(600) };
+    await expect(adapter.refinePrompt({ ...long, auxiliary: true })).rejects.toBeInstanceOf(ContextBudgetError);
+    expect(execute).not.toHaveBeenCalled();
+    await adapter.refinePrompt({ ...request, auxiliary: true }); await adapter.refinePrompt(request); await adapter.refinePrompt(long);
+    expect(execute.mock.calls.map(([sent]) => sent)).toEqual([request, request, long].map(({ systemPrompt, fictionText }) => ({ systemPrompt, input: fictionText })));
   });
 
   it.each(["preset", "model", "openai"] as const)("dispatches the full frozen %s illustration contract with a typed one-field envelope and preserves local fiction validation", async (routeKind) => {

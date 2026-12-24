@@ -76,7 +76,7 @@ import { POINT_OF_VIEW_UNAVAILABLE_MESSAGE, pointOfViewRecoveryMetadata } from "
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import { withTransaction } from "../../../packages/database/src/pool.js";
 import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
-import type { IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
+import type { IllustrationAuxiliaryText, IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
 import {
   activatedEventsFromResponse,
   buildEventExtensionPrompt,
@@ -310,6 +310,10 @@ export type GenerationExecutionCollaborators = CastTrackingCollaborators & Reado
   prepareIllustrationTextExecution?(
     input: Readonly<{ ownerUserId: string; campaignId: string; operationPrompt: string }>
   ): Promise<IllustrationTextExecutionSnapshot | undefined>;
+  /** The Auxiliary model for the picture prompts of this turn. Undefined when there is none, or when it cannot be used. */
+  prepareIllustrationAuxiliaryText?(
+    input: Readonly<{ ownerUserId: string; campaignId: string; operationPrompt: string }>
+  ): Promise<IllustrationAuxiliaryText | undefined>;
   loadTextExecution(
     ownerUserId: string,
     providerProfileId: string,
@@ -1646,6 +1650,19 @@ function snapshottedStoryLength(context: GenerationExecutionPayload["context_opt
   return { profile, minWords, maxWords };
 }
 
+/** What the generation froze counts first, so a turn that is written again keeps its Auxiliary model. Pictures never stop a turn. */
+async function illustrationAuxiliaryTextFor(job: GenerationExecutionPayload, collaborators: GenerationExecutionCollaborators) {
+  const frozen = job.streaming_segments_state?.illustrationAuxiliaryText;
+  if (frozen) return frozen;
+  try {
+    return await collaborators.prepareIllustrationAuxiliaryText?.({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id,
+      operationPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "illustration_refinement") });
+  } catch {
+    logger.warn({ event: "illustration_auxiliary_preparation_failed", generationJobId: job.id });
+    return undefined;
+  }
+}
+
 async function persistOrchestration(
   repository: GenerationExecutionRepository,
   scope: GenerationLeaseScope,
@@ -2497,6 +2514,7 @@ async function executeLoadedGeneration(
           illustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
         }
       }
+      const illustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators);
       const { turnId } = await phase("turn_commit", () => repository.commitAcceptedTurn({
         scope, job, story,
         provider: providerDescriptor as { id: string; providerType: string; model: string },
@@ -2508,6 +2526,7 @@ async function executeLoadedGeneration(
         orchestration: frozenOrchestration as GenerationOrchestrationState,
         fictionAction: frozen.fictionAction as string,
         ...(illustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot } : {}),
+        ...(illustrationAuxiliaryText ? { illustrationAuxiliaryText } : {}),
         collaborators: { memory: collaborators.memory, illustration: collaborators.illustration,
           attributeGenerationCostsToTurn: collaborators.attributeGenerationCostsToTurn },
         onIllustrationEnqueueError(error, acceptedTurnId) {
@@ -3281,6 +3300,7 @@ async function executeLoadedGeneration(
     const { illustrationConfig, segmentTracker } = streamingIllustration;
     let provisionalSetId: string | null = null;
     let streamingIllustrationTextExecutionSnapshot = job.streaming_segments_state?.illustrationTextExecutionSnapshot as IllustrationTextExecutionSnapshot | undefined;
+    let streamingIllustrationAuxiliaryText = job.streaming_segments_state?.illustrationAuxiliaryText;
     let illustrationPreflightAttempted = Boolean(streamingIllustrationTextExecutionSnapshot);
     const prepareStreamingIllustrationText = async () => {
       if (illustrationPreflightAttempted) return streamingIllustrationTextExecutionSnapshot;
@@ -3296,6 +3316,7 @@ async function executeLoadedGeneration(
           errorMessage: error instanceof Error ? error.message : String(error) });
         streamingIllustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
       }
+      streamingIllustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators);
       return streamingIllustrationTextExecutionSnapshot;
     };
     let visualReference: Promise<string> | undefined;
@@ -3377,7 +3398,8 @@ async function executeLoadedGeneration(
             const streamingState: GenerationStreamingState = {
               ...(job.streaming_segments_state || {}),
               provisionalSetId,
-              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
+              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              ...(streamingIllustrationAuxiliaryText ? { illustrationAuxiliaryText: streamingIllustrationAuxiliaryText } : {})
             };
             assertActiveGenerationUpdate(
               await repository.saveStreamingSegments(scope, streamingState),
@@ -3397,7 +3419,8 @@ async function executeLoadedGeneration(
               segment,
               config: illustrationConfig,
               visualReference: await streamingVisualReference(),
-              ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
+              ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              ...(streamingIllustrationAuxiliaryText ? { auxiliaryText: streamingIllustrationAuxiliaryText } : {})
             }
           );
         }
@@ -3424,7 +3447,8 @@ async function executeLoadedGeneration(
             const streamingState: GenerationStreamingState = {
               ...(job.streaming_segments_state || {}),
               provisionalSetId,
-              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
+              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              ...(streamingIllustrationAuxiliaryText ? { illustrationAuxiliaryText: streamingIllustrationAuxiliaryText } : {})
             };
             assertActiveGenerationUpdate(
               await repository.saveStreamingSegments(scope, streamingState),
@@ -3452,7 +3476,8 @@ async function executeLoadedGeneration(
               },
               config: illustrationConfig,
               visualReference: await streamingVisualReference(),
-              ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
+              ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              ...(streamingIllustrationAuxiliaryText ? { auxiliaryText: streamingIllustrationAuxiliaryText } : {})
             }
           );
         }
@@ -5235,6 +5260,7 @@ async function executeLoadedGeneration(
         illustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
       }
     }
+    const illustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators);
     const { turnId } = await phase("turn_commit", () => repository.commitAcceptedTurn({
       scope,
       job,
@@ -5249,6 +5275,7 @@ async function executeLoadedGeneration(
       orchestration,
       fictionAction: safeAction,
       ...(illustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot } : {}),
+      ...(illustrationAuxiliaryText ? { illustrationAuxiliaryText } : {}),
       ...(castAdmission?.status === "ready" ? { castDiscoveryExecution: castAdmission.storyFallback ? { ...castAdmission.execution, storyFallback: castAdmission.storyFallback } : castAdmission.execution }
         : castAdmission?.status === "unavailable" ? { castDiscoveryUnavailable: true } : {}),
       ...(collaborators.castLexicalMentionsEnabled === true ? { castLexicalMentions: true } : {}),

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   characterProfileSchema,
   worldContentSchema
@@ -21,10 +21,13 @@ import {
   characterProfileOrganizerRepairInput,
   characterProfileOrganizerRepairPrompt,
   characterProfileOrganizerSources,
+  organizeCampaignCharacterProfileForOwner,
   organizeWorldCharacterProfileForOwner,
   validateOrganizerResultWithRepair,
   validateOrganizerResult
 } from "../../services/runtime/src/provider-character-organization-adapter.js";
+import { logger } from "../../packages/logger/src/index.js";
+import { auxiliaryProfileId, withAuxiliaryText, type AuxiliaryMock } from "../helpers/auxiliary-text.js";
 
 const profile = characterProfileSchema.parse({
   identity: { aliases: ["The Fox"], pronouns: "she/her" },
@@ -366,12 +369,12 @@ describe("strict character profile organizer validation", () => {
     const result = organizeWorldCharacterProfileForOwner(
       { query: async () => ({ rows: [{ status: "draft", revision: 1, content }] }) } as never,
       "owner", "world", { expectedRevision: 1, character: { id: "mira", name: "Mira", characterText: "Blue coat", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } },
-      {
+      withAuxiliaryText({
         resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
         execution: { text: async () => ({ execute: async (request: { input: string }) => { requests.push(request); return { content: JSON.stringify(responses.shift()), responseId: "response", finishReason: "stop", outputLimited: false, modelInstanceId: "model", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {} }; } }) },
         prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
         promptTools: { content: () => "Organize supplied character facts." }
-      } as never
+      }) as never
     );
     if (validReplacement) {
       await expect(result).resolves.toMatchObject({ candidate: { appearance: { clothing: "Blue coat" }, story: { role: "", background: "" } } });
@@ -464,13 +467,13 @@ describe("strict character profile organizer validation", () => {
     const result = await organizeWorldCharacterProfileForOwner(
       { query: async () => ({ rows: [{ status: "draft", revision: 1, content }] }) } as never,
       "owner", "world", { expectedRevision: 1, character: { id: "mira", name: "Mira", characterText: "Mira wears a weathered blue cloak.", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } },
-      {
+      withAuxiliaryText({
         resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId, model: "model" }) },
         execution: { text: async () => ({ id: providerProfileId, name: "Native", providerRole: "text", providerType: "openrouter", model: "model", contextWindowTokens: 8192, maxOutputTokens: 1024, temperature: 0.7, requestTimeoutMs: 30_000, configuration: {}, executionRevision: "execution", authorityRevision: "authority", textSelection: { kind: "openrouter_preset", slug: "organizer" }, execute: async () => { throw new Error("legacy execute must not receive enabled native work"); } }) },
         prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
         promptTools: { content: (_snapshot: unknown, key: string) => key === "character_profile_repair" ? "Repair organizer response." : "Organize supplied character facts." },
         authoringTextPlans: { nativePresetPlansEnabled: true, preparedExecutor: { execute: executePrepared }, loadAuthority: async () => ({ id: providerProfileId, providerRole: "text", authorityRevision: "authority" }), ports: { resolvePreset: async () => getPreset(), discoverModels: async () => listModels() } }
-      } as never
+      }) as never
     );
     expect(result.candidate.appearance.clothing).toBe("weathered blue cloak");
     expect(requests).toHaveLength(2);
@@ -512,12 +515,12 @@ describe("strict character profile organizer validation", () => {
     await organizeWorldCharacterProfileForOwner(
       { query: async () => ({ rows: [{ status: "draft", revision: 1, content }] }) } as never,
       "owner", "world", { expectedRevision: 1, character: { id: "mira", name: "Mira", characterText: "Mira wears a weathered blue cloak.", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } },
-      {
+      withAuxiliaryText({
         resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
         execution: { text: async () => ({ execute: async (request: unknown) => { requests.push(request as { systemPrompt: string; input: string }); return { content: JSON.stringify(responses.shift()), responseId: "response", finishReason: "stop", outputLimited: false, modelInstanceId: "model", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {} }; } }) },
         prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
         promptTools: { content: () => "Organize supplied character facts." }
-      } as never
+      }) as never
     );
     expect(requests).toHaveLength(2);
     expect(requests[0]?.systemPrompt).toContain("character-profile-organizer-v3");
@@ -530,12 +533,12 @@ describe("strict character profile organizer validation", () => {
     await expect(organizeWorldCharacterProfileForOwner(
       { query: async () => ({ rows: [{ status: "draft", revision: 1, content }] }) } as never,
       "owner", "world", { expectedRevision: 1, character: { id: "mira", name: "Mira", characterText: "Mira wears a weathered blue cloak.", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } },
-      {
+      withAuxiliaryText({
         resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
         execution: { text: async () => ({ execute: async (request: unknown) => { requests.push(request); return { content: "not JSON", responseId: "response", finishReason: "stop", outputLimited: false, modelInstanceId: "model", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {} }; } }) },
         prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
         promptTools: { content: () => "Organize supplied character facts." }
-      } as never
+      }) as never
     )).rejects.toMatchObject({ name: "AuthoringResponseError", authoringFailure: { code: "invalid_authoring_output", stage: "organizer" } });
     expect(requests).toHaveLength(2);
   });
@@ -545,7 +548,7 @@ describe("strict character profile organizer validation", () => {
     await expect(organizeWorldCharacterProfileForOwner(
       { query: async () => ({ rows: [{ status: "draft", revision: 1, content }] }) } as never,
       "owner", "world", { expectedRevision: 1, character: { id: "mira", name: "Mira", characterText: "", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } },
-      { resolution: { resolveDirect: async () => ({ status: "unavailable" }) } } as never
+      withAuxiliaryText({ resolution: { resolveDirect: async () => ({ status: "unavailable" }) }, execution: { text: vi.fn() } }) as never
     )).rejects.toMatchObject({ name: "AuthoringResponseError", statusCode: 503, authoringFailure: { code: "authoring_provider_unavailable", stage: "organizer" } });
   });
 
@@ -554,10 +557,10 @@ describe("strict character profile organizer validation", () => {
     await expect(organizeWorldCharacterProfileForOwner(
       { query: async () => ({ rows: [{ status: "draft", revision: 1, content }] }) } as never,
       "owner", "world", { expectedRevision: 1, character: { id: "mira", name: "Mira", characterText: "", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } },
-      {
+      withAuxiliaryText({
         resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "missing", model: "model" }) },
         execution: { text: async () => { throw Object.assign(new Error("missing"), { statusCode: 404 }); } }
-      } as never
+      }) as never
     )).rejects.toMatchObject({ name: "AuthoringResponseError", statusCode: 503, authoringFailure: { code: "authoring_provider_unavailable", stage: "organizer" } });
   });
 
@@ -571,12 +574,12 @@ describe("strict character profile organizer validation", () => {
       const pending = organizeWorldCharacterProfileForOwner(
         { query: async () => ({ rows: [{ status: "draft", revision: 1, content }] }) } as never,
         "owner", "world", { expectedRevision: 1, character: { id: "mira", name: "Mira", characterText: "", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } },
-        {
+        withAuxiliaryText({
           resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
           execution: { text: async () => ({ execute: requests }) },
           prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
           promptTools: { content: () => "Organize supplied character facts." }
-        } as never
+        }) as never
       );
       await vi.advanceTimersByTimeAsync(999);
       expect(requests).toHaveBeenCalledTimes(1);
@@ -586,6 +589,71 @@ describe("strict character profile organizer validation", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe.each(["world", "campaign"] as const)("of a %s with an Auxiliary model (issue 487)", (place) => {
+    const character = { id: "mira", name: "Mira", characterText: "Mira wears a canary coat.", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} };
+    const found = (warning: string) => ({ candidate: { appearance: { clothing: "canary coat" } }, evidence: [{ path: "appearance.clothing", source: "legacyGuidance", quote: "canary coat" }], unassignedText: [], conflicts: [], warnings: [warning] });
+    const nothing = (warning: string) => ({ ...found(warning), candidate: {}, evidence: [] });
+    const result = (content: unknown) => ({ content: typeof content === "string" ? content : JSON.stringify(content), responseId: "response", finishReason: "stop", outputLimited: false, modelInstanceId: "model", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {} });
+    const reply = (content: unknown) => vi.fn(async (_request: { systemPrompt: string; input: string }) => result(content));
+    const row = { status: "draft", revision: 1, content: worldContentSchema.parse({ world: { title: "Organizer world" } }), character_profile_revision: 1, text_provider_profile_id: "campaign-text",
+      turn_control_style: "action_only", world_id: "world", world_content: { world: { title: "Organizer world" } }, rpg_stats: [], default_triggers: [], trackers: [] };
+    function organize(story: unknown, auxiliary: AuxiliaryMock | null, status = "resolved", choice = "default") {
+      const resolveDirect = vi.fn(async (_request: unknown) => ({ status, providerProfileId: "provider", model: "model" }));
+      const providers = withAuxiliaryText({ resolution: { resolveDirect }, execution: { text: async () => ({ execute: story }) },
+        prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) }, promptTools: { content: () => "Organize supplied character facts." } }, () => auxiliary, () => choice);
+      const chosen = vi.spyOn(providers, "resolveAuxiliaryText"), pool = { query: async () => ({ rows: [row] }) }, request = { expectedRevision: 1, character };
+      const run = (place === "world" ? organizeWorldCharacterProfileForOwner : organizeCampaignCharacterProfileForOwner)(pool as never, "owner", place, request as never, providers as never);
+      return Object.assign(run, { chosen, resolveDirect });
+    }
+    let warn: { mock: { calls: unknown[][] }; mockRestore(): void; mockClear(): void };
+    beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
+    afterEach(() => { warn.mockRestore(); });
+
+    it("asks the Auxiliary model that belongs to it, and not the story model", async () => {
+      const story = vi.fn(), execute = reply(found("Auxiliary")), run = organize(story, { execute });
+      expect((await run).warnings).toEqual(["Auxiliary"]); expect(execute).toHaveBeenCalledTimes(1); expect(story).not.toHaveBeenCalled(); expect(warn.mock.calls).toEqual([]);
+      // Only a campaign can choose for itself.
+      expect(run.chosen.mock.calls).toEqual([[place === "world" ? { ownerUserId: "owner" } : { ownerUserId: "owner", campaignId: "campaign", storyProviderProfileId: "campaign-text" }]]);
+    });
+
+    it("sends the same request as before to the same model without an Auxiliary model", async () => {
+      const alone = reply(found("Story")), run = organize(alone, null); expect((await run).warnings).toEqual(["Story"]);
+      const sources = characterProfileOrganizerSources(character as never, row.content);
+      const request = { systemPrompt: characterProfileOrganizerPrompt("Organize supplied character facts."), input: JSON.stringify(characterProfileOrganizerInput("Mira", sources)), responseFormatFallback: "forbid" };
+      expect(alone.mock.calls).toEqual([[request]]); expect(warn.mock.calls).toEqual([]);
+      expect(run.resolveDirect.mock.calls).toEqual([[{ ownerUserId: "owner", providerRole: "text", ...(place === "world" ? {} : { selectedProviderProfileId: "campaign-text" }) }]]);
+      const unusable = reply(found("Story")); await organize(unusable, new Error("Select a model.")); expect(unusable.mock.calls).toEqual([[request]]);
+      const second = reply(found("Story")); await organize(second, { execute: vi.fn().mockRejectedValue(new Error("down")) }); expect(second.mock.calls).toEqual([[request]]);
+    });
+
+    it("asks the story model once after a failed, a broken, an empty or an oversized try", async () => {
+      for (const [reason, asked, execute, limits] of [
+        ["provider_failed", 1, vi.fn().mockRejectedValue(new Error("private canary")), {}],
+        ["invalid_output", 2, reply("I cannot help with the private canary."), {}],
+        ["invalid_output", 2, reply({ ...found("Auxiliary"), evidence: [] }), {}],
+        ["invalid_output", 1, reply(nothing("Auxiliary")), {}],
+        ["too_large", 0, reply(found("Auxiliary")), { contextWindowTokens: 1500 }]
+      ] as const) {
+        const story = reply(found("Story")); warn.mockClear();
+        expect((await organize(story, { execute, ...limits })).warnings).toEqual(["Story"]); expect(execute).toHaveBeenCalledTimes(asked); expect(story).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls).toEqual([[{ event: "auxiliary_model_fallback", task: "character_organization", ...(place === "world" ? {} : { campaignId: "campaign" }), source: "default_auxiliary", reason,
+          providerProfileId: auxiliaryProfileId, storyProviderProfileId: "provider" }]]);
+      }
+    });
+
+    it("follows the choice of the campaign, which a world does not have", async () => {
+      const story = reply(found("Story")), execute = reply(found("Auxiliary"));
+      expect((await organize(story, { execute }, "resolved", "story")).warnings).toEqual([place === "world" ? "Auxiliary" : "Story"]); expect(execute).toHaveBeenCalledTimes(place === "world" ? 1 : 0);
+    });
+
+    it("shows an empty result only from the story model, and works without one", async () => {
+      expect(await organize(reply(nothing("Story")), { execute: reply(nothing("Auxiliary")) })).toMatchObject({ evidence: [], warnings: ["Story"] });
+      expect((await organize(vi.fn(), { execute: reply(found("Auxiliary")) }, "unavailable")).warnings).toEqual(["Auxiliary"]);
+      await expect(organize(vi.fn(), null, "unavailable")).rejects.toMatchObject({ statusCode: 503, authoringFailure: { code: "authoring_provider_unavailable" } });
+      await expect(organize(reply("no"), { execute: vi.fn().mockRejectedValue(new Error("down")) })).rejects.toMatchObject({ authoringFailure: { code: "invalid_authoring_output", stage: "organizer" } });
+    });
   });
 
   it("supplies the failed evidence and original result to a bounded repair prompt", () => {

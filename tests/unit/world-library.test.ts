@@ -41,6 +41,7 @@ import {
   normalizeRawWorldJson,
   worldGenerationInputMetadata
 } from "../../services/runtime/src/provider-world-generation-adapter.js";
+import { withAuxiliaryText } from "../helpers/auxiliary-text.js";
 
 describe("World Library contracts", () => {
   it("normalizes new, incomplete drafts without requiring a playable character", () => {
@@ -312,12 +313,12 @@ describe("playable character generation", () => {
       modelInstanceId: "model", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {}
     };
     const outcomes = [incomplete, complete];
-    const testProviders = {
+    const testProviders = withAuxiliaryText({
       resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
       execution: { text: async () => ({ execute: async (request: unknown) => { requests.push(request as { systemPrompt: string }); return outcomes.shift()!; } }) },
       prompts: { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: {} }) },
       promptTools: { content: () => "Custom character guidance." }
-    } as unknown as WorldGenerationProviderCollaborators;
+    }) as unknown as WorldGenerationProviderCollaborators;
     await generatePlayableCharacterPreviewForOwner(
       {} as never, "server-owner", { content, prompt: "Create a guide." },
       testProviders,
@@ -424,7 +425,7 @@ describe("playable character preview progress", () => {
   });
 
   function providers(execute: () => Promise<unknown>): WorldGenerationProviderCollaborators {
-    return {
+    return withAuxiliaryText({
       resolution: { resolveDirect: async () => ({
         status: "resolved",
         requestedRole: "text",
@@ -439,7 +440,7 @@ describe("playable character preview progress", () => {
         content: (_snapshot: unknown, key: keyof typeof PROMPT_TEMPLATE_CATALOG) =>
           PROMPT_TEMPLATE_CATALOG[key].defaultContent
       }
-    } as unknown as WorldGenerationProviderCollaborators;
+    }) as unknown as WorldGenerationProviderCollaborators;
   }
 
   it("records owner-scoped preparing, generating, validating, and completed progress", async () => {

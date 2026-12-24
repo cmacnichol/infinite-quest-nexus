@@ -22,6 +22,8 @@ import {
   type PreparedAuthoringResponseContractExecution,
   type PreparedAuthoringTextExecutor
 } from "./authoring-text-execution-preparation.js";
+import { fitsTextExecution, UnusableAnswerError } from "./auxiliary-text.js";
+import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
 
 export type ImageProviderAdapterDependencies = Readonly<{
   loadImageExecution(
@@ -72,13 +74,18 @@ function sanitizedProviderMetadata(
   return sanitize(metadata ?? {}) as Readonly<Record<string, unknown>>;
 }
 
+/** An answer that is no picture prompt. The message is saved with the job. */
+export class UnusableIllustrationPromptError extends UnusableAnswerError {
+  constructor(message: string) { super([message]); this.message = message; }
+}
+
 function assertIllustrationPromptEnvelope(content: string): void {
   let value: unknown;
-  try { value = JSON.parse(content); } catch { throw new Error("Prompt refinement did not return the required JSON envelope."); }
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Prompt refinement did not return the required JSON envelope.");
+  try { value = JSON.parse(content); } catch { throw new UnusableIllustrationPromptError("Prompt refinement did not return the required JSON envelope."); }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new UnusableIllustrationPromptError("Prompt refinement did not return the required JSON envelope.");
   const record = value as Record<string, unknown>;
   if (typeof record.image_prompt !== "string" || Object.keys(record).some((key) => key !== "image_prompt" && key !== "characters")) {
-    throw new Error("Prompt refinement did not return the required image_prompt envelope.");
+    throw new UnusableIllustrationPromptError("Prompt refinement did not return the required image_prompt envelope.");
   }
 }
 
@@ -260,7 +267,9 @@ export function createIllustrationPromptRefinementAdapter(
             promptJobId: request.promptJobId,
             claimAttempt: request.claimAttempt,
             leaseOwner: request.leaseOwner,
-            operation: "initial" as const
+            operation: "initial" as const,
+            // The job names the story model, so a request of the other one says whose cost it is.
+            ...(request.auxiliary ? { providerProfileId: request.providerProfileId } : {})
           }
           : request.requestScopeId
             ? {
@@ -334,7 +343,13 @@ export function createIllustrationPromptRefinementAdapter(
             request.ownerUserId,
             request.providerProfileId,
             request.model,
-          ).then((provider) => provider.execute(providerRequest));
+          ).then((provider) => {
+            // Another model can write it, so a request that is too large for the Auxiliary model is not sent.
+            if (request.auxiliary && !fitsTextExecution(provider, { ...providerRequest, maxOutputTokens: provider.maxOutputTokens })) {
+              throw new ContextBudgetError("context_budget_exceeded", 0, provider.contextWindowTokens);
+            }
+            return provider.execute(providerRequest);
+          });
         await dependencies.recordProviderHealth(
           pool,
           request.ownerUserId,

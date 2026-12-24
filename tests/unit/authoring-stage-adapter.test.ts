@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "../../packages/logger/src/index.js";
 import { completeProfile } from "../helpers/complete-profile.js";
 import { createHash } from "node:crypto";
 import { buildSourceExtractionPrompt, buildSourceWorldPrompt, CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION, WORLD_AUTHORING_PROMPT_PROTOCOL_VERSION } from "../../packages/domain/src/authoring-prompts.js";
@@ -15,7 +16,7 @@ import { createAuthoringExecutionSnapshot, createRuntimeAuthoringStageDispatcher
 import { prepareAuthoringResponseContractExecution, prepareAuthoringTextExecution, prepareDirectAuthoringTextExecution, serializePreparedAuthoringRequest } from "../../services/runtime/src/authoring-text-execution-preparation.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
-import type { ProviderResult } from "../../packages/story-engine/src/providers.js";
+import { ProviderHttpError, type ProviderResult } from "../../packages/story-engine/src/providers.js";
 import { PreparedRouteTerminalError, type PresetRouteFailureReason } from "../../packages/story-engine/src/preset-route-execution.js";
 import { expandWorldCharacterSeed, generateStandalonePlayableCharacter, generateWorldOutline } from "../../services/runtime/src/provider-world-generation-adapter.js";
 import { createSourceAuthoringAdapter } from "../../services/runtime/src/source-authoring-adapter.js";
@@ -566,6 +567,80 @@ describe("executeAuthoringStage", () => {
     expect(execute).toHaveBeenCalledTimes(2);
     expect((execute.mock.calls[0]![0] as { systemPrompt: string }).systemPrompt).toContain("Fill every profile field");
     expect(output).toMatchObject({ kind: "character", character: { id: "imported", name: "Mira Vale", rpgStats: imported.rpgStats, defaultTriggers: imported.defaultTriggers, profile: { story: { goals: "Find the vanished gate." } } } });
+  });
+
+  describe("with an Auxiliary model (issue 487)", () => {
+    const auxiliaryId = "00000000-0000-4000-8000-0000000000aa", auxiliaryModel = { ...descriptor, id: auxiliaryId, model: "auxiliary-pinned" };
+    const prompts = { character_generation: "Return complete character JSON." }, { protocols } = snapshot;
+    const written = (by: string, eyes = "Grey") => { const value = characterContent(); return { ...value, profile: { ...value.profile, story: { ...value.profile.story, background: by }, appearance: { ...value.profile.appearance, eyes } } }; };
+    const reply = (value: unknown) => vi.fn(async (_request: unknown) => providerResult(JSON.stringify(value)));
+    const stored = createAuthoringExecutionSnapshot(descriptor, prompts, protocols, sha256);
+    /** A job that stored both models. `drift` changes a profile after that. */
+    function job(story: unknown, auxiliary: unknown, options: { limits?: object; drift?: object; currentClaim?: () => Promise<boolean> } = {}) {
+      const model = { ...auxiliaryModel, ...options.limits };
+      const text = vi.fn(async (_scope: unknown, profileId: string, role: string) => role === "auxiliary" ? { ...model, ...options.drift, execute: auxiliary } : { ...descriptor, id: profileId, execute: story });
+      const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text } as never, sha256 });
+      const stage = runtimeStage({ snapshot: { ...stored, auxiliary: { source: "default_auxiliary", snapshot: createAuthoringExecutionSnapshot(model, prompts, protocols, sha256) } }, ...(options.currentClaim ? { currentClaim: options.currentClaim } : {}) });
+      return Object.assign(dispatch(stage).then((output) => (output as { character: any }).character), { text });
+    }
+    let warn: { mock: { calls: unknown[][] }; mockRestore(): void; mockClear(): void };
+    beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
+    afterEach(() => { warn.mockRestore(); });
+
+    it("asks the stored Auxiliary model, and not the story model", async () => {
+      const story = vi.fn(), execute = reply(written("Auxiliary")), running = job(story, execute);
+      expect(await running).toMatchObject({ id: "durable-character", profile: { story: { background: "Auxiliary" } } }); expect(execute).toHaveBeenCalledTimes(1); expect(story).not.toHaveBeenCalled();
+      expect(running.text.mock.calls).toEqual([[{ ownerUserId: "owner-1" }, auxiliaryId, "auxiliary", "auxiliary-pinned", 8192]]); expect(warn.mock.calls).toEqual([]);
+    });
+
+    it("gives the story model the request of a job without an Auxiliary model, once, when the other one cannot do it", async () => {
+      const alone = reply(written("Story")); await createRuntimeAuthoringStageDispatcher({ execution: { text: async () => ({ ...descriptor, execute: alone }) } as never, sha256 })(runtimeStage({ snapshot: stored }));
+      for (const [reason, asked, execute, options] of [
+        ["provider_failed", 1, vi.fn().mockRejectedValue(new Error("private canary")), {}],
+        ["invalid_output", 2, vi.fn(async () => providerResult("I cannot help with the private canary.")), {}],
+        ["invalid_output", 2, reply(written("Auxiliary", "")), {}],
+        ["too_large", 0, reply(written("Auxiliary")), { limits: { contextWindowTokens: 1200 } }],
+        // A profile that changed or went away after the job was stored is not asked with other settings.
+        ["provider_failed", 0, reply(written("Auxiliary")), { drift: { temperature: 0.1 } }]
+      ] as const) {
+        const story = reply(written("Story")); warn.mockClear();
+        expect(await job(story, execute, options)).toMatchObject({ profile: { story: { background: "Story" } } }); expect(execute).toHaveBeenCalledTimes(asked); expect(JSON.stringify(story.mock.calls)).toBe(JSON.stringify(alone.mock.calls));
+        expect(warn.mock.calls).toEqual([[{ event: "auxiliary_model_fallback", task: "world_character", jobId: "job-1", source: "default_auxiliary", reason, providerProfileId: auxiliaryId, storyProviderProfileId: "text-1" }]]);
+      }
+    });
+
+    it("returns an incomplete character only from the story model, and the story model's error", async () => {
+      expect(await job(reply(written("Story", "")), reply(written("Auxiliary", "")))).toMatchObject({ profile: { story: { background: "Story" }, appearance: { eyes: "" } } });
+      await expect(job(vi.fn().mockRejectedValue(new ProviderHttpError(400, null, "PRIVATE")), vi.fn(async () => providerResult("no")))).rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_rejected", stage: "character" } });
+    });
+
+    it.each(["before the answer", "after a failure"])("asks nobody else when the job is lost %s", async (moment) => {
+      let current = true; const story = vi.fn();
+      const execute = vi.fn(async () => { current = false; if (moment === "after a failure") throw new Error("down"); return providerResult(JSON.stringify(written("Auxiliary"))); });
+      await expect(job(story, execute, { currentClaim: async () => current })).rejects.toBeInstanceOf(Error);
+      expect(execute).toHaveBeenCalledTimes(1); expect(story).not.toHaveBeenCalled(); expect(warn.mock.calls).toEqual([]);
+    });
+
+    it("reserves each prepared request for the model it goes to", async () => {
+      const route = (id: string, slug: string) => ({ ...descriptor, id, model: slug, name: slug, providerRole: "text" as const, providerType: "openrouter" as const, endpointIdentity: "endpoint", executionRevision: "execution", authorityRevision: "authority-" + slug,
+        textSelection: { kind: "openrouter_preset" as const, slug }, execute: async () => { throw new Error("legacy execute must not run"); } });
+      const story = route("00000000-0000-4000-8000-0000000000bb", "story"), auxiliary = route(auxiliaryId, "auxiliary");
+      const freeze = async (execution: typeof story) => createAuthoringExecutionSnapshot(execution, prompts, protocols, sha256, await prepareAuthoringResponseContractExecution({ ownerUserId: "owner-1", execution,
+        operationPrompts: { standaloneCharacter: "Create the character.", standaloneCharacterRepair: "Repair the character." }, ports: {
+          resolvePreset: async ({ slug }) => ({ slug, name: slug, versionId: "v1", version: 1, configHash: "a".repeat(64), config: { models: [slug] }, systemPrompt: "Preset." }),
+          discoverModels: async () => [{ id: execution.model, contextWindowTokens: 8192, maxOutputTokens: 1024 }] } }));
+      const asked: Array<{ providerProfileId: string; logicalReservation: object; preparedRequest: { body: string } }> = [];
+      const text = vi.fn(async (_scope: unknown, id: string, _role: string) => id === auxiliaryId ? auxiliary : story);
+      const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text } as never, sha256, preparedExecutor: { execute: async (request: any) => { asked.push(request); return providerResult(request.providerProfileId === auxiliaryId ? "no" : JSON.stringify(written("Story"))); } } });
+      const snapshot = await freeze(story), both = { ...snapshot, auxiliary: { source: "default_auxiliary" as const, snapshot: await freeze(auxiliary) } };
+      expect(await dispatch(runtimeStage({ snapshot: both as never }))).toMatchObject({ character: { profile: { story: { background: "Story" } } } });
+      const claimed = { kind: "authoring", ownerUserId: "owner-1", jobId: "job-1", stageId: "stage-1", jobGeneration: 0, stageGeneration: 1, leaseToken: "lease-1" };
+      expect(asked.map((request) => [request.providerProfileId, request.logicalReservation, JSON.parse(request.preparedRequest.body).model])).toEqual([
+        [auxiliaryId, { ...claimed, operation: "initial", providerProfileId: auxiliaryId }, "auxiliary"], [auxiliaryId, { ...claimed, operation: "repair", providerProfileId: auxiliaryId }, "auxiliary"], [story.id, { ...claimed, operation: "initial" }, "story"]]);
+      expect(text.mock.calls.map(([, id, role]) => [id, role])).toEqual([[auxiliaryId, "auxiliary"], [auxiliaryId, "auxiliary"], [story.id, "text"]]);
+      // Without the Auxiliary model, the story model gets the same request and reservation.
+      const last = asked.at(-1)!; asked.length = 0; await dispatch(runtimeStage({ snapshot: snapshot as never })); expect(JSON.stringify(asked)).toBe(JSON.stringify([last]));
+    });
   });
 
   it("reuses the pinned effective context cap when loading a provider for a resumed stage", async () => {

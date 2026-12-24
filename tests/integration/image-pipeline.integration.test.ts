@@ -2800,6 +2800,110 @@ integration("independent illustration pipeline", () => {
     }
   });
 
+  it("prepares both models with a queued prompt, and charges each request to the model that was asked", async () => {
+    const imported = await campaign();
+    const ownerUserId = await initialOwnerId(pool);
+    const preset = async (providerRole: "text" | "auxiliary", slug: string) => (await createProvider(pool, {
+      name: `Prepared ${slug} ${crypto.randomUUID()}`, providerType: "openrouter", providerRole, baseUrl,
+      defaultModel: `@preset/${slug}`, textSelection: { kind: "openrouter_preset", slug },
+      contextWindowTokens: 8192, maxOutputTokens: 1024, temperature: 0.63,
+      enabled: true, isDefault: providerRole === "auxiliary", configuration: { textResponseFormatPolicy: "legacy" }, apiKey: "test"
+    }, credentialSecret)).id;
+    const storyId = await preset("text", "composed-illustration"), auxiliaryId = await preset("auxiliary", "streaming-illustration");
+    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [imported.campaignId, storyId]);
+    await setIllustrationConfig(pool, imported.campaignId, illustrationConfigSchema.parse({
+      sourcePolicy: "library_only", providerProfileId: imageProviderId, model: "synthetic-image-model",
+      segmentPromptMode: "ai_refined", segmentWordCount: 100, imagesPerSegment: 1, maxAttempts: 5
+    }));
+    const turnId = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number DESC LIMIT 1", [imported.campaignId])).rows[0]!.id;
+    await pool.query("UPDATE turns SET narration=repeat('Mira follows the lantern-lit road through the fog toward the observatory. ', 24) WHERE id=$1", [turnId]);
+    const graph = createWorkerProviderApplicationComposition(pool, {
+      credentialSecret, transport: currentIntegrationProviderTransport(), nativeTextExecutionPlanAdmission: true
+    });
+    const ports = createIllustrationWorkerPorts(pool, graph.illustration);
+    const run = () => runNativeIllustrationPromptJob(pool, "auxiliary-prepared-worker", 30, ports.promptRefinement, ports.costs, graph.illustration);
+    async function queueOne() {
+      const { setId } = await generateNativeIllustrationSegments(pool, turnId, { mode: "rebuild" }, graph.illustration);
+      const jobs = (await pool.query<{ id: string }>(
+        "SELECT jobs.id FROM illustration_prompt_jobs jobs JOIN turn_illustration_segments segments ON segments.id=jobs.segment_id WHERE segments.illustration_set_id=$1 ORDER BY segments.ordinal", [setId])).rows;
+      await makeOnlyPromptClaimable(pool, jobs[0]!.id);
+      return jobs[0]!.id;
+    }
+    const job = async (id: string) => (await pool.query("SELECT * FROM illustration_prompt_jobs WHERE id=$1", [id])).rows[0];
+    const prompts = (from: number) => nativeRefinementRequestBodies.slice(from).map((body) => /PRIVATE_([A-Z]+)_ILLUSTRATION_PROMPT/u.exec(body)?.[1]);
+    nativeRefinementReportedCost = 0.0064;
+    try {
+      const first = await queueOne(), wireStart = nativeRefinementRequestBodies.length;
+      await expect(job(first)).resolves.toMatchObject({
+        provider_profile_id: storyId, text_execution_snapshot: { version: 3, state: "prepared", routeBasis: { credentialReference: storyId } },
+        auxiliary_provider_profile_id: auxiliaryId, auxiliary_text_execution_snapshot: { version: 3, state: "prepared", routeBasis: { credentialReference: auxiliaryId } }, prompt_model_role: "auxiliary"
+      });
+      // Settings that change after the job was queued are not for this picture.
+      await pool.query("UPDATE provider_profiles SET max_output_tokens=512,temperature=0.9 WHERE id=ANY($1::uuid[])", [[storyId, auxiliaryId]]);
+      nativeRefinementReturnedModel = "unexpected-refinement-model";
+      await expect(run()).resolves.toBe(true);
+      await expect(job(first)).resolves.toMatchObject({ status: "recoverable", prompt_model_role: "story", max_attempts: 2 });
+      nativeRefinementReturnedModel = null;
+      await expect(run()).resolves.toBe(true);
+      await expect(job(first)).resolves.toMatchObject({ status: "completed", prompt_model_role: "story" });
+      expect(prompts(wireStart)).toEqual(["STREAMING", "COMPOSED"]);
+      const attempts = (await pool.query("SELECT outcome,logical_reservation FROM prepared_text_physical_attempts WHERE logical_reservation->>'promptJobId'=$1 ORDER BY dispatched_at", [first])).rows;
+      const reservation = { kind: "illustration", ownerUserId, promptJobId: first, leaseOwner: "auxiliary-prepared-worker", operation: "initial" };
+      expect(attempts).toEqual([
+        { outcome: "failed", logical_reservation: { ...reservation, claimAttempt: 1, providerProfileId: auxiliaryId } },
+        { outcome: "succeeded", logical_reservation: { ...reservation, claimAttempt: 2 } }]);
+      const charged = async () => (await pool.query("SELECT provider_profile_id,category,operation,amount::text FROM provider_cost_events WHERE campaign_id=$1 ORDER BY occurred_at,id", [imported.campaignId])).rows;
+      const cost = (provider_profile_id: string) => ({ provider_profile_id, category: "image", operation: "illustration_prompt_refinement", amount: "0.0064" });
+      expect(await charged()).toEqual([cost(auxiliaryId), cost(storyId)]);
+
+      const second = await queueOne(), secondStart = nativeRefinementRequestBodies.length;
+      await expect(run()).resolves.toBe(true);
+      await expect(job(second)).resolves.toMatchObject({ status: "completed", attempts: 1, prompt_model_role: "auxiliary" });
+      expect(prompts(secondStart)).toEqual(["STREAMING"]);
+      expect(await charged()).toEqual([cost(auxiliaryId), cost(storyId), cost(auxiliaryId)]);
+      // The attempts alone say the same, also when the story profile of the job is gone.
+      await pool.query("DELETE FROM provider_cost_events WHERE campaign_id=$1", [imported.campaignId]);
+      await pool.query("UPDATE illustration_prompt_jobs SET provider_profile_id=NULL WHERE id=$1", [second]);
+      await expect(getCampaignCostSummary(pool, imported.campaignId)).resolves.toMatchObject({ totals: [{ amount: "0.0192", byCategory: { image: "0.0192" } }] });
+
+      // An Auxiliary model whose access was withdrawn is not asked with the old one.
+      const third = await queueOne(), thirdStart = nativeRefinementRequestBodies.length;
+      await pool.query("UPDATE provider_profiles SET enabled=false,is_default=false WHERE id=$1", [auxiliaryId]);
+      await run(); await run();
+      await expect(job(third)).resolves.toMatchObject({ status: "completed", attempts: 2, prompt_model_role: "story" });
+      expect(prompts(thirdStart)).toEqual(["COMPOSED"]);
+
+      // Without an Auxiliary model the job has the story model only.
+      const fourth = await queueOne();
+      await expect(job(fourth)).resolves.toMatchObject({ provider_profile_id: storyId, max_attempts: 5, auxiliary_source: null, auxiliary_text_execution_snapshot: null, prompt_model_role: null });
+      await run();
+      expect((await pool.query("SELECT logical_reservation FROM prepared_text_physical_attempts WHERE logical_reservation->>'promptJobId'=$1", [fourth])).rows)
+        .toEqual([{ logical_reservation: { ...reservation, promptJobId: fourth, claimAttempt: 1 } }]);
+
+      // A route that cannot be prepared leaves the work to the other model.
+      const usePreset = (id: string, slug: string) => pool.query("UPDATE provider_profiles SET enabled=true,default_model='@preset/'||$2::text,text_selection=jsonb_build_object('kind','openrouter_preset','slug',$2::text) WHERE id=$1", [id, slug]);
+      await usePreset(auxiliaryId, "absent-illustration");
+      const fifth = await queueOne();
+      await expect(job(fifth)).resolves.toMatchObject({ text_execution_snapshot: { state: "prepared" }, auxiliary_source: null, prompt_model_role: null });
+      await usePreset(auxiliaryId, "streaming-illustration"); await usePreset(storyId, "absent-illustration");
+      const unavailable = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
+      for (const [returnedModel, status] of [[null, "completed"], ["unexpected-refinement-model", "fallback"]] as const) {
+        const sixth = await queueOne(), sixthStart = nativeRefinementRequestBodies.length;
+        await expect(job(sixth)).resolves.toMatchObject({ text_execution_snapshot: unavailable, auxiliary_text_execution_snapshot: { state: "prepared" }, prompt_model_role: "auxiliary" });
+        nativeRefinementReturnedModel = returnedModel;
+        await run(); await run();
+        nativeRefinementReturnedModel = null;
+        expect(prompts(sixthStart)).toEqual(["STREAMING"]);
+        await expect(job(sixth)).resolves.toMatchObject({ status });
+      }
+    } finally {
+      nativeRefinementReportedCost = null;
+      nativeRefinementReturnedModel = null;
+      await pool.query("UPDATE provider_profiles SET enabled=false,is_default=false WHERE id=$1", [auxiliaryId]);
+      await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE campaign_id=$1 AND status IN ('queued','refining','recoverable')", [imported.campaignId]);
+    }
+  });
+
   it("writes one description again through the prepared executor, without a prompt job, and charges the campaign for a picture", async () => {
     const imported = await campaign();
     const ownerUserId = await initialOwnerId(pool);
@@ -2872,7 +2976,7 @@ integration("independent illustration pipeline", () => {
     const graph = createWorkerProviderApplicationComposition(pool, {
       credentialSecret, transport: currentIntegrationProviderTransport(), nativeTextExecutionPlanAdmission: true
     });
-    const snapshot = await prepareCampaignIllustrationTextExecution(pool, ownerUserId, imported.campaignId, graph.illustration);
+    const { textExecutionSnapshot: snapshot } = await prepareCampaignIllustrationTextExecution(pool, ownerUserId, imported.campaignId, graph.illustration);
     expect(snapshot).toMatchObject({ version: 3, state: "prepared", routeBasis: {
       selection: { kind: "openrouter_preset", slug: "advanced-illustration" },
       candidates: [expect.objectContaining({ providerPolicy: advancedIllustrationRouting })]

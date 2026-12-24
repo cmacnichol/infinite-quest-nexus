@@ -131,7 +131,7 @@ You cannot save character changes while a story turn is being written or is wait
 
 ### Organize the Starting Character
 
-**Organize with AI** is on the Starting Character's page. It asks the campaign's text model to sort the character's existing notes and details into the right fields. Review each proposal beside the existing value, untick any you do not want, and choose **Apply selected**. This saves the ticked proposals at once. **Cancel** changes nothing.
+**Organize with AI** is on the Starting Character's page. It asks the campaign's [Auxiliary model](../nexus-guide/providers/auxiliary.md) or, without one, its story model to sort the character's existing notes and details into the right fields. Review each proposal beside the existing value, untick any you do not want, and choose **Apply selected**. This saves the ticked proposals at once. **Cancel** changes nothing.
 
 ## Flesh out a character
 

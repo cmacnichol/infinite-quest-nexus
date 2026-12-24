@@ -20,6 +20,8 @@ import { validateCharacterProfileFiction } from "../../../packages/domain/src/au
 import { projectAuthoringIssues } from "../../../packages/domain/src/authoring-output.js";
 import { AuthoringResponseError, runAuthoringResponse } from "./authoring-response-adapter.js";
 import { prepareDirectAuthoringTextExecution } from "./authoring-text-execution-preparation.js";
+import { assertFitsAuxiliary, runWithAuxiliary, type AuxiliaryTextSource } from "./auxiliary-text.js";
+import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 
 export const CHARACTER_PROFILE_ORGANIZER_PROTOCOL_VERSION = CHARACTER_PROFILE_ORGANIZER_PROMPT_PROTOCOL_VERSION;
 
@@ -298,25 +300,31 @@ async function organize(
   character: CharacterProfileOrganizationRequest["character"],
   providers: CharacterOrganizationProviderCollaborators,
   worldId: string,
-  campaignTextProviderId: string | null = null
+  campaign?: Readonly<{ campaignId: string; textProviderProfileId: string | null }>
 ) {
-  const resolution = await providers.resolution.resolveDirect({
-    ownerUserId,
-    providerRole: "text",
-    ...(campaignTextProviderId === null ? {} : { selectedProviderProfileId: campaignTextProviderId }),
+  const { auxiliary, story } = await providers.resolveAuxiliaryText({ ownerUserId,
+    ...(campaign ? { campaignId: campaign.campaignId, storyProviderProfileId: campaign.textProviderProfileId } : {}) });
+  return runWithAuxiliary({
+    resolved: { auxiliary, story: () => story().catch((error: unknown) => {
+      if ((error as { statusCode?: unknown })?.statusCode === 404) throw organizerProviderUnavailable();
+      throw error;
+    }) },
+    run: (execution, source) => organizeWith(ownerUserId, content, character, providers, worldId, execution, source),
+    unconfigured: organizerProviderUnavailable,
+    context: { task: "character_organization", ...(campaign ? { campaignId: campaign.campaignId } : {}) }
   });
-  if (resolution.status !== "resolved") {
-    throw organizerProviderUnavailable();
-  }
-  let provider;
-  try {
-    provider = await providers.execution.text(
-      { ownerUserId }, resolution.providerProfileId, "text", resolution.model,
-    );
-  } catch (error) {
-    if ((error as { statusCode?: unknown })?.statusCode === 404) throw organizerProviderUnavailable();
-    throw error;
-  }
+}
+
+/** The whole process on one model: its prompts, the request and one repair. */
+async function organizeWith(
+  ownerUserId: string,
+  content: WorldContent,
+  character: CharacterProfileOrganizationRequest["character"],
+  providers: CharacterOrganizationProviderCollaborators,
+  worldId: string,
+  provider: RuntimeTextExecution,
+  source: AuxiliaryTextSource
+) {
   const promptSnapshot = (await providers.prompts.loadCharacterOrganizationPromptSnapshot({
     ownerUserId,
     worldId,
@@ -334,7 +342,9 @@ async function organize(
     operationPrompts: { organizer: organizerPrompt, organizerRepair: organizerRepairPrompt }
   });
   const sources = characterProfileOrganizerSources(character, content);
-  return runAuthoringResponse({
+  if (source !== "story") assertFitsAuxiliary(provider, { systemPrompt: organizerPrompt, input: JSON.stringify(characterProfileOrganizerInput(character.name, sources)),
+    maxOutputTokens: provider.maxOutputTokens }, preparedExecution !== null);
+  const organized = await runAuthoringResponse({
     stage: "organizer",
     delay: providerRetryDelay,
     request: async (attempt) => {
@@ -352,6 +362,9 @@ async function organize(
     parse: (content) => validateOrganizerResult(extractJsonObject(content), sources),
     transportRetryOwner: preparedExecution ? "prepared_executor" : "outer"
   });
+  // Every filled field has evidence, so this answer organized nothing. The page can show it, after the story model had a chance.
+  if (source !== "story" && !organized.evidence.length) throw new AuthoringResponseError({ code: "invalid_authoring_output", stage: "organizer", retryable: true, issues: [] });
+  return organized;
 }
 
 export async function organizeWorldCharacterProfileForOwner(
@@ -432,6 +445,6 @@ export async function organizeCampaignCharacterProfileForOwner(
     }),
     providers,
     row.world_id,
-    row.text_provider_profile_id
+    { campaignId, textProviderProfileId: row.text_provider_profile_id }
   );
 }

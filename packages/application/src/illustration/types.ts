@@ -299,6 +299,8 @@ export type ProvisionalIllustrationSegmentRequest = Readonly<{
   visualReference?: string;
   /** Private preflight evidence supplied by the streaming executor. */
   textExecutionSnapshot?: unknown;
+  /** The Auxiliary model that this generation froze for its pictures, when there is one. */
+  auxiliaryText?: unknown;
 }>;
 
 export type PromoteProvisionalIllustrationRequest = Readonly<{
@@ -307,6 +309,7 @@ export type PromoteProvisionalIllustrationRequest = Readonly<{
   visualReference?: string;
   /** Private preflight evidence for final segments absent from the stream. */
   textExecutionSnapshot?: unknown;
+  auxiliaryText?: unknown;
 }>;
 
 export type IllustrationWorkerRequest = Readonly<{
@@ -426,6 +429,8 @@ export type IllustrationPromptRefinementRequest = IllustrationSegmentExecutionSc
   requestScopeId?: string;
   providerProfileId: string;
   model: string;
+  /** The Auxiliary model is asked. The story model can still write the prompt, so a request that is too large is not sent. */
+  auxiliary?: boolean;
   systemPrompt: string;
   fictionText: string;
   storyContext: string;

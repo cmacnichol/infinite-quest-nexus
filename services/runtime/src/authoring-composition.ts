@@ -19,6 +19,8 @@ import {
 } from "./authoring-stage-adapter.js";
 import { buildSourceExtractionPrompt, buildSourceWorldPrompt, characterAuthoringPrompt, effectiveAuthoringPrompt, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION } from "../../../packages/domain/src/authoring-prompts.js";
 import type { AuthoringSubmit } from "@infinite-quest/contracts";
+import { logger } from "../../../packages/logger/src/index.js";
+import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { SourceExtractionSplitNeededError } from "./source-authoring-adapter.js";
 import { resolveSourceAuthoringTextExecution } from "./source-authoring-budget.js";
 import { prepareAuthoringResponseContractExecution, useCompatibleCharacterJson } from "./authoring-text-execution-preparation.js";
@@ -148,30 +150,16 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
               : await options.providers.execution.text({ ownerUserId: claim.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
             const prompt = await options.providers.prompts.loadWorldGenerationPromptSnapshot({ ownerUserId: claim.ownerUserId, worldId: claim.jobId });
             const prompts = snapshotPrompts(prompt.snapshot as Record<string, unknown>, options.providers.promptTools.content as never);
-            // Historical direct-model authoring remains v1. Native preset
-            // adoption is explicit, so ordinary callers do not gain remote
-            // inventory work or a changed retry contract.
-            const planOptions = options.providers.authoringTextPlans;
-            if (options.nativePresetPlansEnabled !== true || planOptions?.nativePresetPlansEnabled !== true) {
-              return createAuthoringExecutionSnapshot(provider, prompts, input.kind === "story_source"
-                ? { ...AUTHORING_EXECUTION_PROTOCOLS, source: SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, sourceWorld: SOURCE_WORLD_PROMPT_PROTOCOL_VERSION }
-                : AUTHORING_EXECUTION_PROTOCOLS, options.sha256);
+            const story = await freeze(claim.ownerUserId, input, provider, prompts);
+            // A character is the only work here that the Auxiliary model can do. Worlds and sources stay with the story model.
+            const { auxiliary } = input.kind === "character" ? await options.providers.resolveAuxiliaryText({ ownerUserId: claim.ownerUserId }) : { auxiliary: null };
+            if (!auxiliary) return story;
+            try {
+              return { ...story, auxiliary: { source: auxiliary.source, snapshot: await freeze(claim.ownerUserId, input, auxiliary.execution, prompts) } };
+            } catch {
+              logger.warn({ event: "auxiliary_model_unavailable", source: auxiliary.source, reason: "route_not_prepared", jobId: claim.jobId, providerProfileId: auxiliary.execution.id });
+              return story;
             }
-            if (input.kind === "character" && useCompatibleCharacterJson(provider, "standalone_character", planOptions.responseFormatCapabilities)) {
-              return createAuthoringExecutionSnapshot(provider, prompts, {
-                ...AUTHORING_EXECUTION_PROTOCOLS, characterResponse: "compatible-json-v1"
-              }, options.sha256);
-            }
-            const prepared = await prepareAuthoringResponseContractExecution({
-              ownerUserId: claim.ownerUserId,
-              execution: provider,
-              operationPrompts: authoringOperationPrompts(prompts, input),
-              ports: planOptions.ports,
-              ...(planOptions.responseFormatCapabilities === undefined ? {} : { responseFormatCapabilities: planOptions.responseFormatCapabilities })
-            });
-            return createAuthoringExecutionSnapshot(provider, prompts, input.kind === "story_source"
-              ? { ...AUTHORING_EXECUTION_PROTOCOLS, source: SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, sourceWorld: SOURCE_WORLD_PROMPT_PROTOCOL_VERSION }
-              : AUTHORING_EXECUTION_PROTOCOLS, options.sha256, prepared);
           },
             dispatch: async (stage) => dispatch(stage)
           });
@@ -197,6 +185,32 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
       }
     }
   });
+  /** What a job stores of one model: its limits, the prompts, and the prepared plans of a native route. */
+  async function freeze(ownerUserId: string, input: AuthoringSubmit, provider: RuntimeTextExecution, prompts: ReturnType<typeof snapshotPrompts>) {
+    // Historical direct-model authoring remains v1. Native preset
+    // adoption is explicit, so ordinary callers do not gain remote
+    // inventory work or a changed retry contract.
+    const planOptions = options.providers.authoringTextPlans;
+    const protocols = input.kind === "story_source"
+      ? { ...AUTHORING_EXECUTION_PROTOCOLS, source: SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, sourceWorld: SOURCE_WORLD_PROMPT_PROTOCOL_VERSION }
+      : AUTHORING_EXECUTION_PROTOCOLS;
+    if (options.nativePresetPlansEnabled !== true || planOptions?.nativePresetPlansEnabled !== true) {
+      return createAuthoringExecutionSnapshot(provider, prompts, protocols, options.sha256);
+    }
+    if (input.kind === "character" && useCompatibleCharacterJson(provider, "standalone_character", planOptions.responseFormatCapabilities)) {
+      return createAuthoringExecutionSnapshot(provider, prompts, {
+        ...AUTHORING_EXECUTION_PROTOCOLS, characterResponse: "compatible-json-v1"
+      }, options.sha256);
+    }
+    const prepared = await prepareAuthoringResponseContractExecution({
+      ownerUserId,
+      execution: provider,
+      operationPrompts: authoringOperationPrompts(prompts, input),
+      ports: planOptions.ports,
+      ...(planOptions.responseFormatCapabilities === undefined ? {} : { responseFormatCapabilities: planOptions.responseFormatCapabilities })
+    });
+    return createAuthoringExecutionSnapshot(provider, prompts, protocols, options.sha256, prepared);
+  }
   return {
     runNext: (input) => options.signal?.aborted === true ? Promise.resolve(false) : application.runNext(input),
     cleanup: () => typeof repository.cleanupAuthoring === "function" ? application.cleanup() : Promise.resolve(0)
