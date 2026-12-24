@@ -275,7 +275,10 @@ export function suggest(rows: readonly SummaryRow[], turns: readonly TurnCompari
     else add("move", "as good, and faster");
   }
   // The first whole turn reads the long story and the turns after it reuse that, so one or two runs favor the split.
+  const validShare = (step: string) => { const row = idle.find((item) => item.step === step); return row ? row.valid / row.requests : 1; };
   for (const turn of turns) suggestions.push({ step: `split turn: ${turn.form}`, ...(turn.runs < 3 ? { suggestion: "look closer" as const, reason: "fewer than three answers" }
+    // The times above count only the runs that gave a valid turn, so a split that breaks turns would look good.
+    : validShare(turn.form === "follow-ups" ? TURN_WITHOUT_FOLLOW_UPS : NARRATION_ONLY) < validShare(WHOLE_TURN) - 0.1 ? { suggestion: "keep" as const, reason: "fewer valid turns" }
     : turn.differencePercent <= -5 ? { suggestion: "move" as const, reason: "faster; check the facts in the notes too" } : { suggestion: "keep" as const, reason: "not clearly faster" }) });
   return suggestions;
 }

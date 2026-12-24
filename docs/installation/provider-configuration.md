@@ -310,7 +310,7 @@ Limits of the comparison:
 
 - Character tracking normally requires a response schema. Here the schema is only part of the prompt, so the share of valid answers can be lower than with a server that enforces it. Two keys that an enforced schema always writes are added when they are missing, and counted as `missingKeys`. `waitingPeople` counts the people that the player would have to decide about, and `refusedPeople` those that Nexus would drop. The JSON output names the reason for each answer.
 - A Nexus uses the temperature and the output limit of the profile, and starts the input with `user:`. The direct way uses the defaults of a new profile.
-- The first story turn of a comparison reads the long context for the first time, and the turns after it reuse that. With fewer than three runs this favors the split turn.
+- The first story turn of a comparison reads the long context for the first time, and the turns after it reuse that. With fewer than three runs this favors the split turn. The length of the stories varies too: the same split was 11% faster in one batch of eight runs and 5% in the next. Take ten runs or more before you rely on a small difference.
 - A server may reuse a prompt it has seen. A second comparison right after the first can look faster.
 
 The result holds counts, times, the model names and the settings. It holds no address, no key and no text from a model. Keep it outside the repository.
