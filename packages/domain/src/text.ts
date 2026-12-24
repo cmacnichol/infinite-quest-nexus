@@ -160,8 +160,8 @@ export function removeProviderSecrets(settings: Record<string, unknown> | undefi
   return Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, secretKeys.has(key) ? "" : value]));
 }
 
-/** A word such as "replacement" is fiction after "secret". A credential has a digit, a symbol or letters in mixed case. */
-const looksLikeCredential = (value: string) => { const text = value.replace(/[.:-]+$/u, ""); return /[\d_/+=:]|[a-z][A-Z]/u.test(text) || text.length >= 24; };
+/** A word such as "replacement" is fiction after "secret". A credential has a digit, a symbol or letters in mixed case, in any order. */
+const looksLikeCredential = (value: string) => { const text = value.replace(/[.:-]+$/u, ""); return /[\d_/+=:]/u.test(text) || /[a-z]/u.test(text) && /[A-Z]/u.test(text) || text.length >= 24; };
 
 /** Removes explicit credential/config assignments from otherwise fictional text. */
 export function stripCredentialLeakage(value: string): string {

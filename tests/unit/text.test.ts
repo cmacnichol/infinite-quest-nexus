@@ -74,7 +74,7 @@ describe("fiction-safe text handling", () => {
 
   it("removes a credential that follows such a word", () => {
     for (const text of ["password hunter2024", "secret abcDEFghi", "token ghp_abcdefgh", "secret=swordfish", "password: swordfish", "authorization bearer swordfish", "api key swordfish",
-      "access token swordfish", "token abcdefghijklmnopqrstuvwxyz"]) expect(stripCredentialLeakage(`Before ${text} after`), text).toBe("Before  after");
+      "access token swordfish", "token abcdefghijklmnopqrstuvwxyz", "secret ABCdefgh", "password Swordfish", "credential swordfisH"]) expect(stripCredentialLeakage(`Before ${text} after`), text).toBe("Before  after");
   });
 
   it("removes provider credentials while retaining memory settings", () => {
