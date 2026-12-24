@@ -34,7 +34,7 @@ Test each behavior at the lowest layer that can prove it. Add a higher layer onl
 | --- | --- | --- |
 | Pull request | Every pull request and push to `main` | Everything except the nightly cases |
 | Nightly | Every night, and on request | Everything, with `TEST_SCOPE=full` |
-| By hand | When you run it | `tests/live`, and cases that skip unless their own variable is set, such as `settings-panel-restart` |
+| By hand | When you run it | `tests/live`, cases that skip unless their own variable is set, such as `settings-panel-restart`, and `pnpm compare:auxiliary`, which [compares two models](../installation/provider-configuration.md#compare-a-small-model-with-the-story-model) |
 
 A case may move to nightly only if a pull request test still covers the same behavior at a smaller size or another width. These always stay in the pull request tier:
 

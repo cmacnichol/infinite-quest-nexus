@@ -253,6 +253,68 @@ services:
       - ./lmstudio-schema-verification.json:/run/nexus/lmstudio-schema-verification.json:ro
 ```
 
+### Compare a small model with the story model
+
+An **Auxiliary model** is a smaller, faster model that can take over short tasks from the story model. This command shows which tasks it does well enough, and how much time that saves. It sends the same made-up requests to both models, lets the application's own code check the answers, and prints a table. It reads and changes no campaign.
+
+Through a running Nexus, with the ID of a text profile whose server offers both models:
+
+```sh
+pnpm compare:auxiliary --nexus-url http://localhost:8080 --profile PROFILE_ID --auxiliary-model SMALL_MODEL --story-model STORY_MODEL --output ../auxiliary-comparison.json
+```
+
+Straight to an OpenAI-compatible server. This way also measures the time to the first output:
+
+```sh
+pnpm compare:auxiliary --base-url http://localhost:1234/v1 --auxiliary-model SMALL_MODEL --story-model STORY_MODEL --output ../auxiliary-comparison.json
+```
+
+The second form reads the key from `OPENAI_COMPATIBLE_API_KEY` and the Chat settings from `OPENAI_COMPATIBLE_CHAT_SETTINGS`, like the smoke test above. Many servers state cached tokens only with `"streamUsageOption":true`.
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--mode` | `idle`: one request at a time. `cache`: what the server reuses between three story turns, with nothing, the story model or the Auxiliary model at work in between. `busy`: small requests to the Auxiliary model while the story model writes. `all`: all three. | `idle` |
+| `--runs` | How often each request is sent. Each run uses other names. Use three or more. | 3 |
+| `--tasks` | Only these tasks, separated by commas. `--help` lists them. | all |
+| `--timeout` | Seconds one request may take. | 600 |
+| `--context-tokens` | Size of a full story context, at four characters a token. A server often counts more. | 20000 |
+| `--output` | Writes the result as JSON after each task, so an interrupted run keeps what it has. | none |
+
+With three runs, `idle` takes about 25 minutes when the story model writes 30 tokens a second, and about 45 minutes at 15. The world characters and the story turns take most of it. Use `--tasks` to measure in parts.
+
+Do nothing else with the server during the run. A Nexus takes 10 provider requests a minute unless `API_RATE_LIMIT_PROVIDER_REQUESTS` says otherwise. The command waits when Nexus refuses a request, and does not count the wait. `busy` sends two requests at once, which is also the default limit of Nexus.
+
+How to read the table:
+
+| Column | Meaning |
+| --- | --- |
+| Valid | The application accepts the first answer. |
+| Repair | The application would send a second request. The command does not send it, so the time is that of the first request alone. |
+| Invalid | The application would refuse the answer and has no repair for it. The JSON file names the broken rules. |
+| Failed | No answer came. The JSON file gives the kind of failure. |
+| Correct | Answers that match the known answer. Only checks have one. |
+| Wrongly passed | The check says yes where the known answer is no, for example a missing scene that counts as told. |
+| Wrongly failed | The check says no where the known answer is yes. In a story this costs a needless rewrite. |
+| As story | How often the Auxiliary model gives the same answer as the story model. |
+
+Below the table:
+
+- **A whole Storyteller turn** compares a turn written at once, as today, with a turn in two steps: the story model writes the text, then the Auxiliary model writes the choices, the suggestion and the picture prompt. **Text ready** is the time until the player could read. The parts of a split turn are added run by run, and **Runs** counts the runs in which each part and the turn written at once were valid. The requests for the second step, and those for separate story notes, belong to this comparison. Nexus never moves the notes.
+- **Details** gives averages for each task. `wroteFollowUps` and `wroteMore` show how often the story model wrote parts that it was told to leave out, which costs the time that the split should save. `modifierAsExpected` shows how often the action assessment makes an easy action easier and a hard one harder.
+- **Facts in the story notes** shows which facts of the turn the notes keep, lose or get wrong.
+- **Event triggers after the story** shows whether the check finds the same events with a short context: the rules, the world, the story notes and the latest scene. An event that depends on something from long ago is still found if the notes have it. If only the old narration says it, the check needs the full context.
+- **Three story turns in a row** shows how many tokens the server took from its cache. If the number falls when small requests run in between, those requests push the story out of the cache.
+- **First reading** is a rule of thumb. Read the numbers before you decide.
+
+Limits of the comparison:
+
+- Character tracking normally requires a response schema. Here the schema is only part of the prompt, so the share of valid answers can be lower than with a server that enforces it. Two keys that an enforced schema always writes are added when they are missing, and counted as `missingKeys`. `waitingPeople` counts the people that the player would have to decide about, and `refusedPeople` those that Nexus would drop. The JSON output names the reason for each answer.
+- A Nexus uses the temperature and the output limit of the profile, and starts the input with `user:`. The direct way uses the defaults of a new profile.
+- The first story turn of a comparison reads the long context for the first time, and the turns after it reuse that. With fewer than three runs this favors the split turn. The length of the stories varies too: the same split was 11% faster in one batch of eight runs and 5% in the next. Take ten runs or more before you rely on a small difference.
+- A server may reuse a prompt it has seen. A second comparison right after the first can look faster.
+
+The result holds counts, times, the model names and the settings. It holds no address, no key and no text from a model. Keep it outside the repository.
+
 ### Anthropic prompt cache
 
 A story request to an Anthropic profile marks the end of the world's rules and canon for Anthropic to cache, so the next turn of the campaign reads that part from the cache. **Prompt cache lifetime** in the profile's advanced settings is one hour by default, or five minutes. A one-hour cache costs more to write than a five-minute one and survives a longer pause between turns. Jobs queued by an earlier build send no marker. Usage records the tokens read from and written to the cache.

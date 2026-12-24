@@ -26,6 +26,7 @@
     "evaluate:chronicle": "tsx scripts/evaluate-chronicle-retrieval.ts",
     "evaluate:story-continuity": "tsx scripts/evaluate-story-continuity.ts",
     "probe:structured-output": "tsx scripts/probe-structured-output.ts",
+    "compare:auxiliary": "tsx scripts/compare-auxiliary-model.ts",
     "settings:operator": "tsx scripts/instance-settings.ts",
     "system-archive": "tsx scripts/system-archive.ts",
     "test": "pnpm test:unit && pnpm test:integration",
