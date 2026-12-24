@@ -7,7 +7,7 @@ import { estimateTokens, sha256, stableStringify } from "./text.js";
 import { projectCastFictionText } from "./character-fiction-authority.js";
 import { validateCastFiction } from "./campaign-cast.js";
 import { normalizeEntityTerm } from "./entity-references.js";
-import { hasToken, isBlockedByNonCharacterRule, isGenericPersonPhrase, isGroupPhrase, isOrdinaryWordAlias, isPronounForm, isSingleWord, isWordOfAnotherName, matchPartialName, nameParts, partInOtherName, partStandsAlone, type NamedIdentity, type WorldName } from "./campaign-cast-name-matching.js";
+import { hasToken, isBlockedByNonCharacterRule, isGenericPersonPhrase, isGroupPhrase, isOrdinaryWordAlias, isPronounForm, isSingleWord, isWordOfAnotherName, matchPartialName, nameKeyWithoutThe, nameParts, partInOtherName, partStandsAlone, type NamedIdentity, type WorldName } from "./campaign-cast-name-matching.js";
 
 export type CastDiscoveryWorldIdentity = CastDiscoveryIdentitySnapshot["worldCharacters"][number];
 
@@ -26,15 +26,17 @@ export function buildCastDiscoveryInput(input: {
 }): string {
   const source = castDiscoverySourceSchema.parse(input.source);
   const narration = source.paragraphs.map((paragraph) => paragraph.text).join("\n");
-  const relevant = (person: { name: string; aliases: string[] }) => [person.name, ...person.aliases].some((alias) => contains(narration, alias));
   const knownCharacters: { id: string; name: string; aliases: string[]; profile: CastCharacter["profile"]; protagonist: boolean; identityHints?: string[] }[] = [];
   const worldCharacters: CastDiscoveryWorldIdentity[] = [];
   const fits = () => knownCharacters.length + worldCharacters.length <= 24
     && estimateTokens(stableStringify({ knownCharacters, worldCharacters })) <= 2000;
   const confident = input.identityPolicy === "confident_v3";
+  // confident_v3 can match "The Watcher" to "Watcher", so either form in the narration counts.
+  const isNarrated = (name: string) => contains(narration, confident ? nameKeyWithoutThe(name) : name);
+  const relevant = (person: { name: string; aliases: string[] }) => [person.name, ...person.aliases].some(isNarrated);
   // Under confident_v3 the aliases the narration uses come first, so the four listed always include them.
   const people = confident ? input.knownCharacters.map((person) => ({ ...person, aliases: castEffectiveAliases(person)
-    .sort((a, b) => Number(contains(narration, b)) - Number(contains(narration, a))) })) : input.knownCharacters;
+    .sort((a, b) => Number(isNarrated(b)) - Number(isNarrated(a))) })) : input.knownCharacters;
   const namedByPart = (person: { name: string }) => confident && nameParts(person.name).some((part) => contains(narration, part));
   // A full name or alias outranks a name part, so parts never push a named person past the limits.
   const candidates = people.map((person) => ({ person, rank: person.origin.kind === "protagonist" ? 0 : relevant(person) ? 1 : namedByPart(person) ? 2 : 3 }))
@@ -183,10 +185,10 @@ function contains(text: string, term: string) {
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, "u").test(normalizeEntityTerm(text));
 }
 /** True when the candidate uses one of these names, as its name or an alias, and its identity evidence holds it. */
-export function castCandidateHasName(candidate: Pick<CastDiscoveryCandidate, "name" | "aliases" | "identityEvidence">, names: readonly string[]): boolean {
+export function castCandidateHasName(candidate: Pick<CastDiscoveryCandidate, "name" | "aliases" | "identityEvidence">, names: readonly string[], key = normalizeEntityTerm): boolean {
   const identityText = candidate.identityEvidence.map((evidence) => evidence.quote).join("\n");
-  const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
-  return names.some((name) => terms.includes(normalizeEntityTerm(name)) && contains(identityText, name));
+  const terms = [candidate.name, ...candidate.aliases].map(key);
+  return names.some((name) => terms.includes(key(name)) && contains(identityText, key(name)));
 }
 function directlyAttributes(text: string, names: string[], value: string) {
   const escape = (term: string) => normalizeEntityTerm(term).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -380,6 +382,15 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
   const known = new Map(knownCharacters.map((person) => [person.id, person]));
   const result: CastDiscoveryValidation = { accepted: [], rejected: [], unresolved: [] };
   for (const candidate of output.characters) {
+    /** True when all matches are one person and nobody else has a name with the candidate's words in it. */
+    const isOnlyPerson = ({ matches, worldMatches }: { matches: readonly { id: string }[]; worldMatches: readonly { entityId: string }[] }) => {
+      const personOf = (identity: { characterId?: string; entityId?: string }) => identity.characterId ?? `world ${identity.entityId}`;
+      const found = new Set([...matches.map((person) => person.id),
+        ...worldIdentities.filter((identity) => worldMatches.some((person) => person.entityId === identity.entityId)).map(personOf)]);
+      const words = [candidate.name, ...candidate.aliases].map(nameKeyWithoutThe);
+      return found.size === 1 && ![...castIdentities, ...worldIdentities].some((identity) => !found.has(personOf(identity))
+        && identity.names.some((name) => words.some((word) => contains(name, word))));
+    };
     const reject = (code: string) => result.rejected.push({ localKey: candidate.localKey, code });
     const hold = (code: string) => result.unresolved.push({ candidate, code });
     if (candidate.existingCharacterId && !known.has(candidate.existingCharacterId)) { reject("unknown_character_id"); continue; }
@@ -387,8 +398,13 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     if (citations.some((evidence) => !paragraphs.get(evidence.paragraphId)?.includes(evidence.quote))) { reject("quote_not_in_source"); continue; }
     const identityText = candidate.identityEvidence.map((evidence) => evidence.quote).join("\n");
     const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
-    const matches = knownCharacters.filter((person) => castCandidateHasName(candidate, [person.name, ...person.aliases, ...historicalNamesOf(person.id)]));
-    const worldMatches = (input.worldCharacters ?? []).filter((person) => castCandidateHasName(candidate, [person.name, ...person.aliases]));
+    const matchBy = (key: typeof normalizeEntityTerm) => ({ key,
+      matches: knownCharacters.filter((person) => castCandidateHasName(candidate, [person.name, ...person.aliases, ...historicalNamesOf(person.id)], key)),
+      worldMatches: (input.worldCharacters ?? []).filter((person) => castCandidateHasName(candidate, [person.name, ...person.aliases], key)) });
+    const exact = matchBy(normalizeEntityTerm);
+    // confident_v3: "The lampman" is also "Lampman", while nobody has the exact name and no other name holds that word. "The guard" may be any guard.
+    const withoutThe = confident && !exact.matches.length && !exact.worldMatches.length && !isGenericPersonPhrase(candidate.name) ? matchBy(nameKeyWithoutThe) : undefined;
+    const { key: nameKey, matches, worldMatches } = withoutThe && isOnlyPerson(withoutThe) ? withoutThe : exact;
     const unmatched = !candidate.existingCharacterId && matches.length === 0 && worldMatches.length === 0;
     // Both rejections come before the holds below, so a blocked or generic phrase never reaches review.
     if (unmatched && isBlockedByNonCharacterRule(candidate.name, nonCharacterRules, knownNames)) { reject("non_character_rule"); continue; }
@@ -442,8 +458,8 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     if (partial.kind !== "none" && !partialAccepted) { hold("identity_needs_review"); continue; }
     // confident_v3: a match that rests only on Learned aliases of one word is as weak as a name part, whoever else came to share the word since.
     const taughtTo = confident && !secondPersonIdentity && matches.length === 1 ? input.knownCharacters.find((person) => person.id === matches[0]!.id)! : undefined;
-    const taught = taughtTo && !castCandidateHasName(candidate, [taughtTo.name, ...taughtTo.aliases, ...historicalNamesOf(taughtTo.id)])
-      ? (taughtTo.learnedAliases ?? []).map((entry) => entry.alias).filter((alias) => castCandidateHasName(candidate, [alias])) : [];
+    const taught = taughtTo && !castCandidateHasName(candidate, [taughtTo.name, ...taughtTo.aliases, ...historicalNamesOf(taughtTo.id)], nameKey)
+      ? (taughtTo.learnedAliases ?? []).map((entry) => entry.alias).filter((alias) => castCandidateHasName(candidate, [alias], nameKey)) : [];
     if (taughtTo && taught.every(isSingleWord) && taught.some((word) => {
       const ownNames = castIdentities.find((identity) => identity.characterId === taughtTo.id)!.names.filter((name) => normalizeEntityTerm(name) !== normalizeEntityTerm(word));
       return isWordOfAnotherName(word, taughtTo.id, castIdentities, worldIdentities)
@@ -503,7 +519,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       const person = known.get(candidate.existingCharacterId ?? "");
       const subject: FactSubject = { characterId: person?.id ?? "", pronouns: castFactPronouns(person?.profile["identity.pronouns"]),
         names: [...new Set([candidate.name, ...candidate.aliases, ...(person ? [person.name, ...castEffectiveAliases(person), ...historicalNamesOf(person.id)] : [])])] };
-      const isSubjectName = (names: readonly string[]) => names.some((name) => subject.names.some((own) => normalizeEntityTerm(own) === normalizeEntityTerm(name)));
+      const isSubjectName = (names: readonly string[]) => names.some((name) => subject.names.some((own) => nameKey(own) === nameKey(name)));
       const others: FactSubject[] = [
         ...knownCharacters.filter((other) => other.id !== person?.id).map((other) => ({ characterId: other.id, pronouns: castFactPronouns(other.profile["identity.pronouns"]),
           names: [other.name, ...castEffectiveAliases(other), ...historicalNamesOf(other.id)] })),
