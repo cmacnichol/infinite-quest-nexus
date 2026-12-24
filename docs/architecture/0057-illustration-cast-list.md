@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on 23 December 2026.
+Accepted on 23 December 2026. Extended on 24 December 2026 with the rules for gender, lasting features and "you".
 
 ## Context
 
@@ -16,10 +16,15 @@ The text model that writes prompts was asked for a comma-separated list of keywo
 
 A name that is also an ordinary word, such as Rose, counts at the start of a sentence too. Character tracking leaves it out there, because it needs evidence. A few words can open a sentence without an article, as in "Rain falls" or "Will you". People with such a name are on the list, and the text model decides. Without a text model they are left out, unless the passage names them more clearly.
 
+A story often calls people by one part of their name. "Marian" counts for Marian Wells when nobody else in the cast has that part.
+
 **The text model answers with ids.** It writes `[C1]` where a description belongs and returns the people that can be seen, each with a short look. Nexus puts the looks into the scene.
 
 - Only ids from the list count. Any other id becomes "another person".
 - A missing look, or one that breaks the fiction-only boundary, is replaced by the recorded look.
+- **Nobody is just "a person".** Nexus adds the recorded gender to a look that does not say it, as "boy", "woman" or "female elf". When the record has no gender, the pronouns decide. Without either, the word stays "person".
+- **Lasting features are complete.** Nexus adds the recorded age, ancestry, build, skin, hair, eyes, marks and face that a look leaves out, as far as the length allows. What the look does say stays, because the passage can have changed it. Clothing is never added for the same reason.
+- **"You" and "I" are the leader.** A story calls the character who leads the turn "you" or "I" and hardly ever by name. The cast list says so. When the answer still has "you", "I" or "my" outside of speech, Nexus writes the leader's look there.
 - An answer without a list and without ids gets the leader and the people that it names.
 
 **The answer has its own format.** `illustration-prompt-refinement-v2` adds `characters` to `image_prompt`. Version 1 stays the default for every other reader. A job names version 2 only when its instruction asks for `"characters"`, so an instruction that a user wrote earlier keeps version 1. A direct model that has verified only version 1 also keeps it. A preset is trusted for both.

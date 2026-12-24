@@ -23,10 +23,10 @@ describe("a prompt that goes with portraits", () => {
   const woman = person("Mara", "a lean woman, grey coat"), man = person("Tomas", "hair: white; wears now: an oilskin");
 
   it("names the picture of each person where the prompt describes them", () => {
-    const cast: IllustrationCast = { version: 1, visible: null, members: [member(1, "Mara", "hair: black"), member(2, "Tomas", man.look), member(3, "Ilse", "")] };
-    const resolved = resolveIllustrationScene(cast, { prompt: "[C1] lifts a lantern beside [C2]. [C1] smiles at [C2]'s dog.", characters: [{ id: "C1", look: woman.look }, { id: "C2", look: "" }] });
-    const result = scene(composeIllustrationProviderPrompt(resolved.scene, "", undefined, { artStyle: "Ink wash" }), woman, man);
-    expect(result.text).toBe("Art style: Ink wash\n\nThe person in image 1, a lean woman, grey coat, lifts a lantern beside the person in image 2 (hair: white; wears now: an oilskin). The same person smiles at the same person's dog.");
+    const cast: IllustrationCast = { version: 1, visible: null, members: [member(1, "Mara", "hair: grey"), member(2, "Tomas", man.look), member(3, "Ilse", "")] };
+    const resolved = resolveIllustrationScene(cast, { prompt: "[C1] lifts a lantern beside [C2]. [C1] smiles at [C2]'s dog.", characters: [{ id: "C1", look: "a lean woman, grey coat and hair" }, { id: "C2", look: "" }] });
+    const result = scene(composeIllustrationProviderPrompt(resolved.scene, "", undefined, { artStyle: "Ink wash" }), person("Mara", "a lean woman, grey coat and hair"), man);
+    expect(result.text).toBe("Art style: Ink wash\n\nThe person in image 1, a lean woman, grey coat and hair, lifts a lantern beside the person in image 2 (hair: white; wears now: an oilskin). The same woman smiles at the same person's dog.");
     expect(result.shown).toEqual(["Mara", "Tomas"]);
   });
 
@@ -48,6 +48,17 @@ describe("a prompt that goes with portraits", () => {
     const text = "Mara holds the lantern.\n\nPeople in it:\nMara: hair: black.\nTomas (\"you\" in the passage): hair: white; wears now: an oilskin.";
     expect(scene(text, person("Mara", "hair: black"), man).text)
       .toBe("Mara holds the lantern.\n\nPeople in it:\nMara: the person in image 1 (hair: black).\nTomas (\"you\" in the passage): the person in image 2 (hair: white; wears now: an oilskin).");
+  });
+
+  it("keeps the gender where a recorded list stands for someone", () => {
+    expect(scene("A boy (hair: black) greets a female elf (hair: silver).", person("Corin", "hair: black"), person("Ilse", "hair: silver")).text)
+      .toBe("The boy in image 1 (hair: black) greets the female elf in image 2 (hair: silver).");
+  });
+
+  it("finds the leader of a passage in the first person", () => {
+    const leader = person("Corin", "", { leads: true });
+    expect(scene("I wait at the quay.", leader).rules).toMatch(/^"I" is the person in image 1\. /u);
+    expect(scene("“Will you come?” asks the ferryman.", leader).shown).toEqual([]);
   });
 
   it("does not take a short look for a part of a longer one", () => {

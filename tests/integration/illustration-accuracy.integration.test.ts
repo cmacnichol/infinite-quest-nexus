@@ -710,7 +710,7 @@ integration("illustration accuracy", () => {
         await f.remove(mira);
         const refinement = capturingRefinement({ prompt: "Medium shot, one person. [C2] steps onto a ferry beside [C5].", characters: [{ id: "C2", look: "a woman with silver hair in an oilskin coat" }, { id: "C5", look: "a sea monster" }] });
         await run(refinement.port);
-        expect(refinement.requests[0]!.castList).toMatch(/^\[C1\] Alden\. Leads this turn\. Hair: copper braid\.\n\[C2\] Mira\. Hair: silver hair; wears now: an oilskin coat\.$/u);
+        expect(refinement.requests[0]!.castList).toMatch(/^\[C1\] Alden\. Leads this turn: "you" or "I" in the passage\. Hair: copper braid\.\n\[C2\] Mira\. Hair: silver hair; wears now: an oilskin coat\.$/u);
         expect(refinement.requests[0]!.storyContext).not.toContain("Player character appearance");
         const [segment] = await stored(setId);
         expect(segment!.resolved_prompt).toBe("Medium shot, one person. A woman with silver hair in an oilskin coat steps onto a ferry beside another person.");
@@ -785,7 +785,7 @@ integration("illustration accuracy", () => {
             prompt: "Art style: Ink wash\n\nA woman with silver hair on a ferry beside a man with a shaved head." });
           expect(refinement.requests).toHaveLength(1);
           expect(refinement.requests[0]).toMatchObject({ systemPrompt: instruction, turnId: f.turns[1], requestScopeId: expect.any(String), model: "accuracy-text-model" });
-          expect(refinement.requests[0]!.castList).toMatch(/^\[C1\] Alden\. Leads this turn\. Hair: shaved head\.\n\[C2\] Mira\. Hair: silver hair/u);
+          expect(refinement.requests[0]!.castList).toMatch(/^\[C1\] Alden\. Leads this turn: "you" or "I" in the passage\. Hair: shaved head\.\n\[C2\] Mira\. Hair: silver hair/u);
           expect(refinement.requests[0]!.storyContext).toContain("Ink wash");
           expect(refinement.requests[0]!.promptJobId).toBeUndefined();
           expect(costs).toEqual([expect.objectContaining({ campaignId: f.scope.campaignId, turnId: f.turns[1], operation: "illustration_prompt_refinement" })]);

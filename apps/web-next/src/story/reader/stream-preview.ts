@@ -1,7 +1,8 @@
 import { generationReviewTechnicalDiagnosticMessage, type CampaignProjection } from "@infinite-quest/client-core";
 import { createStoryStreamRenderer } from "@infinite-quest/client-web";
 import { actionButton, make, setText, statusLine } from "../dom.js";
-import { drawNarration } from "../narration.js";
+import type { StoryIllustrationState } from "../../story-player-illustrations.js";
+import { mountScenePictures, type ScenePicturesState } from "./scene-pictures.js";
 
 type Generation = NonNullable<CampaignProjection["generation"]>;
 
@@ -31,6 +32,8 @@ export interface StreamPreviewState {
   readonly generation: Generation | null;
   readonly turnNumber: number;
   readonly following: boolean;
+  readonly illustrations: Readonly<StoryIllustrationState>;
+  readonly picturesVisible: boolean;
 }
 
 export interface StreamPreview {
@@ -41,7 +44,10 @@ export interface StreamPreview {
   dispose(): void;
 }
 
-/** The text of the turn that is being written. New text is added to what is there, so reading along stays calm. */
+/**
+ * The turn that is being written. New text is added to what is there, so reading along stays calm,
+ * and a picture takes its place beside its passage as soon as it is known.
+ */
 export function mountStreamPreview(document: Document, onText: () => void): StreamPreview {
   const element = make(document, "article", "story-generation-preview");
   element.dataset.storyGenerationPreview = "";
@@ -51,33 +57,42 @@ export function mountStreamPreview(document: Document, onText: () => void): Stre
   const follow = actionButton(document, "resume-generation-following", "Follow live", "secondary");
   const cancel = actionButton(document, "cancel-generation", "Cancel generation", "quiet");
   head.append(status, cancel);
-  const prose = make(document, "div", "story-prose");
+  // A picture can be changed once its turn is accepted, so nothing is offered for it here.
+  const text = mountScenePictures(document, () => undefined);
   // The finished turn is announced. Reading out every new word would talk over itself.
-  prose.setAttribute("aria-live", "off");
+  text.element.setAttribute("aria-live", "off");
   const degraded = make(document, "p", "story-generation-degraded", "Connection is degraded; recovery monitoring remains active.");
-  element.append(head, prose);
+  element.append(head, text.element);
 
   const view = document.defaultView;
   const framed = typeof view?.requestAnimationFrame === "function";
   const stream = createStoryStreamRenderer({
     scheduleFrame: (draw) => framed ? view!.requestAnimationFrame(() => draw()) : (draw(), 0),
     cancelFrame: (id) => { if (framed) view!.cancelAnimationFrame(id); },
-    renderSafe: (text) => drawNarration(prose, text),
+    renderSafe: (narration) => draw({ narration }),
     onFollow: onText
   });
   let epoch = 0, jobId: string | null = null, drawn = "";
+  let turn: ScenePicturesState["turn"] = { id: "", turnNumber: 0, narration: "", imageUrl: null };
+  let shown: Pick<StreamPreviewState, "illustrations" | "picturesVisible"> | null = null;
+  function draw(changes: Partial<ScenePicturesState["turn"]>): void {
+    if (Object.entries(changes).some(([name, value]) => turn[name as keyof typeof turn] !== value)) turn = { ...turn, ...changes };
+    if (shown) text.update({ turn, illustrations: shown.illustrations, visible: shown.picturesVisible, latest: false, writing: true });
+  }
 
   return {
     element,
-    update({ generation, turnNumber, following }) {
+    update({ generation, turnNumber, following, illustrations, picturesVisible }) {
+      shown = { illustrations, picturesVisible };
       const nextJob = generation?.jobId ?? null;
       if (nextJob !== jobId) {
         jobId = nextJob;
         drawn = "";
         stream.reset(++epoch);
-        prose.replaceChildren();
+        draw({ narration: "" });
       }
       if (!generation) return;
+      draw({ turnNumber });
       element.dataset.generationFollowing = String(following);
       setText(status, previewStatus(generation, turnNumber));
       const writing = isWriting(generation);
@@ -89,10 +104,10 @@ export function mountStreamPreview(document: Document, onText: () => void): Stre
       if (generation.narration !== drawn && !complete) {
         drawn = generation.narration;
         // A retry begins its text again.
-        if (drawn) stream.push(drawn, epoch); else { stream.reset(++epoch); prose.replaceChildren(); }
+        if (drawn) stream.push(drawn, epoch); else { stream.reset(++epoch); draw({ narration: "" }); }
       }
     },
     flush: () => stream.flush(),
-    dispose: () => stream.dispose()
+    dispose() { stream.dispose(); text.dispose(); }
   };
 }

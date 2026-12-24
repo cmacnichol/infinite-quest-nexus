@@ -109,6 +109,13 @@ export const illustrationSegmentsResponseSchema = z.object({
   segments: z.array(illustrationSegmentSchema)
 });
 
+/** A passage of a turn that can still be in the making. `turnId` is null until the turn is accepted. */
+export const generationIllustrationSegmentSchema = illustrationSegmentSchema.extend({ turnId: nullableUuidSchema });
+
+export const generationIllustrationSegmentsResponseSchema = z.object({
+  segments: z.array(generationIllustrationSegmentSchema)
+});
+
 export const imageJobResponseSchema = z.object({
   id: z.uuid(),
   campaignId: nullableUuidSchema,
@@ -206,6 +213,8 @@ export const illustrationRematchResponseSchema = z.object({
 export type IllustrationConfigResponse = z.infer<typeof illustrationConfigResponseSchema>;
 export type IllustrationSegment = z.infer<typeof illustrationSegmentSchema>;
 export type IllustrationSegmentsResponse = z.infer<typeof illustrationSegmentsResponseSchema>;
+export type GenerationIllustrationSegment = z.infer<typeof generationIllustrationSegmentSchema>;
+export type GenerationIllustrationSegmentsResponse = z.infer<typeof generationIllustrationSegmentsResponseSchema>;
 export type ImageJobResponse = z.infer<typeof imageJobResponseSchema>;
 export type ImageJobsResponse = z.infer<typeof imageJobsResponseSchema>;
 export type SegmentDescriptionResponse = z.infer<typeof segmentDescriptionResponseSchema>;

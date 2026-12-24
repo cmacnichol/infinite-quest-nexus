@@ -11,7 +11,7 @@ import { storyPassage as passage, storyTurn as turn } from "../helpers/story-tur
 type Generation = NonNullable<CampaignProjection["generation"]>;
 
 const pictures = (segments: readonly IllustrationSegment[] = [], changes: Partial<StoryIllustrationState> = {}): StoryIllustrationState => ({
-  status: "ready", campaignId: "campaign", segments, shown: {}, pending: null, message: null, messageTurnId: null,
+  status: "ready", campaignId: "campaign", segments, written: null, shown: {}, pending: null, message: null, messageTurnId: null,
   config: { enabled: true, sourcePolicy: "library_then_generate", aspectRatio: "3:2" } as IllustrationConfigResponse, ...changes
 });
 const noPictures = pictures([], { status: "disabled", config: null });
@@ -26,9 +26,12 @@ function generation(changes: Record<string, unknown> = {}): Generation {
   } as unknown as Generation;
 }
 
+const preview = (written: Generation | null, changes: Partial<ReaderState["preview"]> = {}): ReaderState["preview"] =>
+  ({ generation: written, turnNumber: 8, following: true, illustrations: noPictures, picturesVisible: true, ...changes });
+
 const state = (changes: Partial<ReaderState> = {}): ReaderState => ({
   bar: { title: "Campaign", turnNumber: 7, latestTurnNumber: 7, openingTurnNumber: null }, opening: null, scenes: [scene(turn(7))], pictureColumn: false, group: null,
-  preview: { generation: null, turnNumber: 8, following: true }, recovery: { generation: null, decisionInFlight: false, decisionError: null },
+  preview: preview(null), recovery: { generation: null, decisionInFlight: false, decisionError: null },
   notice: null, earlierThan: null, composerVisible: true, ...changes
 });
 
@@ -150,6 +153,14 @@ describe("pictures of a turn", () => {
     expect(find(".story-pictures-after img")).not.toBeNull();
   });
 
+  it("keep their places when the text goes on after the last passage", () => {
+    const { reader, root } = fixture();
+    reader.update(state({ scenes: [scene({ ...shown, narration: `${first}\n\n${second}\n\nNobody spoke.` }, { illustrations: pictures(single) })] }));
+    expect([...root.querySelectorAll(".story-passage")].map((part) => [part.querySelector(".story-prose")?.textContent, part.querySelector("img") !== null])).toEqual([
+      [first, true], [second, false], ["Nobody spoke.", false]
+    ]);
+  });
+
   it("can be the one picture of an older turn, and can be hidden", () => {
     const { reader, find, pick, actions } = fixture();
     const old = turn(7, { imageUrl: "/pictures/old.png" });
@@ -247,7 +258,7 @@ describe("pictures of a turn", () => {
 describe("a turn that is being written", () => {
   it("adds new words to the text that is there", () => {
     const { reader, find, root, onText } = fixture();
-    const write = (narration: string, changes = {}) => reader.update(state({ preview: { generation: generation({ narration, ...changes }), turnNumber: 8, following: true } }));
+    const write = (narration: string, changes = {}) => reader.update(state({ preview: preview(generation({ narration, ...changes })) }));
     write("The door");
     const paragraph = root.querySelector("[data-story-generation-preview] .story-narration");
     const words = paragraph?.firstChild;
@@ -264,11 +275,45 @@ describe("a turn that is being written", () => {
     expect(find("[data-story-generation-preview] .story-prose")?.textContent).toBe("Another");
   });
 
+  it("shows a picture beside its passage while the rest is still being written", () => {
+    const { reader, root, find } = fixture();
+    const first = "Rain crossed the roof.", second = "The lamp went out.", written = turn(8);
+    const write = (narration: string, segments: readonly IllustrationSegment[], picturesVisible = true) => reader.update(state({
+      pictureColumn: true, preview: preview(generation({ narration }), { picturesVisible, illustrations: pictures([], { written: { jobId: "job", segments } }) })
+    }));
+    const passages = () => [...root.querySelectorAll("[data-story-generation-preview] .story-passage")]
+      .map((part) => [part.querySelector(".story-prose")?.textContent, part.querySelector("img")?.getAttribute("src") ?? part.querySelector(".story-picture-status")?.textContent ?? null]);
+    const making = { status: "generating", imageJobStatus: "generating" } as Partial<IllustrationSegment>;
+    write(`${first} The`, []);
+    expect(passages()).toEqual([[`${first} The`, null]]);
+    const paragraph = root.querySelector("[data-story-generation-preview] .story-narration");
+
+    write(`${first} The lamp`, [passage(written, 0, first, 0, making)]);
+    expect(passages()).toEqual([[first, "Making the picture…"], ["The lamp", null]]);
+    const figure = root.querySelector("[data-story-generation-preview] .story-picture");
+    // The text of the second passage has not arrived in full, so it has no place yet.
+    write(`${first} The lamp went`, [passage(written, 0, first, 1), passage(written, 1, second, 1)]);
+    expect(passages()).toEqual([[first, "/pictures/8-0-0.png"], ["The lamp went", null]]);
+    write(`${first} ${second}\n\nNobody`, [passage(written, 0, first, 1), passage(written, 1, second, 1)]);
+    expect(passages()).toEqual([[first, "/pictures/8-0-0.png"], [second, "/pictures/8-1-0.png"], ["Nobody", null]]);
+    // What is on the page stays there, and nothing can be changed yet.
+    expect(root.querySelector("[data-story-generation-preview] .story-narration")).toBe(paragraph);
+    expect(root.querySelector("[data-story-generation-preview] .story-picture")).toBe(figure);
+    expect(find("[data-story-generation-preview] wa-dropdown")).toBeNull();
+    expect(reader.texts().at(-1)).toBe(reader.preview);
+
+    // A second attempt can take another way.
+    write("The sun", [passage(written, 0, first, 1)]);
+    expect(passages()).toEqual([["The sun", null]]);
+    write(`${first} ${second}`, [passage(written, 0, first, 1)], false);
+    expect(passages()).toEqual([[`${first} ${second}`, null]]);
+  });
+
   it("stands in the place of the old version while a turn is written again", () => {
     const { reader, find, root } = fixture();
     const earlier = scene(turn(6), { latest: false }), latest = turn(7);
     const rewriting = generation({ narration: "Another door", operation: { operationKind: "replace_latest", replacementTurnId: latest.id } });
-    const show = (written: Generation, rewrite: boolean) => reader.update(state({ scenes: [earlier, scene(latest, { rewriting: rewrite, locked: true })], preview: { generation: written, turnNumber: 7, following: true } }));
+    const show = (written: Generation, rewrite: boolean) => reader.update(state({ scenes: [earlier, scene(latest, { rewriting: rewrite, locked: true })], preview: preview(written, { turnNumber: 7 }) }));
     const old = () => root.querySelector<HTMLElement>('[data-story-leaf][data-turn-number="7"]')!;
     show(rewriting, true);
     expect(old().hidden).toBe(true);
@@ -283,7 +328,7 @@ describe("a turn that is being written", () => {
 
   it("keeps its words while the finished turn is fetched", () => {
     const { reader, find } = fixture();
-    const write = (narration: string, status: string) => reader.update(state({ preview: { generation: generation({ narration, snapshot: { status } }), turnNumber: 8, following: true } }));
+    const write = (narration: string, status: string) => reader.update(state({ preview: preview(generation({ narration, snapshot: { status } })) }));
     write("The door opens.", "generating");
     // The server drops the partial text of a complete turn.
     write("", "completed");
@@ -293,7 +338,7 @@ describe("a turn that is being written", () => {
 
   it("can be cancelled while it is written, and followed again", () => {
     const { reader, find, button } = fixture();
-    const show = (changes: Record<string, unknown>, following = true) => reader.update(state({ preview: { generation: generation(changes), turnNumber: 8, following } }));
+    const show = (changes: Record<string, unknown>, following = true) => reader.update(state({ preview: preview(generation(changes), { following }) }));
     show({});
     expect(button("cancel-generation")).not.toBeNull();
     expect(button("resume-generation-following")).toBeNull();

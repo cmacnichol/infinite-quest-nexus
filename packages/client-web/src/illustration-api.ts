@@ -1,4 +1,5 @@
 import {
+  generationIllustrationSegmentsResponseSchema,
   illustrationConfigResponseSchema,
   illustrationRematchResponseSchema,
   illustrationResolutionResponseSchema,
@@ -10,6 +11,7 @@ import {
   segmentImageResponseSchema
 } from "@infinite-quest/contracts";
 import type {
+  GenerationIllustrationSegmentsResponse,
   IllustrationConfigResponse,
   IllustrationDescribedPerson,
   IllustrationRematchResponse,
@@ -26,6 +28,8 @@ import type { NexusHttpClient } from "./http-client.js";
 export interface IllustrationApi {
   config(campaignId: string, signal?: AbortSignal): Promise<IllustrationConfigResponse>;
   segments(campaignId: string, signal?: AbortSignal): Promise<IllustrationSegmentsResponse>;
+  /** The passages of a turn that is still being written. */
+  generationSegments(jobId: string, signal?: AbortSignal): Promise<GenerationIllustrationSegmentsResponse>;
   imageJobs(campaignId: string, signal?: AbortSignal): Promise<ImageJobsResponse>;
   retryImageJob(jobId: string, signal?: AbortSignal): Promise<ImageJobResponse>;
   /** Writes the description of one picture again. Nothing is stored and no picture is made. */
@@ -48,6 +52,7 @@ export function createIllustrationApi(http: NexusHttpClient): IllustrationApi {
   return {
     config: (campaignId, signal) => http.request(withSignal({ method: "GET" as const, path: `/campaigns/${segment(campaignId)}/illustration-config`, responseSchema: illustrationConfigResponseSchema }, signal)),
     segments: (campaignId, signal) => http.request(withSignal({ method: "GET" as const, path: `/campaigns/${segment(campaignId)}/illustration-segments`, responseSchema: illustrationSegmentsResponseSchema }, signal)),
+    generationSegments: (jobId, signal) => http.request(withSignal({ method: "GET" as const, path: `/generation-jobs/${segment(jobId)}/illustration-segments`, responseSchema: generationIllustrationSegmentsResponseSchema }, signal)),
     imageJobs: (campaignId, signal) => http.request(withSignal({ method: "GET" as const, path: `/campaigns/${segment(campaignId)}/image-jobs`, responseSchema: imageJobsResponseSchema }, signal)),
     retryImageJob: (jobId, signal) => http.request(withSignal({ method: "POST" as const, path: `/image-jobs/${segment(jobId)}/retry`, responseSchema: imageJobResponseSchema }, signal)),
     describeSegment: (segmentId, signal) => http.request(withSignal({ method: "POST" as const, path: `/illustration-segments/${segment(segmentId)}/description`, responseSchema: segmentDescriptionResponseSchema }, signal)),

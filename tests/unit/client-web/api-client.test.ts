@@ -217,6 +217,7 @@ describe("createNexusApiClient", () => {
       () => client.providers.list(signal),
       () => client.illustrations.config("campaign / id", signal),
       () => client.illustrations.segments("campaign / id", signal),
+      () => client.illustrations.generationSegments("job / id", signal),
       () => client.illustrations.imageJobs("campaign / id", signal),
       () => client.illustrations.retryImageJob("job / id", signal),
       () => client.illustrations.regenerateSegmentImage("segment / id", { prompt: "A quiet road", variantIndex: 0 }, signal),
@@ -261,6 +262,7 @@ describe("createNexusApiClient", () => {
       "/api/v1/providers",
       "/api/v1/campaigns/campaign%20%2F%20id/illustration-config",
       "/api/v1/campaigns/campaign%20%2F%20id/illustration-segments",
+      "/api/v1/generation-jobs/job%20%2F%20id/illustration-segments",
       "/api/v1/campaigns/campaign%20%2F%20id/image-jobs",
       "/api/v1/image-jobs/job%20%2F%20id/retry",
       "/api/v1/illustration-segments/segment%20%2F%20id/images",
@@ -271,13 +273,13 @@ describe("createNexusApiClient", () => {
     ]);
     expect(queue.options.map((option) => option.method)).toEqual([
       "GET", "POST", "GET", "GET", "POST", "GET", "GET", "GET", "GET", "GET", "PATCH", "GET", "PATCH", "POST", "POST",
-      "GET", "GET", "POST", "POST", "GET", "GET", "POST", "POST", "POST", "GET", "POST", "GET", "GET", "PATCH", "GET", "GET", "GET", "GET", "POST", "POST", "POST", "GET", "POST", "POST"
+      "GET", "GET", "POST", "POST", "GET", "GET", "POST", "POST", "POST", "GET", "POST", "GET", "GET", "PATCH", "GET", "GET", "GET", "GET", "GET", "POST", "POST", "POST", "GET", "POST", "POST"
     ]);
     expect(queue.options[17]?.body).toBe(JSON.stringify(generationRequest));
     expect(queue.options[18]?.body).toBe(JSON.stringify(replacementRequest));
     expect(queue.options.slice(21, 26).map((option) => option.body)).toEqual([undefined, undefined, undefined, undefined, JSON.stringify({ reviewId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", revision: 1, decision: "keep" })]);
-    expect(queue.options[34]?.body).toBe(JSON.stringify({ prompt: "A quiet road", variantIndex: 0 }));
-    expect(queue.options[35]?.body).toBe(JSON.stringify({ mode: "missing", idempotencyKey: jobId }));
+    expect(queue.options[35]?.body).toBe(JSON.stringify({ prompt: "A quiet road", variantIndex: 0 }));
+    expect(queue.options[36]?.body).toBe(JSON.stringify({ mode: "missing", idempotencyKey: jobId }));
     expect(queue.options.every((option) => option.signal === signal)).toBe(true);
   });
 

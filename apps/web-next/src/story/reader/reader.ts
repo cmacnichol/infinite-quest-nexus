@@ -41,6 +41,8 @@ export interface StoryReader {
   readonly recovery: HTMLElement;
   update(state: ReaderState): void;
   scenes(): readonly HTMLElement[];
+  /** Everything that is being read: the scenes, and the turn that is being written. */
+  texts(): readonly HTMLElement[];
   /** Where a turn is on the page. While it is written again, that is its new text. */
   scene(turnNumber: number): HTMLElement | null;
   inset(): number;
@@ -167,6 +169,8 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
     recovery.element.hidden = !recovery.update(state.recovery);
   };
 
+  const visibleScenes = () => order.map((id) => shown.get(id)!.element).filter((element) => !element.hidden);
+
   return {
     composerRoot,
     preview: preview.element,
@@ -188,7 +192,8 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
       earlier.hidden = state.earlierThan === null;
       composerRoot.hidden = !state.composerVisible;
     },
-    scenes: () => order.map((id) => shown.get(id)!.element).filter((element) => !element.hidden),
+    scenes: visibleScenes,
+    texts: () => preview.element.hidden ? visibleScenes() : [...visibleScenes(), preview.element],
     scene(turnNumber) {
       const found = [...shown.values()].find(({ element }) => element.dataset.turnNumber === String(turnNumber))?.element;
       return found?.hidden ? preview.element : found ?? null;

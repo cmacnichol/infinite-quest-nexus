@@ -1,4 +1,4 @@
-import { illustrationSegmentsResponseSchema } from "../../packages/contracts/src/illustration-client.js";
+import { generationIllustrationSegmentsResponseSchema, illustrationSegmentsResponseSchema } from "../../packages/contracts/src/illustration-client.js";
 import { loadConfig, promoteProvisionalSet } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -211,6 +211,23 @@ integration("PostgreSQL illustration repository", () => {
     const data = await completedSegment(true);
     const response = await application().listCampaignIllustrationSegments({ownerUserId, campaignId: data.campaignId});
     expect(response.segments).toEqual([]);
+  });
+
+  it("lists the passages of a generation before and after its turn is accepted, under the same ids", async () => {
+    const data = await completedSegment(true);
+    const scope = { ownerUserId, generationJobId: data.generation.id };
+    const written = await application().listGenerationIllustrationSegments(scope);
+    expect(generationIllustrationSegmentsResponseSchema.safeParse(JSON.parse(JSON.stringify(written))).success).toBe(true);
+    expect(written.segments).toMatchObject([{ id: data.segment.id, turnId: null, variants: [{ assetId: data.asset.id }] }]);
+
+    const config = await loadConfig(pool, ownerUserId, data.campaignId);
+    config.segment_word_count = 5000;
+    await promoteProvisionalSet(pool, ownerUserId, data.generation.id, data.turn.id, data.campaignId, data.turn.narration, config, apiProviderGraph(pool, credentialSecret).illustration);
+    expect((await application().listGenerationIllustrationSegments(scope)).segments).toMatchObject([{ id: data.segment.id, turnId: data.turn.id }]);
+
+    await pool.query("UPDATE turn_illustration_sets SET status = 'superseded', is_active = false WHERE id = $1", [data.set.id]);
+    expect((await application().listGenerationIllustrationSegments(scope)).segments).toEqual([]);
+    await expect(application().listGenerationIllustrationSegments({ ownerUserId, generationJobId: crypto.randomUUID() })).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it.each(['completed', 'partial'])("attaches a %s streaming set after image completion without replacing its asset", async (status) => {

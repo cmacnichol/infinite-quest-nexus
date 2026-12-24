@@ -4,7 +4,7 @@ import {
   type IllustrationReferencePerson,
   type IllustrationReferencePhotos
 } from "../../contracts/src/illustration-reference-photos.js";
-import { findName } from "./illustration-cast.js";
+import { findName, leaderWord } from "./illustration-cast.js";
 import { illustrationPromptStyle } from "./illustrations.js";
 
 /** What the prompt knows about someone in the picture. */
@@ -20,15 +20,15 @@ const uncapitalized = (text: string) => text.charAt(0).toLowerCase() + text.slic
 /** Words of a prompt that stand for someone. `withImage` writes them again with the number of the picture. */
 type Place = Readonly<{ original: string; withImage(image: string): string }>;
 
-/** Every place that has this look. "a person (hair: silver)" is how a prompt writes a look that is a list. */
+/** Every place that has this look. "a man (hair: silver)" is how a prompt writes a look that is a list. */
 function placesOfLook(look: string): RegExp {
   const [first = ""] = look;
-  return new RegExp(`(?<![\\p{L}\\p{N}])([Aa] person \\()?((?:${anyCase(first)})${literal(look.slice(first.length))})(?![\\p{L}\\p{N}])`, "gu");
+  return new RegExp(`(?<![\\p{L}\\p{N}])([Aa] (?:person|man|woman|boy|girl|(?:fe)?male [\\p{L}' -]{1,30}) \\()?((?:${anyCase(first)})${literal(look.slice(first.length))})(?![\\p{L}\\p{N}])`, "gu");
 }
 
 function placeOfLook(look: string, original: string, listed: string | undefined, found: string, after: string): Place {
   const capital = (words: string) => original.charAt(0) === original.charAt(0).toLowerCase() ? words : words.charAt(0).toUpperCase() + words.slice(1);
-  if (listed) return { original, withImage: (image) => `${capital(`the person in ${image}`)} (${look}` };
+  if (listed) return { original, withImage: (image) => `${capital(`the ${listed.slice(2, -2)} in ${image}`)} (${look}` };
   if (!/^(?:an?|the|one)\s/iu.test(look)) return { original, withImage: (image) => `the person in ${image} (${found})` };
   // The comma closes the description before the sentence goes on.
   const described = `${uncapitalized(look)}${/^\s+[\p{L}\p{N}]/u.test(after) ? "," : ""}`;
@@ -43,7 +43,8 @@ function calledInText(text: string, person: PhotographedPerson, everyone: readon
   const own = (term: string) => Boolean(term) && !everyone.some((other) => other !== person && [other.name, ...other.aliases].includes(term));
   const [name = "", ...aliases] = [person.name, ...person.aliases].filter(own);
   const found = name ? findName({ name, aliases }, text) : undefined;
-  return found?.[0] ?? (person.leads && /\byou(?:r|rs|rself)?\b/iu.test(text) ? "\"You\"" : null);
+  const leader = person.leads ? leaderWord(text) : null;
+  return found?.[0] ?? (leader && `"${leader === "you" ? "You" : "I"}"`);
 }
 
 /** Only who the people are comes from the pictures. Everything else would make every scene look like the portrait. */

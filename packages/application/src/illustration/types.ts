@@ -222,6 +222,11 @@ export type CampaignIllustrationSegments = Readonly<{
   segments: readonly IllustrationSegmentView[];
 }>;
 
+/** `turnId` is null until the turn is accepted. */
+export type GenerationIllustrationSegments = Readonly<{
+  segments: readonly (Omit<IllustrationSegmentView, "turnId"> & Readonly<{ turnId: string | null }>)[];
+}>;
+
 export type IllustrationSegmentImageResult = Readonly<{
   id: string;
   duplicate: boolean;

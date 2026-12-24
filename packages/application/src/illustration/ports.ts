@@ -4,6 +4,7 @@ import type {
   CampaignIllustrationScope,
   CampaignIllustrationSegments,
   GenerationIllustrationScope,
+  GenerationIllustrationSegments,
   IllustrationBackfillPreview,
   IllustrationBackfillPreviewResult,
   IllustrationBackfillRequest,
@@ -95,6 +96,10 @@ export interface IllustrationSegmentRepository {
   ): Promise<CampaignIllustrationSegments>;
   /** Writes one picture's description again and stores nothing. */
   describeSegmentIllustration(scope: SegmentIllustrationScope): Promise<IllustrationSegmentDescription>;
+  /** The passages that a generation has written so far, before and after its turn is accepted. */
+  listGenerationIllustrationSegments(
+    scope: Omit<GenerationIllustrationScope, "campaignId">,
+  ): Promise<GenerationIllustrationSegments>;
   regenerateSegmentIllustration(
     scope: SegmentIllustrationScope,
     request: IllustrationSegmentImageRequest,

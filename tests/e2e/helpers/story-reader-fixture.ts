@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import {
-  DEFAULT_READER_PREFERENCES, generationActionResponseSchema, generationEnqueueResponseSchema, generationJobSnapshotSchema, generationResultSchema, generationStreamSnapshotSchema,
+  DEFAULT_READER_PREFERENCES, generationActionResponseSchema, generationEnqueueResponseSchema, generationIllustrationSegmentsResponseSchema, generationJobSnapshotSchema, generationResultSchema, generationStreamSnapshotSchema,
   illustrationSegmentsResponseSchema, readerHistoryResponseSchema, readerSceneWindowResponseSchema, readerTurnResponseSchema, segmentDescriptionResponseSchema, segmentImageResponseSchema, type ReaderPreferences
 } from "../../../packages/contracts/src/index.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./legacy-ui-fixtures.js";
@@ -25,6 +25,8 @@ export interface StoryReaderOptions {
   readonly settings?: Partial<{ autoSubmitTurnChoices: boolean; continuousReading: boolean; readerPreferences: Partial<ReaderPreferences> }>;
   /** Turns with two pictures each. */
   readonly pictures?: readonly number[];
+  /** New turns get pictures. */
+  readonly makesPictures?: boolean;
   /** The page finds a turn that is still being written. */
   readonly writing?: boolean;
 }
@@ -54,25 +56,27 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
     options.writing ? { action: "Row toward the third cross.", expectedTurnNumber: latest() + 1, replaces: null, status: "generating", text: "" } : null;
   const operation = () => ({ operationKind: job!.replaces ? "replace_latest" : "append", replacementTurnId: job!.replaces });
   const mode = { requestedInputMode: "action", resolvedInputMode: "action", inputModeSource: "explicit" };
+  const passage = (turnId: string | null, turnNumber: number, ordinal: number, text: string, startOffset: number, pictures: number) => {
+    const prompt = ordinal === 0 ? "A ferryman on a dark pier, with a lantern between two people." : "Gulls lifting from harbor roofs at night.";
+    const status = pictures ? "completed" : "generating";
+    return {
+      setId: id(40_000 + turnNumber), turnId, setStatus: status, segmentWordCount: 120, imagesPerSegment: 1, promptMode: "direct",
+      id: id(41_000 + turnNumber * 10 + ordinal), ordinal, startOffset, endOffset: startOffset + text.length, startWord: 0, endWord: text.split(/\s+/u).length, text,
+      status, promptSource: "direct", directPrompt: prompt, resolvedPrompt: prompt,
+      variants: Array.from({ length: pictures }, (_, variantIndex) => ({
+        assetId: id(42_000 + turnNumber * 100 + ordinal * 10 + variantIndex), url: `/ui-test/picture-${ordinal}-${variantIndex}.svg`, variantIndex, prompt,
+        providerType: "fixture", model: "fixture-image", createdAt: timestamp, selectionReason: null, matchScore: null, matchThreshold: null, matchingAlgorithm: null
+      })),
+      imageJobId: null, imageJobStatus: null, providerStatus: null, providerProgress: null, errorMessage: null, promptJobStatus: null
+    };
+  };
   const segments = (options.pictures ?? []).flatMap((turnNumber) => {
     const turn = turns.find((item) => item.turnNumber === turnNumber)!;
     const parts = turn.narration.split("\n\n");
     const halves = [parts.slice(0, 3).join("\n\n"), parts.slice(3).join("\n\n")];
-    return halves.map((text, ordinal) => {
-      const startOffset = ordinal === 0 ? 0 : turn.narration.length - text.length;
-      const prompt = ordinal === 0 ? "A ferryman on a dark pier, with a lantern between two people." : "Gulls lifting from harbor roofs at night.";
-      return {
-        setId: id(40_000 + turnNumber), turnId: turn.id, setStatus: "completed", segmentWordCount: 120, imagesPerSegment: 1, promptMode: "direct",
-        id: id(41_000 + turnNumber * 10 + ordinal), ordinal, startOffset, endOffset: startOffset + text.length, startWord: 0, endWord: text.split(/\s+/u).length, text,
-        status: "completed", promptSource: "direct", directPrompt: prompt, resolvedPrompt: prompt,
-        variants: [0, ...(ordinal === 0 ? [1] : [])].map((variantIndex) => ({
-          assetId: id(42_000 + turnNumber * 100 + ordinal * 10 + variantIndex), url: `/ui-test/picture-${ordinal}-${variantIndex}.svg`, variantIndex, prompt,
-          providerType: "fixture", model: "fixture-image", createdAt: timestamp, selectionReason: null, matchScore: null, matchThreshold: null, matchingAlgorithm: null
-        })),
-        imageJobId: null, imageJobStatus: null, providerStatus: null, providerProgress: null, errorMessage: null, promptJobStatus: null
-      };
-    });
+    return halves.map((text, ordinal) => passage(turn.id, turnNumber, ordinal, text, ordinal === 0 ? 0 : turn.narration.length - text.length, ordinal === 0 ? 2 : 1));
   });
+  let written: ReturnType<typeof passage>[] = [];
 
   const syncStatus = () => ({
     ...source.syncStatus,
@@ -163,7 +167,7 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
           describedPeople: [{ characterId: null, look: "a woman with silver hair in an oilskin coat" }] }));
     }
     if (path === `${base}/illustration-segments`) return reply(illustrationSegmentsResponseSchema.parse({ segments }));
-    if (path === `${base}/illustration-config` && request.method() === "GET" && segments.length) {
+    if (path === `${base}/illustration-config` && request.method() === "GET" && (segments.length || options.makesPictures)) {
       return reply({ enabled: true, sourcePolicy: "generate_only", matchingScope: "campaign", confidenceProfile: "balanced", repetitionWindow: 0, providerProfileId: null, model: "fixture-image", size: "1024x1024", aspectRatio: "1:1", quality: "standard", outputFormat: "png", maxAttempts: 1, segmentWordCount: 120, imagesPerSegment: 1, segmentPromptMode: "direct", refinementPrompt: "Fixture.", defaultRefinementPrompt: "Fixture.", updatedAt: timestamp });
     }
     if ([`${base}/generations`, `${base}/generations/retry-latest`].includes(path) && request.method() === "POST") {
@@ -173,6 +177,7 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
       job = { action: body.action, expectedTurnNumber: replaces ? latest() : latest() + 1, replaces, status: "generating", text: "" };
       return reply(generationEnqueueResponseSchema.parse({ id: jobId, status: "queued", duplicate: false, ...operation() }), 202);
     }
+    if (path === `/api/v1/generation-jobs/${jobId}/illustration-segments`) return reply(generationIllustrationSegmentsResponseSchema.parse({ segments: written }));
     if (path === `/api/v1/generation-jobs/${jobId}` && job) return reply(generationJobSnapshotSchema.parse({ ...jobSnapshot(), ...mode, createdAt: timestamp, updatedAt: timestamp }));
     if (path === `/api/v1/generation-jobs/${jobId}/discard`) { writes.push({ method: "POST", path, body: null }); const discarded = operation(); job = null; return reply(generationActionResponseSchema.parse({ id: jobId, status: "discarded", ...discarded })); }
     if (path === `/api/v1/generation-jobs/${jobId}/result` && job) {
@@ -200,12 +205,18 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
     url: (turnNumber?: number) => `${origin}/app/story/${campaignId}${turnNumber ? `?turn=${turnNumber}` : ""}`,
     /** The text that the storyteller has written so far. */
     write: async (text: string): Promise<void> => { job!.text = text; await send("generating"); },
+    /** The passages of the text written so far, each with its number of finished pictures. */
+    illustrate: (...passages: readonly (readonly [text: string, pictures: number])[]): void => {
+      written = passages.map(([text, pictures], ordinal) => passage(null, job!.expectedTurnNumber, ordinal, text, job!.text.indexOf(text), pictures));
+    },
     /** The turn is accepted with this text, or with the text written so far. */
     accept: async (narration = job!.text): Promise<void> => {
       const base = turns.at(-1)!;
       const turn = { ...base, id: id(20_000 + turns.length + (job!.replaces ? 500 : 0)), turnNumber: job!.expectedTurnNumber, action: job!.action, narration };
       if (job!.replaces) turns.pop();
       turns.push(turn);
+      segments.push(...written.map((segment) => ({ ...segment, turnId: turn.id })));
+      written = [];
       await send("completed");
     },
     fail: () => send("failed")

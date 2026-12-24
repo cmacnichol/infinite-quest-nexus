@@ -212,14 +212,16 @@
 
 .story-pictures-after > .story-pictures-note { grid-column: 1 / -1; }
 
-@container story-reader (min-width: 1000px) {
+/* A window that shares the screen with something else still has room for both. Below this the lines would become too short. */
+@container story-reader (min-width: 720px) {
   .story-page[data-pictures="beside"] {
-    grid-template-columns: minmax(0, min(var(--story-text-width, 72ch), 68% - 2rem)) minmax(280px, 32%);
+    grid-template-columns: minmax(0, min(var(--story-text-width, 72ch), 68% - 2rem)) minmax(220px, 32%);
     column-gap: 2rem;
   }
 
   .story-page[data-pictures="beside"] > .story-scenes,
   .story-page[data-pictures="beside"] .story-scene,
+  .story-page[data-pictures="beside"] > .story-generation-preview,
   .story-page[data-pictures="beside"] .story-scene-text,
   .story-page[data-pictures="beside"] .story-passage {
     display: grid;
@@ -228,6 +230,7 @@
   }
 
   .story-page[data-pictures="beside"] .story-scene > :not(.story-scene-text),
+  .story-page[data-pictures="beside"] > .story-generation-preview > :not(.story-scene-text),
   .story-page[data-pictures="beside"] .story-scene-text > :not(.story-passage) { grid-column: 1; }
 
   .story-passage > .story-picture {

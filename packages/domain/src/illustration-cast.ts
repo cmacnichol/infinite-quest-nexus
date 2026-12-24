@@ -2,8 +2,11 @@ import type { CastCharacter } from "../../contracts/src/campaign-cast.js";
 import { MAX_ILLUSTRATION_CAST_MEMBERS, type IllustrationCast, type IllustrationCastMember, type IllustrationDescribedPerson } from "../../contracts/src/illustration-cast.js";
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
 import { findCastMentions, sentenceInitial } from "./campaign-cast-mentions.js";
+import { hasToken, nameParts, partInOtherName, partStandsAlone } from "./campaign-cast-name-matching.js";
 import { projectCastName } from "./character-fiction-authority.js";
+import { normalizeEntityTerm } from "./entity-references.js";
 import { directIllustrationPassage, PEOPLE_HEADING } from "./illustrations.js";
+import { completeLook, genderWord, personNoun } from "./illustration-looks.js";
 import { castCharacterAuthority } from "./point-of-view-authority.js";
 import { truncateAtBoundary } from "./text.js";
 import { characterAppearanceEntries, effectiveCampaignCharacter, type AppearanceEntry } from "./world-characters.js";
@@ -101,8 +104,26 @@ const SENTENCE_OPENERS = new Set(["hope", "grace", "faith", "joy", "mercy", "pat
   "august", "dawn", "summer", "autumn", "winter", "sky", "storm", "rain", "river", "stone", "ash", "forest", "amber", "honey", "art", "mark",
   "chase", "bear", "rich", "sunny", "frank", "earnest", "noble", "young"]);
 
+/**
+ * A story gives a full name once and then says "Marian". Such a part of a name counts when nobody else has it and the text
+ * does not use it in a longer name, other than the person's own. The leader is "you" in the text, but the text model may
+ * still answer with the first name.
+ */
+function withNameParts(people: readonly IllustrationCastPerson[], text: string): IllustrationCastPerson[] {
+  return people.map((person) => {
+    const others = people.filter((other) => other !== person).flatMap((other) => [other.name, ...other.aliases]);
+    const own = [person.name, ...person.aliases];
+    const rest = own.filter((name) => /\s/u.test(name)).reduce((left, name) => left.replace(wholeWord(name), ","), text);
+    const parts = nameParts(person.name).filter((part, index) => !person.aliases.includes(part) && !hasToken(others, normalizeEntityTerm(part))
+      && (!partInOtherName(text, part, own) && partStandsAlone(rest, part) || person.leads && index === 0));
+    return parts.length ? { ...person, aliases: [...person.aliases, ...parts].slice(0, 41),
+      character: person.character && { ...person.character, aliases: [...person.character.aliases, ...parts] } } : person;
+  });
+}
+
 /** The leader, everyone the passage names or may name, and then the people just before it, whom the passage may call "she". */
-export function selectIllustrationCast(people: readonly IllustrationCastPerson[], passage: string, before: string): IllustrationCast {
+export function selectIllustrationCast(everyone: readonly IllustrationCastPerson[], passage: string, before: string): IllustrationCast {
+  const people = withNameParts(everyone, `${before}\n\n${passage}`);
   const leader = people.find((person) => person.leads);
   const characters = people.flatMap((person) => person.character ? [person.character] : []);
   // The search leaves out the leader. An empty id would stand for the Starting Character, who can be a bystander here.
@@ -139,7 +160,7 @@ export function describedIllustrationCast(people: readonly IllustrationCastPerso
 export function illustrationCastList(cast: IllustrationCast): string {
   return cast.members.map((member) => [
     `[${member.id}] ${member.name}${member.aliases.length ? `, also called ${member.aliases.slice(0, 4).join(", ")}` : ""}.`,
-    member.leads ? "Leads this turn." : member.named ? "" : "Not clearly named in this passage, but may be there.",
+    member.leads ? "Leads this turn: \"you\" or \"I\" in the passage." : member.named ? "" : "Not clearly named in this passage, but may be there.",
     member.pronouns ? `Pronouns: ${member.pronouns}.` : "",
     member.look ? `${capitalized(member.look)}.` : "No recorded look; use only what the passage says."
   ].filter(Boolean).join(" ")).join("\n");
@@ -147,12 +168,24 @@ export function illustrationCastList(cast: IllustrationCast): string {
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const promptLook = (member: IllustrationCastMember) => shorten(member.look, PROMPT_LOOK_CHARACTERS);
+/** Someone without a recorded look still has a gender when the pronouns say it. */
+const recordedLook = (member: IllustrationCastMember) => {
+  const word = member.look ? null : genderWord(member);
+  return word ? `a ${word}` : promptLook(member);
+};
 const visibleEntries = (members: readonly IllustrationCastMember[]) => members.map((member) => ({ id: member.id, look: promptLook(member) }));
+
+/** The gender of someone for whom only the pronouns say it. They are not a part of the look. */
+const saysGender = (member: IllustrationCastMember) => {
+  const word = /(?:^|; )gender presentation: /u.test(member.look) ? null : genderWord(member);
+  return word ? `${word}; ` : "";
+};
 
 /** One line for each person, for a prompt that uses their names. People without a recorded look would only add a name. */
 function peopleLines(members: readonly IllustrationCastMember[], text: string): string {
+  const called = leaderWord(text);
   return members.filter((member) => member.look).map((member) =>
-    `${member.name}${member.leads && /\byou(?:r|rs|rself)?\b/iu.test(text) ? " (\"you\" in the passage)" : ""}: ${promptLook(member)}.`).join("\n");
+    `${member.name}${member.leads && called ? ` ("${called}" in the passage)` : ""}: ${saysGender(member)}${promptLook(member)}.`).join("\n");
 }
 
 /** Without a text model, the leader and the people whom the shown part of the passage names are taken to be in the picture. */
@@ -183,13 +216,40 @@ function withMarkedIds(text: string, known: (id: string) => boolean): string {
   }).replace(BARE_ID, (id) => known(id) ? `[${id}]` : id);
 }
 
+/** Speech, which has a "you" and an "I" of its own, or a word for the leader. "I" can also be the number of a king or a chapter. */
+const SPEECH_OR_LEADER = new RegExp([
+  "(?<!\\d)\"[^\"\\n]*\"|“[^”]*”",
+  "\\b(?:([Yy]ou(?:rself)?|[Mm]e|[Mm]yself)|([Yy]ours?|[Mm]y|[Mm]ine))\\b",
+  "(?<!\\b(?:War|Part|Act|Chapter|Book|Volume|Type|Phase|Mark|(?:King|Queen|Emperor|Empress|Pope)\\s\\p{Lu}\\p{L}*)\\s)\\b(I)\\b(?=['’]|\\s+\\p{Ll})"
+].join("|"), "gu");
+
+/** How a text speaks of the person who leads the turn: "you", "I", or null when it does not. Speech does not count. */
+export function leaderWord(text: string): "you" | "I" | null {
+  for (const [, person, possessive, first] of text.matchAll(SPEECH_OR_LEADER)) {
+    const word = person ?? possessive ?? first;
+    if (word) return /^you/iu.test(word) ? "you" : "I";
+  }
+  return null;
+}
+
+/**
+ * Writes the leader's id where a scene says "you" or "I" after all. An image model does not know who that is, and the person's
+ * look would be added as if it were somebody else. A list that leaves the leader out means a look through their eyes.
+ */
+function withLeaderId(text: string, leader: IllustrationCastMember, listed: boolean): string {
+  const opens = [...text.matchAll(SPEECH_OR_LEADER)].some((match) => (match[1] ?? match[3]) && startsSentence(text, match.index));
+  const called = listed || opens ? `[${leader.id}]` : "the viewer";
+  return text.replace(SPEECH_OR_LEADER, (token: string, person?: string, possessive?: string, first?: string) => possessive ? `${called}'s` : person ?? first ? called : token)
+    .replace(new RegExp(`(${literal(called)})(?:['’](?:re|m)|\\s(?:are|am))\\b`, "gu"), "$1 is").replace(new RegExp(`(${literal(called)})(?:['’]ve|\\shave)\\b`, "gu"), "$1 has");
+}
+
 const startsSentence = (text: string, offset: number) => /(?:^|[.!?:]["”’)]*\s+|\n\s*)$/u.test(text.slice(0, offset));
 
 /** A look as a noun phrase that `following` goes on from. The stored form is a list of features and needs a person to belong to. */
-function asPerson(look: string, following = ""): string {
+function asPerson(look: string, noun: string, following = ""): string {
   if (!look) return "a person";
   // "a lean woman, grey coat's hand" would give the hand to the coat.
-  if (!/^(?:an?|the|one)\s/iu.test(look) || /^['’]s\b/u.test(following)) return `a person (${look})`;
+  if (!/^(?:an?|the|one)\s/iu.test(look) || /^['’]s\b/u.test(following)) return `a ${noun} (${look})`;
   // A comma closes the description before the sentence goes on.
   return look.charAt(0).toLowerCase() + look.slice(1) + (look.includes(",") && /^\s+[\p{L}\p{N}]/u.test(following) ? "," : "");
 }
@@ -201,36 +261,38 @@ function asPerson(look: string, following = ""): string {
 export function resolveIllustrationScene(cast: IllustrationCast, answer: IllustrationSceneAnswer): { scene: string; cast: IllustrationCast } {
   const members = new Map(cast.members.map((member) => [member.id, member]));
   const visible = new Map<string, string>();
+  const nounOf = (member: IllustrationCastMember) => personNoun(member, visible.get(member.id));
   for (const entry of answer.characters ?? []) {
     const id = entry.id.replace(/[[\]\s]/gu, "").toUpperCase(), member = members.get(id);
     if (!member || visible.has(id)) continue;
     const look = plain(entry.look, PROMPT_LOOK_CHARACTERS);
-    visible.set(id, look || promptLook(member));
+    visible.set(id, look ? completeLook(look, member, PROMPT_LOOK_CHARACTERS) : recordedLook(member));
   }
-  const used = new Set<string>();
-  let scene = withMarkedIds(answer.prompt, (id) => members.has(id)).replace(CAST_ID, (token: string, written: string, offset: number, text: string) => {
+  const used = new Set<string>(), leader = cast.members.find((member) => member.leads);
+  const marked = withMarkedIds(answer.prompt, (id) => members.has(id));
+  let scene = (leader ? withLeaderId(marked, leader, !answer.characters?.length || visible.has(leader.id) || marked.includes(`[${leader.id}]`)) : marked).replace(CAST_ID, (token: string, written: string, offset: number, text: string) => {
     const id = written.toUpperCase(), member = members.get(id);
     const following = text.slice(offset + token.length);
     let words = "another person";
-    if (member && used.has(id)) words = "the same person";
+    if (member && used.has(id)) words = `the same ${nounOf(member)}`;
     else if (member) {
       used.add(id);
-      if (!visible.has(id)) visible.set(id, promptLook(member));
-      words = asPerson(visible.get(id)!, following);
+      if (!visible.has(id)) visible.set(id, recordedLook(member));
+      words = asPerson(visible.get(id)!, nounOf(member), following);
     }
     return startsSentence(text, offset) ? capitalized(words) : words;
   });
 
   const unplaced = [...visible].filter(([id, look]) => !used.has(id) && look);
-  const remaining: string[] = [];
+  const remaining: IllustrationCastMember[] = [];
   for (const [id, look] of unplaced) {
     const member = members.get(id)!;
     const name = findName(member, scene);
-    if (!name) { remaining.push(look); continue; }
-    const following = scene.slice(name.index + name[0].length), words = asPerson(look, following);
+    if (!name) { remaining.push(member); continue; }
+    const following = scene.slice(name.index + name[0].length), words = asPerson(look, nounOf(member), following);
     scene = `${scene.slice(0, name.index)}${startsSentence(scene, name.index) ? capitalized(words) : words}${following}`;
   }
-  if (remaining.length) scene = `${scene.trim()}\n\nAlso in the scene: ${remaining.map((look) => asPerson(look)).join("; ")}.`;
+  if (remaining.length) scene = `${scene.trim()}\n\nAlso in the scene: ${remaining.map((member) => asPerson(visible.get(member.id)!, nounOf(member))).join("; ")}.`;
 
   if (!answer.characters && !used.size) {
     // Nothing says who is in the picture, so the leader and the people the scene names are taken to be in it.

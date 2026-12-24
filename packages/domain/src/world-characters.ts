@@ -296,6 +296,7 @@ const APPEARANCE_LABELS = [
   ["equipmentAndAccessories", "Equipment and accessories", "carries"],
   ["otherVisualDetails", "Other visual details", "details"]
 ] as const;
+export const APPEARANCE_SHORT_LABELS: readonly string[] = APPEARANCE_LABELS.map(([, , shortLabel]) => shortLabel);
 export type AppearanceEntry = Readonly<{ field: (typeof APPEARANCE_LABELS)[number][0]; label: string; shortLabel: string; value: string }>;
 
 export function characterAppearanceEntries(profile: CharacterProfile): AppearanceEntry[] {
