@@ -98,18 +98,6 @@ The mistakes matter more than their number, because nothing notices them:
 - A missed event does not happen in the story, and nothing reports it. All four mistakes before the story missed the same condition, one that the latest scene meets and the new action does not mention.
 - The assessment named another ability of the character three times, an unknown one once, and could not be read once. Only the last two can be noticed.
 
-**A Storyteller turn stays one request.** We also measured a split turn: the story model writes the story and its notes, and the Auxiliary model then writes the choices, the custom suggestion and the picture prompt. The limit was set before the runs: at least 10% faster, with no more invalid turns. The split missed both parts:
-
-| 19 runs of each form | One request | Split |
-| --- | --- | --- |
-| Whole turn, median (16 runs with a warm prompt cache) | 100.7 s | 91.2 s |
-| Time saved, on average | | 7.5% |
-| Invalid turns | 0 of 19 | 3 of 19 |
-
-- One batch of eight runs alone showed 11%, because its stories happened to be shorter. The next batch showed 5%.
-- In all three invalid turns, the story model wrote into `superseded_facts`, which has to stay empty. The player would have to approve a repair of the facts.
-- Moving the notes as well would save 41%, but the Auxiliary model kept only 16 of 21 facts. The notes are what later turns know about this one, and nothing would report the mistakes.
-
 **A Storyteller turn saves its Auxiliary model when it is queued.** `auxiliaryTextExecution` in the private data of the job holds the profile ID, the model, the revision of the profile and, for a native route, the prepared route with its answer format. It holds no address and no key, and nothing can change it. Restarts, retries and reviews use the same model, and a turn that was queued without one stays without one. If the profile was deleted, disabled, or got another address or key, the story model repairs the choices.
 
 **A problem never holds up a turn.** The model is chosen before the transaction that queues the turn, because it can need a request to the provider. If that fails or takes more than five seconds, the turn is queued without it.
