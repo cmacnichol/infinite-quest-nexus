@@ -599,10 +599,10 @@ describe("strict character profile organizer validation", () => {
     const reply = (content: unknown) => vi.fn(async (_request: { systemPrompt: string; input: string }) => result(content));
     const row = { status: "draft", revision: 1, content: worldContentSchema.parse({ world: { title: "Organizer world" } }), character_profile_revision: 1, text_provider_profile_id: "campaign-text",
       turn_control_style: "action_only", world_id: "world", world_content: { world: { title: "Organizer world" } }, rpg_stats: [], default_triggers: [], trackers: [] };
-    function organize(story: unknown, auxiliary: AuxiliaryMock | null, status = "resolved") {
+    function organize(story: unknown, auxiliary: AuxiliaryMock | null, status = "resolved", choice = "default") {
       const resolveDirect = vi.fn(async (_request: unknown) => ({ status, providerProfileId: "provider", model: "model" }));
       const providers = withAuxiliaryText({ resolution: { resolveDirect }, execution: { text: async () => ({ execute: story }) },
-        prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) }, promptTools: { content: () => "Organize supplied character facts." } }, () => auxiliary);
+        prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) }, promptTools: { content: () => "Organize supplied character facts." } }, () => auxiliary, () => choice);
       const chosen = vi.spyOn(providers, "resolveAuxiliaryText"), pool = { query: async () => ({ rows: [row] }) }, request = { expectedRevision: 1, character };
       const run = (place === "world" ? organizeWorldCharacterProfileForOwner : organizeCampaignCharacterProfileForOwner)(pool as never, "owner", place, request as never, providers as never);
       return Object.assign(run, { chosen, resolveDirect });
@@ -641,6 +641,11 @@ describe("strict character profile organizer validation", () => {
         expect(warn.mock.calls).toEqual([[{ event: "auxiliary_model_fallback", task: "character_organization", ...(place === "world" ? {} : { campaignId: "campaign" }), source: "default_auxiliary", reason,
           providerProfileId: auxiliaryProfileId, storyProviderProfileId: "provider" }]]);
       }
+    });
+
+    it("follows the choice of the campaign, which a world does not have", async () => {
+      const story = reply(found("Story")), execute = reply(found("Auxiliary"));
+      expect((await organize(story, { execute }, "resolved", "story")).warnings).toEqual([place === "world" ? "Auxiliary" : "Story"]); expect(execute).toHaveBeenCalledTimes(place === "world" ? 1 : 0);
     });
 
     it("shows an empty result only from the story model, and works without one", async () => {

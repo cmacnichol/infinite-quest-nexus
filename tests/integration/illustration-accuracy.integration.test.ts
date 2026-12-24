@@ -641,17 +641,19 @@ integration("illustration accuracy", () => {
       baseUrl: "http://127.0.0.1:9914", defaultModel, contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, isDefault: true, configuration: {} }, credentialSecret);
 
     /** One queued passage of a campaign. Each entry of `answers` belongs to one model. */
-    async function queued(models: Readonly<{ auxiliary?: boolean; story?: boolean }>, config: Record<string, unknown> = {}) {
+    async function queued(models: Readonly<{ auxiliary?: boolean; story?: boolean; choice?: "story" | "profile" }>, config: Record<string, unknown> = {}) {
       await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE status IN ('queued','refining','recoverable')");
       const imported = await campaign({ segmentPromptMode: "ai_refined", ...config });
+      const named = models.choice === "profile" ? await profile("auxiliary", "campaign-writer") : null;
       const story = models.story === false ? null : await profile("text", "story-writer"), auxiliary = models.auxiliary === false ? null : await profile("auxiliary", "auxiliary-writer");
+      if (models.choice) await pool.query("UPDATE campaigns SET auxiliary_model_choice=$2,auxiliary_provider_profile_id=$3 WHERE id=$1", [imported.campaignId, models.choice, named?.id ?? null]);
       const generation = await streamingGeneration(imported.campaignId), row = await loadConfig(pool, ownerUserId, imported.campaignId);
       const setId = (await createProvisionalSet(pool, ownerUserId, imported.campaignId, generation.id))!;
       await createProvisionalSegment(pool, ownerUserId, imported.campaignId, generation.id, setId, passage, row, providers());
       const segmentId = (await pool.query<{ id: string }>("SELECT id FROM turn_illustration_segments WHERE illustration_set_id=$1", [setId])).rows[0]!.id;
       const requests: Request[] = [], costs: Record<string, unknown>[] = [];
       return {
-        campaignId: imported.campaignId, segmentId, story, auxiliary, requests, costs, generationId: generation.id,
+        campaignId: imported.campaignId, segmentId, story, auxiliary, named, requests, costs, generationId: generation.id,
         asked: () => requests.map((request) => request.model),
         job: async () => (await pool.query("SELECT * FROM illustration_prompt_jobs WHERE segment_id=$1", [segmentId])).rows[0],
         passage: async () => (await pool.query("SELECT status, prompt_source, resolved_prompt, direct_prompt FROM turn_illustration_segments WHERE id=$1", [segmentId])).rows[0],
@@ -784,6 +786,34 @@ integration("illustration accuracy", () => {
       const jobs = (await pool.query("SELECT auxiliary_source,auxiliary_provider_profile_id,auxiliary_requested_model,prompt_model_role FROM illustration_prompt_jobs WHERE campaign_id=$1", [work.campaignId])).rows;
       expect(jobs.length).toBeGreaterThan(1);
       expect(jobs).toEqual(jobs.map(() => ({ auxiliary_source: frozen.source, auxiliary_provider_profile_id: frozen.providerProfileId, auxiliary_requested_model: frozen.model, prompt_model_role: "auxiliary" })));
+    });
+
+    it("sends no picture text of a campaign to an Auxiliary model that the campaign did not choose", async () => {
+      const turn = async (campaignId: string) => {
+        const id = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!.id;
+        await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE campaign_id=$1", [campaignId]);
+        return ((await generateTurnIllustrationSegments(pool, id, { mode: "rebuild" }, providers())) as { setId: string }).setId;
+      };
+      const stored = async (campaignId: string) => (await pool.query("SELECT DISTINCT auxiliary_source,auxiliary_requested_model FROM illustration_prompt_jobs WHERE campaign_id=$1", [campaignId])).rows;
+      const describe = (segmentId: string, asked: string[]) => describeSegmentIllustration(pool, segmentId, providers(), { async refinePrompt(request) {
+        asked.push(request.model); if (request.auxiliary) throw new Error("down");
+        return { providerRole: "text", providerProfileId: request.providerProfileId, model: request.model, metadata: {}, ...await written() };
+      } }, noCosts);
+      // Each way to a picture prompt: a passage of the running turn, an accepted turn, and a new description.
+      for (const [choice, asked, job] of [
+        ["story", ["story-writer"], { auxiliary_source: null, auxiliary_requested_model: null }],
+        ["profile", ["campaign-writer", "story-writer"], { auxiliary_source: "campaign_auxiliary", auxiliary_requested_model: "campaign-writer" }]
+      ] as const) {
+        const work = await queued({ choice }); await work.run(refused); await work.run(written); expect(work.asked().slice(0, asked.length)).toEqual(asked);
+        const setId = await turn(work.campaignId); expect(await stored(work.campaignId)).toEqual([job]);
+        const passageId = (await pool.query<{ id: string }>("SELECT id FROM turn_illustration_segments WHERE illustration_set_id=$1 LIMIT 1", [setId])).rows[0]!.id, described: string[] = [];
+        await describe(passageId, described); expect(described).toEqual(asked);
+        expect([...work.asked(), ...described]).not.toContain("auxiliary-writer");
+      }
+      // A profile that the campaign named and that is off leaves the work to the story model, not to the default one.
+      const off = await queued({ choice: "profile" }); await pool.query("UPDATE provider_profiles SET enabled=false,is_default=false WHERE id=$1", [off.named!.id]);
+      await turn(off.campaignId); expect(await stored(off.campaignId)).toContainEqual({ auxiliary_source: null, auxiliary_requested_model: null }); expect(JSON.stringify(await stored(off.campaignId))).not.toContain("auxiliary-writer");
+      await pool.query("UPDATE campaigns SET auxiliary_model_choice='default',auxiliary_provider_profile_id=NULL");
     });
 
     it("writes a new description for the player by the same order", async () => {
