@@ -90,7 +90,7 @@ This page summarizes behavior implemented in the current repository. It is not a
 
 - User-owned encrypted provider profiles
 - Separate roles for story text, Chronicle embeddings, and illustrations
-- An optional Auxiliary model for Flesh out, scene character suggestions and the small checks during a turn in every campaign, with the story model as the fallback and a choice for each campaign. See [Auxiliary model](../nexus-guide/providers/auxiliary.md).
+- An optional Auxiliary model for Flesh out, scene character suggestions and the choice repair of Storyteller turns in every campaign, with the story model as the fallback and a choice for each campaign. See [Auxiliary model](../nexus-guide/providers/auxiliary.md).
 - LM Studio native text generation and loaded-model discovery
 - OpenRouter, Manifest, and generic OpenAI-compatible text adapters
 - LM Studio and compatible embedding requests

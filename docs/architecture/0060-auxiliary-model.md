@@ -43,47 +43,56 @@ The story model then gets the same task from the start, with its ordinary checks
 
 **Both models pass the same checks.** The prompt, the response format and the validation belong to the task and not to the model. An answer of the Auxiliary model gets no exception. Costs, activity and the stored run name the profile and the model that did the work.
 
-**Work moves one task at a time.** Flesh out, on request and automatic, and scene character suggestions came first, then some of the small checks inside a turn. The provider settings name the tasks that use the Auxiliary model now. A request for text through the API, the story itself, its rewrites, the checks of its text and the continuity review stay with the story model.
+**Work moves one task at a time.** Flesh out, on request and automatic, and scene character suggestions came first, then the choice repair of a Storyteller turn. The provider settings name the tasks that use the Auxiliary model now. A request for text through the API and every other request of a story turn stay with the story model.
 
-### The small checks inside a turn
+### Inside a turn
 
-| Check | Operation in logs and costs | Runs in |
+**The Auxiliary model repairs the choices of a Storyteller turn, and nothing else.** When the four choices of a story are not valid, the player can select Retry. The Auxiliary model then writes new choices (`story_choice_repair`). The server can check what matters: there have to be four different choices, and the story text cannot change. When an answer does not pass, the story model takes over.
+
+**A Game turn uses no Auxiliary model.** Its five small checks were measured with synthetic content:
+
+| Check | Story model | Auxiliary model |
 | --- | --- | --- |
-| Assessment of the player's action | `rpg_assessment` | Game |
-| Which events trigger, before and after the story | `event_trigger_before`, `event_trigger_after` | Game |
-| New choices for a story whose choices are not valid, after the player selects Retry | `story_choice_repair` | Storyteller |
+| The text contains the requested scene (`scene_coverage_validation`) | 36 of 36 right | 32 of 36 right |
+| The text contains the events that were due (`event_coverage_validation`) | All right | 33 of 36 right |
+| Events after the story (`event_trigger_after`) | None missed, 9 s | 7 of 48 missed, 3.6 s |
+| Events before the story (`event_trigger_before`) | 126 of 126 right, 10.7 s | 128 of 132 right, 4.7 s |
+| Assessment of the action (`rpg_assessment`) | 28 of 28 right, 8.9 s | 23 of 28 right, 3.7 s |
 
-`AUXILIARY_TURN_INVOCATION_KEYS` in `packages/contracts/src/auxiliary-text-execution.ts` is the one list of these checks.
+The mistakes matter more than their number, because nothing notices them:
 
-**The story model checks the text itself.** Two checks decide if the text contains the scene that the player asked for (`scene_coverage_validation`) and the events that were due (`event_coverage_validation`). Both were measured with six runs for each case:
+- All seven mistakes in the first two checks passed a text in which something required was missing. A reported gap can be checked again, but a pass is final, so the turn is saved with the gap. If the story model checked each pass as well, the Auxiliary model would save nothing.
+- A missed event does not happen in the story, and nothing reports it. All four mistakes before the story missed the same condition, one that the latest scene meets and the new action does not mention.
+- The assessment named another ability of the character three times, an unknown one once, and could not be read once. Only the last two can be noticed.
 
-| Right answers | Story model | Auxiliary model |
-| --- | --- | --- |
-| Scene | 36 of 36 | 32 of 36 |
-| Events | All | 33 of 36 |
-
-All seven mistakes passed a text in which something required was missing. That is the harmful direction. The story model could check a reported gap again, but nothing checks a pass again, so the turn would be saved with the gap. If the story model checked each pass as well, the Auxiliary model would save nothing.
-
-**A turn saves its Auxiliary model when it is queued.** `auxiliaryTextExecution` in the private data of the job holds the profile ID, the model, the revision of the profile and, for a native route, the prepared route with its answer formats. It works like the saved route of a separate continuity reviewer: no address, no key, and nothing can change it. Retries, restarts and reviews use the same model. The worker loads the profile by its ID. If the profile was deleted, disabled, or got another address or key, the story model does the checks of that turn.
+**A Storyteller turn saves its Auxiliary model when it is queued.** `auxiliaryTextExecution` in the private data of the job holds the profile ID, the model, the revision of the profile and, for a native route, the prepared route with its answer format. It holds no address and no key, and nothing can change it. Restarts, retries and reviews use the same model, and a turn that was queued without one stays without one. If the profile was deleted, disabled, or got another address or key, the story model repairs the choices.
 
 **A problem never holds up a turn.** The model is chosen before the transaction that queues the turn, because it can need a request to the provider. If that fails or takes more than five seconds, the turn is queued without it.
 
-**An answer that does not fit the turn is not used.** An unknown event, an unknown stat, or choices that are not four different ones go to the story model. If its answer is of no use either, the rules from before apply: a local assessment, no events, or a review by the player.
+**The request stays out of the ledger of the turn.** That ledger is only for the frozen route of the story model. An accepted answer is saved with the finished story. If the worker stops before that, the Auxiliary model is asked again. The worker confirms that it still owns the turn before it asks either model.
 
-**The checks of the Auxiliary model stay out of the ledger of the turn.** That ledger is only for the frozen route of the story model. An accepted answer is saved where the answer of the story model would be. After a restart, a check without a saved result starts again with the Auxiliary model. If its server cannot be reached, the worker does not ask it again until the turn is claimed anew.
+**The turn records who repaired its choices.** `auxiliaryChoiceRepair` holds the model and a result: `accepted`, `too_large`, `provider_failed`, `invalid_output` or `unavailable`. The Story context preview shows it. The cost record alone is not enough, because it exists only when a provider reports a price.
 
-**The check after the story gets a short context.** Both trigger checks get the rules, the facts of the world, the current situation and the latest turn. The one after the story also gets the new text. Before, it got the complete context of the story request. That one is still used if the short one does not fit the story model, which can happen when a long campaign has a very large state. This applies to the story model too, and it is the only change to a turn without an Auxiliary model.
+### The event check after the story gets a short context
 
-**The job records who did each check.** `auxiliaryChecks` holds the operation, both model names and a result: `accepted`, `too_large`, `provider_failed`, `invalid_output` or `unavailable`. The Story context preview shows it for each turn. The cost record alone is not enough, because it exists only when a provider reports a price.
+This is a change for the story model, and it came out of the same work. Both trigger checks now get the rules, the facts of the world, the current state with the continuity summary, open threads and canonical facts, and the latest turn. The one after the story also gets the new text. Before, it got the complete context of the story request. That one is still used if the short one does not fit the model, which can happen when a long campaign has a very large state.
+
+| | Complete context | Short context |
+| --- | --- | --- |
+| Size | About 26,500 tokens | About 1,200 tokens |
+| Time | 73 s | 9 s |
+| 16 answers that do not depend on old narration | | All the same |
+| An event whose condition only very old narration mentions | Found in 2 of 2 runs | Not found, 0 of 6 runs |
+
+So a condition can no longer refer to something that only the text of an old turn mentions. What the continuity summary, the threads or the facts say is still found. The check before the story always had this limit.
 
 ## Consequences
 
 - A task can cost two models when the first one fails. That is the price of a result that does not depend on the Auxiliary model.
-- With native text execution, an Auxiliary profile with **Require verified schema** needs its own verification records. Without them the task falls back each time, which the log shows. For a turn, only the checks without a record stay with the story model.
-- A turn with an Auxiliary model writes its private data once more for each check. That write also confirms that the worker still owns the turn before the story model is paid for the same check.
-- An older worker ignores the saved Auxiliary model of a turn and does the checks with the story model.
+- With native text execution, an Auxiliary profile with **Require verified schema** needs its own verification records. Without them the task falls back each time, which the log shows.
 - An older version cannot read an Auxiliary profile: its provider list fails. All of them have to be deleted before a rollback, and the down migration refuses while one exists.
 - A System Archive with an Auxiliary profile needs a version with this role. The records of an archive without one did not change, so a version without the role can read them. Its import check still compares the migrations, as for every release.
 - Branches and transfers copy the campaign's choice. A System Archive carries it only when it is not **Default**, so that other campaign records keep their content. A profile that is missing after the import becomes **Story model**. A Campaign Archive does not carry the choice, as it carries no other provider.
 - An older version ignores the choice. Its down migration refuses while a campaign is not on **Default**.
+- An older worker ignores the saved Auxiliary model of a turn and repairs the choices with the story model.
 - A later task needs only a call of the resolver and its own check of the answer. If it belongs to a campaign, it has to name the campaign. If it is queued, it has to store what was chosen.
