@@ -8,6 +8,7 @@ import { estimateStoryTokens } from "../../../packages/story-engine/src/token-es
 import { AuthoringResponseError } from "./authoring-response-adapter.js";
 import { UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
+import { RuntimeSourceAuthoringBudgetError } from "./source-authoring-budget.js";
 
 export type AuxiliaryTextSource = "campaign_auxiliary" | "default_auxiliary" | "story";
 type AuxiliaryModelSource = Exclude<AuxiliaryTextSource, "story">;
@@ -78,7 +79,7 @@ export class UnusableAnswerError extends Error {
 }
 
 export function auxiliaryFallbackReason(error: unknown): AuxiliaryFallbackReason {
-  if (error instanceof ContextBudgetError) return "too_large";
+  if (error instanceof ContextBudgetError || error instanceof RuntimeSourceAuthoringBudgetError) return "too_large";
   if (error instanceof UnverifiedAuthoringModelError) return "schema_not_verified";
   if (error instanceof UnusableAnswerError || error instanceof z.ZodError) return "invalid_output";
   if (error instanceof AuthoringResponseError) {

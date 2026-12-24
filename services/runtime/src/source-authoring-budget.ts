@@ -163,13 +163,21 @@ function toPrepared(
   });
 }
 
-/** A native route measures a body against its own limit before this budget does. For a story import both mean that the request does not fit. */
-function prepareNative(prepare: () => PreparedProviderRequest): PreparedProviderRequest {
+/**
+ * A native route measures a body against its own limit, and plain JSON against a context window that its profile asks for.
+ * For a queued job that is a reason to store, as when the budget of a story import is exceeded, so all give the same error.
+ * Direct requests keep the error of the route.
+ */
+export function queuedBudgetError(error: unknown): unknown {
+  return error instanceof ContextBudgetError
+    ? new RuntimeSourceAuthoringBudgetError("The complete authoring request exceeds the context budget of its route or its profile.") : error;
+}
+
+export function prepareNative(prepare: () => PreparedProviderRequest): PreparedProviderRequest {
   try {
     return prepare();
   } catch (error) {
-    if (!(error instanceof ContextBudgetError)) throw error;
-    throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds the context budget of its native route.");
+    throw queuedBudgetError(error);
   }
 }
 

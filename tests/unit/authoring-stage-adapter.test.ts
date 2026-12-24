@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../../packages/logger/src/index.js";
 import { completeProfile } from "../helpers/complete-profile.js";
 import { createHash } from "node:crypto";
@@ -17,6 +17,7 @@ import { prepareAuthoringResponseContractExecution, prepareAuthoringTextExecutio
 import { withTextExecutionOverrides } from "../../services/runtime/src/text-execution-overrides.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
+import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
 import { ProviderHttpError, type ProviderRequest, type ProviderResult } from "../../packages/story-engine/src/providers.js";
 import { PreparedRouteTerminalError, type PresetRouteFailureReason } from "../../packages/story-engine/src/preset-route-execution.js";
 import { expandWorldCharacterSeed, generateStandalonePlayableCharacter, generateWorldOutline } from "../../services/runtime/src/provider-world-generation-adapter.js";
@@ -699,7 +700,7 @@ describe("executeAuthoringStage", () => {
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never), ended = { stage: "source", retryable: false, issues: [] };
       // The output alone takes the whole window.
       expect(await run("source:plan", { contextWindowTokens: 8192, maxOutputTokens: 8000 })).toEqual({ ...ended, code: "authoring_context_exceeded" });
-      expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "authoring_source_budget_exceeded", stageKey: "source:plan", code: "authoring_context_exceeded", contextWindowTokens: 8192, maxOutputTokens: 8000 })]]);
+      expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "authoring_budget_exceeded", stageKey: "source:plan", code: "authoring_context_exceeded", contextWindowTokens: 8192, maxOutputTokens: 8000 })]]);
       expect(JSON.stringify(warn.mock.calls)).not.toContain("harbor"); warn.mockRestore();
 
       const seen: unknown[] = [];
@@ -723,6 +724,80 @@ describe("executeAuthoringStage", () => {
       expect(execute).not.toHaveBeenCalled();
       await run(stageKey, limits, selection(facts.slice(0, 1)));
       expect(execute).toHaveBeenCalled();
+    });
+  });
+
+  describe("a world or a character that does not fit its native text model", () => {
+    const operationPrompts = { worldOutline: "Write the world.", worldOutlineRepair: "Repair the world.", seedCharacter: "Write the character.", seedCharacterRepair: "Repair the character.",
+      standaloneCharacter: "Create the character.", standaloneCharacterRepair: "Create the character." };
+    const native = { ...descriptor, maxOutputTokens: 2048, id: "00000000-0000-4000-8000-0000000000cc", name: "Native", providerRole: "text" as const, providerType: "openrouter" as const, endpointIdentity: "endpoint",
+      executionRevision: "execution", authorityRevision: "authority", textSelection: { kind: "openrouter_preset" as const, slug: "native" }, execute: async () => { throw new Error("legacy execute must not run"); } };
+    const ports = { resolvePreset: async () => ({ slug: "native", name: "Native", versionId: "v1", version: 1, configHash: "a".repeat(64), config: { models: ["model-pinned"] }, systemPrompt: "Preset." }),
+      discoverModels: async () => [{ id: "model-pinned", contextWindowTokens: 8192, maxOutputTokens: 2048 }] };
+    let frozen: AuthoringExecutionSnapshot;
+    beforeAll(async () => { frozen = createAuthoringExecutionSnapshot(native, {}, snapshot.protocols, sha256, await prepareAuthoringResponseContractExecution({ ownerUserId: "owner-1", execution: native, operationPrompts, ports })); });
+    const long = (length: number) => "The keeper counts lamps. ".repeat(Math.ceil(length / 25)).slice(0, length).trim();
+    const outline = (backgroundStory: string) => ({ kind: "outline" as const, outline: { title: "Roads", genre: "fantasy", tone: "hopeful", backgroundStory, premise: "Find the road.", firstAction: "Begin.", rules: "",
+      seeds: [{ id: "char-1", name: "Iris", role: "Cartographer", concept: "Maps roads.", narrativeHook: "A gate vanished." }], rpgStats: [], defaultTriggers: [], eventTriggers: [] } });
+    const steps = {
+      "a world": (length: number) => ({ stageKey: "world", input: { kind: "world_concept", idempotencyKey: "world-key", target: { kind: "new_world" }, prompt: long(length) } }),
+      "a character": (length: number) => ({ input: { ...runtimeStage().input, prompt: long(length) } }),
+      "a character of a world": (length: number) => ({ ...steps["a world"]!(10), stageKey: "character:char-1", parentOutputs: [outline(long(length))] })
+    } as Record<string, (length: number) => object>;
+    /** The longest text whose first request still fits. Its repair does not, because that also says what was wrong. */
+    async function longest(fits: (length: number) => Promise<boolean>): Promise<number> {
+      let low = 4_000, high = 20_000;
+      while (high - low > 1) { const middle = Math.floor((low + high) / 2); if (await fits(middle)) low = middle; else high = middle; }
+      return low;
+    }
+    let warn: { mock: { calls: unknown[][] }; mockRestore(): void };
+    beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
+    afterEach(() => { warn.mockRestore(); });
+
+    /** What the worker stores when the step stops, and how often the model was asked. */
+    async function run(step: string, length: number, answer: ProviderResult = providerResult("not json")) {
+      const execute = vi.fn(async (_request: unknown) => answer);
+      const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text: async () => native } as never, sha256, preparedExecutor: { execute } });
+      const failure = await dispatch(runtimeStage({ snapshot: frozen, ...steps[step]!(length) })).then((output) => output.kind, (error) => error.authoringFailure ?? error);
+      return { failure, asked: execute.mock.calls.length };
+    }
+
+    it.each([["a world", "world"], ["a character", "character"], ["a character of a world", "character"]] as const)("stores why %s stopped, and asks no model", async (step, stage) => {
+      expect(await run(step, 90_000)).toEqual({ failure: { code: "authoring_context_exceeded", stage, retryable: false, issues: [] }, asked: 0 });
+      expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "authoring_budget_exceeded", authoringJobId: "job-1", stageId: "stage-1", code: "authoring_context_exceeded", contextWindowTokens: 8192, maxOutputTokens: 2048 })]]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("keeper");
+    });
+
+    it.each(["a world", "a character", "a character of a world"])("blames the answer when only the repair of %s does not fit", async (step) => {
+      const last = await longest(async (length) => (await run(step, length)).asked > 0), unusable = { code: "invalid_authoring_output", retryable: true, issues: [{ code: "invalid_json" }] };
+      expect(await run(step, 4_000)).toMatchObject({ failure: unusable, asked: 2 });
+      expect(await run(step, last)).toMatchObject({ failure: unusable, asked: 1 });
+      expect(await run(step, last, { ...providerResult("not json"), finishReason: "length", outputLimited: true })).toMatchObject({ failure: { code: "authoring_output_limit", retryable: true }, asked: 1 });
+      expect(await run(step, last + 25)).toMatchObject({ failure: { code: "authoring_context_exceeded", retryable: false }, asked: 0 });
+    });
+
+    it("keeps the error of a direct request, for the first request and for a repair", async () => {
+      const execute = vi.fn(async () => providerResult("not json"));
+      const prepared = (await prepareDirectAuthoringTextExecution({ ownerUserId: "owner-1", execution: native, operationPrompts,
+        options: { nativePresetPlansEnabled: true, preparedExecutor: { execute }, loadAuthority: async () => native, ports } }))!;
+      const direct = (length: number) => {
+        execute.mockClear();
+        const input = { sourceName: "direct", sourceKind: "prompt" as const, title: "Roads", summary: "", keywords: [], excerpts: [], prompt: long(length) };
+        return generateWorldOutline({ input, provider: native, preparedExecution: prepared, worldPrompt: buildTemplateWorldPrompt(input, ""), prompt: "", repairPrompt: "" }).then(() => null, (error: unknown) => error);
+      };
+      expect(await direct(90_000)).toBeInstanceOf(ContextBudgetError); expect(execute).not.toHaveBeenCalled();
+      expect(await direct(4_000)).toMatchObject({ authoringFailure: { code: "invalid_authoring_output" } }); expect(execute).toHaveBeenCalledTimes(2);
+      const last = await longest(async (length) => { await direct(length); return execute.mock.calls.length > 0; });
+      expect(await direct(last)).toBeInstanceOf(ContextBudgetError); expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    it("stores the reason of the story model when neither model has room", async () => {
+      const execute = vi.fn(), auxiliary = { source: "default_auxiliary" as const, snapshot: frozen };
+      const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text: async () => native } as never, sha256, preparedExecutor: { execute } });
+      await expect(dispatch(runtimeStage({ snapshot: { ...frozen, auxiliary } as never, ...steps["a character"]!(90_000) })))
+        .rejects.toMatchObject({ authoringFailure: { code: "authoring_context_exceeded", stage: "character", retryable: false } });
+      expect(warn.mock.calls.map(([entry]) => entry)).toMatchObject([{ event: "auxiliary_model_fallback", reason: "too_large" }, { event: "authoring_budget_exceeded" }]);
+      expect(execute).not.toHaveBeenCalled();
     });
   });
 
@@ -1267,8 +1342,8 @@ describe("executeAuthoringStage", () => {
     const configuration = { textResponseFormatPolicy: "legacy", textExecutionOverrides: { parameters: { temperature: 0.1, max_tokens: 300 }, conservativeContextWindowTokens: 6000 } };
     const provider = { ...descriptor, providerRole: "text", providerType: "openai_compatible", configuration }, protocols = { ...snapshot.protocols, characterResponse: "compatible-json-v1" };
     const execute = vi.fn().mockResolvedValue(providerResult(JSON.stringify(characterContent())));
-    const run = (pinned: AuthoringExecutionSnapshot, own: Record<string, unknown> = configuration) =>
-      createRuntimeAuthoringStageDispatcher({ execution: { text: vi.fn(async () => ({ ...provider, configuration: own, execute })) } as never, sha256 })(runtimeStage({ snapshot: pinned }));
+    const run = (pinned: AuthoringExecutionSnapshot, own: Record<string, unknown> = configuration, stage: object = {}) =>
+      createRuntimeAuthoringStageDispatcher({ execution: { text: vi.fn(async () => ({ ...provider, configuration: own, execute })) } as never, sha256 })(runtimeStage({ snapshot: pinned, ...stage }));
     const older = createAuthoringExecutionSnapshot(provider, snapshot.prompts, protocols, sha256);
     await run(older); expect(execute.mock.calls[0]![1]).toBeUndefined();
     const current = createAuthoringExecutionSnapshot(withTextExecutionOverrides(provider as never), snapshot.prompts, { ...protocols, textOverrides: "plain-text-overrides-v1" }, sha256);
@@ -1276,6 +1351,9 @@ describe("executeAuthoringStage", () => {
     await run(current); expect(execute.mock.calls[1]![1]).toEqual({ maxOutputTokens: 300, temperature: 0.1 });
     // Other overrides since then are a changed setting, as any other.
     await expect(run(current, { textResponseFormatPolicy: "legacy" })).rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_unavailable" } }); expect(execute).toHaveBeenCalledTimes(2);
+    // The window that the profile asks for is a limit like that of a route: the job stores why it stopped, and does not hang.
+    await expect(run(current, configuration, { input: { ...runtimeStage().input, prompt: "The keeper counts lamps. ".repeat(2_000) } }))
+      .rejects.toMatchObject({ authoringFailure: { code: "authoring_context_exceeded", stage: "character", retryable: false } }); expect(execute).toHaveBeenCalledTimes(2);
   });
 
   it.each(["world", "character"])("rejects an incompatible pinned %s prompt protocol before provider calls", async (protocol) => {

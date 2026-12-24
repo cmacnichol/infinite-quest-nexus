@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { logger } from "../../packages/logger/src/index.js";
 import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
+import { RuntimeSourceAuthoringBudgetError } from "../../services/runtime/src/source-authoring-budget.js";
 import { AuthoringResponseError } from "../../services/runtime/src/authoring-response-adapter.js";
 import { auxiliaryTextExecutionSnapshotHash, auxiliaryTextExecutionSnapshotSchema } from "../../packages/contracts/src/auxiliary-text-execution.js";
 import { createAuxiliaryTurnPreparation } from "../../services/runtime/src/auxiliary-choice-repair.js";
@@ -116,6 +117,7 @@ describe("a task on the Auxiliary model", () => {
     ["an answer that is still wrong after its repair", failure("invalid_authoring_output"), "invalid_output"], ["an answer that was cut", failure("authoring_output_limit"), "invalid_output"],
     ["an answer the task refuses", new UnusableAnswerError(["private canary"]), "invalid_output"], ["an answer of another shape", new z.ZodError([]), "invalid_output"],
     ["a request the provider finds too long", failure("authoring_context_exceeded"), "too_large"], ["a request over the checked limit", new ContextBudgetError("context_budget_exceeded", 2, 1), "too_large"],
+    ["a request over the limit of its native route", new RuntimeSourceAuthoringBudgetError("private canary"), "too_large"],
     ["a model without the verification that its profile requires", new UnverifiedAuthoringModelError(new Error("private canary")), "schema_not_verified"]
   ])("tries once with the story model after %s", async (_name, error, reason) => {
     const run = vi.fn(async (_execution: RuntimeTextExecution, source: string) => { if (source !== "story") throw error; return source; });

@@ -31,7 +31,7 @@ import { CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION, SOURCE_EXTRACTION_PROMPT_P
 import { sourceDocumentFromNormalizedText } from "../../../packages/domain/src/source-authoring.js";
 import { planSourceChunks, SourceAuthoringBudgetError, type SourceChunk } from "../../../packages/domain/src/source-authoring-budget.js";
 import { logger } from "../../../packages/logger/src/index.js";
-import { createRuntimeSourceAuthoringRequestBudget, RuntimeSourceAuthoringBudgetError, type NativeSourceAuthoringRequestExecution } from "./source-authoring-budget.js";
+import { createRuntimeSourceAuthoringRequestBudget, prepareNative, queuedBudgetError, RuntimeSourceAuthoringBudgetError, type NativeSourceAuthoringRequestExecution } from "./source-authoring-budget.js";
 import { createSourceAuthoringAdapter, createSourceWorldAuthoringAdapter, LONGEST_SOURCE_EXTRACTION_ISSUE, renderSourceExtractionProviderRequest } from "./source-authoring-adapter.js";
 import type { SourceWorldSelection } from "../../../packages/domain/src/source-world-proposal.js";
 import { withTextExecutionOverrides } from "./text-execution-overrides.js";
@@ -312,17 +312,17 @@ function isSourceWorldStage(stageKey: string): boolean {
 }
 
 /**
- * Gives a story import that does not fit its text model a reason that the job can store. The limits are saved with the
- * job, so another try sends the same request, and the job ends. Only the world draft stays open: it fits after the player
- * accepts fewer facts.
+ * Gives a step that does not fit its text model a reason that the job can store. The limits are saved with the job, so
+ * another try sends the same request. Only the world draft of a story import can be tried again: it fits after the player
+ * accepts fewer facts. A character of a world cannot, but its job stays open, because the repository keeps the finished world.
  */
-function storableSourceError(stage: LoadedAuthoringStage, error: unknown): unknown {
+function storableBudgetError(stage: LoadedAuthoringStage, error: unknown): unknown {
   if (!(error instanceof SourceAuthoringBudgetError || error instanceof RuntimeSourceAuthoringBudgetError)) return error;
   logger.warn({
-    event: "authoring_source_budget_exceeded", authoringJobId: stage.jobId, stageKey: stage.stageKey, stageId: stage.stageId, stageGeneration: stage.stageGeneration,
+    event: "authoring_budget_exceeded", authoringJobId: stage.jobId, stageKey: stage.stageKey, stageId: stage.stageId, stageGeneration: stage.stageGeneration,
     code: error.code, diagnostic: error.message, contextWindowTokens: stage.snapshot.contextWindowTokens, maxOutputTokens: stage.snapshot.maxOutputTokens
   });
-  return new AuthoringResponseError({ code: error.code, stage: "source", retryable: isSourceWorldStage(stage.stageKey), issues: [] });
+  return new AuthoringResponseError({ code: error.code, stage: providerFailureStage(stage), retryable: isSourceWorldStage(stage.stageKey), issues: [] });
 }
 
 /**
@@ -338,14 +338,18 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
 }>): (stage: LoadedAuthoringStage) => Promise<AuthoringStageOutput> {
   return async (stage) => {
     const { auxiliary, ...storySnapshot } = stage.snapshot;
-    if (!auxiliary) return dispatch(stage, "text").catch((error: unknown) => { throw storableSourceError(stage, error); });
+    const askStoryModel = () => {
+      const story = { ...stage, snapshot: storySnapshot };
+      return dispatch(story, "text").catch((error: unknown) => { throw storableBudgetError(story, error); });
+    };
+    if (!auxiliary) return askStoryModel();
     try { return await dispatch({ ...stage, snapshot: auxiliary.snapshot }, "auxiliary"); }
     catch (error) {
       if (error instanceof AuthoringResponseError && error.authoringFailure.code === "authoring_cancelled" || stage.currentClaim && !await stage.currentClaim()) throw error;
       logAuxiliaryFallback({ task: "world_character", jobId: stage.jobId, source: auxiliary.source, reason: auxiliaryFallbackReason(error),
         providerProfileId: auxiliary.snapshot.providerProfileId, storyProviderProfileId: storySnapshot.providerProfileId });
     }
-    return dispatch({ ...stage, snapshot: storySnapshot }, "text");
+    return askStoryModel();
   };
 
   async function dispatch(stage: LoadedAuthoringStage, role: StageRole): Promise<AuthoringStageOutput> {
@@ -431,7 +435,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
           throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
         }
         const executorRequest = { ...request, systemPrompt: plan.prompt };
-        const checkedRequest = preparedRequest ?? prepareOperation(operation, executorRequest);
+        const checkedRequest = preparedRequest ?? prepareNative(() => prepareOperation(operation, executorRequest));
         const identity = authoringResponseContractIdentity(operation);
         return options.preparedExecutor!.execute({
           plan,
@@ -531,7 +535,10 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
           { ownerUserId: stage.ownerUserId }, stage.snapshot.providerProfileId, role, stage.snapshot.model,
           stage.snapshot.contextWindowTokens
         );
-        if (stage.snapshot.protocols.textOverrides === PLAIN_TEXT_OVERRIDES) provider = withTextExecutionOverrides(provider);
+        if (stage.snapshot.protocols.textOverrides === PLAIN_TEXT_OVERRIDES) {
+          const limited = withTextExecutionOverrides(provider);
+          provider = { ...limited, execute: (request, policy) => limited.execute(request, policy).catch((error: unknown) => { throw queuedBudgetError(error); }) };
+        }
       } catch {
         throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
       }
