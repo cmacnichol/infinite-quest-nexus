@@ -1097,13 +1097,13 @@ describe("text provider adapters", () => {
     expect(result.reportedCost).toEqual({ amount: "0.3", currency: "USD" });
   });
 
-  it("asks once when both pictures come together, and leaves out what was not asked for", async () => {
-    const fetcher = vi.fn(async () => Response.json({ data: ["YQ==", "Yg==", "Yw=="].map((b64_json) => ({ b64_json })), usage: { cost: 0.08 } }));
+  it.each([[["YQ==", "Yg=="]], [["YQ==", "Yg==", "Yw=="]], [["YQ==", "YQ==", "YQ=="]]])("asks once when all pictures come together, and hands on every one of %j, so that too many are refused", async (pictures) => {
+    const fetcher = vi.fn(async () => Response.json({ data: pictures.map((b64_json) => ({ b64_json })), usage: { cost: 0.08 } }));
     const result = await callImageProvider({ ...profile, providerType: "openai_compatible", model: "gpt-image-2.6-flare" }, {
       prompt: "A harbor.", aspectRatio: "1:1", size: "1024x1024", quality: "auto", outputFormat: "png", imageCount: 2
     }, createTestProviderTransport(fetcher as typeof fetch));
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(result.artifacts.map((artifact) => artifact.source === "base64" && artifact.base64)).toEqual(["YQ==", "Yg=="]);
+    expect(result.artifacts.map((artifact) => artifact.source === "base64" && artifact.base64)).toEqual(pictures);
     expect(result.reportedCost).toEqual({ amount: "0.08", currency: "USD" });
   });
 
