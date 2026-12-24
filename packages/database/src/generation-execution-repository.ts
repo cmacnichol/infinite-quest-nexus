@@ -621,8 +621,9 @@ export type GenerationOrchestrationState = {
    * The second request of a split Storyteller turn. Its text is in `primaryResult`, together with the story. `auxiliary` is what
    * came of asking the Auxiliary model; null: its saved data could not be read. The story model is asked at most once, so
    * `asking_story_model` is saved before the request, with the parts of the first answer that can be used.
+   * `storyOutput` is the text of the story model alone, for the attempt that a restarted worker records.
    */
-  turnFollowUps?: { auxiliary: AuxiliaryChoiceRepair | null } & ({ status: "written" | "failed" }
+  turnFollowUps?: { auxiliary: AuxiliaryChoiceRepair | null } & ({ status: "written" | "failed"; storyOutput: string }
     | { status: "asking_story_model"; kept: { choices: Pick<StoryTurnOutput, "choices" | "custom_action_suggestion"> | null; imagePrompt: string | null } }) | undefined;
   /** Version 2 plans are immutable private snapshots; absence is historical v1 behavior. */
   textExecutionPlan?: TextExecutionPlan;

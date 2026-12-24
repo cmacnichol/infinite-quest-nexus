@@ -3704,8 +3704,9 @@ async function executeLoadedGeneration(
       onDispatch: () => collaborators.onProviderDispatch?.("story_choice_repair"),
       renewLease: () => repository.renewLease(scope, leaseSeconds), logContext: generationLogContext(job, workerId)
     });
-    const storyOutput = result.content;
     const savedFollowUps = orchestration.turnFollowUps;
+    // What the story model wrote. After the follow-ups were saved, the saved result holds the text of both models.
+    const storyOutput = savedFollowUps && savedFollowUps.status !== "asking_story_model" ? savedFollowUps.storyOutput : result.content;
     const unfinishedStory = splitsTurn && !validatedDraft && !savedChoiceRepair && orchestration.primaryResult
       && (!savedFollowUps || savedFollowUps.status === "asking_story_model") && (!interruptedOutput || interruptedOutput.recovered)
       ? storyWithoutFollowUps(storyOutput, orchestration.primaryResult, storyOutputOptions) : null;
@@ -3751,7 +3752,7 @@ async function executeLoadedGeneration(
       result = { ...result, content: JSON.stringify({ ...extractJsonObject(storyOutput) as object, ...kept.choices, ...(kept.imagePrompt ? { image_prompt: kept.imagePrompt } : {}) }) };
       orchestration = await persistOrchestration(repository, scope, job, {
         primaryResult: { ...orchestration.primaryResult!, response: result },
-        turnFollowUps: { auxiliary, status: kept.choices ? "written" : "failed" }
+        turnFollowUps: { auxiliary, status: kept.choices ? "written" : "failed", storyOutput }
       });
     });
     let validation = validatedDraft || resumedChoiceStory

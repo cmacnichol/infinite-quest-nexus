@@ -3674,6 +3674,8 @@ integration("the Auxiliary model in a turn", () => {
       await work(async (value, jobId) => { if (value.turnFollowUps?.status === "written") await stop(jobId); });
       expect(await turns(second)).toEqual([]); await work();
       expect(await second.saved()).toMatchObject({ status: "completed" }); expect(calls()).toEqual(["story story", "auxiliary follow-ups"]); expect(await turns(second)).toMatchObject([finished]);
+      // The attempt of the restarted worker still shows only what the story model wrote.
+      expect((await pool.query("SELECT raw_output AS raw FROM generation_attempts WHERE generation_job_id=$1", [second.job.id])).rows.map(({ raw }) => JSON.parse(raw))).toEqual([notes]);
     });
 
     it("keeps the story and its picture prompt when both models fail, and lets the story model repair the choices after Retry", async () => {
