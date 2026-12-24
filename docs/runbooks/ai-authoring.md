@@ -47,9 +47,16 @@ so waiting for headers can be distinguished from failure after headers.
 call because the request does not fit the model: the stored failure code, the pinned
 context and output limits, and which check failed. The stage does not run again by
 itself. Planning ends the job; a world draft leaves it recoverable, because fewer
-accepted facts can fit. When only the repair of an unusable answer does not fit, the
-stage stores the fault of that answer instead, or splits the chunk after an output
-limit, and no such event is written.
+accepted facts can fit.
+
+Planning leaves room in each chunk for the repair of an unusable answer: the repair
+prompt and one issue. When a repair does not fit, it first drops the rejected answer
+(`droppedRejectedResponse` in the start event) and then all issues that have no room,
+but never the first one. `authoring_validation_completed` still lists every issue. A
+plan has no such room when the story needs it to stay within 200 chunks, or when it
+was stored by a version before this rule. If a repair does not fit there, the stage
+stores the fault of the answer, or splits the chunk after an output limit, and
+`authoring_source_budget_exceeded` is not written.
 
 `authoring_transport_retry`, `authoring_repair_started`, and
 `authoring_validation_completed` explain the work between provider calls. Failed

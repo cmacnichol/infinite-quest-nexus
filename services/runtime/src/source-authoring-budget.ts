@@ -209,22 +209,23 @@ export function createRuntimeSourceAuthoringRequestBudget(
     if (budget.countTokens(result.body) > inputLimit) throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds its effective input budget.");
     return result;
   };
+  const serializeRepair = (request: ProviderRequest, dropped: boolean) => {
+    if (!nativeExecution) return toPrepared(request, serializeLegacyProviderRequest(profile, request), inputLimit, dropped);
+    const prepared = prepareNative(() => nativeExecution.prepareRepair(request));
+    // Above its own limit, which is higher than the source limit, the route has already dropped the rejected answer.
+    const droppedByRoute = request.rejectedResponse !== undefined && nativeExecution.renderRepair(request).body !== prepared.body;
+    const result = toPrepared(request, prepared, Number.MAX_SAFE_INTEGER, dropped || droppedByRoute);
+    if (budget.countTokens(result.body) > inputLimit) throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds its effective input budget.");
+    return result;
+  };
   const prepareRepair = (request: ProviderRequest) => {
     assertMeasuredLegacySourceRequest(request);
-    if (nativeExecution) {
-      const rendered = nativeExecution.renderRepair(request);
-      const prepared = prepareNative(() => nativeExecution.prepareRepair(request));
-      const droppedRejectedResponse = request.rejectedResponse !== undefined && rendered.body !== prepared.body;
-      const result = toPrepared(request, prepared, Number.MAX_SAFE_INTEGER, droppedRejectedResponse);
-      if (budget.countTokens(result.body) > inputLimit) throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds its effective input budget.");
-      return result;
-    }
     try {
-      return toPrepared(request, serializeLegacyProviderRequest(profile, request), inputLimit, false);
+      return serializeRepair(request, false);
     } catch (error) {
       if (!(error instanceof RuntimeSourceAuthoringBudgetError) || !request.rejectedResponse) throw error;
       const { rejectedResponse: _rejectedResponse, ...withoutDiagnostic } = request;
-      return toPrepared(withoutDiagnostic, serializeLegacyProviderRequest(profile, withoutDiagnostic), inputLimit, true);
+      return serializeRepair(withoutDiagnostic, true);
     }
   };
   let requestAttempt = 0;

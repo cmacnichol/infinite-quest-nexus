@@ -13,7 +13,7 @@ import {
   type TextExecutionRouteBasis
 } from "@infinite-quest/contracts";
 import { bindFrozenResponseContractInvocationV2 } from "../../../packages/contracts/src/generation-response-contract.js";
-import type { AuthoringTextOperation } from "../../../packages/contracts/src/authoring.js";
+import type { AuthoringIssue, AuthoringTextOperation } from "../../../packages/contracts/src/authoring.js";
 import { isTextExecutionRole } from "../../../packages/contracts/src/provider-roles.js";
 import { stableStringify } from "../../../packages/domain/src/text.js";
 import type { RuntimeProviderExecutionPort, RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
@@ -29,10 +29,10 @@ import {
 import { buildTemplateWorldPrompt } from "../../../packages/domain/src/world-template.js";
 import { CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION, WORLD_AUTHORING_PROMPT_PROTOCOL_VERSION } from "../../../packages/domain/src/authoring-prompts.js";
 import { sourceDocumentFromNormalizedText } from "../../../packages/domain/src/source-authoring.js";
-import { planSourceChunks, SourceAuthoringBudgetError } from "../../../packages/domain/src/source-authoring-budget.js";
+import { planSourceChunks, SourceAuthoringBudgetError, type SourceChunk } from "../../../packages/domain/src/source-authoring-budget.js";
 import { logger } from "../../../packages/logger/src/index.js";
 import { createRuntimeSourceAuthoringRequestBudget, RuntimeSourceAuthoringBudgetError, type NativeSourceAuthoringRequestExecution } from "./source-authoring-budget.js";
-import { createSourceAuthoringAdapter, createSourceWorldAuthoringAdapter, renderSourceExtractionProviderRequest } from "./source-authoring-adapter.js";
+import { createSourceAuthoringAdapter, createSourceWorldAuthoringAdapter, LONGEST_SOURCE_EXTRACTION_ISSUE, renderSourceExtractionProviderRequest } from "./source-authoring-adapter.js";
 import type { SourceWorldSelection } from "../../../packages/domain/src/source-world-proposal.js";
 import {
   renderPreparedAuthoringRequest,
@@ -583,7 +583,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
       }
       const source = sourceDocumentFromNormalizedText(sourceInput.name, sourceInput.text, stage.jobId);
       if (stage.stageKey === "source:plan") {
-        const chunks = planSourceChunks({
+        const plan = (issues: AuthoringIssue[]) => planSourceChunks({
           source,
           boundaryParagraphId: sourceInput.boundaryParagraphId,
           systemPrompt: "",
@@ -598,9 +598,17 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
             paragraphSpans: frame.paragraphSpans ?? [],
             mode: frame.mode ?? sourceInput.mode,
             repair: frame.repair,
-            issues: []
-          }, sourcePlans?.initial))
+            issues
+          }, frame.repair ? sourcePlans?.repair : sourcePlans?.initial))
         });
+        let chunks: SourceChunk[];
+        try {
+          chunks = plan([LONGEST_SOURCE_EXTRACTION_ISSUE]);
+        } catch (error) {
+          if (!(error instanceof SourceAuthoringBudgetError)) throw error;
+          // The room for a repair never refuses a story: one that needs it for its text is planned without it.
+          chunks = plan([]);
+        }
         return { kind: "source_plan", chunks: chunks.map((chunk) => ({
           ...chunk,
           sourceRange: { ...chunk.sourceRange },
