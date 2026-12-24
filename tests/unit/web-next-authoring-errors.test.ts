@@ -1,7 +1,7 @@
 import { projectAuthoringFailure as projectDomainFailure } from "../../packages/domain/src/authoring-output.js";
 import { describe, expect, it } from "vitest";
-import { authoringFailureText, parseAuthoringFailure, unverifiedModelText } from "../../apps/web-next/src/authoring-errors.js";
-import type { AuthoringJobView } from "../../packages/contracts/src/authoring.js";
+import { authoringFailureText, parseAuthoringFailure, stoppedJobText, stoppedStages } from "../../apps/web-next/src/authoring-errors.js";
+import { authoringFailureCodeSchema, type AuthoringFailure, type AuthoringJobView } from "../../packages/contracts/src/authoring.js";
 
 describe("authoring error presentation", () => {
   it("keeps the validated character issue and correlation identifier", () => {
@@ -39,20 +39,75 @@ it.each([["character", "generatedCharacter"], ["organizer", "profile"]] as const
   expect(parseAuthoringFailure(projected)?.issues[0]?.path).toBe(expected);
 });
 
-describe("a saved job whose model is not verified", () => {
-  const failure = (code: string) => parseAuthoringFailure({ code: "authoring_provider_unavailable", stage: "world", retryable: true, issues: [{ path: "", code, message: "PRIVATE_PROVIDER_TEXT" }] })!;
-  const stage = (generation: number, status: string, code?: string) => ({ id: `stage-${generation}`, key: "world", generation, status, attemptCount: 1, ...(code ? { failure: failure(code) } : {}) });
-  const text = (...stages: ReturnType<typeof stage>[]) => unverifiedModelText({ stages } as unknown as Pick<AuthoringJobView, "stages">);
+describe("why a saved job stopped", () => {
+  type Stage = AuthoringJobView["stages"][number];
+  const stage = (code: AuthoringFailure["code"], { issue, ...changes }: Partial<Stage> & { issue?: string } = {}): Stage => ({
+    id: `${changes.key ?? "world"}-${changes.generation ?? 1}`, key: "world", generation: 1, status: "recoverable", attemptCount: 1,
+    failure: { code, stage: "world", retryable: true, issues: issue ? [{ path: "", code: issue, message: "PRIVATE_PROVIDER_TEXT" }] : [] }, ...changes
+  });
+  const text = (stages: Stage[], status: AuthoringJobView["status"] = "recoverable") => stoppedJobText({ status, stages });
 
-  it("names the setting to change, without text of the provider", () => {
-    expect(text(stage(1, "recoverable", "model_unverified"))).toMatch(/not verified.*provider profile.*Structured output.*Retry/u);
-    expect(failure("model_unverified").issues).toEqual([expect.objectContaining({ code: "model_unverified", message: expect.stringContaining("Structured output") })]);
+  it.each([
+    ["authoring_provider_unavailable", /not available, or its profile was changed.*Settings, then choose Retry\..*start a new proposal instead\.$/u, /not available.*Settings, then start a new proposal\.$/u],
+    ["authoring_provider_timeout", /took too long to answer\. Choose Retry to try again\.$/u, /took too long to answer\. Start a new proposal\.$/u],
+    ["authoring_provider_rejected", /refused the request.*Settings, then choose Retry\./u, /refused the request.*Settings, then start a new proposal\.$/u],
+    ["authoring_output_limit", /answer of the text model was too long\. Choose Retry, or raise Maximum output/u, /too long\. Start a new proposal\.$/u],
+    ["authoring_retry_exhausted", /started several times and gave no result\. Choose Retry/u, /gave no result\. Start a new proposal\.$/u],
+    // The next try would send the same request, so Retry is not the advice even while its button is there.
+    ["authoring_context_exceeded", /^(?!.*Retry).*request was too long.*new proposal with a shorter text/u, /new proposal with a shorter text/u],
+    ["source_requires_larger_context", /^(?!.*Retry).*more parts than one import can have.*larger context window/u, /larger context window/u],
+    ["source_evidence_invalid", /^(?!.*Retry).*another version of the application\. Start a new proposal\.$/u, /another version.*Start a new proposal\.$/u],
+    ["source_review_conflict", /^(?!.*Retry).*fact selections are no longer valid\. Start a new proposal\.$/u, /no longer valid.*Start a new proposal\.$/u]
+  ] as const)("explains %s for a job that can go on and for one that ended", (code, open, ended) => {
+    expect(text([stage(code)])).toMatch(open);
+    expect(text([stage(code, { status: "failed" })], "failed")).toMatch(ended);
+    expect(text([stage(code, { status: "failed" })], "failed")).not.toContain("Retry");
   });
 
-  it("says nothing for another reason, a cancelled stage, or a stage that was retried", () => {
-    expect(text(stage(1, "recoverable", "invalid_json"))).toBeNull();
-    expect(text(stage(1, "recoverable"))).toBeNull();
-    expect(text(stage(1, "cancelled", "model_unverified"))).toBeNull();
-    expect(text(stage(1, "recoverable", "model_unverified"), stage(2, "queued"))).toBeNull();
+  it("has a text for every code, and does not repeat what the direct requests say", () => {
+    for (const code of authoringFailureCodeSchema.options) {
+      expect(text([stage(code)])).toMatch(/^[A-Z].*\.$/u);
+      expect(text([stage(code)])).not.toMatch(/character organization|needs review|Review the request|undefined/u);
+    }
+  });
+
+  it("names what was wrong with an answer, in words of the application", () => {
+    expect(text([stage("invalid_authoring_output", { issue: "invalid_json" })])).toBe("The answer of the text model could not be used. Generated authoring JSON is malformed. Choose Retry to try again.");
+    // This code without an issue means that no answer was asked for.
+    expect(text([stage("invalid_authoring_output")])).toBe("This step did not finish. Choose Retry to try again.");
+  });
+
+  it("names the setting of a model that is not verified", () => {
+    const unverified = text([stage("authoring_provider_unavailable", { issue: "model_unverified" })]);
+    expect(unverified).toMatch(/^The text model is not verified.*provider profile.*Structured output.*Then choose Retry\.$/u);
+    expect(unverified).not.toContain("not available");
+  });
+
+  it("follows the job, not the stored retryable flag or stage", () => {
+    // Native text plans store a timeout as not retryable. The job of a world whose outline is done still offers Retry.
+    const timeout = (stageName: AuthoringFailure["stage"], retryable: boolean) => stage("authoring_provider_timeout",
+      { status: retryable ? "recoverable" : "failed", failure: { code: "authoring_provider_timeout", stage: stageName, retryable, issues: [] } });
+    expect(text([timeout("character", false)])).toBe(text([timeout("source", true)]));
+    expect(text([timeout("character", false)])).toContain("Choose Retry");
+  });
+
+  it("counts only the newest generation of a step, and only while somebody waits for it", () => {
+    const old = stage("authoring_provider_timeout"), newer = stage("authoring_provider_rejected", { generation: 2 });
+    expect(stoppedStages({ stages: [old, newer] })).toEqual([newer]);
+    expect(text([old, newer])).toMatch(/refused the request/u);
+    expect(text([old, newer])).not.toContain("too long to answer");
+    const { failure: _failure, ...waiting } = newer;
+    for (const status of ["queued", "running", "validated", "cancelled"] as const) expect(text([old, { ...waiting, status }], "running")).toBeNull();
+    // Cancelling or applying a job leaves its failed steps as they are.
+    for (const status of ["cancelled", "applied", "expired"] as const) expect(text([stage("authoring_provider_timeout", { status: "failed" })], status)).toBeNull();
+    expect(text([{ ...waiting, status: "recoverable" }])).toBeNull();
+  });
+
+  it("says a shared reason once, and names the steps when the reasons differ", () => {
+    const at = (key: string, code: AuthoringFailure["code"]) => stage(code, { key });
+    const shared = [at("character:char-1-ann", "authoring_provider_timeout"), at("character:char-2-bo", "authoring_provider_timeout")];
+    expect(text(shared)).toBe("The text provider took too long to answer. Choose Retry to try again.");
+    expect(text([...shared, at("character:char-3-cy", "authoring_context_exceeded")])).toMatch(
+      /^character:char-1-ann, character:char-2-bo: The text provider took too long to answer\. Choose Retry to try again\. character:char-3-cy: The request was too long/u);
   });
 });

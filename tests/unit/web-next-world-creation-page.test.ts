@@ -2083,15 +2083,31 @@ function durableReviewFixture(stage: WorldCreationState["stage"] = "mechanics", 
 
 it("tells why a saved world stopped, beside its Retry button", async () => {
   vi.useFakeTimers(); const { document, mounted, getServer, setServer } = durableReviewFixture("foundation");
-  const failure = { code: "authoring_provider_unavailable", stage: "world", retryable: true, issues: [{ path: "generatedWorld", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }] };
-  setServer({ ...getServer(), revision: 2, status: "recoverable", stages: [{ id: "failed", key: "world", generation: 1, status: "recoverable", attemptCount: 1, failure }] } as never);
-  await vi.advanceTimersByTimeAsync(1_500);
+  const show = async (status: string, ...stages: object[]) => {
+    setServer({ ...getServer(), revision: getServer().revision + 1, status, stages } as never);
+    await vi.advanceTimersByTimeAsync(1_500);
+  };
+  const stopped = (key: string, code: string, issues: object[] = [], changes: object = {}) =>
+    ({ id: `${key}-1`, key, generation: 1, status: "recoverable", attemptCount: 1, failure: { code, stage: "world", retryable: true, issues }, ...changes });
   const status = document.querySelector("[data-authoring-resume-status]")!;
-  expect(status.textContent).toMatch(/^Proposal world-job is recoverable .*not verified.*Structured output/u);
-  expect(document.querySelector('[data-action="retry-authoring-stage"]')?.textContent).toBe("Retry world");
-  // The section is read aloud when it changes, and the page asks for the job every second.
-  const written = status.firstChild; await vi.advanceTimersByTimeAsync(3_000); expect(status.firstChild).toBe(written);
-  mounted.dispose(); vi.useRealTimers();
+  const retries = () => [...document.querySelectorAll('[data-action="retry-authoring-stage"]')].map((retry) => retry.textContent);
+  try {
+    await show("recoverable", stopped("world", "authoring_provider_unavailable", [{ path: "generatedWorld", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }]));
+    expect(status.textContent).toMatch(/^Proposal world-job is recoverable .*not verified.*Structured output/u);
+    expect(retries()).toEqual(["Retry world"]);
+
+    const outline = { id: "world-2", key: "world", generation: 2, status: "validated", attemptCount: 1 };
+    await show("recoverable", stopped("world", "authoring_provider_rejected"), outline,
+      stopped("character:char-1-ann", "authoring_provider_timeout", [], { status: "failed" }), stopped("character:char-2-bo", "authoring_provider_timeout"));
+    expect(status.textContent).toMatch(/^Proposal world-job is recoverable .*The text provider took too long to answer\. Choose Retry to try again\.$/u);
+    expect(retries()).toEqual(["Retry character:char-1-ann", "Retry character:char-2-bo"]);
+    // The section is read aloud when it changes, and the page asks for the job every second.
+    const written = status.firstChild; await vi.advanceTimersByTimeAsync(3_000); expect(status.firstChild).toBe(written);
+
+    await show("failed", stopped("world", "authoring_provider_timeout", [], { status: "failed" }));
+    expect(status.textContent).toMatch(/^Proposal world-job is failed .*took too long to answer\. Start a new proposal\.$/u);
+    expect(retries()).toEqual([]);
+  } finally { mounted.dispose(); vi.useRealTimers(); }
 });
 
 it("P27-F2 autosaves applied defaults JSON but not its unapplied text or collection search", async () => {

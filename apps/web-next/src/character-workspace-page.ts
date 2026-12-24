@@ -20,7 +20,7 @@ import {
   loadCharacterGenerationProgress as loadCharacterGenerationProgressRequest,
   CharacterWorkspaceApiError
 } from "./character-workspace-api";
-import { authoringFailureText, unverifiedModelText } from "./authoring-errors";
+import { authoringFailureText, stoppedJobText, stoppedStages } from "./authoring-errors";
 import {
   applyGeneratedCharacter,
   characterHandoffCandidate,
@@ -297,8 +297,8 @@ export function mountCharacterWorkspacePage(
   function renderDurable(): void {
     if (disposed || !durableSession) return;
     renderGenerationNote();
-    const snapshot = durableSession.state(), unverified = unverifiedModelText(snapshot.job);
-    durableStatus(snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}${unverified ? `. ${unverified}` : ""}`);
+    const snapshot = durableSession.state(), reason = stoppedJobText(snapshot.job);
+    durableStatus(snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}${reason ? `. ${reason}` : ""}`);
     const controls = required<HTMLElement>(resumePanel, "[data-character-job-controls]");
     controls.replaceChildren();
     function command(action: string, label: string, stageId?: string): void {
@@ -311,7 +311,7 @@ export function mountCharacterWorkspacePage(
     if (!terminal && (snapshot.pendingGeneratedResult || snapshot.saveState === "conflict")) command("compare-character-job", "Compare local and server review");
     if (!terminal && snapshot.saveState === "conflict") command("reload-character-job", "Reload server review");
     if (!terminal) {
-      for (const stage of snapshot.job.stages.filter(stage => ["recoverable", "failed"].includes(stage.status) && !snapshot.job.stages.some(other => other.key === stage.key && other.generation > stage.generation))) command("retry-character-job", `Retry ${stage.key}`, stage.id);
+      for (const stage of stoppedStages(snapshot.job)) command("retry-character-job", `Retry ${stage.key}`, stage.id);
       command("cancel-character-job", "Cancel proposal");
     }
   }
