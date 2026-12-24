@@ -18,7 +18,7 @@ import {
   type LoadedAuthoringStage
 } from "./authoring-stage-adapter.js";
 import { buildSourceExtractionPrompt, buildSourceWorldPrompt, characterAuthoringPrompt, effectiveAuthoringPrompt, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION } from "../../../packages/domain/src/authoring-prompts.js";
-import { authoringTextOperationV2Schema, type AuthoringSubmit } from "@infinite-quest/contracts";
+import { authoringTextOperationV2Schema, type AuthoringFailure, type AuthoringIssue, type AuthoringSubmit } from "@infinite-quest/contracts";
 import { logger } from "../../../packages/logger/src/index.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { SourceExtractionSplitNeededError } from "./source-authoring-adapter.js";
@@ -84,6 +84,16 @@ function authoringOperationPrompts(prompts: ReturnType<typeof snapshotPrompts>, 
   };
 }
 
+/**
+ * Stops the stage where the player can see and retry it. The reason is an issue and not a failure code of its own:
+ * failed stages stay stored after a retry, and an older API or page refuses its whole list of jobs for one unknown code.
+ */
+function retryableBeforeDispatch(input: AuthoringSubmit, error: Error, issues: AuthoringIssue[] = []): Error {
+  const stage = input.kind === "world_concept" ? "world" : input.kind === "story_source" ? "source" : "character";
+  const authoringFailure: AuthoringFailure = { code: "authoring_provider_unavailable", stage, retryable: true, issues };
+  return Object.assign(error, { authoringFailure });
+}
+
 /** Runtime-only authoring graph. It owns default resolution, credentials and heartbeat state. */
 export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
   pool?: DatabasePool;
@@ -138,7 +148,7 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
           currentClaim,
           resolveSnapshot: async (input) => {
             const resolution = await options.providers.resolution.resolveDirect({ ownerUserId: claim.ownerUserId, providerRole: "text" });
-            if (resolution.status !== "resolved") throw Object.assign(new Error("authoring provider unavailable"), { authoringFailure: { code: "authoring_provider_unavailable", stage: input.kind === "world_concept" ? "world" : input.kind === "story_source" ? "source" : "character", retryable: true, issues: [] } });
+            if (resolution.status !== "resolved") throw retryableBeforeDispatch(input, new Error("authoring provider unavailable"));
             const provider = input.kind === "story_source"
               ? (await resolveSourceAuthoringTextExecution({
                 execution: options.providers.execution,
@@ -150,7 +160,10 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
               : await options.providers.execution.text({ ownerUserId: claim.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
             const prompt = await options.providers.prompts.loadWorldGenerationPromptSnapshot({ ownerUserId: claim.ownerUserId, worldId: claim.jobId });
             const prompts = snapshotPrompts(prompt.snapshot as Record<string, unknown>, options.providers.promptTools.content as never);
-            const story = await freeze(claim.ownerUserId, input, provider, prompts);
+            const story = await freeze(claim.ownerUserId, input, provider, prompts).catch((error: unknown) => {
+              throw error instanceof UnverifiedAuthoringModelError
+                ? retryableBeforeDispatch(input, error, [{ path: "", code: "model_unverified", message: error.message }]) : error;
+            });
             // A character is the only work here that the Auxiliary model can do. Worlds and sources stay with the story model.
             const { auxiliary } = input.kind === "character" ? await options.providers.resolveAuxiliaryText({ ownerUserId: claim.ownerUserId }) : { auxiliary: null };
             if (!auxiliary) return story;

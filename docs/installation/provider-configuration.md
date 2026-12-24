@@ -86,10 +86,13 @@ anything is sent, and the page names this setting. **Flesh out** and scene chara
 suggestions also log the reason `schema_not_verified`. A Manifest profile without a
 saved policy counts as **Legacy JSON**.
 
-Two kinds of work differ. A queued world, character or story import shows no message
-with **Require verified schema**: it waits until you change the setting, verify the
-model or cancel the job. Picture prompts always need a verified model or a preset
-while native text execution is on; otherwise the passage itself is the prompt.
+A queued world, character or story import stops as **recoverable**, and its proposal
+shows the message beside **Retry**. Change the setting or verify the model first, then
+choose **Retry**: the proposal goes on with the new setting. A step can be retried
+three times, and a retry without a change counts too.
+
+Picture prompts differ. They always need a verified model or a preset while native text
+execution is on; otherwise the passage itself is the prompt.
 
 The provider editor shows a server-owned advisory summary for the selected model:
 **verified**, **advertised**, **unsupported**, or **unknown**. An advertised

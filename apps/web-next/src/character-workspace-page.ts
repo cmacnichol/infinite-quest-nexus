@@ -20,7 +20,7 @@ import {
   loadCharacterGenerationProgress as loadCharacterGenerationProgressRequest,
   CharacterWorkspaceApiError
 } from "./character-workspace-api";
-import { authoringFailureText } from "./authoring-errors";
+import { authoringFailureText, unverifiedModelText } from "./authoring-errors";
 import {
   applyGeneratedCharacter,
   characterHandoffCandidate,
@@ -272,7 +272,10 @@ export function mountCharacterWorkspacePage(
     return capability;
   }
   function durableStatus(message: string): void {
-    if (!disposed) required<HTMLElement>(resumePanel, "[data-authoring-status]").textContent = message;
+    if (disposed) return;
+    const status = required<HTMLElement>(resumePanel, "[data-authoring-status]");
+    // The same text is not written again: it would be read aloud at every poll.
+    if (status.textContent !== message) status.textContent = message;
   }
   // The saved proposal is shown above the method, so the place of the button says how far it is too.
   function renderGenerationNote(): void {
@@ -294,8 +297,8 @@ export function mountCharacterWorkspacePage(
   function renderDurable(): void {
     if (disposed || !durableSession) return;
     renderGenerationNote();
-    const snapshot = durableSession.state();
-    durableStatus(snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}`);
+    const snapshot = durableSession.state(), unverified = unverifiedModelText(snapshot.job);
+    durableStatus(snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}${unverified ? `. ${unverified}` : ""}`);
     const controls = required<HTMLElement>(resumePanel, "[data-character-job-controls]");
     controls.replaceChildren();
     function command(action: string, label: string, stageId?: string): void {

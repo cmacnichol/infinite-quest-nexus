@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_PLAYABLE_CHARACTERS } from "../../packages/contracts/src/world-library.js";
+import { authoringIssueMessage } from "../../packages/contracts/src/authoring-error-projection.js";
 import { WorldCreationApiError } from "../../apps/web-next/src/world-creation-api.js";
 import {
   appendCreationCharacter,
@@ -2079,6 +2080,19 @@ function durableReviewFixture(stage: WorldCreationState["stage"] = "mechanics", 
   const mounted = mountWorldCreationPage(root, { initialState: { ...createWorldCreationState(), method: "ai", stage, furthestStageIndex: 6, draft: generatedPreview.content }, authoringJobsApi: { loadAuthoringCapabilities: vi.fn().mockResolvedValue({ enabled: true, supportedKinds: ["world_concept"] }), loadAuthoringJob: load, saveAuthoringReview: save } as never, ...extras });
   return { ...fixture, mounted, save, load, getServer: () => server, setServer: (next: typeof server) => { server = next; } };
 }
+
+it("tells why a saved world stopped, beside its Retry button", async () => {
+  vi.useFakeTimers(); const { document, mounted, getServer, setServer } = durableReviewFixture("foundation");
+  const failure = { code: "authoring_provider_unavailable", stage: "world", retryable: true, issues: [{ path: "generatedWorld", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }] };
+  setServer({ ...getServer(), revision: 2, status: "recoverable", stages: [{ id: "failed", key: "world", generation: 1, status: "recoverable", attemptCount: 1, failure }] } as never);
+  await vi.advanceTimersByTimeAsync(1_500);
+  const status = document.querySelector("[data-authoring-resume-status]")!;
+  expect(status.textContent).toMatch(/^Proposal world-job is recoverable .*not verified.*Structured output/u);
+  expect(document.querySelector('[data-action="retry-authoring-stage"]')?.textContent).toBe("Retry world");
+  // The section is read aloud when it changes, and the page asks for the job every second.
+  const written = status.firstChild; await vi.advanceTimersByTimeAsync(3_000); expect(status.firstChild).toBe(written);
+  mounted.dispose(); vi.useRealTimers();
+});
 
 it("P27-F2 autosaves applied defaults JSON but not its unapplied text or collection search", async () => {
   vi.useFakeTimers(); const { document, window, mounted, save } = durableReviewFixture();

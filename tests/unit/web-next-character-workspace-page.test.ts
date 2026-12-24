@@ -3,6 +3,7 @@ import { AuthoringJobsApiError } from "../../apps/web-next/src/authoring-jobs-ap
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import type { PlayableCharacter } from "../../packages/contracts/src/world-library.js";
+import { authoringIssueMessage } from "../../packages/contracts/src/authoring-error-projection.js";
 import type {
   CharacterWorkspaceSession,
   CharacterWorkspaceSessionStore
@@ -856,6 +857,21 @@ describe("durable character recovery", () => {
       expect(root.textContent).toContain("Saved proposals remain available. Supporting generation uses a local preview.");
       click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
       expect(sessionStore.complete.mock.calls[0]?.[2].candidate).toMatchObject({ name: "Edited name", campaignUse: "supporting" });
+    } finally { mounted.dispose(); }
+  });
+
+  it("tells why a saved character stopped, beside its Retry button", async () => {
+    const { root, document } = fixture(); const active = session();
+    active.origin = "world-creation"; active.parentRoute = "/app/worlds/new"; active.expectedWorldRevision = null;
+    const failure = { code: "authoring_provider_unavailable", stage: "character", retryable: true, issues: [{ path: "generatedCharacter", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }] };
+    const { result: _result, ...stopped } = durableJob();
+    const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(active), navigate: vi.fn(), resumeJobId: "character-job", authoringJobsApi: {
+      loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }),
+      loadAuthoringJob: async () => ({ ...stopped, status: "recoverable", stages: [{ id: "failed", key: "character:hero", generation: 1, status: "recoverable", attemptCount: 1, failure }] })
+    } as never });
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain("Retry character:hero"));
+      expect(document.querySelector("[data-authoring-status]")?.textContent).toMatch(/^Proposal character-job: recoverable .*not verified.*Structured output/u);
     } finally { mounted.dispose(); }
   });
 
