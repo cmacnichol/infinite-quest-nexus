@@ -15,12 +15,24 @@ import {
   type SourceWorldProposalAssembly,
   type SourceWorldSelection
 } from "../../../packages/domain/src/source-world-proposal.js";
-import { projectAuthoringIssues } from "../../../packages/domain/src/authoring-output.js";
+import { authoringIssueMessage, projectAuthoringIssues } from "../../../packages/domain/src/authoring-output.js";
+import type { AuthoringIssue } from "../../../packages/contracts/src/authoring.js";
 import type { ProviderRequest, ProviderResult } from "../../../packages/story-engine/src/providers.js";
 import type { TextExecutionPlan } from "@infinite-quest/contracts";
-import { AuthoringResponseError, runAuthoringResponse, type AuthoringDiagnosticContext } from "./authoring-response-adapter.js";
+import { AuthoringResponseError, runAuthoringResponse, type AuthoringAttempt, type AuthoringDiagnosticContext } from "./authoring-response-adapter.js";
+import { RuntimeSourceAuthoringBudgetError } from "./source-authoring-budget.js";
 
 const MAX_SOURCE_FACTS_PER_CHUNK = 200;
+
+/**
+ * At least as long as any issue that an extraction can have. The planner measures the repair of a part with it, so a
+ * full part has room to name one fault. Room for all 20 issues would double the parts of a model with a small context.
+ */
+export const LONGEST_SOURCE_EXTRACTION_ISSUE: AuthoringIssue = Object.freeze({
+  path: "facts.199.citations.199.paragraphId",
+  code: "unrecognized_keys",
+  message: authoringIssueMessage("", "custom", "source_coordinates")
+});
 
 export type SourceExtractionInput = Readonly<{
   source: SourceDocument;
@@ -222,6 +234,16 @@ export function createSourceAuthoringAdapter(options: Readonly<{
       let outputLimited = false;
       let requestAttempt = 0;
       let repair = false;
+      /** A full part has room for one issue only, so a longer list is cut until the request fits. The budget throws before it sends. */
+      const executeRepair = async ({ issues, rejectedResponse }: AuthoringAttempt): Promise<ProviderResult> => {
+        for (let sent = issues; ; sent = sent.slice(0, Math.ceil(sent.length / 2))) {
+          try {
+            return await options.requestBudget.executeRepair(renderSourceExtractionRequest(input, true, sent, rejectedResponse, options.plans?.repair));
+          } catch (error) {
+            if (!(error instanceof RuntimeSourceAuthoringBudgetError) || sent.length <= 1) throw error;
+          }
+        }
+      };
       try {
         return await runAuthoringResponse({
           stage: "source",
@@ -229,11 +251,9 @@ export function createSourceAuthoringAdapter(options: Readonly<{
           request: async (attempt) => {
             requestAttempt += 1;
             repair = attempt.repair;
-            const request = renderSourceExtractionRequest(input, attempt.repair, attempt.issues, attempt.rejectedResponse,
-              attempt.repair ? options.plans?.repair : options.plans?.initial);
             const result = await (attempt.repair
-              ? options.requestBudget.executeRepair(request)
-              : options.requestBudget.executeInitial(request));
+              ? executeRepair(attempt)
+              : options.requestBudget.executeInitial(renderSourceExtractionRequest(input, false, [], undefined, options.plans?.initial)));
             outputLimited = result.outputLimited;
             return result;
           },

@@ -3,6 +3,7 @@ import { Ajv } from "ajv";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import {
   decodeOpenAiWireOutput,
@@ -34,7 +35,7 @@ import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
 import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 import { openAiSmokePolicy } from "../../scripts/lib/structured-output-probe.js";
-import { endpointChatSettings, endpointSchemaPolicy, probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
+import { endpointChatSettings, endpointSchemaPolicy, endpointServer, probeEndpointSchemas, runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
 
 const options = {
@@ -652,7 +653,7 @@ describe("endpoint smoke test", () => {
   const base = { model: MODEL, profileStreaming: true, now: () => new Date("2026-12-13T00:00:00.000Z") };
 
   /** A server that speaks Chat Completions: a model list, and completions whole or streamed. */
-  const chatServer = (options: Readonly<{ rejection?: { status: number; code: string }; rejectJsonObject?: boolean; reasoningField?: boolean; refuseUniqueItems?: boolean; refuseSchema?: (body: Record<string, any>) => boolean; text?: (body: Record<string, any>) => string | undefined }> = {}) => {
+  const chatServer = (options: Readonly<{ rejection?: { status: number; code: string }; rejectJsonObject?: boolean; reasoningField?: boolean; refuseUniqueItems?: boolean; refuseSchema?: (body: Record<string, any>) => boolean; ignoreSchema?: (body: Record<string, any>) => boolean; ownedBy?: string; text?: (body: Record<string, any>) => string | undefined }> = {}) => {
     const calls: { url: string; body: Record<string, any> | null }[] = [];
     // A server that answers a schema-bound request in the reasoning field leaves the content empty.
     const completion = (text: string, inReasoning = false) => ({ id: "chatcmpl-1", object: "chat.completion", model: MODEL,
@@ -662,7 +663,9 @@ describe("endpoint smoke test", () => {
     const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const body = init?.body ? JSON.parse(String(init.body)) : null;
       calls.push({ url: String(url), body });
-      if (String(url).endsWith("/models")) return Response.json({ object: "list", data: [{ id: MODEL, object: "model" }] });
+      if (String(url).endsWith("/models")) return Response.json({ object: "list", data: [{ id: MODEL, object: "model", ...(options.ownedBy ? { owned_by: options.ownedBy } : {}) }] });
+      const warning = body.response_format?.type === "json_schema" && options.ignoreSchema?.(body)
+        ? { warning: '199 omlx "response_format strict json_schema not enforced; output is best-effort"' } : undefined;
       if (options.rejectJsonObject && body.response_format?.type === "json_object") {
         return Response.json({ error: "'response_format.type' must be 'json_schema' or 'text'" }, { status: 400 });
       }
@@ -678,12 +681,12 @@ describe("endpoint smoke test", () => {
       const user = String(body.messages.findLast((message: any) => message.role === "user").content);
       const text = options.text?.(body) ?? (body.response_format?.type === "json_schema" ? shown(user) : "{\"reached\": true}");
       const inReasoning = Boolean(options.reasoningField) && body.response_format?.type === "json_schema";
-      if (!body.stream) return Response.json(completion(text, inReasoning));
+      if (!body.stream) return Response.json(completion(text, inReasoning), warning ? { headers: warning } : {});
       return new Response(chunk({ choices: [{ index: 0, delta: inReasoning ? { role: "assistant", reasoning_content: text.slice(0, 9) } : { role: "assistant", content: text }, finish_reason: null }] })
         + (inReasoning ? chunk({ choices: [{ index: 0, delta: { reasoning_content: text.slice(9) }, finish_reason: null }] }) : "")
         + chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })
         + chunk({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 } }) + "data: [DONE]\n\n",
-      { headers: { "content-type": "text/event-stream" } });
+      { headers: { "content-type": "text/event-stream", ...warning } });
     });
     return { calls, fetcher };
   };
@@ -748,6 +751,59 @@ describe("endpoint smoke test", () => {
       expect(capabilities.eligibility({ ...args, routeConfigHash: capabilityRouteConfigHash({ streaming: true }) }).status).toBe("unknown");
     }
     expect(result.records.filter(record => record.version === 2)).toHaveLength(2);
+  });
+
+  it("writes no version 1 record for a server named oMLX, and binds the others to that name", async () => {
+    const { calls, fetcher } = chatServer({ ownedBy: "omlx" });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const run = (compatibleServer?: "omlx" | "lmstudio") => runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234",
+        operations: ["story"], transport, schemaPolicy: "auto", compatibleServer });
+      const named = await run("omlx");
+      expect(named.records.map(record => [record.version, record.streaming])).toEqual([[2, false], [2, true]]);
+      for (const record of named.records) expect(record.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "auto", compatibleServer: "omlx" }));
+      expect(calls.some(call => call.body?.response_format?.json_schema?.name === getProviderOutputSchema("story").name)).toBe(false);
+      expect(named.steps.at(-1)?.detail).toContain("no version 1 record for omlx");
+      expect(named.steps[0]?.detail).not.toContain("OPENAI_COMPATIBLE_SERVER");
+      // Without the name the list only gives a hint: a gateway can pass such a list on.
+      const unnamed = await run();
+      expect(unnamed.steps[0]?.detail).toContain("set OPENAI_COMPATIBLE_SERVER=omlx");
+      expect(unnamed.records.filter(record => record.version === 1)).toHaveLength(2);
+      // Another name changes no record, and the list still disagrees with it.
+      const other = await run("lmstudio");
+      const identity = (records: typeof other.records) => records.map(record => [record.version, record.streaming, record.schemaHash, record.routeConfigHash]);
+      expect(identity(other.records)).toEqual(identity(unnamed.records));
+      expect(other.steps[0]?.detail).toContain("set OPENAI_COMPATIBLE_SERVER=omlx");
+    } finally { await transport.close(); }
+    await expect(runEndpointSmoke({ ...base, providerType: "lmstudio", baseUrl: "http://server.test", operations: [], transport, compatibleServer: "omlx" })).rejects.toThrow(/OpenAI-compatible/);
+  });
+
+  it.each(["required", "auto"] as const)("writes no record for an answer without an enforced schema under %s, and tries the next form", async schemaPolicy => {
+    const probe = async (ignoreSchema: (body: Record<string, any>) => boolean) => {
+      const { fetcher } = chatServer({ ignoreSchema });
+      const transport = smokeTransport(fetcher as typeof fetch);
+      try {
+        return await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: ["choices"], transport, schemaPolicy });
+      } finally { await transport.close(); }
+    };
+    const never = await probe(() => true);
+    expect(never.records).toEqual([]);
+    const schemas = never.steps.filter(step => step.name.startsWith("choices-"));
+    expect(schemas.length).toBeGreaterThan(1);
+    for (const step of schemas) {
+      expect(step).toMatchObject({ status: "failed", detail: expect.stringContaining(schemaPolicy === "required" ? "without enforcing the schema" : "schema_not_enforced") });
+    }
+    const first = getProviderOutputSchemaV2("choices");
+    const second = await probe(body => isDeepStrictEqual(body.response_format.json_schema.schema, first.schema));
+    expect(second.records).toEqual([expect.objectContaining({ version: 2, schemaHash: lmStudioOutputSchemaVersions("choices").at(-1)!.schemaHash })]);
+    expect(second.records[0]!.schemaHash).not.toBe(first.schemaHash);
+  });
+
+  it("reads the server name from the environment and rejects an unknown one", () => {
+    expect(endpointServer(undefined)).toBeUndefined();
+    expect(endpointServer("")).toBeUndefined();
+    for (const server of ["omlx", "lmstudio"]) expect(endpointServer(server)).toBe(server);
+    expect(() => endpointServer("canary")).toThrow(/^OPENAI_COMPATIBLE_SERVER must be omlx or lmstudio, or unset(?!.*canary)/);
   });
 
   it("uses one compatible gateway for model discovery, Chat and verification", async () => {

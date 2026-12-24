@@ -9,6 +9,7 @@ import {
 import { ProviderResponseTooLargeError } from "../../../packages/story-engine/src/provider-response.js";
 
 import { logger } from "../../../packages/logger/src/index.js";
+import { RuntimeSourceAuthoringBudgetError } from "./source-authoring-budget.js";
 
 export type AuthoringDiagnosticContext = Readonly<{
   authoringJobId: string;
@@ -155,6 +156,7 @@ export async function runAuthoringResponse<T>(options: {
   let repair = false;
   let issues: AuthoringIssue[] = [];
   let rejectedResponse: string | undefined;
+  let rejectedOutputLimited = false;
 
   const keepUsable = async (): Promise<T | undefined> => {
     const kept = repair ? options.usable?.() : undefined;
@@ -187,6 +189,11 @@ export async function runAuthoringResponse<T>(options: {
         if (!decision) {
           const kept = await keepUsable();
           if (kept !== undefined) return kept;
+          // The first request fitted, and the repair only adds what was wrong with its answer. So the answer stops the
+          // stage, not the length of the text, and another try can bring a better one.
+          if (repair && error instanceof RuntimeSourceAuthoringBudgetError) {
+            throw failure(options.stage, rejectedOutputLimited ? "authoring_output_limit" : "invalid_authoring_output", true, issues);
+          }
           throw error;
         }
         if (options.transportRetryOwner === "prepared_executor" || !decision.retry || decision.delayMs > MAX_RETRY_AFTER_MS
@@ -225,6 +232,7 @@ export async function runAuthoringResponse<T>(options: {
       if (options.diagnosticContext) logger.info({ event: "authoring_repair_started", ...options.diagnosticContext, requestAttempt: generationCalls });
       repair = true;
       rejectedResponse = boundedRejectedResponse(result.content);
+      rejectedOutputLimited = result.outputLimited;
     }
   }
 }

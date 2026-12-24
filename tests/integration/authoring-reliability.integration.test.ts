@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeConfig } from "../../packages/database/src/config.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
@@ -17,7 +17,10 @@ import { createProvider } from "../helpers/provider-application-fixtures.js";
 import { worldContentSchema, playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
 import { sectionRefineRequest } from "../../packages/client-core/src/characters/section-refine.js";
 import { apiErrorEnvelopeSchema } from "../../packages/contracts/src/http.js";
-import { authoringSubmitSchema } from "../../packages/contracts/src/authoring.js";
+import { authoringSubmitSchema, type AuthoringJobView } from "../../packages/contracts/src/authoring.js";
+import { sourceParagraphMap } from "../../packages/contracts/src/source-normalization.js";
+import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
+import { renderSourceExtractionProviderRequest } from "../../services/runtime/src/source-authoring-adapter.js";
 import { logger } from "../../packages/logger/src/index.js";
 import { parseAuthoringFailure, stoppedJobText } from "../../apps/web-next/src/authoring-errors.js";
 import fixture from "../fixtures/authoring/reliability.json" with { type: "json" };
@@ -64,8 +67,12 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
         if (nativeAccountingFixture) {
           const parsed = JSON.parse(body);
           nativeRequests.push(parsed);
-          const outline = parsed.response_format?.json_schema?.name === "infinite_quest_world_outline_v1";
+          const outline = parsed.response_format?.json_schema?.name === "infinite_quest_world_outline_v1", planned = replies.shift();
           response.writeHead(200, { "Content-Type": "application/json" });
+          if (planned !== undefined) {
+            response.end(JSON.stringify({ id: crypto.randomUUID(), model: "native-model", choices: [{ message: { content: typeof planned === "function" ? planned(parsed) : planned }, finish_reason: "stop" }] }));
+            return;
+          }
           response.end(JSON.stringify({ id: crypto.randomUUID(), model: outline ? "native-model" : "unapproved-model",
             choices: [{ message: { content: JSON.stringify(outline ? fixture.world : fixture.character) }, finish_reason: "stop" }],
             usage: outline ? { prompt_tokens: 5, cost: "0.1", currency: "USD" }
@@ -177,9 +184,11 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
     expect((await snapshot()).drafts[0].revision).toBe(2);
   });
   describe("plain JSON authoring with native plans enabled", () => {
-    const profile = (policy: string) => pool.query("UPDATE provider_profiles SET configuration = $2 WHERE id = $1", [providerId, {
-      textResponseFormatPolicy: policy, chatCompletions: { preset: "modern", streamUsageOption: true }
+    const profile = (policy: string, extra: Record<string, unknown> = {}) => pool.query("UPDATE provider_profiles SET configuration = $2 WHERE id = $1", [providerId, {
+      textResponseFormatPolicy: policy, chatCompletions: { preset: "modern", streamUsageOption: true }, ...extra
     }]);
+    /** Saved request overrides, and what they look like in a request. The Modern preset sends a temperature only with `sampling`. */
+    const overrides = { chatCompletions: { preset: "modern", streamUsageOption: true, sampling: true }, textExecutionOverrides: { parameters: { temperature: 0.15, max_tokens: 1500 } } }, overridden = { temperature: 0.15, max_completion_tokens: 1500 };
     const options = () => ({ credentialSecret: config.credentialEncryptionKey, transport, nativeTextExecutionPlanAdmission: true });
     afterAll(async () => { await pool.query("UPDATE provider_profiles SET configuration = '{}' WHERE id = $1", [providerId]); });
 
@@ -240,8 +249,15 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       expect(response.json()).toMatchObject({ code: "response_contract_unverified", message: expect.stringContaining("Structured output") });
     });
 
-    it.each(["auto", "legacy"])("finishes a queued world proposal using %s, and keeps its choice", async policy => {
-      await profile(policy);
+    it.each(["world", "cast", "organizer"] as const)("keeps the saved request overrides in the plain JSON of the %s request", async task => {
+      await profile("legacy", overrides); requests = [];
+      const { response, calls } = await send(task);
+      expect(response.statusCode, response.body).toBe(200); expect(requests).toHaveLength(calls);
+      for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" }, ...overridden });
+    });
+
+    it.each([["auto", {}, {}], ["legacy", {}, {}], ["legacy", overrides, overridden]])("finishes a queued world proposal using %s, and keeps its choice with the overrides %j", async (policy, extra, sent) => {
+      await profile(policy, extra);
       const scope = { ownerUserId: await initialOwnerId(pool) };
       const api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
       const job = await api.submit(scope, { kind: "world_concept", idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" }, prompt });
@@ -254,7 +270,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       for (let turn = 0; turn < 6 && (await api.get(scope, job.id))?.status !== "awaiting_review"; turn++) await worker.runNext({ workerId: "world-test", leaseSeconds: 60 });
       expect(await api.get(scope, job.id)).toMatchObject({ status: "awaiting_review" });
       expect(requests).toHaveLength(1 + fixture.world.character_seeds.length);
-      for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" } });
+      for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" }, ...sent });
       const saved = (await pool.query("SELECT execution_snapshot AS value FROM authoring_jobs WHERE id = $1", [job.id])).rows[0].value;
       expect(saved.protocols.characterResponse).toBe("compatible-json-v1"); expect(saved).not.toHaveProperty("version");
     });
@@ -302,6 +318,73 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       // A story import plans its parts before it asks the model.
       expect(requests).toMatchObject(kind === "story_source" ? [] : [{ response_format: { type: "json_object" } }]);
       await api.cancel(scope, id, resumed.revision);
+    });
+
+    describe("a story import that does not fit the text model", () => {
+      /** What planning may use: 80 percent of the 16,384 tokens that the model reports, less the output. It counts bytes. */
+      const roomFor = (bytes: number) => pool.query("UPDATE provider_profiles SET max_output_tokens = $2 WHERE id = $1", [providerId, Math.floor(16_384 * 0.8) - bytes]);
+      afterAll(async () => { await pool.query("UPDATE provider_profiles SET max_output_tokens = 4096 WHERE id = $1", [providerId]); });
+
+      async function submitted(text: string) {
+        await profile("auto");
+        const scope = { ownerUserId: await initialOwnerId(pool) };
+        const api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+        const { id } = await api.submit(scope, authoringSubmitSchema.parse({ kind: "story_source", idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" },
+          name: "chapter.txt", text, mode: "faithful", boundaryParagraphId: sourceParagraphMap(text).at(-1)!.id, instructions: "" }));
+        const worker = createRuntimeAuthoringWorkerApplication({ pool, providers: createWorkerProviderApplicationComposition(pool, options()).worldGeneration, nativePresetPlansEnabled: true, sha256 });
+        const read = async () => { const job = (await api.get(scope, id))!; if (job.kind !== "story_source") throw new Error("Expected a story import."); return job; };
+        return { api, scope, id, read, run: () => worker.runNext({ workerId: "source-budget-test", leaseSeconds: 60 }) };
+      }
+
+      const paragraph = "The keeper walked the long road to the harbor and counted every lamp on the way.";
+      const instructions = serializeLegacyProviderRequest({ providerType: "openai_compatible", model: "synthetic-authoring", maxOutputTokens: 4096, temperature: 0 },
+        renderSourceExtractionProviderRequest({ instructions: "", sourceText: "", sourceRange: { start: 0, end: 0 }, paragraphSpans: [], mode: "faithful", repair: true, issues: [] })).body.length;
+      it.each([
+        ["no room for a story", paragraph, 0, "authoring_context_exceeded", "does not have enough room for a story import"],
+        ["room for less than a 200th of the story", Array.from({ length: 800 }, () => paragraph).join("\n\n"), instructions + 350, "source_requires_larger_context", "needs more parts than one import can have"]
+      ])("ends the job at the first try with the reason, and asks no model: %s", async (_name, text, room, code, reason) => {
+        await roomFor(room);
+        const { api, scope, id, read, run } = await submitted(text);
+        expect(await run()).toBe(false);
+        const stopped = await read();
+        expect(stopped).toMatchObject({ status: "failed", stages: [{ key: "source:plan", status: "failed", attemptCount: 1, failure: { code, stage: "source", retryable: false } }] });
+        expect(stoppedJobText(stopped)).toContain(reason);
+        expect((await api.list(scope)).jobs.find((job) => job.id === id)).toMatchObject({ status: "failed" });
+        // Nothing is left to claim, so it does not come back when a lease ends.
+        expect(await run()).toBe(false);
+        expect(await read()).toEqual(stopped);
+        expect(requests).toHaveLength(0);
+      });
+
+      it("keeps the reviewed facts when they are too long for the world draft, and goes on with fewer", async () => {
+        await roomFor(9_000);
+        const { api, scope, id, read, run } = await submitted(paragraph);
+        replies = [({ messages }) => {
+          const { chunk } = JSON.parse(messages.at(-1)!.content), citations = [{ evidenceId: chunk.paragraphSpans[0].evidenceId }];
+          return JSON.stringify({ facts: Array.from({ length: 60 }, (_, index) => ({ category: "rule", subject: `Lamp ${index}`, predicate: "rule", value: `Lamp ${index} is counted. ${paragraph}`, provenance: "stated", citations })) });
+        }];
+        expect([await run(), await run()]).toEqual([true, true]);
+        const facts = (await read()).source!.facts.map((fact) => fact.id);
+        expect(facts).toHaveLength(60); expect(requests).toHaveLength(1);
+
+        const draft = async (acceptedFactIds: string[]) => {
+          const reviewed = await api.reviewSourceFacts(scope, id, { expectedRevision: (await read()).revision, acceptedFactIds,
+            rejectedFactIds: facts.filter((fact) => !acceptedFactIds.includes(fact)), uncertainFactIds: [], selectedCharacterFactIds: [], characterIdentityGroups: [], manualFacts: [] });
+          expect(stoppedJobText(reviewed)).toBeNull();
+          await api.startSourceSynthesis(scope, id, reviewed.revision);
+          return run();
+        };
+        expect(await draft(facts)).toBe(false);
+        const stopped = await read();
+        expect(stopped).toMatchObject({ status: "recoverable", source: { extractionComplete: true } });
+        expect(stopped.stages.find(({ key }) => key === "source:synthesis")).toMatchObject({ status: "recoverable", attemptCount: 1, failure: { code: "authoring_context_exceeded", stage: "source" } });
+        expect(stoppedJobText(stopped)).toContain("Accept fewer facts");
+        expect(requests).toHaveLength(1);
+
+        replies = [JSON.stringify({ fields: [], characterFields: [] })];
+        expect(await draft(facts.slice(0, 5))).toBe(true);
+        expect(await read()).toMatchObject({ status: "awaiting_review" }); expect(requests).toHaveLength(2);
+      });
     });
 
     it("keeps an unverified Auto playable character proposal reviewable without changing the draft", async () => {
@@ -432,6 +515,79 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       nativeAccountingFixture = false;
       await pool.query("DELETE FROM provider_profiles WHERE id=$1", [provider.id]);
     }
+  });
+  describe("a queued world or character that does not fit its native text model", () => {
+    let nativeId: string, jobIds: string[] = [];
+    beforeEach(async () => {
+      nativeAccountingFixture = true; jobIds = [];
+      nativeId = (await createProvider(pool, { name: `native-budget-${crypto.randomUUID()}`, providerType: "openrouter", providerRole: "text", baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`,
+        defaultModel: "@preset/charged-terminal", textSelection: { kind: "openrouter_preset", slug: "charged-terminal" }, contextWindowTokens: 16_384, maxOutputTokens: 2_048, temperature: 0.2, enabled: true, isDefault: true, configuration: {}, apiKey: "test" }, config.credentialEncryptionKey)).id;
+    });
+    // A job that is left open counts against the limit of its owner, and would refuse the job of the next test.
+    afterEach(async () => {
+      await pool.query("DELETE FROM authoring_jobs WHERE id = ANY($1::uuid[])", [jobIds]);
+      await pool.query("DELETE FROM provider_profiles WHERE id = $1", [nativeId]);
+    });
+    const long = "The keeper walked the long road to the harbor and counted every lamp on the way. ".repeat(1_100);
+
+    /** What a test compares. The whole job also holds the long text, which would bury the reason of a failure. */
+    const summary = (job: AuthoringJobView) => ({ status: job.status, revision: job.revision, stages: job.stages.map(({ key, status, generation, attemptCount, failure }) => ({ key, status, generation, attemptCount, failure })) });
+
+    async function submitted(request: object) {
+      const scope = { ownerUserId: await initialOwnerId(pool) }, api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+      const { id } = await api.submit(scope, authoringSubmitSchema.parse({ idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" }, ...request }));
+      jobIds.push(id);
+      const graph = createWorkerProviderApplicationComposition(pool, { credentialSecret: config.credentialEncryptionKey, transport, nativeTextExecutionPlanAdmission: true });
+      const worker = createRuntimeAuthoringWorkerApplication({ pool, providers: graph.worldGeneration, nativePresetPlansEnabled: true, sha256 });
+      return { api, scope, id, read: async () => (await api.get(scope, id))!, run: () => worker.runNext({ workerId: "native-budget-test", leaseSeconds: 60 }) };
+    }
+
+    it.each([
+      ["world_concept", "world", { prompt: long }, "shorter text"],
+      ["character", "character", { prompt: long, content }, "the details of the world are together too long"]
+    ] as const)("ends a %s job at the first try with the reason, and asks no model", async (kind, stage, request, reason) => {
+      const { api, scope, id, read, run } = await submitted({ kind, ...request });
+      expect(await run()).toBe(false);
+      const stopped = await read();
+      expect(summary(stopped)).toMatchObject({ status: "failed", stages: [{ status: "failed", attemptCount: 1, failure: { code: "authoring_context_exceeded", stage, retryable: false } }] });
+      expect(stoppedJobText(stopped)).toContain(reason);
+      expect((await api.list(scope)).jobs.find((job) => job.id === id)?.status).toBe("failed");
+      // Nothing is left to claim, so it does not come back when a lease ends.
+      expect(await run()).toBe(false);
+      expect(summary(await read())).toEqual(summary(stopped));
+      expect(nativeRequests).toHaveLength(0);
+      expect((await pool.query("SELECT execution_snapshot->>'version' AS version FROM authoring_jobs WHERE id = $1", [id])).rows).toEqual([{ version: "3" }]);
+      expect((await pool.query("SELECT 1 FROM prepared_text_physical_attempts WHERE logical_reservation->>'jobId' = $1", [id])).rows).toEqual([]);
+    });
+
+    it("keeps the finished world when it is too long for the requests for its characters", async () => {
+      const { api, scope, id, read, run } = await submitted({ kind: "world_concept", prompt });
+      replies = [JSON.stringify({ ...fixture.world, backgroundStory: long.trim() })];
+      expect(await run()).toBe(true);
+      expect(await run()).toBe(false);
+      const stopped = await read(), characters = ({ stages }: typeof stopped) => stages.filter(({ key }) => key.startsWith("character:"));
+      const keptWorld = (job: typeof stopped) => worldContentSchema.parse(job.result).world;
+      expect(stopped.status).toBe("recoverable");
+      expect(keptWorld(stopped).title).toBe(fixture.world.title);
+      expect(keptWorld(stopped).backgroundStory === long.trim()).toBe(true);
+      expect(characters(stopped).filter(({ status }) => status === "failed")).toMatchObject([{ attemptCount: 1, failure: { code: "authoring_context_exceeded", stage: "character", retryable: false } }]);
+      expect(stoppedJobText(stopped)).toMatch(/generated world is too long.*choose Review available results/u);
+      expect(await run()).toBe(false);
+      expect(summary(await read())).toEqual(summary(stopped));
+
+      // Retry lets the other characters run too. The world stays, whatever they do.
+      await api.retry(scope, id, characters(stopped).find(({ status }) => status === "failed")!.id, stopped.revision);
+      expect(await run()).toBe(false);
+      const again = await read();
+      expect(again.status).toBe("recoverable");
+      expect(keptWorld(again).title).toBe(fixture.world.title);
+      expect(characters(again).filter(({ status, generation }) => status === "failed" && generation === 1)).toHaveLength(2);
+      expect(nativeRequests).toHaveLength(1);
+
+      const world = again.stages.find(({ key }) => key === "world")!;
+      const { canApply, reviewedStageIds } = (await api.review(scope, id, { expectedRevision: again.revision, content: worldContentSchema.parse(again.result), selectedStageIds: [world.id] }))!;
+      expect({ canApply, reviewedStageIds }).toEqual({ canApply: true, reviewedStageIds: [world.id] });
+    });
   });
   it.each(["world", "character", "organizer"] as const)("exhausted %s repair is sanitized 502, logs safe, and database revisions unchanged", async (stage) => {
     const spies = ["info", "warn", "error", "debug"].map((method) => vi.spyOn(logger, method as "info").mockImplementation(() => logger));
