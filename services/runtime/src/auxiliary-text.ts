@@ -88,6 +88,11 @@ export function fitsTextExecution(execution: Pick<RuntimeTextExecution, "context
   return tokens + estimatedInputSafetyAllowanceTokens(tokens) <= execution.contextWindowTokens - reserve;
 }
 
+/** For a task that builds its request inside `run`: a request that is too large for the Auxiliary model is not sent. */
+export function assertFitsAuxiliary(...[execution, request, nativePlans]: Parameters<typeof fitsTextExecution>): void {
+  if (!fitsTextExecution(execution, request, nativePlans)) throw new ContextBudgetError("context_budget_exceeded", 0, execution.contextWindowTokens);
+}
+
 /**
  * Runs a task on the Auxiliary model, and once more on the story model when the request is too large for it, the provider
  * fails, or the answer is of no use. Without an Auxiliary model the story model is the first and only one, as it always was.

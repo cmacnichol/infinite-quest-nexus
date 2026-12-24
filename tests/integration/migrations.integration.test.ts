@@ -182,6 +182,11 @@ integration("standard database migration runner", () => {
       expect(await shape()).toEqual(current.slice(0, -5));
       await client.query(up!);
       expect(await shape()).toEqual(current);
+      // An older version cannot read a character job that stored an Auxiliary model, so it has to be finished first.
+      const authored = await client.query(`INSERT INTO authoring_jobs(owner_user_id,kind,target,input,request_hash,idempotency_key,execution_snapshot)
+        SELECT id,'character','{}','{}',repeat('a',64),gen_random_uuid(),'{"auxiliary":{}}' FROM users WHERE system_key='initial-owner' RETURNING id`);
+      await client.query("SAVEPOINT step"); await expect(client.query(down!)).rejects.toThrow("Character jobs with an Auxiliary model in use"); await client.query("ROLLBACK TO SAVEPOINT step");
+      await client.query("DELETE FROM authoring_jobs WHERE id=$1", [authored.rows[0].id]); await client.query(down!);
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
 

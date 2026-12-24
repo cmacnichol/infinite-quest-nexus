@@ -58,6 +58,7 @@ import {
   transferCampaignWorld,
   updateCampaignCharacterProfile
 } from "../helpers/memory-aware-services.js";
+import { withAuxiliaryText } from "../helpers/auxiliary-text.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -1286,7 +1287,7 @@ integration("World Library and campaign version integration", () => {
         rpgStats: [], defaultTriggers: [], source: {}
       }
     };
-    const providers = {
+    const providers = withAuxiliaryText({
       resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
       execution: { text: async () => ({ execute: async () => ({
         content: "malformed organizer output", responseId: "response", finishReason: "stop", outputLimited: false,
@@ -1294,7 +1295,7 @@ integration("World Library and campaign version integration", () => {
       }) }) },
       prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
       promptTools: { content: () => "Organize supplied character facts." }
-    } as never;
+    }) as never;
     const worldBefore = await pool.query<{ content: unknown; revision: number }>(
       "SELECT content, revision FROM world_drafts WHERE world_id = $1 AND owner_user_id = $2", [world.created.id, ownerUserId]
     );
@@ -1325,7 +1326,7 @@ integration("World Library and campaign version integration", () => {
     const triggers = [{ id: "ambush", label: "SENTINEL_TRIGGER_AMBUSH", timing: "before", condition: "SENTINEL_TRIGGER_AMBUSH", effect: "x" }];
     const trackers = [{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }];
     const sent: string[] = [];
-    const providers = {
+    const providers = withAuxiliaryText({
       resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
       execution: { text: async () => ({ execute: async (request: { input: string }) => {
         sent.push(request.input);
@@ -1335,7 +1336,7 @@ integration("World Library and campaign version integration", () => {
       } }) },
       prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
       promptTools: { content: () => "Organize supplied character facts." }
-    } as never;
+    }) as never;
     const stored = async (campaignId: string) => (await pool.query(
       "SELECT rpg_stats, default_triggers, trackers FROM campaign_state WHERE campaign_id = $1 AND owner_user_id = $2", [campaignId, ownerUserId])).rows;
     for (const [style, sendsGameData] of [["flexible_scene", false], ["action_only", true]] as const) {
@@ -1379,7 +1380,7 @@ integration("World Library and campaign version integration", () => {
     const candidate = characterProfileSchema.parse({ appearance: { clothing: "weathered blue cloak" } });
     const evidence = [{ path: "appearance.clothing", source: "legacyGuidance", quote: "weathered blue cloak" }];
     let providerCalls = 0;
-    const providers = {
+    const providers = withAuxiliaryText({
       resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "synthetic-provider", model: "synthetic-model" }) },
       execution: { text: async () => ({ execute: async () => {
         providerCalls += 1;
@@ -1391,7 +1392,7 @@ integration("World Library and campaign version integration", () => {
       } }) },
       prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
       promptTools: { content: () => "Organize supplied character facts." }
-    } as never;
+    }) as never;
     const snapshot = async () => ({
       draft: (await pool.query("SELECT content, revision FROM world_drafts WHERE world_id = $1 AND owner_user_id = $2", [created.id, ownerUserId])).rows,
       campaign: (await pool.query("SELECT starting.character_profile, starting.character_profile_revision, c.character_snapshot FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id WHERE c.id = $1 AND c.owner_user_id = $2", [campaign.id, ownerUserId])).rows,

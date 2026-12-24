@@ -54,7 +54,7 @@ const ASKED_PROMPT_PROVIDER = "CASE WHEN prompt_model_role='auxiliary' THEN auxi
 function reservationKey(value: LogicalReservation): string {
   if (value.kind === "cast_discovery") return `${value.jobId}:${value.chunkOrdinal}:${value.claimAttempt}${value.retryGeneration ? `:retry:${value.retryGeneration}` : ""}`;
   if (value.kind === "story") return `${value.generationJobId}:${value.invocationId}`;
-  if (value.kind === "authoring") return `${value.jobId}:${value.stageId}:${value.jobGeneration}:${value.stageGeneration}:${value.operation}`;
+  if (value.kind === "authoring") return `${value.jobId}:${value.stageId}:${value.jobGeneration}:${value.stageGeneration}:${value.operation}${value.providerProfileId ? `:${value.providerProfileId}` : ""}`;
   if (value.kind === "illustration") return `${value.promptJobId}:${value.claimAttempt}:${value.operation}`;
   return `${value.requestScopeId}:${value.invocationId}:${value.operation}`;
 }

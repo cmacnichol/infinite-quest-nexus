@@ -18,7 +18,14 @@ ALTER TABLE illustration_prompt_jobs ADD CONSTRAINT illustration_prompt_jobs_aux
   ON DELETE SET NULL (auxiliary_provider_profile_id);
 
 -- Down Migration
--- An unfinished job goes on with its story model.
+-- A character job keeps its Auxiliary model inside its execution snapshot, which an older version cannot read.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM authoring_jobs WHERE execution_snapshot ? 'auxiliary') THEN
+    RAISE EXCEPTION 'Character jobs with an Auxiliary model in use; apply or discard them first';
+  END IF;
+END $$;
+-- An unfinished picture prompt goes on with its story model.
 ALTER TABLE illustration_prompt_jobs DROP CONSTRAINT illustration_prompt_jobs_auxiliary_provider_fkey;
 ALTER TABLE illustration_prompt_jobs DROP CONSTRAINT illustration_prompt_jobs_auxiliary_check;
 ALTER TABLE illustration_prompt_jobs

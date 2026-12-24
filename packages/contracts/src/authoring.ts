@@ -209,7 +209,7 @@ const authoringExecutionSnapshotV2LegacySchema = authoringExecutionSnapshotV1Sch
     .refine((plans) => Object.keys(plans).length > 0)
 }).strict();
 
-const authoringExecutionSnapshotV3Schema = authoringExecutionSnapshotV1Schema.extend({
+const authoringExecutionSnapshotV3FieldsSchema = authoringExecutionSnapshotV1Schema.extend({
   version: z.literal(3),
   providerType: responseContractProviderTypeSchema,
   requestConfiguration: z.object({ httpReferer: z.string().trim().min(1).max(2_000).optional() }).strict(),
@@ -219,18 +219,31 @@ const authoringExecutionSnapshotV3Schema = authoringExecutionSnapshotV1Schema.ex
     .refine((plans) => Object.keys(plans).length > 0),
   trustedOperationPrompts: z.partialRecord(authoringTextOperationV2Schema, z.string().trim().min(1).max(200_000))
     .refine((prompts) => Object.keys(prompts).length > 0)
-}).strict().refine((snapshot) => snapshot.providerType === frozenResponseProviderType(snapshot.frozenResponseContracts), {
-  path: ["providerType"], message: "Authoring provider type must match the frozen response authority."
-});
+}).strict();
+const matchesFrozenProvider = (snapshot: Pick<z.infer<typeof authoringExecutionSnapshotV3FieldsSchema>, "providerType" | "frozenResponseContracts">) =>
+  snapshot.providerType === frozenResponseProviderType(snapshot.frozenResponseContracts);
+const frozenProviderMismatch = { path: ["providerType"], message: "Authoring provider type must match the frozen response authority." };
+
+/** The Auxiliary model of a job that has one. The job asks it first; the snapshot around it belongs to the story model. */
+const auxiliaryExecution = {
+  auxiliary: z.object({
+    source: z.enum(["campaign_auxiliary", "default_auxiliary"]),
+    snapshot: z.union([
+      authoringExecutionSnapshotV1Schema,
+      authoringExecutionSnapshotV2LegacySchema,
+      authoringExecutionSnapshotV3FieldsSchema.refine(matchesFrozenProvider, frozenProviderMismatch)
+    ])
+  }).strict().optional()
+};
 
 /**
  * V1 is retained byte-for-byte and plan-only V2 stays explicit for historical
  * jobs. Bound V3 cannot downgrade to either format when contract fields vanish.
  */
 export const authoringExecutionSnapshotSchema = z.union([
-  authoringExecutionSnapshotV1Schema,
-  authoringExecutionSnapshotV2LegacySchema,
-  authoringExecutionSnapshotV3Schema
+  authoringExecutionSnapshotV1Schema.extend(auxiliaryExecution).strict(),
+  authoringExecutionSnapshotV2LegacySchema.extend(auxiliaryExecution).strict(),
+  authoringExecutionSnapshotV3FieldsSchema.extend(auxiliaryExecution).strict().refine(matchesFrozenProvider, frozenProviderMismatch)
 ]);
 
 export const authoringStageViewSchema = z.object({
