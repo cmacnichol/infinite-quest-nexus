@@ -769,6 +769,14 @@ describe("text provider adapters", () => {
     await expect(discover([{ loaded_instances: [{ id: 42 }] }])).rejects.toThrow("invalid model list");
   });
 
+  it("reports the server that a compatible text model list names, and nothing for an owner it does not know", async () => {
+    const rows = [{ id: "a", owned_by: "omlx" }, { id: "b", owned_by: "someone" }, { id: "c", owned_by: { omlx: true } }, { id: "d" }, { id: "e", owned_by: null }, { id: "f", owned_by: "lmstudio" }];
+    const discover = (role: "text" | "embedding") => discoverModels({ ...profile, providerType: "openai_compatible" },
+      createTestProviderTransport(async () => Response.json({ data: rows })), undefined, role);
+    expect((await discover("text")).map(model => model.compatibleServer)).toEqual(["omlx", undefined, undefined, undefined, undefined, undefined]);
+    for (const model of await discover("embedding")) expect(model).not.toHaveProperty("compatibleServer");
+  });
+
   it("uses positive whole context lengths from compatible plain and loaded model listings", async () => {
     const fetcher = vi.fn(async () => Response.json({ data: [
       { id: "omlx", max_model_len: 32768 },

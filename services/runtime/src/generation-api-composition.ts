@@ -20,6 +20,7 @@ import { STORY_PRESET_ROUTE_PROTOCOL_V2 } from "../../../packages/contracts/src/
 import { normalizeTextSelection } from "../../../packages/contracts/src/provider-selection.js";
 import { normalizeNewTextResponsePolicy, resolveResponseContractAdmission } from "../../../packages/application/src/providers/response-format.js";
 import { getProviderOutputSchemaV2, openAiFineTuneRejectsOperation, selectProviderOutputSchemaV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
+import { acceptsSchemasV1 } from "../../../packages/contracts/src/compatible-server.js";
 import { capabilityRouteConfigHash, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import { responseContractInvocationClosureV2 } from "./generation-response-contract.js";
 import { resolveEffectiveTextExecutionOverrides } from "./text-execution-overrides.js";
@@ -201,8 +202,10 @@ export function createQueuedResponsePolicyResolver(
     }
     if (policy === "legacy") return undefined;
     // Only V1 contracts can be queued here. Native OpenAI and Anthropic require
-    // an explicitly selected Legacy policy or the verified V2 path above.
-    if (acceptsResponseContracts(profile.providerType) && !acceptsResponseContractsV1(profile.providerType)) {
+    // an explicitly selected Legacy policy or the verified V2 path above. So does a server that gets no V1 schema when
+    // a schema is required. With Auto its V1 contracts ask for plain JSON.
+    if (acceptsResponseContracts(profile.providerType) && (!acceptsResponseContractsV1(profile.providerType)
+      || (policy === "required" && !acceptsSchemasV1(profile.configuration)))) {
       throw new GenerationApplicationError("conflict", { reason: "response_schema_v2_required" });
     }
     const configurationHash = generationProviderFingerprint(profile, preparedTextExecution?.routeBasis, scope.modelContextWindowTokens);

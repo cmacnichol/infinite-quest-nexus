@@ -1,12 +1,13 @@
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
-import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
+import { effectiveSchemaPolicy, providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import { directManifestRoute } from "../../../../contracts/src/manifest-routing.js";
 import { manifestUpstreamHash, preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
 import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
+import { logger } from "../../../../logger/src/index.js";
 import { captureOpenRouterErrorType, captureProviderFailure, permanentProviderRejection, rejectionSummary } from "../../provider-failure-diagnostics.js";
 import { checkedJson, manifestError, permanentProviderError, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
-import { PreparedResponseContractError, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
+import { PreparedResponseContractError, SCHEMA_NOT_ENFORCED_CODE, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import { limitReason, observedProviderUsage, reportedProviderCost, resultUsage } from "../../provider-usage.js";
@@ -55,6 +56,14 @@ function assertStrictChatBinding(profile: TextProviderProfile, request: Provider
     || stableJsonHash(schema.schema) !== contract.schemaHash) {
     throw new Error("The prepared Chat request does not match the verified schema or delivery mode.");
   }
+}
+
+/**
+ * oMLX answers HTTP 200 when it cannot enforce a schema, and says so in a header before the first token. The header
+ * names its sender, so the check needs no saved server and holds for every compatible profile.
+ */
+function reportsUnenforcedSchema(headers: Headers): boolean {
+  return /(?:^|,)\s*199 omlx "response_format [^"]*\bnot enforced\b/i.test(headers.get("warning") ?? "");
 }
 
 /** Bounded, positive schema rejection only. A generic bad request is ambiguous. */
@@ -221,6 +230,22 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       throw failure;
     }
   }
+  const contract = request.responseContract;
+  const schemaNotEnforced = contract?.mode === "json_schema" && profile.providerType === "openai_compatible"
+    && reportsUnenforcedSchema(response.headers);
+  if (schemaNotEnforced) {
+    // Only a required schema stops the request. Otherwise the answer counts when it passes the checks of Nexus itself.
+    const stops = effectiveSchemaPolicy(profile.configuration ?? {}) === "required";
+    logger.warn({ event: "provider_schema_not_enforced", model: profile.model, operation: contract.operation,
+      schemaVersion: contract.schemaVersion, streaming: contract.streaming, outcome: stops ? "stopped" : "kept" });
+    if (stops) {
+      responseIdleLimit(response)?.stop();
+      await response.body?.cancel().catch(() => undefined);
+      throw Object.assign(new Error("The server answered without enforcing the required response schema."), {
+        code: SCHEMA_NOT_ENFORCED_CODE, responseFormatDiagnosticCode: "provider_schema_unsupported", retryable: false
+      });
+    }
+  }
   if (response.ok && request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
     const observeStructuredError = request.responseContract && new URL(url).origin === "https://openrouter.ai"
       ? (frame: unknown) => {
@@ -317,6 +342,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
         : safeObservedIdentity(allData.map((item) => item.model).find(Boolean)) ?? safeObservedIdentity(finalData.model),
       returnedProviderRoute: safeObservedIdentity(allData.map((item) => item.provider).find(Boolean)) ?? safeObservedIdentity(finalData.provider),
       ...chatUsage(streamUsage),
+      ...(schemaNotEnforced ? { schemaNotEnforced } : {}),
       reportedCost: streamCost,
       rawMetadata: { model: modelInstanceId, provider: finalData.provider || "" },
       ...served(evidence.returnedModel, evidence.returnedProviderRoute),
@@ -347,6 +373,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     returnedModel: safeObservedIdentity(data.model),
     returnedProviderRoute: safeObservedIdentity(data.provider),
     ...chatUsage(data.usage),
+    ...(schemaNotEnforced ? { schemaNotEnforced } : {}),
     reportedCost: reportedProviderCost(data.usage),
     rawMetadata: { model: data.model || "", provider: data.provider || "" },
     ...served(evidence.returnedModel, evidence.returnedProviderRoute),
