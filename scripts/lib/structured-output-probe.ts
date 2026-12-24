@@ -1,12 +1,14 @@
 import { Ajv } from "ajv";
 import {
   getProviderOutputSchemaV2,
+  ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION,
   isAnthropicWireSchemaVersion,
   isOpenAiWireSchemaVersion,
   isOpenAiTrackerSchemaVersion,
   originalProviderSchemaVersion,
   providerOutputSchemaOperationV2Schema,
-  type ProviderOutputSchemaOperationV2
+  type ProviderOutputSchemaOperationV2,
+  type ProviderOutputSchemaV2
 } from "../../packages/contracts/src/provider-output-schema.js";
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { authoringStageOutputSchema, authoringWorldOutlineSchema } from "../../packages/contracts/src/authoring.js";
@@ -136,6 +138,16 @@ function storyWireResponse(schemaVersion: string = getProviderOutputSchemaV2("st
   return originalProviderSchemaVersion(schemaVersion) === "story-native-v3" ? { narration_paragraphs: [narration], ...rest } : { narration, ...rest };
 }
 
+/** Versions that a job names itself, so a model must qualify for each. Other operations are tested with their preferred version. */
+export const NAMED_SCHEMA_VERSIONS: Readonly<Partial<Record<ProbeOperation, readonly string[]>>> = {
+  cast_discovery: Object.values(castFactPolicyOutputSchemaVersion),
+  illustration_prompt_refinement: ["illustration-prompt-refinement-v1", ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION]
+};
+
+export function testedSchemaVersions(operation: ProbeOperation, versions: readonly ProviderOutputSchemaV2[]): readonly ProviderOutputSchemaV2[] {
+  return versions.slice(0, NAMED_SCHEMA_VERSIONS[operation]?.length ?? 1);
+}
+
 function responseFor(operation: ProbeOperation): unknown {
   switch (operation) {
     case "cast_discovery": return castCheckResponse(1);
@@ -172,7 +184,9 @@ export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?:
   const response = operation === "story" ? storyWireResponse(schemaVersion)
     // The Anthropic and OpenAI wire form of the reasons map is a list of key and value pairs.
     : pairs && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
-    : responseFor(operation);
+    : operation === "illustration_prompt_refinement" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION
+      ? { image_prompt: "[C1] stands under neutral light.", characters: [{ id: "C1", look: "a synthetic figure in grey" }] }
+      : responseFor(operation);
   if (operation === "cast_discovery") return castCheckInput(schemaVersion);
   return `Synthetic compatibility case. Produce this complete JSON shape for ${operation}: ${JSON.stringify(response)}`;
 }

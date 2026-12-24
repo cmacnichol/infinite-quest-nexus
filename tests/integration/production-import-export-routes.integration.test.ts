@@ -741,6 +741,331 @@ integration("active production-composed parity", () => {
     }
   });
 
+  it.each([
+    { removed: "world" },
+    { removed: "only world version" },
+  ] as const)("imports the same World JSON again after its $removed was deleted", async ({ removed }) => {
+    const app = await buildServer(serverOptions({
+      config: config(root),
+      pool,
+      worldCampaign: createApiWorldCampaignApplication(pool, { credentialSecret }),
+    }));
+    const request = portableWorldRequest(`Imported world deletion ${crypto.randomUUID()}`);
+    const importWorldFile = (sourceName: string = request.sourceName) => (
+      app.inject({ method: "POST", url: "/api/v1/imports/world", payload: { ...request, sourceName } })
+    );
+    const importRow = async (importId: string) => (
+      await pool.query("SELECT * FROM imports WHERE id=$1", [importId])
+    ).rows[0];
+    const operations = async (worldId: string) => (await pool.query(
+      `SELECT * FROM portable_import_operations
+        WHERE owner_user_id=$1 AND result_projection->'result'->>'worldId'=$2 ORDER BY id`,
+      [ownerUserId, worldId],
+    )).rows;
+    const worldRecords = async (worldId: string) => (await pool.query(
+      `SELECT to_jsonb(world) AS world,to_jsonb(draft) AS draft
+         FROM worlds world JOIN world_drafts draft ON draft.world_id=world.id WHERE world.id=$1`,
+      [worldId],
+    )).rows;
+    const otherOwnerImports = async () => (
+      await pool.query("SELECT * FROM imports WHERE owner_user_id<>$1 ORDER BY id", [ownerUserId])
+    ).rows;
+    const sameFileFromAnotherOwner = async (sourceHash: string, deleted: boolean) => {
+      const owner = await pool.query<{ id: string }>("INSERT INTO users (display_name) VALUES ('Other importer') RETURNING id");
+      const otherOwnerId = owner.rows[0]!.id;
+      const world = await pool.query<{ id: string }>(
+        "INSERT INTO worlds (owner_user_id,title) VALUES ($1,'Other import') RETURNING id", [otherOwnerId],
+      );
+      const version = await pool.query<{ id: string }>(
+        "INSERT INTO world_versions (world_id,owner_user_id,version_number,content) VALUES ($1,$2,1,'{}') RETURNING id",
+        [world.rows[0]!.id, otherOwnerId],
+      );
+      await pool.query(
+        `INSERT INTO imports (owner_user_id,source_type,source_name,source_hash,status,world_id,world_version_id,completed_at)
+         VALUES ($1,'world_json','other.json',$2,'completed',$3,$4,now())`,
+        [otherOwnerId, sourceHash, deleted ? null : world.rows[0]!.id, deleted ? null : version.rows[0]!.id],
+      );
+    };
+
+    try {
+      const committed = await importWorldFile();
+      expect(committed.statusCode, committed.body).toBe(201);
+      const first = committed.json();
+      const importedRow = await importRow(first.importId);
+      expect(importedRow).toMatchObject({ status: "completed", world_id: first.worldId, world_version_id: first.worldVersionId });
+      await sameFileFromAnotherOwner(importedRow.source_hash, false);
+      await sameFileFromAnotherOwner(importedRow.source_hash, true);
+      const others = await otherOwnerImports();
+      const firstOperations = await operations(first.worldId);
+      expect(firstOperations).toHaveLength(1);
+
+      const deleted = removed === "world"
+        ? await app.inject({
+          method: "DELETE",
+          url: `/api/v1/worlds/${first.worldId}`,
+          payload: { confirmation: "DELETE", expectedTitle: request.worldExport.title },
+        })
+        : await app.inject({
+          method: "DELETE",
+          url: `/api/v1/worlds/${first.worldId}/versions/${first.worldVersionId}`,
+          payload: { confirmation: "DELETE", expectedVersionNumber: 1 },
+        });
+      expect(deleted.statusCode, deleted.body).toBe(200);
+      expect(await importRow(first.importId)).toEqual({
+        ...importedRow, world_id: removed === "world" ? null : first.worldId, world_version_id: null,
+      });
+      const keptWorld = await worldRecords(first.worldId);
+      expect(keptWorld).toHaveLength(removed === "world" ? 0 : 1);
+
+      const again = await importWorldFile("renamed-world.json");
+      expect(again.statusCode, again.body).toBe(201);
+      const second = again.json();
+      expect(second).toMatchObject({ importId: first.importId, duplicate: false });
+      expect(second.worldId).not.toBe(first.worldId);
+      expect(second.worldVersionId).not.toBe(first.worldVersionId);
+      const reusedRow = await importRow(first.importId);
+      expect(reusedRow).toMatchObject({
+        source_name: "renamed-world.json", source_hash: importedRow.source_hash, status: "completed",
+        world_id: second.worldId, world_version_id: second.worldVersionId,
+      });
+      expect(reusedRow.completed_at.getTime()).toBeGreaterThan(importedRow.completed_at.getTime());
+      const world = await app.inject({ method: "GET", url: `/api/v1/worlds/${second.worldId}` });
+      expect(world.statusCode, world.body).toBe(200);
+      expect(world.json()).toMatchObject({
+        title: request.worldExport.title,
+        status: "active",
+        draftBasedOnWorldVersionId: second.worldVersionId,
+        versions: [{ id: second.worldVersionId, versionNumber: 1 }],
+      });
+
+      const repeated = await importWorldFile();
+      expect(repeated.statusCode, repeated.body).toBe(200);
+      expect(repeated.json()).toEqual({ ...second, duplicate: true });
+      expect(await importRow(first.importId)).toEqual(reusedRow);
+
+      // The import history and a world that lost only its version stay as they were.
+      expect(await operations(first.worldId)).toEqual(firstOperations);
+      expect(await worldRecords(first.worldId)).toEqual(keptWorld);
+      expect(await otherOwnerImports()).toEqual(others);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each([
+    { kind: "story TXT", importsImage: false, createsWorld: false },
+    { kind: "legacy story", importsImage: false, createsWorld: true },
+    { kind: "legacy story with an image", importsImage: true, createsWorld: true },
+    { kind: "Campaign ZIP", importsImage: true, createsWorld: true },
+  ] as const)("deletes a campaign imported from a $kind and imports the same file again", async ({ kind, importsImage, createsWorld }) => {
+    const app = await buildServer(serverOptions({
+      config: config(root),
+      pool,
+      worldCampaign: createApiWorldCampaignApplication(pool, { credentialSecret }),
+    }));
+    type Imported = Readonly<{
+      status: number;
+      importId: string;
+      worldId: string;
+      worldVersionId: string;
+      campaignId: string;
+      duplicate: boolean;
+    }>;
+    const imported = (response: Awaited<ReturnType<typeof app.inject>>): Imported => {
+      expect([200, 201], response.body).toContain(response.statusCode);
+      return { ...response.json(), status: response.statusCode };
+    };
+    const upload = (url: string, parts: Parameters<typeof multipartBody>[0]) => {
+      const body = multipartBody(parts);
+      return app.inject({ method: "POST", url, headers: { "content-type": body.contentType }, payload: body.payload });
+    };
+    const legacyStory = async () => {
+      const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
+      story.world.title = `Imported deletion ${crypto.randomUUID()}`;
+      return story;
+    };
+    const legacyStoryImport = (story: Awaited<ReturnType<typeof legacyStory>>) => {
+      const payload = { sourceName: `deletion-${crypto.randomUUID()}.story`, story };
+      return async () => imported(await app.inject({ method: "POST", url: "/api/v1/imports/legacy-story", payload }));
+    };
+    const legacyStoryWithImage = async () => {
+      const story = await legacyStory();
+      const image = await sharp({
+        create: { width: 6, height: 5, channels: 4, background: `#${crypto.randomUUID().slice(0, 6)}` },
+      }).png().toBuffer();
+      story.turns[0].imageUrl = `data:image/png;base64,${image.toString("base64")}`;
+      story.world.coverImageUrl = story.turns[0].imageUrl;
+      return story;
+    };
+    const prepareImport = async (): Promise<() => Promise<Imported>> => {
+      if (kind === "legacy story") return legacyStoryImport(await legacyStory());
+      if (kind === "legacy story with an image") return legacyStoryImport(await legacyStoryWithImage());
+      if (kind === "Campaign ZIP") {
+        const source = await legacyStoryImport(await legacyStoryWithImage())();
+        const exported = await app.inject({ method: "GET", url: `/api/v1/campaigns/${source.campaignId}/export` });
+        expect(exported.statusCode).toBe(200);
+        return async () => {
+          const preview = await upload("/api/v1/imports/campaign-archive/preview", [
+            { name: "file", filename: "campaign.zip", value: exported.rawPayload },
+            { name: "destination", value: JSON.stringify({ kind: "embedded" }) },
+          ]);
+          expect(preview.statusCode, preview.body).toBe(200);
+          return imported(await app.inject({
+            method: "POST",
+            url: "/api/v1/imports/campaign-archive",
+            payload: { previewToken: preview.json().previewToken, destination: { kind: "embedded" } },
+          }));
+        };
+      }
+      const world = await app.inject({
+        method: "POST",
+        url: "/api/v1/imports/world",
+        payload: (() => {
+          const request = portableWorldRequest(`Imported deletion ${crypto.randomUUID()}`);
+          const playableCharacters = [{ id: "ilsa", name: "Ilsa Fenn", characterText: "Keeps the harbor ledgers." }];
+          return { ...request, worldExport: { ...request.worldExport, content: { ...request.worldExport.content, playableCharacters } } };
+        })(),
+      });
+      expect(world.statusCode, world.body).toBe(201);
+      const payload = {
+        sourceName: `deletion-${crypto.randomUUID()}.txt`,
+        sourceText: [
+          "-- Story Background --\nA harbor in fog.\n-- Character --\nIlsa Fenn",
+          "-- Turn 1 --\nOutcome\n-------\nThe harbor bell rings twice.",
+          "-- Turn 2 --\nAction\n------\nFollow the harbor wall.\nOutcome\n-------\nA lantern moves behind the shutters.",
+        ].join("\n"),
+        sourceKind: "story_text",
+        targetWorldVersionId: world.json().worldVersionId,
+      };
+      return async () => imported(await app.inject({ method: "POST", url: "/api/v1/imports/infinite-worlds", payload }));
+    };
+    const deleteCampaign = async (campaignId: string) => {
+      const campaign = await pool.query<{ title: string }>("SELECT title FROM campaigns WHERE id=$1", [campaignId]);
+      const deleted = await app.inject({
+        method: "DELETE",
+        url: `/api/v1/campaigns/${campaignId}`,
+        payload: { confirmation: "DELETE", expectedTitle: campaign.rows[0]!.title },
+      });
+      expect(deleted.statusCode, deleted.body).toBe(200);
+      const remaining = await pool.query(
+        "SELECT id FROM campaigns WHERE id=$1 UNION ALL SELECT id FROM turns WHERE campaign_id=$1",
+        [campaignId],
+      );
+      expect(remaining.rowCount).toBe(0);
+    };
+    const importRow = async (importId: string) => (
+      await pool.query("SELECT * FROM imports WHERE id=$1", [importId])
+    ).rows[0];
+    const operationRecords = async (importId: string) => Promise.all([
+      "SELECT operation.* FROM portable_import_operations operation WHERE operation.import_id=$1 ORDER BY operation.id",
+      `SELECT work.* FROM portable_import_work work
+         JOIN portable_import_operations operation ON operation.id=work.operation_id
+        WHERE operation.import_id=$1 ORDER BY work.operation_id`,
+      `SELECT staged.* FROM portable_staged_inputs staged
+         JOIN portable_import_operations operation ON operation.staged_input_id=staged.id
+        WHERE operation.import_id=$1 ORDER BY staged.id`,
+      `SELECT publication.* FROM portable_import_normalized_asset_publications publication
+         JOIN portable_import_operations operation ON operation.id=publication.operation_id
+        WHERE operation.import_id=$1 ORDER BY publication.operation_id,publication.asset_ordinal`,
+    ].map(async (query) => (await pool.query(query, [importId])).rows));
+    const worldRecords = async (worldId: string) => (await pool.query(
+      `SELECT to_jsonb(world) AS world,to_jsonb(version) AS version
+         FROM worlds world JOIN world_versions version ON version.world_id=world.id WHERE world.id=$1`,
+      [worldId],
+    )).rows;
+    const otherOwners = async () => Promise.all([
+      "SELECT * FROM imports WHERE owner_user_id<>$1 ORDER BY id",
+      "SELECT * FROM campaigns WHERE owner_user_id<>$1 ORDER BY id",
+      "SELECT * FROM portable_import_operations WHERE owner_user_id<>$1 ORDER BY id",
+    ].map(async (query) => (await pool.query(query, [ownerUserId])).rows));
+    const sameFileFromAnotherOwner = async (row: Awaited<ReturnType<typeof importRow>>, deleted: boolean) => {
+      const owner = await pool.query<{ id: string }>("INSERT INTO users (display_name) VALUES ('Other importer') RETURNING id");
+      const otherOwnerId = owner.rows[0]!.id;
+      const world = await pool.query<{ id: string }>(
+        "INSERT INTO worlds (owner_user_id,title) VALUES ($1,'Other import') RETURNING id", [otherOwnerId],
+      );
+      const version = await pool.query<{ id: string }>(
+        "INSERT INTO world_versions (world_id,owner_user_id,version_number,content) VALUES ($1,$2,1,'{}') RETURNING id",
+        [world.rows[0]!.id, otherOwnerId],
+      );
+      const campaign = await pool.query<{ id: string }>(
+        "INSERT INTO campaigns (owner_user_id,world_version_id,title) VALUES ($1,$2,'Other import') RETURNING id",
+        [otherOwnerId, version.rows[0]!.id],
+      );
+      await pool.query(
+        `INSERT INTO imports (owner_user_id,source_type,source_name,source_hash,status,world_id,world_version_id,campaign_id,completed_at)
+         VALUES ($1,$2,$3,$4,'completed',$5,$6,$7,now())`,
+        [otherOwnerId, row.source_type, row.source_name, row.source_hash, world.rows[0]!.id, version.rows[0]!.id,
+          deleted ? null : campaign.rows[0]!.id],
+      );
+    };
+
+    try {
+      const importFile = await prepareImport();
+      const first = await importFile();
+      expect(first).toMatchObject({ status: 201, duplicate: false });
+      const repeatsFindTheCampaign = kind !== "story TXT";
+      if (repeatsFindTheCampaign) {
+        expect(await importFile()).toMatchObject({
+          status: 200, duplicate: true, campaignId: first.campaignId, importId: first.importId,
+        });
+      }
+      const importedRow = await importRow(first.importId);
+      expect(importedRow).toMatchObject({ status: "completed", campaign_id: first.campaignId });
+      await sameFileFromAnotherOwner(importedRow, false);
+      await sameFileFromAnotherOwner(importedRow, true);
+      const records = await operationRecords(first.importId);
+      expect(records[0]).toHaveLength(repeatsFindTheCampaign ? 2 : 1);
+      expect(records[3]!.map((publication) => publication.publication_state)).toEqual(importsImage ? ["published"] : []);
+      const others = await otherOwners();
+      const world = await worldRecords(first.worldId);
+
+      await deleteCampaign(first.campaignId);
+      expect(await importRow(first.importId)).toEqual({ ...importedRow, campaign_id: null });
+      expect(await operationRecords(first.importId)).toEqual(records);
+
+      const second = await importFile();
+      expect(second).toMatchObject({ status: 201, duplicate: false });
+      expect(second.campaignId).not.toBe(first.campaignId);
+      // A file that brings its own world creates it again. The first one may have been edited since.
+      expect(second.worldId === first.worldId).toBe(!createsWorld);
+      expect(await worldRecords(first.worldId)).toEqual(world);
+      expect(await importRow(second.importId)).toMatchObject({
+        status: "completed", campaign_id: second.campaignId, world_id: second.worldId, world_version_id: second.worldVersionId,
+      });
+      const turns = await pool.query<{ image_url: string }>(
+        "SELECT image_url FROM turns WHERE campaign_id=$1 AND owner_user_id=$2 ORDER BY turn_number",
+        [second.campaignId, ownerUserId],
+      );
+      expect(turns.rowCount).toBe(2);
+      if (importsImage) {
+        const image = await app.inject({ method: "GET", url: turns.rows[0]!.image_url });
+        expect(image.statusCode).toBe(200);
+        expect(image.headers["content-type"]).toContain("image/png");
+      }
+      if (repeatsFindTheCampaign) {
+        expect(await importFile()).toMatchObject({ status: 200, duplicate: true, campaignId: second.campaignId });
+      }
+
+      await deleteCampaign(second.campaignId);
+      if (createsWorld) {
+        for (const worldId of [first.worldId, second.worldId]) {
+          const title = await pool.query<{ title: string }>("SELECT title FROM worlds WHERE id=$1", [worldId]);
+          const deleted = await app.inject({
+            method: "DELETE",
+            url: `/api/v1/worlds/${worldId}`,
+            payload: { confirmation: "DELETE", expectedTitle: title.rows[0]!.title },
+          });
+          expect(deleted.statusCode, deleted.body).toBe(200);
+        }
+      }
+      expect(await importFile()).toMatchObject({ status: 201, duplicate: false });
+      expect(await otherOwners()).toEqual(others);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("exercises the active import progress route through real Infinite Worlds work and safe misses", async () => {
     const sourceName = `task-14e3f-progress-${crypto.randomUUID()}.json`;
     const sourceText = await readFile(resolve("tests/fixtures/cyoa_writing_com_sample.json"), "utf8");

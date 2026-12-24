@@ -1171,11 +1171,19 @@ describe("text provider adapters", () => {
     }, createTestProviderTransport(fetcher as typeof fetch));
   });
 
-  it("sends exclusions as a trailing avoid clause to endpoints without a negative-prompt field", async () => {
-    const imageProfile = { ...profile, providerType: "openai_compatible" as const, baseUrl: "http://images.test" };
-    let sentPrompt = "";
+  it.each([
+    ["in the prompt for a GPT Image model", "openai_compatible", "http://images.test", "gpt-image-1", "clause"],
+    ["in the prompt for a DALL-E model", "openai_compatible", "http://images.test", "dall-e-3", "clause"],
+    ["in the prompt for a GPT Image model on OpenRouter", "openrouter", "https://openrouter.test/api/v1", "openai/gpt-image-1", "clause"],
+    ["in the prompt for a GPT model that also draws", "openrouter", "https://openrouter.test/api/v1", "openai/gpt-5-image-mini", "clause"],
+    ["in the prompt for OpenAI itself, which refuses an unknown field", "openai_compatible", "https://api.openai.com/v1/", "image-model", "clause"],
+    ["in their own field for another server", "openai_compatible", "http://images.test", "flux-schnell", "field"],
+    ["nowhere for another model on OpenRouter, which has no field for them", "openrouter", "https://openrouter.test/api/v1", "vendor/flux", "nothing"]
+  ] as const)("sends exclusions %s", async (_name, providerType, baseUrl, model, place) => {
+    const imageProfile = { ...profile, providerType, baseUrl, model };
+    let sent: Record<string, unknown> = {};
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      sentPrompt = JSON.parse(String(init?.body)).prompt;
+      sent = JSON.parse(String(init?.body));
       return new Response(JSON.stringify({ id: "image-avoid", data: [{ b64_json: "aW1hZ2U=" }] }), { status: 200 });
     });
     await callImageProvider(imageProfile, {
@@ -1186,7 +1194,8 @@ describe("text provider adapters", () => {
       outputFormat: "png",
       negativePrompt: "text, watermark"
     }, createTestProviderTransport(fetcher as typeof fetch));
-    expect(sentPrompt).toBe("A fictional lighthouse at dusk.\n\nAvoid: text, watermark.");
+    expect(sent.prompt).toBe(`A fictional lighthouse at dusk.${place === "clause" ? "\n\nAvoid: text, watermark." : ""}`);
+    expect(sent.negative_prompt).toBe(place === "field" ? "text, watermark" : undefined);
   });
 
   it("returns both requested OpenAI-compatible image variants", async () => {

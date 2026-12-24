@@ -726,6 +726,16 @@ Two smaller boundaries come with the tracking provider (see [Character tracking 
 - **System Archive.** An archive of a campaign that has a tracking provider carries the key `characterSettings.characterTrackingProviderProfileId`. An older binary refuses that archive. Archives of campaigns without the setting keep their bytes.
 - **Down migrations.** `0157` down refuses while any campaign has a tracking provider; set the column to null first. `0156` down deletes the capacity leases, which are operational records, so run it only after every API and worker process has stopped.
 
+## Illustration cast list rollout
+
+Apply migration `0167_illustration_cast` before you upgrade the API and workers. It adds one nullable column to `turn_illustration_segments` and changes no data.
+
+- **Prompts change with the update.** Campaigns that never edited the instructions **Illustration refinement** and **Direct illustration prompt** use the new defaults for the next picture. Edited instructions stay as they are.
+- **The default for new picture settings is a prompt written by AI.** It makes one text request for each segment. Saved settings keep their choice.
+- **Direct models need new evidence for the new answer format.** Until `illustration-prompt-refinement-v2` is in `TEXT_SCHEMA_VERIFICATION_FILE`, a model with version 1 continues with version 1. Run the smoke command of the provider with `illustration_prompt_refinement` to verify both. OpenRouter presets need nothing.
+- **Compatible image servers get `negative_prompt`.** The exclusions are no longer a sentence in the prompt, except for GPT Image and DALL·E. If a server refuses the field, clear **Keep out of pictures** for the campaign.
+- **Finish or cancel prompt jobs before a rollback.** An older worker cannot run a queued job that was frozen with version 2. It ignores the column. A finished prompt keeps its looks, but the older binary also adds the leader's reference to it.
+
 ## Automatic characters and portraits
 
 Apply migrations `0168_automatic_character_tracking` and `0169_portraits_for_new_characters`, and replace every API and worker node together. This release makes the server do by itself what a player had to start before:

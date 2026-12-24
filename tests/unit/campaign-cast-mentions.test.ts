@@ -32,6 +32,12 @@ describe("lexical cast mentions", () => {
     expect(found.map((item) => item.quote)).toEqual(quotes);
     for (const match of found) expect(text.slice(match.start, match.end)).toBe(match.quote);
   });
+
+  it("returns an ordinary word at the start of a sentence only when a reader asks for it", () => {
+    const text = source("Hope waits."), people = [person(1, "Hope")];
+    expect(findCastMentions(text, people)).toEqual([]);
+    expect(findCastMentions(text, people, null, { atSentenceStart: true })).toMatchObject([{ characterId: people[0]!.id, quote: "Hope", start: 0 }]);
+  });
 });
 
 describe("the character who led the turn", () => {

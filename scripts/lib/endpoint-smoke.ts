@@ -1,4 +1,3 @@
-import { castFactPolicyOutputSchemaVersion } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { chatCompletionsSchema, type ChatCompletions } from "../../packages/contracts/src/chat-completions.js";
 import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
 import { callTextProvider, discoverModels, ProviderHttpError, ProviderModelInventoryError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
@@ -16,7 +15,7 @@ import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text
 import { matchesOpenAiModel } from "../../packages/story-engine/src/providers/text/openai-model.js";
 import { failureDetail, usageDetail } from "./anthropic-smoke.js";
 import { compatibleOutputSchemaVersions } from "../../services/runtime/src/cast-model-check.js";
-import { syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
+import { NAMED_SCHEMA_VERSIONS, syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
 
 /** The provider types whose endpoint a person names: an LM Studio server, or any server that speaks Chat Completions. */
 export type EndpointSmokeProviderType = "lmstudio" | "openai_compatible";
@@ -253,9 +252,8 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
     }
   }
 
-  // Each cast policy qualifies independently. Only a rejection of a wire form permits a fallback within that policy.
-  const checks = input.operations.flatMap(operation => (operation === "cast_discovery"
-    ? Object.values(castFactPolicyOutputSchemaVersion) : [undefined]).map(version => ({
+  // Each named version qualifies independently. Only a rejection of a wire form permits a fallback within that version.
+  const checks = input.operations.flatMap(operation => (NAMED_SCHEMA_VERSIONS[operation] ?? [undefined]).map(version => ({
       operation, versions: schemaVersions(input.providerType, operation, version)
     })));
   for (const { operation, versions } of checks) {

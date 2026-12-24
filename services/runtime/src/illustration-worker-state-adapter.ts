@@ -11,6 +11,7 @@ import type {
   IllustrationWorkerStateMachinePort
 } from "../../../packages/application/src/index.js";
 import { withTransaction, type DatabasePool } from "../../../packages/database/src/pool.js";
+import { passageWaitsForGenerationSql } from "../../../packages/database/src/unaccepted-illustrations.js";
 
 type IllustrationWorkerLanes = Readonly<{
   prompt(request: IllustrationWorkerRequest): Promise<boolean>;
@@ -42,7 +43,8 @@ const FAMILY_BINDINGS: Readonly<Record<IllustrationWorkerJobFamily, FamilyBindin
   prompt: {
     table: "illustration_prompt_jobs",
     activeStatus: "refining",
-    claimableWhere: "(status IN ('queued', 'recoverable') AND next_attempt_at <= now()) OR (status = 'refining' AND lease_expires_at < now())",
+    claimableWhere: `((status IN ('queued', 'recoverable') AND next_attempt_at <= now()) OR (status = 'refining' AND lease_expires_at < now()))
+      AND NOT ${passageWaitsForGenerationSql("illustration_prompt_jobs")}`,
     claimOrder: "created_at",
     incrementAttempts: "1",
     allowedTransitions: ["completed", "recoverable", "failed", "cancelled"],
@@ -51,7 +53,8 @@ const FAMILY_BINDINGS: Readonly<Record<IllustrationWorkerJobFamily, FamilyBindin
   resolution: {
     table: "illustration_resolution_jobs",
     activeStatus: "matching",
-    claimableWhere: "(status IN ('queued', 'recoverable') AND next_attempt_at <= now()) OR (status = 'matching' AND lease_expires_at < now())",
+    claimableWhere: `((status IN ('queued', 'recoverable') AND next_attempt_at <= now()) OR (status = 'matching' AND lease_expires_at < now()))
+      AND NOT ${passageWaitsForGenerationSql("illustration_resolution_jobs")}`,
     claimOrder: "created_at ASC",
     incrementAttempts: "1",
     allowedTransitions: ["completed", "recoverable", "failed", "cancelled"],

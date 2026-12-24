@@ -58,7 +58,7 @@ A case may move to nightly only if a pull request test still covers the same beh
 | Change | Tests must show |
 | --- | --- |
 | Generation or retrieval | Rejected or incomplete generations do not change campaign state or Chronicle memory. One campaign's data cannot appear in another campaign's prompt. |
-| Illustrations | Images disabled, image endpoint unavailable, incompatible image models, independent retries, and a story that completes when its illustration fails. |
+| Illustrations | Images disabled, image endpoint unavailable, incompatible image models, independent retries, and a story that completes when its illustration fails. A passage keeps its people and their looks across retries, and only people from its own list reach the prompt. |
 | Ownership, import or the first user | Creating the first user twice has no extra effect. Content from before authentication gets an owner. Imports get the right owner. A caller cannot supply another identity. Queries never cross users. |
 | OIDC, when it is built | Linking to the existing first user keeps its UUID. A first login cannot claim ownership automatically. Identity links are unique. |
 | Visible UI | The interaction works in a rendered browser, with screenshots in the pull request. Consider startup, world and character selection, generation, choices, model switching, output-limit recovery, save and load, import and export, and narrow layouts. |

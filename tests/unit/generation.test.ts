@@ -237,7 +237,7 @@ describe("generation contracts", () => {
       expect(parsed.outputFormat).toBe("png");
       expect(parsed.segmentWordCount).toBe(500);
       expect(parsed.imagesPerSegment).toBe(1);
-      expect(parsed.segmentPromptMode).toBe("direct");
+      expect(parsed.segmentPromptMode).toBe("ai_refined");
       expect(parsed.refinementPrompt).toBe(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT);
     });
 

@@ -1,3 +1,4 @@
+import { MAX_ILLUSTRATION_CAST_MEMBERS } from "./illustration-cast.js";
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
 import { castFieldSchema, castTrackedFieldSchema } from "./campaign-cast.js";
@@ -190,6 +191,8 @@ const sourceSynthesisLocal = closed({
   expansionCandidates: { type: "array", items: sourceExpansion }
 });
 const illustrationPrompt = closed({ image_prompt: text(20_000) });
+const illustrationPromptWithCast = closed({ image_prompt: text(20_000), characters: { type: "array", maxItems: MAX_ILLUSTRATION_CAST_MEMBERS,
+  items: closed({ id: { type: "string", enum: Array.from({ length: MAX_ILLUSTRATION_CAST_MEMBERS }, (_, index) => `C${index + 1}`) }, look: text(1_000) }) } });
 
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -243,6 +246,9 @@ const preferredRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, Provid
   illustration_prompt_refinement: entry("illustration_prompt_refinement", "illustration-prompt-refinement-v1", "infinite_quest_illustration_prompt_refinement_v1", illustrationPrompt)
 });
 
+/** The answer that also lists who is in the picture. */
+export const ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION = "illustration-prompt-refinement-v2";
+
 /** Every addressable wire version per operation, preferred first. Never remove
  * a version that a frozen job may still reference. */
 const baseVersionedRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, readonly ProviderOutputSchemaV2[]>> = {
@@ -250,6 +256,9 @@ const baseVersionedRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, re
   story: [entry("story", "story-native-v3", "infinite_quest_story_paragraphs_v3", storyParagraphs, true), preferredRegistry.story],
   // The fact policy names its version, so v2 is never picked by preference. v1 stays first for every other reader.
   cast_discovery: [preferredRegistry.cast_discovery, entry("cast_discovery", "cast-discovery-v2", "infinite_quest_cast_discovery_v2", castDiscoverySchema(2, castTrackedFieldSchema.options))],
+  // Only an instruction that asks who is in the picture names v2. v1 stays first for every other reader.
+  illustration_prompt_refinement: [preferredRegistry.illustration_prompt_refinement,
+    entry("illustration_prompt_refinement", ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION, "infinite_quest_illustration_prompt_refinement_v2", illustrationPromptWithCast)],
   source_synthesis: [preferredRegistry.source_synthesis, entry("source_synthesis", "source-synthesis-grammar-v2", "infinite_quest_source_synthesis_grammar_v2", sourceSynthesisLocal)],
   source_character: [preferredRegistry.source_character, entry("source_character", "source-character-grammar-v2", "infinite_quest_source_character_grammar_v2", sourceSynthesisLocal)]
 };

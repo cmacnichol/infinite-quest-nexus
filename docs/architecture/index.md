@@ -23,6 +23,7 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0036: Disaster recovery is an operator-managed isolated restore](./0036-operator-managed-disaster-recovery.md)
 - [ADR 0037: Every persisted domain has an explicit portability classification](./0037-exhaustive-portability-classification.md)
 - [ADR 0038: Durable AI authoring proposals have bounded operational retention](./0038-durable-ai-authoring-retention.md)
+- [ADR 0056: Campaign deletion keeps import records](./0056-campaign-deletion-keeps-import-records.md)
 
 ## Story Engine and Chronicle
 
@@ -65,6 +66,7 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0050: LM Studio structured output transport](./0050-lm-studio-structured-output.md)
 - [ADR 0051: The cast journal owns the Starting Character profile](./0051-cast-journal-owns-starting-character-profile.md)
 - [ADR 0055: An imported Infinite Worlds world keeps its original file](./0055-infinite-worlds-original-source.md)
+- [ADR 0057: An illustration prompt describes the people of its passage](./0057-illustration-cast-list.md)
 
 ADR 0014 supersedes only the backward-compatibility portions of ADR 0013 that allowed legacy top-level character guidance to remain authoritative. It does not supersede structured rosters or campaign character snapshots.
 

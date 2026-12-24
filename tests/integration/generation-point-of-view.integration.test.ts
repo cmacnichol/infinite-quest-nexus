@@ -154,6 +154,11 @@ integration("submitting a turn with a point of view", () => {
       expect(base.castFingerprint).not.toBe(before.generation_base_identity.castFingerprint);
       Object.assign(before.generation_base_identity, { version: "generation-base-v5", pointOfViewCharacterId: f.alden,
         pointOfViewProfileFingerprint: base.pointOfViewProfileFingerprint, castFingerprint: base.castFingerprint });
+      // A job for a story also carries the prompts of its pictures. These two have newer texts.
+      for (const key of ["illustration_direct", "illustration_refinement"] as const) {
+        const content = PROMPT_TEMPLATE_CATALOG[key].defaultContent;
+        before.prompt_snapshot.templates[key] = { ...before.prompt_snapshot.templates[key], content, hash: sha256(content) };
+      }
       before.prompt_snapshot.storyMemoryCompatibility.protocolIdentity = "story-v21-character-status|story-output-v2|current-continuity-v12";
       before.prompt_protocol_version = before.prompt_protocol_version.replace("story-v19-state-edit-precedence|current-continuity-v9", "story-v21-character-status|current-continuity-v13");
       expect(job).toEqual(before);

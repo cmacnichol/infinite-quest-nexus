@@ -1128,7 +1128,10 @@ function createPostgresCampaignAuthorityRepository(
                     source_segment.source_text_hash, source_segment.direct_prompt,
                     source_segment.resolved_prompt, source_segment.prompt_source,
                     source_segment.status, source_segment.created_at,
-                    source_segment.updated_at
+                    source_segment.updated_at,
+                    -- The copied prompt already says how its people look. Their ids belong to the source campaign.
+                    CASE WHEN source_segment.illustration_cast IS NOT NULL
+                      THEN '{"version":1,"members":[],"visible":null}'::jsonb END AS illustration_cast
                FROM turn_illustration_segments source_segment
                JOIN source_sets source_set
                  ON source_set.source_set_id = source_segment.illustration_set_id
@@ -1141,7 +1144,7 @@ function createPostgresCampaignAuthorityRepository(
                id, owner_user_id, illustration_set_id, campaign_id, turn_id,
                ordinal, start_offset, end_offset, start_word, end_word,
                source_text, source_text_hash, direct_prompt, resolved_prompt,
-               prompt_source, status, generation_job_id, created_at, updated_at
+               prompt_source, status, generation_job_id, created_at, updated_at, illustration_cast
              )
              SELECT source_segment.target_segment_id, $3,
                     source_segment.target_set_id, $1, source_segment.target_turn_id,
@@ -1151,7 +1154,7 @@ function createPostgresCampaignAuthorityRepository(
                     source_segment.source_text_hash, source_segment.direct_prompt,
                     source_segment.resolved_prompt, source_segment.prompt_source,
                     source_segment.status, NULL, source_segment.created_at,
-                    source_segment.updated_at
+                    source_segment.updated_at, source_segment.illustration_cast
                FROM source_segments source_segment
              RETURNING id
            ), source_assets AS MATERIALIZED (

@@ -3,6 +3,7 @@ import { DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT } from "../../packages/contracts
 import {
   composeIllustrationProviderPrompt,
   directIllustrationPrompt,
+  illustrationPromptStyle,
   illustrationScenePrompt,
   isIllustrationSegmentEligible,
   MAX_ILLUSTRATION_PROVIDER_PROMPT_CHARACTERS,
@@ -11,8 +12,10 @@ import {
 import {
   buildBriefIllustrationStoryContext,
   buildIllustrationRefinementInput,
+  parseRefinedIllustration,
   parseRefinedPrompt
 } from "../../services/runtime/src/illustration-segment-job-adapter.js";
+import { worldCoverPrompt } from "../../services/runtime/src/illustration-image-job-adapter.js";
 
 describe("illustration segmentation", () => {
   it("keeps sentence boundaries within the configured word maximum", () => {
@@ -51,7 +54,7 @@ describe("illustration segmentation", () => {
   it("produces direct visual instructions from the accepted fiction segment", () => {
     const prompt = directIllustrationPrompt("The lantern swings above the rain-dark bridge.");
     expect(prompt).toContain("The lantern swings above the rain-dark bridge.");
-    expect(prompt).toContain("depicting only");
+    expect(prompt).toContain("Show a single scene.");
     expect(prompt).not.toContain("dice");
     expect(prompt).not.toContain("statistics");
   });
@@ -65,20 +68,57 @@ describe("illustration segmentation", () => {
     const composed = composeIllustrationProviderPrompt(
       "A rope bridge over a black river", "Name: Mira\nHair: silver braid", undefined, { artStyle: "Ink and watercolor storybook" }
     );
-    expect(composed.indexOf("ART STYLE:\nInk and watercolor storybook")).toBeGreaterThan(0);
-    expect(composed.indexOf("ART STYLE:")).toBeLessThan(composed.indexOf("CANONICAL CHARACTER REFERENCE:"));
+    expect(composed.startsWith("Art style: Ink and watercolor storybook\n\nA rope bridge over a black river\n\nCANONICAL CHARACTER REFERENCE:")).toBe(true);
+    expect(illustrationPromptStyle(composed)).toBe("Ink and watercolor storybook");
+    expect(illustrationPromptStyle("A rope bridge over a black river")).toBeUndefined();
     expect(illustrationScenePrompt(composed)).toBe("A rope bridge over a black river");
     expect(composeIllustrationProviderPrompt(composed, "Name: Mira\nHair: silver braid", undefined, { artStyle: "Ink and watercolor storybook" }))
       .toBe(composed);
+  });
+
+  it("reads the scene out of a prompt that has the style at its end, as before", () => {
+    expect(illustrationScenePrompt("A rope bridge\n\nART STYLE:\nInk wash\n\nCANONICAL CHARACTER REFERENCE:\nName: Mira")).toBe("A rope bridge");
+    expect(composeIllustrationProviderPrompt("A rope bridge\n\nART STYLE:\nInk wash", "", undefined, { artStyle: "Oil\npainting" }))
+      .toBe("Art style: Oil painting\n\nA rope bridge");
+  });
+
+  it("puts the people into a direct prompt and leaves no empty heading", () => {
+    const people = "Mira (\"you\" in the passage): hair: silver braid.";
+    expect(directIllustrationPrompt("You cross the bridge.", undefined, people)).toBe("Illustrate one moment from the passage below: its clearest visible action. "
+      + `Show a single scene.\n\nPeople in it:\n${people}\n\nPassage:\nYou cross the bridge.`);
+    expect(directIllustrationPrompt("Fog fills the harbor.")).not.toMatch(/People|\{\{/u);
+    // A template that a user wrote without the people still gets them.
+    expect(directIllustrationPrompt("You cross the bridge.", "Draw: {{segment}}", people)).toBe(`Draw: You cross the bridge.\n\nPeople in the picture:\n${people}`);
+    expect(directIllustrationPrompt("You cross.", "{{characters}} in {{segment}}")).toBe("in You cross.");
+  });
+
+  it("keeps a long passage from pushing the people and the style out of a direct prompt", () => {
+    const prompt = directIllustrationPrompt("Rain falls on the long causeway as the procession moves north. ".repeat(60), undefined, "Mira: hair: silver braid.");
+    expect(prompt.length).toBeLessThan(1_750);
+    expect(prompt).toContain("Mira: hair: silver braid.");
+  });
+
+  it("asks for a world cover without its title or empty lines", () => {
+    const closing = "\n\nOne strong focal point that shows what makes this world distinct, with a clear silhouette and depth behind it. A full-bleed painting that fills the whole frame.";
+    expect(worldCoverPrompt({ genre: "Gothic mystery", tone: "hushed", premise: "A drowned city\nrings its bells at night." }))
+      .toBe(`Vertical key illustration for a story world.\nGenre: Gothic mystery. Tone: hushed.\nSetting: A drowned city rings its bells at night.${closing}`);
+    expect(worldCoverPrompt({ title: "Saltmarsh", tone: "" })).toBe(`Vertical key illustration for a story world.${closing}`);
   });
 
   it("shortens an oversized scene so the provider prompt stays within its budget", () => {
     const scene = "Rain falls on the long causeway as the procession moves north. ".repeat(200);
     const composed = composeIllustrationProviderPrompt(scene, "Name: Mira\nHair: silver braid", undefined, { artStyle: "Oil painting" });
     expect(composed.length).toBeLessThanOrEqual(MAX_ILLUSTRATION_PROVIDER_PROMPT_CHARACTERS);
-    expect(composed).toContain("ART STYLE:\nOil painting");
+    expect(composed.startsWith("Art style: Oil painting\n\nRain falls on the long causeway")).toBe(true);
     expect(composed).toContain("Hair: silver braid");
-    expect(composed.startsWith("Rain falls on the long causeway")).toBe(true);
+  });
+
+  it("keeps a scene that a model wrote on the same line as the style", () => {
+    const answer = "Art style: ink wash, medium shot, a courier crosses the bridge";
+    expect(illustrationScenePrompt(answer)).toBe("ink wash, medium shot, a courier crosses the bridge");
+    expect(illustrationPromptStyle(answer)).toBeUndefined();
+    expect(composeIllustrationProviderPrompt(answer, "", undefined, { artStyle: "Oil painting" }))
+      .toBe("Art style: Oil painting\n\nink wash, medium shot, a courier crosses the bridge");
   });
 
   it("builds brief fiction-only context separately from the excerpt", () => {
@@ -101,6 +141,10 @@ describe("illustration segmentation", () => {
     expect(context.length).toBeLessThanOrEqual(1_800);
     expect(input).toContain("STORY CONTEXT");
     expect(input).toContain("FICTION EXCERPT TO ILLUSTRATE");
+    expect(input).not.toContain("CAST LIST");
+    expect(buildIllustrationRefinementInput("Mira raises the lantern.", context, "[C1] Mira. Leads this turn."))
+      .toMatch(/^STORY CONTEXT[\s\S]*\n\nCAST LIST:\n\[C1\] Mira\. Leads this turn\.\n\nFICTION EXCERPT TO ILLUSTRATE:\nMira raises the lantern\.$/u);
+    expect(buildIllustrationRefinementInput("Fog.", "", "")).toContain("CAST LIST:\nNobody is known.");
   });
 
   it("keeps the end of the previous turn and the preceding excerpt for continuity", () => {
@@ -129,11 +173,12 @@ describe("illustration segmentation", () => {
     expect(context).toContain("Art style (fixed for every illustration): Ink and watercolor storybook");
   });
 
-  it("asks the refiner for a bounded, positive-only prompt that respects a fixed art style", () => {
+  it("asks the refiner for one framed moment in plain sentences, with ids in place of names", () => {
     expect(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT).toMatch(/art style/i);
-    expect(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT).toMatch(/\b\d+ words\b/);
-    expect(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT).toMatch(/negative/i);
-    expect(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT).toMatch(/composition|framing/i);
+    expect(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT).toMatch(/\b\d+ to \d+ words\b/);
+    expect(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT).toMatch(/framing/i);
+    expect(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT).toContain("[C1]");
+    expect(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT).toContain("Never write a name.");
   });
 
   it("accepts the default raw prompt output and legacy JSON output", () => {
@@ -141,5 +186,12 @@ describe("illustration segmentation", () => {
       .toContain("fogbound road");
     expect(parseRefinedPrompt('{"image_prompt":"Mira, glass lantern, eerie moonlight"}'))
       .toBe("Mira, glass lantern, eerie moonlight");
+  });
+
+  it("reads who is visible and tolerates a list that is not complete", () => {
+    expect(parseRefinedIllustration('```json\n{"image_prompt":"[C1] waits.","characters":[{"id":"C1","look":"a tall woman"},{"id":"C2"},"C3",7,null]}\n```'))
+      .toEqual({ prompt: "[C1] waits.", characters: [{ id: "C1", look: "a tall woman" }, { id: "C2", look: "" }, { id: "C3", look: "" }] });
+    expect(parseRefinedIllustration('{"image_prompt":"An empty quay.","characters":[]}')).toEqual({ prompt: "An empty quay.", characters: [] });
+    expect(parseRefinedIllustration('{"image_prompt":"An empty quay.","characters":"nobody"}')).toEqual({ prompt: "An empty quay." });
   });
 });

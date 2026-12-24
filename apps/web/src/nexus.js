@@ -6202,7 +6202,7 @@ async function loadIllustrationConfig(selectionRequest = campaignSelectionReques
   elements.illustrationImagesPerSegment.value = String(
     illustrationConfig.updatedAt ? illustrationConfig.imagesPerSegment || 1 : defaultImageCount
   );
-  elements.illustrationSegmentPromptMode.value = illustrationConfig.segmentPromptMode || "direct";
+  elements.illustrationSegmentPromptMode.value = illustrationConfig.segmentPromptMode || "ai_refined";
   elements.illustrationArtStyle.value = illustrationConfig.artStyle || "";
   elements.illustrationNegativePrompt.value = illustrationConfig.negativePrompt ?? illustrationConfig.defaultNegativePrompt ?? "";
   defaultIllustrationRefinementPrompt = illustrationConfig.defaultRefinementPrompt || illustrationConfig.refinementPrompt || "";

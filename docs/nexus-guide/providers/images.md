@@ -17,9 +17,25 @@ OpenRouter image discovery uses its dedicated image-model inventory and removes 
 
 Accepted-turn image jobs receive a fiction-only prompt after acceptance. Provisional streaming jobs can begin earlier; see the [illustration lifecycle and open validation-boundary conflict](../../concepts/illustration-pipeline.md#provisional-streaming-path-and-open-contract-conflict). Image failure never reruns or rejects the story turn.
 
-When a campaign uses **AI-refined visual prompt** mode, **Campaign illustrations** provides a modal editor containing the complete default visual-translation prompt. Each campaign starts with that default and may save its own prompt. **Restore default** replaces the editor contents with the application default.
+### How a picture prompt is written
 
-For each refinement call, Nexus sends the selected fiction excerpt plus a compact fiction-only context: world premise, genre and tone, the campaign art style, the selected character description, the end of the previous turn, and the end of the preceding segment of the same turn. Segments refined while a turn is still streaming receive the same context. The context is capped and labeled as continuity reference so the model illustrates the selected excerpt rather than an earlier event. Mechanics, private reasoning, and unsafe scratchpad content remain excluded.
+**Picture prompt** in the campaign's picture settings has two choices:
+
+- **Written by AI** is preselected for a campaign that has no saved picture settings. The campaign's text model picks one moment of the segment and describes it. This is one text request for each segment. If it keeps failing, or no text provider is available, Nexus uses the segment itself.
+- **The text of the segment** sends the segment to the image model, shortened to about 1,500 characters.
+
+Campaigns that already saved their picture settings keep their choice.
+
+Both ways describe the people in the segment. Nexus takes them from the campaign's characters: the character who leads the turn and everyone the segment names. The description uses the recorded appearance, and what the character wears now goes before the usual clothing. A character without a recorded appearance is described only by what the segment says. For better pictures, fill in **Appearance** for the characters who appear often.
+
+The text model gets the segment, up to eight people, and a short context: world premise, genre and tone, the art style, the end of the previous turn, and the end of the preceding segment. Mechanics, private reasoning and unsafe scratchpad content are left out.
+
+You can edit both instructions on the campaign's **Prompts** page:
+
+- **Illustration refinement** writes the prompt. An instruction must ask for `"characters"` to learn who is in the picture. One that you wrote earlier and that asks only for `image_prompt` still works. Nexus then describes the leader and the people that the answer names.
+- **Direct illustration prompt** wraps the segment. `{{segment}}` is required. `{{characters}}` is optional and marks the place for the people. Without it, they follow the text.
+
+An instruction that you never edited changes to the new default with the update. To use the new default in place of your own, select **Use my default** or **Restore shipped default** there.
 
 ### GPT Image and compatible servers
 
@@ -60,10 +76,19 @@ If llama-swap requires an API key, enter it in the profile. Without it, the mode
 
 The **Style** group appears when the campaign generates images.
 
-- **Art style** is added to every generated image prompt, after the scene and before the character reference. Use it to keep one medium and palette across the campaign, for example "ink and watercolor storybook, muted palette". When it is set, the refinement prompt does not choose its own style. Leave it empty to let each prompt choose.
-- **Exclude from images** lists things images should not contain. Nexus sends it as a negative prompt to providers that accept one, such as Sogni. Other endpoints, including OpenAI-compatible and OpenRouter profiles, receive it as a closing "Avoid: …" sentence. New campaigns start with text, captions, watermarks, logos, interface elements, speech bubbles, and borders excluded.
+- **Art style** is the first line of every generated image prompt: `Art style: …`. Use it to keep one medium and palette across the campaign, for example "ink and watercolor storybook, muted palette". When it is set, the text model does not choose its own style. Leave it empty to let each prompt choose. When you make one picture again, you can change this line for that picture.
+- **Keep out of pictures** lists things images should not contain. New campaigns start with text, captions, watermarks, logos, interface elements, speech bubbles, and borders excluded.
 
-Exclusions are kept out of the main prompt because diffusion models tend to draw what a prompt names, even after "do not". Composed prompts are limited to 3,400 characters. When a scene is longer, Nexus shortens the scene text and keeps the art style and character reference.
+Where the exclusions go depends on the model, because many image models draw what a prompt names, even after "do not":
+
+| Model | Exclusions |
+| --- | --- |
+| Sogni | Its own negative prompt |
+| GPT Image, DALL·E and anything at `api.openai.com` | A closing "Avoid: …" sentence |
+| Any other model on a compatible server, such as mlx-serve | The field `negative_prompt` |
+| Any other model on OpenRouter | Not sent, because OpenRouter has no field for them |
+
+Composed prompts are limited to 3,400 characters. When a scene is longer, Nexus shortens the scene and keeps the art style.
 
 Image provider defaults and campaign settings have different scopes. Campaigns own the selected profile, model, requested size, aspect ratio, quality, format, and attempt count. Sogni profiles additionally own image count, polling intervals, and the remote generation deadline. Only the Supernet SDK adapter exposes a content-filter override; Creative Workflow uses provider-default filtering.
 
@@ -73,6 +98,6 @@ For Sogni-specific profile defaults and troubleshooting, see [Configure Sogni](.
 
 ## Generate a world cover
 
-Set an enabled image profile as the default image provider and give it a default model. In **World Management**, either select **Generate cover** when creating a world or select an existing world and use the **World cover** control on the Overview tab. Leave the prompt blank to build a fiction-only cover prompt from the world's title, genre, tone, and premise, or provide a custom fiction-only prompt.
+Set an enabled image profile as the default image provider and give it a default model. In **World Management**, either select **Generate cover** when creating a world or select an existing world and use the **World cover** control on the Overview tab. Leave the prompt blank to build a fiction-only cover prompt from the world's genre, tone, and premise, or provide a custom fiction-only prompt. The title stays out, because an image model would try to write it on the picture.
 
 World covers are durable image jobs, so slow and asynchronous providers remain supported. A cover is stored as a Nexus asset and does not block saving, publishing, or campaign creation. Cover charges are retained on the image job but are not added to any campaign cost total because no campaign caused the request.
