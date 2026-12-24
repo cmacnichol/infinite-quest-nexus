@@ -2876,18 +2876,23 @@ describe("generation executor adapter", () => {
     expect(repository.commitAcceptedTurn).not.toHaveBeenCalled();
   });
 
-  it.each(["prepared", "stored", "none", "failed", "stored-none", "older-version"] as const)("hands one opaque prepared illustration snapshot and the Auxiliary model (%s) through streamed provisional work and the accepted commit", async (auxiliary) => {
+  it.each(["prepared", "stored", "none", "failed", "stored-none", "older-version", "route-stored", "plain", "plain-stored"] as const)("hands one opaque prepared illustration snapshot and the Auxiliary model (%s) through streamed provisional work and the accepted commit", async (auxiliary) => {
     const job = completeGenerationExecutionPayload();
     const auxiliaryText = { source: "default_auxiliary", providerProfileId: "auxiliary-profile", model: "auxiliary-model" } as never;
     if (auxiliary === "stored") job.streaming_segments_state = { illustrationAuxiliaryText: auxiliaryText };
     if (auxiliary === "stored-none") job.streaming_segments_state = { provisionalSetId: "provisional-set", illustrationAuxiliaryText: null };
     if (auxiliary === "older-version") job.streaming_segments_state = { provisionalSetId: "provisional-set" };
-    const frozenSnapshot = {
+    // The database lets a prompt job copy only prepared and unavailable routes, so the turn keeps a plain JSON choice under another key.
+    const plain = auxiliary.startsWith("plain"), stateKey = plain ? "illustrationPlainText" : "illustrationTextExecutionSnapshot";
+    const frozenSnapshot = (plain ? { version: 3, state: "plain_json", providerProfileId: "illustration-profile", model: "frozen-illustration-model" } : {
       version: 2, state: "prepared",
       routeBasis: { credentialReference: "illustration-profile", authorityRevision: "authority", endpointReference: "endpoint" },
       plan: { prompt: "PRIVATE_FROZEN_ILLUSTRATION_PROMPT", parameters: { temperature: 0.27 }, candidates: [{ modelId: "frozen-illustration-model" }] },
       operationPrompt: "Refine fiction only."
-    } as never;
+    }) as never;
+    // The turn goes on after a restart. The settings may have changed in the meantime, or the version.
+    const storedText = auxiliary === "plain-stored" || auxiliary === "route-stored";
+    if (storedText) job.streaming_segments_state = { provisionalSetId: "provisional-set", [stateKey]: frozenSnapshot, illustrationAuxiliaryText: auxiliaryText };
     const narration = Array.from({ length: 120 }, () => "Lanterns guide Mira through the quiet observatory.").join(" ");
     const output = JSON.stringify({ narration, choices: ["Enter.", "Wait.", "Study.", "Call."],
       custom_action_suggestion: "Follow the lanterns.", scratchpad: "", tracker_updates: [], image_prompt: "", continuity_summary: "",
@@ -2932,23 +2937,24 @@ describe("generation executor adapter", () => {
     await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
       .execute({ workerId: "native-streaming-snapshot", leaseSeconds: 30, claim })).resolves.toBe(true);
 
-    expect(collaborators.prepareIllustrationTextExecution).toHaveBeenCalledOnce();
+    expect(collaborators.prepareIllustrationTextExecution).toHaveBeenCalledTimes(storedText ? 0 : 1);
     expect(repository.saveStreamingSegments).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      provisionalSetId: "provisional-set", illustrationTextExecutionSnapshot: frozenSnapshot
+      provisionalSetId: "provisional-set", [stateKey]: frozenSnapshot
     }));
+    if (plain) expect(vi.mocked(repository.saveStreamingSegments).mock.calls[0]![1]).not.toHaveProperty("illustrationTextExecutionSnapshot");
     expect((illustration.createProvisionalSegment as ReturnType<typeof vi.fn>).mock.calls.some(([, , request]) =>
       (request as { textExecutionSnapshot?: unknown }).textExecutionSnapshot === frozenSnapshot
     )).toBe(true);
     expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ illustrationTextExecutionSnapshot: frozenSnapshot }));
     const carried = [vi.mocked(repository.saveStreamingSegments).mock.calls[0]![1], (illustration.createProvisionalSegment as ReturnType<typeof vi.fn>).mock.calls[0]![2],
       vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0]] as Record<string, unknown>[];
-    if (auxiliary === "prepared" || auxiliary === "stored") expect(carried.map((value) => value.illustrationAuxiliaryText ?? value.auxiliaryText)).toEqual([auxiliaryText, auxiliaryText, auxiliaryText]);
+    if (auxiliary === "prepared" || auxiliary === "stored" || storedText || plain) expect(carried.map((value) => value.illustrationAuxiliaryText ?? value.auxiliaryText)).toEqual([auxiliaryText, auxiliaryText, auxiliaryText]);
     else {
       // The state and each passage say it, so that nobody looks for one again.
       expect(carried[0]!.illustrationAuxiliaryText).toBeNull(); expect(carried[1]!.auxiliaryText).toBeNull(); expect(carried[2]).not.toHaveProperty("illustrationAuxiliaryText");
     }
     // What the generation stored is used again and not chosen a second time, also when that is no Auxiliary model.
-    expect(collaborators.prepareIllustrationAuxiliaryText).toHaveBeenCalledTimes(["stored", "stored-none", "older-version"].includes(auxiliary) ? 0 : 1);
+    expect(collaborators.prepareIllustrationAuxiliaryText).toHaveBeenCalledTimes(storedText || ["stored", "stored-none", "older-version"].includes(auxiliary) ? 0 : 1);
     expect(repository.markRecoverable).not.toHaveBeenCalled();
   });
 

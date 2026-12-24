@@ -1681,6 +1681,20 @@ function snapshottedStoryLength(context: GenerationExecutionPayload["context_opt
 }
 
 /**
+ * What this turn froze for its picture prompts. A plain JSON choice has a key of its own, because the database lets a prompt
+ * job copy only the evidence of a prepared or an unavailable route.
+ */
+function frozenIllustrationText(job: GenerationExecutionPayload) {
+  const state = job.streaming_segments_state;
+  return (state?.illustrationTextExecutionSnapshot ?? state?.illustrationPlainText) as IllustrationTextExecutionSnapshot | undefined;
+}
+
+function illustrationTextState(frozen: IllustrationTextExecutionSnapshot | undefined): Pick<GenerationStreamingState, "illustrationTextExecutionSnapshot" | "illustrationPlainText"> {
+  if (!frozen) return {};
+  return frozen.state === "plain_json" ? { illustrationPlainText: frozen } : { illustrationTextExecutionSnapshot: frozen };
+}
+
+/**
  * What the generation froze counts first, also when that is no Auxiliary model: all pictures of a turn have the same models,
  * whatever the settings are when it is accepted or written again. Pictures never stop a turn.
  */
@@ -2536,7 +2550,7 @@ async function executeLoadedGeneration(
       assertActiveGenerationUpdate(await repository.markGenerating(scope), "resuming final Keep generation state");
       assertActiveGenerationUpdate(await repository.markValidating(scope), "resuming final Keep validation");
       await enterCommit("resuming final Keep commit");
-      let illustrationTextExecutionSnapshot = job.streaming_segments_state?.illustrationTextExecutionSnapshot as IllustrationTextExecutionSnapshot | undefined;
+      let illustrationTextExecutionSnapshot = frozenIllustrationText(job);
       if (!illustrationTextExecutionSnapshot) {
         try {
           illustrationTextExecutionSnapshot = await collaborators.prepareIllustrationTextExecution?.({
@@ -3343,7 +3357,7 @@ async function executeLoadedGeneration(
     });
     const { illustrationConfig, segmentTracker } = streamingIllustration;
     let provisionalSetId: string | null = null;
-    let streamingIllustrationTextExecutionSnapshot = job.streaming_segments_state?.illustrationTextExecutionSnapshot as IllustrationTextExecutionSnapshot | undefined;
+    let streamingIllustrationTextExecutionSnapshot = frozenIllustrationText(job);
     /** Null once it is known that this turn has none. */
     let streamingIllustrationAuxiliaryText = job.streaming_segments_state?.illustrationAuxiliaryText ?? null;
     let illustrationPreflightAttempted = Boolean(streamingIllustrationTextExecutionSnapshot);
@@ -3443,7 +3457,7 @@ async function executeLoadedGeneration(
             const streamingState: GenerationStreamingState = {
               ...(job.streaming_segments_state || {}),
               provisionalSetId,
-              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              ...illustrationTextState(streamingIllustrationTextExecutionSnapshot),
               illustrationAuxiliaryText: streamingIllustrationAuxiliaryText
             };
             assertActiveGenerationUpdate(
@@ -3492,7 +3506,7 @@ async function executeLoadedGeneration(
             const streamingState: GenerationStreamingState = {
               ...(job.streaming_segments_state || {}),
               provisionalSetId,
-              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              ...illustrationTextState(streamingIllustrationTextExecutionSnapshot),
               illustrationAuxiliaryText: streamingIllustrationAuxiliaryText
             };
             assertActiveGenerationUpdate(
@@ -5367,7 +5381,7 @@ async function executeLoadedGeneration(
       illustration: collaborators.illustration,
       attributeGenerationCostsToTurn: collaborators.attributeGenerationCostsToTurn
     };
-    let illustrationTextExecutionSnapshot = job.streaming_segments_state?.illustrationTextExecutionSnapshot as IllustrationTextExecutionSnapshot | undefined;
+    let illustrationTextExecutionSnapshot = frozenIllustrationText(job);
     if (!illustrationTextExecutionSnapshot) {
       try {
         illustrationTextExecutionSnapshot = await collaborators.prepareIllustrationTextExecution?.({

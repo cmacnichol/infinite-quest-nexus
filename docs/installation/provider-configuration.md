@@ -83,7 +83,7 @@ Before you go back to an older version of Nexus, set **Server software** to **Ot
 
 **Override Chat fields** changes individual fields. Turn off **Request JSON object for Legacy JSON** for servers that need a prompt-only JSON request. Changing these fields can invalidate schema verification. For the API, use `configuration.chatCompletions` with a required `preset` of `modern` or `legacy`. Optional overrides are `tokenLimitField`, `instructionRole`, and the booleans `sampling`, `streamUsageOption` and `jsonObject`.
 
-Request overrides are saved through the API only, as `configuration.textExecutionOverrides` on a text profile: `parameters`, such as `temperature`, `max_tokens` and `top_p`, and `conservativeContextWindowTokens`. They count while native text execution is on. A prepared route uses all of them. Plain JSON uses the output limit, the temperature and the context window, in turns and in the work outside turns; it does not send the other sampling parameters. An override never raises a limit of the profile, and the **Modern** preset sends a temperature only with `sampling` on.
+Request overrides are saved through the API only, as `configuration.textExecutionOverrides` on a text profile: `parameters`, such as `temperature`, `max_tokens` and `top_p`, and `conservativeContextWindowTokens`. They count while native text execution is on. A prepared route uses all of them. Plain JSON uses the output limit, the temperature and the context window, in turns and in the work outside turns, but not yet for picture prompts; it does not send the other sampling parameters. An override never raises a limit of the profile, and the **Modern** preset sends a temperature only with `sampling` on.
 
 Apply migration `0163_compatible_chat_settings` before enabling these profiles. Drain revision 5 jobs before rolling back the worker. Retain the migration while saved plans contain Chat settings.
 
@@ -100,10 +100,10 @@ job's frozen response selection.
 | Require verified schema | Stops a new job before dispatch unless the server has current verification for the selected model and operation. |
 
 The policy also applies to the work outside turns: worlds and characters, cast
-suggestions, **Organize with AI**, **Flesh out**, scene character suggestions and
-stories imported as worlds. **Legacy JSON** always sends plain JSON there. **Use
-schema when verified** sends plain JSON if one of the operations that the task needs
-has no current verification. **Require verified schema** stops the task before
+suggestions, **Organize with AI**, **Flesh out**, scene character suggestions, stories
+imported as worlds and picture prompts. **Legacy JSON** always sends plain JSON there.
+**Use schema when verified** sends plain JSON if one of the operations that the task
+needs has no current verification. **Require verified schema** stops the task before
 anything is sent, and the page names this setting. **Flesh out** and scene character
 suggestions also log the reason `schema_not_verified`. A Manifest profile without a
 saved policy counts as **Legacy JSON**.
@@ -113,8 +113,18 @@ shows the message beside **Retry**. Change the setting or verify the model first
 choose **Retry**: the proposal goes on with the new setting. A step can be retried
 three times, and a retry without a change counts too.
 
-Picture prompts differ. They always need a verified model or a preset while native text
-execution is on; otherwise the passage itself is the prompt.
+Pictures show no message with **Require verified schema**. A picture is still made: if no
+Auxiliary model writes the prompt, the passage itself is the prompt. The log then has
+`illustration_text_route_unavailable` with the reason `schema_not_verified`. A picture
+prompt keeps the choice that it was queued with. A new setting counts for prompts that
+are queued later, and when you make the pictures of a turn again.
+
+Two cases do not follow the setting yet. Passages that are queued only when a turn is
+accepted always get a plain JSON request, also with **Require verified schema**. These
+are the last passage of a streamed turn and all passages of a turn that was not
+streamed. The Auxiliary model of a new turn always gets plain JSON too. With an
+OpenRouter preset as the story model, the story model writes no picture prompts for
+new turns, only when you make the pictures again.
 
 The provider editor shows a server-owned advisory summary for the selected model:
 **verified**, **advertised**, **unsupported**, or **unknown**. An advertised

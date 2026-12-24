@@ -44,7 +44,7 @@ import {
 import { UnusableIllustrationPromptError } from "./illustration-platform-adapter.js";
 import { insertImageJob, keepingLease } from "./illustration-image-job-adapter.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
-import { prepareAuthoringResponseContractExecution } from "./authoring-text-execution-preparation.js";
+import { prepareAuthoringResponseContractExecution, prepareUnlessPlainJson, UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 import {
   asksForIllustrationCast,
   frozenResponseProviderType,
@@ -92,6 +92,7 @@ function promptSnapshotForTextExecution(
 }
 
 function frozenTextProvider(snapshot: IllustrationTextExecutionSnapshot | undefined) {
+  if (snapshot?.state === "plain_json") return { providerProfileId: snapshot.providerProfileId, model: snapshot.model };
   if (snapshot?.state !== "prepared") return null;
   const providerProfileId = snapshot.routeBasis.credentialReference;
   const model = snapshot.plan.candidates[0]?.modelId;
@@ -137,7 +138,11 @@ type SegmentRow = {
   illustration_cast: unknown;
 };
 
-/** Private v3 evidence. NULL and plan-only v2 remain explicit historical branches. */
+/**
+ * Private v3 evidence. NULL and plan-only v2 remain explicit historical branches. `plain_json` is the choice of the profile's
+ * **Structured output** setting. A job saves it as its profile and model without evidence, so every version of the worker
+ * sends plain JSON for it, and nothing reads the setting again.
+ */
 export type IllustrationTextExecutionSnapshot = Readonly<{
   version: 3;
   state: "prepared";
@@ -164,6 +169,11 @@ export type IllustrationTextExecutionSnapshot = Readonly<{
   version: 2;
   state: "unavailable";
   errorCode: "illustration_text_route_unavailable";
+}> | Readonly<{
+  version: 3;
+  state: "plain_json";
+  providerProfileId: string;
+  model: string;
 }>;
 
 /**
@@ -252,6 +262,13 @@ function validateIllustrationTextExecutionSnapshotForInsert(
 ): IllustrationTextExecutionSnapshot | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== "object") throw new Error("The illustration text execution snapshot is invalid.");
+  if (value.state === "plain_json") {
+    const { version, state, providerProfileId, model } = value;
+    if (typeof providerProfileId !== "string" || !providerProfileId || typeof model !== "string") {
+      throw new Error("The illustration text execution snapshot is invalid.");
+    }
+    return { version, state, providerProfileId, model };
+  }
   const snapshot = value as { state?: unknown; ownerUserId?: unknown; operationPrompt?: unknown; routeBasis?: { credentialReference?: unknown } };
   if (snapshot.state === "unavailable") {
     return readIllustrationTextExecutionSnapshot(value, ownerUserId, "", "") ?? undefined;
@@ -263,6 +280,11 @@ function validateIllustrationTextExecutionSnapshotForInsert(
   return readIllustrationTextExecutionSnapshot(
     value, ownerUserId, snapshot.routeBasis.credentialReference, snapshot.operationPrompt,
   ) ?? undefined;
+}
+
+/** What a turn and its jobs save as evidence. A plain JSON request has none. */
+function savedEvidence(snapshot: IllustrationTextExecutionSnapshot | undefined) {
+  return snapshot?.state === "plain_json" ? undefined : snapshot;
 }
 
 function validateIllustrationAuxiliaryTextForInsert(value: IllustrationAuxiliaryText | null | undefined, ownerUserId: string): IllustrationAuxiliaryText | undefined {
@@ -278,13 +300,30 @@ function validateIllustrationAuxiliaryTextForInsert(value: IllustrationAuxiliary
 
 type IllustrationTextPlans = NonNullable<IllustrationProviderCollaborators["illustrationTextPlans"]>;
 
-/** Freezes the route of one model for a prompt request. Throws when it cannot be prepared. */
-async function freezeIllustrationRoute(
+/**
+ * Freezes the route of one model for a prompt request. Null: its profile asks for plain JSON. Throws when the route cannot be
+ * prepared, with `UnverifiedAuthoringModelError` for a profile that requires a schema its model is not verified for.
+ */
+function freezeIllustrationRoute(
+  ownerUserId: string,
+  execution: RuntimeTextExecution,
+  operationPrompt: string,
+  options: IllustrationTextPlans,
+): Promise<IllustrationTextExecutionSnapshot | null> {
+  return prepareUnlessPlainJson({
+    execution,
+    operations: ["illustrationPromptRefinement"],
+    ...(options.responseFormatCapabilities === undefined ? {} : { capabilities: options.responseFormatCapabilities })
+  }, () => prepareIllustrationRoute(ownerUserId, execution, operationPrompt, options));
+}
+
+async function prepareIllustrationRoute(
   ownerUserId: string,
   execution: RuntimeTextExecution,
   operationPrompt: string,
   options: IllustrationTextPlans,
 ): Promise<IllustrationTextExecutionSnapshot> {
+  if (!options.preparedExecutor || !options.loadAuthority) throw new Error("A prepared illustration route needs its executor and its authority.");
   const prepared = await prepareAuthoringResponseContractExecution({
     ownerUserId,
     execution,
@@ -312,23 +351,25 @@ async function freezeIllustrationRoute(
   };
 }
 
-/** The prepared route of the Auxiliary model, or undefined when requests are sent without one. Throws when it cannot be prepared. */
+/** The prepared route of the Auxiliary model, or undefined when requests are sent as plain JSON. Throws when it cannot be prepared. */
 async function freezeAuxiliaryRoute(
   ownerUserId: string,
   execution: RuntimeTextExecution,
   operationPrompt: string,
   options: IllustrationTextPlans | undefined,
 ): Promise<IllustrationTextExecutionSnapshot | undefined> {
-  if (options?.nativePresetPlansEnabled === true && options.preparedExecutor && options.loadAuthority) {
-    return freezeIllustrationRoute(ownerUserId, execution, operationPrompt, options);
+  if (options?.nativePresetPlansEnabled === true) {
+    return await freezeIllustrationRoute(ownerUserId, execution, operationPrompt, options) ?? undefined;
   }
-  if (options?.nativePresetPlansEnabled === true || normalizeTextSelection({
+  if (normalizeTextSelection({
     providerType: execution.providerType, providerRole: "auxiliary", defaultModel: execution.model
   }).kind === "openrouter_preset") {
     throw Object.assign(new Error("The Auxiliary model for the illustration prompt could not be prepared."), { code: "illustration_text_route_unavailable" });
   }
   return undefined;
 }
+
+const unpreparedReason = (error: unknown) => error instanceof UnverifiedAuthoringModelError ? "schema_not_verified" : "route_not_prepared";
 
 /**
  * The Auxiliary model for new picture prompts, frozen like the story model. Undefined when there is none, or when it cannot be
@@ -349,16 +390,18 @@ export async function prepareIllustrationAuxiliaryText(
     const { source, execution } = auxiliary;
     const textExecutionSnapshot = await freezeAuxiliaryRoute(ownerUserId, execution, operationPrompt, providers.illustrationTextPlans);
     return { source, providerProfileId: execution.id, model: execution.model, ...(textExecutionSnapshot ? { textExecutionSnapshot } : {}) };
-  } catch {
-    logger.warn({ event: "auxiliary_model_unavailable", task: "illustration_prompt", reason: "route_not_prepared", campaignId });
+  } catch (error) {
+    logger.warn({ event: "auxiliary_model_unavailable", task: "illustration_prompt", reason: unpreparedReason(error), campaignId });
     return undefined;
   }
 }
 
 /**
  * Performs any preset/model discovery before a caller opens its parent Story
- * transaction. A selected native route is never allowed to downgrade into the
- * mutable v1 executor when this preflight cannot produce a durable plan.
+ * transaction. The profile's **Structured output** setting is applied here and
+ * only here: `plain_json` freezes the profile and the model of the mutable v1
+ * executor for every later attempt. A selected native route is never allowed to
+ * downgrade into that executor when this preflight cannot produce a durable plan.
  */
 export async function prepareIllustrationTextExecution(
   ownerUserId: string,
@@ -375,17 +418,18 @@ export async function prepareIllustrationTextExecution(
       ? { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" }
       : undefined;
   }
+  let providerProfileId: string | null = null;
   try {
     const selected = await directProvider(providers, ownerUserId, "text", config.campaign_text_provider_id);
     if (!selected) return { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
+    providerProfileId = selected.providerProfileId;
     const execution = await providers.execution.text(
       { ownerUserId }, selected.providerProfileId, "text", selected.model
     );
-    if (!options.preparedExecutor || !options.loadAuthority) {
-      return { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
-    }
-    return await freezeIllustrationRoute(ownerUserId, execution, operationPrompt, options);
-  } catch {
+    return await freezeIllustrationRoute(ownerUserId, execution, operationPrompt, options)
+      ?? { version: 3, state: "plain_json", providerProfileId: execution.id, model: execution.model };
+  } catch (error) {
+    logger.warn({ event: "illustration_text_route_unavailable", task: "illustration_prompt", reason: unpreparedReason(error), campaignId, providerProfileId });
     return { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
   }
 }
@@ -809,7 +853,7 @@ async function insertPromptJob(client: DatabaseClient, job: Readonly<{
      ON CONFLICT (segment_id) DO NOTHING`,
     [segment.owner_user_id, segment.campaign_id, job.turnId, job.generationJobId, segment.id,
       textProvider?.providerProfileId ?? null, textProvider?.model ?? "", job.maxAttempts, JSON.stringify(job.promptSnapshot),
-      saved(job.textExecutionSnapshot), auxiliary?.source ?? null, auxiliary?.providerProfileId ?? null, auxiliary?.model ?? null,
+      saved(savedEvidence(job.textExecutionSnapshot)), auxiliary?.source ?? null, auxiliary?.providerProfileId ?? null, auxiliary?.model ?? null,
       saved(auxiliary?.textExecutionSnapshot), auxiliary ? "auxiliary" : null]
   );
 }
@@ -884,7 +928,7 @@ export async function promoteProvisionalSet(
       parent.rows[0].text_execution_snapshot as IllustrationTextExecutionSnapshot, ownerUserId
     );
   const child = validateIllustrationTextExecutionSnapshotForInsert(textExecutionSnapshot, ownerUserId);
-  if (stableStringify(frozen) !== stableStringify(child)) {
+  if (stableStringify(frozen) !== stableStringify(savedEvidence(child))) {
     throw new Error("Illustration children must copy the generation text execution snapshot.");
   }
   const pieces = segmentIllustrationText(finalNarration, config.segment_word_count);
@@ -1100,11 +1144,15 @@ async function createTurnSet(
     prepared.textExecutionSnapshot, ownerUserId,
   );
   const auxiliaryText = validateIllustrationAuxiliaryTextForInsert(prepared.auxiliaryText, ownerUserId);
-  if (generationParent?.parent_snapshot !== null && generationParent?.parent_snapshot !== undefined) {
+  const parentEvidence = generationParent?.parent_snapshot ?? undefined;
+  // Pictures that are made again use the setting of this moment. The evidence of the generation is immutable, and its prompt
+  // jobs have to copy it, so plain JSON jobs that replace such evidence belong to the turn alone.
+  const leavesEvidence = parentEvidence !== undefined && !suppliedGenerationJobId && validatedTextExecutionSnapshot?.state === "plain_json";
+  if (parentEvidence !== undefined && !leavesEvidence) {
     const validatedParentSnapshot = validateIllustrationTextExecutionSnapshotForInsert(
-      generationParent.parent_snapshot as IllustrationTextExecutionSnapshot, ownerUserId,
+      parentEvidence as IllustrationTextExecutionSnapshot, ownerUserId,
     );
-    if (stableStringify(validatedTextExecutionSnapshot) !== stableStringify(validatedParentSnapshot)) {
+    if (stableStringify(savedEvidence(validatedTextExecutionSnapshot)) !== stableStringify(validatedParentSnapshot)) {
       throw new Error("Illustration children must copy the generation text execution snapshot.");
     }
   }
@@ -1182,7 +1230,7 @@ async function createTurnSet(
       );
       continue;
     }
-    await insertPromptJob(client, { segment, turnId, generationJobId: generationJobId ?? null, textProvider, maxAttempts: config.max_attempts,
+    await insertPromptJob(client, { segment, turnId, generationJobId: leavesEvidence ? null : generationJobId ?? null, textProvider, maxAttempts: config.max_attempts,
       promptSnapshot, textExecutionSnapshot: validatedTextExecutionSnapshot, auxiliaryText });
   }
   return { setId, duplicate: false, segmentCount: eligiblePieces.length };
