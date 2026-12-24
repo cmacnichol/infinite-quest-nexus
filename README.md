@@ -108,6 +108,8 @@ For replacement UI development, keep Fastify running on port 8080 with
 UI and proxies `/api`, `/health`, and the required application asset paths to
 Fastify, preserving same-origin browser behavior.
 
+With Docker running, `pnpm test:local` runs the same tests as `pnpm test` in Linux containers, several files at a time. It is much faster, especially on Windows. See [the fast local run](docs/workflows/testing.md#the-fast-local-run).
+
 Integration tests automatically provision a dedicated local PostgreSQL 18/pgvector container through Docker Engine. The generated test-only credentials remain in the ignored `.env.test.local` file. See [the integration test database guide](docs/contributing/integration-test-database.md) for the local endpoint, inspection command, and targeted reset procedure. The application and documentation have separate CI build checks.
 
 When this checkout contains nested worktrees, use `pnpm test:unit --exclude '**/.worktrees/**' --exclude '**/.codex/**' --exclude '**/.claude/**'` for the root unit suite, then `pnpm test:integration` for isolated database coverage. The unmodified unit script can discover tests in other worktrees. See [Testing](docs/workflows/testing.md#running-tests).

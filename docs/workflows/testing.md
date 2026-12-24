@@ -80,10 +80,31 @@ New services should introduce:
 | `pnpm test:unit` | Unit tests |
 | `pnpm test:integration` | Integration tests, one file at a time, each with its own database |
 | `pnpm test` | Unit, then integration |
+| `pnpm test:local` | The same tests as `pnpm test`, in Linux containers and several files at a time |
 | `pnpm test:e2e` | Browser tests |
 | `pnpm test:e2e:story-only` | The two `story-only-*` browser suites, through a real runtime |
 
 Run focused tests while you work. Before you submit, run the checks that apply to the change, including type and build checks.
+
+### The fast local run
+
+`pnpm test:local` is the quickest way to run every unit and integration test on one computer. It needs only Docker. Every database call from Windows into a container is slower than one inside Linux, and integration tests make many of them. On Windows it also runs the integration tests that `pnpm test` skips there.
+
+```sh
+pnpm test:local
+pnpm test:local tests/unit/run-local-tests.test.ts tests/integration/migrations
+pnpm test:local --workers=3
+```
+
+- It tests a copy of your working tree, including uncommitted and new files, but not ignored ones. You can keep editing while it runs.
+- Each run has its own database and containers and publishes no port, so runs in different worktrees do not disturb each other. They do share the processor: use fewer workers if you run two at once.
+- The first run builds an image of about 3 GB with Node.js, `psql` and Chromium. Later runs reuse it.
+- `--workers` sets how many integration files run at once. The default is six on a computer with 16 threads or more, and fewer on smaller ones. More than that fills the processor, and tests with time limits then fail. Unit tests use twice as many workers.
+- Unit tests get 20 seconds instead of 5 before they count as hung, because other programs may be using the computer. CI keeps the 5-second limit.
+- The files in `RUN_APART` in `scripts/run-local-tests.mjs` run after the others. Add a file there if it changes shared build output or limits how long a step may take.
+- The files share one PostgreSQL server. A test that reads `pg_locks` or `pg_stat_activity` must filter by its own database or process IDs, or it sees the locks of other files.
+
+It honors `TEST_SCOPE` and `LOG_LEVEL`. CI does not use it.
 
 ### One file or one shard
 
