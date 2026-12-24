@@ -19,6 +19,11 @@ export async function chooseOption(list: Locator, option: string | { label: stri
   // The middle of the control can be its label or its hint.
   await (await element.waitForSelector('[part~="combobox"]')).click();
   await (await element.waitForSelector(`wa-option[value="${value}"]`)).click();
+  // The closed list fades out over what is below it, and would take the next click. Some pages replace the control instead.
+  await element.evaluate(async (select) => {
+    const popup = select.shadowRoot!.querySelector<HTMLElement & { active: boolean }>("wa-popup");
+    while (select.isConnected && popup?.active) await new Promise(requestAnimationFrame);
+  });
   expect(await element.evaluate((select) => (select as HTMLElement & { value: string | null }).value)).toBe(value);
 }
 
