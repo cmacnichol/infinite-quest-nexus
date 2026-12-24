@@ -76,7 +76,7 @@ payload/record version 3 and must:
 
 Provider model IDs up to 500 characters are preserved in profiles, model prices and cost history. Older releases that enforce a 300-character limit can reject a longer ID even if they support the same record version. Upgrade the destination before import and keep the complete IDs so that similarly named models remain distinct.
 
-The import check refuses an archive whose **Source migration** is newer than the database of the destination. An archive with an [Auxiliary model](../providers/auxiliary.md) profile, or with a campaign that does not use the default Auxiliary model, also needs a destination version that knows it. A campaign keeps its choice. If the archive names an Auxiliary profile that it does not contain, the campaign uses its story model. Imported profiles are disabled, so the story model also works for a named profile until you turn it on.
+The import check refuses an archive whose **Source migration** is newer than the database of the destination. An archive with an [Auxiliary model](../providers/auxiliary.md) profile, with a campaign that does not use the default Auxiliary model, or with one that always tracks characters with its **Story provider**, also needs a destination version that knows it. A campaign keeps its choice. If the archive names an Auxiliary profile that it does not contain, the campaign uses its story model. Imported profiles are disabled, so the story model also works for a named profile until you turn it on.
 
 Import never merges, overwrites, synchronizes, or contacts the Source Instance. A second System Import into the now-populated destination fails the emptiness check. Keep the source intact until the destination is verified and cutover is complete.
 
