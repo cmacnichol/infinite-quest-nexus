@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   anthropicOutputSchemaVersions,
   authoringExecutionSnapshotSchema,
@@ -17,7 +17,10 @@ import {
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { createAuthoringExecutionSnapshot } from "../../services/runtime/src/authoring-stage-adapter.js";
-import { prepareIllustrationTextExecution, type SegmentConfigRow } from "../../services/runtime/src/illustration-segment-job-adapter.js";
+import { prepareIllustrationAuxiliaryText, prepareIllustrationTextExecution, type SegmentConfigRow } from "../../services/runtime/src/illustration-segment-job-adapter.js";
+import { logger } from "../../packages/logger/src/index.js";
+import { auxiliaryProfileId, withAuxiliaryText } from "../helpers/auxiliary-text.js";
+import { nativeTextPlans, nativeTextProfile, type StructuredOutput } from "../helpers/native-text-plans.js";
 
 const PROFILE_ID = "11111111-1111-4111-8111-111111111111";
 const operations = {
@@ -167,5 +170,60 @@ describe("durable authoring response contracts", () => {
     expect(request.body).toContain("SOURCE CANARY");
     expect(request.payloadHash).toBe(createHash("sha256").update(request.body).digest("hex"));
     expect(request.budgetAudit).toMatchObject({ countMode: "estimated", outputReserveTokens: 2_048 });
+  });
+});
+
+describe("Structured output of a picture prompt", () => {
+  const config = { segment_prompt_mode: "ai_refined", campaign_text_provider_id: PROFILE_ID } as SegmentConfigRow;
+  const preset = { providerType: "openrouter" as const, textSelection: { kind: "openrouter_preset", slug: "pictures" } };
+  const unavailable = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
+  let warn: { mock: { calls: unknown[][] }; mockRestore(): void };
+  beforeEach(() => { warn = vi.spyOn(logger, "warn").mockReturnValue(undefined); });
+  afterEach(() => warn.mockRestore());
+
+  /** What a new prompt is queued with for a story model and an Auxiliary model that share one profile. */
+  async function queuedWith(structuredOutput: StructuredOutput, options: Readonly<{ extra?: Record<string, unknown>; verified?: boolean; native?: Record<string, unknown> }> = {}) {
+    const profile = nativeTextProfile(structuredOutput, { id: PROFILE_ID, ...options.extra }), plans = nativeTextPlans(profile, options.verified ? ["illustration_prompt_refinement"] : []);
+    const execute = vi.fn(async () => { throw new Error("Nothing is sent while a prompt is queued."); });
+    const providers = { ...withAuxiliaryText({
+      resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: PROFILE_ID, model: profile.model }) }, execution: { text: async () => ({ ...profile, execute }) }
+    }, () => ({ ...profile, id: auxiliaryProfileId, execute }) as never), illustrationTextPlans: { ...plans.options, ...options.native } } as never;
+    const story = await prepareIllustrationTextExecution("owner-1", "campaign-1", config, operations.illustrationPromptRefinement, providers);
+    const auxiliary = await prepareIllustrationAuxiliaryText("owner-1", "campaign-1", config, operations.illustrationPromptRefinement, providers);
+    return { story, auxiliary, modelLists: plans.discoverModels.mock.calls.length, logged: warn.mock.calls.map(([entry]) => entry) };
+  }
+  const plainStory = { version: 3, state: "plain_json", providerProfileId: PROFILE_ID, model: "test-model" };
+  const plainAuxiliary = { source: "default_auxiliary", providerProfileId: auxiliaryProfileId, model: "test-model" };
+
+  it.each(["legacy", "auto"] as const)("queues a plain JSON request for an unverified model with %s, without asking for the model list", async (structuredOutput) => {
+    expect(await queuedWith(structuredOutput)).toEqual({ story: plainStory, auxiliary: plainAuxiliary, modelLists: 0, logged: [] });
+  });
+
+  it("needs no prepared executor for a plain JSON request", async () => {
+    expect(await queuedWith("legacy", { native: { preparedExecutor: undefined, loadAuthority: undefined } })).toMatchObject({ story: plainStory, auxiliary: plainAuxiliary });
+    expect(await queuedWith("required", { verified: true, native: { preparedExecutor: undefined } })).toMatchObject({ story: unavailable, auxiliary: undefined });
+  });
+
+  it("uses the schema of a verified model, unless Legacy JSON is chosen", async () => {
+    for (const structuredOutput of ["auto", "required", undefined] as const) {
+      expect(await queuedWith(structuredOutput, { verified: true })).toMatchObject({ story: { version: 3, state: "prepared" }, auxiliary: { textExecutionSnapshot: { version: 3, state: "prepared" } }, logged: [] });
+    }
+    expect(await queuedWith("legacy", { verified: true })).toMatchObject({ story: plainStory, auxiliary: plainAuxiliary });
+  });
+
+  it.each(["required", undefined] as const)("stops an unverified model that needs a schema, and the log says so: %s", async (structuredOutput) => {
+    expect(await queuedWith(structuredOutput)).toMatchObject({ story: unavailable, auxiliary: undefined, logged: [
+      { event: "illustration_text_route_unavailable", task: "illustration_prompt", reason: "schema_not_verified", campaignId: "campaign-1", providerProfileId: PROFILE_ID },
+      { event: "auxiliary_model_unavailable", task: "illustration_prompt", reason: "schema_not_verified", campaignId: "campaign-1" }
+    ] });
+  });
+
+  it("never sends plain JSON for a preset, whatever is saved with it", async () => {
+    for (const structuredOutput of ["legacy", "auto"] as const) {
+      // The helper has no preset, so the route cannot be prepared. That is no missing verification.
+      const { story, auxiliary, logged } = await queuedWith(structuredOutput, { extra: preset });
+      expect(story).toEqual(unavailable); expect(auxiliary).toBeUndefined();
+      expect(logged.slice(-2)).toEqual([expect.objectContaining({ reason: "route_not_prepared" }), expect.objectContaining({ reason: "route_not_prepared" })]);
+    }
   });
 });

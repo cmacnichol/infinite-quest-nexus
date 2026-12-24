@@ -220,6 +220,9 @@ describe("provider application composition capability cache transactions", () =>
       .toBe(worker.illustration.illustrationTextPlans?.preparedExecutor);
     expect(worker.generation.preparedTextExecutor)
       .toBe(worker.worldGeneration.authoringTextPlans?.preparedExecutor);
+    // The story worker prepares the picture prompts of a turn, and the picture worker sends them.
+    expect(worker.generation.illustrationTextPlans).toBe(worker.illustration.illustrationTextPlans);
+    expect(worker.generation.illustrationTextPlans.nativePresetPlansEnabled).toBe(true);
     expect(worker.generation.prepareCastDiscoveryExecution).toBeUndefined();
     const discoveryWorker = createWorkerProviderApplicationComposition(pool as never, {
       credentialSecret: "test-secret", transport, castDiscoveryEnabled: true

@@ -20,7 +20,9 @@ import {
   loadCharacterGenerationProgress as loadCharacterGenerationProgressRequest,
   CharacterWorkspaceApiError
 } from "./character-workspace-api";
+import { showAuthoringCommands, stillFailed, type AuthoringCommand, type FailedCommand } from "./authoring-commands";
 import { authoringFailureText, stoppedJobText, stoppedStages } from "./authoring-errors";
+import { keepFocus } from "./characters/keep-focus.js";
 import {
   applyGeneratedCharacter,
   characterHandoffCandidate,
@@ -224,6 +226,7 @@ export function mountCharacterWorkspacePage(
   const durableController = new AbortController();
 
   let durableSession: AuthoringJobSession | null = null;
+  let failedCommand: FailedCommand | null = null;
   let capability: Promise<boolean> | null = null;
   let pendingSubmission: Extract<AuthoringSubmit, { kind: "character" }> | null = null;
   let acceptancePending = false;
@@ -251,6 +254,7 @@ export function mountCharacterWorkspacePage(
   function detachProposal() {
     durableSession?.dispose();
     durableSession = null;
+    failedCommand = null;
     renderGenerationNote();
     required<HTMLElement>(resumePanel, "[data-character-job-controls]").replaceChildren();
     required<HTMLElement>(resumePanel, "[data-character-comparison]").replaceChildren();
@@ -277,6 +281,15 @@ export function mountCharacterWorkspacePage(
     // The same text is not written again: it would be read aloud at every poll.
     if (status.textContent !== message) status.textContent = message;
   }
+  /** Runs a command for the open proposal. Every poll writes the status line, so a failure is kept there until the proposal changes. */
+  function runDurableCommand(command: Promise<unknown> | undefined, failure: string): void {
+    const selected = durableSession;
+    void command?.catch(() => {
+      if (!selected || selected !== durableSession) return;
+      failedCommand = { message: failure, proposal: selected.state() };
+      durableStatus(failure);
+    });
+  }
   // The saved proposal is shown above the method, so the place of the button says how far it is too.
   function renderGenerationNote(): void {
     const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
@@ -298,13 +311,11 @@ export function mountCharacterWorkspacePage(
     if (disposed || !durableSession) return;
     renderGenerationNote();
     const snapshot = durableSession.state(), reason = stoppedJobText(snapshot.job);
-    durableStatus(snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}${reason ? `. ${reason}` : ""}`);
-    const controls = required<HTMLElement>(resumePanel, "[data-character-job-controls]");
-    controls.replaceChildren();
+    failedCommand = stillFailed(failedCommand, snapshot);
+    durableStatus(failedCommand ? failedCommand.message : snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}${reason ? `. ${reason}` : ""}`);
+    const commands: AuthoringCommand[] = [];
     function command(action: string, label: string, stageId?: string): void {
-      const element = button(action, label);
-      if (stageId) element.dataset.stageId = stageId;
-      element.disabled = snapshot.commandPending; controls.append(element);
+      commands.push({ action, label, disabled: snapshot.commandPending, ...(stageId ? { stageId } : {}) });
     }
     const terminal = snapshot.unavailable || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status);
     if (!terminal && durableSession.currentCandidate()) command("review-character-job", "Review available results");
@@ -314,6 +325,9 @@ export function mountCharacterWorkspacePage(
       for (const stage of stoppedStages(snapshot.job)) command("retry-character-job", `Retry ${stage.key}`, stage.id);
       command("cancel-character-job", "Cancel proposal");
     }
+    const restoreFocus = keepFocus(resumePanel);
+    showAuthoringCommands(required<HTMLElement>(resumePanel, "[data-character-job-controls]"), commands);
+    restoreFocus();
   }
   function beginDurable(job: AuthoringJobView): void {
     if (disposed || job.kind !== "character") return;
@@ -323,6 +337,7 @@ export function mountCharacterWorkspacePage(
     }
     if (!characterJobMatchesSession(job, activeSession)) { durableStatus("This proposal belongs to a different parent draft. Open it from saved proposals to restore its parent."); return; }
     durableSession?.dispose();
+    failedCommand = null;
     durableSession = createAuthoringJobSession({ job, loadAuthoringJob: authoringApi!.loadAuthoringJob, saveReview: authoringApi!.saveAuthoringReview, retryStage: authoringApi!.retryAuthoringStage, cancel: authoringApi!.cancelAuthoringJob, isHidden: () => document.hidden, onChange: renderDurable });
     if (candidateEdited) { durableSession.edit(state.candidate); durableSession.receive(job); }
     if (!job.request?.completeImport) prompt = job.request?.prompt ?? prompt;
@@ -924,18 +939,22 @@ export function mountCharacterWorkspacePage(
     const editStage = target.dataset.characterEditStage as CharacterStage | undefined;
     if (editStage) { state = { ...state, stage: editStage }; render(); return; }
     const action = target.dataset.action;
+    if (failedCommand && resumePanel.contains(target)) {
+      failedCommand = null;
+      renderDurable();
+    }
     if (action === "review-character") { state = { ...state, stage: "review", furthestStageIndex: STAGES.length - 1 }; render(); return; }
     if (action === "review-character-job") reviewDurable();
-    if (action === "retry-character-job" && target.dataset.stageId) void durableSession?.retry(target.dataset.stageId).catch(() => durableStatus("The retry could not be confirmed. Reload the proposal before trying again."));
-    if (action === "cancel-character-job") void durableSession?.cancel().catch(() => durableStatus("Cancellation could not be confirmed. Reload the proposal."));
-    if (action === "reload-character-job") void durableSession?.reload().then(() => { if (!disposed && !durableSession?.state().localDirty) reviewDurable(); }).catch(() => durableStatus("Server review could not be loaded."));
+    if (action === "retry-character-job" && target.dataset.stageId) runDurableCommand(durableSession?.retry(target.dataset.stageId), "The retry could not be confirmed. Reload the proposal before trying again.");
+    if (action === "cancel-character-job") runDurableCommand(durableSession?.cancel(), "Cancellation could not be confirmed. Reload the proposal.");
+    if (action === "reload-character-job") runDurableCommand(durableSession?.reload().then(() => { if (!disposed && !durableSession?.state().localDirty) reviewDurable(); }), "Server review could not be loaded.");
     if (action === "compare-character-job" && authoringApi && durableSession) {
       const selectedSession = durableSession;
-      void authoringApi.loadAuthoringJob(selectedSession.state().jobId, durableController.signal).then(job => {
+      runDurableCommand(authoringApi.loadAuthoringJob(selectedSession.state().jobId, durableController.signal).then(job => {
         if (disposed || selectedSession !== durableSession) return;
         const comparison = required<HTMLElement>(resumePanel, "[data-character-comparison]");
         comparison.replaceChildren(...renderAuthoringComparison(document, state.candidate, selectedSession.state().saveState === "conflict" ? job.reviewedContent ?? job.result : selectedSession.state().remoteCandidate ?? job.reviewedContent ?? job.result, ["Local character", "Server review"]));
-      }).catch(() => durableStatus("Server review could not be loaded for comparison."));
+      }), "Server review could not be loaded for comparison.");
     }
     if (target.dataset.characterStage) {
       const destination = target.dataset.characterStage as CharacterStage;
