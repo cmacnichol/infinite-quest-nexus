@@ -12,7 +12,7 @@ import markup from "./provider-editor.html?raw";
 
 /** The work that the default Auxiliary model does. Add a task here when it moves to the Auxiliary model: the pages name the tasks nowhere else. */
 const AUXILIARY_WORK = ["Flesh out for story characters", "Suggest characters for a scene"];
-const AUXILIARY_NOTE = `The Auxiliary model does supporting work: ${new Intl.ListFormat("en").format(AUXILIARY_WORK)}. The default one works for all campaigns, also those with a story model of their own. The story model takes over what it cannot do, and does all of it when no Auxiliary model is set.`;
+const AUXILIARY_NOTE = `The Auxiliary model does supporting work: ${new Intl.ListFormat("en").format(AUXILIARY_WORK)}. The default one works for all campaigns, also those with a story model of their own, unless a campaign chooses otherwise in its settings. The story model takes over what it cannot do, and does all of it when no Auxiliary model is set.`;
 
 export function mountProviderEditor(root, ports) {
   const document = root.ownerDocument;
@@ -438,10 +438,13 @@ export function mountProviderEditor(root, ports) {
       }
       const actions = document.createElement("div");
       actions.className = "provider-actions";
+      const auxiliary = provider.providerRole === "auxiliary";
       const remove = createButton(document, "Delete", { kind: "danger", onClick: async () => {
         if (!await confirmAction(document, {
           title: "Delete provider profile?",
-          message: `“${provider.name}” will be deleted. Campaign assignments and provider-linked jobs, chains, or derived data may be removed.`,
+          message: `“${provider.name}” will be deleted. ${auxiliary
+            ? "Campaigns that chose this profile change to Story model, so their text does not go to another Auxiliary model."
+            : "Campaign assignments and provider-linked jobs, chains, or derived data may be removed."}`,
           confirm: "Delete profile", kind: "danger"
         }, remove) || signal.aborted) return;
         remove.disabled = true;
@@ -449,7 +452,7 @@ export function mountProviderEditor(root, ports) {
           await ports.remove(provider.id, signal);
           if (editingProviderId === provider.id) resetProviderForm();
           await loadProviders();
-          providerMessage(`${provider.name} deleted. Campaigns now use another default profile when available.`, "success");
+          providerMessage(`${provider.name} deleted. ${auxiliary ? "Campaigns that chose it now use their story model." : "Campaigns now use another default profile when available."}`, "success");
         } catch (error) {
           providerMessage(error.message || String(error), "error");
           remove.disabled = false;

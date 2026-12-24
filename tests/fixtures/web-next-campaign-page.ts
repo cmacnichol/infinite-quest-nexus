@@ -11,7 +11,7 @@ export const campaign = {
   id: "campaign-1", title: "Glass Harbor", status: "active", activeTurnNumber: 1,
   worldId: "world-1", worldTitle: "World", worldVersionId: "version-1", worldVersionNumber: 1,
   latestWorldVersionNumber: 1, worldUpdateAvailable: false, selectedCharacterName: null,
-  textProviderProfileId: null, imageProviderProfileId: null, turnControlStyle: "action_only",
+  textProviderProfileId: null, imageProviderProfileId: null, auxiliaryModelChoice: "default", turnControlStyle: "action_only",
   storyLengthProfile: "standard", storyContextBudgetTokens: 64000, characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false
 };
 export const failure = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { campaignApi, CampaignEditorApiError, loadCampaign } from "../../apps/web-next/src/campaign-editor-api.js";
 import { CAMPAIGN_SECTIONS, campaignEditorPath, campaignRouteFromPath, firstNarrationSentence } from "../../apps/web-next/src/campaign-editor-model.js";
 import { monitorChronicleJob, semanticRetrievalHealthView } from "../../apps/web-next/src/campaigns/chronicle-status.js";
-import { embeddingProviderChoices, providerChoices, type ProviderChoice } from "../../apps/web-next/src/campaigns/provider-choices.js";
+import { auxiliaryModelChoices, embeddingProviderChoices, providerChoices, type ProviderChoice } from "../../apps/web-next/src/campaigns/provider-choices.js";
 import { PLAY_MODE_LOCKED_NOTE } from "../../packages/client-core/src/play-mode.js";
 import { DEDICATED_CHUNKED_AUDIT, TEXT_FALLBACK_LEGACY_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
@@ -153,6 +153,52 @@ describe("campaign story settings", () => {
       { turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 1, expectedStateRevision: 4 }, { storyLengthProfile: "brief" }
     ]);
     page.mounted.dispose();
+  });
+
+  describe("Auxiliary model", () => {
+    const [mainId, otherId, storyId] = ["a1", "a2", "b1"].map((mark) => `${mark}000000-0000-4000-8000-000000000001`) as [string, string, string];
+    const main = profile(mainId, "House auxiliary", "auxiliary", { isDefault: true, defaultModel: "small-model" }), other = profile(otherId, "Quick model", "auxiliary"), story = profile(storyId, "House text", "text", { isDefault: true });
+    const setting = '[data-setting="auxiliary-model"]';
+
+    it("starts on Default, names the model that this means, and saves another choice by itself", async () => {
+      const page = await openSection("story", { "GET /api/v1/providers": { providers: [story, main, other] }, "PATCH ": (body: unknown) => body }), select = await page.loaded(setting);
+      expect([select.getAttribute("label"), select.value, select.disabled]).toEqual(["Auxiliary model", "default", false]);
+      expect(page.options(select)).toEqual([["default", "Default: House auxiliary", false], ["story", "Story model", false], [mainId, "House auxiliary", false], [otherId, "Quick model", false]]);
+      expect(select.getAttribute("hint")).toBe("Does all supporting work of this campaign, such as Flesh out. Default now uses small-model. Character tracking has a setting of its own, Tracking provider.");
+      for (const choice of ["story", otherId, "default"]) {
+        page.set(select, choice);
+        page.submit(select);
+        await page.says("Story behavior saved.");
+        expect([page.requests.at(-1)!.body, page.button("Save story behavior").disabled, select.value]).toEqual([{ auxiliaryModelChoice: choice }, true, choice]);
+      }
+      expect(page.requests).toHaveLength(3);
+      page.mounted.dispose();
+    });
+
+    it("shows a saved profile that is turned off, says who works in its place, and keeps it when something else is saved", async () => {
+      const page = await openSection("story", { "GET /api/v1/providers": { providers: [main, { ...other, enabled: false }] }, "PATCH ": (body: unknown) => body }, { campaign: { auxiliaryModelChoice: otherId } }), select = await page.loaded(setting);
+      expect([select.value, page.options(select).at(-1)]).toEqual([otherId, [otherId, "Quick model (unavailable)", false]]);
+      expect(select.getAttribute("hint")).toMatch(/^The saved profile is unavailable\. The story model does the supporting work/u);
+      page.set(page.find('[data-setting="response-length"]')!, "brief");
+      page.submit(select);
+      await page.says("Story behavior saved.");
+      expect(page.requests.map((request) => request.body)).toEqual([{ storyLengthProfile: "brief" }]);
+      page.set(select, "story");
+      page.submit(select);
+      await vi.waitFor(() => expect(page.options(select).map(([value]) => value)).toEqual(["default", "story", mainId]));
+      expect(select.getAttribute("hint")).toMatch(/^Does all supporting work of this campaign/u);
+      page.mounted.dispose();
+    });
+
+    it("cannot be changed while the providers are unknown, and is not there with an older server", async () => {
+      const page = await openSection("story", { "GET /api/v1/providers": failure(503, {}) }, { campaign: { auxiliaryModelChoice: otherId } }), select = await page.loaded(setting);
+      expect([select.value, select.disabled, page.options(select)]).toEqual([otherId, true, [[otherId, "Saved choice", false]]]);
+      page.mounted.dispose();
+      const older = await openSection("story", {}, { campaign: { auxiliaryModelChoice: undefined } });
+      await older.loaded('[data-setting="text-provider"]');
+      expect(older.find(setting)).toBeNull();
+      older.mounted.dispose();
+    });
   });
 
   it("does not offer another play mode while the state cannot be read", async () => {
@@ -465,6 +511,17 @@ describe("provider choices", () => {
     expect(providerChoices([text, off, vectors], "text", null, "Use my default provider")).toEqual([{ value: "", label: "Use my default provider" }, { value: "text-1", label: "House text (default)" }]);
     expect(providerChoices([text, off], "text", "text-2", "None").at(-1)).toEqual({ value: "text-2", label: "Old text (turned off)" });
     expect(providerChoices([text], "text", "gone", "None")[1]).toEqual({ value: "gone", label: "Saved provider unavailable" });
+  });
+
+  it("says what the default Auxiliary model is now: the marked one, the only one, or the story model", () => {
+    const one = profile("aux-1", "One", "auxiliary"), two = profile("aux-2", "Two", "auxiliary"), named = (providers: ProviderChoice[]) => { const choices = auxiliaryModelChoices(providers, "default"); return [choices.options[0]!.label, choices.meaning]; };
+    expect(named([text, { ...two, isDefault: true }, one])).toEqual(["Default: Two", "Default now uses fixture-model."]);
+    expect(named([text, one, { ...two, enabled: false, isDefault: true }])).toEqual(["Default: One", "Default now uses fixture-model."]);
+    expect(named([{ ...one, defaultModel: "" }])).toEqual(["Default: One", "Default now uses One."]);
+    for (const providers of [[text], [one, two], [{ ...one, enabled: false }]]) expect(named(providers)).toEqual(["Default: story model", "Default now uses the story model, because there is no default Auxiliary model."]);
+    // The story model takes over for a profile of another kind too, so it counts as unavailable.
+    expect(auxiliaryModelChoices([text, one], "gone")).toMatchObject({ unavailable: true, options: [{ value: "default" }, { value: "story" }, { value: "aux-1" }, { value: "gone", label: "Saved profile (unavailable)" }] });
+    expect(auxiliaryModelChoices([one], "story").unavailable).toBe(false);
   });
 
   it("never chooses an embedding profile by itself, and does not keep one that cannot be used", () => {
