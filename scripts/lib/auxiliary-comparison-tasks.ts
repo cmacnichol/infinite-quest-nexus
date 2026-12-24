@@ -20,9 +20,9 @@ import { buildBriefIllustrationStoryContext, buildIllustrationRefinementInput, p
 import { organizeWorldCharacterProfileForOwner } from "../../services/runtime/src/provider-character-organization-adapter.js";
 import { generatePlayableCharacterPreviewForOwner, suggestCastPreviewForOwner } from "../../services/runtime/src/provider-world-generation-adapter.js";
 import {
-  ASSESSMENT_STATS, assessmentCases, castCharacters, choiceRepairCase, COMPARISON_SCOPE, COMPARISON_WORLD_ID, earlierNotes, eventCoverageCases, eventTrigger, firstName, FLESH_OUT_EVIDENCE, FRIEND_ID, fullContext,
-  importedCharacter, latestScene, LEAD_ID, loosePlayableCharacter, pictureCase, sceneCoverageCases, shortContext, STORY_STYLE, storyTurnCase, trackingCase, triggersAfterCases, triggersBeforeCases,
-  visibleFactIds, world, type FactVerdict, type Names, type PlantedFact, type StoryNotes
+  ASSESSMENT_STATS, assessmentCases, castCharacters, choiceRepairCase, COMPARISON_SCOPE, COMPARISON_WORLD_ID, earlierNotes, eventCoverageCases, eventTrigger, firstName, FLESH_OUT_EVIDENCE, fullContext,
+  importedCharacter, latestScene, LEAD_ID, loosePlayableCharacter, pictureCase, sceneCoverageCases, shortContext, STORY_STYLE, storyTurnCase, trackingCases, triggersAfterCases, triggersBeforeCases,
+  visibleFactIds, world, type FactVerdict, type Names, type PlantedFact, type StoryNotes, type TrackingCase
 } from "./auxiliary-comparison-cases.js";
 import {
   buildPrototypeFollowUpsInput, buildPrototypeNotesInput, parsePrototypeFollowUps, parsePrototypeNarration, parsePrototypeNotes, parsePrototypeStoryPart, PROTOTYPE_FOLLOW_UPS_SYSTEM, PROTOTYPE_NARRATION_ONLY,
@@ -40,7 +40,9 @@ export type Ask = (request: ModelRequest) => Promise<ModelReply>;
 export type Role = "auxiliary" | "story";
 
 /** `facts`: what became of the planted facts in the story notes. */
-export type ComparisonAnswer = { answers?: Record<string, string>; measures?: Record<string, number>; facts?: Record<string, FactVerdict> };
+export type ComparisonAnswer = { answers?: Record<string, string>; measures?: Record<string, number>; facts?: Record<string, FactVerdict>;
+  /** Which parts of a usable answer the application set aside, and why. It holds no text of the answer. */
+  problems?: readonly string[] };
 export type ComparisonCase = {
   id: string;
   /** The row of the table. Absent: the task's own row. */
@@ -156,8 +158,8 @@ function suggestCastCase({ names }: CaseInput): ComparisonCase {
  * In the application the provider must follow the response schema of character tracking. Neither way of this comparison can force one,
  * so the same schema stands in the prompt, and a Markdown fence around the answer is allowed.
  */
-export function trackingRequest(names: Names) {
-  const { narration } = trackingCase(names), { lead, friend, warden, keeper } = castCharacters(names), characters = [lead, friend, warden, keeper];
+export function trackingRequest(names: Names, { narration }: Pick<TrackingCase, "narration">) {
+  const { lead, friend, warden, keeper } = castCharacters(names), characters = [lead, friend, warden, keeper];
   const source = buildCastDiscoverySource({ scope: COMPARISON_SCOPE, turnId: "00000000-0000-4000-8007-000000000001", turnNumber: 2, narrationRevision: 0, timelineRevision: 0, narration });
   const schema = getProviderOutputSchemaV2("cast_discovery", castFactPolicyOutputSchemaVersion.sentence_v2).schema;
   return { source, characters, request: { systemPrompt: `${castDiscoveryTrustedPrompt("cast-discovery-prompt-v3", "sentence_v2")}\n\nReturn only JSON that matches this JSON Schema:\n${JSON.stringify(schema)}`,
@@ -179,9 +181,9 @@ function withNullableKeys(answer: unknown): { answer: unknown; missingKeys: numb
   });
   return { answer: { ...answer as object, characters: completed }, missingKeys };
 }
-function trackingCaseOf({ names }: CaseInput): ComparisonCase {
-  const { people } = trackingCase(names), { source, characters, request } = trackingRequest(names);
-  return { id: "arrival of the ferry", expected: known(people), ask: async (ask) => {
+const trackingCasesOf = ({ names }: CaseInput): ComparisonCase[] => trackingCases(names).map((item) => {
+  const { people } = item, { source, characters, request } = trackingRequest(names, item);
+  return { id: item.id, expected: known(people), ask: async (ask) => {
     let output: CastDiscoveryOutput | undefined, rules: readonly string[] = [], missingKeys = 0;
     const claim = { id: "comparison", scope: COMPARISON_SCOPE, source, chunkOrdinal: 0, chunkCount: 1, attempt: 1, leaseToken: "comparison", output: null, execution: { providerProfileId: PROVIDER_ID, admission: { factPolicy: "sentence_v2" } },
       identities: { revision: 1, characters, worldVersionId: COMPARISON_WORLD_ID, worldCharacters: [] } } as unknown as CastDiscoveryClaim;
@@ -200,11 +202,14 @@ function trackingCaseOf({ names }: CaseInput): ComparisonCase {
     if (outcome !== "complete" || !output) throw new RefusedAnswer(rules);
     const checked = validateCastDiscovery({ source, output, knownCharacters: characters, identityPolicy: "confident_v3", factPolicy: "sentence_v2", pointOfViewCharacterId: LEAD_ID });
     const listed = [...checked.accepted, ...checked.unresolved.map((item) => item.candidate)];
-    const isListed = (name: string) => listed.some((person) => person.name.toLocaleLowerCase().includes(name.split(" ").at(-1)!.toLocaleLowerCase()) || person.name === firstName(name) || name === names.friend && person.existingCharacterId === FRIEND_ID);
+    const isListed = (name: string) => listed.some((person) => person.name.toLocaleLowerCase().includes(name.split(" ").at(-1)!.toLocaleLowerCase()) || person.name === firstName(name) || people.some((known) => known.name === name && known.characterId && known.characterId === person.existingCharacterId));
+    // The player has to decide about a person that waits. One that was refused is lost.
+    const setAside = [...checked.unresolved.map((item) => `waits: ${item.code}`), ...checked.rejected.map((item) => `refused: ${item.code}`)];
     return { answers: Object.fromEntries(people.map((person) => [person.id, yesNo(isListed(person.name))])),
-      measures: { people: listed.length, acceptedPeople: checked.accepted.length, facts: checked.accepted.reduce((total, person) => total + person.observations.length, 0), missingKeys } };
+      measures: { people: listed.length, acceptedPeople: checked.accepted.length, facts: checked.accepted.reduce((total, person) => total + person.observations.length, 0), missingKeys,
+        waitingPeople: checked.unresolved.length, refusedPeople: checked.rejected.length }, ...(setAside.length ? { problems: setAside } : {}) };
   } };
-}
+});
 
 function sceneCoverageCasesOf({ names }: CaseInput): ComparisonCase[] {
   return sceneCoverageCases(names).map((item) => ({ id: item.id, expected: [{ id: "covered", correct: [item.expected] }],
@@ -323,7 +328,7 @@ export const COMPARISON_TASKS: readonly ComparisonTask[] = [
   { id: "character-import", title: "World character: complete an import", cases: one(importCharacterCase) },
   { id: "character-organize", title: "World character: organize", cases: one(organizeCharacterCase) },
   { id: "cast-suggest", title: "World characters: suggest", cases: one(suggestCastCase) },
-  { id: "character-tracking", title: "Character tracking", cases: one(trackingCaseOf) },
+  { id: "character-tracking", title: "Character tracking", cases: trackingCasesOf },
   { id: "scene-coverage", title: "Scene coverage check", cases: sceneCoverageCasesOf },
   { id: "event-coverage", title: "Event coverage check", cases: eventCoverageCasesOf },
   { id: "choice-repair", title: "Choice repair", cases: one(choiceRepairCaseOf) },

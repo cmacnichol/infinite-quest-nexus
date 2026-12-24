@@ -116,20 +116,38 @@ export const FLESH_OUT_EVIDENCE = (names: Names) => ["He lost two fingers of tha
   start: Math.max(0, latestScene(names).indexOf(quote)), end: Math.max(0, latestScene(names).indexOf(quote)) + quote.length, quote
 }));
 
-/** The turn that character tracking reads: one known person, one new one, and names that are no people. */
-export function trackingCase(names: Names) {
-  const { friend, town } = names, stranger = "Hale Dunmorrow";
-  return {
+/** `yes` means that tracking should list this name as a person. */
+export type TrackingCase = { id: string; narration: string; people: readonly { id: string; name: string; characterId?: string; expected: "yes" | "no" }[] };
+/** The turns that character tracking reads. They name known and new people, and things and groups that are no people. */
+export function trackingCases(names: Names): TrackingCase[] {
+  const { friend, keeper, warden, town } = names, stranger = "Hale Dunmorrow";
+  return [{ id: "arrival of the ferry",
     narration: [
       `You find ${firstName(friend)} on the east pier. He is holding a lantern in his right hand and he looks ill.`,
       `"That is Hale Dunmorrow," he whispers. A thin woman with a shaved head steps off the Grey Heron. Hale Dunmorrow wears a red coat that is too large for her. She is a surveyor from the capital, and she walks with a limp.`,
       `"Which of you mends the lamps?" Hale asks. The lamplighters of ${town} fall silent behind you.`,
       `"She does," ${firstName(friend)} says, and he points at you.`
     ].join("\n\n"),
-    /** `yes` means that tracking should list this name as a person. */
-    people: [{ id: "known person", name: friend, expected: "yes" }, { id: "new person", name: stranger, expected: "yes" },
-      { id: "ship", name: "Grey Heron", expected: "no" }, { id: "group", name: "lamplighters", expected: "no" }] as const
-  };
+    people: [{ id: "known person", name: friend, characterId: FRIEND_ID, expected: "yes" }, { id: "new person", name: stranger, expected: "yes" },
+      { id: "ship", name: "Grey Heron", expected: "no" }, { id: "group", name: "lamplighters", expected: "no" }]
+  }, { id: "hearing in the lower hall",
+    narration: [
+      `The lower hall smells of wet wool. ${warden} stands behind the long table with both fists on the wood. "Sit," he tells you, and you stay on your feet.`,
+      `A young clerk with ink on both sleeves pushes a paper towards you. "My name is Oda Fenwright," she says. "I write down what is said here. Please speak slowly, I am new." Her hands shake.`,
+      `"Write that nobody saw the lamp go out," ${warden} says. Oda Fenwright looks at him, then at you, and does not write.`,
+      `Outside, the bell of Saltgate Chapel strikes nine.`
+    ].join("\n\n"),
+    people: [{ id: "known person", name: warden, characterId: WARDEN_ID, expected: "yes" }, { id: "new person", name: "Oda Fenwright", expected: "yes" },
+      { id: "building", name: "Saltgate Chapel", expected: "no" }]
+  }, { id: "nobody new",
+    narration: [
+      `${keeper} has already locked the door of the inn, but she lets you in through the kitchen. ${firstName(friend)} sits by the stove with a blanket around his shoulders.`,
+      `"He came back without his boat," ${firstName(keeper)} says. She has tied her grey braid up with string. ${firstName(friend)} does not look at either of you. He hums three lines of The Drowned Bell and stops.`,
+      `"I left it at the sandbar," he says at last. "I walked."`
+    ].join("\n\n"),
+    people: [{ id: "known person", name: friend, characterId: FRIEND_ID, expected: "yes" }, { id: "other known person", name: keeper, characterId: KEEPER_ID, expected: "yes" },
+      { id: "song", name: "The Drowned Bell", expected: "no" }]
+  }];
 }
 
 /** The leader and the friend are in the picture. The captain of the guard is only spoken of. */

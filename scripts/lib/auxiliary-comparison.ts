@@ -137,7 +137,7 @@ export function createDirectTransport(input: { baseUrl: string; apiKey?: string;
 export type Outcome = "valid" | "repair" | "invalid" | "failed";
 export type Sample = {
   mode: ComparisonMode; task: TaskId; step: string; case: string; run: number; role: Role; outcome: Outcome; failure?: string;
-  /** Which rules an invalid answer broke. It holds no text of the answer. */
+  /** Which rules an invalid answer broke, or which parts of a valid one the application set aside. It holds no text of the answer. */
   problems?: readonly string[];
   ms: number; firstOutputMs: number | null; inputTokens: number; outputTokens: number; cachedInputTokens: number | null;
   verdicts: { id: string; correct: readonly string[]; answer: string | null }[]; measures: Record<string, number>; facts?: Record<string, FactVerdict>;
@@ -167,7 +167,7 @@ export async function measureCase(transport: ComparisonTransport, model: string,
   try { answer = await item.ask(ask); } catch (error) { problems = brokenRules(error); }
   const outcome: Outcome = failure ? "failed" : calls > 1 ? "repair" : answer ? "valid" : "invalid";
   return {
-    outcome, ...(failure ? { failure } : {}), ...(outcome === "invalid" ? { problems } : {}),
+    outcome, ...(failure ? { failure } : {}), ...(outcome === "invalid" ? { problems } : answer?.problems ? { problems: answer.problems } : {}),
     ms: Math.round(reply?.ms ?? failedMs), firstOutputMs: reply?.firstOutputMs == null ? null : Math.round(reply.firstOutputMs),
     inputTokens: reply?.inputTokens ?? 0, outputTokens: reply?.outputTokens ?? 0, cachedInputTokens: reply?.cachedInputTokens ?? null,
     verdicts: (item.expected ?? []).map(({ id, correct }) => ({ id, correct, answer: answer?.answers?.[id] ?? null })), measures: answer?.measures ?? {}, ...(answer?.facts ? { facts: answer.facts } : {})

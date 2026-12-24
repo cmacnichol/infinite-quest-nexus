@@ -7,7 +7,7 @@ import {
   compareTurns, ComparisonRequestError, createDirectTransport, createNexusTransport, formatReport, formatTable, measureCase, median, parseComparisonOptions, runComparison, suggest, summarize,
   type ComparisonOptions, type ComparisonReport, type ComparisonTransport, type Sample
 } from "../../scripts/lib/auxiliary-comparison.js";
-import { assessmentCases, earlierNotes, eventCoverageCases, firstName, fullContext, namesForRun, sceneCoverageCases, shortContext, storyTurnCase, trackingCase, triggersAfterCases, triggersBeforeCases, visibleFactIds } from "../../scripts/lib/auxiliary-comparison-cases.js";
+import { assessmentCases, earlierNotes, eventCoverageCases, firstName, fullContext, namesForRun, sceneCoverageCases, shortContext, storyTurnCase, trackingCases, triggersAfterCases, triggersBeforeCases, visibleFactIds } from "../../scripts/lib/auxiliary-comparison-cases.js";
 import { parsePrototypeFollowUps, parsePrototypeNarration, parsePrototypeNotes, parsePrototypeStoryPart, PROTOTYPE_FOLLOW_UPS_SYSTEM, PROTOTYPE_NARRATION_ONLY, PROTOTYPE_NOTES_SYSTEM, PROTOTYPE_WITHOUT_FOLLOW_UPS } from "../../scripts/lib/auxiliary-comparison-prototypes.js";
 import { COMPARISON_TASKS, TASK_IDS, type ModelReply, type ModelRequest, type TaskId } from "../../scripts/lib/auxiliary-comparison-tasks.js";
 import { completeProfile } from "../helpers/complete-profile.js";
@@ -43,10 +43,16 @@ function modelAnswer({ systemPrompt, input }: ModelRequest, wrong = false): unkn
   if (systemPrompt === PROTOTYPE_FOLLOW_UPS_SYSTEM) return { ...choices, image_prompt: "Three people at a kitchen table at night, lit by one lamp." };
   if (systemPrompt === PROTOTYPE_NOTES_SYSTEM) return goodNotes(data.point_of_view_character, firstName(RUNS.find((item) => item.lead === data.point_of_view_character)!.keeper));
   if (systemPrompt.startsWith(castDiscoveryTrustedPrompt("cast-discovery-prompt-v3", "sentence_v2"))) {
-    const [first, second] = data.source.paragraphs, friend = data.knownCharacters.find((person: { name: string }) => first.text.includes(firstName(person.name)))!;
-    return { version: 2, characters: [
-      ...(wrong ? [] : [{ localKey: "friend", name: firstName(friend.name), aliases: [], existingCharacterId: friend.id, identityEvidence: [{ paragraphId: first.id, quote: `You find ${firstName(friend.name)} on the east pier.` }], observations: [] }]),
-      { localKey: "stranger", name: "Hale Dunmorrow", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: second.id, quote: "Hale Dunmorrow wears a red coat that is too large for her." }], observations: [] }] };
+    const paragraphs = data.source.paragraphs as { id: string; text: string }[];
+    const known = data.knownCharacters.flatMap((person: { id: string; name: string }) => {
+      const quote = paragraphs.find(({ text }) => text.includes(firstName(person.name)));
+      return quote ? [{ localKey: person.id, name: firstName(person.name), aliases: [], existingCharacterId: person.id, identityEvidence: [{ paragraphId: quote.id, quote: quote.text }], observations: [] }] : [];
+    });
+    const strangers = Object.entries({ "Hale Dunmorrow": "Hale Dunmorrow wears a red coat that is too large for her.", "Oda Fenwright": '"My name is Oda Fenwright," she says.' }).flatMap(([name, quote]) => {
+      const paragraph = paragraphs.find(({ text }) => text.includes(quote));
+      return paragraph ? [{ localKey: name, name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: paragraph.id, quote }], observations: [] }] : [];
+    });
+    return { version: 2, characters: [...known.slice(wrong ? 1 : 0), ...strangers] };
   }
   if (systemPrompt === CAST_FLESH_OUT_SYSTEM_PROMPT_V2) return { proposals: data.eligiblePaths.slice(wrong ? 3 : 0).map((path: string) => ({ path, value: path === "appearance.distinguishingFeatures" ? ["a burn on the wrist"] : "Quiet and watchful", evidenceIds: [] })) };
   if (systemPrompt === CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1 || systemPrompt.startsWith("Suggest distinct supporting characters.")) return { seeds: ["Wenna Tarrow", "Cosmo Beck", "Lisbet Orne", "Hob Sallow"].map((name) => ({ name, role: "Night worker", concept: "Knows who comes and goes." })) };
@@ -175,7 +181,7 @@ describe("the requests of each task", () => {
     expect(verdicts["event-coverage"]).toMatchObject({ total: 6, correct: 0, wronglyPassed: 2, wronglyFailed: 4 });
     expect(verdicts["trigger-before"]).toMatchObject({ total: 12, correct: 0, wronglyPassed: 6, wronglyFailed: 6 });
     expect(verdicts["action-assessment"]).toMatchObject({ total: 2, correct: 0, wronglyPassed: 0, wronglyFailed: 0 });
-    expect(verdicts["character-tracking"]).toMatchObject({ total: 4, correct: 3, wronglyFailed: 1 });
+    expect(verdicts["character-tracking"]).toMatchObject({ total: 10, correct: 7, wronglyFailed: 3 });
     expect(verdicts["picture-prompt"]!.correct).toBeLessThan(verdicts["picture-prompt"]!.total);
   });
 
@@ -186,6 +192,16 @@ describe("the requests of each task", () => {
       return answer;
     }), "small", item!);
     expect(measured).toMatchObject({ outcome: "valid", measures: { people: 2, missingKeys: 1 } });
+  });
+
+  it("says why character tracking set a person aside", async () => {
+    const [item] = casesOf("character-tracking"), measured = await measureCase(transportOf((request) => {
+      const answer = modelAnswer(request) as { characters: { identityEvidence: { quote: string }[] }[] };
+      answer.characters[1]!.identityEvidence[0]!.quote = "A stranger in a coat arrives.";
+      return answer;
+    }), "small", item!);
+    expect(measured).toMatchObject({ outcome: "valid", measures: { people: 1, acceptedPeople: 1, waitingPeople: 0, refusedPeople: 1 }, problems: ["refused: quote_not_in_source"] });
+    expect(measured.verdicts.find((verdict) => verdict.id === "new person")).toMatchObject({ answer: "no" });
   });
 
   it("notices fields that a first answer left empty", async () => {
@@ -217,7 +233,7 @@ describe("the requests of each task", () => {
   it("uses other names in each run", () => {
     expect(new Set([1, 2, 3, 4, 5].map((run) => namesForRun(run).lead)).size).toBe(5);
     expect(namesForRun(1, 9).town).not.toBe(namesForRun(1, 10).town);
-    expect(trackingCase(namesForRun(1)).narration).not.toBe(trackingCase(namesForRun(2)).narration);
+    expect(trackingCases(namesForRun(1))[0]!.narration).not.toBe(trackingCases(namesForRun(2))[0]!.narration);
   });
 });
 
