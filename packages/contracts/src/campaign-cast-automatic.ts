@@ -25,6 +25,15 @@ export const CAST_TRACKING_PROBLEM_COPY: Readonly<Record<CastTrackingProblem, st
   unexpected: "Character tracking could not start. The server log has the reason."
 });
 
+/** Who tracks characters when a campaign leaves the choice to the default. */
+export const campaignTrackingDefaultSchema = z.object({
+  /** The Auxiliary model of this campaign. Null: there is none that it can use, so the story model tracks. */
+  auxiliary: z.object({ providerProfileId: z.uuid(), name: z.string(), model: z.string() }).strict().nullable(),
+  /** Why that model cannot track, so that the story model does. Null: it can. `check_running` also means that nobody checked it yet. */
+  problem: castTrackingProblemSchema.nullable()
+}).strict();
+export type CampaignTrackingDefault = z.infer<typeof campaignTrackingDefaultSchema>;
+
 /** Why the automatic scan of earlier turns is or is not at work. */
 export const castAutomaticScanStateSchema = z.enum([
   /** Tracking is off for the campaign, or scans are off for the installation. */

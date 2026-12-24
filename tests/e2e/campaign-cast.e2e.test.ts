@@ -732,19 +732,30 @@ test("changing Character tracking in campaign settings saves and the Characters 
 
 test("the Tracking provider in campaign settings saves, is kept when the campaign is opened again, and can be cleared", async ({ page }, info) => {
   const api = await fixture(page);
-  api.campaign.characterTrackingProviderProfileId = null;
+  api.campaign.characterTrackingProviderChoice = "default";
+  let problem: string | null = "invalid_answer";
+  await page.route("**/cast/tracking-default**", (route) => {
+    if (route.request().method() === "POST") problem = null;
+    return route.fulfill({ json: { auxiliary: { providerProfileId: "77777777-7777-4777-8777-777777777777", name: "House auxiliary", model: "fixture-small" }, problem } });
+  });
   await openNexusCampaign(page);
   await page.locator("#campaignTabStory").click();
   const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
   const picker = section.getByRole("combobox", { name: "Tracking provider", exact: true });
-  await expect(picker.locator("option")).toHaveText(["Story provider", "Fixture OpenAI"]);
-  await expect(picker.locator("option:checked")).toHaveText("Story provider");
+  await expect(picker.locator("option")).toHaveText(["Default: story model", "Story provider", "Fixture OpenAI"]);
+  await expect(picker.locator("option:checked")).toHaveText("Default: story model");
+  await expect(section).toContainText("Default now uses the story model instead of House auxiliary.");
+  await captureEvidence(section, { path: info.outputPath("nexus-tracking-default-refused.png") });
+  await section.getByRole("button", { name: "Check again" }).click();
+  await expect(picker.locator("option:checked")).toHaveText("Default: House auxiliary");
+  await expect(picker).toBeFocused();
+  await expect(section.getByRole("button", { name: "Check again" })).toHaveCount(0);
   expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await picker.selectOption({ label: "Fixture OpenAI" });
   await expect(section.getByRole("status").filter({ hasText: "Tracking provider saved. It applies to turns from now on." })).toBeVisible();
   expect(api.campaignWrites).toHaveLength(1);
-  expect(api.campaignWrites[0]).toEqual({ characterTrackingProviderProfileId: api.campaign.characterTrackingProviderProfileId });
-  expect(api.campaign.characterTrackingProviderProfileId).toMatch(/^[0-9a-f-]{36}$/u);
+  expect(api.campaignWrites[0]).toEqual({ characterTrackingProviderChoice: api.campaign.characterTrackingProviderChoice });
+  expect(api.campaign.characterTrackingProviderChoice).toMatch(/^[0-9a-f-]{36}$/u);
   // The server checks this model by itself, so nobody is sent to do it.
   await expect(section).not.toContainText("Verify character tracking");
   await captureEvidence(section, { path: info.outputPath("nexus-tracking-provider.png") });
@@ -752,9 +763,9 @@ test("the Tracking provider in campaign settings saves, is kept when the campaig
   await openNexusCampaign(page);
   await page.locator("#campaignTabStory").click();
   await expect(picker.locator("option:checked")).toHaveText("Fixture OpenAI");
-  await picker.selectOption("");
+  await picker.selectOption("story");
   await expect.poll(() => api.campaignWrites.length).toBe(2);
-  expect(api.campaignWrites[1]).toEqual({ characterTrackingProviderProfileId: null });
+  expect(api.campaignWrites[1]).toEqual({ characterTrackingProviderChoice: "story" });
   await expect(picker.locator("option:checked")).toHaveText("Story provider");
 });
 

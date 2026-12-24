@@ -26,7 +26,7 @@ import { storyContextBudgetTokensSchema, storyLengthProfileSchema } from "./stor
 import { userProfileSchema, userProfileUpdateSchema } from "./users.js";
 import { campaignCreateSchema, playableCharacterSchema, worldCreateSchema } from "./world-library.js";
 import { campaignTurnControlStyleSchema } from "./campaign-generation-policy.js";
-import { campaignCharacterSettingsSchema } from "./campaign-character-settings.js";
+import { campaignCharacterSettingsSchema, characterTrackingProviderChoiceSchema } from "./campaign-character-settings.js";
 import { safeProviderProfileViewSchema } from "./provider-profile-view.js";
 import { auxiliaryModelChoiceSchema } from "./provider-roles.js";
 
@@ -68,8 +68,10 @@ export const campaignSummarySchema = campaignCharacterSettingsSchema.extend({
   worldVersionId: z.uuid(),
   textProviderProfileId: z.uuid().nullable(),
   imageProviderProfileId: z.uuid().nullable(),
-  /** Null: the story text provider tracks characters. Absent from an older server reads the same. */
+  /** The profile that the campaign names for character tracking. An older client reads null as the story text provider. */
   characterTrackingProviderProfileId: z.uuid().nullable().default(null),
+  /** Absent from an older server, where the profile above is all there is. */
+  characterTrackingProviderChoice: characterTrackingProviderChoiceSchema.optional(),
   /** Absent from an older server, which has only the default. */
   auxiliaryModelChoice: auxiliaryModelChoiceSchema.default("default"),
   worldVersionNumber: z.number().int().positive(),

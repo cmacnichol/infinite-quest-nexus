@@ -2923,7 +2923,9 @@ describe("generation executor adapter", () => {
     expect(repository.markRecoverable).not.toHaveBeenCalled();
   });
 
-  it.each(["unavailable", "ready", "saved", "saved-unavailable", "disabled", "tracking", "tracking-unavailable"] as const)("commits accepted story with illustration metadata outage and %s discovery admission", async (discovery) => {
+  it.each(["unavailable", "ready", "saved", "saved-fallback", "saved-unavailable", "disabled", "tracking", "tracking-unavailable", "auxiliary"] as const)("commits accepted story with illustration metadata outage and %s discovery admission", async (discovery) => {
+    // "auxiliary": the default Auxiliary model tracks, and the story model stands behind it. "saved-fallback": the same, from before a restart.
+    const auxiliaryExecution = { id: "88888888-8888-4888-8888-888888888888", providerRole: "auxiliary", providerType: "openai_compatible" };
     // "tracking": the campaign names its own tracking provider. "tracking-unavailable": that provider cannot be used.
     const trackingExecution = { id: "99999999-9999-4999-8999-999999999999", providerRole: "text", providerType: "openai_compatible" };
     const job = completeGenerationExecutionPayload();
@@ -2932,6 +2934,8 @@ describe("generation executor adapter", () => {
       presetSystemPrompt: "", parameters: {}, endpointReference: "fixture", credentialReference: claim.providerProfileId,
       profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs: 30000, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
     const frozen = { providerProfileId: claim.providerProfileId, plan: deriveTextExecutionPlan({ ...basis, routeBasisHash: textExecutionRouteBasisHash(basis) }, "Frozen discovery fixture.") };
+    const auxiliaryFrozen = { ...frozen, providerProfileId: auxiliaryExecution.id }, storyFallback = { source: "default_auxiliary" as const, execution: frozen };
+    if (discovery === "saved-fallback") job.orchestration_private.castDiscoveryAdmission = { status: "ready", execution: auxiliaryFrozen, storyFallback };
     if (discovery === "saved") job.orchestration_private.castDiscoveryAdmission = { status: "ready", execution: frozen };
     if (discovery === "saved-unavailable") job.orchestration_private.castDiscoveryAdmission = { status: "unavailable" };
     const output = JSON.stringify({ narration: "The observatory door opens onto a quiet moonlit hall.", choices: ["Enter.", "Wait.", "Study.", "Call."],
@@ -2953,13 +2957,14 @@ describe("generation executor adapter", () => {
       memory: { loadGenerationContext: vi.fn(async () => ({ authority: {}, candidates: [], baseIdentity: job.generation_base_identity, chronicleRetrieval: DEDICATED_CHUNKED_AUDIT })) },
       illustration: { loadStreamingIllustrationConfig: vi.fn(async () => null) }, loadTextExecution: vi.fn(async () => provider),
       prepareIllustrationTextExecution: vi.fn(async () => { throw new Error("synthetic metadata outage"); }),
-      ...(discovery === "disabled" ? {} : { prepareCastDiscoveryExecution: vi.fn(async () => {
+      ...(discovery === "disabled" ? {} : { prepareCastDiscoveryExecution: vi.fn(async ({ execution }: { execution: object }) => {
+        if (execution === auxiliaryExecution) return auxiliaryFrozen;
         if (discovery === "unavailable") throw Object.assign(new Error("CAST_PRIVATE_SECRET_STORY_CANARY"), { code: "provider_unavailable" });
         return frozen;
       }), resolveCastTrackingExecution: vi.fn(async () => {
         if (discovery === "tracking-unavailable") throw Object.assign(new Error("CAST_PRIVATE_SECRET_STORY_CANARY"), { code: "cast_tracking_provider_unavailable" });
         return discovery === "tracking" ? trackingExecution : null;
-      }) }),
+      }), resolveCastTrackingAuxiliary: vi.fn(async () => discovery === "auxiliary" || discovery.startsWith("saved") ? { source: "default_auxiliary", execution: auxiliaryExecution } : null) }),
       promptFromSnapshot: vi.fn(() => "Write fiction."), recordProfileCost: vi.fn(async () => undefined), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
     } as unknown as GenerationExecutionCollaborators;
     const warningLogs = discovery === "unavailable" || discovery === "tracking-unavailable" ? vi.spyOn(logger, "warn") : undefined;
@@ -2972,16 +2977,21 @@ describe("generation executor adapter", () => {
     }));
     expect(repository.markRecoverable).not.toHaveBeenCalled();
     if (discovery === "unavailable" || discovery === "saved-unavailable" || discovery === "tracking-unavailable") expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ castDiscoveryUnavailable: true }));
+    else if (discovery === "auxiliary" || discovery === "saved-fallback") expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ castDiscoveryExecution: { ...auxiliaryFrozen, storyFallback } }));
     else if (discovery !== "disabled") expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ castDiscoveryExecution: frozen }));
     else expect(vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0]).not.toHaveProperty("castDiscoveryExecution");
     if (discovery === "disabled") expect(collaborators.prepareCastDiscoveryExecution).toBeUndefined();
-    else expect(collaborators.prepareCastDiscoveryExecution).toHaveBeenCalledTimes(discovery === "saved" || discovery === "saved-unavailable" || discovery === "tracking-unavailable" ? 0 : 1);
+    else expect(collaborators.prepareCastDiscoveryExecution).toHaveBeenCalledTimes(discovery.startsWith("saved") || discovery === "tracking-unavailable" ? 0 : discovery === "auxiliary" ? 2 : 1);
+    // Both models are saved with the turn, so a worker that starts again asks for nothing new.
+    if (discovery === "auxiliary") expect(JSON.stringify(vi.mocked(repository.saveOrchestration).mock.calls)).toContain(JSON.stringify(storyFallback));
     // The campaign's tracking provider replaces the story provider for tracking only; one that cannot be used is never replaced by it.
     if (discovery === "tracking") expect(collaborators.prepareCastDiscoveryExecution)
       .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId, execution: trackingExecution });
     if (discovery === "ready" || discovery === "tracking" || discovery === "tracking-unavailable") expect(collaborators.resolveCastTrackingExecution)
       .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId });
-    if (discovery === "saved" || discovery === "saved-unavailable") expect(collaborators.resolveCastTrackingExecution).not.toHaveBeenCalled();
+    // What the generation stored is not chosen again. That it stored no Auxiliary model holds too, although there is one by now.
+    if (discovery.startsWith("saved")) { expect(collaborators.resolveCastTrackingExecution).not.toHaveBeenCalled(); expect(collaborators.resolveCastTrackingAuxiliary).not.toHaveBeenCalled(); }
+    if (discovery === "saved") expect(vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0].castDiscoveryExecution).not.toHaveProperty("storyFallback");
     if (discovery === "unavailable") expect(collaborators.prepareCastDiscoveryExecution)
       .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId, execution: provider });
     if (warningLogs) {

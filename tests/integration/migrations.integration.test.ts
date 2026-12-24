@@ -210,6 +210,28 @@ integration("standard database migration runner", () => {
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
 
+  it("puts campaigns without a tracking provider on the default, and refuses to go back while one keeps to its story model", async () => {
+    const [up, down] = (await readFile(resolve("database/migrations/0174_campaign_tracking_default.sql"), "utf8")).split("-- Down Migration");
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const world = (await client.query("INSERT INTO worlds(owner_user_id,title) SELECT id,'Tracking choice' FROM users WHERE system_key='initial-owner' RETURNING id,owner_user_id")).rows[0];
+      const version = (await client.query("INSERT INTO world_versions(world_id,owner_user_id,version_number,content) VALUES($1,$2,1,'{}') RETURNING id", [world.id, world.owner_user_id])).rows[0].id;
+      const profile = (await client.query("INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model) VALUES($1,'Tracking choice','openai_compatible','text','http://fixture.invalid','fixture-model') RETURNING id", [world.owner_user_id])).rows[0].id;
+      const add = async (named: string | null) => (await client.query("INSERT INTO campaigns(owner_user_id,world_version_id,title,character_tracking_provider_profile_id) VALUES($1,$2,'Tracking choice',$3) RETURNING id", [world.owner_user_id, version, named])).rows[0].id;
+      const plain = await add(null), named = await add(profile), choices = async () => (await client.query("SELECT character_tracking_provider_choice AS choice FROM campaigns WHERE id=ANY($1::uuid[]) ORDER BY id=$2 DESC", [[plain, named], plain])).rows.map(row => row.choice);
+      await client.query("UPDATE campaigns SET character_tracking_provider_choice='story' WHERE id=$1", [plain]);
+      await client.query("SAVEPOINT step");
+      await expect(client.query(down!)).rejects.toMatchObject({ message: expect.stringContaining("campaign character tracking choices in use") });
+      await client.query("ROLLBACK TO SAVEPOINT step");
+      await client.query("UPDATE campaigns SET character_tracking_provider_choice='default' WHERE character_tracking_provider_profile_id IS NULL");
+      // A named profile is what an older version reads, so it does not stand in the way.
+      await client.query("UPDATE campaigns SET character_tracking_provider_choice='story' WHERE id=$1", [named]);
+      await client.query(down!); await client.query(up!);
+      expect(await choices()).toEqual(["default", "story"]);
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+
   it("backfills live Story and illustration attempt charges exactly once without attributing orphaned evidence", async () => {
     const databaseName = `infinitequest_durable_costs_${crypto.randomUUID().replaceAll("-", "")}`;
     const databaseUrlValue = new URL(databaseUrl!);

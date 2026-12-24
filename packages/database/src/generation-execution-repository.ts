@@ -7,7 +7,7 @@ import { STORY_CONTEXT_BUDGET_TOKEN_VALUES } from "../../contracts/src/story-set
 import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
 import { ensureStartingCharacterCastRow } from "./campaign-cast-repository.js";
 import { assertPointOfViewCharacter, POINT_OF_VIEW_UNAVAILABLE_MESSAGE, PointOfViewError, pointOfViewRecoveryMetadata } from "./point-of-view-repository.js";
-import { enqueueCastDiscoveryWithClient, type CastDiscoveryExecution } from "./campaign-cast-job-repository.js";
+import { enqueueCastDiscoveryWithClient, type CastDiscoveryExecution, type CastStoryFallback, type CastTrackingExecution } from "./campaign-cast-job-repository.js";
 import { assertContinuityReviewCommit, assertGenerationReviewAcceptance, bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, type ContinuityReviewCheckpoint } from "../../application/src/memory/continuity-review-checkpoint.js";
 import { generationReviewCheckpointSchema, generationReviewFindingsHash, type GenerationReviewCheckpoint } from "../../application/src/generation/review-checkpoint.js";
 import type { GenerationFailureDiagnostic } from "../../contracts/src/generation-review.js";
@@ -606,7 +606,8 @@ export type FactFormatRepairApplication = Readonly<{
 }>;
 
 export type GenerationOrchestrationState = {
-  castDiscoveryAdmission?: { status: "ready"; execution: CastDiscoveryExecution } | { status: "unavailable" };
+  /** `storyFallback` stands beside the execution, so an older worker that finishes the job still reads the part it knows. */
+  castDiscoveryAdmission?: { status: "ready"; execution: CastDiscoveryExecution; storyFallback?: CastStoryFallback } | { status: "unavailable" };
   /** Prompt-independent v2 route evidence captured before queueing. */
   textExecutionRouteBasis?: TextExecutionRouteBasis;
   /** Reviewer route and limits resolved at enqueue; absence means a historical job. */
@@ -1216,7 +1217,7 @@ export type AcceptedGenerationCommitCollaborators = Readonly<{
 
 export type AcceptedGenerationCommit = Readonly<{
   /** Prepared before the transaction; absent while discovery is disabled. */
-  castDiscoveryExecution?: CastDiscoveryExecution;
+  castDiscoveryExecution?: CastTrackingExecution;
   castDiscoveryUnavailable?: boolean;
   /** Optional provider-free mention tracking; set while cast editing is enabled. */
   castLexicalMentions?: boolean;

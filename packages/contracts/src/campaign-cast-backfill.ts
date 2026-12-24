@@ -31,7 +31,7 @@ export type CastBackfillPreview = z.infer<typeof castBackfillPreviewSchema>;
 export const castBackfillRequestSchema = z.object({
   fromTurn: turn, throughTurn: turn, expectedBoundary: castBoundarySchema,
   idempotencyKey: z.string().trim().min(1).max(200),
-  /** The provider profile that reads the story for this scan. Absent: the campaign's tracking provider, else its story text provider. */
+  /** The provider profile that reads the story for this scan. Absent: the campaign's tracking provider, else its Auxiliary model, else its story text provider. */
   providerProfileId: z.uuid().optional(),
   /** Keep scanning turns written while the scan runs. Absent: on when the range ends at the current turn. */
   follow: z.boolean().optional(),

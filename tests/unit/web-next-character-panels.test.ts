@@ -38,7 +38,7 @@ const DIFFERENT: Readonly<Record<string, string>> = {
   "More actions: Escape closes only the menu and returns to the button, arrows move between items, an outside press closes it": "More actions is the standard menu.",
   "renders status, actions, rows safely and main first": "The list shows cards instead of rows.",
   "debounces search, submits and filters immediately, and cancels on disposal": "The filters are buttons instead of a list.",
-  "comes after the tracking level, lists the story provider first and shows the saved one": "The matching options are one standard control.",
+  "comes after the tracking level, lists the default and the story provider first and shows the saved one": "The matching options are one standard control.",
   "shows the tracking select, the matching options and the rules": "Each matching option holds its own explanation.",
   "labels the list, names each option and describes the selected one": "The standard list has its own name and hint.",
   "shows a notice in the live region and links a thin character": "The standard list has its own name and hint."

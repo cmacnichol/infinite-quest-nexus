@@ -14,14 +14,15 @@ import { castRosterCharacterSchema, castScopeSchema, castListQuerySchema, create
   type CreateCastCharacter, type EditCastCharacter } from "@infinite-quest/contracts";
 import { CampaignCastError, type CampaignCastWritePort } from "./ports.js";
 import type { CastBackfillApplication } from "./backfill.js";
-import { castDiscoveryStatusSchema, castCandidateQuerySchema, castCandidateListSchema, resolveCastCandidateSchema,
+import { campaignTrackingDefaultSchema, castDiscoveryStatusSchema, castCandidateQuerySchema, castCandidateListSchema, resolveCastCandidateSchema,
   castCandidateResolutionSchema, retryCastDiscoverySchema, castDiscoveryRetryResultSchema, type RetryCastDiscovery,
   castDiscoveryDismissResultSchema, type CastDiscoveryDismissResult,
   type CastDiscoveryRetryResult, type CastCandidateQuery, type ResolveCastCandidate } from "@infinite-quest/contracts";
 
 export function createCampaignCastApplication(repository: CampaignCastWritePort,
   discovery?: { retryFailed(scope: CastScope, id: string, request: RetryCastDiscovery): Promise<CastDiscoveryRetryResult>;
-    dismissFailed?(scope: CastScope): Promise<CastDiscoveryDismissResult> },
+    dismissFailed?(scope: CastScope): Promise<CastDiscoveryDismissResult>;
+    trackingDefault?(scope: CastScope, modelCheck?: "recheck"): Promise<import("@infinite-quest/contracts").CampaignTrackingDefault> },
   scans?: CastBackfillApplication,
   fleshOut?: { preview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").FleshOutPreviewRequest): Promise<import("@infinite-quest/contracts").FleshOutPreviewResponse>;
     draftPreview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastDraftPreviewRequest): Promise<import("@infinite-quest/contracts").CastDraftPreviewResponse>;
@@ -102,6 +103,12 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
       const parsedScope = castScopeSchema.parse(scope);
       if (!discovery?.dismissFailed) throw new CampaignCastError("cast_discovery_disabled");
       return castDiscoveryDismissResultSchema.parse(await discovery.dismissFailed(parsedScope));
+    },
+    /** Who tracks characters when the campaign leaves it to the default. With `recheck` a short test request asks the Auxiliary model again. */
+    async trackingDefault(scope: CastScope, modelCheck?: "recheck") {
+      const parsedScope = castScopeSchema.parse(scope);
+      if (!discovery?.trackingDefault) throw new CampaignCastError("cast_discovery_disabled");
+      return campaignTrackingDefaultSchema.parse(await discovery.trackingDefault(parsedScope, modelCheck));
     },
     async detachAttachment(scope: CastScope, characterId: string, eventId: string, input: DetachCastAttachment) {
       return detachCastAttachmentResultSchema.parse(await repository.detachAttachment(castScopeSchema.parse(scope), characterId, eventId, detachCastAttachmentSchema.parse(input)));

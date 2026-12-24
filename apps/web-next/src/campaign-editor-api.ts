@@ -1,5 +1,5 @@
 import { writeCampaignSettings } from "@infinite-quest/client-web";
-import type { AuxiliaryModelChoice, CampaignCharacterSettings } from "@infinite-quest/contracts";
+import type { AuxiliaryModelChoice, CampaignCharacterSettings, CharacterTrackingProviderChoice } from "@infinite-quest/contracts";
 
 /** The settings of the characters are absent from an older server. */
 export interface CampaignSummary extends Partial<CampaignCharacterSettings> {
@@ -8,8 +8,8 @@ export interface CampaignSummary extends Partial<CampaignCharacterSettings> {
   latestWorldVersionNumber: number; worldUpdateAvailable: boolean; selectedCharacterName: string | null;
   textProviderProfileId: string | null; imageProviderProfileId: string | null;
   turnControlStyle: string; storyLengthProfile: string; storyContextBudgetTokens: number; costInformation?: unknown[];
-  /** Null: the story provider tracks characters. Absent from an older server. */
-  characterTrackingProviderProfileId?: string | null;
+  /** Absent from an older server, which does not know the default. */
+  characterTrackingProviderChoice?: CharacterTrackingProviderChoice;
   /** Absent from an older server, which has only the default Auxiliary model. */
   auxiliaryModelChoice?: AuxiliaryModelChoice;
   updatedAt?: string | Date;

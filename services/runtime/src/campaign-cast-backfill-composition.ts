@@ -1,4 +1,4 @@
-import { resolveInheritedTrackingExecution } from "./cast-tracking-provider.js";
+import { prepareCastTracking, resolveInheritedTrackingExecution, type CastTrackingCollaborators } from "./cast-tracking-provider.js";
 import { castScopeSchema, castBackfillRequestSchema } from "../../../packages/contracts/src/index.js";
 import { CampaignCastError, type CastBackfillApplication } from "../../../packages/application/src/campaign-cast/index.js";
 import { createCastBackfillRepository } from "../../../packages/database/src/campaign-cast-backfill-repository.js";
@@ -12,11 +12,11 @@ import { resolveCharacterTracking } from "../../../packages/contracts/src/campai
 
 export function createApiCastBackfillApplication(pool: DatabasePool,
   config: Pick<RuntimeConfig, "castEditingEnabled" | "castDiscoveryEnabled" | "castBackfillEnabled" | "castAutoMatchEnabled" | "castContextEnabled">,
-  providers?: Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "prepareCastDiscoveryExecution" | "resolveCastTrackingExecution">): CastBackfillApplication {
+  providers?: Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | keyof CastTrackingCollaborators>): CastBackfillApplication {
   const enabled = () => config.castEditingEnabled === true && config.castDiscoveryEnabled === true && config.castBackfillEnabled === true;
   const repository = createCastBackfillRepository(pool, enabled);
   const automatic = createCastAutoScanRepository(pool, enabled, enabled);
-  /** `providerProfileId`: the profile this scan names. Absent: the campaign's tracking provider, else its story text provider. */
+  /** `providerProfileId`: the profile this scan names. Absent: the campaign's tracking provider, else the default order. */
   async function prepare(rawScope: Parameters<CastBackfillApplication["preview"]>[0], providerProfileId?: string) {
     const scope = castScopeSchema.parse(rawScope);
     if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
@@ -31,13 +31,8 @@ export function createApiCastBackfillApplication(pool: DatabasePool,
     if (providerProfileId && !(await pool.query("SELECT 1 FROM provider_profiles WHERE id=$1 AND owner_user_id=$2 AND provider_role='text' AND enabled",
       [providerProfileId, scope.ownerUserId])).rowCount) throw new CampaignCastError("cast_invalid_request");
     try {
-      let execution = await providers.resolveCastTrackingExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
-        ...(providerProfileId ? { providerProfileId } : {}) }) ?? null;
-      if (!execution) {
-        if (providerProfileId) throw new Error("Provider unavailable");
-        execution = await resolveInheritedTrackingExecution(providers, scope.ownerUserId, campaign.text_provider_profile_id);
-      }
-      return await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution, modelCheck: "recheck" });
+      return await prepareCastTracking(providers, { ...scope, ...(providerProfileId ? { providerProfileId } : {}), modelCheck: "recheck",
+        story: () => resolveInheritedTrackingExecution(providers, scope.ownerUserId, campaign.text_provider_profile_id) });
     } catch (error) {
       const unavailable = castTrackingUnavailable(error);
       logger.warn({ event: "cast_scan_unavailable", campaignId: scope.campaignId, ...castTrackingLogFields(unavailable) });

@@ -159,15 +159,58 @@ integration("campaign character settings", () => {
         const restored = async (campaignId: string) => (await destination.query("SELECT character_tracking_provider_profile_id AS id FROM campaigns WHERE id=$1", [campaignId])).rows[0].id;
         expect(await restored(kept.scope.campaignId)).toBe(id);
         expect(await restored(lost.scope.campaignId)).toBeNull();
+        // The story model tracks then, and not an Auxiliary model that the campaign did not choose.
+        expect(await trackingChoice(lost.scope.campaignId, destination)).toEqual(["story", null]);
         expect(await restored(plain.scope.campaignId)).toBeNull();
       });
     }, 60_000);
-    it("returns to the story provider when the profile is deleted", async () => {
-      const { scope } = await fixture(), id = await profile();
-      await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: id });
+    it("returns to the story provider, and not to the default, when the profile is deleted", async () => {
+      const { scope } = await fixture(), onDefault = await fixture(), id = await profile();
+      await updateCampaign(pool, scope.campaignId, { characterTrackingProviderChoice: id });
       await withTransaction(pool, client => createPostgresProviderRepositories(client).profiles.deleteProfile({ ownerUserId, providerProfileId: id }));
-      expect(await trackingProvider(scope.campaignId)).toBeNull();
+      expect(await trackingChoice(scope.campaignId)).toEqual(["story", null]); expect(await trackingChoice(onDefault.scope.campaignId)).toEqual(["default", null]);
     });
+    const trackingChoice = async (campaignId: string, database = pool) => Object.values((await database.query("SELECT character_tracking_provider_choice,character_tracking_provider_profile_id FROM campaigns WHERE id=$1", [campaignId])).rows[0]);
+    it("starts on the default, and stores the default, the story provider or a profile", async () => {
+      const { scope } = await fixture(), id = await profile();
+      const listed = async () => { const item = (await listCampaigns(pool)).find(candidate => candidate.id === scope.campaignId)!; return [item.characterTrackingProviderChoice, item.characterTrackingProviderProfileId]; };
+      expect(await trackingChoice(scope.campaignId)).toEqual(["default", null]); expect(await listed()).toEqual(["default", null]);
+      for (const [choice, columns, seen] of [[id, ["story", id], [id, id]], ["default", ["default", null], ["default", null]], ["story", ["story", null], ["story", null]], [id, ["story", id], [id, id]]] as const) {
+        await updateCampaign(pool, scope.campaignId, { characterTrackingProviderChoice: choice }); await updateCampaign(pool, scope.campaignId, { title: "Unrelated change" });
+        expect(await trackingChoice(scope.campaignId)).toEqual(columns); expect(await listed()).toEqual(seen);
+      }
+      for (const refused of [await profile("auxiliary"), await profile("image"), await profile("text", false), randomUUID()]) {
+        await expect(updateCampaign(pool, scope.campaignId, { characterTrackingProviderChoice: refused })).rejects.toThrow();
+        expect(await trackingChoice(scope.campaignId)).toEqual(["story", id]);
+      }
+    });
+    it("takes the story provider of an older client for what it says", async () => {
+      const { scope } = await fixture(), id = await profile();
+      for (const [value, columns] of [[id, ["story", id]], [null, ["story", null]]] as const) {
+        await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: value });
+        expect(await trackingChoice(scope.campaignId)).toEqual(columns);
+      }
+    });
+    it("branch and transfer copy the choice, a Campaign Archive does not, and a System Archive carries only the story provider", async () => {
+      const [story, onDefault, named] = [await fixture(), await fixture(), await fixture()], id = await profile();
+      await updateCampaign(pool, story.scope.campaignId, { characterTrackingProviderChoice: "story" }); await updateCampaign(pool, named.scope.campaignId, { characterTrackingProviderChoice: id });
+      for (const [item, columns] of [[story, ["story", null]], [onDefault, ["default", null]], [named, ["story", id]]] as const) {
+        expect(await trackingChoice((await branchCampaign(pool, item.scope.campaignId, { targetTurnNumber: 0, title: "Tracking choice branch" })).id)).toEqual(columns);
+        expect(await trackingChoice((await transferElsewhere(item.scope.campaignId)).targetCampaignId)).toEqual(columns);
+      }
+      const { payload, restore } = await archive(SET, campaignId => updateCampaign(pool, campaignId, { characterTrackingProviderChoice: "story" }).then(() => undefined));
+      expect(JSON.stringify(payload)).not.toMatch(/trackingProvider/iu);
+      expect(await trackingChoice((await restore(payload)).campaignId!)).toEqual(["default", null]);
+      const records = await systemRecords();
+      const settings = (item: typeof story) => (records.find(record => record.domain === "campaigns" && record.sourceId === item.scope.campaignId)!.record as { characterSettings?: Record<string, unknown> }).characterSettings;
+      expect(settings(story)).toMatchObject({ characterTrackingProviderChoice: "story" });
+      // The records of the other campaigns are those of an archive from before the choice existed.
+      expect(settings(onDefault) ?? {}).not.toHaveProperty("characterTrackingProviderChoice"); expect(settings(named)).toMatchObject({ characterTrackingProviderProfileId: id }); expect(settings(named)).not.toHaveProperty("characterTrackingProviderChoice");
+      await restoredElsewhere(records, async destination => {
+        expect(await trackingChoice(story.scope.campaignId, destination)).toEqual(["story", null]); expect(await trackingChoice(onDefault.scope.campaignId, destination)).toEqual(["default", null]);
+        expect(await trackingChoice(named.scope.campaignId, destination)).toEqual(["story", id]);
+      });
+    }, 60_000);
   });
   describe("Auxiliary model", () => {
     const stored = async (campaignId: string, database = pool) => Object.values((await database.query("SELECT auxiliary_model_choice,auxiliary_provider_profile_id FROM campaigns WHERE id=$1", [campaignId])).rows[0]);

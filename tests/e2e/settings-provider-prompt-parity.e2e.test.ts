@@ -398,14 +398,14 @@ test("an Auxiliary model has the settings of a text model and says what it does"
   const note = page.locator("#providerRoleNote");
   await chooseOption(page.locator("#providerType"), "openai_compatible");
   await chooseOption(page.locator("#providerRole"), "auxiliary");
-  await expect(note).toContainText("Flesh out for story characters, Suggest characters for a scene, Write picture prompts, Generate and refine a world character, Organize with AI, and Suggest a cast.");
+  await expect(note).toContainText("Flesh out for story characters, Suggest characters for a scene, Write picture prompts, Generate and refine a world character, Organize with AI, Suggest a cast, and Character tracking.");
   await expect(note).toContainText("all campaigns, also those with a story model of their own");
   await expect(note).toContainText("does all of it when no Auxiliary model is set");
   await page.locator("#providerAdvancedSettings > summary").click();
   await expect(page.locator("#providerResponseFormatPolicy")).toBeVisible();
   await expect(page.locator("#providerChatOverrides")).toBeVisible();
-  // Character tracking uses text profiles only.
-  await expect(page.locator("#providerTrackingConcurrency")).toBeHidden();
+  // It tracks characters by default, so it can have a limit of its own.
+  await expect(page.locator("#providerTrackingConcurrency")).toBeVisible();
   await expect(page.locator("#providerImageSettings")).toBeHidden();
   await captureEvidence(page, {path:`${folder}/auxiliary-provider.png`});
   await page.locator("#providerName input").fill("Fixture auxiliary");

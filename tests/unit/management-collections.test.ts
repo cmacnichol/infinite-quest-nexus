@@ -33,6 +33,7 @@ const campaign = (
   textProviderProfileId: null,
   imageProviderProfileId: null,
   characterTrackingProviderProfileId: null,
+  characterTrackingProviderChoice: "default",
   auxiliaryModelChoice: "default",
   worldVersionNumber: 1,
   latestWorldVersionNumber: 1,
