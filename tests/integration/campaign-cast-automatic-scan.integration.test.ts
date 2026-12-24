@@ -62,9 +62,9 @@ describe("earlier turns are read without the player", () => {
   });
   afterAll(async () => { await new Promise<void>(done => server.close(() => done())); await pool?.end(); });
 
-  async function provider(providerRole: "text" | "auxiliary", defaultModel: string, configuration = {}) {
+  async function provider(providerRole: "text" | "auxiliary", defaultModel: string, configuration = {}, contextWindowTokens = 32768) {
     const profile = await createProvider(pool, { name: `${providerRole} ${randomUUID()}`, providerType: "openai_compatible", providerRole, baseUrl, defaultModel,
-      contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0, enabled: true, apiKey: "synthetic-key", configuration: { textResponseFormatPolicy: "required", ...configuration } }, SECRET);
+      contextWindowTokens, maxOutputTokens: 2048, temperature: 0, enabled: true, apiKey: "synthetic-key", configuration: { textResponseFormatPolicy: "required", ...configuration } }, SECRET);
     profileIds.push(profile.id);
     return profile;
   }
@@ -410,6 +410,26 @@ describe("earlier turns are read without the player", () => {
       expect(await sent(early.scope)).toEqual([[1, MODEL]]); expect(await sent(scope)).toEqual([[1, AUXILIARY], [2, MODEL]]);
       expect((await jobs(early.scope)).map(job => [job.profile, job.fallback])).toEqual([[early.profileId, null]]);
       expect((await jobs(scope)).map(job => [job.profile, job.fallback])).toEqual([[auxiliary.id, profileId], [profileId, null]]);
+    });
+
+    it("sends a turn that is too large for the Auxiliary model to the story model only", async () => {
+      await provider("auxiliary", AUXILIARY, {}, 6144);
+      const { scope, profileId } = await campaign(0), warn = vi.spyOn(logger, "warn");
+      await acceptTurn(scope, profileId, `\n\n${"The road went on and on. ".repeat(450)}`); await acceptTurn(scope, profileId);
+      requests = [];
+      try { await drain(scope); expect(warn.mock.calls.map(([fields]) => fields)).toContainEqual(expect.objectContaining({ event: "auxiliary_model_fallback", reason: "too_large" })); } finally { warn.mockRestore(); }
+      expect(await sent(scope)).toEqual([[1, MODEL], [2, AUXILIARY]]); expect(await names(scope)).toEqual(["Person1", "Person2"]);
+    });
+
+    it.each(["turned off", "deleted"])("reads a queued turn with its story model when the Auxiliary profile was %s", async (change) => {
+      const auxiliary = await provider("auxiliary", AUXILIARY), { scope, profileId } = await campaign(0);
+      await acceptTurn(scope, profileId);
+      requests = [];
+      if (change === "deleted") { await pool.query("DELETE FROM text_model_checks WHERE provider_profile_id=$1", [auxiliary.id]); await pool.query("DELETE FROM provider_profiles WHERE id=$1", [auxiliary.id]); }
+      else await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=$1", [auxiliary.id]);
+      await drain(scope);
+      expect(asked()).toEqual({ Person1: [MODEL] }); expect(await names(scope)).toEqual(["Person1"]);
+      expect(await jobs(scope)).toEqual([{ status: "complete", profile: profileId, fallback: null, source: null }]);
     });
 
     it("stays with the story model for work that began without an Auxiliary model, also for a later part, after a restart and in the rest of a scan", async () => {
