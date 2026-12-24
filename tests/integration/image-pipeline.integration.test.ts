@@ -3409,6 +3409,10 @@ integration("independent illustration pipeline", () => {
       expect(await storedRoute()).toEqual(frozenSnapshot);
     }
     await executeOrigin((await madeAgain())[0]!.prompt_job_id!, "native-changed-route-worker");
+    // The worker takes the oldest job, whoever queued it. The other tests of this file have to find their own.
+    for (const table of ["illustration_prompt_jobs", "illustration_resolution_jobs"]) {
+      await pool.query(`UPDATE ${table} SET status='cancelled' WHERE campaign_id=$1 AND status IN ('queued','recoverable')`, [imported.campaignId]);
+    }
   });
 
   it("rejects an exact child copy when the streaming parent marker is malformed", async () => {
