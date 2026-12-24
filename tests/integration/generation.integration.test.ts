@@ -3426,12 +3426,12 @@ integration("small checks of a turn on the Auxiliary model", () => {
     created.push(id); return id;
   }
   /** A queued Game turn with a pending event, a stat and two triggers, so that every check of a Game turn runs. */
-  async function queued({ scene = false, native = false, storyteller = false } = {}) {
+  async function queued({ scene = false, native = false, storyteller = false, choice = "default" } = {}) {
     const fixture = JSON.parse(await readFile(resolve(repositoryRoot, "tests/fixtures/legacy-story.json"), "utf8"));
     fixture.world.title = `Auxiliary checks ${crypto.randomUUID()}`; if (storyteller) fixture.settings.turnControlStyle = "flexible_scene";
     const { campaignId } = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "checks.story", story: fixture }));
     await pool.query("UPDATE campaign_story_memory_enrollments SET review_mode='off' WHERE campaign_id=$1", [campaignId]);
-    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [campaignId, storyId]);
+    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2,auxiliary_model_choice=CASE WHEN $3 IN ('default','story') THEN $3 ELSE 'profile' END,auxiliary_provider_profile_id=CASE WHEN $3 IN ('default','story') THEN NULL ELSE $3::uuid END WHERE id=$1", [campaignId, storyId, choice]);
     const trigger = (id: string, timing: string) => ({ id, label: id, timing, condition: "The lantern goes out", effect: "The hall is dark.", addTextAfter: false, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null });
     await syncPlayerCampaignConfig(pool, campaignId, { expectedTurnNumber: 2, useRpgStats: true, suppressEventTriggers: false, rpgStats: [{ id: "test_stat", name: "Test Stat", value: 60, note: "" }],
       eventTriggers: scene ? [] : [trigger("before-lantern", "before"), trigger("after-lantern", "after")] as never,
@@ -3502,6 +3502,21 @@ integration("small checks of a turn on the Auxiliary model", () => {
     expect(calls()).toEqual(everyCheck.map((call) => call.replace("auxiliary", "story"))); expect((await readAcceptedStoryContext(pool, ownerUserId, without.campaignId))?.checks).toEqual([]);
     const [before, after] = [sent.find(({ check }) => check === "triggers before")!, sent.find(({ check }) => check === "triggers after")!];
     expect(after.input.authoritative_fiction_context).toEqual(before.input.authoritative_fiction_context); expect(after.input.generated_narration).toBe("A bell rings and Location Gamma opens.");
+  });
+
+  it("follows the choice of the campaign: its story model for every check, or a profile of its own", async () => {
+    const [, own] = [await profile("auxiliary"), await profile("auxiliary")];
+    const story = await queued({ choice: "story" });
+    expect((await story.saved()).data).not.toHaveProperty("auxiliaryTextExecution");
+    await work();
+    expect(await story.saved()).toMatchObject({ status: "completed" }); expect(calls()).toEqual(everyCheck.map((call) => call.replace("auxiliary", "story")));
+    const named = await queued({ choice: own }); sent.length = 0;
+    expect((await named.saved()).data.auxiliaryTextExecution).toMatchObject({ source: "campaign_auxiliary", providerProfileId: own });
+    // The turn has its model. A new choice is for the next one.
+    await pool.query("UPDATE campaigns SET auxiliary_model_choice='story',auxiliary_provider_profile_id=NULL WHERE id=$1", [named.campaignId]);
+    await work();
+    expect(await named.saved()).toMatchObject({ status: "completed" }); expect(calls()).toEqual(everyCheck);
+    expect(new Set((await costs(named.campaignId)).filter(({ operation }) => operation !== "story_generation").map(({ profile: id }) => id))).toEqual(new Set([own]));
   });
 
   it("continues with the saved model after a worker stops between the two models", async () => {
