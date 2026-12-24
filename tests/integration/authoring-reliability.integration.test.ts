@@ -19,7 +19,7 @@ import { sectionRefineRequest } from "../../packages/client-core/src/characters/
 import { apiErrorEnvelopeSchema } from "../../packages/contracts/src/http.js";
 import { authoringSubmitSchema } from "../../packages/contracts/src/authoring.js";
 import { logger } from "../../packages/logger/src/index.js";
-import { parseAuthoringFailure, unverifiedModelText } from "../../apps/web-next/src/authoring-errors.js";
+import { parseAuthoringFailure, stoppedJobText } from "../../apps/web-next/src/authoring-errors.js";
 import fixture from "../fixtures/authoring/reliability.json" with { type: "json" };
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -285,7 +285,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       expect(await run()).toBe(false);
       const stopped = await read();
       expect(stopped).toMatchObject({ status: "recoverable", stages: [{ status: "recoverable", attemptCount: 1, failure: { stage, retryable: true, issues: [{ code: "model_unverified" }] } }] });
-      expect(unverifiedModelText(stopped)).toContain("Structured output");
+      expect(stoppedJobText(stopped)).toContain("Structured output");
       // An API or a page from before this reason refuses the whole list of proposals for one code that it does not know.
       expect(stopped.stages[0]!.failure!.code).toBe("authoring_provider_unavailable");
       expect((await api.list(scope)).jobs.find((job) => job.id === id)).toMatchObject({ status: "recoverable" });
@@ -295,7 +295,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
 
       // Retry alone does not help. After the change it does.
       await api.retry(scope, id, stopped.stages[0]!.id, stopped.revision);
-      expect(unverifiedModelText(await read())).toBeNull();
+      expect(stoppedJobText(await read())).toBeNull();
       await run();
       const again = await read(), current = again.stages.find((entry) => entry.generation === 2)!;
       expect(current).toMatchObject({ status: "recoverable", failure: { issues: [{ code: "model_unverified" }] } });
@@ -307,7 +307,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       expect(await run()).toBe(true);
       const resumed = await read();
       expect(resumed.stages.find((entry) => entry.generation === 3)).toMatchObject({ status: "validated" });
-      expect(unverifiedModelText(resumed)).toBeNull();
+      expect(stoppedJobText(resumed)).toBeNull();
       // A story import plans its parts before it asks the model.
       expect(requests).toMatchObject(kind === "story_source" ? [] : [{ response_format: { type: "json_object" } }]);
       await api.cancel(scope, id, resumed.revision);

@@ -6,12 +6,65 @@ export function parseAuthoringFailure(value: unknown): AuthoringFailure | null {
   return parsed.success ? projectAuthoringFailure(parsed.data) : null;
 }
 
-/** What to change before Retry can help a saved job whose profile requires a verified model. Null when it does not wait for that. */
-export function unverifiedModelText({ stages }: Pick<AuthoringJobView, "stages">): string | null {
-  const waits = stages.some((stage) => stage.status === "recoverable"
-    && stage.failure?.issues.some((issue) => issue.code === "model_unverified")
+/** The steps of a saved job that stopped. Only the newest generation counts: failed older ones stay stored after a retry. */
+export function stoppedStages({ stages }: Pick<AuthoringJobView, "stages">): AuthoringJobView["stages"] {
+  return stages.filter((stage) => (stage.status === "recoverable" || stage.status === "failed")
     && !stages.some((other) => other.key === stage.key && other.generation > stage.generation));
-  return waits ? `${authoringIssueMessage("", "model_unverified")} Then choose Retry.` : null;
+}
+
+type StopText = { reason: string; /** While the job offers Retry. */ retry?: string; /** When the job has ended. */ renew?: string };
+
+const PROVIDER_CHECK = {
+  // A job keeps to the profile that it started with, so Retry cannot use a changed one.
+  retry: "Check it in Settings, then choose Retry. After a change to its profile, start a new proposal instead.",
+  renew: "Check it in Settings, then start a new proposal."
+};
+const SHORTER_REQUEST = "Start a new proposal with a shorter text, or with a text model that has a larger context window.";
+
+/** The other codes are answers to requests. No step stores them. */
+const STOP_TEXTS: Partial<Record<AuthoringFailure["code"], StopText>> = {
+  authoring_provider_unavailable: { reason: "The text provider was not available, or its profile was changed.", ...PROVIDER_CHECK },
+  authoring_provider_timeout: { reason: "The text provider took too long to answer." },
+  authoring_provider_rejected: { reason: "The text provider refused the request.", ...PROVIDER_CHECK },
+  authoring_output_limit: {
+    reason: "The answer of the text model was too long.",
+    retry: "Choose Retry, or raise Maximum output in the provider profile and start a new proposal."
+  },
+  authoring_context_exceeded: { reason: "The request was too long for the text provider.", retry: SHORTER_REQUEST, renew: SHORTER_REQUEST },
+  authoring_retry_exhausted: { reason: "This step was started several times and gave no result." },
+  source_requires_larger_context: { reason: "The story needs more parts than one import can have.", retry: SHORTER_REQUEST, renew: SHORTER_REQUEST },
+  source_evidence_invalid: { reason: "This import was started by another version of the application.", retry: "Start a new proposal." },
+  source_review_conflict: { reason: "The saved fact selections are no longer valid.", retry: "Start a new proposal." }
+};
+
+/**
+ * The code alone decides the text. `retryable` does not say whether Retry can help, because native text plans store a timeout
+ * as not retryable. `stage` can name the wrong work: a story import that used up its tries is stored as a character.
+ */
+function stopText(stored: AuthoringFailure, ended: boolean): string {
+  const failure = projectAuthoringFailure(stored), issue = failure.issues[0];
+  const { reason, retry = "Choose Retry to try again.", renew = "Start a new proposal." }: StopText =
+    failure.issues.some(({ code }) => code === "model_unverified")
+      ? { reason: authoringIssueMessage("", "model_unverified"), retry: "Then choose Retry.", renew: "Then start a new proposal." }
+      : failure.code === "invalid_authoring_output" && issue
+        ? { reason: `The answer of the text model could not be used. ${issue.message}` }
+        : STOP_TEXTS[failure.code] ?? { reason: "This step did not finish." };
+  return `${reason} ${ended ? renew : retry}`;
+}
+
+/** Why a saved job stopped, and what can help. Null while no step waits for the player. */
+export function stoppedJobText(job: Pick<AuthoringJobView, "status" | "stages">): string | null {
+  // A job that was cancelled or applied keeps its failed steps, but nobody waits for them any more.
+  if (["cancelled", "applied", "expired"].includes(job.status)) return null;
+  const steps = new Map<string, string[]>();
+  for (const { key, failure } of stoppedStages(job)) {
+    if (!failure) continue;
+    const text = stopText(failure, job.status === "failed");
+    steps.set(text, [...steps.get(text) ?? [], key]);
+  }
+  if (!steps.size) return null;
+  // Several steps can stop for different reasons. Each reason then names its steps as their Retry buttons do.
+  return steps.size === 1 ? [...steps.keys()][0]! : [...steps].map(([text, keys]) => `${keys.join(", ")}: ${text}`).join(" ");
 }
 
 export function authoringFailureText(failure: AuthoringFailure): string {

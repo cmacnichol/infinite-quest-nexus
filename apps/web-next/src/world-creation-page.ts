@@ -16,7 +16,7 @@ import {
   type WorldGenerationPreviewResponse,
   type WorldGenerationProgressResponse
 } from "./world-creation-api";
-import { authoringFailureText, unverifiedModelText } from "./authoring-errors";
+import { authoringFailureText, stoppedJobText, stoppedStages } from "./authoring-errors";
 import {
   addCreationCollectionItem,
   appendCreationCharacter,
@@ -412,17 +412,17 @@ export function mountWorldCreationPage(
     authoringResume.querySelectorAll<HTMLElement>('[data-action="select-authoring-job"]').forEach((choice) => {
       if (choice.dataset.jobId === snapshot.jobId) choice.textContent = `${snapshot.jobId} · ${snapshot.job.status.replaceAll("_", " ")}`;
     });
-    const unverified = unverifiedModelText(snapshot.job);
+    const reason = stoppedJobText(snapshot.job);
     const status = snapshot.unavailable ? "This proposal is unavailable or expired. Your local draft is preserved." : snapshot.saveState === "conflict"
       ? "A proposal changed in another tab. Reload or compare before saving."
-      : `Proposal ${snapshot.jobId} is ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}.${unverified ? ` ${unverified}` : ""}`;
+      : `Proposal ${snapshot.jobId} is ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}.${reason ? ` ${reason}` : ""}`;
     // The same text is not written again: it would be read aloud at every poll.
     if (authoringResumeStatus.textContent !== status) authoringResumeStatus.textContent = status;
     const terminal = snapshot.unavailable || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status);
     adoptResult.hidden = terminal || (!snapshot.pendingGeneratedResult && !authoringSession?.currentCandidate());
     compareResult.hidden = terminal || (!snapshot.pendingGeneratedResult && snapshot.saveState !== "conflict");
     reloadReview.hidden = terminal || snapshot.saveState !== "conflict";
-    authoringStageActions.replaceChildren(...snapshot.job.stages.filter((stage) => !terminal && (stage.status === "recoverable" || stage.status === "failed") && !snapshot.job.stages.some(other => other.key === stage.key && other.generation > stage.generation)).map((stage) => {
+    authoringStageActions.replaceChildren(...(terminal ? [] : stoppedStages(snapshot.job)).map((stage) => {
       const retry = button("retry-authoring-stage", `Retry ${stage.key}`);
       retry.dataset.stageId = stage.id;
       retry.disabled = snapshot.commandPending;

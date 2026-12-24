@@ -860,18 +860,21 @@ describe("durable character recovery", () => {
     } finally { mounted.dispose(); }
   });
 
-  it("tells why a saved character stopped, beside its Retry button", async () => {
+  it.each([
+    ["a model that is not verified", "recoverable", { code: "authoring_provider_unavailable", issues: [{ path: "generatedCharacter", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }] }, /^Proposal character-job: recoverable .*not verified.*Structured output/u],
+    ["an answer that could not be used", "recoverable", { code: "invalid_authoring_output", issues: [{ path: "generatedCharacter", code: "invalid_json", message: authoringIssueMessage("", "invalid_json") }] }, /^Proposal character-job: recoverable .*\. The answer of the text model could not be used\. .*malformed\. Choose Retry to try again\.$/u],
+    ["a proposal that ended", "failed", { code: "authoring_provider_rejected", retryable: false }, /^Proposal character-job: failed .*\. The text provider refused the request\. .*start a new proposal\.$/u]
+  ])("tells why a saved character stopped, beside its Retry button: %s", async (_name, status, failure, expected) => {
     const { root, document } = fixture(); const active = session();
     active.origin = "world-creation"; active.parentRoute = "/app/worlds/new"; active.expectedWorldRevision = null;
-    const failure = { code: "authoring_provider_unavailable", stage: "character", retryable: true, issues: [{ path: "generatedCharacter", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }] };
     const { result: _result, ...stopped } = durableJob();
     const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(active), navigate: vi.fn(), resumeJobId: "character-job", authoringJobsApi: {
       loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }),
-      loadAuthoringJob: async () => ({ ...stopped, status: "recoverable", stages: [{ id: "failed", key: "character:hero", generation: 1, status: "recoverable", attemptCount: 1, failure }] })
+      loadAuthoringJob: async () => ({ ...stopped, status, stages: [{ id: "stopped", key: "character:hero", generation: 1, status, attemptCount: 1, failure: { stage: "character", retryable: true, issues: [], ...failure } }] })
     } as never });
     try {
-      await vi.waitFor(() => expect(root.textContent).toContain("Retry character:hero"));
-      expect(document.querySelector("[data-authoring-status]")?.textContent).toMatch(/^Proposal character-job: recoverable .*not verified.*Structured output/u);
+      await vi.waitFor(() => expect(document.querySelector("[data-authoring-status]")?.textContent).toMatch(expected));
+      expect([...document.querySelectorAll('[data-action="retry-character-job"]')].map((retry) => retry.textContent)).toEqual(status === "failed" ? [] : ["Retry character:hero"]);
     } finally { mounted.dispose(); }
   });
 
