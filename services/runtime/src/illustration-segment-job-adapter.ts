@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { captureSegmentActivity } from "../../../packages/database/src/illustration-activity.js";
 import type {
   IllustrationBackfillRequest,
@@ -22,6 +23,7 @@ import {
   directIllustrationCast,
   directIllustrationPrompt,
   illustrationCastList,
+  illustrationDescribedPeople,
   illustrationPromptStyle,
   isIllustrationSegmentEligible,
   resolveIllustrationScene,
@@ -1249,6 +1251,8 @@ export async function listCampaignIllustrationSegments(pool: DatabasePool, campa
                 'url', '/api/v1/assets/' || assets.asset_id::text,
                 'variantIndex', assets.variant_index,
                 'prompt', COALESCE(asset_jobs.prompt, segments.resolved_prompt, segments.direct_prompt),
+                'describesPeople', COALESCE((asset_jobs.provider_request_metadata->>'describesPeople')::boolean, false),
+                'describedPeople', asset_jobs.provider_request_metadata->'describedPeople',
                 'providerType', asset_jobs.provider_type,
                 'model', asset_jobs.requested_model,
                 'createdAt', assets.created_at,
@@ -1304,6 +1308,107 @@ function segmentVisualReference(segment: SegmentRow): string {
   return readIllustrationCast(segment.illustration_cast) ? "" : stripMechanicsLeakage(segment.character_visual_reference).text;
 }
 
+/** A passage of the current accepted turn. Only its pictures can be changed one by one. */
+async function lockCurrentTurnSegment(client: DatabaseClient, ownerUserId: string, segmentId: string) {
+  const result = await client.query<SegmentRow & { turn_id: string; ordinal: number; images_per_segment: 1 | 2 }>(
+    `SELECT segments.id, segments.owner_user_id, segments.campaign_id, segments.turn_id,
+            segments.generation_job_id, segments.ordinal,
+            segments.illustration_set_id, segments.source_text, segments.direct_prompt,
+            segments.resolved_prompt, segments.illustration_cast, sets.images_per_segment, sets.character_visual_reference
+       FROM turn_illustration_segments segments
+       JOIN turn_illustration_sets sets
+         ON sets.id = segments.illustration_set_id AND sets.owner_user_id = segments.owner_user_id
+       JOIN turns ON turns.id = segments.turn_id AND turns.owner_user_id = segments.owner_user_id
+       JOIN campaigns ON campaigns.id = segments.campaign_id AND campaigns.owner_user_id = segments.owner_user_id
+      WHERE segments.id = $1 AND segments.owner_user_id = $2 AND sets.is_active
+        AND turns.turn_number = campaigns.active_turn_number
+      FOR UPDATE OF segments`,
+    [segmentId, ownerUserId]
+  );
+  const segment = result.rows[0];
+  if (!segment) {
+    throw Object.assign(new Error("Detailed image controls are available only for the current accepted turn."), { statusCode: 409 });
+  }
+  return segment;
+}
+
+/**
+ * Writes the description of one picture again, with the instructions, art style and character details of this moment.
+ * Nothing is stored and no picture is made: the player reads the text first and can change it.
+ */
+export async function describeSegmentIllustration(
+  pool: DatabasePool,
+  segmentId: string,
+  providers: IllustrationProviderCollaborators,
+  refinementPort: IllustrationPromptRefinementPort,
+  costPort: IllustrationCostPort,
+) {
+  const ownerUserId = await initialOwnerId(pool);
+  // The provider is asked outside of this transaction, because an answer can take minutes.
+  const { segment, config, castSource, before, reference } = await withTransaction(pool, async (client) => {
+    const current = await lockCurrentTurnSegment(client, ownerUserId, segmentId);
+    const scope = { ownerUserId, campaignId: current.campaign_id }, position = { turnId: current.turn_id };
+    const people = await readIllustrationCastSource(client, scope, position);
+    return {
+      segment: current,
+      config: await loadConfig(client, ownerUserId, current.campaign_id),
+      castSource: people,
+      before: await previousPassage(client, ownerUserId, current.illustration_set_id, current.ordinal),
+      reference: people ? "" : await readTurnVisualReference(client, scope, position)
+    };
+  });
+  const prompts = await illustrationPrompts(providers, ownerUserId, segment.campaign_id);
+  const { cast, directCast, directPrompt } = describePassage(
+    castSource, stripMechanicsLeakage(segment.source_text).text, before, promptContent(prompts, "illustration_direct")
+  );
+  const described = (scene: string, shown: IllustrationCast | null | undefined) => ({
+    segmentId,
+    prompt: composeIllustrationProviderPrompt(
+      scene, reference, promptContent(prompts, "illustration_character_reference"), { artStyle: config.art_style }
+    ),
+    // A text without any looks still needs the reference that was saved with the passage.
+    describesPeople: cast !== null || reference !== "",
+    ...(shown ? { describedPeople: illustrationDescribedPeople(shown) } : {})
+  });
+  const selected = config.segment_prompt_mode === "ai_refined"
+    ? await directProvider(providers, ownerUserId, "text", config.campaign_text_provider_id) : null;
+  if (!selected) return described(directPrompt, directCast);
+
+  const instruction = promptContent(prompts, "illustration_refinement");
+  try {
+    const frozen = await prepareIllustrationTextExecution(ownerUserId, segment.campaign_id, config, instruction, providers);
+    if (frozen?.state === "unavailable") {
+      throw Object.assign(new Error("The selected illustration text route could not be prepared."), { code: frozen.errorCode });
+    }
+    const textProvider = frozenTextProvider(frozen) ?? { providerProfileId: selected.providerProfileId, model: selected.model };
+    const result = await refinementPort.refinePrompt({
+      ownerUserId,
+      campaignId: segment.campaign_id,
+      turnId: segment.turn_id,
+      segmentId,
+      requestScopeId: randomUUID(),
+      ...textProvider,
+      systemPrompt: instruction,
+      fictionText: segment.source_text,
+      storyContext: await loadBriefIllustrationStoryContext(pool, segment, reference, cast !== null),
+      ...(cast ? { castList: illustrationCastList(cast) } : {}),
+      ...refinementTextExecution(frozen)
+    });
+    await withTransaction(pool, (client) => recordRefinementCost(client, costPort, {
+      ownerUserId, campaignId: segment.campaign_id, turnId: segment.turn_id, ...textProvider
+    }, result.metadata));
+    const resolved = refinedScene(cast, result, instruction);
+    return described(resolved?.scene ?? result.prompt, resolved?.cast);
+  } catch (error) {
+    logProviderTransportError(error, {
+      campaignId: segment.campaign_id,
+      providerProfileId: selected.providerProfileId,
+      storyOperation: "illustration_prompt_refinement"
+    });
+    throw Object.assign(new Error("The description of this picture could not be written again."), { statusCode: 502, cause: error });
+  }
+}
+
 export async function regenerateSegmentIllustration(
   pool: DatabasePool,
   segmentId: string,
@@ -1312,25 +1417,7 @@ export async function regenerateSegmentIllustration(
 ) {
   const ownerUserId = await initialOwnerId(pool);
   return withTransaction(pool, async (client) => {
-    const result = await client.query<SegmentRow & { images_per_segment: 1 | 2 }>(
-      `SELECT segments.id, segments.owner_user_id, segments.campaign_id, segments.turn_id,
-              segments.generation_job_id,
-              segments.illustration_set_id, segments.source_text, segments.direct_prompt,
-              segments.resolved_prompt, segments.illustration_cast, sets.images_per_segment, sets.character_visual_reference
-         FROM turn_illustration_segments segments
-         JOIN turn_illustration_sets sets
-           ON sets.id = segments.illustration_set_id AND sets.owner_user_id = segments.owner_user_id
-         JOIN turns ON turns.id = segments.turn_id AND turns.owner_user_id = segments.owner_user_id
-         JOIN campaigns ON campaigns.id = segments.campaign_id AND campaigns.owner_user_id = segments.owner_user_id
-        WHERE segments.id = $1 AND segments.owner_user_id = $2 AND sets.is_active
-          AND turns.turn_number = campaigns.active_turn_number
-        FOR UPDATE OF segments`,
-      [segmentId, ownerUserId]
-    );
-    const segment = result.rows[0];
-    if (!segment) {
-      throw Object.assign(new Error("Detailed image controls are available only for the current accepted turn."), { statusCode: 409 });
-    }
+    const segment = await lockCurrentTurnSegment(client, ownerUserId, segmentId);
     if (request.variantIndex >= segment.images_per_segment) {
       throw Object.assign(new Error("That illustration variant is not configured for this segment."), { statusCode: 409 });
     }
@@ -1368,11 +1455,14 @@ export async function regenerateSegmentIllustration(
       targetVariantIndex: request.variantIndex,
       prompt: composeIllustrationProviderPrompt(
         request.prompt,
-        segmentVisualReference(segment),
+        // The saved reference is how the leader looked when the passage was cut.
+        request.describesPeople ? "" : segmentVisualReference(segment),
         providers.promptTools.content(promptSnapshot, "illustration_character_reference"),
         // The editor shows the finished prompt, so a style changed there is meant for this picture.
-        { artStyle: illustrationPromptStyle(request.prompt) ?? config.art_style }
+        { artStyle: illustrationPromptStyle(request.prompt) ?? config.art_style, keepReference: request.describesPeople === true }
       ),
+      describesPeople: request.describesPeople === true,
+      describedPeople: request.describedPeople,
       config: { ...imageConfig(config, imageProvider.providerProfileId, imageProvider.model), imagesPerSegment: 1 }
     });
     if (!job) throw Object.assign(new Error("The edited illustration prompt could not be queued."), { statusCode: 409 });
@@ -1636,6 +1726,57 @@ async function loadEnabledConfig(client: DatabaseClient | DatabasePool, ownerUse
   }
 }
 
+/** The frozen route of a prompt request, as the refinement port takes it. */
+function refinementTextExecution(frozen: IllustrationTextExecutionSnapshot | null | undefined) {
+  if (frozen?.state !== "prepared") return {};
+  return {
+    textExecutionPlan: frozen.plan,
+    ...(frozen.version === 3 ? { textExecutionContract: {
+      providerType: frozen.providerType,
+      requestConfiguration: frozen.requestConfiguration,
+      routeBasis: frozen.routeBasis,
+      frozenResponseContracts: frozen.frozenResponseContracts,
+      trustedOperationPrompt: frozen.trustedOperationPrompt
+    } } : {})
+  };
+}
+
+/** An instruction that does not ask who is in the picture gets no meaning from such a list. */
+function refinedScene(cast: IllustrationCast | null, answer: IllustrationSceneAnswer, instruction: string) {
+  return cast && resolveIllustrationScene(cast, {
+    prompt: answer.prompt, ...(answer.characters && asksForIllustrationCast(instruction) ? { characters: answer.characters } : {})
+  });
+}
+
+/** A prepared request records its own cost with its physical attempt. */
+async function recordRefinementCost(
+  client: DatabaseClient,
+  costPort: IllustrationCostPort,
+  request: Readonly<{ ownerUserId: string; campaignId: string; turnId: string | null; promptJobId?: string; providerProfileId: string; model: string }>,
+  metadata: Readonly<Record<string, unknown>>,
+) {
+  if (typeof metadata.physicalAttemptId === "string") return;
+  const { model, ...scope } = request;
+  const profile = await client.query<{ provider_type: string }>(
+    "SELECT provider_type FROM provider_profiles WHERE id = $1 AND owner_user_id = $2",
+    [request.providerProfileId, request.ownerUserId]
+  );
+  const reported = metadata.reportedCost;
+  await costPort.recordIllustrationCost(client, {
+    ...scope,
+    providerType: profile.rows[0]?.provider_type || "unknown",
+    requestedModel: model,
+    operation: "illustration_prompt_refinement",
+    usage: metadata.usage && typeof metadata.usage === "object" ? metadata.usage as Record<string, unknown> : {},
+    reportedCost: reported && typeof reported === "object"
+      && typeof (reported as { amount?: unknown }).amount === "string"
+      && typeof (reported as { currency?: unknown }).currency === "string"
+      ? reported as { amount: string; currency: string }
+      : null,
+    responseId: String(metadata.responseId || "")
+  });
+}
+
 type PromptClaim = Readonly<{ id: string; owner_user_id: string; campaign_id: string; attempts: number; lease_owner: string }>;
 
 /** False when another worker has the job, or when it was cancelled. */
@@ -1796,24 +1937,11 @@ export async function runIllustrationPromptJob(
         fictionText: segment.source_text,
         storyContext,
         ...(cast ? { castList: illustrationCastList(cast) } : {}),
-        ...(frozen?.state === "prepared" ? {
-          textExecutionPlan: frozen.plan,
-          ...(frozen.version === 3 ? { textExecutionContract: {
-            providerType: frozen.providerType,
-            requestConfiguration: frozen.requestConfiguration,
-            routeBasis: frozen.routeBasis,
-            frozenResponseContracts: frozen.frozenResponseContracts,
-            trustedOperationPrompt: frozen.trustedOperationPrompt
-          } } : {})
-        } : {})
+        ...refinementTextExecution(frozen)
       }));
-    // An instruction that does not ask who is in the picture gets no meaning from such a list.
-    const resolved = cast && resolveIllustrationScene(cast, {
-      prompt: result.prompt, ...(result.characters && asksForIllustrationCast(instruction) ? { characters: result.characters } : {})
-    });
+    const resolved = refinedScene(cast, result, instruction);
     const prompt = resolved?.scene ?? result.prompt;
     const responseId = String(result.metadata.responseId || "");
-    const portMetadata = result.metadata;
     await withTransaction(pool, async (client) => {
       const passage = await lockPassageParent(client, segment);
       if (!await lockPromptClaim(client, claimed)) return;
@@ -1836,31 +1964,10 @@ export async function runIllustrationPromptJob(
         [claimed.id, workerId, responseId]
       );
       if (!completed.rows[0]) throw Object.assign(new Error("Illustration prompt claim expired before completion."), { code: "lease_lost" });
-      const physicalAttemptId = typeof portMetadata?.physicalAttemptId === "string" ? portMetadata.physicalAttemptId : null;
-      if (portMetadata && !physicalAttemptId) {
-        const profile = await client.query<{ provider_type: string }>(
-          "SELECT provider_type FROM provider_profiles WHERE id = $1 AND owner_user_id = $2",
-          [claimed.provider_profile_id, claimed.owner_user_id]
-        );
-        const reported = portMetadata.reportedCost;
-        await costPort.recordIllustrationCost(client, {
-          ownerUserId: claimed.owner_user_id,
-          campaignId: claimed.campaign_id,
-          turnId: passage.turn_id,
-          promptJobId: claimed.id,
-          providerProfileId: claimed.provider_profile_id,
-          providerType: profile.rows[0]?.provider_type || "unknown",
-          requestedModel: claimed.requested_model,
-          operation: "illustration_prompt_refinement",
-          usage: portMetadata.usage && typeof portMetadata.usage === "object" ? portMetadata.usage as Record<string, unknown> : {},
-          reportedCost: reported && typeof reported === "object"
-            && typeof (reported as { amount?: unknown }).amount === "string"
-            && typeof (reported as { currency?: unknown }).currency === "string"
-            ? reported as { amount: string; currency: string }
-            : null,
-          responseId
-        });
-      }
+      await recordRefinementCost(client, costPort, {
+        ownerUserId: claimed.owner_user_id, campaignId: claimed.campaign_id, turnId: passage.turn_id, promptJobId: claimed.id,
+        providerProfileId: claimed.provider_profile_id, model: claimed.requested_model
+      }, result.metadata);
     });
   } catch (error) {
     logProviderTransportError(error, {

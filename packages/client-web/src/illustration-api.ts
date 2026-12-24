@@ -5,16 +5,19 @@ import {
   illustrationSegmentsResponseSchema,
   imageJobResponseSchema,
   imageJobsResponseSchema,
+  segmentDescriptionResponseSchema,
   segmentGenerationResponseSchema,
   segmentImageResponseSchema
 } from "@infinite-quest/contracts";
 import type {
   IllustrationConfigResponse,
+  IllustrationDescribedPerson,
   IllustrationRematchResponse,
   IllustrationResolutionResponse,
   IllustrationSegmentsResponse,
   ImageJobResponse,
   ImageJobsResponse,
+  SegmentDescriptionResponse,
   SegmentGenerationResponse,
   SegmentImageResponse
 } from "@infinite-quest/contracts";
@@ -25,7 +28,9 @@ export interface IllustrationApi {
   segments(campaignId: string, signal?: AbortSignal): Promise<IllustrationSegmentsResponse>;
   imageJobs(campaignId: string, signal?: AbortSignal): Promise<ImageJobsResponse>;
   retryImageJob(jobId: string, signal?: AbortSignal): Promise<ImageJobResponse>;
-  regenerateSegmentImage(segmentId: string, value: { prompt: string; variantIndex: number }, signal?: AbortSignal): Promise<SegmentImageResponse>;
+  /** Writes the description of one picture again. Nothing is stored and no picture is made. */
+  describeSegment(segmentId: string, signal?: AbortSignal): Promise<SegmentDescriptionResponse>;
+  regenerateSegmentImage(segmentId: string, value: { prompt: string; variantIndex: number; describesPeople?: boolean; describedPeople?: readonly IllustrationDescribedPerson[] }, signal?: AbortSignal): Promise<SegmentImageResponse>;
   generateTurnSegments(turnId: string, value: { mode: "missing" | "rebuild"; idempotencyKey: string }, signal?: AbortSignal): Promise<SegmentGenerationResponse>;
   resolution(turnId: string, signal?: AbortSignal): Promise<IllustrationResolutionResponse>;
   rematch(turnId: string, signal?: AbortSignal): Promise<IllustrationRematchResponse>;
@@ -45,6 +50,7 @@ export function createIllustrationApi(http: NexusHttpClient): IllustrationApi {
     segments: (campaignId, signal) => http.request(withSignal({ method: "GET" as const, path: `/campaigns/${segment(campaignId)}/illustration-segments`, responseSchema: illustrationSegmentsResponseSchema }, signal)),
     imageJobs: (campaignId, signal) => http.request(withSignal({ method: "GET" as const, path: `/campaigns/${segment(campaignId)}/image-jobs`, responseSchema: imageJobsResponseSchema }, signal)),
     retryImageJob: (jobId, signal) => http.request(withSignal({ method: "POST" as const, path: `/image-jobs/${segment(jobId)}/retry`, responseSchema: imageJobResponseSchema }, signal)),
+    describeSegment: (segmentId, signal) => http.request(withSignal({ method: "POST" as const, path: `/illustration-segments/${segment(segmentId)}/description`, responseSchema: segmentDescriptionResponseSchema }, signal)),
     regenerateSegmentImage: (segmentId, value, signal) => http.request(withSignal({ method: "POST" as const, path: `/illustration-segments/${segment(segmentId)}/images`, body: { kind: "json" as const, value }, responseSchema: segmentImageResponseSchema }, signal)),
     generateTurnSegments: (turnId, value, signal) => http.request(withSignal({ method: "POST" as const, path: `/turns/${segment(turnId)}/illustration-segments`, body: { kind: "json" as const, value }, responseSchema: segmentGenerationResponseSchema }, signal)),
     resolution: (turnId, signal) => http.request(withSignal({ method: "GET" as const, path: `/turns/${segment(turnId)}/illustration-resolution`, responseSchema: illustrationResolutionResponseSchema }, signal)),

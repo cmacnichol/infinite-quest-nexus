@@ -280,10 +280,19 @@ integration("illustration HTTP route parity", () => {
     ]));
     const segmentId = listSegments.json().segments[0].id as string;
     await pool.query("UPDATE image_jobs SET status = 'failed' WHERE segment_id = $1", [segmentId]);
+    const describe = await app.inject({ method: "POST", url: `/api/v1/illustration-segments/${segmentId}/description` });
+    expect(describe.statusCode).toBe(200);
+    const { describedPeople } = describe.json();
+    expect(describe.json()).toEqual({ segmentId, prompt: expect.stringContaining("lantern bearer"), describesPeople: true,
+      describedPeople: [{ characterId: null, look: expect.stringContaining("Test Character") }] });
+    expect((await app.inject({ method: "POST", url: "/api/v1/illustration-segments/not-an-id/description" })).statusCode).toBe(400);
+    const namedPeople = [{ characterId: null, name: "Somebody else", look: "a lantern bearer" }];
+    expect((await app.inject({ method: "POST", url: `/api/v1/illustration-segments/${segmentId}/images`,
+      payload: { prompt: "A lantern bearer.", variantIndex: 0, describedPeople: namedPeople } })).statusCode).toBe(400);
     const regenerate = await app.inject({
       method: "POST",
       url: `/api/v1/illustration-segments/${segmentId}/images`,
-      payload: { prompt: "A lantern bearer on a moonlit observatory path.", variantIndex: 0 }
+      payload: { prompt: "A lantern bearer on a moonlit observatory path.", variantIndex: 0, describesPeople: true, describedPeople }
     });
     expect(regenerate.statusCode).toBe(202);
     expect(regenerate.json()).toMatchObject({ id: expect.any(String), segmentId, variantIndex: 0, duplicate: false, status: "queued" });
@@ -435,6 +444,7 @@ integration("illustration HTTP route parity", () => {
       expectNotFound("illustration backfill preview", app.inject({ method: "POST", url: `/api/v1/campaigns/${foreignCampaignId}/illustration-backfill/preview`, payload: { mode: "missing" } })),
       expectNotFound("illustration backfill enqueue", app.inject({ method: "POST", url: `/api/v1/campaigns/${foreignCampaignId}/illustration-backfill`, payload: foreignBackfillPayload })),
       expectNotFound("turn segment generation", app.inject({ method: "POST", url: `/api/v1/turns/${foreignTurnId}/illustration-segments`, payload: { mode: "missing" } })),
+      expectNotFound("segment description", app.inject({ method: "POST", url: `/api/v1/illustration-segments/${foreignSegmentId}/description` })),
       expectNotFound("segment image regeneration", app.inject({ method: "POST", url: `/api/v1/illustration-segments/${foreignSegmentId}/images`, payload: { prompt: "Foreign observatory.", variantIndex: 0 } })),
       expectNotFound("segment variant deletion", app.inject({ method: "DELETE", url: `/api/v1/illustration-segments/${foreignSegmentId}/images/0` })),
       expectNotFound("turn illustration enqueue", app.inject({ method: "POST", url: `/api/v1/turns/${foreignTurnId}/illustrations`, payload: { prompt: "Foreign observatory." } })),

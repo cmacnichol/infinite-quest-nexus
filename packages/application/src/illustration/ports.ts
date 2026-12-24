@@ -19,6 +19,7 @@ import type {
   IllustrationPromptRefinementResult,
   IllustrationRematchResult,
   IllustrationRequest,
+  IllustrationSegmentDescription,
   IllustrationSegmentImageRequest,
   IllustrationSegmentImageResult,
   IllustrationSegmentRequest,
@@ -92,6 +93,8 @@ export interface IllustrationSegmentRepository {
   listCampaignIllustrationSegments(
     scope: CampaignIllustrationScope,
   ): Promise<CampaignIllustrationSegments>;
+  /** Writes one picture's description again and stores nothing. */
+  describeSegmentIllustration(scope: SegmentIllustrationScope): Promise<IllustrationSegmentDescription>;
   regenerateSegmentIllustration(
     scope: SegmentIllustrationScope,
     request: IllustrationSegmentImageRequest,

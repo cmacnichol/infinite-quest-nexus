@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import {
   DEFAULT_READER_PREFERENCES, generationActionResponseSchema, generationEnqueueResponseSchema, generationJobSnapshotSchema, generationResultSchema, generationStreamSnapshotSchema,
-  illustrationSegmentsResponseSchema, readerHistoryResponseSchema, readerSceneWindowResponseSchema, readerTurnResponseSchema, type ReaderPreferences
+  illustrationSegmentsResponseSchema, readerHistoryResponseSchema, readerSceneWindowResponseSchema, readerTurnResponseSchema, segmentDescriptionResponseSchema, segmentImageResponseSchema, type ReaderPreferences
 } from "../../../packages/contracts/src/index.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./legacy-ui-fixtures.js";
 
@@ -152,6 +152,15 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
         campaignId, anchor: { turnNumber: turns[anchor]!.turnNumber, id: turns[anchor]!.id }, direction: older ? "older" : "newer",
         turns: turns.slice(start, end), hasMore: older ? start > 0 : end < turns.length, historyToken: "fixture-window"
       }));
+    }
+    const picture = /^\/api\/v1\/illustration-segments\/([^/]+)\/(description|images)$/u.exec(path);
+    if (picture && request.method() === "POST") {
+      const [, segmentId, kind] = picture;
+      writes.push({ method: "POST", path, body: kind === "images" ? request.postDataJSON() : null });
+      return kind === "images"
+        ? reply(segmentImageResponseSchema.parse({ id: jobId, segmentId, variantIndex: 0, duplicate: false, status: "queued" }), 202)
+        : reply(segmentDescriptionResponseSchema.parse({ segmentId, prompt: "Art style: Ink wash\n\nMedium shot, two people. A woman with silver hair in an oilskin coat lifts a lantern on a dark pier.", describesPeople: true,
+          describedPeople: [{ characterId: null, look: "a woman with silver hair in an oilskin coat" }] }));
     }
     if (path === `${base}/illustration-segments`) return reply(illustrationSegmentsResponseSchema.parse({ segments }));
     if (path === `${base}/illustration-config` && request.method() === "GET" && segments.length) {

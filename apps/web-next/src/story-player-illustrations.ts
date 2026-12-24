@@ -1,5 +1,5 @@
 import type { IllustrationApi } from "@infinite-quest/client-web";
-import type { IllustrationConfigResponse, IllustrationSegment } from "@infinite-quest/contracts";
+import type { IllustrationConfigResponse, IllustrationDescribedPerson, IllustrationSegment } from "@infinite-quest/contracts";
 import { ApiContractError } from "@infinite-quest/client-core";
 import type { DelayScheduler, IdFactory } from "@infinite-quest/client-core";
 
@@ -20,6 +20,9 @@ export interface StoryIllustrationState {
   readonly messageTurnId: string | null;
 }
 
+/** `describesPeople`: the text was written again and says how the people look now. `describedPeople`: whom it shows. */
+export type PictureDescription = Readonly<{ text: string; describesPeople: boolean; describedPeople?: readonly IllustrationDescribedPerson[] }>;
+
 export interface StoryIllustrationController {
   get(): Readonly<StoryIllustrationState>;
   subscribe(listener: (state: Readonly<StoryIllustrationState>) => void): () => void;
@@ -29,7 +32,9 @@ export interface StoryIllustrationController {
   /** The pictures of a new turn can begin a moment after the turn itself. */
   expect(turnId: string): void;
   showVariant(segmentId: string, direction: -1 | 1): void;
-  regenerate(segmentId: string, prompt: string): Promise<boolean>;
+  /** A new description of one picture, from the current instructions and character details. Null when there is none. */
+  describe(segmentId: string): Promise<PictureDescription | null>;
+  regenerate(segmentId: string, description: PictureDescription): Promise<boolean>;
   retryJob(segmentId: string): Promise<boolean>;
   generateMissing(turnId: string): Promise<boolean>;
   rebuild(turnId: string): Promise<boolean>;
@@ -231,12 +236,24 @@ export function createStoryIllustrationController(options: StoryIllustrationCont
       const current = Math.min(state.shown[segmentId] ?? 0, count - 1);
       publish({ ...state, shown: { ...state.shown, [segmentId]: (current + direction + count) % count } });
     },
-    async regenerate(segmentId, prompt) {
+    async describe(segmentId) {
+      const signal = requests?.signal;
+      if (disposed || !signal || signal.aborted || !segmentById(segmentId) || !storyIllustrationCapabilities(state).canGenerate) return null;
+      try {
+        const { prompt, describesPeople, describedPeople } = await options.illustrations.describeSegment(segmentId, signal);
+        return { text: prompt, describesPeople, ...(describedPeople ? { describedPeople } : {}) };
+      } catch {
+        return null;
+      }
+    },
+    async regenerate(segmentId, { text, describesPeople, describedPeople }) {
       const segment = segmentById(segmentId);
       if (!segment) return false;
       const variantIndex = segment.variants[Math.min(state.shown[segmentId] ?? 0, Math.max(segment.variants.length - 1, 0))]?.variantIndex ?? 0;
       return act("regenerate", segment.turnId, canGenerate, async (signal) => {
-        await options.illustrations.regenerateSegmentImage(segment.id, { prompt, variantIndex }, signal);
+        await options.illustrations.regenerateSegmentImage(segment.id, {
+          prompt: text, variantIndex, ...(describesPeople ? { describesPeople } : {}), ...(describedPeople ? { describedPeople } : {})
+        }, signal);
       });
     },
     async retryJob(segmentId) {

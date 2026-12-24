@@ -23,7 +23,7 @@ const IMPORT_POST = new Set([
 // A roster id in a world is any short text. A campaign's character id is a UUID.
 const generationRouteIds = z.union([
   z.object({ worldId: z.uuid(), characterId: z.string().min(1).max(200) }),
-  z.object({ worldId: z.uuid().optional(), campaignId: z.uuid().optional(), jobId: z.uuid().optional(), characterId: z.uuid().optional() })
+  z.object({ worldId: z.uuid().optional(), campaignId: z.uuid().optional(), jobId: z.uuid().optional(), characterId: z.uuid().optional(), segmentId: z.uuid().optional() })
 ]);
 const GENERATION_POST = new Set([
   "/api/v1/campaigns/:campaignId/cast/:characterId/draft-preview", "/api/v1/campaigns/:campaignId/cast/:characterId/flesh-out-preview",
@@ -34,7 +34,8 @@ const GENERATION_POST = new Set([
   "/api/v1/worlds/:worldId/draft/playable-characters/organize",
   "/api/v1/campaigns/:campaignId/character-profile/organize",
   "/api/v1/campaigns/:campaignId/turn-input/classify", "/api/v1/campaigns/:campaignId/generations",
-  "/api/v1/campaigns/:campaignId/generations/retry-latest", "/api/v1/generation-jobs/:jobId/retry"
+  "/api/v1/campaigns/:campaignId/generations/retry-latest", "/api/v1/generation-jobs/:jobId/retry",
+  "/api/v1/illustration-segments/:segmentId/description"
 ]);
 export function requestOperation(method:string, route:string):AdmissionPolicy["key"]|null {
   if ((method==="POST" && PROVIDER_POST.has(route)) || (["GET","HEAD"].includes(method) && PROVIDER_GET.has(route))) return "provider";

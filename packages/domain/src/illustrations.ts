@@ -141,6 +141,7 @@ export const MAX_ILLUSTRATION_PROVIDER_PROMPT_CHARACTERS = 3_400;
 const STYLE_LINE = /^Art style:[^\S\n]*([^\n]*)(?:\n|$)/iu;
 /** Blocks at the end of a prompt. The style stood there in prompts from before 2026-12-23. */
 const COMPOSED_PROMPT_BLOCK = /\n\s*(?:ART STYLE|CANONICAL CHARACTER REFERENCE):\s*\n/i;
+const REFERENCE_BLOCK = /\n\s*(CANONICAL CHARACTER REFERENCE:\s*\n[\s\S]*)$/i;
 
 /** A model can write the style and the scene in one line. That line is then the scene, because nothing else says what to draw. */
 function splitStyleLine(prompt: string): { style: string; scene: string } {
@@ -179,6 +180,8 @@ export type IllustrationPromptCompositionOptions = Readonly<{
   /** Campaign-wide medium and style, kept identical across every image. */
   artStyle?: string;
   maximumCharacters?: number;
+  /** Keeps the character reference that stands in the prompt itself. It is up to date. */
+  keepReference?: boolean;
 }>;
 
 export function composeIllustrationProviderPrompt(
@@ -189,12 +192,17 @@ export function composeIllustrationProviderPrompt(
 ): string {
   const scene = stripMechanicsLeakage(illustrationScenePrompt(scenePrompt)).text;
   const character = stripMechanicsLeakage(stripPromptPart(characterVisualReference)).text;
+  // Line by line, because the block is found by its heading the next time.
+  const kept = options.keepReference
+    ? (REFERENCE_BLOCK.exec(scenePrompt)?.[1]?.split(COMPOSED_PROMPT_BLOCK, 1)[0] ?? "").split("\n")
+      .map((line) => stripMechanicsLeakage(line).text).filter(Boolean).join("\n")
+    : "";
   const artStyle = stripMechanicsLeakage(stripPromptPart(options.artStyle ?? "")).text.replace(/\s+/gu, " ");
   const maximumCharacters = options.maximumCharacters ?? MAX_ILLUSTRATION_PROVIDER_PROMPT_CHARACTERS;
   const render = (sceneText: string) => {
     const described = character
       ? renderPromptTemplate(template || PROMPT_TEMPLATE_CATALOG.illustration_character_reference.defaultContent, { scene: sceneText, character })
-      : sceneText;
+      : kept ? `${sceneText}\n\n${kept}` : sceneText;
     return artStyle ? `Art style: ${artStyle}\n\n${described}` : described;
   };
   const full = render(scene);

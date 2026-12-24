@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { CastCharacter } from "../../packages/contracts/src/campaign-cast.js";
-import { illustrationCastSchema, readIllustrationCast, type IllustrationCast } from "../../packages/contracts/src/illustration-cast.js";
+import { illustrationCastSchema, illustrationDescribedPeopleSchema, readIllustrationCast, type IllustrationCast } from "../../packages/contracts/src/illustration-cast.js";
 import { asksForIllustrationCast, PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import {
+  describedIllustrationCast,
   directIllustrationCast,
   illustrationCastList,
   illustrationCastPerson,
+  illustrationDescribedPeople,
   illustrationSceneWithoutLooks,
   illustrationStartingPerson,
   resolveIllustrationScene,
@@ -40,6 +42,25 @@ describe("the people an illustration may show", () => {
       ["C1", mara.id, "Mara Venn", true, false], ["C2", tomas.id, "Old Tomas", false, true], ["C3", ilse.id, "Ilse", false, false]]);
     expect(illustrationCastSchema.parse(cast)).toEqual(cast);
     expect(selectIllustrationCast(people, "The river lies empty.", "").members.map((member) => member.name)).toEqual(["Mara Venn"]);
+  });
+
+  it("keeps whom a description shows, and takes who they are from the campaign again", () => {
+    const { cast } = resolveIllustrationScene(selectIllustrationCast(people, passage, "Ilse waves from the quay."), { prompt: "[C2] steadies a boat while [C1] lifts a lantern.",
+      characters: [{ id: "C2", look: "an old man with a white beard" }, { id: "C1", look: "a tall woman with a black braid" }] });
+    const described = illustrationDescribedPeople(cast);
+    expect(described).toEqual([{ characterId: tomas.id, look: "an old man with a white beard" }, { characterId: mara.id, look: "a tall woman with a black braid" }]);
+    expect(illustrationDescribedPeopleSchema.parse(described)).toEqual(described);
+
+    const again = describedIllustrationCast(people, [...described, { characterId: crypto.randomUUID(), look: "a stranger" }, { characterId: tomas.id, look: "an old man" }]);
+    expect(illustrationCastSchema.parse(again)).toEqual(again);
+    expect(again.members.map(({ name, aliases, leads, look }) => [name, aliases, leads, look])).toEqual([
+      ["Old Tomas", ["the ferryman"], false, "an old man"], ["Mara Venn", ["Mara"], true, "a tall woman with a black braid"]]);
+    expect(again.visible).toEqual(again.members.map(({ id, look }) => ({ id, look })));
+
+    // A Starting Character can be without a cast row. Nobody else is.
+    const unlisted = illustrationStartingPerson(maraProfile, null, null, null, true);
+    expect(describedIllustrationCast([unlisted, people[2]!], [{ characterId: null, look: "a tall woman" }]).members).toMatchObject([{ characterId: null, name: "Mara Venn", look: "a tall woman" }]);
+    expect(illustrationDescribedPeople({ ...cast, visible: null })).toEqual([]);
   });
 
   describe("a name that is also an ordinary word", () => {

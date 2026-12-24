@@ -29,6 +29,7 @@ export function createIllustrationApplication(
       dependencies.segments.enqueueIllustrationBackfill(scope, request),
     listCampaignIllustrationSegments: (scope) =>
       dependencies.segments.listCampaignIllustrationSegments(scope),
+    describeSegmentIllustration: (scope) => dependencies.segments.describeSegmentIllustration(scope),
     regenerateSegmentIllustration: (scope, request) =>
       dependencies.segments.regenerateSegmentIllustration(scope, request),
     removeSegmentIllustrationVariant: (scope, variantIndex) =>

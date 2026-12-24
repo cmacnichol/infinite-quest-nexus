@@ -32,6 +32,9 @@ import { getCampaignCostSummary } from "../helpers/provider-application-fixtures
 import { currentIntegrationProviderTransport, installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/archive-io.js";
 import { createProvisionalSegment as createNativeProvisionalSegment, enqueueAcceptedTurnIllustrationSegments as enqueueNativeAcceptedTurnIllustrationSegments, enqueueIllustrationBackfill as enqueueNativeIllustrationBackfill, generateTurnIllustrationSegments as generateNativeIllustrationSegments, promoteProvisionalSet as promoteNativeProvisionalSet, runIllustrationPromptJob as runNativeIllustrationPromptJob } from "../../services/runtime/src/illustration-segment-job-adapter.js";
+import { createIllustrationApplication } from "../../packages/application/src/index.js";
+import { createPostgresIllustrationRepositories } from "../../packages/database/src/illustration-repository.js";
+import { createIllustrationRepositoryFactories } from "../../services/runtime/src/illustration-repository-bindings.js";
 import { createIllustrationWorkerPorts } from "../../services/runtime/src/illustration-composition.js";
 import { runImageJob as runProductionImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { createIllustrationWorkerStateMachine } from "../../services/runtime/src/illustration-worker-state-adapter.js";
@@ -2794,6 +2797,62 @@ integration("independent illustration pipeline", () => {
     } finally {
       nativeRefinementReportedCost = null;
       nativeRefinementReturnedModel = null;
+    }
+  });
+
+  it("writes one description again through the prepared executor, without a prompt job, and charges the campaign for a picture", async () => {
+    const imported = await campaign();
+    const ownerUserId = await initialOwnerId(pool);
+    const nativeTextProviderId = (await createProvider(pool, {
+      name: `Description authority ${crypto.randomUUID()}`,
+      providerType: "openrouter", providerRole: "text", baseUrl,
+      defaultModel: "@preset/composed-illustration",
+      textSelection: { kind: "openrouter_preset", slug: "composed-illustration" },
+      contextWindowTokens: 8192, maxOutputTokens: 1024, temperature: 0.63,
+      enabled: true, configuration: { textResponseFormatPolicy: "legacy" }, apiKey: "test"
+    }, credentialSecret)).id;
+    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [imported.campaignId, nativeTextProviderId]);
+    await setIllustrationConfig(pool, imported.campaignId, illustrationConfigSchema.parse({
+      sourcePolicy: "generate_only", providerProfileId: imageProviderId, model: "synthetic-image-model",
+      segmentPromptMode: "direct", segmentWordCount: 100, imagesPerSegment: 1, maxAttempts: 3
+    }));
+    const turnId = (await pool.query<{ id: string }>(
+      "SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number DESC LIMIT 1", [imported.campaignId]
+    )).rows[0]!.id;
+    await pool.query("UPDATE turns SET narration=repeat('Mira follows the lantern-lit road through the fog toward the observatory. ', 24) WHERE id=$1", [turnId]);
+    const graph = createWorkerProviderApplicationComposition(pool, {
+      credentialSecret, transport: currentIntegrationProviderTransport(), nativeTextExecutionPlanAdmission: true
+    });
+    const { setId } = await generateNativeIllustrationSegments(pool, turnId, { mode: "rebuild" }, graph.illustration);
+    const segmentId = (await pool.query<{ id: string }>("SELECT id FROM turn_illustration_segments WHERE illustration_set_id=$1 ORDER BY ordinal", [setId])).rows[0]!.id;
+    await pool.query("UPDATE campaign_illustration_configs SET segment_prompt_mode='ai_refined' WHERE campaign_id=$1", [imported.campaignId]);
+    const illustration = createIllustrationApplication(
+      createPostgresIllustrationRepositories(pool, createIllustrationRepositoryFactories(graph.illustration))
+    );
+    const scope = { ownerUserId, campaignId: imported.campaignId, turnId, segmentId }, wireStart = nativeRefinementRequestBodies.length;
+    nativeRefinementReportedCost = 0.0064;
+    try {
+      const written = await illustration.describeSegmentIllustration(scope);
+      expect(written).toMatchObject({ segmentId, describesPeople: true, prompt: expect.stringContaining("raises a lantern on a fogbound road") });
+      const attempts = (await pool.query<{ id: string; outcome: string; request_body: string; logical_reservation: Record<string, unknown> }>(
+        "SELECT id,outcome,request_body,logical_reservation FROM prepared_text_physical_attempts WHERE logical_reservation #>> '{campaign,campaignId}'=$1", [imported.campaignId]
+      )).rows;
+      expect(attempts).toEqual([expect.objectContaining({ outcome: "succeeded", logical_reservation: expect.objectContaining({ kind: "direct", operation: "initial",
+        campaign: { campaignId: imported.campaignId, providerProfileId: nativeTextProviderId, operation: "illustration_prompt_refinement" } }) })]);
+      expect(nativeRefinementRequestBodies.slice(wireStart)).toEqual([attempts[0]!.request_body]);
+      expect((await pool.query("SELECT local_call_id,category,operation,amount::text FROM provider_cost_events WHERE campaign_id=$1", [imported.campaignId])).rows).toEqual([
+        { local_call_id: attempts[0]!.id, category: "image", operation: "illustration_prompt_refinement", amount: "0.0064" }]);
+      expect((await pool.query("SELECT 1 FROM illustration_prompt_jobs WHERE segment_id=$1", [segmentId])).rowCount).toBe(0);
+
+      // Each request of the player is a new one.
+      await illustration.describeSegmentIllustration(scope);
+      expect(nativeRefinementRequestBodies.length - wireStart).toBe(2);
+      nativeRefinementReturnedModel = "unexpected-refinement-model";
+      await expect(illustration.describeSegmentIllustration(scope)).rejects.toMatchObject({ statusCode: 502 });
+    } finally {
+      nativeRefinementReportedCost = null;
+      nativeRefinementReturnedModel = null;
+      await pool.query("UPDATE image_jobs SET status='cancelled' WHERE campaign_id=$1 AND status='queued'", [imported.campaignId]);
     }
   });
 

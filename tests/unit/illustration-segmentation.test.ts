@@ -76,6 +76,17 @@ describe("illustration segmentation", () => {
       .toBe(composed);
   });
 
+  it("keeps the reference in a prompt that already has the current one, also when the player changed the text", () => {
+    const composed = composeIllustrationProviderPrompt("A rope bridge", "Name: Mira\nHair: silver braid", undefined, { artStyle: "Ink wash" });
+    const again = (prompt: string) => composeIllustrationProviderPrompt(prompt, "", undefined, { artStyle: "Ink wash", keepReference: true });
+    expect(again(composed)).toBe(composed);
+    expect(again(composed.replace("A rope bridge", "A stone bridge"))).toBe(composed.replace("A rope bridge", "A stone bridge"));
+    expect(again("A rope bridge")).toBe("Art style: Ink wash\n\nA rope bridge");
+    const long = again(composed.replace("A rope bridge", "Rain falls on the long causeway. ".repeat(200)));
+    expect(long.length).toBeLessThanOrEqual(MAX_ILLUSTRATION_PROVIDER_PROMPT_CHARACTERS);
+    expect(long).toContain("Hair: silver braid");
+  });
+
   it("reads the scene out of a prompt that has the style at its end, as before", () => {
     expect(illustrationScenePrompt("A rope bridge\n\nART STYLE:\nInk wash\n\nCANONICAL CHARACTER REFERENCE:\nName: Mira")).toBe("A rope bridge");
     expect(composeIllustrationProviderPrompt("A rope bridge\n\nART STYLE:\nInk wash", "", undefined, { artStyle: "Oil\npainting" }))

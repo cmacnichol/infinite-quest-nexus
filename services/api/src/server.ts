@@ -1973,6 +1973,10 @@ export async function buildServer({
     return reply.code(result.duplicate ? 200 : 202).send(result);
   });
 
+  app.post<{ Params: { segmentId: string } }>("/api/v1/illustration-segments/:segmentId/description", async (request) => (
+    illustration.describeSegmentIllustration(await illustrationSegmentScope(uuidSchema.parse(request.params.segmentId)))
+  ));
+
   app.post<{ Params: { segmentId: string } }>("/api/v1/illustration-segments/:segmentId/images", async (request, reply) => {
     const result = await illustration.regenerateSegmentIllustration(
       await illustrationSegmentScope(uuidSchema.parse(request.params.segmentId)),

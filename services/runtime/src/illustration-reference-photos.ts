@@ -5,7 +5,7 @@ import type {
   IllustrationReferencePhotoPort,
   IllustrationWorkerPorts
 } from "../../../packages/application/src/index.js";
-import { readIllustrationCast } from "../../../packages/contracts/src/illustration-cast.js";
+import { readIllustrationCast, type IllustrationDescribedPerson } from "../../../packages/contracts/src/illustration-cast.js";
 import {
   readIllustrationReferencePhotos,
   type IllustrationReferencePerson,
@@ -13,7 +13,8 @@ import {
   type IllustrationReferencePhotos
 } from "../../../packages/contracts/src/illustration-reference-photos.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
-import { illustrationPromptWithPhotos, planIllustrationReferencePhotos } from "../../../packages/domain/src/index.js";
+import { readIllustrationCastSource } from "../../../packages/database/src/turn-illustration-cast.js";
+import { describedIllustrationCast, illustrationPromptWithPhotos, planIllustrationReferencePhotos } from "../../../packages/domain/src/index.js";
 import { logger } from "../../../packages/logger/src/index.js";
 import { containsMechanicsLanguage, ProviderHttpError } from "../../../packages/story-engine/src/index.js";
 import type { OriginalAssetRequest } from "./original-asset-bytes.js";
@@ -44,12 +45,15 @@ export function createReferencePhotoReader(readOriginalAsset: (request: Original
   };
 }
 
-/** The portraits for a new job of a passage. Null when the campaign has them switched off or nobody in the picture has one. */
+/**
+ * The portraits for a new job of a passage. Null when the campaign has them switched off or nobody in the picture has one.
+ * A prompt that was written again brings its own people, because the passage still has those of its first description.
+ */
 export async function planReferencePhotos(
-  client: DatabaseClient, segment: Readonly<{ id: string; ownerUserId: string }>, prompt: string,
+  client: DatabaseClient, segment: Readonly<{ id: string; ownerUserId: string }>, prompt: string, described?: readonly IllustrationDescribedPerson[],
 ): Promise<IllustrationReferencePhotos | null> {
-  const portraits = await client.query<{ illustration_cast: unknown; character_id: string; asset_id: string }>(
-    `SELECT segments.illustration_cast, photos.character_id, photos.asset_id
+  const portraits = await client.query<{ campaign_id: string; turn_id: string | null; illustration_cast: unknown; character_id: string; asset_id: string }>(
+    `SELECT segments.campaign_id, segments.turn_id, segments.illustration_cast, photos.character_id, photos.asset_id
        FROM turn_illustration_segments segments
        JOIN campaign_illustration_configs config
          ON config.campaign_id = segments.campaign_id AND config.owner_user_id = segments.owner_user_id AND config.reference_photos
@@ -58,9 +62,12 @@ export async function planReferencePhotos(
       WHERE segments.id = $1 AND segments.owner_user_id = $2`,
     [segment.id, segment.ownerUserId]
   );
-  if (!portraits.rows[0]) return null;
+  const passage = portraits.rows[0];
+  if (!passage) return null;
+  const source = described && passage.turn_id
+    ? await readIllustrationCastSource(client, { ownerUserId: segment.ownerUserId, campaignId: passage.campaign_id }, { turnId: passage.turn_id }) : null;
   const planned = planIllustrationReferencePhotos(
-    readIllustrationCast(portraits.rows[0].illustration_cast), prompt,
+    described ? source && describedIllustrationCast(source.people, described) : readIllustrationCast(passage.illustration_cast), prompt,
     new Map(portraits.rows.map((row) => [row.character_id, row.asset_id]))
   );
   return planned.people.length ? { version: 1, outcome: "planned", ...planned } : null;

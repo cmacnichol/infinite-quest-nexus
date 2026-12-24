@@ -2,6 +2,7 @@ import type {
   IllustrationBackfillPreview,
   IllustrationBackfillRequest,
   IllustrationConfig,
+  IllustrationDescribedPerson,
   IllustrationReferencePhotoProblem,
   IllustrationRequest,
   IllustrationSegmentImageRequest,
@@ -176,6 +177,10 @@ export type IllustrationSegmentVariant = Readonly<{
   url: string;
   variantIndex: number;
   prompt: string;
+  /** The prompt was written again after the passage was cut and says how the people look. */
+  describesPeople?: boolean;
+  /** Whom that prompt shows. Null for a prompt that was not written again. */
+  describedPeople?: readonly IllustrationDescribedPerson[] | null;
   providerType: string | null;
   model: string | null;
   createdAt: string;
@@ -223,6 +228,16 @@ export type IllustrationSegmentImageResult = Readonly<{
   segmentId: string;
   variantIndex: number;
   status?: "queued";
+}>;
+
+export type IllustrationSegmentDescription = Readonly<{
+  segmentId: string;
+  /** The finished image prompt, for the player to read and change. */
+  prompt: string;
+  /** False when nobody's looks could be read. The saved character reference is then still added to the picture. */
+  describesPeople: boolean;
+  /** Whom the prompt shows. Absent when the people of the campaign could not be read. */
+  describedPeople?: readonly IllustrationDescribedPerson[];
 }>;
 
 export type RemovedIllustrationVariant = Readonly<{
@@ -402,6 +417,8 @@ export type IllustrationPromptRefinementRequest = IllustrationSegmentExecutionSc
   claimAttempt?: number;
   leaseOwner?: string;
   currentClaim?(): Promise<boolean>;
+  /** Identity of a request that a player waits for. It has no prompt job. */
+  requestScopeId?: string;
   providerProfileId: string;
   model: string;
   systemPrompt: string;

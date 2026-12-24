@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { illustrationMatchingScopeSchema } from "./generation.js";
 import { apiTimestampSchema } from "./http.js";
+import { illustrationDescribedPeopleSchema } from "./illustration-cast.js";
 import { illustrationReferencePhotoProblemSchema } from "./illustration-reference-photos.js";
 
 const nullableTimestampSchema = apiTimestampSchema.nullable();
@@ -64,6 +65,9 @@ export const illustrationVariantSchema = z.object({
   url: z.string().trim().min(1),
   variantIndex: z.number().int().min(0),
   prompt: z.string(),
+  /** Both are sent back with a changed prompt. An older server does not say them. */
+  describesPeople: z.boolean().optional(),
+  describedPeople: illustrationDescribedPeopleSchema.nullish(),
   providerType: z.string().nullable(),
   model: z.string().nullable(),
   createdAt: apiTimestampSchema,
@@ -153,6 +157,13 @@ export const segmentImageResponseSchema = z.object({
   status: normalizedLifecycleSchema(["queued"] as const).optional()
 });
 
+export const segmentDescriptionResponseSchema = z.object({
+  segmentId: z.uuid(),
+  prompt: z.string().trim().min(1),
+  describesPeople: z.boolean(),
+  describedPeople: illustrationDescribedPeopleSchema.optional()
+});
+
 export const segmentGenerationResponseSchema = z.object({
   setId: z.uuid(),
   duplicate: z.boolean(),
@@ -197,6 +208,7 @@ export type IllustrationSegment = z.infer<typeof illustrationSegmentSchema>;
 export type IllustrationSegmentsResponse = z.infer<typeof illustrationSegmentsResponseSchema>;
 export type ImageJobResponse = z.infer<typeof imageJobResponseSchema>;
 export type ImageJobsResponse = z.infer<typeof imageJobsResponseSchema>;
+export type SegmentDescriptionResponse = z.infer<typeof segmentDescriptionResponseSchema>;
 export type SegmentImageResponse = z.infer<typeof segmentImageResponseSchema>;
 export type SegmentGenerationResponse = z.infer<typeof segmentGenerationResponseSchema>;
 export type IllustrationResolutionResponse = z.infer<typeof illustrationResolutionResponseSchema>;

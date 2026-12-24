@@ -114,6 +114,7 @@ function illustrationApi(overrides: Partial<IllustrationApi> = {}): Illustration
     segments: vi.fn().mockResolvedValue(segments()),
     imageJobs: vi.fn().mockResolvedValue({ jobs: [] }),
     retryImageJob: vi.fn().mockResolvedValue({}),
+    describeSegment: vi.fn().mockResolvedValue({ segmentId, prompt: "Dusk, a woman with silver hair.", describesPeople: true }),
     regenerateSegmentImage: vi.fn().mockResolvedValue({}),
     generateTurnSegments: vi.fn().mockResolvedValue({}),
     resolution: vi.fn().mockResolvedValue({ status: "matched" }),
@@ -178,11 +179,13 @@ describe("Story illustration controller", () => {
     await subject.load(campaignId);
 
     const answers = [
-      await subject.regenerate(segmentId, "Do not send this."), await subject.retryJob(segmentId), await subject.generateMissing(turnId),
+      await subject.regenerate(segmentId, { text: "Do not send this.", describesPeople: false }), await subject.retryJob(segmentId), await subject.generateMissing(turnId),
       await subject.rebuild(turnId), await subject.loadProvenance(turnId), await subject.rematch(turnId)
     ];
 
     expect(answers).toEqual([false, false, false, false, false, false]);
+    await expect(subject.describe(segmentId)).resolves.toBeNull();
+    expect(api.describeSegment).not.toHaveBeenCalled();
     expect(subject.get()).toMatchObject({ status: "disabled", segments: [] });
     for (const call of [api.segments, api.regenerateSegmentImage, api.retryImageJob, api.generateTurnSegments, api.resolution, api.rematch]) expect(call).not.toHaveBeenCalled();
   });
@@ -210,11 +213,36 @@ describe("Story illustration controller", () => {
     await subject.load(campaignId);
     subject.showVariant(segmentId, 1);
 
-    await expect(subject.regenerate(segmentId, "Dawn above the observatory.")).resolves.toBe(true);
+    await expect(subject.regenerate(segmentId, { text: "Dawn above the observatory.", describesPeople: false })).resolves.toBe(true);
 
     expect(api.regenerateSegmentImage).toHaveBeenCalledWith(segmentId, { prompt: "Dawn above the observatory.", variantIndex: 1 }, expect.any(AbortSignal));
     expect(api.segments).toHaveBeenCalledTimes(2);
     expect(subject.get()).toMatchObject({ status: "ready", pending: null, message: null, shown: { [segmentId]: 1 } });
+  });
+
+  it("reads a new description without touching the pictures, and sends it as one that describes the people", async () => {
+    const api = illustrationApi();
+    const { subject } = controller(api), describedPeople = [{ characterId: null, look: "a woman with silver hair" }];
+    vi.mocked(api.describeSegment).mockResolvedValueOnce({ segmentId, prompt: "Dusk, a woman with silver hair.", describesPeople: true, describedPeople });
+    await expect(subject.describe(segmentId)).resolves.toBeNull();
+    await subject.load(campaignId);
+    await expect(subject.describe("unknown")).resolves.toBeNull();
+    const before = subject.get();
+
+    const written = await subject.describe(segmentId);
+    expect(written).toEqual({ text: "Dusk, a woman with silver hair.", describesPeople: true, describedPeople });
+    expect(api.describeSegment).toHaveBeenCalledExactlyOnceWith(segmentId, expect.any(AbortSignal));
+    expect(subject.get()).toBe(before);
+    expect(api.regenerateSegmentImage).not.toHaveBeenCalled();
+
+    await subject.regenerate(segmentId, written!);
+    expect(api.regenerateSegmentImage).toHaveBeenCalledWith(segmentId, { prompt: written!.text, variantIndex: 0, describesPeople: true, describedPeople }, expect.any(AbortSignal));
+
+    // The people of the campaign could not be read.
+    await expect(subject.describe(segmentId)).resolves.toEqual({ text: "Dusk, a woman with silver hair.", describesPeople: true });
+    vi.mocked(api.describeSegment).mockRejectedValueOnce(new Error("offline"));
+    await expect(subject.describe(segmentId)).resolves.toBeNull();
+    expect(subject.get()).toMatchObject({ status: "ready", message: null });
   });
 
   it("sends each action for the turn or picture that it was chosen for", async () => {

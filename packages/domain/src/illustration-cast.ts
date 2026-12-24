@@ -1,5 +1,5 @@
 import type { CastCharacter } from "../../contracts/src/campaign-cast.js";
-import { MAX_ILLUSTRATION_CAST_MEMBERS, type IllustrationCast, type IllustrationCastMember } from "../../contracts/src/illustration-cast.js";
+import { MAX_ILLUSTRATION_CAST_MEMBERS, type IllustrationCast, type IllustrationCastMember, type IllustrationDescribedPerson } from "../../contracts/src/illustration-cast.js";
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
 import { findCastMentions, sentenceInitial } from "./campaign-cast-mentions.js";
 import { projectCastName } from "./character-fiction-authority.js";
@@ -114,6 +114,25 @@ export function selectIllustrationCast(people: readonly IllustrationCastPerson[]
     version: 1, visible: null,
     members: chosen.map(({ character: _character, ...person }, index) => ({ id: `C${index + 1}`, ...person, named: named.some((other) => other.characterId === person.characterId) }))
   };
+}
+
+/** Whom a finished description shows, for the request that makes a picture from it. */
+export function illustrationDescribedPeople(cast: IllustrationCast): IllustrationDescribedPerson[] {
+  return (cast.visible ?? []).flatMap(({ id, look }) => {
+    const member = cast.members.find((candidate) => candidate.id === id);
+    return member ? [{ characterId: member.characterId, look }] : [];
+  });
+}
+
+/** The way back. Only the words come from the request; who somebody is comes from the campaign, and strangers are left out. */
+export function describedIllustrationCast(people: readonly IllustrationCastPerson[], described: readonly IllustrationDescribedPerson[]): IllustrationCast {
+  const members = [...new Map(described.map((entry) => [entry.characterId, entry.look]))].flatMap(([characterId, look], index) => {
+    const person = people.find((candidate) => candidate.characterId === characterId);
+    if (!person) return [];
+    const { character: _character, ...member } = person;
+    return [{ id: `C${index + 1}`, ...member, named: false, look }];
+  });
+  return { version: 1, members, visible: members.map(({ id, look }) => ({ id, look })) };
 }
 
 /** What the text model reads about the people. */

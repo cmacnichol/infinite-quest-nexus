@@ -296,7 +296,8 @@ async function lockCampaignCostAttribution(
     const campaign = await client.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR KEY SHARE", [campaignId, reservation.ownerUserId]);
     const profile = (await client.query<{ provider_type: string }>("SELECT provider_type FROM provider_profiles WHERE id=$1 AND owner_user_id=$2 AND provider_role='text' FOR KEY SHARE",
       [providerProfileId, reservation.ownerUserId])).rows[0];
-    return campaign.rowCount && profile ? { campaignId, providerProfileId, providerType: profile.provider_type, generationJobId: null, turnId: null, category: "story", operation } : null;
+    return campaign.rowCount && profile ? { campaignId, providerProfileId, providerType: profile.provider_type, generationJobId: null, turnId: null,
+      category: operation === "illustration_prompt_refinement" ? "image" : "story", operation } : null;
   }
   if (reservation.kind !== "story" && reservation.kind !== "illustration") return null;
   const parent = reservation.kind === "story"

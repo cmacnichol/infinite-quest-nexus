@@ -657,7 +657,10 @@ export function mountStoryPlayerPage(
     const segment = segments.find((item) => item.id === segmentId);
     if (!segment) return;
     if (action === "retry") void illustrations.retryJob(segmentId);
-    else openPictureDialog(dialogSlot, opener, pictureDescription(segment, shown[segmentId]), (description) => illustrations.regenerate(segmentId, description));
+    else openPictureDialog(dialogSlot, opener, pictureDescription(segment, shown[segmentId]), {
+      describe: () => illustrations.describe(segmentId),
+      submit: (description) => illustrations.regenerate(segmentId, description)
+    });
   }
   function changePictures(action: ScenePicturesAction, turnId: string): void {
     const campaignId = projection.campaign?.id;
