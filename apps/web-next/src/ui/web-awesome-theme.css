@@ -4,7 +4,9 @@
 
 :root,
 :root.wa-light,
-:root.wa-dark {
+:root.wa-dark,
+[data-reader-theme="light"],
+[data-reader-theme="sepia"] {
   --wa-color-surface-raised: var(--surface-entry-hover);
   --wa-color-surface-default: var(--surface-entry);
   --wa-color-surface-lowered: var(--surface-muted);
@@ -58,9 +60,23 @@
   --wa-form-control-border-radius: 0;
   --wa-focus-ring-width: 2px;
   --wa-focus-ring-offset: 2px;
+
+  /* Web Awesome works these out for the whole page only. A reader with a theme of its own needs them again. */
+  --wa-focus-ring: var(--wa-focus-ring-style) var(--wa-focus-ring-width) var(--wa-color-focus);
+  --wa-form-control-label-color: var(--wa-color-text-normal);
+  --wa-form-control-value-color: var(--wa-color-text-normal);
+  --wa-form-control-hint-color: var(--wa-color-text-quiet);
+  --wa-form-control-placeholder-color: var(--wa-color-text-quiet);
+  --wa-tooltip-background-color: var(--wa-color-text-normal);
+  --wa-tooltip-content-color: var(--wa-color-surface-default);
 }
 
-/* Buttons. `ui/controls.ts` chooses the variant and appearance for each kind. */
+/*
+ * Buttons. `ui/controls.ts` chooses the variant and appearance for each kind. A button draws its inside a moment after
+ * it is added. Its height is there from the start, so nothing below it moves.
+ */
+wa-button { min-height: var(--control-min-height); }
+
 wa-button::part(button) {
   height: auto;
   min-height: var(--control-min-height);

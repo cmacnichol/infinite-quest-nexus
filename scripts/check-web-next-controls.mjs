@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
  * A file may not gain any. When a file loses some, lower its count here; at zero, remove its entry.
  */
 export const REMAINING_PLAIN_CONTROLS = {
-  "campaign-continuity-editor.ts": 4,
   "campaign-editor-model.ts": 5,
   "campaign-editor-page.ts": 26,
   "character-mechanics-table.ts": 6,
@@ -23,7 +22,6 @@ export const REMAINING_PLAIN_CONTROLS = {
   "settings/provider-editor.html": 80,
   "settings/provider-editor.js": 8,
   "source-authoring-panel.ts": 22,
-  "story-player-view.ts": 32,
   "world-creation-character-roster.ts": 1,
   "world-creation-page.ts": 43,
   "world-editor-page.ts": 21,

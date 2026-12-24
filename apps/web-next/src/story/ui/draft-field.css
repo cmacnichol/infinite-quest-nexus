@@ -1,38 +1,21 @@
-main[data-page="story-player"] .story-draft-field {
+.story-draft-field {
   display: grid;
-  grid-template-areas:
-    "field clear"
-    "help help"
-    "count count";
-  grid-template-columns: minmax(0, 1fr) max-content;
-  gap: 0.5rem 0.75rem;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
   min-width: 0;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  line-height: 1.45;
 }
 
-main[data-page="story-player"] .story-draft-field wa-textarea {
-  display: block;
-  grid-area: field;
-  width: 100%;
-}
+.story-draft-field > wa-textarea { grid-column: 1 / -1; width: 100%; }
+.story-draft-field > p { margin: 0; }
+.story-draft-field > .story-draft-count { white-space: nowrap; }
+.story-draft-field > .story-clear-draft { margin-inline-end: -0.5rem; }
+.story-draft-field > .story-clear-draft::part(button) { padding-inline: 0.5rem; font-size: 0.9rem; }
 
-main[data-page="story-player"] .story-draft-field wa-textarea::part(textarea) {
-  min-height: var(--story-draft-min-height, 132px);
-  max-height: none;
-}
-
-main[data-page="story-player"] .story-draft-field wa-textarea::part(textarea-wrapper) {
-  min-height: var(--story-draft-min-height, 132px);
-}
-
-main[data-page="story-player"] .story-draft-field .story-clear-draft {
-  grid-area: clear;
-  align-self: end;
-}
-
-main[data-page="story-player"] .story-draft-field .story-draft-help {
-  grid-area: help;
-}
-
-main[data-page="story-player"] .story-draft-field .story-draft-count {
-  grid-area: count;
+@container story-reader (max-width: 600px) {
+  .story-draft-field { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .story-draft-field > .story-draft-help { grid-column: 1 / -1; }
 }

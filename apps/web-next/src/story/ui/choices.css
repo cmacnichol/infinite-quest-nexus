@@ -1,30 +1,16 @@
-main[data-page="story-player"] .story-choice-controls {
-  display: grid;
-  gap: 0.5rem;
-}
+.story-choice-controls { display: grid; gap: 0.5rem; }
+.story-choice-controls[hidden] { display: none; }
+.story-choices__hint { margin: 0; color: var(--text-secondary); font-size: 0.9rem; }
+.story-choices__inline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.375rem; }
+.story-choices__inline wa-button { min-width: 0; }
 
-main[data-page="story-player"] .story-choice-controls[hidden] {
-  display: none;
-}
-
-main[data-page="story-player"] .story-choice-controls .story-choices__inline,
-main[data-page="story-player"] .story-choice-controls .story-choices__dialog-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.375rem;
-}
-
-main[data-page="story-player"] .story-choice-controls wa-button {
-  min-width: 0;
-}
-
-main[data-page="story-player"] .story-choice-controls :is([data-inline-choice], [data-dialog-choice])::part(button) {
+.story-choices__inline [data-inline-choice]::part(button) {
   justify-content: flex-start;
   font: 400 1rem / 1.45 "Geologica", sans-serif;
   text-align: left;
 }
 
-main[data-page="story-player"] .story-choices__dialog-body {
-  display: grid;
-  gap: 0.75rem;
+.story-choices__inline [data-inline-choice][aria-pressed="true"]::part(button) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }

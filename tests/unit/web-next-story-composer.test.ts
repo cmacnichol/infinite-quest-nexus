@@ -4,7 +4,9 @@ import type { CampaignSyncStatus } from "../../packages/contracts/src/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoryPlayerComposition } from "../../apps/web-next/src/story-player-composition.js";
 import { mountStoryPlayerPage } from "../../apps/web-next/src/story-player-page.js";
-import * as storyPlayerPage from "../../apps/web-next/src/story-player-page.js";
+import { prepareTurnSubmission } from "../../apps/web-next/src/story/submission.js";
+import { installDialogs } from "../helpers/dialogs.js";
+import { readerStores } from "../helpers/reader-stores.js";
 import { setStoryControl, STORY, storyControl, type StoryControl } from "../helpers/web-next-story.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
@@ -14,6 +16,7 @@ function fixture() {
   const { document, window } = parseHTML("<body><div id=app></div></body>");
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) throw new Error("Story composer fixture root is missing.");
+  installDialogs(document as unknown as Document);
   return { document, window, root };
 }
 
@@ -126,7 +129,8 @@ function composition(options: {
       })),
       resume: vi.fn(async () => null)
     },
-    illustrations: {}, idFactory: { create: () => "composer-idempotency-key" }, clock: {}, delay: {}
+    ...readerStores(),
+    illustrations: {}, idFactory: { create: () => "composer-idempotency-key" }, clock: { now: () => 0 }, delay: {}
   } as unknown as StoryPlayerComposition;
 }
 
@@ -136,17 +140,6 @@ async function settle(): Promise<void> {
 
 const enter = (page: ReturnType<typeof fixture>, text: string) => setStoryControl(page.document, "draft", text);
 const selectTurnLength = (page: ReturnType<typeof fixture>, value: string) => setStoryControl(page.document, "length", value);
-
-type SubmissionPreparer = (
-  draft: string,
-  requestedInputMode: "auto" | "action" | "scene",
-  campaignFallback: "action" | "scene",
-  classify: (request: { text: string; preferredFallback: "action" | "scene" }) => Promise<unknown>
-) => Promise<unknown>;
-
-function submissionPreparer(): SubmissionPreparer | undefined {
-  return (storyPlayerPage as unknown as { prepareTurnSubmission?: SubmissionPreparer }).prepareTurnSubmission;
-}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -206,10 +199,8 @@ describe("Story continuation composer", () => {
     rejectedMounted.dispose();
   });
 
-  it("keeps Retry Latest targeted at replacement after a rejected enqueue", async () => {
+  it("keeps the text and length of a retry whose first attempt is refused", async () => {
     const page = fixture();
-    const confirm = vi.fn(() => true);
-    Object.defineProperty(page.window, "confirm", { configurable: true, value: confirm });
     const base = composition();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, base);
     await settle();
@@ -227,28 +218,26 @@ describe("Story continuation composer", () => {
       });
     Object.assign(base.workflow as object, { submit, resume: vi.fn(async () => null) });
 
-    page.document.querySelector<StoryControl>(STORY.retry)?.click();
+    storyControl(page.document, "retry").click();
+    const dialog = page.document.querySelector<HTMLElement>("[data-story-retry]")!;
+    setStoryControl(dialog, "length", "extended");
+    const regenerate = dialog.querySelector<StoryControl>("[data-action='regenerate-turn']")!;
+    regenerate.click();
+    expect(regenerate.disabled).toBe(true);
     await settle();
-    selectTurnLength(page, "extended");
-    page.document.querySelector<StoryControl>(STORY.submit)?.click();
-    await settle();
-
-    expect(submit).toHaveBeenCalledWith(campaignId, expect.objectContaining({
-      operationKind: "replace_latest",
-      request: expect.objectContaining({ storyLengthProfileOverride: "extended", expectedCurrentTurnNumber: 1 })
-    }));
-    expect(page.document.querySelector<StoryControl>(STORY.length)?.value).toBe("extended");
-    page.document.querySelector<StoryControl>(STORY.submit)?.click();
+    expect(dialog.textContent).toContain("The turn could not be sent.");
+    expect(storyControl(dialog, "length").value).toBe("extended");
+    regenerate.click();
     await settle();
 
-    expect(submit.mock.calls.map(([, request]) => (request as { operationKind: string }).operationKind))
-      .toEqual(["replace_latest", "replace_latest"]);
-    expect(submit.mock.calls[1]?.[1]).toEqual(expect.objectContaining({
-      request: expect.objectContaining({ storyLengthProfileOverride: "extended", expectedCurrentTurnNumber: 1 })
-    }));
-    expect(confirm).toHaveBeenCalledTimes(2);
+    const retry = expect.objectContaining({
+      operationKind: "replace_latest", request: expect.objectContaining({ action: "Proceed.", storyLengthProfileOverride: "extended", expectedCurrentTurnNumber: 1 })
+    });
+    expect(submit.mock.calls).toEqual([[campaignId, retry], [campaignId, retry]]);
+    expect(page.document.querySelector("[data-story-retry]")).toBeNull();
     mounted.dispose();
   });
+
   it("keeps interpretation controls for Action styles and hides them for Story Direction", async () => {
     const actionPage = fixture();
     const actionMounted = mountStoryPlayerPage(actionPage.root, { campaignId, turnNumber: 1 }, composition());
@@ -297,8 +286,8 @@ describe("Story continuation composer", () => {
     expect(page.document.querySelector(STORY.draft)).toBe(textarea);
     const count = page.document.querySelector<HTMLElement>(STORY.draftCount);
     expect(count?.textContent).toBe("2 / 12,000");
-    expect(count?.getAttribute("role")).toBe("status");
-    expect(count?.getAttribute("aria-live")).toBe("polite");
+    // Reading out the count after each letter would talk over the player.
+    expect(count?.getAttribute("role")).toBeNull();
     mounted.dispose();
   });
 
@@ -430,21 +419,12 @@ describe("Story continuation composer", () => {
     mounted.dispose();
   });
 
-  it("prepares an explicit Story Direction draft without provider interpretation", async () => {
-    const prepare = submissionPreparer();
-    expect(prepare).toEqual(expect.any(Function));
-    if (!prepare) return;
-
-    await expect(prepare("  Preserve my spacing.  ", "scene")).resolves.toEqual({
-      kind: "ready",
-      submission: {
-        action: "  Preserve my spacing.  ",
-        requestedInputMode: "scene",
-        resolvedInputMode: "scene",
-        inputModeSource: "explicit"
-      }
+  it("keeps the spacing of a Story Direction draft", () => {
+    expect(prepareTurnSubmission("  Preserve my spacing.  ", "scene")).toEqual({
+      action: "  Preserve my spacing.  ",
+      requestedInputMode: "scene",
+      resolvedInputMode: "scene",
+      inputModeSource: "explicit"
     });
   });
-
-
 });

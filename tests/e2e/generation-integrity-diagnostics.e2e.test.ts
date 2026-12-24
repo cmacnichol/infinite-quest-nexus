@@ -596,7 +596,7 @@ for (const surface of ["legacy", "web-next"] as const) for (const operation of [
     await expect(edit).toBeEnabled();
     await edit.click();
     await expect(draft).toHaveValue("Remember the corrected harbor before continuing.");
-    await page.locator(surface === "legacy" ? "#editStateContinuitySummary" : "[data-continuity-summary]").fill("The harbor authority is corrected.");
+    await page.locator(surface === "legacy" ? "#editStateContinuitySummary" : "[data-continuity-summary] textarea").fill("The harbor authority is corrected.");
     await expect(draft).toHaveValue("Remember the corrected harbor before continuing.");
     await page.locator(surface === "legacy" ? "#btnSaveEditState" : "[data-action=save-current-state]").click();
     await expect.poll(() => api.writes.filter(write => write.path.endsWith("/state")).length).toBe(1);

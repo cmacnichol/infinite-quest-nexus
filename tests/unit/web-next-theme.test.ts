@@ -73,8 +73,8 @@ function visibleThemeIcons(css: string, theme: "light" | "dark"): string[] {
 }
 
 function cssDeclarations(css: string, selector: string): Map<string, string> {
-  const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const block = css.match(new RegExp(`${escapedSelector}\\s*\\{([^}]*)\\}`))?.[1];
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const block = rules.find((rule) => rule[1].split(",").some((candidate) => candidate.trim() === selector))?.[2];
   if (!block) throw new Error(`Missing CSS declaration block for ${selector}.`);
 
   return new Map([...block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]));
@@ -88,10 +88,13 @@ function cssRule(css: string, selector: string): string {
   return "";
 }
 
+const SEPIA = '[data-reader-theme="sepia"]';
+
 function cssWithoutThemePalettes(css: string): string {
   return css
     .replace(/:root\[data-theme="dark"\]\s*\{[^}]*\}/, "")
-    .replace(/:root\s*\{[^}]*\}/, "");
+    .replace(/\[data-reader-theme="sepia"\]\s*\{[^}]*\}/, "")
+    .replace(/:root,\s*\[data-reader-theme="light"\]\s*\{[^}]*\}/, "");
 }
 
 function contrastRatio(foreground: string, background: string): number {
@@ -253,7 +256,7 @@ describe("web theme integration", () => {
     expect(visibleThemeIcons(css, "dark")).toEqual(["theme-icon-moon"]);
   });
 
-  it("defines the complete semantic contract independently in both theme blocks", () => {
+  it("defines every color role in each theme", () => {
     const css = readThemeTokens();
     const light = cssDeclarations(css, ":root");
     const dark = cssDeclarations(css, ':root[data-theme="dark"]');
@@ -268,6 +271,9 @@ describe("web theme integration", () => {
 
     expect([...light.keys()].filter((token) => requiredTokens.includes(token))).toEqual(requiredTokens);
     expect([...dark.keys()]).toEqual(requiredTokens);
+    expect([...cssDeclarations(css, SEPIA).keys()]).toEqual(requiredTokens);
+    // The Story reader can be light while the rest of the app is dark.
+    expect(cssDeclarations(css, '[data-reader-theme="light"]')).toEqual(light);
     for (const obsoleteToken of ["--ink", "--muted", "--paper", "--canvas", "--grid", "--grid-strong", "--cobalt"]) {
       expect(light.has(obsoleteToken)).toBe(false);
       expect(dark.has(obsoleteToken)).toBe(false);
@@ -298,7 +304,8 @@ describe("web theme integration", () => {
     const tokens = readThemeTokens();
     const themes = [
       cssDeclarations(tokens, ":root"),
-      cssDeclarations(tokens, ':root[data-theme="dark"]')
+      cssDeclarations(tokens, ':root[data-theme="dark"]'),
+      cssDeclarations(tokens, SEPIA)
     ];
 
     for (const theme of themes) {
@@ -315,13 +322,18 @@ describe("web theme integration", () => {
     const tokens = readThemeTokens();
     const themes = [
       cssDeclarations(tokens, ":root"),
-      cssDeclarations(tokens, ':root[data-theme="dark"]')
+      cssDeclarations(tokens, ':root[data-theme="dark"]'),
+      cssDeclarations(tokens, SEPIA)
     ];
 
     for (const theme of themes) {
       const foreground = theme.get("--text-on-accent") ?? "";
       expect(contrastRatio(foreground, theme.get("--accent") ?? "")).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(foreground, theme.get("--accent-hover") ?? "")).toBeGreaterThanOrEqual(4.5);
+      const page = theme.get("--surface-page") ?? "";
+      for (const text of ["--text-primary", "--text-secondary", "--accent", "--status-error"]) {
+        expect(contrastRatio(theme.get(text) ?? "", page), text).toBeGreaterThanOrEqual(4.5);
+      }
     }
 
     expect(cssRule(css, ".coordinate")).toMatch(/color:\s*var\(--text-on-accent\)/);

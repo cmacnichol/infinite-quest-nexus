@@ -23,9 +23,9 @@ export function createStoryPointOfView(document: Document, options: StoryPointOf
   const session = createPointOfViewSession({ load: options.load, onChange: options.onChange });
   const selector = mountPointOfViewSelector(element, { onChoose: session.choose, onOpenCharacter: options.onOpenCharacter });
   const storyteller = () => { const scope = options.scope(); return scope?.storyteller ? scope : null; };
-  const currentView = () => {
+  const currentView = (replacing?: boolean) => {
     const scope = storyteller();
-    return scope && session.view({ hasAcceptedTurn: scope.hasAcceptedTurn, generating: scope.generating, replacing: scope.replacing, latestTurnCharacterId: scope.latestTurnCharacterId });
+    return scope && session.view({ hasAcceptedTurn: scope.hasAcceptedTurn, generating: scope.generating, replacing: replacing ?? scope.replacing, latestTurnCharacterId: scope.latestTurnCharacterId });
   };
   return {
     /** Brings the control up to date and returns it for a render. */
@@ -46,6 +46,11 @@ export function createStoryPointOfView(document: Document, options: StoryPointOf
       if (!storyteller()) return null;
       await session.refresh();
       return session.current();
+    },
+    /** The name of the character who leads the latest turn, also when that turn is written again. */
+    latestLeader(): string | null {
+      const view = currentView(true);
+      return view?.visible ? view.options.find((option) => option.current)?.name ?? null : null;
     },
     /** After a replacement the next turn follows its character, unless the player chooses again. */
     followLatestTurn(): void {

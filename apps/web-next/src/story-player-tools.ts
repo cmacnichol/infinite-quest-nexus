@@ -8,7 +8,7 @@ import type {
 } from "@infinite-quest/contracts";
 import type { StoryGenerationController, StoryGenerationSubmission } from "./story-player-generation";
 
-export type StoryToolConfirmation = "correct-narration" | "undo-latest" | "retry-latest" | "branch" | "rewind";
+export type StoryToolConfirmation = "correct-narration" | "undo-latest" | "branch" | "rewind";
 
 export interface StoryToolTurn {
   readonly id: string;
@@ -72,15 +72,12 @@ export type StoryActivityOperation =
   | "story_print_prepared";
 
 export interface StoryToolsController {
-  openWorldSetup(): void;
   openCurrentState(): Promise<CampaignRuntimeStateResponse | null>;
   openTurnState(turnNumber: number): Promise<CampaignRuntimeStateResponse | null>;
   saveCurrentState(request: CampaignRuntimeStateUpdate): Promise<CampaignRuntimeStateResponse | null>;
   openNarrationCorrection(turnId: string): Promise<AcceptedTurnCorrectionView | null>;
   saveNarrationCorrection(turnId: string, request: Omit<AcceptedTurnCorrectionRequest, "turnId">): Promise<AcceptedTurnCorrectionView | null>;
-  openHistory(): void;
-  openActivity(): void;
-  openAbout(): Promise<MetaResponse | null>;
+  about(): Promise<MetaResponse | null>;
   exportMarkdown(): Promise<boolean>;
   exportStandaloneHtml(): Promise<boolean>;
   printStory(): Promise<boolean>;
@@ -91,7 +88,6 @@ export interface StoryToolsController {
   undoLatest(): Promise<boolean>;
   retryLatest(replacementTurnId: string, submission: StoryGenerationSubmission): Promise<boolean>;
   restartFromTurn(turnNumber: number, operation: "branch" | "rewind"): Promise<boolean>;
-  closeActiveDialog(): void;
   dispose(): void;
 }
 
@@ -109,7 +105,6 @@ export interface StoryToolsControllerOptions {
   readonly browser?: StoryToolBrowser;
   readonly copyText?: (text: string) => Promise<void>;
   readonly onActivity?: () => void;
-  readonly onDialog?: (dialog: "world" | "current-state" | "correction" | "history" | "activity" | "about" | null) => void;
   readonly onError?: (error: unknown) => void;
 }
 
@@ -260,9 +255,6 @@ export function createStoryToolsController(options: StoryToolsControllerOptions)
   let activityRecords: readonly StoryActivityRecord[] = [];
 
   const scope = (): StoryToolScope | null => disposed ? null : options.current();
-  const show = (dialog: Parameters<NonNullable<StoryToolsControllerOptions["onDialog"]>>[0]) => {
-    if (!disposed) options.onDialog?.(dialog);
-  };
   const confirm = async (kind: StoryToolConfirmation, target: Readonly<Record<string, string | number>>) => !disposed && await options.confirm(kind, target);
   const fail = (error: unknown): never => {
     options.onError?.(error);
@@ -296,9 +288,6 @@ export function createStoryToolsController(options: StoryToolsControllerOptions)
   };
 
   return {
-    openWorldSetup() {
-      show("world");
-    },
     async openCurrentState() {
       const current = scope();
       if (!current) return null;
@@ -364,15 +353,8 @@ export function createStoryToolsController(options: StoryToolsControllerOptions)
         mutationPending = false;
       }
     },
-    openHistory() {
-      show("history");
-    },
-    openActivity() {
-      show("activity");
-    },
-    async openAbout() {
-      show("about");
-      if (!options.meta) return null;
+    async about() {
+      if (disposed || !options.meta) return null;
       try {
         const result = await options.meta.get(undefined);
         return disposed ? null : result;
@@ -481,10 +463,6 @@ export function createStoryToolsController(options: StoryToolsControllerOptions)
       const turn = current === null ? null : turnById(current, replacementTurnId);
       if (!current || !turn || !canMutate(current) || turn.turnNumber !== current.activeTurnNumber || !beginMutation()) return false;
       try {
-        if (!await confirm("retry-latest", { turnId: turn.id, turnNumber: turn.turnNumber })) return false;
-        const beforeWrite = scope();
-        if (!beforeWrite || beforeWrite.campaignId !== current.campaignId || !canMutate(beforeWrite)
-          || latestTurn(beforeWrite)?.id !== replacementTurnId) return false;
         return await options.generation.submitReplacement(replacementTurnId, submission);
       } catch (error) {
         fail(error);
@@ -496,6 +474,7 @@ export function createStoryToolsController(options: StoryToolsControllerOptions)
     async restartFromTurn(turnNumber, operation) {
       const current = scope();
       const turn = current === null ? null : current.turns.find((candidate) => candidate.turnNumber === turnNumber) ?? null;
+      if (current && !turn) fail(new Error(`Turn ${turnNumber} is not available.`));
       if (!current || !turn || current.generationActive || !beginMutation()) return false;
       try {
         if (!await confirm(operation, { turnId: turn.id, turnNumber: turn.turnNumber, activeTurnNumber: current.activeTurnNumber })) return false;
@@ -523,9 +502,6 @@ export function createStoryToolsController(options: StoryToolsControllerOptions)
       } finally {
         mutationPending = false;
       }
-    },
-    closeActiveDialog() {
-      show(null);
     },
     dispose() {
       disposed = true;

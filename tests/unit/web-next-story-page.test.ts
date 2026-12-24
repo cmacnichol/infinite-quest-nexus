@@ -3,7 +3,11 @@ import { createCampaignStore, NexusApiError, type CampaignStoreController } from
 import { characterProfileSchema, type CampaignRuntimeStateResponse, type CampaignSyncStatus } from "../../packages/contracts/src/index.js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { StoryPlayerComposition } from "../../apps/web-next/src/story-player-composition.js";
-import { mountStoryPlayerPage, prepareTurnSubmission } from "../../apps/web-next/src/story-player-page.js";
+import { mountStoryPlayerPage } from "../../apps/web-next/src/story-player-page.js";
+import { prepareTurnSubmission } from "../../apps/web-next/src/story/submission.js";
+import { installDialogs, pressEscape } from "../helpers/dialogs.js";
+import { readerStores } from "../helpers/reader-stores.js";
+import { installLayout } from "../helpers/story-layout.js";
 import { chooseStoryTool, setStoryControl, STORY, storyControl, storyTools, type StoryControl } from "../helpers/web-next-story.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
@@ -150,17 +154,16 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** Lets everything that is ready run. No timer passes. */
 async function settle(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let step = 0; step < 80; step += 1) await Promise.resolve();
 }
 
 function fixture() {
   const { document, window } = parseHTML("<body><div id=app></div></body>");
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) throw new Error("Story fixture root is missing.");
+  installDialogs(document as unknown as Document);
   return { document, window, root };
 }
 
@@ -176,6 +179,8 @@ function composition(options: {
   readonly session?: ReturnType<typeof vi.fn>;
   readonly meta?: ReturnType<typeof vi.fn>;
   readonly campaignStore?: CampaignStoreController;
+  readonly getTurn?: ReturnType<typeof vi.fn>;
+  readonly searchHistory?: ReturnType<typeof vi.fn>;
 } = {}): StoryPlayerComposition {
   const campaignStore = options.campaignStore ?? createCampaignStore();
   return {
@@ -200,8 +205,14 @@ function composition(options: {
     campaignStore,
     workflow: {},
     illustrations: {},
-    idFactory: {},
-    clock: {},
+    readerHistory: {
+      getTurn: options.getTurn ?? vi.fn().mockRejectedValue(new NexusApiError("No such turn.", { statusCode: 404 })),
+      searchHistory: options.searchHistory ?? vi.fn().mockResolvedValue({ campaignId, items: [], nextCursor: null }),
+      getSceneWindow: vi.fn()
+    },
+    ...readerStores(),
+    idFactory: { create: () => "test-id" },
+    clock: { now: () => 0 },
     delay: {}
   } as unknown as StoryPlayerComposition;
 }
@@ -394,15 +405,14 @@ describe("Story Player page shell", () => {
     firstDraft.dispatchEvent(new page.window.Event("input", { bubbles: true }));
     page.document.querySelector<HTMLButtonElement>("[data-action='save-current-state']")!.click();
     await vi.waitFor(() => expect(updateState).toHaveBeenCalledTimes(1));
-    page.document.querySelector<HTMLButtonElement>("[data-action='close-story-tool-dialog']")!.click();
+    page.document.querySelector<HTMLElement>("[data-story-tool-dialog] .app-dialog__close")!.click();
     chooseStoryTool(page.document, "edit-campaign-state");
     await vi.waitFor(() => expect(page.document.querySelector("[data-scratchpad]")).toBeTruthy());
     const reopenedDraft = page.document.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
     expect(reopenedDraft).not.toBe(firstDraft);
-    expect(reopenedDraft.disabled).toBe(true);
 
     pendingSave.resolve({ ...base, revision: 5, scratchpad: firstDraft.value });
-    await vi.waitFor(() => expect(reopenedDraft.disabled).toBe(false));
+    await settle();
     expect(page.document.querySelector("[data-scratchpad]")).toBe(reopenedDraft);
     expect(reopenedDraft.value).toBe(base.scratchpad);
     expect(page.document.querySelector("[data-story-tool-dialog]")?.textContent).toContain("revision 4");
@@ -580,7 +590,7 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it("loads the chooser through the campaign API and keeps reader-first source order", async () => {
+  it("offers the campaigns when the address names none", async () => {
     const page = fixture();
     const list = vi.fn().mockResolvedValue({ campaigns: [campaignSummary()] });
     const mounted = mountStoryPlayerPage(page.root, { campaignId: null, turnNumber: null }, composition({ list }));
@@ -589,12 +599,10 @@ describe("Story Player page shell", () => {
     expect(list).toHaveBeenCalledTimes(1);
     const main = page.document.querySelector<HTMLElement>('main[data-page="story-player"]');
     expect(main?.getAttribute("aria-busy")).toBe("false");
-    expect([...main?.querySelectorAll(":scope > .story-reader > .quiet-leaf-layout > *") ?? []].map((element) => element.className)).toEqual([
-      "quiet-leaf-history", "quiet-leaf"
-    ]);
-    expect([...main?.querySelectorAll(".quiet-leaf > *") ?? []].map((element) => element.className).slice(0, 1)).toEqual(["quiet-leaf-prose"]);
-    expect(main?.querySelector<HTMLElement>(".quiet-leaf-composer")?.hidden).toBe(true);
-    expect(main?.querySelector<HTMLElement>(".quiet-leaf-footer")?.hidden).toBe(true);
+    expect([...main?.querySelectorAll<HTMLAnchorElement>(".story-campaign-link") ?? []].map((link) => [link.textContent, link.getAttribute("href")]))
+      .toEqual([["Campaign under test", `/app/story/${campaignId}`]]);
+    expect(main?.querySelector("[data-story-context]")).toBeNull();
+    expect(main?.querySelector<HTMLElement>("[data-composer-root]")?.hidden).toBe(true);
     mounted.dispose();
   });
 
@@ -660,7 +668,7 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it("uses zero-turn world data, blocks Begin Story while active, and bounds setup recovery", async () => {
+  it("shows the world's opening, without its buttons, while the first turn is being written", async () => {
     const page = fixture();
     const active = sync({
       pendingGeneration: {
@@ -683,8 +691,9 @@ describe("Story Player page shell", () => {
 
     expect(page.document.querySelector("[data-story-background]")?.textContent).toContain("A real world background.");
     expect(page.document.querySelector("[data-first-action]")?.textContent).toContain("Take the real first action.");
-    expect(page.document.querySelector<HTMLButtonElement>('[data-action="begin-story"]')?.disabled).toBe(true);
-    expect(page.document.querySelector<HTMLAnchorElement>('[data-story-setup]')?.getAttribute("href")).toBe("/app/settings?section=providers");
+    expect(page.document.querySelector("[data-story-recovery]")?.textContent).toContain("Story generation in progress");
+    expect(page.document.querySelector('[data-action="begin-story"]')).toBeNull();
+    expect(page.document.querySelector("[data-story-setup]")).toBeNull();
     mounted.dispose();
   });
 
@@ -707,6 +716,10 @@ describe("Story Player page shell", () => {
 
     const begin = page.document.querySelector<HTMLButtonElement>("[data-action='begin-story']");
     expect(begin?.disabled).toBe(false);
+    expect(page.document.querySelector("[data-story-setup]")).toBeNull();
+    begin?.click();
+    // The button keeps its place, and the focus with it, until the server has answered.
+    expect(page.document.querySelector("[data-action='begin-story']")).toBe(begin);
     expect(page.document.querySelector("[data-story-setup]")).toBeNull();
     begin?.click();
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -1139,28 +1152,79 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it("pauses streamed-preview following after manual scroll and resumes it explicitly", async () => {
+  /** A page of one 400-pixel turn with the text of the next one below it, in a window of 600 pixels. */
+  function streamingFixture() {
     const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 1 },
-      activeTurnNumber: 1,
-      pendingGeneration: {
-        id: "55555555-5555-4555-8555-555555555555", status: "generating", action: "Continue",
-        expectedTurnNumber: 2, createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z",
-        operationKind: "append", replacementTurnId: null
-      },
-      turns: turnWindow([1])
-    });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ syncStatus: vi.fn().mockResolvedValue(loaded) }));
-    await settle();
+    const written = { height: 500 };
+    const layout = installLayout(page.window, (element) => element.matches("[data-story-leaf]") ? { top: 100, height: 400 }
+      : element.matches("[data-story-generation-preview]") ? { top: 500, height: written.height } : null, { height: 600 });
+    const campaignStore = createCampaignStore();
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition({ campaignStore, syncStatus: vi.fn().mockResolvedValue(sync({
+      campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1, turns: turnWindow([1])
+    })) }));
+    const jobId = "55555555-5555-4555-8555-555555555555";
+    const follow = () => page.document.querySelector<HTMLButtonElement>("[data-action='resume-generation-following']");
+    let session: ReturnType<typeof campaignStore.attachGeneration>;
+    const begin = () => {
+      session = campaignStore.attachGeneration({ campaignId, jobId, operationKind: "append", replacementTurnId: null } as never);
+      return (text: string) => session.apply({ type: "narration", text } as never);
+    };
+    const report = (status: string, review?: unknown) => session.apply({ type: "status", snapshot: {
+      id: jobId, campaignId, status, operationKind: "append", replacementTurnId: null, action: "Continue.", expectedTurnNumber: 2, attempts: 1, resultTurnId: null,
+      errorCode: null, errorMessage: null, partialNarration: null, ...(review ? { review } : {})
+    } } as never);
+    return { page, layout, written, mounted, follow, begin, report };
+  }
 
-    page.window.dispatchEvent(new page.window.Event("scroll"));
+  it("follows the end of the text that is being written", async () => {
+    const { page, layout, written, mounted, follow, begin } = streamingFixture();
     await settle();
-    expect(page.document.querySelector<HTMLButtonElement>("[data-action='resume-generation-following']")).toBeTruthy();
+    const write = begin();
+    expect(layout.y).toBe(500 + 500 + 24 - 600);
+    layout.settle();
+    written.height = 900;
+    write("The lantern goes out. Someone laughs.");
+    expect(page.document.querySelector("[data-story-generation-preview] .story-prose")?.textContent).toBe("The lantern goes out. Someone laughs.");
+    expect(layout.y).toBe(500 + 900 + 24 - 600);
+    layout.settle();
+    expect(follow()).toBeNull();
+    mounted.dispose();
+  });
 
-    page.document.querySelector<HTMLButtonElement>("[data-action='resume-generation-following']")?.click();
+  it("stops following when the reader scrolls and goes on when asked to", async () => {
+    const { layout, written, mounted, follow, begin } = streamingFixture();
     await settle();
-    expect(page.document.querySelector("[data-action='resume-generation-following']")).toBeNull();
+    const write = begin();
+    layout.settle();
+    layout.scroll(200);
+    expect(follow()?.textContent).toBe("Follow live");
+    written.height = 900;
+    write("The lantern goes out. Someone laughs.");
+    expect(layout.y).toBe(200);
+
+    follow()!.click();
+    expect(layout.y).toBe(500 + 900 + 24 - 600);
+    expect(follow()).toBeNull();
+    mounted.dispose();
+    layout.scroll(0);
+    expect(follow()).toBeNull();
+  });
+
+  it("goes on following when the page moved because a panel closed, not because the reader scrolled", async () => {
+    const { page, layout, written, mounted, follow, begin, report } = streamingFixture();
+    await settle();
+    const write = begin();
+    layout.settle();
+    report("recoverable", { version: 1, reviewId: "66666666-6666-4666-8666-666666666666", revision: 1, state: "pending", stage: "continuity", candidateScope: "final", reasons: ["narrative_conflict"], canKeep: true, canRetry: true });
+    expect(page.document.querySelector("[data-story-recovery]")?.textContent).toContain("This turn needs your review");
+    // The panel leaves, the page is shorter, and the browser reports the new place.
+    written.height = 100;
+    report("queued");
+    layout.settle();
+    expect(follow()).toBeNull();
+    written.height = 900;
+    write("The lantern goes out. Someone laughs.");
+    expect(layout.y).toBe(500 + 900 + 24 - 600);
     mounted.dispose();
   });
 
@@ -1180,7 +1244,8 @@ describe("Story Player page shell", () => {
 
     page.document.querySelector<StoryControl>(STORY.history)?.click();
     await settle();
-    expect(page.document.querySelector<HTMLButtonElement>("[data-action='restart-from-turn']")?.disabled).toBe(true);
+    expect(page.document.querySelector<HTMLButtonElement>("[data-history-inspect]")?.disabled).toBe(false);
+    expect(page.document.querySelector<HTMLButtonElement>("[data-history-restart]")?.disabled).toBe(true);
     mounted.dispose();
   });
 
@@ -1198,8 +1263,8 @@ describe("Story Player page shell", () => {
 
     page.document.querySelector<StoryControl>(STORY.history)?.click();
     await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-action='restart-from-turn']")?.click();
-    await settle();
+    page.document.querySelector<HTMLButtonElement>("[data-history-restart]")?.click();
+    expect(page.document.querySelector<HTMLButtonElement>("[data-action='branch-from-turn']")?.disabled).toBe(false);
     campaignStore.load(sync({
       ...loaded,
       pendingGeneration: {
@@ -1213,117 +1278,6 @@ describe("Story Player page shell", () => {
     expect(page.document.querySelector<HTMLButtonElement>("[data-action='branch-from-turn']")?.disabled).toBe(true);
     expect(page.document.querySelector<HTMLButtonElement>("[data-action='rewind-from-turn']")?.disabled).toBe(true);
     mounted.dispose();
-  });
-
-  it("keeps following when an auto-scroll delivers its viewport scroll after microtasks", async () => {
-    const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1,
-      pendingGeneration: {
-        id: "55555555-5555-4555-8555-555555555555", status: "generating", action: "Continue",
-        expectedTurnNumber: 2, createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z",
-        operationKind: "append", replacementTurnId: null
-      },
-      turns: turnWindow([1])
-    });
-    const originalScrollIntoView = page.window.HTMLElement.prototype.scrollIntoView;
-    const autoScroll = vi.fn(() => setTimeout(() => page.window.dispatchEvent(new page.window.Event("scroll")), 0));
-    Object.defineProperty(page.window.HTMLElement.prototype, "scrollIntoView", {
-      configurable: true,
-      value: autoScroll
-    });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ syncStatus: vi.fn().mockResolvedValue(loaded) }));
-    await vi.waitFor(() => expect(autoScroll).toHaveBeenCalled());
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    await settle();
-
-    expect(page.document.querySelector("[data-action='resume-generation-following']")).toBeNull();
-    Object.defineProperty(page.window.HTMLElement.prototype, "scrollIntoView", { configurable: true, value: originalScrollIntoView });
-    mounted.dispose();
-  });
-
-  it("keeps following when auto-scroll arrives after a zero-delay task", async () => {
-    vi.useFakeTimers();
-    const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1,
-      pendingGeneration: {
-        id: "55555555-5555-4555-8555-555555555555", status: "generating", action: "Continue",
-        expectedTurnNumber: 2, createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z",
-        operationKind: "append", replacementTurnId: null
-      },
-      turns: turnWindow([1])
-    });
-    const originalScrollIntoView = page.window.HTMLElement.prototype.scrollIntoView;
-    const originalScrollY = Object.getOwnPropertyDescriptor(page.window, "scrollY");
-    Object.defineProperty(page.window, "scrollY", { configurable: true, value: 0 });
-    const autoScroll = vi.fn(() => {
-      Object.defineProperty(page.window, "scrollY", { configurable: true, value: 240 });
-      setTimeout(() => page.window.dispatchEvent(new page.window.Event("scroll")), 1);
-    });
-    Object.defineProperty(page.window.HTMLElement.prototype, "scrollIntoView", {
-      configurable: true,
-      value: autoScroll
-    });
-
-    let mounted: ReturnType<typeof mountStoryPlayerPage> | null = null;
-    try {
-      mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ syncStatus: vi.fn().mockResolvedValue(loaded) }));
-      await settle();
-      expect(autoScroll).toHaveBeenCalled();
-
-      await vi.advanceTimersByTimeAsync(1);
-      await settle();
-
-      expect(page.document.querySelector("[data-action='resume-generation-following']")).toBeNull();
-    } finally {
-      mounted?.dispose();
-      Object.defineProperty(page.window.HTMLElement.prototype, "scrollIntoView", { configurable: true, value: originalScrollIntoView });
-      if (originalScrollY) Object.defineProperty(page.window, "scrollY", originalScrollY);
-      else delete (page.window as { scrollY?: number }).scrollY;
-      vi.useRealTimers();
-    }
-  });
-
-  it("pauses following when a manual scroll arrives while auto-follow is armed", async () => {
-    vi.useFakeTimers();
-    const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1,
-      pendingGeneration: {
-        id: "55555555-5555-4555-8555-555555555555", status: "generating", action: "Continue",
-        expectedTurnNumber: 2, createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z",
-        operationKind: "append", replacementTurnId: null
-      },
-      turns: turnWindow([1])
-    });
-    const originalScrollIntoView = page.window.HTMLElement.prototype.scrollIntoView;
-    const originalScrollY = Object.getOwnPropertyDescriptor(page.window, "scrollY");
-    const autoFollow = vi.fn();
-    Object.defineProperty(page.window, "scrollY", { configurable: true, value: 0 });
-    Object.defineProperty(page.window.HTMLElement.prototype, "scrollIntoView", {
-      configurable: true,
-      value: autoFollow
-    });
-
-    let mounted: ReturnType<typeof mountStoryPlayerPage> | null = null;
-    try {
-      mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ syncStatus: vi.fn().mockResolvedValue(loaded) }));
-      await settle();
-      expect(autoFollow).toHaveBeenCalled();
-
-      Object.defineProperty(page.window, "scrollY", { configurable: true, value: 240 });
-      page.window.dispatchEvent(new page.window.Event("scroll"));
-      await settle();
-
-      expect(page.document.querySelector<HTMLButtonElement>("[data-action='resume-generation-following']")).toBeTruthy();
-    } finally {
-      mounted?.dispose();
-      Object.defineProperty(page.window.HTMLElement.prototype, "scrollIntoView", { configurable: true, value: originalScrollIntoView });
-      if (originalScrollY) Object.defineProperty(page.window, "scrollY", originalScrollY);
-      else delete (page.window as { scrollY?: number }).scrollY;
-      vi.useRealTimers();
-    }
   });
 
   it("removes the viewport scroll listener on disposal", async () => {
@@ -1361,7 +1315,7 @@ describe("Story Player page shell", () => {
     expect(page.document.querySelector("[data-action='resume-generation-following']")).toBeNull();
   });
 
-  it("refreshes runtime state and illustration data independently after durable completion", async () => {
+  it("loads the pictures of a turn that has just been finished", async () => {
     const page = fixture();
     const completed = {
       id: "55555555-5555-4555-8555-555555555555", campaignId, expectedTurnNumber: 2, turnNumber: 2,
@@ -1369,11 +1323,8 @@ describe("Story Player page shell", () => {
       narration: "The observatory opens.", choices: [], customActionSuggestion: "", imagePrompt: "", acceptedAt: "2026-08-18T00:01:00.000Z",
       stateSnapshot: {}, chronicleRetrieval: null, reportedCost: null
     };
-    const genericRuntime = { ...historicalState(2, "The observatory is open."), recordedResolution: null };
-    const runtime = vi.fn().mockResolvedValue(genericRuntime);
     const segments = vi.fn().mockResolvedValue({ campaignId, segments: [] });
     const campaignStore = createCampaignStore();
-    const loadRuntimeState = vi.spyOn(campaignStore, "loadRuntimeState");
     const base = composition({
       campaignStore,
       syncStatus: vi.fn().mockResolvedValue(sync({
@@ -1382,7 +1333,6 @@ describe("Story Player page shell", () => {
     });
     const prepared = {
       ...base,
-      api: { ...base.api, campaigns: { ...base.api.campaigns, state: runtime } },
       workflow: {
         submit: vi.fn(),
         resume: vi.fn(async () => ({
@@ -1391,6 +1341,7 @@ describe("Story Player page shell", () => {
           async *retryGeneration() {}, cancelGeneration: vi.fn(), discardGeneration: vi.fn(), fetchResult: vi.fn()
         }))
       },
+      delay: { wait: vi.fn().mockResolvedValue(undefined) },
       illustrations: {
         ...base.illustrations,
         config: vi.fn().mockResolvedValue({ enabled: true, sourcePolicy: "library_then_generate" }),
@@ -1399,13 +1350,13 @@ describe("Story Player page shell", () => {
     } as StoryPlayerComposition;
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, prepared);
 
-    await vi.waitFor(() => expect(runtime).toHaveBeenCalledWith(campaignId, 2));
-    await vi.waitFor(() => expect(loadRuntimeState).toHaveBeenCalledWith(genericRuntime));
-    await vi.waitFor(() => expect(segments).toHaveBeenCalledWith(campaignId, expect.any(AbortSignal)));
+    await vi.waitFor(() => expect(page.document.querySelector("[data-story-leaf]")?.textContent).toContain("The observatory opens."));
+    await vi.waitFor(() => expect(segments.mock.calls.length).toBeGreaterThan(1));
+    expect(segments).toHaveBeenLastCalledWith(campaignId, expect.any(AbortSignal));
     mounted.dispose();
   });
 
-  it("returns focus to Campaign Tools after cancel and Close dismiss a tool dialog", async () => {
+  it("returns focus to the button that opened a dialog, after Escape and after Close", async () => {
     const page = fixture();
     const loaded = sync({
       campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1, turns: turnWindow([1])
@@ -1428,51 +1379,83 @@ describe("Story Player page shell", () => {
     } as StoryPlayerComposition);
     await settle();
 
-    const summary = page.document.querySelector<HTMLElement>(STORY.tools);
-    if (!summary) throw new Error("Campaign Tools summary is missing.");
-    const focus = vi.spyOn(summary, "focus");
-    page.document.querySelector<HTMLButtonElement>("[data-action='edit-response']")?.click();
-    await vi.waitFor(() => expect(page.document.querySelector("[data-story-tool-dialog]")).toBeTruthy());
-    page.document.querySelector<HTMLDialogElement>("[data-story-tool-dialog]")?.dispatchEvent(new page.window.Event("cancel", { cancelable: true }));
+    const edit = page.document.querySelector<HTMLButtonElement>("[data-action='edit-response']")!;
+    const focus = vi.spyOn(edit, "focus");
+    const dialog = () => page.document.querySelector<HTMLDialogElement>("[data-story-tool-dialog]");
+    edit.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector("[data-correction-narration]")).toBeTruthy());
+    pressEscape(dialog()!);
+    expect(dialog()).toBeNull();
     expect(focus).toHaveBeenCalledTimes(1);
 
-    page.document.querySelector<HTMLButtonElement>("[data-action='edit-response']")?.click();
-    await vi.waitFor(() => expect(page.document.querySelector("[data-story-tool-dialog]")).toBeTruthy());
-    page.document.querySelector<HTMLButtonElement>("[data-action='close-story-tool-dialog']")?.click();
+    edit.click();
+    dialog()!.querySelector<HTMLElement>(".app-dialog__close")!.click();
+    expect(dialog()).toBeNull();
     expect(focus).toHaveBeenCalledTimes(2);
     mounted.dispose();
   });
 
-  it("restores the visible accepted action before Retry Latest focuses the composer", async () => {
+  it("retries the latest turn in its own dialog and leaves the unsent draft alone", async () => {
     const page = fixture();
     const loaded = sync({
       campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1, turns: turnWindow([1])
     });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({
-      syncStatus: vi.fn().mockResolvedValue(loaded)
-    }));
+    const base = composition({ syncStatus: vi.fn().mockResolvedValue(loaded) });
+    const submit = vi.fn().mockResolvedValue({
+      campaignId, jobId: "55555555-5555-4555-8555-555555555555", operationKind: "replace_latest", replacementTurnId: loaded.turns.turns[0]!.id,
+      async *watch() {}, async *retryGeneration() {}, cancelGeneration: vi.fn(), discardGeneration: vi.fn(), fetchResult: vi.fn()
+    });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, { ...base, workflow: { ...base.workflow, submit } } as StoryPlayerComposition);
     await settle();
-    const textarea = page.document.querySelector<StoryControl>(STORY.draft);
-    if (!textarea) throw new Error("Story composer is missing.");
-    textarea.value = "Unsaved stale text.";
-    textarea.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    setStoryControl(page.document, "draft", "What I will do next.");
 
-    page.document.querySelector<StoryControl>(STORY.retry)?.click();
-
-    expect(page.document.querySelector<StoryControl>(STORY.draft)?.value).toBe("Action 1");
+    storyControl(page.document, "retry").click();
+    const dialog = page.document.querySelector("[data-story-retry]")!;
+    const action = dialog.querySelector<StoryControl>("[data-retry-action]")!;
+    expect(action.value).toBe("Action 1");
+    action.value = "Action 1, but quietly.";
+    dialog.querySelector<HTMLElement>("[data-action='regenerate-turn']")!.click();
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit).toHaveBeenCalledWith(campaignId, expect.objectContaining({
+      operationKind: "replace_latest", request: expect.objectContaining({ action: "Action 1, but quietly.", expectedCurrentTurnNumber: 1 })
+    }));
+    await vi.waitFor(() => expect(page.document.querySelector("[data-story-retry]")).toBeNull());
+    expect(storyControl(page.document, "draft").value).toBe("What I will do next.");
     mounted.dispose();
   });
 
-  it("prepares an explicit composer submission with its selected turn length", async () => {
-    await expect(prepareTurnSubmission("Try another path.", "action", "brief")).resolves.toEqual({
-      kind: "ready",
-      submission: {
-        action: "Try another path.",
-        requestedInputMode: "action",
-        resolvedInputMode: "action",
-        inputModeSource: "explicit",
-        storyLengthProfileOverride: "brief"
-      }
+  it.each([
+    ["action_only", "scene", "explicit", "action", "explicit"],
+    ["flexible_action", "scene", "fallback", "scene", "explicit"],
+    ["flexible_scene", "scene", "auto", "scene", "explicit"],
+    ["flexible_action", "action", "opening_action", "action", "opening_action"]
+  ] as const)("retries a turn in a %s campaign that was sent as %s by %s", async (turnControlStyle, inputMode, inputModeSource, sentMode, sentSource) => {
+    const page = fixture();
+    const base0 = sync();
+    const window = turnWindow([1]);
+    const loaded = sync({
+      campaign: { ...base0.campaign, activeTurnNumber: 1, turnControlStyle }, activeTurnNumber: 1, turnControlStyle,
+      turns: { ...window, turns: window.turns.map((item) => ({ ...item, inputMode, inputModeSource })) }
+    } as never);
+    const base = composition({ syncStatus: vi.fn().mockResolvedValue(loaded) });
+    const campaigns = { ...base.api.campaigns, list: vi.fn(async () => ({ campaigns: (await base.api.campaigns.list()).campaigns.map((item) => ({ ...item, turnControlStyle })) })) };
+    const submit = vi.fn().mockRejectedValue(new Error("offline"));
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, { ...base, api: { ...base.api, campaigns }, workflow: { ...base.workflow, submit } } as unknown as StoryPlayerComposition);
+    await settle();
+    storyControl(page.document, "retry").click();
+    page.document.querySelector<HTMLElement>("[data-story-retry] [data-action='regenerate-turn']")!.click();
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![1].request).toMatchObject({ requestedInputMode: sentMode, resolvedInputMode: sentMode, inputModeSource: sentSource });
+    mounted.dispose();
+  });
+
+  it("prepares an explicit composer submission with its selected turn length", () => {
+    expect(prepareTurnSubmission("Try another path.", "action", "brief")).toEqual({
+      action: "Try another path.",
+      requestedInputMode: "action",
+      resolvedInputMode: "action",
+      inputModeSource: "explicit",
+      storyLengthProfileOverride: "brief"
     });
   });
 
@@ -1491,7 +1474,7 @@ describe("Story Player page shell", () => {
     await settle();
 
     expect(config).toHaveBeenCalledWith(campaignId, expect.any(AbortSignal));
-    expect(page.document.querySelector("[data-story-illustration-status]")?.textContent).toContain("unavailable");
+    expect(page.document.querySelector("[data-story-leaf]")?.parentElement?.textContent).toContain("Pictures are unavailable");
     expect(page.document.querySelector("[data-story-reader]")?.textContent).toContain("Narration 1.");
     expect(page.document.querySelector<StoryControl>(STORY.submit)).toBeTruthy();
     mounted.dispose();
@@ -1529,7 +1512,7 @@ describe("Story Player page shell", () => {
     await settle();
 
     expect(page.document.querySelector("[data-story-title]")?.textContent).toBe("Campaign under test");
-    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5 of 5");
     const leaf = page.document.querySelector("[data-story-leaf]");
     expect(leaf?.textContent).toContain("Cross the flooded bridge.");
     expect(leaf?.textContent).toContain("0.0123 USD");
@@ -1544,40 +1527,24 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it("pages the bounded persisted history before rendering an older deep-linked turn", async () => {
+  it("reads just the turn that the address names, however old it is", async () => {
     const page = fixture();
     const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 9 },
-      activeTurnNumber: 9,
-      turns: {
-        campaignId,
-        nextCursor: "older-turns-available",
-        turns: [{
-          id: "88888888-8888-4888-8888-888888888888",
-          turnNumber: 9,
-          action: "Resume the latest scene.",
-          inputMode: "action",
-          inputModeSource: "explicit",
-          narration: "The loaded latest turn remains readable.",
-          choices: [],
-          customActionSuggestion: "",
-          imagePrompt: "",
-          imageUrl: null,
-          acceptedAt: "2026-08-18T00:00:00.000Z",
-          chronicleRetrieval: null,
-          reportedCost: null
-        }]
-      }
+      campaign: { ...sync().campaign, activeTurnNumber: 900 }, activeTurnNumber: 900, turns: { ...turnWindow([900]), nextCursor: "older-turns-available" }
     });
-    const turns = vi.fn().mockResolvedValue({ campaignId, turns: turnWindow([1, 2]).turns, nextCursor: null });
+    const turns = vi.fn();
+    const getTurn = vi.fn(async (_campaign: string, turnNumber: number) => ({ campaignId, turn: turnWindow([turnNumber]).turns[0] }));
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 2 }, composition({
-      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 9 })] }),
-      syncStatus: vi.fn().mockResolvedValue(loaded),
-      turns
+      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 900 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), turns, getTurn
     }));
-    await vi.waitFor(() => expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 2"));
+    await settle();
 
-    expect(turns).toHaveBeenCalledWith(campaignId, { before: "older-turns-available", limit: 200 }, undefined);
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 2 of 900");
+    expect(page.document.querySelector("[data-story-leaf]")?.textContent).toContain("Narration 2.");
+    expect(getTurn).toHaveBeenCalledExactlyOnceWith(campaignId, 2, expect.any(AbortSignal));
+    expect(turns).not.toHaveBeenCalled();
+    expect(page.document.querySelector<HTMLElement>("[data-composer-root]")?.hidden).toBe(true);
+    expect(page.document.querySelector("[data-story-earlier]")?.textContent).toContain("The story continues after Turn 900.");
     mounted.dispose();
   });
 
@@ -1599,92 +1566,26 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it("renders the latest five persisted spine turns without falsely marking an older view current", async () => {
+  it("goes back past the turns that came with the page, and says so when that fails", async () => {
     const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 9 },
-      activeTurnNumber: 9,
-      turns: {
-        campaignId,
-        nextCursor: null,
-        turns: Array.from({ length: 9 }, (_, index) => ({
-          id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-          turnNumber: index + 1,
-          action: `Action ${index + 1}`,
-          inputMode: "action" as const,
-          inputModeSource: "explicit" as const,
-          narration: `Narration ${index + 1}.`,
-          choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
-          acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
-        }))
-      }
-    });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 2 }, composition({
-      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 9 })] }),
-      syncStatus: vi.fn().mockResolvedValue(loaded)
-    }));
-    await settle();
-
-    const spine = page.document.querySelector(".story-campaign-spine-content");
-    expect([...spine?.querySelectorAll<HTMLButtonElement>("[data-turn-number]") ?? []].map((button) => button.dataset.turnNumber))
-      .toEqual(["5", "6", "7", "8", "9"]);
-    expect(spine?.querySelector("[aria-current='step']")).toBeNull();
-    page.document.querySelector<HTMLButtonElement>("[data-turn-number='5']")?.click();
-    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5");
-    expect(page.document.querySelector(".story-campaign-spine-content [aria-current='step']")?.getAttribute("data-turn-number")).toBe("5");
-    mounted.dispose();
-  });
-
-  it("aligns the compact Campaign Spine by scrolling its actual overflow rail", async () => {
-    const page = fixture();
-    const scrollTo = vi.fn();
-    page.window.HTMLElement.prototype.scrollTo = scrollTo;
-    Object.defineProperty(page.window.HTMLElement.prototype, "scrollWidth", { configurable: true, get: () => 420 });
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 5 }, activeTurnNumber: 5, turns: turnWindow([1, 2, 3, 4, 5])
-    });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 5 }, composition({
-      syncStatus: vi.fn().mockResolvedValue(loaded)
-    }));
-    await settle();
-
-    expect(scrollTo).toHaveBeenCalledWith({ left: expect.any(Number) });
-    expect((scrollTo.mock.instances[0] as HTMLElement).classList.contains("story-campaign-spine-content")).toBe(true);
-    mounted.dispose();
-  });
-
-  it("loads a cursor page before reader Previous crosses the bounded window", async () => {
-    const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7,
-      turns: {
-        campaignId, nextCursor: "before-6",
-        turns: [6, 7].map((turnNumber) => ({
-          id: `00000000-0000-4000-8000-${String(turnNumber).padStart(12, "0")}`,
-          turnNumber, action: `Action ${turnNumber}`, inputMode: "action" as const, inputModeSource: "explicit" as const,
-          narration: `Narration ${turnNumber}.`, choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
-          acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
-        }))
-      }
-    });
-    const turns = vi.fn().mockResolvedValue({
-      campaignId, nextCursor: null,
-      turns: [4, 5].map((turnNumber) => ({
-        id: `00000000-0000-4000-8000-${String(turnNumber).padStart(12, "0")}`,
-        turnNumber, action: `Action ${turnNumber}`, inputMode: "action" as const, inputModeSource: "explicit" as const,
-        narration: `Narration ${turnNumber}.`, choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
-        acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
-      }))
-    });
+    const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: { ...turnWindow([6, 7]), nextCursor: "before-6" } });
+    const getTurn = vi.fn(async (_campaign: string, turnNumber: number) => ({ campaignId, turn: turnWindow([turnNumber]).turns[0] }));
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 6 }, composition({
-      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), turns
+      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), getTurn
     }));
     await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-action='previous-turn']")?.click();
+    const previous = () => page.document.querySelector<HTMLButtonElement>("[data-action='previous-turn']")!.click();
+    previous();
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Opening Turn 5…");
     await settle();
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5 of 7");
+    expect(page.document.querySelector("[data-story-leaf]")?.textContent).toContain("Narration 5.");
 
-    expect(turns).toHaveBeenCalledWith(campaignId, { before: "before-6", limit: 200 }, undefined);
-    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5");
+    getTurn.mockRejectedValueOnce(new Error("offline"));
+    previous();
+    await settle();
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 5 of 7");
+    expect(page.document.querySelector("[data-story-notice]")?.textContent).toBe("Turn 4 could not be opened. Your current scene is unchanged.");
     mounted.dispose();
   });
 
@@ -1701,10 +1602,10 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-story-reader] [data-action='previous-turn']")?.click();
+    page.document.querySelector<HTMLButtonElement>("[data-action='previous-turn']")?.click();
     await settle();
 
-    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7 of 8");
     mounted.dispose();
   });
 
@@ -1721,114 +1622,81 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    page.document.querySelector<HTMLButtonElement>("[data-story-reader] [data-action='next-turn']")?.click();
+    page.document.querySelector<HTMLButtonElement>("[data-action='next-turn']")?.click();
     await settle();
 
-    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7 of 8");
     mounted.dispose();
   });
 
-  it("opens complete history as a retryable dialog without discarding the bounded reader on failure", async () => {
+  it("lists the turns in a dialog that can retry, and leaves the page alone when they cannot be loaded", async () => {
     const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7,
-      turns: { campaignId, nextCursor: "before-6", turns: [6, 7].map((turnNumber) => ({
-        id: `00000000-0000-4000-8000-${String(turnNumber).padStart(12, "0")}`,
-        turnNumber, action: `Action ${turnNumber}`, inputMode: "action" as const, inputModeSource: "explicit" as const,
-        narration: `Narration ${turnNumber}.`, choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
-        acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
-      })) }
-    });
-    const turns = vi.fn().mockRejectedValue(new Error("history unavailable"));
+    const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: turnWindow([6, 7]) });
+    const item = (turnNumber: number) => ({ id: turnWindow([turnNumber]).turns[0]!.id, turnNumber, excerpt: `Excerpt ${turnNumber}` });
+    const searchHistory = vi.fn().mockRejectedValueOnce(new Error("history unavailable")).mockResolvedValue({ campaignId, items: [item(7), item(6)], nextCursor: null });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 7 }, composition({
-      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), turns
+      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), searchHistory
     }));
     await settle();
-    page.document.querySelector<StoryControl>(STORY.history)?.click();
+    storyControl(page.document, "history").click();
     await settle();
 
-    const dialog = page.document.querySelector<HTMLElement>("[data-story-history]");
-    expect(dialog?.hasAttribute("open")).toBe(true);
-    expect(dialog?.textContent).toContain("History unavailable");
-    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7");
-    expect(page.document.querySelector<HTMLButtonElement>("[data-action='retry-complete-history']")).toBeTruthy();
+    const dialog = page.document.querySelector<HTMLElement>("[data-story-history]")!;
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(dialog.textContent).toContain("The turns could not be loaded.");
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 7 of 7");
+    dialog.querySelector<HTMLElement>("[data-history-retry]")!.click();
+    await settle();
+    expect([...dialog.querySelectorAll<HTMLElement>(".story-history-turn")].map((row) => row.dataset.turnNumber)).toEqual(["7", "6"]);
+    expect(searchHistory).toHaveBeenLastCalledWith(campaignId, { q: "", before: undefined, limit: 50 }, expect.any(AbortSignal));
     mounted.dispose();
   });
 
-  it("runs selected History actions, isolates inspected state, and restores focus to the live opener", async () => {
+  it("reads, inspects and restarts from the turn that is chosen in the history", async () => {
     const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7,
-      turns: { campaignId, nextCursor: null, turns: [6, 7].map((turnNumber) => ({
-        id: `00000000-0000-4000-8000-${String(turnNumber).padStart(12, "0")}`,
-        turnNumber, action: `Action ${turnNumber}`, inputMode: "action" as const, inputModeSource: "explicit" as const,
-        narration: `Narration ${turnNumber}.`, choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
-        acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
-      })) }
-    });
-    const inspectedState = historicalState(6, "Archived continuity for turn six.");
-    const state = vi.fn().mockResolvedValue(inspectedState);
+    const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: turnWindow([6, 7]) });
+    const item = (turnNumber: number) => ({ id: turnWindow([turnNumber]).turns[0]!.id, turnNumber, excerpt: `Excerpt ${turnNumber}` });
+    const state = vi.fn().mockResolvedValue(historicalState(6, "Archived continuity for turn six."));
     const confirm = vi.fn().mockReturnValue(false);
     Object.defineProperty(page.window, "confirm", { configurable: true, value: confirm });
-    const focus = vi.spyOn(page.window.HTMLElement.prototype, "focus");
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 7 }, composition({
-      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), state
+      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), state,
+      searchHistory: vi.fn().mockResolvedValue({ campaignId, items: [item(7), item(6)], nextCursor: null })
     }));
     await settle();
-    const opener = page.document.querySelector<StoryControl>(STORY.history);
-    opener?.click();
+    const opener = storyControl(page.document, "history");
+    const focus = vi.spyOn(opener, "focus");
+    opener.click();
     await settle();
 
-    let dialog = page.document.querySelector<HTMLDialogElement>("[data-story-history]");
-    expect(dialog?.querySelector("[data-action='jump-to-scene']")?.textContent).toContain("Jump to Scene");
-    expect(dialog?.querySelector("[data-action='restart-from-turn']")?.textContent).toContain("Restart / Branch from Here");
-    const jump = dialog?.querySelector<HTMLButtonElement>("[data-action='jump-to-scene']");
-    if (jump) jump.dataset.turnNumber = "6";
-    jump?.click();
+    const dialog = page.document.querySelector<HTMLDialogElement>("[data-story-history]")!;
+    expect(page.document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toBe("Turn History & State");
+    dialog.querySelector<HTMLElement>(".story-history-turn[data-turn-number='6']")!.click();
     await settle();
-    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 6");
-    expect(page.document.querySelector("[data-story-history]")).toBeNull();
-    const liveOpener = page.document.querySelector<StoryControl>(STORY.history);
-    expect(focus.mock.instances).toContain(liveOpener);
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(page.document.querySelector(STORY.context)?.textContent).toBe("Turn 6 of 7");
+    expect(dialog.querySelector("[data-history-read]")?.textContent).toBe("Read Turn 6");
 
-    liveOpener?.click();
-    await settle();
-    dialog = page.document.querySelector<HTMLDialogElement>("[data-story-history]");
-    const historyTitle = dialog?.querySelector<HTMLHeadingElement>("h2");
-    expect(historyTitle?.id).toBeTruthy();
-    expect(dialog?.getAttribute("aria-labelledby")).toBe(historyTitle?.id);
-    expect(focus.mock.instances).toContain(dialog?.querySelector("button"));
-    dialog?.querySelector<HTMLButtonElement>("[data-action='inspect-state']")?.click();
+    dialog.querySelector<HTMLElement>("[data-history-inspect]")!.click();
     await settle();
     expect(state).toHaveBeenCalledWith(campaignId, 6, undefined);
-    expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Archived continuity for turn six.");
-    expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("The observatory lens is cracked.");
-    expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Private campaign scratchpad.");
-    expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Moon phase");
-    expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Midnight bell");
-    expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Bell echo");
+    const inspector = page.document.querySelector<HTMLDialogElement>("[data-story-state-dialog]")!;
+    for (const known of ["Archived continuity for turn six.", "The observatory lens is cracked.", "Private campaign scratchpad.", "Moon phase", "Midnight bell", "Bell echo"]) {
+      expect(inspector.textContent).toContain(known);
+    }
     expect(page.document.querySelector("[data-story-reader]")?.textContent).not.toContain("Archived continuity for turn six.");
-    expect(page.document.querySelector(".story-campaign-spine-content")?.textContent).not.toContain("Archived continuity for turn six.");
+    pressEscape(inspector);
+    expect(dialog.hasAttribute("open")).toBe(true);
 
-    dialog = page.document.querySelector<HTMLDialogElement>("[data-story-history]");
-    dialog?.querySelector<HTMLButtonElement>("[data-action='restart-from-turn']")?.click();
-    expect(confirm).toHaveBeenCalledWith("Restart or branch from persisted Turn 6?");
+    dialog.querySelector<HTMLElement>("[data-history-restart]")!.click();
+    page.document.querySelector<HTMLElement>("[data-action='rewind-from-turn']")!.click();
+    expect(confirm).toHaveBeenCalledWith("Rewind this campaign to persisted Turn 6?");
+    pressEscape([...page.document.querySelectorAll<HTMLDialogElement>("[data-story-tool-dialog][open]")].at(-1)!);
 
-    const controls = [...dialog?.querySelectorAll<HTMLButtonElement>("button") ?? []];
-    const firstControl = controls[0];
-    const lastControl = controls.at(-1);
-    const firstFocus = firstControl && vi.spyOn(firstControl, "focus");
-    lastControl?.focus();
-    firstFocus?.mockClear();
-    const tab = new page.window.Event("keydown", { bubbles: true, cancelable: true });
-    Object.defineProperty(tab, "key", { value: "Tab" });
-    Object.defineProperty(tab, "shiftKey", { value: false });
-    lastControl?.dispatchEvent(tab);
-    expect(firstFocus).toHaveBeenCalled();
-
-    dialog?.dispatchEvent(new page.window.Event("cancel", { cancelable: true }));
-    expect(page.document.querySelector("[data-story-history]")).toBeNull();
-    expect(focus.mock.instances).toContain(page.document.querySelector<StoryControl>(STORY.history));
+    dialog.querySelector<HTMLElement>("[data-history-read]")!.click();
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(focus).toHaveBeenCalled();
+    expect(page.document.querySelector("[data-story-leaf]")?.textContent).toContain("Narration 6.");
     mounted.dispose();
   });
 
@@ -1866,7 +1734,7 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it("opens the isolated History inspector from the normal reader without leaking mechanics into the leaf", async () => {
+  it("inspects the state of the turn on the page without showing its mechanics there", async () => {
     const page = fixture();
     const loaded = sync({
       campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7,
@@ -1887,15 +1755,13 @@ describe("Story Player page shell", () => {
     await settle();
 
     expect(state).toHaveBeenCalledWith(campaignId, 6, undefined);
-    expect(page.document.querySelector("[data-story-history]")).toBeTruthy();
+    expect(page.document.querySelector("[data-story-history]")).toBeNull();
     expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Reader inspection is dialog-only.");
     expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Resolve Check");
     expect(page.document.querySelector("[data-story-state-inspector]")?.textContent).toContain("Courage: 9 / 12 (success)");
     expect(page.document.querySelector("[data-story-reader]")?.textContent).not.toContain("Reader inspection is dialog-only.");
     expect(page.document.querySelector("[data-story-reader]")?.textContent).not.toContain("Inspector-only mechanics.");
     expect(page.document.querySelector("[data-story-reader]")?.textContent).not.toContain("Resolve Check");
-    expect(page.document.querySelector(".story-campaign-spine-content")?.textContent).not.toContain("Resolve Check");
-    expect(page.document.querySelector(".story-campaign-spine-content")?.textContent).not.toContain("Inspector-only mechanics.");
     mounted.dispose();
   });
 
@@ -1918,13 +1784,12 @@ describe("Story Player page shell", () => {
     }));
     await settle();
 
-    page.document.querySelector<StoryControl>(STORY.history)?.click();
+    const inspect = () => page.document.querySelector<HTMLButtonElement>("[data-story-leaf] [data-action='inspect-state']")!.click();
+    inspect();
+    pressEscape(page.document.querySelector<HTMLDialogElement>("[data-story-state-dialog]")!);
+    page.document.querySelector<HTMLButtonElement>("[data-action='next-turn']")!.click();
     await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-story-history] [data-action='inspect-state']")?.click();
-    await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-story-history] [data-turn-number='7']")?.click();
-    await settle();
-    page.document.querySelector<HTMLButtonElement>("[data-story-history] [data-action='inspect-state']")?.click();
+    inspect();
     await settle();
 
     newer.resolve(historicalState(7, "Newer inspection wins."));
@@ -1938,36 +1803,31 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  it("waits for complete history before continuous reading renders every accepted turn", async () => {
+  it("reads several turns in one piece and adds earlier ones on request", async () => {
     const page = fixture();
-    const loaded = sync({
-      campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7,
-      turns: { campaignId, nextCursor: "before-6", turns: [6, 7].map((turnNumber) => ({
-        id: `00000000-0000-4000-8000-${String(turnNumber).padStart(12, "0")}`,
-        turnNumber, action: `Action ${turnNumber}`, inputMode: "action" as const, inputModeSource: "explicit" as const,
-        narration: `Narration ${turnNumber}.`, choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
-        acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
-      })) }
+    const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: { ...turnWindow([6, 7]), nextCursor: "before-6" } });
+    const getSceneWindow = vi.fn().mockResolvedValue({
+      campaignId, anchor: { turnNumber: 6, id: turnWindow([6]).turns[0]!.id }, direction: "older", turns: turnWindow([4, 5, 6]).turns, hasMore: true, historyToken: "window"
     });
-    const turns = vi.fn().mockResolvedValue({
-      campaignId, nextCursor: null, turns: [4, 5].map((turnNumber) => ({
-        id: `00000000-0000-4000-8000-${String(turnNumber).padStart(12, "0")}`,
-        turnNumber, action: `Action ${turnNumber}`, inputMode: "action" as const, inputModeSource: "explicit" as const,
-        narration: `Narration ${turnNumber}.`, choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
-        acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
-      }))
-    });
-    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 7 }, composition({
-      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded), turns,
+    const base = composition({
+      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7 })] }), syncStatus: vi.fn().mockResolvedValue(loaded),
       session: vi.fn().mockResolvedValue({ user: { settings: { continuousReading: true } } })
-    }));
-    await settle();
-    await settle();
+    });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 7 }, { ...base, readerHistory: { ...base.readerHistory, getSceneWindow } } as StoryPlayerComposition);
     await settle();
 
-    expect(turns).toHaveBeenCalledWith(campaignId, { before: "before-6", limit: 200 }, undefined);
-    await vi.waitFor(() => expect(page.document.querySelectorAll("[data-story-leaf]")).toHaveLength(4));
-    expect(page.document.querySelectorAll("[data-story-leaf] [data-action='inspect-state']")).toHaveLength(1);
+    const titles = () => [...page.document.querySelectorAll("[data-story-leaf] h2")].map((title) => title.textContent);
+    expect(titles()).toEqual(["Turn 6", "Turn 7"]);
+    expect(page.document.querySelectorAll("[data-story-leaf] [data-action='undo-latest']")).toHaveLength(1);
+    expect(page.document.querySelector<HTMLElement>("[data-composer-root]")?.hidden).toBe(false);
+    page.document.querySelector<HTMLButtonElement>("[data-action='load-older-scenes']")!.click();
+    await settle();
+    expect(getSceneWindow).toHaveBeenCalledOnce();
+    // One group of scenes gives way to the next, so the page stays short.
+    expect(titles()).toEqual(["Turn 4", "Turn 5", "Turn 6"]);
+    expect(page.document.querySelector("[data-story-leaf] [data-action='undo-latest']")).toBeNull();
+    expect(page.document.querySelector<HTMLElement>("[data-composer-root]")?.hidden).toBe(true);
+    expect(page.document.querySelector("[data-action='load-newer-scenes']")?.closest("[hidden]")).toBeNull();
     mounted.dispose();
   });
 
@@ -2025,20 +1885,6 @@ describe("Story Characters", () => {
     vi.stubGlobal("document", page.document);
     vi.stubGlobal("window", page.window);
     vi.stubGlobal("HTMLElement", page.window.HTMLElement);
-    // Linkedom has no modal dialog; the polyfill lives on a shared prototype, so it is restored after each test.
-    const dialogPrototype = Object.getPrototypeOf(page.document.createElement("dialog")) as object;
-    const saved = (["showModal", "close", "open"] as const).map(name => [name, Object.getOwnPropertyDescriptor(dialogPrototype, name)] as const);
-    onTestFinished(() => {
-      for (const [name, descriptor] of saved) {
-        if (descriptor) Object.defineProperty(dialogPrototype, name, descriptor);
-        else delete (dialogPrototype as Record<string, unknown>)[name];
-      }
-    });
-    Object.defineProperty(dialogPrototype, "showModal", { configurable: true, writable: true, value: function (this: HTMLElement) { this.setAttribute("open", ""); } });
-    Object.defineProperty(dialogPrototype, "close", { configurable: true, writable: true, value: function (this: HTMLElement) { this.removeAttribute("open"); } });
-    Object.defineProperty(dialogPrototype, "open", { configurable: true,
-      get(this: HTMLElement) { return this.hasAttribute("open"); },
-      set(this: HTMLElement, value: boolean) { if (value) this.setAttribute("open", ""); else this.removeAttribute("open"); } });
     const location = { origin: "https://story.example.test", pathname: `/app/story/${campaignId}`, search: "?from=library", hash: options.hash ?? "" };
     const replaceState = vi.fn((_state: unknown, _title: string, url: string) => { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; });
     if (options.hash !== undefined) {

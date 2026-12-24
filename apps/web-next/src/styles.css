@@ -2625,13 +2625,13 @@ h1 span:last-child {
   gap: 16px;
 }
 
-.campaign-continuity-field,
 .campaign-continuity-rows {
   display: grid;
+  justify-items: start;
   gap: 8px;
 }
 
-.campaign-continuity-field > span,
+.campaign-continuity-rows > div { display: grid; gap: 8px; width: 100%; }
 .campaign-continuity-rows > h4 { margin: 0; }
 
 .campaign-continuity-row {
@@ -2640,8 +2640,6 @@ h1 span:last-child {
   gap: 8px;
   align-items: start;
 }
-
-.campaign-continuity-editor textarea { width: 100%; resize: vertical; }
 
 @media (max-width: 540px) {
   .campaign-continuity-row { grid-template-columns: minmax(0, 1fr); }

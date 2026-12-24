@@ -73,9 +73,9 @@ async function installApi(page: Page) {
 test("new Campaign State saves individual facts and retains the draft on conflict", async ({ page }) => {
   const api = await installApi(page);
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/campaigns/${campaignId}/state`);
-  await page.locator("[data-scratchpad]").fill("The keeper remembers the visitor.");
-  await page.locator("[data-continuity-summary]").fill("The corrected current harbor.");
-  await page.locator("[data-thread-content]").fill("Find the repaired chart.");
+  await page.locator("[data-scratchpad] textarea").fill("The keeper remembers the visitor.");
+  await page.locator("[data-continuity-summary] textarea").fill("The corrected current harbor.");
+  await page.locator("[data-thread-content] textarea").fill("Find the repaired chart.");
   await page.getByRole("button", { name: "Add canonical fact", exact: true }).click();
   await page.getByRole("textbox", { name: "Canonical fact 2", exact: true }).fill("The bell is silver.\nIt hangs above the harbor.");
   api.rejectNextSave();
@@ -83,7 +83,7 @@ test("new Campaign State saves individual facts and retains the draft on conflic
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.writes[0]).toMatchObject({ expectedTurnNumber: 2, effectiveTurnNumber: 2, expectedRevision: 7,
     canonicalFacts: [initial.canonicalFacts[0], { id: null, content: "The bell is silver.\nIt hangs above the harbor." }] });
-  await expect(page.locator("[data-scratchpad]")).toHaveValue("The keeper remembers the visitor.");
+  await expect(page.locator("[data-scratchpad] textarea")).toHaveValue("The keeper remembers the visitor.");
   await expect(page.locator("#state-form button[type=submit]")).toBeDisabled();
   await expect(page.getByText(/Reload before saving/)).toBeVisible();
   // Even a synthetic duplicate submit must not issue another stale PATCH.
@@ -91,14 +91,14 @@ test("new Campaign State saves individual facts and retains the draft on conflic
   expect(api.writes).toHaveLength(1);
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("button", { name: "Reload current state", exact: true }).click();
-  await expect(page.locator("[data-scratchpad]")).toHaveValue("The keeper remembers the visitor.");
+  await expect(page.locator("[data-scratchpad] textarea")).toHaveValue("The keeper remembers the visitor.");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reload current state", exact: true }).click();
   await expect(page.locator("#state-form button[type=submit]")).toBeEnabled();
-  await page.locator("[data-continuity-summary]").fill("The corrected current harbor.");
-  await page.locator("[data-scratchpad]").fill("The keeper remembers the visitor.");
-  await page.locator("[data-thread-content]").fill("Find the repaired chart.");
-  await page.locator("[data-fact-content]").fill("The lens is silver glass.");
+  await page.locator("[data-continuity-summary] textarea").fill("The corrected current harbor.");
+  await page.locator("[data-scratchpad] textarea").fill("The keeper remembers the visitor.");
+  await page.locator("[data-thread-content] textarea").fill("Find the repaired chart.");
+  await page.locator("[data-fact-content] textarea").fill("The lens is silver glass.");
   await page.locator("#state-form button[type=submit]").click();
   await expect.poll(() => api.writes.length).toBe(2);
   expect(api.writes[1]).toMatchObject({ expectedRevision: 8, continuitySummary: "The corrected current harbor.",
@@ -106,7 +106,7 @@ test("new Campaign State saves individual facts and retains the draft on conflic
     canonicalFacts: [{ id: initial.canonicalFacts[0]!.id, content: "The lens is silver glass." }] });
   await expect(page.locator("#state-form button[type=submit]")).toBeEnabled();
   await page.reload();
-  await expect(page.locator("[data-fact-content]")).toHaveValue("The lens is silver glass.");
+  await expect(page.locator("[data-fact-content] textarea")).toHaveValue("The lens is silver glass.");
   await captureEvidence(page, { path: "test-results/current-state-campaign.png", fullPage: true });
   if (evidenceEnabled) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -119,26 +119,26 @@ test("new Story editor targets current state while reading an earlier turn", asy
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/story/${campaignId}?turn=1`);
   await expect(page.locator("[data-page=story-player]")).toHaveAttribute("aria-busy", "false");
   await chooseStoryTool(page, "edit-campaign-state");
-  await expect(page.locator("[data-continuity-summary]")).toHaveValue(initial.continuitySummary);
+  await expect(page.locator("[data-continuity-summary] textarea")).toHaveValue(initial.continuitySummary);
   await captureEvidence(page, { path: "test-results/current-state-story-next.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await captureEvidence(page, { path: "test-results/current-state-story-next-mobile.png", fullPage: true });
-  await page.locator("[data-continuity-summary]").fill("The corrected current harbor.");
+  await page.locator("[data-continuity-summary] textarea").fill("The corrected current harbor.");
   api.rejectNextSave();
   await page.locator("[data-action=save-current-state]").click();
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.writes[0]).toMatchObject({ expectedTurnNumber: 2, effectiveTurnNumber: 2, expectedRevision: 7, canonicalFacts: initial.canonicalFacts });
-  await expect(page.locator("[data-action=save-current-state]")).toBeDisabled();
+  await expect(page.locator("[data-action=save-current-state] button")).toBeDisabled();
   await expect(page.getByText(/Reload before saving/)).toBeVisible();
   await page.locator("[data-action=save-current-state]").dispatchEvent("click");
   expect(api.writes).toHaveLength(1);
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reload current state", exact: true }).click();
-  await expect(page.locator("[data-action=save-current-state]")).toBeEnabled();
-  await page.locator("[data-continuity-summary]").fill("The corrected current harbor.");
-  await page.locator("[data-scratchpad]").fill("The visitor has returned.");
-  await page.locator("[data-thread-content]").fill("Repair the silver bell.");
-  await page.locator("[data-fact-content]").fill("The bell is silver.");
+  await expect(page.locator("[data-action=save-current-state] button")).toBeEnabled();
+  await page.locator("[data-continuity-summary] textarea").fill("The corrected current harbor.");
+  await page.locator("[data-scratchpad] textarea").fill("The visitor has returned.");
+  await page.locator("[data-thread-content] textarea").fill("Repair the silver bell.");
+  await page.locator("[data-fact-content] textarea").fill("The bell is silver.");
   await page.locator("[data-action=save-current-state]").click();
   await expect.poll(() => api.writes.length).toBe(2);
   expect(api.writes[1]).toMatchObject({ expectedTurnNumber: 2, effectiveTurnNumber: 2, expectedRevision: 8,
@@ -146,8 +146,8 @@ test("new Story editor targets current state while reading an earlier turn", asy
     openThreads: ["Repair the silver bell."], canonicalFacts: [{ id: initial.canonicalFacts[0]!.id, content: "The bell is silver." }] });
   await expect(page.locator("[data-story-tool-dialog]")).not.toBeVisible();
   await chooseStoryTool(page, "edit-campaign-state");
-  await expect(page.locator("[data-scratchpad]")).toHaveValue("The visitor has returned.");
-  await expect(page.locator("[data-fact-content]")).toHaveValue("The bell is silver.");
+  await expect(page.locator("[data-scratchpad] textarea")).toHaveValue("The visitor has returned.");
+  await expect(page.locator("[data-fact-content] textarea")).toHaveValue("The bell is silver.");
 });
 
 test("legacy Story saves current continuity with retained fact IDs", async ({ page }) => {

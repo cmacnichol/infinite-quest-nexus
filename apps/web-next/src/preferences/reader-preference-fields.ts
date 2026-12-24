@@ -10,6 +10,8 @@ const CHOICES = {
   fontFamily: ["Reader font", ["sans", "serif"]],
   paragraphSpacingEm: ["Paragraph spacing (em)", [0.5, 1, 1.5]]
 } as const;
+/** The app is dark by default, so the reader's "dark" follows the app's own theme. */
+const LABELS: Readonly<Record<string, string>> = { dark: "Same as the app" };
 const KEYS = Object.keys(CHOICES) as (keyof ReaderPreferences)[];
 
 export interface ReaderPreferenceFields {
@@ -30,7 +32,7 @@ export function mountReaderPreferenceFields(document: Document): ReaderPreferenc
     const [name, values] = CHOICES[key];
     const select = createSelect(document, name, values.map((value) => ({
       value: String(value),
-      label: typeof value === "string" ? value[0]!.toUpperCase() + value.slice(1) : String(value)
+      label: LABELS[value] ?? (typeof value === "string" ? value[0]!.toUpperCase() + value.slice(1) : String(value))
     })), String(DEFAULT_READER_PREFERENCES[key]));
     select.dataset.readerPreference = key;
     element.append(select);

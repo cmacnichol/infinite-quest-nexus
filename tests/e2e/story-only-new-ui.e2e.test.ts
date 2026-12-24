@@ -45,31 +45,15 @@ async function openProfile(page: Page): Promise<void> {
   await page.locator("wa-dropdown-item[value='preferences']").click();
 }
 
-async function expectReadableTurnLengthControls(page: Page): Promise<void> {
+async function expectReadableTurnLength(page: Page): Promise<void> {
   const select = page.locator("[data-turn-length-select]");
-  const details = page.locator("[data-turn-length-details]");
   await expect(select).toBeVisible();
-  await expect(details).toBeVisible();
-  const bounds = await page.evaluate(() => {
-    const select = document.querySelector<HTMLElement>("[data-turn-length-select]");
-    const details = document.querySelector<HTMLElement>("[data-turn-length-details]");
-    if (!select || !details) throw new Error("Turn length controls are missing.");
-    const selectBox = select.getBoundingClientRect();
-    const detailsBox = details.getBoundingClientRect();
-    const serialize = (box: DOMRect) => ({ left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height });
-    return { selectBox: serialize(selectBox), detailsBox: serialize(detailsBox), viewportWidth: window.innerWidth };
-  });
-  expect(bounds.selectBox.width).toBeGreaterThanOrEqual(96);
-  expect(bounds.detailsBox.width).toBeGreaterThanOrEqual(72);
-  expect(bounds.selectBox.height).toBeGreaterThanOrEqual(40);
-  expect(bounds.detailsBox.height).toBeGreaterThanOrEqual(40);
-  expect(bounds.detailsBox.height).toBeLessThanOrEqual(96);
-  expect(bounds.selectBox.left).toBeGreaterThanOrEqual(0);
-  expect(bounds.selectBox.right).toBeLessThanOrEqual(bounds.viewportWidth + 1);
-  expect(bounds.detailsBox.right).toBeLessThanOrEqual(bounds.viewportWidth + 1);
-  const overlaps = bounds.selectBox.left < bounds.detailsBox.right && bounds.selectBox.right > bounds.detailsBox.left
-    && bounds.selectBox.top < bounds.detailsBox.bottom && bounds.selectBox.bottom > bounds.detailsBox.top;
-  expect(overlaps).toBe(false);
+  await expect(select.getByRole("combobox")).toHaveValue(/^Campaign default — /u);
+  const { x, width, height } = (await select.boundingBox())!;
+  expect(width).toBeGreaterThanOrEqual(96);
+  expect(height).toBeGreaterThanOrEqual(40);
+  expect(x).toBeGreaterThanOrEqual(0);
+  expect(x + width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
 }
 
 async function waitForNextActiveTurn(page: Page, before: number, inputMode: "action" | "scene", id = campaignId): Promise<TurnList> {
@@ -254,7 +238,7 @@ test("new Story Direction composer has no classifier controls and submits scene 
   await expect(page.locator("[data-story-composer]")).toBeVisible();
   await expect(page.locator("[data-story-intent-confirmation]")).toHaveCount(0);
   await expect(page.locator("[data-story-composer] wa-radio")).toHaveCount(0);
-  await expectReadableTurnLengthControls(page);
+  await expectReadableTurnLength(page);
   const before = await activeTurnNumber(page, sceneCampaignId);
   await storyDraft(page).fill("Continue through the station concourse.");
   await continueStoryButton(page).click();
@@ -399,17 +383,12 @@ test("new Story retry replaces the accepted turn ID without appending history", 
   const retry = page.getByRole("button", { name: "Retry Turn", exact: true });
   await expect(retry).toBeVisible();
   await retry.click();
-  await expect(storyDraft(page)).toHaveValue(/.+/);
-  await storyDraft(page).fill("Replace the latest station scene with a distinct Story Direction.");
-  const confirmation = new Promise<{ type: string; message: string }>((resolve) => {
-    page.once("dialog", (dialog) => {
-      const details = { type: dialog.type(), message: dialog.message() };
-      void dialog.accept().then(() => resolve(details));
-    });
-  });
-  await continueStoryButton(page).click();
-  await expect.poll(async () => (await confirmation).type).toBe("confirm");
-  await expect.poll(async () => (await confirmation).message).toMatch(/^Retry persisted Turn \d+\?$/);
+  const dialog = page.getByRole("dialog", { name: /^Retry Turn \d+$/u });
+  const direction = dialog.getByRole("textbox");
+  await expect(direction).toHaveValue(/.+/);
+  await direction.fill("Replace the latest station scene with a distinct Story Direction.");
+  await dialog.locator("[data-action='regenerate-turn'] button").click();
+  await expect(dialog).toBeHidden();
   await expect.poll(async () => (await turns(page, sceneCampaignId)).turns.at(-1)?.id, { timeout: 30_000 }).not.toBe(replacedId);
   await expect.poll(() => activeTurnNumber(page, sceneCampaignId), { timeout: 30_000 }).toBe(activeTurnBeforeReplacement);
   expect((await turns(page, sceneCampaignId)).turns.at(-1)?.inputMode).toBe("scene");

@@ -47,13 +47,18 @@ for (const surface of ["legacy", "web-next"] as const) {
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${origin}/${surface === "legacy" ? "story" : "app/story"}/${fixture.campaignId}`);
-    await expect(page.getByText(/server returned invalid illustration data/).first()).toBeVisible();
+    const trouble = page.getByText(surface === "legacy" ? /server returned invalid illustration data/ : /the server sent data that cannot be read/);
+    await expect(trouble.first()).toBeVisible();
     invalid = false;
-    await page.getByRole("button", { name: "Refresh illustrations", exact: true }).click();
+    if (surface === "legacy") await page.getByRole("button", { name: "Refresh illustrations", exact: true }).click();
+    else {
+      await page.locator("[data-scene-pictures]").getByRole("button", { name: "Pictures", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Refresh pictures", exact: true }).click();
+    }
     const image = page.locator('img[src="/ui-test/quiet-leaf-door.png"]:visible').first();
     await expect(image).toBeVisible();
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(320);
-    await expect(page.getByText(/server returned invalid illustration data/)).toHaveCount(0);
+    await expect(trouble).toHaveCount(0);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
     await mkdir("test-results/review-assets/illustration-repair", { recursive: true });

@@ -251,8 +251,8 @@ async function streamedNarration(page: Page, surface: "legacy" | "web-next"): Pr
 }
 
 async function acceptedNarration(page: Page, surface: "legacy" | "web-next", turnNumber: number): Promise<string> {
-  if (surface === "web-next") await expect(page.locator("[data-story-context]")).toHaveText(`Turn ${turnNumber}`);
-  const locator = page.locator(surface === "legacy" ? `#scene-${turnNumber} .scene-narration .narration` : "[data-story-reader] .story-leaf .story-narration");
+  if (surface === "web-next") await expect(page.locator("[data-story-context]")).toHaveText(`Turn ${turnNumber} of ${turnNumber}`);
+  const locator = page.locator(surface === "legacy" ? `#scene-${turnNumber} .scene-narration .narration` : "[data-story-reader] [data-story-leaf] .story-narration");
   await expect(locator.first()).toBeVisible();
   return (await locator.allTextContents()).map((text) => text.trim()).filter(Boolean).join(" ");
 }
@@ -475,10 +475,10 @@ for (const surface of ["legacy", "web-next"] as const) {
       : page.locator("[data-story-context]");
     const turnTwo = surface === "legacy"
       ? page.locator("#scene-2")
-      : page.locator("[data-story-context]").getByText("Turn 2", { exact: true });
+      : page.locator("[data-story-context]").getByText("Turn 2");
     const acceptedBeforeDecision = await acceptedNarration(page, surface, 1);
     await expect(acceptedTurns).toHaveCount(1);
-    await expect(activeTurn).toHaveText("Turn 1");
+    await expect(activeTurn).toHaveText(surface === "legacy" ? "Turn 1" : "Turn 1 of 1");
     await expect(turnTwo).toHaveCount(0);
     await expect(recovery).toContainText("invalid structure");
     await expect(recovery).toContainText("The response omitted canonical_fact_updates; an array is required.");
@@ -505,7 +505,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(await streamedNarration(page, surface)).toBe("");
     expect(await acceptedNarration(page, surface, 1)).toBe(acceptedBeforeDecision);
     await expect(acceptedTurns).toHaveCount(1);
-    await expect(activeTurn).toHaveText("Turn 1");
+    await expect(activeTurn).toHaveText(surface === "legacy" ? "Turn 1" : "Turn 1 of 1");
     await expect(turnTwo).toHaveCount(0);
     expect(api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
   });

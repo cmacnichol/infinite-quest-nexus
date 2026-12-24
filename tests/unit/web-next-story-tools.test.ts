@@ -3,6 +3,7 @@ import { createStoryToolsController } from "../../apps/web-next/src/story-player
 import { parseHTML } from "linkedom";
 import { mountStoryPlayerPage } from "../../apps/web-next/src/story-player-page.js";
 import { createCampaignStore } from "../../packages/client-core/src/index.js";
+import { readerStores } from "../helpers/reader-stores.js";
 import { STORY, storyTools } from "../helpers/web-next-story.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
@@ -75,7 +76,7 @@ type StoryPrintTools = {
 };
 
 type StoryAboutTools = {
-  openAbout(): Promise<unknown>;
+  about(): Promise<unknown>;
 };
 
 function storyComposition() {
@@ -97,7 +98,7 @@ function storyComposition() {
       providers: { list: vi.fn().mockResolvedValue({ providers: [] }) },
       session: { get: vi.fn().mockResolvedValue(null) }
     },
-    campaignStore: createCampaignStore(), workflow: {}, illustrations: {}, idFactory: {}, clock: {}, delay: {}
+    ...readerStores(), campaignStore: createCampaignStore(), workflow: {}, illustrations: {}, idFactory: {}, clock: { now: () => 0 }, delay: {}
   } as never;
 }
 
@@ -109,8 +110,7 @@ async function settle(): Promise<void> {
 }
 
 /** Characters has a button of its own in the header. */
-const COMMANDS = ["Current World Setup", "Edit Campaign State", "Campaign Memory", "Turn History & State", "Activity Log", "About", "Export Markdown", "Export HTML", "Print PDF + images",
-  "Show turn artwork", "Hide turn artwork", "Reset turn artwork"];
+const COMMANDS = ["Current World Setup", "Edit Campaign State", "Campaign Memory", "Turn History & State", "Activity Log", "About", "Export Markdown", "Export HTML", "Print PDF + images"];
 
 describe("Story campaign tools", () => {
   it("mounts every approved Campaign Tools command in the Story header only", async () => {
@@ -227,7 +227,8 @@ describe("Story campaign tools", () => {
 
     await tools.retryLatest(latestTurn.id, submission);
 
-    expect(confirm).toHaveBeenCalledWith("retry-latest", expect.objectContaining({ turnId: latestTurn.id, turnNumber: 7 }));
+    // The retry dialog has asked already.
+    expect(confirm).not.toHaveBeenCalled();
     expect(generation.submitReplacement).toHaveBeenCalledWith(latestTurn.id, submission);
   });
 
@@ -269,6 +270,15 @@ describe("Story campaign tools", () => {
     expect(campaigns.rewind).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith("44444444-4444-4444-8444-444444444444");
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("says so when the turn to restart from is not there", async () => {
+    const onError = vi.fn();
+    const { tools, campaigns, confirm } = controller({ onError });
+    await expect(tools.restartFromTurn(3, "rewind")).rejects.toThrow("Turn 3 is not available.");
+    expect(onError).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(campaigns.rewind).not.toHaveBeenCalled();
   });
 
   it("downloads the backend Markdown export only after complete history and revokes its object URL", async () => {
@@ -572,7 +582,7 @@ describe("Story campaign tools", () => {
     const meta = { get: vi.fn().mockResolvedValue(expected) };
     const { tools } = controller({ meta });
 
-    await expect((tools as unknown as StoryAboutTools).openAbout()).resolves.toEqual(expected);
+    await expect((tools as unknown as StoryAboutTools).about()).resolves.toEqual(expected);
 
     expect(meta.get).toHaveBeenCalledWith(undefined);
   });

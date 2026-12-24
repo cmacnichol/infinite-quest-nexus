@@ -42,15 +42,12 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
 
   const continuousReading = createCheckbox(document, "Continue reading through accepted turns");
   continuousReading.dataset.profile = "continuous-reading";
-  const appliesOnNextLoad = document.createElement("p");
-  appliesOnNextLoad.dataset.profileLoadNote = "";
-  appliesOnNextLoad.textContent = "Applies when Story next loads.";
 
   const turnStyle = createSelect(document, PLAY_MODE_DEFAULT_FIELD_LABEL,
     playModeOptions({ current: null, activeTurnNumber: 0, includeActionOnly: true }).map(({ value, label }) => ({ value, label })), "");
   turnStyle.dataset.profile = "turn-control-style";
   const reader = mountReaderPreferenceFields(document);
-  fields.append(displayName, autoSubmit, continuousReading, appliesOnNextLoad, turnStyle, reader.element);
+  fields.append(displayName, autoSubmit, continuousReading, turnStyle, reader.element);
 
   const status = document.createElement("p");
   status.dataset.profileStatus = "";

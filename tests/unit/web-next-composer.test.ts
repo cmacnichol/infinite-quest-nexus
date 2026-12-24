@@ -12,9 +12,7 @@ function fixture() {
     length: vi.fn(),
     continueStory: vi.fn(),
     retryTurn: vi.fn(),
-    history: vi.fn(),
-    confirm: vi.fn(),
-    returnToEditor: vi.fn()
+    resolveDraft: vi.fn()
   };
   const composer = mountComposer(document, actions);
   document.body.append(composer.element);
@@ -24,51 +22,45 @@ function fixture() {
 const state: ComposerState = {
   draft: { ownerKey: "a:1", value: "Test", disabled: false },
   input: { style: "flexible_action", value: "action", disabled: false },
-  choices: { choices: [], selected: [], disabled: false },
+  choices: { choices: [], selected: [], disabled: false, sendsAtOnce: false },
   length: { campaignDefault: "standard", override: null, disabled: false },
   canContinue: true,
   canRetry: true,
-  status: null,
-  confirmation: null
+  status: null
 };
 
-it("keeps Retry isolated and retains the draft node on status updates", () => {
+it("keeps the draft field when only the status changes", () => {
   const { document, composer } = fixture();
   composer.update(state);
   const input = composer.element.querySelector("wa-textarea");
   composer.update({ ...state, status: "Connection recovered" });
 
   expect(composer.element.querySelector("wa-textarea")).toBe(input);
-  expect(composer.element.querySelector("[data-retry-zone] [data-retry-turn]")).not.toBeNull();
-  expect(composer.element.querySelector("[data-primary-zone] [data-retry-turn]")).toBeNull();
   expect(document.querySelector("[data-composer-status]")?.textContent).toBe("Connection recovered");
   composer.dispose();
 });
 
-it("keeps the footer functional after the reader moves it outside the composer root", () => {
+it("continues with the button and with Enter, and hands Retry its opener", () => {
   const { document, window, actions, composer } = fixture();
   composer.update(state);
-  document.body.append(composer.footer);
-  composer.update({ ...state, canRetry: false, status: "Generating next turn" });
-
-  const retry = composer.footer.querySelector<HTMLButtonElement>("[data-retry-turn]");
-  const continueStory = composer.footer.querySelector<HTMLButtonElement>("[data-continue-story]");
-  if (!retry || !continueStory) throw new Error("Composer footer controls are missing.");
-  expect(retry.disabled).toBe(true);
-  expect(composer.footer.querySelector("[data-composer-status]")?.textContent).toBe("Generating next turn");
-  continueStory.dispatchEvent(new window.Event("click", { bubbles: true }));
-  expect(actions.continueStory).toHaveBeenCalledExactlyOnceWith();
+  document.querySelector<HTMLElement>("[data-continue-story]")!.click();
+  document.querySelector("wa-textarea")!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" }));
+  expect(actions.continueStory).toHaveBeenCalledTimes(2);
+  const retry = document.querySelector<HTMLElement>("[data-retry-turn]")!;
+  retry.click();
+  expect(actions.retryTurn).toHaveBeenCalledExactlyOnceWith(retry);
 
   composer.dispose();
   expect(document.body.contains(composer.element)).toBe(false);
-  expect(document.body.contains(composer.footer)).toBe(false);
+  retry.click();
+  expect(actions.retryTurn).toHaveBeenCalledOnce();
 });
 
 it("blocks unavailable turn controls and does not invent an idle status", () => {
   const { document, window, actions, composer } = fixture();
   composer.update({ ...state, canContinue: false, canRetry: false, status: null });
-  const retry = composer.footer.querySelector<HTMLButtonElement>("[data-retry-turn]");
-  const continueStory = composer.footer.querySelector<HTMLButtonElement>("[data-continue-story]");
+  const retry = composer.element.querySelector<HTMLButtonElement>("[data-retry-turn]");
+  const continueStory = composer.element.querySelector<HTMLButtonElement>("[data-continue-story]");
   if (!retry || !continueStory) throw new Error("Composer turn controls are missing.");
 
   retry.dispatchEvent(new window.Event("click", { bubbles: true }));
@@ -80,11 +72,25 @@ it("blocks unavailable turn controls and does not invent an idle status", () => 
   composer.dispose();
 });
 
-it("does not render retired confirmation controls", () => {
-  const { composer } = fixture();
+it("offers a draft that belongs to an earlier turn, and one that changed in another tab", () => {
+  const { document, actions, composer } = fixture();
+  const panel = () => document.querySelector<HTMLElement>("[data-draft-conflict]")!;
+  const buttons = () => [...panel().querySelectorAll<HTMLElement>("wa-button")];
   composer.update(state);
-  expect(composer.element.querySelector("[data-story-intent-confirmation]")).toBeNull();
-  expect(composer.element.textContent).not.toContain("Confirm prompt interpretation");
+  expect(panel().hidden).toBe(true);
+
+  composer.update({ ...state, conflict: { kind: "story", text: "Hide the letter." } });
+  expect(panel().hidden).toBe(false);
+  expect(panel().querySelector("blockquote")?.textContent).toBe("Hide the letter.");
+  expect(buttons().map((button) => button.textContent)).toEqual(["Restore", "Discard"]);
+  buttons()[1]!.click();
+  expect(actions.resolveDraft).toHaveBeenLastCalledWith("discard");
+
+  composer.update({ ...state, conflict: { kind: "tab", text: "Burn the letter." } });
+  expect(buttons().map((button) => button.textContent)).toEqual(["Restore", "Keep mine"]);
+  buttons()[0]!.click();
+  buttons()[1]!.click();
+  expect(actions.resolveDraft.mock.calls.slice(1)).toEqual([["restore"], ["keep"]]);
   composer.dispose();
 });
 

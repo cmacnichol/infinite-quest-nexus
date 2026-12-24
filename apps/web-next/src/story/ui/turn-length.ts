@@ -1,6 +1,5 @@
 import type { StoryLengthProfile } from "@infinite-quest/contracts";
-import { createButton, createSelect, setSelectOptions, type SelectControl } from "../../ui/controls.js";
-import { mountDialog } from "../../ui/dialog.js";
+import { createSelect, setSelectOptions, type SelectControl } from "../../ui/controls.js";
 import "./turn-length.css";
 
 export interface TurnLengthState {
@@ -10,9 +9,8 @@ export interface TurnLengthState {
 }
 
 export interface TurnLengthControl {
-  readonly element: HTMLElement;
+  readonly element: SelectControl;
   update(state: TurnLengthState): void;
-  open(): void;
   dispose(): void;
 }
 
@@ -28,108 +26,40 @@ export function parseTurnLength(value: unknown): StoryLengthProfile | null | und
   return value === "brief" || value === "standard" || value === "long" || value === "extended" ? value : undefined;
 }
 
-function lengthOptions(campaignDefault: StoryLengthProfile) {
-  const label = profiles.find((profile) => profile.value === campaignDefault)?.label ?? campaignDefault;
-  return [{ value: "", label: `Campaign default — ${label}` }, ...profiles];
+function defaultLabel(campaignDefault: StoryLengthProfile): string {
+  return `Campaign default — ${profiles.find((profile) => profile.value === campaignDefault)?.label ?? campaignDefault}`;
 }
 
-/** Later updates change only the default's text, so an open list keeps its place. */
-function renderOptions(select: SelectControl, campaignDefault: StoryLengthProfile): void {
-  const defaultOption = select.querySelector<HTMLElement>('wa-option[value=""]');
-  if (defaultOption) defaultOption.textContent = lengthOptions(campaignDefault)[0]!.label;
-  else setSelectOptions(select, lengthOptions(campaignDefault), "");
-}
-
+/** Chooses the length of the next turn. The campaign's own setting stays as it is. */
 export function mountTurnLength(document: Document, onChange: (value: StoryLengthProfile | null) => void): TurnLengthControl {
-  const element = document.createElement("section");
-  element.className = "story-turn-length";
-
-  const select = createSelect(document, "Turn length", [], "");
-  select.classList.add("story-turn-length__select");
-  select.dataset.turnLengthSelect = "";
-
-  const details = createButton(document, "Details");
-  details.dataset.turnLengthDetails = "";
-  details.setAttribute("aria-label", "Turn length details");
-
-  const dialog = mountDialog(document, { label: "Turn length details" });
-  dialog.element.classList.add("story-turn-length__dialog");
-  const explanation = document.createElement("p");
-  explanation.className = "story-turn-length__explanation";
-  explanation.textContent = "Applies to your next submission; the campaign default is unchanged.";
-  const staged = createSelect(document, "Turn length for next submission", [], "");
-  staged.classList.add("story-turn-length__staged");
-  staged.dataset.turnLengthStaged = "";
-  dialog.body.append(explanation, staged);
-
-  const cancel = createButton(document, "Cancel");
-  cancel.dataset.turnLengthCancel = "";
-  const apply = createButton(document, "Apply", { kind: "primary" });
-  apply.dataset.turnLengthApply = "";
-  dialog.footer.append(cancel, apply);
-  element.append(select, details, dialog.element);
-
+  const element = createSelect(document, "Turn length", [], "");
+  element.classList.add("story-turn-length");
+  element.dataset.turnLengthSelect = "";
   let state: TurnLengthState | undefined;
-  let disposed = false;
 
-  const currentValue = () => state?.override ?? "";
-  const render = (resetStagedValue: boolean) => {
-    if (!state) return;
-    renderOptions(select, state.campaignDefault);
-    renderOptions(staged, state.campaignDefault);
-    select.value = currentValue();
-    if (resetStagedValue) staged.value = currentValue();
-    for (const control of [select, staged, details, cancel, apply]) control.disabled = state.disabled;
+  const onSelect = () => {
+    if (!state || state.disabled) return;
+    const value = parseTurnLength(element.value);
+    if (value === undefined) element.value = state.override ?? "";
+    else onChange(value);
   };
-  const handleInlineChange = () => {
-    if (disposed || !state || state.disabled) return;
-    const value = parseTurnLength(select.value);
-    if (value === undefined) {
-      select.value = currentValue();
-      return;
-    }
-    onChange(value);
-  };
-  const open = () => {
-    if (disposed || !state || state.disabled) return;
-    staged.value = currentValue();
-    dialog.open(details);
-  };
-  const cancelDialog = () => dialog.close();
-  const applyDialog = () => {
-    if (disposed || !state || state.disabled) return;
-    const value = parseTurnLength(staged.value);
-    if (value === undefined) {
-      staged.value = currentValue();
-      return;
-    }
-    onChange(value);
-    dialog.close();
-  };
-
-  select.addEventListener("change", handleInlineChange);
-  details.addEventListener("click", open);
-  cancel.addEventListener("click", cancelDialog);
-  apply.addEventListener("click", applyDialog);
+  element.addEventListener("change", onSelect);
 
   return {
     element,
-    update(nextState) {
-      if (disposed) return;
-      const resetStagedValue = state === undefined || state.override !== nextState.override;
-      state = nextState;
-      render(resetStagedValue);
+    update(next) {
+      state = next;
+      // Later updates change only the default's text, so an open list keeps its place.
+      const first = element.querySelector<HTMLElement>('wa-option[value=""]');
+      const label = defaultLabel(next.campaignDefault);
+      if (!first) setSelectOptions(element, [{ value: "", label }, ...profiles], "");
+      else if (first.textContent !== label) first.textContent = label;
+      const value = next.override ?? "";
+      if (element.value !== value) element.value = value;
+      const hint = next.override === null ? "" : "For the next turn only";
+      if ((element.getAttribute("hint") ?? "") !== hint) element.setAttribute("hint", hint);
+      element.disabled = next.disabled;
     },
-    open,
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      select.removeEventListener("change", handleInlineChange);
-      details.removeEventListener("click", open);
-      cancel.removeEventListener("click", cancelDialog);
-      apply.removeEventListener("click", applyDialog);
-      dialog.dispose();
-      element.remove();
-    }
+    dispose: () => element.removeEventListener("change", onSelect)
   };
 }

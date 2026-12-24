@@ -1,27 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  STORY_READING_WIDTH_STORAGE_KEY,
-  createStoryUiModel
-} from "../../apps/web-next/src/story-player-model.js";
-
-function memoryStorage(values: Record<string, string> = {}): Storage {
-  return {
-    getItem: (key) => values[key] ?? null,
-    setItem: (key, value) => { values[key] = value; },
-    removeItem: (key) => { delete values[key]; },
-    clear: () => { for (const key of Object.keys(values)) delete values[key]; },
-    key: () => null,
-    length: 0
-  } as Storage;
-}
+import { createStoryUiModel } from "../../apps/web-next/src/story-player-model.js";
 
 describe("Story Player local UI model", () => {
   it("exposes only local UI state", () => {
-    const model = createStoryUiModel({}, memoryStorage());
+    const model = createStoryUiModel();
 
     expect(Object.keys(model.get()).sort()).toEqual([
-      "activeDialog",
-      "activity",
       "choiceBaseText",
       "choiceSelection",
       "continuousReading",
@@ -29,9 +13,8 @@ describe("Story Player local UI model", () => {
       "draftOwnerKey",
       "draftOwnerTurnNumber",
       "generationFollowing",
-      "history",
-      "illustration",
       "message",
+      "openingTurnNumber",
       "phase",
       "requestedInputMode",
       "storyLengthProfileOverride",
@@ -40,7 +23,7 @@ describe("Story Player local UI model", () => {
   });
 
   it("keeps the local draft intact when changing the viewed turn", () => {
-    const model = createStoryUiModel({ draft: "Wait at the bridge." }, memoryStorage());
+    const model = createStoryUiModel({ draft: "Wait at the bridge." });
     const externalCampaignId = "campaign-authority-remains-outside-the-model";
 
     model.setViewTurnNumber(7);
@@ -51,7 +34,7 @@ describe("Story Player local UI model", () => {
   });
 
   it("tracks composer ownership, input mode, and resettable local draft provenance", () => {
-    const model = createStoryUiModel({}, memoryStorage());
+    const model = createStoryUiModel();
 
     model.syncComposer("campaign-a", 7, "flexible_scene");
     model.setComposerDraft("  Keep this exact draft.  ");
@@ -69,7 +52,7 @@ describe("Story Player local UI model", () => {
   });
 
   it("adopts a draft typed before late campaign hydration instead of clearing it", () => {
-    const model = createStoryUiModel({}, memoryStorage());
+    const model = createStoryUiModel();
     model.setComposerDraft("Keep this recovery draft.");
 
     model.syncComposer("campaign-a", 7, "flexible_action");
@@ -82,7 +65,7 @@ describe("Story Player local UI model", () => {
   });
 
   it("keeps an explicit input mode when its composer owner policy is refreshed", () => {
-    const model = createStoryUiModel({}, memoryStorage());
+    const model = createStoryUiModel();
 
     model.syncComposer("campaign-a", 7, "flexible_action");
     model.setComposerDraft("Describe the next scene.");
@@ -96,7 +79,7 @@ describe("Story Player local UI model", () => {
   });
 
   it("keeps a valid turn length override for its composer owner and rejects invalid values", () => {
-    const model = createStoryUiModel({}, memoryStorage());
+    const model = createStoryUiModel();
 
     model.syncComposer("campaign-a", 7, "flexible_action");
     model.setStoryLengthProfileOverride("extended");
@@ -110,7 +93,7 @@ describe("Story Player local UI model", () => {
   });
 
   it("refreshes the same campaign turn policy without losing its draft, choices, or length override", () => {
-    const model = createStoryUiModel({}, memoryStorage());
+    const model = createStoryUiModel();
     model.syncComposer("campaign-a", 7, "flexible_action");
     model.setComposerDraft("Follow the lantern.");
     model.setChoiceDraft({ selectedIndexes: [0, 1], baseText: "Follow the lantern.\nInspect the platform." }, "Follow the lantern.");
@@ -128,7 +111,7 @@ describe("Story Player local UI model", () => {
   });
 
   it("publishes a restored Retry Latest draft before focus can return to the composer", () => {
-    const model = createStoryUiModel({ draft: "Stale visible draft." }, memoryStorage());
+    const model = createStoryUiModel({ draft: "Stale visible draft." });
     const listener = vi.fn();
     model.subscribe(listener);
 
@@ -139,13 +122,13 @@ describe("Story Player local UI model", () => {
   });
 
   it("holds continuous-reading presentation locally without accepting campaign authority", () => {
-    const model = createStoryUiModel({ continuousReading: true } as never, memoryStorage());
+    const model = createStoryUiModel({ continuousReading: true } as never);
 
     expect(model.get().continuousReading).toBe(true);
   });
 
   it("holds generation preview following as local presentation state", () => {
-    const model = createStoryUiModel({}, memoryStorage());
+    const model = createStoryUiModel();
 
     expect(model.get().generationFollowing).toBe(true);
     model.setGenerationFollowing(false);
@@ -159,7 +142,7 @@ describe("Story Player local UI model", () => {
       draft: "A local draft.",
       campaign: { id: "must-not-enter-local-ui-state" },
       generation: { id: "must-not-enter-local-ui-state" }
-    } as never, memoryStorage());
+    } as never);
 
     expect(model.get()).toEqual(expect.objectContaining({ draft: "A local draft." }));
     expect(model.get()).not.toHaveProperty("campaign");
@@ -167,7 +150,7 @@ describe("Story Player local UI model", () => {
   });
 
   it("returns snapshots that callers cannot use to mutate backing UI state", () => {
-    const model = createStoryUiModel({}, memoryStorage());
+    const model = createStoryUiModel();
     const exposed = model.get() as { draft: string; choiceSelection: number[] };
 
     exposed.draft = "Externally changed.";

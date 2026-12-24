@@ -14,6 +14,8 @@ export interface MountedAppShell {
   readonly display: DisplayPreferencesStore;
   setCampaignCommands(items: readonly CampaignCommand[], onSelect: (id: string) => void): void;
   setStoryContext(campaignId: string | null): void;
+  /** Tells the page about the user's profile once it is read, and again after each change. */
+  onProfile(listener: (user: UserProfile) => void): () => void;
   dispose(): void;
 }
 
@@ -40,6 +42,8 @@ export function mountAppShell(
   const display = options.displayPreferences ?? createDisplayPreferences(storage);
   if (borrowedDisplay) display.bindStorage?.(storage);
   let currentOwner: string | null = null;
+  let currentProfile: UserProfile | null = null;
+  const profileListeners = new Set<(user: UserProfile) => void>();
   const acceptProfile = (user: UserProfile): UserProfile => {
     if (identity.signal.aborted) throw new DOMException("Profile session closed", "AbortError");
     if (currentOwner !== null && currentOwner !== user.id) {
@@ -52,6 +56,8 @@ export function mountAppShell(
       theme.reload?.();
       display.reload();
     }
+    currentProfile = user;
+    for (const listener of [...profileListeners]) listener(user);
     return user;
   };
   const profile: ProfilePort = {
@@ -126,9 +132,15 @@ export function mountAppShell(
         preferenceCampaignId = campaignId;
       }
     },
+    onProfile(listener): () => void {
+      profileListeners.add(listener);
+      if (currentProfile) listener(currentProfile);
+      return () => profileListeners.delete(listener);
+    },
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      profileListeners.clear();
       identity.abort();
       view?.removeEventListener("app-identity-changed", onIdentityChange);
       view?.removeEventListener("storage", onStorage);

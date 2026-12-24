@@ -139,6 +139,11 @@ export * from "./instance-settings-api.js";
 export * from "./device-storage.js";
 export * from "./display-preferences.js";
 export * from "./edit-dialog-dismissal.js";
+export {
+  createStoryStreamRenderer,
+  type StoryStreamRenderer,
+  type StoryStreamRendererOptions
+} from "./story-stream-renderer.js";
 
 export { writeCampaignSettings } from "./campaign-settings-writes.js";
 export { watchCastScan } from "./watch-cast-scan.js";

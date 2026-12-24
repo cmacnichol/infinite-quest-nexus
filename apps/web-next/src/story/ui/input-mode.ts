@@ -47,10 +47,7 @@ export function mountInputMode(document: Document, onChange: (mode: StoryTurnInp
   const group = document.createElement("wa-radio-group");
   group.setAttribute("label", "Interpret prompt as");
   group.setAttribute("orientation", "horizontal");
-  const help = document.createElement("p");
-  help.className = "story-input-mode-help";
-  help.textContent = "Choose how this turn continues before continuing.";
-  element.append(group, help);
+  element.append(group);
 
   let state: InputModeState | undefined;
   let renderedStyle: TurnControlStyle | undefined;
@@ -69,7 +66,8 @@ export function mountInputMode(document: Document, onChange: (mode: StoryTurnInp
       }
       renderedStyle = state.style;
     }
-    (group as unknown as { value: StoryTurnInputMode }).value = value;
+    const control = group as unknown as { value: StoryTurnInputMode };
+    if (control.value !== value) control.value = value;
     group.toggleAttribute("disabled", state.disabled);
   };
 
