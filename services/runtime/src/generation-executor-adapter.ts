@@ -4272,17 +4272,14 @@ async function executeLoadedGeneration(
         if (!inputs.suppressEventTriggers) {
           const pendingTriggerIds = new Set(inputs.pendingEventTriggers.map((event) => event.sourceTriggerId));
           const triggers = inputs.eventTriggers.filter((trigger) => trigger.timing === "after" && !pendingTriggerIds.has(trigger.id));
+          const evaluate = (context: unknown) => evaluateTriggers(ledgerDependencies, auxiliary, provider, "after", context, job, triggers, currentMainStory.narration);
           try {
-            activated = await evaluateTriggers(
-              ledgerDependencies,
-              auxiliary,
-              provider,
-              "after",
-              checkContext,
-              job,
-              triggers,
-              currentMainStory.narration
-            );
+            // Planning cuts what `checkContext` holds in full. In the rare case that it does not fit, the context that did fit
+            // the story request is used, so that this check cannot stop a finished story.
+            activated = await evaluate(checkContext).catch((error) => {
+              if (error instanceof ContextBudgetError) return evaluate(promptContext);
+              throw error;
+            });
           } catch (error) {
             if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
             triggerError = error instanceof Error ? error.message : String(error);

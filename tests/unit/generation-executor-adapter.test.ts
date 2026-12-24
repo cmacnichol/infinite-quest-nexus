@@ -3903,6 +3903,11 @@ describe("small checks of a turn on the Auxiliary model", () => {
       expect(input.authoritative_fiction_context).toEqual({ authoritativeRules: context.authority.rules, worldCanon: context.authority.worldCanon, selectedCharacterId: null, currentContinuity: context.authority.currentContinuity, currentScene: context.authority.latestTurn, chronicle: [] });
       expect(main.input).toContain(fact(0)); expect(after.input).not.toContain("Record 0");
     }
+    // The state of a long campaign can be larger than what planning leaves of it. A finished story does not fail for that.
+    const large = turn({ ...needs, snapshot: null, story: { ...none, event_trigger_after: [new ContextBudgetError("context_budget_exceeded", 2, 1), triggers("after-1")] } });
+    await large.run();
+    const [short, planned] = large.requests.filter(({ call }) => call === "story event_trigger_after").map(({ input }) => input);
+    expect(short).not.toContain("Record 0"); expect(planned).toContain(fact(0)); expect(large.job.orchestration_private.afterEvents).toMatchObject([{ sourceTriggerId: "after-1" }]);
     expect(auxiliary.requests.find(({ call }) => call === "auxiliary event_trigger_after")!.input).toBe(story.requests.find(({ call }) => call === "story event_trigger_after")!.input);
   });
 });
