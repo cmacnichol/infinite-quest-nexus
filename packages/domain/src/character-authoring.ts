@@ -2,11 +2,13 @@ import { z } from "zod";
 import {
   characterProfileSchema,
   playableCharacterSchema,
+  type CharacterProfile,
   type PlayableCharacter,
   type WorldContent
 } from "../../contracts/src/world-library.js";
+import { characterGuidanceText } from "../../contracts/src/character-completeness.js";
 import { validateGeneratedCharacter } from "./authoring-output.js";
-import { effectiveAuthoringPrompt, CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION } from "./authoring-prompts.js";
+import { characterAuthoringPrompt, CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION } from "./authoring-prompts.js";
 
 export { CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION } from "./authoring-prompts.js";
 
@@ -107,14 +109,17 @@ export function buildPlayableCharacterGenerationPrompt(
   content: WorldContent,
   userPrompt: string,
   currentCharacter?: PlayableCharacter,
-  systemPromptOverride?: string
+  systemPromptOverride?: string,
+  completeImport = false
 ): { systemPrompt: string; input: string } {
-  const systemPrompt = effectiveAuthoringPrompt("character", systemPromptOverride || "You author playable characters for Infinite Quest Nexus. Create substantial, useful story guidance and concrete visual details. Keep unknown details empty instead of using placeholders.").content;
+  const systemPrompt = characterAuthoringPrompt(systemPromptOverride || "You author playable characters for Infinite Quest Nexus. Create substantial, useful story guidance and concrete visual details. Never use placeholders.", completeImport);
 
   return {
     systemPrompt,
     input: JSON.stringify({
-      task: currentCharacter
+      task: completeImport
+        ? "Create the complete character from the imported data in currentCharacter."
+        : currentCharacter
         ? "Create a complete revised candidate for the selected playable character."
         : "Create one new, distinct playable character for this world.",
       userPrompt,
@@ -160,6 +165,83 @@ export function normalizeGeneratedPlayableCharacter(
   });
   validateGeneratedCharacter({ ...character, characterText: "" }, "creative");
   return character;
+}
+
+/** Fields for what fits nowhere else. A complete character may leave them empty. */
+const OPEN_ENDED_FIELDS: ReadonlySet<string> = new Set(["identity.aliases", "story.otherGuidance", "appearance.otherVisualDetails"]);
+const PROFILE_SECTIONS = ["identity", "story", "appearance"] as const;
+const isEmptyField = (value: unknown): boolean => Array.isArray(value) ? value.length === 0 : !textValue(value);
+
+/** Takes each empty field from the other profile. */
+function fillEmptyFields(profile: CharacterProfile, other: CharacterProfile | undefined): CharacterProfile {
+  if (!other) return profile;
+  const filled: Record<string, unknown> = { ...other, ...profile };
+  for (const section of PROFILE_SECTIONS) {
+    const fields: Record<string, unknown> = { ...profile[section] };
+    for (const [name, value] of Object.entries(other[section])) if (isEmptyField(fields[name])) fields[name] = value;
+    filled[section] = fields;
+  }
+  return characterProfileSchema.parse(filled);
+}
+
+/** Reads one answer for an imported character. The name, the stats, the trackers, and the imported text stay as they were imported. */
+export function normalizeImportedPlayableCharacter(value: unknown, imported: PlayableCharacter): PlayableCharacter {
+  const { profile, ...generated } = normalizeGeneratedPlayableCharacter(value, imported.id, imported);
+  const complete = fillEmptyFields(profile!, imported.profile), names = new Map<string, string>();
+  for (const alias of [...imported.profile?.identity.aliases ?? [], ...complete.identity.aliases]) {
+    if (!names.has(alias.toLocaleLowerCase())) names.set(alias.toLocaleLowerCase(), alias);
+  }
+  const keepsMechanics = imported.campaignUse === "supporting";
+  return playableCharacterSchema.parse({
+    ...generated,
+    name: imported.name,
+    // The imported text stays with the character as source material, because the profile now holds a new version of it.
+    characterText: characterGuidanceText(imported)
+      || [imported.profile?.story.background, imported.profile?.unclassifiedNotes].map(textValue).filter(Boolean).join("\n\n"),
+    profile: { ...complete, identity: { ...complete.identity, aliases: [...names.values()].slice(0, 20) } },
+    rpgStats: keepsMechanics || imported.rpgStats.length ? imported.rpgStats : generated.rpgStats,
+    defaultTriggers: keepsMechanics || imported.defaultTriggers.length ? imported.defaultTriggers : generated.defaultTriggers
+  });
+}
+
+function emptyProfileFields(profile: CharacterProfile | undefined): string[][] {
+  const complete = profile ?? characterProfileSchema.parse({});
+  return PROFILE_SECTIONS.flatMap((section) => Object.entries(complete[section])
+    .filter(([name, field]) => isEmptyField(field) && !OPEN_ENDED_FIELDS.has(`${section}.${name}`)).map(([name]) => ["profile", section, name]));
+}
+
+export type CompleteCharacterReader<T> = Readonly<{
+  read(answer: () => T): T;
+  /** An answer in which only empty fields were wrong. */
+  usable(): T | undefined;
+}>;
+
+/**
+ * Reads the answers for a character that must come back with a filled-in profile. A first answer with empty fields is refused,
+ * so the provider is asked once more. After that, an answer counts even if it is still not complete.
+ */
+export function completeCharacterReader<T extends { profile?: CharacterProfile | undefined }>(options: Readonly<{
+  /** Where the character stands in the reported field paths. */
+  path?: readonly (string | number)[];
+  /** False when the second request does not carry the first answer. Then the two are different characters, and the fuller one counts. */
+  sameDraft?: boolean;
+}> = {}): CompleteCharacterReader<T> {
+  let first: T | undefined;
+  return {
+    usable: () => first,
+    read(answer) {
+      const character = answer(), empty = emptyProfileFields(character.profile);
+      if (!empty.length) return character;
+      if (first) {
+        if (options.sameDraft === false) return emptyProfileFields(first.profile).length < empty.length ? first : character;
+        return { ...character, profile: fillEmptyFields(character.profile!, first.profile) };
+      }
+      first = character;
+      throw new z.ZodError(empty.map((path) => ({
+        code: "custom", path: [...options.path ?? [], ...path], message: "Generated character left this field empty.", params: { authoringReason: "missing_profile_detail" }
+      })));
+    }
+  };
 }
 
 export function playableCharacterRecoveryInput(): string {

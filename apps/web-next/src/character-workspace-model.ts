@@ -7,7 +7,8 @@ import {
   type PlayableCharacter
 } from "../../../packages/contracts/src/world-library.js";
 
-export type CharacterMethod = "manual" | "ai";
+/** `import` builds the character from what an import stored; only imported characters have it. */
+export type CharacterMethod = "manual" | "ai" | "import";
 export type CharacterStage = "method" | "identity" | "story" | "appearance" | "mechanics" | "review";
 
 export interface CharacterValidationIssue {
@@ -249,7 +250,7 @@ export function applyGeneratedCharacter(
   const parsed = playableCharacterSchema.safeParse(candidate);
   if (!parsed.success) throw new Error("Generated character does not satisfy the playable-character contract.");
   next.candidate = parsed.data;
-  next.method = "ai";
+  next.method = state.method === "import" ? "import" : "ai";
   return next;
 }
 

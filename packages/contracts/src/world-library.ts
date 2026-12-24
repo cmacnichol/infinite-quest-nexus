@@ -103,6 +103,14 @@ export const playableCharacterSchema = z.object({
   source: z.record(z.string(), z.unknown()).default({})
 }).passthrough();
 
+/** What the importers write as a character's `source.type`. */
+const IMPORTED_CHARACTER_SOURCES: ReadonlySet<unknown> = new Set(["infinite-worlds-json", "portable-campaign-import", "story-source"]);
+
+/** Whether an import created this world character. The mark stays when the character is edited or generated again. */
+export function isImportedWorldCharacter(entry: Partial<Pick<PlayableCharacter, "source">>): boolean {
+  return IMPORTED_CHARACTER_SOURCES.has(entry.source?.type);
+}
+
 /** Whether a world roster entry is a Point-of-View Candidate: the stored flag, else derived from Character use. */
 export function worldPointOfViewEligible(entry: Partial<Pick<PlayableCharacter, "pointOfViewEligible" | "campaignUse">>): boolean {
   return entry.pointOfViewEligible ?? entry.campaignUse !== "supporting";
@@ -275,8 +283,12 @@ export const playableCharacterGenerationPreviewRequestSchema = z.object({
   seed: castSuggestionSeedSchema.optional(),
   campaignUse: z.literal("supporting").optional(),
   characterId: characterId.optional(),
+  /** Builds the complete character from what an import stored for the selected one. */
+  completeImport: z.literal(true).optional(),
   progressKey: z.string().trim().min(1).max(512).optional()
-}).strict();
+}).strict().refine((request) => !request.completeImport || (request.characterId !== undefined && !request.seed && !request.campaignUse), {
+  path: ["completeImport"], message: "Completing an import needs a selected character, without a seed or character use."
+});
 
 export const playableCharacterGenerationPreviewResponseSchema = z.object({
   character: playableCharacterSchema

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { completeProfile } from "../helpers/complete-profile.js";
 import { createHash } from "node:crypto";
 import { buildSourceExtractionPrompt, buildSourceWorldPrompt, CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION, WORLD_AUTHORING_PROMPT_PROTOCOL_VERSION } from "../../packages/domain/src/authoring-prompts.js";
 import { buildTemplateWorldPrompt } from "../../packages/domain/src/world-template.js";
@@ -6,7 +7,7 @@ import { normalizeSourceDocument } from "../../packages/domain/src/source-author
 import { planSourceChunks } from "../../packages/domain/src/source-authoring-budget.js";
 import type { AuthoringClaim, AuthoringExecutionRepository } from "../../packages/application/src/authoring/ports.js";
 import type { AuthoringExecutionSnapshot } from "../../packages/application/src/authoring/types.js";
-import { authoringExecutionSnapshotSchema } from "../../packages/contracts/src/authoring.js";
+import { authoringExecutionSnapshotSchema, authoringSubmitSchema } from "../../packages/contracts/src/authoring.js";
 import { normalizeTextSelection } from "../../packages/contracts/src/provider-selection.js";
 import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
@@ -40,7 +41,7 @@ function providerResult(content: string): ProviderResult {
 function characterContent(id = "durable-character") {
   return {
     id, name: "Iris", characterText: "Iris maps the shifting roads.",
-    profile: { story: { role: "Cartographer", background: "Iris learned every lost road.", personality: "Careful.", motivations: "Keep travelers safe.", goals: "Find the vanished gate.", fearsAndConflicts: "The roads may erase her.", keyRelationships: "She trusts the keeper.", narrativeHooks: "Her map changes at dawn.", voiceAndMannerisms: "She speaks precisely.", otherGuidance: "" } }
+    profile: completeProfile({ story: { role: "Cartographer", background: "Iris learned every lost road.", goals: "Find the vanished gate." } })
   };
 }
 
@@ -538,6 +539,33 @@ describe("executeAuthoringStage", () => {
     expect(output).toMatchObject({ kind: "character", character: { id: "durable-character", name: "Iris" } });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ profileId: "text-1", model: "model-pinned" });
+  });
+
+  it("still runs a job that was saved before the prompt version changed, but no unknown version", async () => {
+    const execute = vi.fn().mockResolvedValue(providerResult(JSON.stringify(characterContent())));
+    const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text: vi.fn(async () => ({ ...descriptor, execute })) } as never, sha256 });
+    const saved = (character: string) => { const stage = runtimeStage(); return { ...stage, snapshot: { ...stage.snapshot, protocols: { ...stage.snapshot.protocols, character } } } as typeof stage; };
+    await expect(dispatch(saved("character-authoring-v3-validated-profile"))).resolves.toMatchObject({ kind: "character" });
+    await expect(dispatch(saved("character-authoring-v2"))).rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_unavailable" } });
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it("completes an imported character through the durable stage and keeps its imported mechanics", async () => {
+    const execute = vi.fn().mockResolvedValue(providerResult(JSON.stringify({ ...characterContent(), rpgStats: [{ name: "Invented", value: 5, note: "" }], defaultTriggers: [] })))
+      .mockResolvedValueOnce(providerResult(JSON.stringify({ ...characterContent(), profile: { story: characterContent().profile.story } })));
+    const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text: vi.fn(async () => ({ ...descriptor, execute })) } as never, sha256 });
+    const stage = runtimeStage();
+    if (stage.input.kind !== "character") throw new Error("character fixture is invalid");
+    const imported = { id: "imported", name: "Mira Vale", characterText: "", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [{ name: "Piloting", value: 5 }], defaultTriggers: [{ name: "Debt", value: "Unpaid", rules: "When she pays" }], source: { type: "infinite-worlds-json" } };
+    const input = { ...stage.input, characterId: "imported", completeImport: true, content: { ...stage.input.content, playableCharacters: [imported] } } as typeof stage.input;
+    expect(authoringSubmitSchema.safeParse(input).success).toBe(true);
+    expect(authoringSubmitSchema.safeParse({ ...input, characterId: undefined }).success).toBe(false);
+
+    const output = await dispatch({ ...stage, input });
+
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect((execute.mock.calls[0]![0] as { systemPrompt: string }).systemPrompt).toContain("Fill every profile field");
+    expect(output).toMatchObject({ kind: "character", character: { id: "imported", name: "Mira Vale", rpgStats: imported.rpgStats, defaultTriggers: imported.defaultTriggers, profile: { story: { goals: "Find the vanished gate." } } } });
   });
 
   it("reuses the pinned effective context cap when loading a provider for a resumed stage", async () => {

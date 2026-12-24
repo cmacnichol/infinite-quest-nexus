@@ -57,7 +57,7 @@ The preview and the world editors rate each character on four sections: backgrou
 | **Needs expansion** | At least one section is empty. The mark names it. |
 | **Only a name so far** | The file gave nothing but the name. |
 
-A mark never blocks publishing or a campaign. It disappears when you fill in the section.
+A mark never blocks publishing or a campaign. It disappears when you fill in the section. To fill in everything at once, see [Complete an imported character](characters.md#complete-an-imported-character).
 
 **The original file.** Parts that stories do not use, such as design notes, art style, and picture addresses, stay with the world. So do fields that Infinite Quest does not recognise. Read them in the world editor under **From the original file**. In Nexus this section is on the **Lore** step.
 

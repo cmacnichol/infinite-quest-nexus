@@ -1,0 +1,18 @@
+.character-mechanics { display: grid; gap: 1.75rem; }
+.character-mechanics section { display: grid; gap: 0.75rem; min-width: 0; }
+.character-mechanics table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.character-mechanics :is(th, td) { padding: 0.35rem 0.5rem 0.35rem 0; text-align: left; vertical-align: top; }
+.character-mechanics th { color: var(--text-secondary); font-weight: 500; }
+/* The long text and the names need the room, not the button at the end. */
+.character-mechanics th:first-child { width: 29%; }
+.character-mechanics th:nth-child(3) { width: 36%; }
+.character-mechanics th:last-child { width: 6.5rem; }
+.character-table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+
+@media (max-width: 600px) {
+  .character-mechanics :is(table, tbody, tr, td) { display: block; width: 100%; }
+  .character-mechanics thead { display: none; }
+  .character-mechanics tr { padding-block: 0.75rem; border-top: 1px solid var(--rule); }
+  .character-mechanics td { padding-right: 0; }
+  .character-mechanics td[data-label]::before { display: block; color: var(--text-secondary); content: attr(data-label); }
+}

@@ -1,9 +1,16 @@
 import { BUTTON_SELECTOR, createButton, createField, FIELD_SELECTOR, hideLabel, type ButtonControl } from "./ui/controls.js";
 import { mergeStructuredFields, structuredFieldsFor } from "./world-editor-fields";
 
-export function renderMechanicsTable(host: HTMLElement, options: { kind: "stat" | "trigger"; items: readonly unknown[]; max: number; onChange(items: unknown[]): void }): { dispose(): void } {
+type Column = readonly [key: string, label: string, rows?: number];
+const COLUMNS: Record<"stat" | "tracker", readonly Column[]> = {
+  stat: [["name", "Name"], ["value", "Value"], ["note", "Note", 1]],
+  tracker: [["name", "Name"], ["value", "Starting value", 1], ["rules", "When it changes", 1]]
+};
+
+/** `rendered` is called after the rows are drawn again without a change to them. */
+export function renderMechanicsTable(host: HTMLElement, options: { kind: "stat" | "tracker"; items: readonly unknown[]; max: number; onChange(items: unknown[]): void; rendered?(): void }): { dispose(): void } {
   const document = host.ownerDocument;
-  const columns = options.kind === "stat" ? [["name", "Name"], ["value", "Value"], ["note", "Note"]] : [["name", "Name"], ["condition", "Condition"], ["effect", "Effect"]];
+  const columns = COLUMNS[options.kind];
   const singular = options.kind === "stat" ? "statistic" : "tracker";
   let items = [...options.items];
   let removed: { item: unknown; index: number } | null = null;
@@ -16,7 +23,7 @@ export function renderMechanicsTable(host: HTMLElement, options: { kind: "stat" 
     const table = document.createElement("table");
     const head = document.createElement("thead");
     const heading = document.createElement("tr");
-    for (const [, label] of columns) { const th = document.createElement("th"); th.scope = "col"; th.textContent = label!; heading.append(th); }
+    for (const [, label] of columns) { const th = document.createElement("th"); th.scope = "col"; th.textContent = label; heading.append(th); }
     const actions = document.createElement("th"); actions.scope = "col"; actions.textContent = "Actions"; heading.append(actions); head.append(heading); table.append(head);
     const body = document.createElement("tbody");
     items.slice(page * pageSize, (page + 1) * pageSize).forEach((item, offset) => {
@@ -26,12 +33,14 @@ export function renderMechanicsTable(host: HTMLElement, options: { kind: "stat" 
       const remove = createButton(document, "Remove", { kind: "quiet" });
       const updateRemoveLabel = (name: unknown): void => { remove.setAttribute("aria-label", `Remove ${typeof name === "string" && name.trim() ? name.trim() : `Unnamed ${singular}`}`); };
       updateRemoveLabel(fields.name);
-      for (const [key, label] of columns) {
-        const cell = document.createElement("td"); cell.dataset.label = label!;
-        const control = hideLabel(createField(document, `${label} for row ${index + 1}`, { value: String(fields[key!] ?? "") })); control.dataset.rowField = `${key}:${index}`;
+      for (const [key, label, rows] of columns) {
+        const cell = document.createElement("td"); cell.dataset.label = label;
+        const control = hideLabel(createField(document, `${label} for row ${index + 1}`, { value: String(fields[key] ?? ""), ...(rows ? { rows } : {}) })); control.dataset.rowField = `${key}:${index}`;
         control.addEventListener("input", () => {
           if (disposed) return;
-          items[index] = mergeStructuredFields(options.kind, items[index], { [key!]: control.value });
+          // A number stays a number when the new text is one too.
+          const numeric = options.kind === "stat" && key === "value" && typeof fields.value === "number" && control.value.trim() !== "" ? Number(control.value) : Number.NaN;
+          items[index] = mergeStructuredFields(options.kind, items[index], { [key]: Number.isFinite(numeric) ? numeric : control.value });
           if (key === "name") updateRemoveLabel(control.value);
           options.onChange([...items]);
         });
@@ -42,9 +51,10 @@ export function renderMechanicsTable(host: HTMLElement, options: { kind: "stat" 
     });
     table.append(body); host.append(table);
     if (items.length > pageSize) {
-      const turn = (by: number) => { if (disposed) return; page += by; render(); focusName(page * pageSize); };
+      const turn = (by: number) => { if (disposed || page + by < 0 || (page + by) * pageSize >= items.length) return; page += by; render(); options.rendered?.(); focusName(page * pageSize); };
       const previous = createButton(document, "Previous rows", { disabled: page === 0, onClick: () => turn(-1) });
       const next = createButton(document, "Next rows", { disabled: (page + 1) * pageSize >= items.length, onClick: () => turn(1) });
+      previous.dataset.turnRows = next.dataset.turnRows = "";
       const range = document.createElement("span"); range.setAttribute("role", "status"); range.textContent = `Rows ${page * pageSize + 1}–${Math.min((page + 1) * pageSize, items.length)} of ${items.length}`;
       host.append(previous, range, next);
     }

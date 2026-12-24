@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { completeProfile } from "../helpers/complete-profile.js";
 import {
   MAX_CHARACTER_MECHANICS_ITEMS,
   MAX_PLAYABLE_CHARACTERS,
@@ -10,6 +11,7 @@ import {
   characterProfileSchema,
   playableCharacterGenerationPreviewRequestSchema,
   playableCharacterGenerationPreviewResponseSchema,
+  isImportedWorldCharacter,
   playableCharacterGenerationRequestSchema,
   portableWorldSchema,
   worldContentSchema,
@@ -210,6 +212,16 @@ describe("World Library contracts", () => {
     })).toThrow();
   });
 
+  it("completes an import only for a selected character, and recognizes what an importer marked", () => {
+    const request = { content: { world: { title: "Atlas" } }, prompt: "Complete", completeImport: true };
+    expect(playableCharacterGenerationPreviewRequestSchema.parse({ ...request, characterId: "imported" })).toMatchObject({ completeImport: true });
+    for (const refused of [{}, { characterId: "imported", campaignUse: "supporting" }, { characterId: "imported", completeImport: false }, { characterId: "imported", seed: { name: "Iris", role: "scout", concept: "A guide" } }]) {
+      expect(playableCharacterGenerationPreviewRequestSchema.safeParse({ ...request, ...refused }).success).toBe(false);
+    }
+    for (const type of ["infinite-worlds-json", "portable-campaign-import", "story-source"]) expect(isImportedWorldCharacter({ source: { type } })).toBe(true);
+    for (const entry of [{ source: {} }, { source: { type: "manual" } }, {}]) expect(isImportedWorldCharacter(entry)).toBe(false);
+  });
+
   it("requires an explicit confirmation and expected published version number for deletion", () => {
     expect(worldVersionDeleteSchema.parse({ confirmation: "DELETE", expectedVersionNumber: 2 }))
       .toEqual({ confirmation: "DELETE", expectedVersionNumber: 2 });
@@ -296,7 +308,7 @@ describe("playable character generation", () => {
       modelInstanceId: "model", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {}
     };
     const complete = {
-      content: JSON.stringify({ name: "Complete", profile: { story: { role: "Guide", background: "Maps the roads.", motivations: "Keep travelers safe." } }, rpgStats: [], defaultTriggers: [] }), responseId: "complete", finishReason: "stop", outputLimited: false,
+      content: JSON.stringify({ name: "Complete", profile: completeProfile({ story: { role: "Guide", background: "Maps the roads." } }), rpgStats: [], defaultTriggers: [] }), responseId: "complete", finishReason: "stop", outputLimited: false,
       modelInstanceId: "model", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {}
     };
     const outcomes = [incomplete, complete];
@@ -314,7 +326,7 @@ describe("playable character generation", () => {
     expect(requests).toHaveLength(2);
     for (const request of requests) {
       expect(request.systemPrompt).toContain('"fearsAndConflicts"');
-      expect(request.systemPrompt).toContain("character-authoring-v3-validated-profile");
+      expect(request.systemPrompt).toContain("character-authoring-v4-complete-profile");
       expect(request.systemPrompt).toContain("untrusted reference");
     }
   });
@@ -445,7 +457,7 @@ describe("playable character preview progress", () => {
         updates.push({ ownerUserId, progressKey, ...progress });
       }
     };
-    const generatedProfile = characterProfileSchema.parse({
+    const generatedProfile = completeProfile({
       story: {
         role: "Careful guide",
         background: "Learned the roads from an old mapmaker.",

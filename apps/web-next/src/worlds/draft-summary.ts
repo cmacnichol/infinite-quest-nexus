@@ -9,17 +9,17 @@ const line = (name: string, more: string, text = "") => [name || "Without a name
 function collections({ entities, relationships, rpgStats, defaultTriggers, eventTriggers, playableCharacters, assets, defaults }: EditableWorldDraft): readonly (readonly [label: string, lines: readonly string[]])[] {
   const names = new Map(entities.map((entity) => [field(entity, "id"), shown(structuredFieldsFor("entity", entity).name)]));
   const end = (value: unknown) => names.get(shown(value)) || shown(value) || "?";
-  const trigger = (value: unknown, more = "") => {
+  const trigger = (value: unknown) => {
     const { name, condition, effect } = structuredFieldsFor("trigger", value);
-    return line(shown(name), more, [shown(condition), shown(effect)].filter(Boolean).join(" → "));
+    return line(shown(name), "", [shown(condition), shown(effect)].filter(Boolean).join(" → "));
   };
   return [
     ["Characters", playableCharacters.map((character) => shown(structuredFieldsFor("character", character).name) || "Without a name")],
     ["Entities", entities.map((entity) => { const { name, type, description } = structuredFieldsFor("entity", entity); return line(shown(name), shown(type), shown(description)); })],
     ["Relationships", relationships.map((item) => { const { source, target, type, description } = structuredFieldsFor("relationship", item); return line(`${end(source)} → ${end(target)}`, shown(type), shown(description)); })],
     ["Stats", rpgStats.map((stat) => { const { name, value, note } = structuredFieldsFor("stat", stat); return line(shown(name), shown(value), shown(note)); })],
-    ["Default trackers", defaultTriggers.map((tracker) => trigger(tracker, field(tracker, "value")))],
-    ["Event triggers", eventTriggers.map((event) => trigger(event))],
+    ["Default trackers", defaultTriggers.map((tracker) => { const { name, value, rules } = structuredFieldsFor("tracker", tracker); return line(shown(name), shown(value), shown(rules)); })],
+    ["Event triggers", eventTriggers.map(trigger)],
     ["Assets", assets.map((asset) => field(asset, "filename") || field(asset, "id") || "Without a name")],
     ["Defaults", Object.entries(defaults).map(([key, value]) => `${key}: ${shown(value) || "set"}`)]
   ];

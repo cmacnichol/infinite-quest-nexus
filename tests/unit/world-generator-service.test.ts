@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { effectiveAuthoringPrompt } from "../../packages/domain/src/authoring-prompts.js";
+import { completeProfile } from "../helpers/complete-profile.js";
 import { buildPlayableCharacterGenerationPrompt, CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION } from "../../packages/domain/src/character-authoring.js";
 import { logger } from "../../packages/logger/src/index.js";
 import { ProviderDestinationNotAllowedError } from "../../packages/security/src/provider-network-policy.js";
@@ -35,36 +36,7 @@ import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-c
 const NATIVE_PROFILE_ID = "22222222-2222-4222-8222-222222222222";
 
 function profile() {
-  return {
-    identity: { aliases: [], pronouns: "they/them" },
-    story: {
-      role: "Explorer",
-      background: "Raised among moving roads.",
-      personality: "Careful and curious.",
-      motivations: "Map the impossible.",
-      goals: "Find the vanished road.",
-      fearsAndConflicts: "Fears becoming lost.",
-      keyRelationships: "Trusts the lantern keeper.",
-      narrativeHooks: "Carries an unfinished map.",
-      voiceAndMannerisms: "Speaks precisely.",
-      otherGuidance: ""
-    },
-    appearance: {
-      ancestryOrSpecies: "Human",
-      apparentAge: "Adult",
-      genderPresentation: "",
-      build: "Lean",
-      skinOrComplexion: "",
-      face: "",
-      eyes: "Brown",
-      hair: "Black",
-      distinguishingFeatures: ["Ink-stained hands"],
-      clothing: "Weathered blue coat",
-      equipmentAndAccessories: "Brass compass",
-      otherVisualDetails: ""
-    },
-    unclassifiedNotes: ""
-  };
+  return completeProfile({ story: { role: "Explorer", background: "Raised among moving roads.", goals: "Find the vanished road." } });
 }
 
 function character(name: string) {
@@ -577,11 +549,11 @@ describe("generateTemplateWorld orchestration", () => {
     expect(harness.requests[1]?.systemPrompt).toContain("CUSTOM_WORLD_RECOVERY");
     expect(harness.requests[1]?.systemPrompt).toContain("world-authoring-v2-validated-profile");
     expect(harness.requests[2]?.systemPrompt).toContain("CUSTOM_SEED_INITIAL");
-    expect(harness.requests[2]?.systemPrompt).toContain("character-authoring-v3-validated-profile");
-    expect(harness.requests[2]?.systemPrompt).toContain("story.role and story.background must be non-empty");
+    expect(harness.requests[2]?.systemPrompt).toContain("character-authoring-v4-complete-profile");
+    expect(harness.requests[2]?.systemPrompt).toContain("Fill every profile field");
     expect(harness.requests[3]?.systemPrompt).toContain("CUSTOM_SEED_RECOVERY");
-    expect(harness.requests[3]?.systemPrompt).toContain("character-authoring-v3-validated-profile");
-    expect(harness.requests[3]?.systemPrompt).toContain("story.motivations, story.goals, or story.narrativeHooks must be non-empty");
+    expect(harness.requests[3]?.systemPrompt).toContain("character-authoring-v4-complete-profile");
+    expect(harness.requests[3]?.systemPrompt).toContain("Fill every profile field");
     expect(harness.requests[3]).not.toHaveProperty("previousResponseId");
     expect(harness.requests[3]?.input).toBe(harness.requests[2]?.input);
     expect(JSON.parse(harness.requests[3]?.input || "{}")).toMatchObject({
@@ -615,6 +587,27 @@ describe("generateTemplateWorld orchestration", () => {
     });
     expect(harness.requests[3]).not.toHaveProperty("previousResponseId");
     expect(harness.requests).toHaveLength(5);
+  });
+
+  it("asks once more for a world character with empty fields, and keeps it when that request fails", async () => {
+    const blank = character("Character 2");
+    blank.profile = { ...blank.profile, appearance: { ...blank.profile.appearance, eyes: "" } };
+    const harness = generationHarness([
+      providerResult(worldDraftResponse(3)),
+      providerResult(JSON.stringify(character("Character 1"))),
+      providerResult(JSON.stringify(blank)),
+      new ProviderHttpError(400, null, "PRIVATE_PROVIDER_TEXT"),
+      providerResult(JSON.stringify(character("Character 3")))
+    ]);
+
+    const generated = await harness.run();
+
+    expect(harness.requests).toHaveLength(5);
+    expect(JSON.parse(harness.requests[3]!.recoveryInput!).issues).toEqual([
+      expect.objectContaining({ path: "playableCharacters.1.profile.appearance.eyes", message: expect.stringContaining("left this field empty") })
+    ]);
+    expect(generated.content.playableCharacters.map((entry) => entry.name)).toEqual(["Character 1", "Character 2", "Character 3"]);
+    expect(generated.content.playableCharacters[1]!.profile!.appearance).toMatchObject({ eyes: "", hair: "Generated hair" });
   });
 
   it("recovers duplicate seeds before character generation", async () => {

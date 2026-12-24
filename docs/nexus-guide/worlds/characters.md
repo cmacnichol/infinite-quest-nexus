@@ -33,8 +33,31 @@ When an effective default text model is configured:
 4. Review every populated field.
 5. Select **Add to world draft** or **Apply to world draft**, then save the parent world.
 
+The model fills in every identity, story and appearance field. What you write comes first, and it makes up a fitting detail for everything else, so check those details in the review. To leave something open, say so in the prompt. If the first answer leaves fields empty, Infinite Quest asks the model once more for them. The same applies to supporting characters and to **Refine**.
+
 Generation never persists the candidate automatically. Unsaved premise and canon editor values may guide the candidate as bounded generation-only context. If either is empty, Nexus shows **World context is incomplete** and requires **Go back** or **Generate anyway**. If generation cannot be validated, your prompt and candidate fields remain available to review and retry; validated failures identify the affected stage or field and include a correlation ID. If the text provider is unavailable, use **Provider Setup** to open `/nexus/#providers` before retrying.
 
+
+## Complete an imported character
+
+An import keeps every fact from its file, but often puts them all in one or two fields. The character workspace in the web interface at `/app/` can build the complete character from them. You do not copy anything.
+
+1. Open the world, then **Characters**, and select the character.
+2. Select **Edit in character workspace**, then the **Method** step.
+3. Leave **Use imported data** selected and select **Generate complete character**.
+4. Wait until the page says that the character is ready. If it shows **Review available results** at the top, select that.
+5. Review the result. Select **Update world draft**, then save the world.
+
+- Only characters that came from an import have this option.
+- The request uses the character as it was when you opened the workspace, together with the world's details.
+- Every identity, story and appearance field is filled in. Where the import says nothing, the model writes a detail that fits. Check those details in the review.
+- The name, statistics and trackers from the import do not change. If the import has no statistics or trackers, the model suggests some.
+- The imported text stays with the character as **Retained guidance**.
+- If the first answer leaves fields empty, Infinite Quest asks the model once more for them.
+
+To give your own instructions instead, select **AI-assisted** and describe the changes.
+
+In the world's **Characters** section, the profile is shown as text and the statistics and trackers as tables. A tracker has a **Starting value** and **When it changes**, the rule the story follows to update it. Everything else about a character is under **Advanced JSON**.
 
 ## World characters and campaign Characters
 

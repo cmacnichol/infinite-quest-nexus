@@ -241,6 +241,12 @@ describe("character workspace model", () => {
     }
   });
 
+  it("remembers whether a generated character came from its imported data", () => {
+    const initial = createCharacterWorkspaceState({ roster: [], candidate: completeCharacter(), mode: "edit", method: "import" });
+    expect(characterReview(applyGeneratedCharacter(initial, completeCharacter())).provenance).toBe("import");
+    expect(characterReview(applyGeneratedCharacter({ ...initial, method: "manual" }, completeCharacter())).provenance).toBe("ai");
+  });
+
   it("preserves hidden supporting mechanics for new and existing drafts", () => {
     const initial = createCharacterWorkspaceState({ roster: [], idFactory: () => "new-support" });
     const newSupport = editCharacterCandidate(initial, ["campaignUse"], "supporting");

@@ -1,6 +1,12 @@
 import { createServer } from "node:http";
 
 let calls = 0;
+// A character with an empty field would be asked for once more.
+const profile = {
+  identity: { aliases: [], pronouns: "they/them" },
+  story: { role: "Guide", background: "Maps careful roads.", personality: "Measured.", motivations: "Protect travelers.", goals: "Reach the observatory.", fearsAndConflicts: "The road shifts.", keyRelationships: "Trusts companions.", narrativeHooks: "Carries a map.", voiceAndMannerisms: "Speaks precisely.", otherGuidance: "" },
+  appearance: { ancestryOrSpecies: "Human", apparentAge: "Thirties", genderPresentation: "Androgynous", build: "Lean", skinOrComplexion: "Weathered", face: "Narrow", eyes: "Grey", hair: "Black braid", distinguishingFeatures: ["Ink-stained hands"], clothing: "Blue travel coat", equipmentAndAccessories: "Brass compass", otherVisualDetails: "" }
+};
 let failCharacterResponses = 0;
 const server = createServer((request, response) => {
   if (request.method === "POST" && request.url === "/fail-next-character") {
@@ -32,9 +38,9 @@ const server = createServer((request, response) => {
     const content = id && failCharacterResponses-- > 0
       ? JSON.stringify({ wrong: true })
       : standalone
-      ? JSON.stringify({ name: "Standalone guide", profile: { story: { role: "Guide", background: "Maps careful roads.", motivations: "Protect travelers.", goals: "Reach the observatory.", narrativeHooks: "Carries a map." } }, rpgStats: [], defaultTriggers: [] })
+      ? JSON.stringify({ name: "Standalone guide", profile, rpgStats: [], defaultTriggers: [] })
       : id
-      ? JSON.stringify({ id, name: id.replace(/^char-\d+-/u, "").split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" "), character_text: "A dependable explorer.", profile: { story: { role: "Guide", background: "Maps careful roads.", personality: "Measured.", motivations: "Protect travelers.", goals: "Reach the observatory.", fearsAndConflicts: "The road shifts.", keyRelationships: "Trusts companions.", narrativeHooks: "Carries a map.", voiceAndMannerisms: "Speaks precisely.", otherGuidance: "" } }, rpg_statistics: [], default_triggers: [] })
+      ? JSON.stringify({ id, name: id.replace(/^char-\d+-/u, "").split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" "), character_text: "A dependable explorer.", profile, rpg_statistics: [], default_triggers: [] })
       : JSON.stringify({ title: "Compose proof", genre: "Fantasy", tone: "Hopeful", premise: "A measured world.", backgroundStory: "Roads remember.", firstAction: "Follow the road.", story_rules: "Promises matter.", character_seeds: [
         { id: "seed-1", name: "First explorer", role: "Guide", concept: "A measured traveler.", narrative_hook: "Carries a map." },
         { id: "seed-2", name: "Second explorer", role: "Guide", concept: "A measured traveler.", narrative_hook: "Carries a map." },

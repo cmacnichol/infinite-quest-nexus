@@ -1937,19 +1937,17 @@ describe("World Creation generation and convergent editing", () => {
     advanced = document.querySelector<HTMLTextAreaElement>("[data-advanced-json]");
     expect(advanced?.value).toContain('"unknownRule": "keep"');
     expect(advanced?.value).toContain('"name": "Composure"');
-    for (const [collection, values] of [
-      ["defaultTriggers", ["Torch", "At dusk", "Light the torch"]],
-      ["eventTriggers", ["Bell", "When danger nears", "Sound the alarm"]]
+    for (const [collection, values, fields] of [
+      ["defaultTriggers", ["Torch", "Unlit", "At dusk"], ["value", "rules"]],
+      ["eventTriggers", ["Bell", "When danger nears", "Sound the alarm"], ["condition", "effect"]]
     ] as const) {
       document.querySelector<HTMLButtonElement>(`[data-collection-target="${collection}"]`)?.click();
       document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
       inputValue(document, window as unknown as Window, '[data-structured-field="name"]', values[0]);
-      inputValue(document, window as unknown as Window, '[data-structured-field="condition"]', values[1]);
-      inputValue(document, window as unknown as Window, '[data-structured-field="effect"]', values[2]);
-      const triggerJson = document.querySelector<HTMLTextAreaElement>("[data-advanced-json]")?.value ?? "";
-      expect(triggerJson).toContain(values[0]);
-      expect(triggerJson).toContain(values[1]);
-      expect(triggerJson).toContain(values[2]);
+      inputValue(document, window as unknown as Window, `[data-structured-field="${fields[0]}"]`, values[1]);
+      inputValue(document, window as unknown as Window, `[data-structured-field="${fields[1]}"]`, values[2]);
+      const triggerJson = document.querySelector<HTMLTextAreaElement>("[data-advanced-json]")?.value ?? "{}";
+      expect(JSON.parse(triggerJson)).toEqual({ name: values[0], [fields[0]]: values[1], [fields[1]]: values[2] });
     }
     const defaults = document.querySelector<HTMLTextAreaElement>("[data-defaults-json]");
     if (!defaults) throw new Error("Defaults JSON editor missing.");

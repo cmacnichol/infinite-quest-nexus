@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. [ADR 0059](./0059-complete-generated-characters.md) adds that the profile of a generated character is filled in.
 
 ## Context
 

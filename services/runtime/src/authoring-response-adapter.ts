@@ -143,6 +143,8 @@ export async function runAuthoringResponse<T>(options: {
   diagnosticContext?: AuthoringDiagnosticContext;
   request(attempt: AuthoringAttempt): Promise<ProviderResult>;
   parse(content: string): T;
+  /** An answer that is good enough to keep. The repair only improves it, so it is returned when the repair fails. */
+  usable?(): T | undefined;
   delay(milliseconds: number): Promise<void>;
   /** Durable callers fence each paid request and accepted response to a live claim. */
   currentClaim?(): Promise<boolean>;
@@ -153,6 +155,16 @@ export async function runAuthoringResponse<T>(options: {
   let repair = false;
   let issues: AuthoringIssue[] = [];
   let rejectedResponse: string | undefined;
+
+  const keepUsable = async (): Promise<T | undefined> => {
+    const kept = repair ? options.usable?.() : undefined;
+    if (kept === undefined) return undefined;
+    if (options.currentClaim && !await options.currentClaim()) {
+      throw failure(options.stage, "authoring_cancelled", false);
+    }
+    if (options.diagnosticContext) logger.warn({ event: "authoring_usable_answer_kept", ...options.diagnosticContext, requestAttempt: generationCalls });
+    return kept;
+  };
 
   while (true) {
     let result: ProviderResult | undefined;
@@ -172,9 +184,15 @@ export async function runAuthoringResponse<T>(options: {
         break;
       } catch (error) {
         const decision = retryDecision(error);
-        if (!decision) throw error;
+        if (!decision) {
+          const kept = await keepUsable();
+          if (kept !== undefined) return kept;
+          throw error;
+        }
         if (options.transportRetryOwner === "prepared_executor" || !decision.retry || decision.delayMs > MAX_RETRY_AFTER_MS
           || transportAttempts >= MAX_TRANSPORT_ATTEMPTS_PER_RESPONSE || generationCalls >= MAX_GENERATION_CALLS) {
+          const kept = await keepUsable();
+          if (kept !== undefined) return kept;
           throw failure(options.stage, decision.code,
             options.transportRetryOwner === "prepared_executor" ? false : decision.retry);
         }
@@ -194,6 +212,8 @@ export async function runAuthoringResponse<T>(options: {
     } catch (error) {
       const projected = recognizedOutputIssues(error);
       if (!projected) throw error;
+      const kept = await keepUsable();
+      if (kept !== undefined) return kept;
       const outputIssues = result.outputLimited
         ? [...projected.slice(0, 19), limitedIssue(options.stage)]
         : projected;

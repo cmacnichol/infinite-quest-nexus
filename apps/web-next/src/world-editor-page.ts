@@ -14,10 +14,14 @@ import type { PlayableCharacter, WorldContent } from "@infinite-quest/contracts"
 import { createNexusApiClient, createNoopSessionPort, createWorldCharacterPhotos, type NexusApiClient } from "@infinite-quest/client-web";
 import { characterAvatar } from "./characters/character-avatar.js";
 import { createPhotoControl, type CharacterPhotoControl } from "./characters/photo-control.js";
+import "./characters/character-mechanics.css";
+import { renderMechanicsTable } from "./character-mechanics-table";
+import { characterProfileSummary } from "./worlds/character-details.js";
 import { renderInfiniteWorldsOriginal } from "../../shared-ui/world/infinite-worlds-original.js";
 import { mountAppShell } from "./app-shell-lifecycle";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
 import type { AuthoringApply } from "../../../packages/contracts/src/authoring.js";
+import { MAX_CHARACTER_MECHANICS_ITEMS } from "../../../packages/contracts/src/world-library.js";
 import { reviewedCharacterParent } from "./authoring-character-parent";
 import {
   loadWorld as loadWorldRequest,
@@ -168,7 +172,7 @@ const COLLECTIONS: Record<DraftCollectionName, CollectionSpec> = {
   entities: { collection: "entities", label: "Entities", singular: "entity", kind: "entity" },
   relationships: { collection: "relationships", label: "Relationships", singular: "relationship", kind: "relationship" },
   rpgStats: { collection: "rpgStats", label: "Stats", singular: "stat", kind: "stat" },
-  defaultTriggers: { collection: "defaultTriggers", label: "Default trackers", singular: "tracker", kind: "trigger" },
+  defaultTriggers: { collection: "defaultTriggers", label: "Default trackers", singular: "tracker", kind: "tracker" },
   eventTriggers: { collection: "eventTriggers", label: "Event triggers", singular: "trigger", kind: "trigger" },
   assets: { collection: "assets", label: "Assets", singular: "asset", kind: "asset" }
 };
@@ -183,15 +187,11 @@ const SECTION_COLLECTIONS: Record<ListSection, DraftCollectionName[]> = {
 const STRUCTURED_FIELDS: Record<Exclude<StructuredRecordKind, "asset">, Array<{
   name: string;
   label: string;
-  kind: "input" | "textarea" | "json";
-  shape?: AdvancedJsonShape;
+  kind: "input" | "textarea";
 }>> = {
   character: [
     { name: "name", label: "Name", kind: "input" },
-    { name: "characterText", label: "Narrative guidance", kind: "textarea" },
-    { name: "profile", label: "Profile groups", kind: "json", shape: "object" },
-    { name: "rpgStats", label: "Stats", kind: "json", shape: "array" },
-    { name: "defaultTriggers", label: "Default trackers", kind: "json", shape: "array" }
+    { name: "characterText", label: "Narrative guidance", kind: "textarea" }
   ],
   entity: [
     { name: "name", label: "Name", kind: "input" },
@@ -208,6 +208,11 @@ const STRUCTURED_FIELDS: Record<Exclude<StructuredRecordKind, "asset">, Array<{
     { name: "name", label: "Name", kind: "input" },
     { name: "value", label: "Value", kind: "input" },
     { name: "note", label: "Note", kind: "textarea" }
+  ],
+  tracker: [
+    { name: "name", label: "Name", kind: "input" },
+    { name: "value", label: "Starting value", kind: "textarea" },
+    { name: "rules", label: "When it changes", kind: "textarea" }
   ],
   trigger: [
     { name: "name", label: "Name", kind: "input" },
@@ -643,7 +648,7 @@ export function mountWorldEditorPage(
     const editable = [overviewSection, sectionContent].flatMap((host) => [...host.querySelectorAll<FieldControl | ButtonControl>(CONTROL_SELECTOR)]);
     for (const control of editable) {
       // Whoever may not change a list may still look through it.
-      if (control.matches('[data-collection-search], [data-action="select-item"], [data-action="switch-collection"]')) continue;
+      if (control.matches('[data-collection-search], [data-action="select-item"], [data-action="switch-collection"], [data-turn-rows]')) continue;
       const field = control.matches(FIELD_SELECTOR);
       control.disabled = disabled || (readOnly && !field);
       if (field) (control as FieldControl).readonly = readOnly;
@@ -754,6 +759,23 @@ export function mountWorldEditorPage(
     host.append(region);
   }
 
+  /** The shown character's statistics and trackers. A supporting character has none of its own, unless some were kept. */
+  function characterMechanics(character: Record<string, unknown>, supporting: boolean, index: number): HTMLElement[] {
+    const mechanics = document.createElement("div");
+    mechanics.className = "character-mechanics";
+    for (const [collection, kind, label] of [["rpgStats", "stat", "Statistics"], ["defaultTriggers", "tracker", "Trackers"]] as const) {
+      const value = character[collection], items = Array.isArray(value) ? value : [];
+      if (supporting && !items.length) continue;
+      const part = document.createElement("section"), heading = document.createElement("h4"), table = document.createElement("div");
+      heading.textContent = label;
+      table.dataset.mechanicsTable = collection;
+      part.append(heading, table);
+      renderMechanicsTable(table, { kind, items, max: MAX_CHARACTER_MECHANICS_ITEMS, onChange: (next) => updateSelectedItem(index, { [collection]: next }), rendered: renderFieldAvailability });
+      mechanics.append(part);
+    }
+    return mechanics.childElementCount ? [mechanics] : [];
+  }
+
   function renderRecordDetail(host: HTMLElement, spec: CollectionSpec, index: number): void {
     if (!state) return;
     const record = state.draft[spec.collection][index];
@@ -783,22 +805,20 @@ export function mountWorldEditorPage(
       const structuredForm = document.createElement("div");
       structuredForm.className = "structured-fields";
       for (const definition of STRUCTURED_FIELDS[spec.kind]) {
-        const control = createField(document, definition.label, definition.kind === "input" ? {} : { rows: definition.kind === "json" ? 6 : 3 });
+        const control = createField(document, definition.label, definition.kind === "input" ? {} : { rows: 3 });
         control.setAttribute("name", `structured.${definition.name}`);
         control.dataset.structuredField = definition.name;
-        if (definition.shape) { control.dataset.structuredShape = definition.shape; control.classList.add("code-field"); }
         const value = structured[definition.name];
         const currentItemId = itemIdentity(spec.collection, index);
         const pending = currentItemId
           ? pendingStructuredValidations.get(structuredValidationKey(spec.collection, currentItemId, definition.name))
           : undefined;
-        control.value = pending?.value ?? (
-          definition.kind === "json" ? serializeAdvancedJson(value ?? (definition.shape === "array" ? [] : {})) : textValue(value)
-        );
+        control.value = pending?.value ?? textValue(value);
         setFieldError(control, pending?.message ?? "");
         structuredForm.append(control);
       }
       detail.append(structuredForm);
+      if (spec.kind === "character") detail.append(characterProfileSummary(document, structured.profile), ...characterMechanics(structured, (record as { campaignUse?: unknown } | null)?.campaignUse === "supporting", index));
     }
 
     const currentItemId = itemIdentity(spec.collection, index);
@@ -1555,11 +1575,7 @@ export function mountWorldEditorPage(
     const validationKey = structuredValidationKey(activeCollection, currentItemId, field);
     let value: unknown = target.value;
     let validationMessage: string | undefined;
-    if (target.dataset.structuredShape) {
-      const parsed = parseAdvancedJson(target.value, target.dataset.structuredShape as AdvancedJsonShape);
-      validationMessage = parsed.error ?? undefined;
-      value = parsed.value;
-    } else if (spec.kind === "stat" && field === "value" && typeof structuredFieldsFor("stat", original).value === "number") {
+    if (spec.kind === "stat" && field === "value" && typeof structuredFieldsFor("stat", original).value === "number") {
       const numericValue = target.value.trim() === "" ? Number.NaN : Number(target.value);
       if (!Number.isFinite(numericValue)) validationMessage = "Enter a valid number.";
       else value = numericValue;
@@ -1578,7 +1594,14 @@ export function mountWorldEditorPage(
     }
     pendingStructuredValidations.delete(validationKey);
     setFieldError(target, "");
-    const merged = mergeStructuredFields(spec.kind, original, { [field]: value });
+    updateSelectedItem(index, { [field]: value });
+  }
+
+  /** Writes fields of the shown entry into the draft, and into its JSON unless that holds changes of its own. */
+  function updateSelectedItem(index: number, changes: Record<string, unknown>): void {
+    const { kind } = COLLECTIONS[activeCollection];
+    if (!state || isReadOnly() || state.status === "saving" || kind === "asset") return;
+    const merged = mergeStructuredFields(kind, state.draft[activeCollection][index], changes);
     state = updateCollectionItem(state, activeCollection, index, merged);
     const advanced = sectionContent.querySelector<FieldControl>("[data-advanced-json]");
     if (advanced && !pendingJsonInputs.has(advanced.dataset.jsonEditorKey ?? "")) {

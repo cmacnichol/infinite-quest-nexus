@@ -17,7 +17,7 @@ import {
   executeAuthoringStage,
   type LoadedAuthoringStage
 } from "./authoring-stage-adapter.js";
-import { buildSourceExtractionPrompt, buildSourceWorldPrompt, effectiveAuthoringPrompt, CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION } from "../../../packages/domain/src/authoring-prompts.js";
+import { buildSourceExtractionPrompt, buildSourceWorldPrompt, characterAuthoringPrompt, effectiveAuthoringPrompt, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION } from "../../../packages/domain/src/authoring-prompts.js";
 import type { AuthoringSubmit } from "@infinite-quest/contracts";
 import { SourceExtractionSplitNeededError } from "./source-authoring-adapter.js";
 import { resolveSourceAuthoringTextExecution } from "./source-authoring-budget.js";
@@ -64,7 +64,7 @@ function authoringOperationPrompts(prompts: ReturnType<typeof snapshotPrompts>, 
   const mode = input.kind === "story_source" ? input.mode : "faithful";
   const extraction = (repair: boolean) => buildSourceExtractionPrompt({ instructions: "", sourceText: "", mode, chunk: { sourceRange: { start: 0, end: 0 }, paragraphSpans: [] }, repair }).systemPrompt;
   const sourceWorld = (repair: boolean) => buildSourceWorldPrompt({ instructions: "", reviewGeneration: 0, selection: { source: { id: "snapshot", name: "snapshot", sha256: "0".repeat(64) }, boundaryParagraphId: "snapshot", acceptedFacts: [], selectedCharacterFactIds: [], characterIdentityGroups: [], mode }, repair }).systemPrompt;
-  const standalone = effectiveAuthoringPrompt("character", prompts.character_generation.replaceAll("{{protocol}}", CHARACTER_AUTHORING_PROMPT_PROTOCOL_VERSION)).content;
+  const standalone = characterAuthoringPrompt(prompts.character_generation, input.kind === "character" && input.completeImport);
   if (input.kind === "character") return { standaloneCharacter: standalone, standaloneCharacterRepair: standalone };
   return {
     worldOutline: effectiveAuthoringPrompt("world", prompts.world_generation).content,
