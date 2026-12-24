@@ -29,7 +29,6 @@ import type {
 import {
   PUBLIC_GENERATION_FAILURE_CODE,
   PUBLIC_GENERATION_FAILURE_MESSAGE,
-  eventTriggerDecisionOutputSchema,
   storyTurnOutputSchema,
   type PlayerEventTrigger,
   type StoryTurnOutput
@@ -89,7 +88,6 @@ import {
   buildStoryMemoryUserPrompt,
   buildStoryUserPrompt,
   containsMechanicsLanguage,
-  extractJsonObject,
   extractPartialNarration,
   ContextBudgetError,
   resolveEffectiveContextWindowTokens,
@@ -153,7 +151,7 @@ import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, matches
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
-import { createAuxiliaryTurnChecks, type AuxiliaryTurnChecks } from "./auxiliary-turn-checks.js";
+import { askAuxiliaryForChoices } from "./auxiliary-choice-repair.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
 
@@ -322,7 +320,7 @@ export type GenerationExecutionCollaborators = Readonly<{
     providerProfileId: string,
     model?: string
   ): Promise<GenerationTextProvider>;
-  /** Loads the Auxiliary model that was saved with the job. Absent: the story model does every check. */
+  /** Loads the Auxiliary model that was saved with a Storyteller turn. Absent: the story model repairs the choices. */
   loadAuxiliaryTextExecution?(ownerUserId: string, providerProfileId: string, model: string): Promise<GenerationTextProvider>;
   /** Task 5 supplies the physical v2 route transport. Native jobs may only dispatch through this plan-aware seam. */
   preparedTextExecutor?: PreparedAuthoringTextExecutor;
@@ -1655,9 +1653,6 @@ function snapshottedStoryLength(context: GenerationExecutionPayload["context_opt
   return { profile, minWords, maxWords };
 }
 
-/** Retries of one turn add to the same list. */
-const MAX_AUXILIARY_CHECKS = 40;
-
 async function persistOrchestration(
   repository: GenerationExecutionRepository,
   scope: GenerationLeaseScope,
@@ -2139,7 +2134,6 @@ export async function callCampaignTextProvider(
 
 async function evaluateTriggers(
   dependencies: GenerationExecutorDependencies,
-  auxiliary: AuxiliaryTurnChecks,
   provider: GenerationTextProvider,
   phase: "before" | "after",
   context: unknown,
@@ -2149,16 +2143,25 @@ async function evaluateTriggers(
 ): Promise<ActivatedEvent[]> {
   if (!triggers.length) return [];
   const operationPrompt = dependencies.collaborators.promptFromSnapshot(job.prompt_snapshot, "event_trigger");
-  const operation = phase === "before" ? "event_trigger_before" : "event_trigger_after";
-  const request = { systemPrompt: operationPrompt, input: buildEventTriggerPrompt(phase, context, job.action, job.expected_turn_number, triggers, narration) };
-  const checked = await auxiliary.ask(operation, request, (content) => {
-    const { activated_trigger_ids: ids } = eventTriggerDecisionOutputSchema.parse(extractJsonObject(content));
-    // The story model's answer ignores an unknown event. Here it means that the answer is not reliable.
-    if (ids.some((id) => !triggers.some((trigger) => trigger.id === id))) throw new Error("The answer names an unknown event.");
-    return activatedEventsFromResponse(content, triggers, job.expected_turn_number);
-  });
-  if (checked) return checked;
-  const response = await callCampaignTextProvider(dependencies, provider, job, operation, request, deriveCampaignTextExecutionPlan(job, operationPrompt));
+  const textExecutionPlan = deriveCampaignTextExecutionPlan(job, operationPrompt);
+  const response = await callCampaignTextProvider(
+    dependencies,
+    provider,
+    job,
+    phase === "before" ? "event_trigger_before" : "event_trigger_after",
+    {
+      systemPrompt: operationPrompt,
+      input: buildEventTriggerPrompt(
+        phase,
+        context,
+        job.action,
+        job.expected_turn_number,
+        triggers,
+        narration
+      )
+    },
+    textExecutionPlan
+  );
   if (response.outputLimited) throw new Error("The private event evaluation reached its output limit.");
   return activatedEventsFromResponse(response.content, triggers, job.expected_turn_number);
 }
@@ -2585,21 +2588,6 @@ async function executeLoadedGeneration(
     // A job that froze a cache marker model writes the marker only for requests to that model.
     const provider: GenerationTextProvider = dialectRevision === FIRST_TEXT_DIALECT_REVISION
       ? loadedProvider : { ...loadedProvider, dialectRevision, ...(cacheMarkerModel === null ? {} : { cacheMarkerModel }) };
-    const auxiliary = createAuxiliaryTurnChecks({
-      ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id,
-      snapshot: job.orchestration_private?.auxiliaryTextExecution, storyModel: provider.model,
-      loadExecution: collaborators.loadAuxiliaryTextExecution, preparedTextExecutor: collaborators.preparedTextExecutor,
-      recordCost: (execution, operation, result) => collaborators.recordProfileCost(pool, execution, {
-        ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, category: "story", operation,
-        ...(result.physicalAttemptId ? { localCallId: result.physicalAttemptId } : {})
-      }, result),
-      onDispatch: collaborators.onProviderDispatch, logContext: generationLogContext(job, workerId),
-      renewLease: () => repository.renewLease(scope, leaseSeconds),
-      assertActive: (active) => assertActiveGenerationUpdate(active, "asking the Auxiliary model"),
-      record: async (check) => {
-        await persistOrchestration(repository, scope, job, { auxiliaryChecks: [...job.orchestration_private?.auxiliaryChecks ?? [], check].slice(-MAX_AUXILIARY_CHECKS) });
-      }
-    });
 
     // A route-basis snapshot alone does not make a historical job native v2.
     // Legacy jobs can now retain a basis for compatibility, but preserve their
@@ -2772,8 +2760,8 @@ async function executeLoadedGeneration(
       currentScene: generationContext.authority.latestTurn ?? null,
       chronicle: []
     };
-    // For the checks. Planning replaces `promptContext` with the much larger context of the story request.
-    const checkContext = promptContext;
+    // For the event check after the story. Planning replaces `promptContext` with the much larger context of the story request.
+    const shortContext = promptContext;
     const choiceRepairPointOfViewName = isPointOfViewStoryProtocol(frozenStoryMemoryPolicySnapshot?.promptProtocol)
       ? generationContext.authority.characterAuthority?.name : undefined;
     const inputs = await phase("orchestration_loading", async () => job.orchestration_inputs);
@@ -2891,19 +2879,19 @@ async function executeLoadedGeneration(
       await phase("rpg_assessment", async () => {
         if (job.resolved_input_mode === "action" && inputs.useRpgStats
             && job.expected_turn_number > 1 && inputs.rpgStats.length) {
-          const request = {
-            systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "rpg_assessment"),
-            input: buildRpgAssessmentPrompt(checkContext, job.action, inputs.rpgStats)
-          };
-          let assessment = await auxiliary.ask("rpg_assessment", request, (content) => {
-            const answer = parseRpgAssessment(content);
-            // A roll for an unknown stat silently uses the first one, so the story model gets a try before that.
-            if (!inputs.rpgStats.some((stat) => stat.id.toLowerCase() === answer.stat_id.toLowerCase())) throw new Error("The answer names an unknown stat.");
-            return answer;
-          });
+          let assessment;
           let assessmentError = "";
-          if (!assessment) try {
-            const response = await callCampaignTextProvider(ledgerDependencies, provider, job, "rpg_assessment", request);
+          try {
+            const response = await callCampaignTextProvider(
+              ledgerDependencies,
+              provider,
+              job,
+              "rpg_assessment",
+              {
+                systemPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "rpg_assessment"),
+                input: buildRpgAssessmentPrompt(promptContext, job.action, inputs.rpgStats)
+              }
+            );
             if (response.outputLimited) throw new Error("The private RPG assessment reached its output limit.");
             assessment = parseRpgAssessment(response.content);
           } catch (error) {
@@ -2930,10 +2918,9 @@ async function executeLoadedGeneration(
           try {
             activated = await evaluateTriggers(
               ledgerDependencies,
-              auxiliary,
               provider,
               "before",
-              checkContext,
+              promptContext,
               job,
               triggers
             );
@@ -3812,7 +3799,33 @@ async function executeLoadedGeneration(
       const choiceOnly = parseStoryOnlyOutput(result.content, { ...storyOutputOptions, validateOriginalChoices: resumingPendingChoiceRepair });
       if (!choiceOnly.ok && choiceOnly.kind === "choices") {
         const existing = orchestration.choiceRepair;
-        if (existing?.status === "validated") {
+        let auxiliaryStory: StoryTurnOutput | null = null;
+        // Asked only before the story model has a checkpoint. An accepted answer needs none: the validated draft below records
+        // it, and the player's one story repair stays unused.
+        if (!existing && orchestration.auxiliaryTextExecution) {
+          assertActiveGenerationUpdate(await repository.renewLease(scope, leaseSeconds), "asking the Auxiliary model");
+          const asked = await phase("story_choice_repair", () => askAuxiliaryForChoices({
+            ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id,
+            loadExecution: collaborators.loadAuxiliaryTextExecution, preparedTextExecutor: collaborators.preparedTextExecutor,
+            recordCost: (execution, answer) => collaborators.recordProfileCost(pool, execution, {
+              ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, category: "story", operation: "story_choice_repair",
+              ...(answer.physicalAttemptId ? { localCallId: answer.physicalAttemptId } : {})
+            }, answer),
+            onDispatch: () => collaborators.onProviderDispatch?.("story_choice_repair"),
+            renewLease: () => repository.renewLease(scope, leaseSeconds), logContext: generationLogContext(job, workerId)
+          }, orchestration.auxiliaryTextExecution, {
+            systemPrompt: storyOnlyChoiceRepairSystemPrompt!,
+            input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, storyOnlyChoiceRepairSystemPrompt!, choiceRepairPointOfViewName),
+            budgetOutput: { kind: "story_choice_repair" }
+          }, (content) => mergeChoiceRepair(choiceOnly.base, parseChoiceRepair(content), storyOutputOptions)));
+          // Saving also checks the lease, so a turn that was cancelled in the meantime does not pay the story model.
+          if (asked) orchestration = await persistOrchestration(repository, scope, job, { auxiliaryChoiceRepair: asked.outcome });
+          auxiliaryStory = asked?.value ?? null;
+        }
+        if (auxiliaryStory) {
+          parsed = { ok: true, story: auxiliaryStory };
+          firstReason = null;
+        } else if (existing?.status === "validated") {
           try {
             parsed = { ok: true, story: mergeChoiceRepair(existing.base, existing.fields!, storyOutputOptions) };
             result = existing.originalResponse;
@@ -3828,20 +3841,9 @@ async function executeLoadedGeneration(
             recoveryMetadata: { retryable: true, stage: "choice_repair" }
           }), "saving consumed Story Direction choice repair state");
           return true;
-        }
-        const choiceRepairSystemPrompt = storyOnlyChoiceRepairSystemPrompt!;
-        // Asked only before the story model has a checkpoint. An accepted answer needs none: the validated draft below records
-        // it, and the player's one story repair stays unused.
-        const auxiliaryStory = existing || !job.orchestration_private?.auxiliaryTextExecution ? null : await phase("story_choice_repair", () => auxiliary.ask("story_choice_repair", {
-          systemPrompt: choiceRepairSystemPrompt,
-          input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, choiceRepairSystemPrompt, choiceRepairPointOfViewName),
-          budgetOutput: { kind: "story_choice_repair" }
-        }, (content) => mergeChoiceRepair(choiceOnly.base, parseChoiceRepair(content), storyOutputOptions)));
-        if (auxiliaryStory) {
-          parsed = { ok: true, story: auxiliaryStory };
-          firstReason = null;
-        } else if (existing?.status !== "validated") {
-          const choiceRepairPlan = deriveCampaignTextExecutionPlan(job, choiceRepairSystemPrompt);
+        } else {
+          const choiceRepairPlan = deriveCampaignTextExecutionPlan(job, storyOnlyChoiceRepairSystemPrompt!);
+          const choiceRepairSystemPrompt = storyOnlyChoiceRepairSystemPrompt!;
           const repairRequest = bindCampaignResponseContract(job, "story_choice_repair", {
             systemPrompt: choiceRepairSystemPrompt,
             input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, choiceRepairSystemPrompt, choiceRepairPointOfViewName),
@@ -4258,11 +4260,11 @@ async function executeLoadedGeneration(
         if (!inputs.suppressEventTriggers) {
           const pendingTriggerIds = new Set(inputs.pendingEventTriggers.map((event) => event.sourceTriggerId));
           const triggers = inputs.eventTriggers.filter((trigger) => trigger.timing === "after" && !pendingTriggerIds.has(trigger.id));
-          const evaluate = (context: unknown) => evaluateTriggers(ledgerDependencies, auxiliary, provider, "after", context, job, triggers, currentMainStory.narration);
+          const evaluate = (context: unknown) => evaluateTriggers(ledgerDependencies, provider, "after", context, job, triggers, currentMainStory.narration);
           try {
-            // Planning cuts what `checkContext` holds in full. In the rare case that it does not fit, the context that did fit
+            // Planning cuts what `shortContext` holds in full. In the rare case that it does not fit, the context that did fit
             // the story request is used, so that this check cannot stop a finished story.
-            activated = await evaluate(checkContext).catch((error) => {
+            activated = await evaluate(shortContext).catch((error) => {
               if (error instanceof ContextBudgetError) return evaluate(promptContext);
               throw error;
             });

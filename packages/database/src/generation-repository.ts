@@ -185,8 +185,8 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     requestedTextSelection?: TextModelSelection;
   }>) => Promise<string | null>;
   /**
-   * Remote-capable preflight, called before the enqueue transaction: the Auxiliary model that does the small checks of this
-   * turn. Undefined, and never an error, when there is none or it cannot be used now: the story model does the checks.
+   * Remote-capable preflight, called before the enqueue transaction: the Auxiliary model that repairs the choices of a
+   * Storyteller turn. Undefined, and never an error, for a Game turn, without such a model, or when it cannot be used now.
    */
   prepareAuxiliaryTextExecution?: (scope: Readonly<{ ownerUserId: string; campaignId: string }>) => Promise<AuxiliaryTextExecutionSnapshot | undefined>;
   /** Transaction-local revision and authority fence for metadata already resolved by preflight. */

@@ -1,4 +1,4 @@
-import { auxiliaryTurnCheckSchema } from "../../../packages/contracts/src/auxiliary-text-execution.js";
+import { auxiliaryChoiceRepairSchema } from "../../../packages/contracts/src/auxiliary-text-execution.js";
 import { chronicleRetrievalAuditSchema, storySectionSchema, type StoryContextPreview, type StoryPlanSummary } from "../../../packages/contracts/src/memory.js";
 import { projectSafeGenerationContextDiagnostic } from "../../../packages/contracts/src/story-prompt.js";
 import { readStoryWriterRequest } from "../../../packages/contracts/src/story-writer-request.js";
@@ -109,7 +109,7 @@ export function compareWriterCache(current: AcceptedWriter, previous: AcceptedWr
 
 /** Only accepted writer results for the requested turn and its immediate predecessor. Never return the SQL row. */
 export async function readAcceptedStoryContext(pool: DatabasePool, owner: string, campaign: string, requestedTurn?: number): Promise<LastTurn | null> {
-  const { rows: writers } = await pool.query<AcceptedWriter & { target: number; checks: unknown }>(`
+  const { rows } = await pool.query<AcceptedWriter & { target: number; auxiliary: unknown; repairedBy: string | null }>(`
     SELECT DISTINCT ON (t.turn_number) t.turn_number AS turn, coalesce($3::int,c.active_turn_number) AS target,
       j.operation_kind AS operation, j.created_at AS time, j.provider_profile_id AS provider,
       j.attempts > 1 AS recovered,
@@ -127,7 +127,8 @@ export async function readAcceptedStoryContext(pool: DatabasePool, owner: string
       p#>>'{response,returnedModel}' AS model, p#>>'{response,returnedProviderRoute}' AS route,
       CASE WHEN p#>>'{response,usageReported}'='false' OR p#>>'{response,invalidPricingCounts}'='true' THEN NULL
         ELSE coalesce(p#>'{response,observedUsage}',p#>'{response,usage}') END AS usage,
-      j.orchestration_private->'auxiliaryChecks' AS checks
+      j.orchestration_private->'auxiliaryChoiceRepair' AS auxiliary,
+      CASE WHEN j.orchestration_private#>>'{choiceRepair,status}'='validated' THEN j.orchestration_private#>>'{choiceRepair,providerModel}' END AS "repairedBy"
     FROM campaigns c JOIN turns t ON t.campaign_id=c.id AND t.owner_user_id=c.owner_user_id
     JOIN generation_jobs j ON j.result_turn_id=t.id AND j.owner_user_id=t.owner_user_id AND j.campaign_id=t.campaign_id
     CROSS JOIN LATERAL (SELECT j.orchestration_private->'primaryResult' AS p) writer
@@ -135,11 +136,12 @@ export async function readAcceptedStoryContext(pool: DatabasePool, owner: string
       AND t.turn_number BETWEEN coalesce($3::int,c.active_turn_number)-1 AND coalesce($3::int,c.active_turn_number)
       AND t.turn_number <= c.active_turn_number AND p#>>'{contextDiagnostics,worldVersionId}'=c.world_version_id::text
     ORDER BY t.turn_number DESC,j.completed_at DESC,j.id DESC`, [owner, campaign, requestedTurn ?? null]);
-  const [current, previous] = writers;
+  const [current, previous] = rows;
   const verified = (row: AcceptedWriter) => !!row.body && sha256(row.body) === row.hash;
   if (!current || current.turn !== current.target || !verified(current)) return null;
-  const sent = prompt(current.body);
+  const sent = prompt(current.body), auxiliary = auxiliaryChoiceRepairSchema.safeParse(current.auxiliary).data ?? null;
+  const repairedBy = auxiliary?.result === "accepted" ? auxiliary.model : current.repairedBy;
   return { turnNumber: current.turn, plan: sent ? summarizeStoryPlan(sent.context, current.diagnostics, current.retrieval) : null,
     cache: compareWriterCache(current, previous && verified(previous) ? previous : undefined),
-    checks: rows(current.checks).flatMap(check => auxiliaryTurnCheckSchema.safeParse(check).data ?? []) };
+    choiceRepair: repairedBy ? { model: repairedBy, auxiliary } : null };
 }

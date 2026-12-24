@@ -123,7 +123,7 @@ import { readStartingProfile } from "./starting-profile-repository.js";
 import { normalizeCampaignEventTriggers } from "../../contracts/src/campaign-event-triggers.js";
 import { withTransaction } from "./pool.js";
 import { deriveTextExecutionPlan, textExecutionPlanSchema, textExecutionRouteBasisSchema, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
-import type { AuxiliaryTextExecutionSnapshot, AuxiliaryTurnCheck } from "../../contracts/src/auxiliary-text-execution.js";
+import type { AuxiliaryChoiceRepair, AuxiliaryTextExecutionSnapshot } from "../../contracts/src/auxiliary-text-execution.js";
 import { continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
 import { stableJsonHash } from "../../contracts/src/provider-output-schema.js";
 
@@ -612,10 +612,10 @@ export type GenerationOrchestrationState = {
   textExecutionRouteBasis?: TextExecutionRouteBasis;
   /** Reviewer route and limits resolved at enqueue; absence means a historical job. */
   continuityReviewExecution?: ContinuityReviewExecutionSnapshot;
-  /** The Auxiliary model of this turn, chosen at enqueue. Absent: the story model does every check. */
+  /** The Auxiliary model of a Storyteller turn, chosen at enqueue. Absent: the story model repairs its choices. */
   auxiliaryTextExecution?: AuxiliaryTextExecutionSnapshot;
-  /** Which model did each check that the Auxiliary model was asked for, oldest first. */
-  auxiliaryChecks?: readonly AuxiliaryTurnCheck[];
+  /** What came of asking it for new choices. */
+  auxiliaryChoiceRepair?: AuxiliaryChoiceRepair;
   /** Version 2 plans are immutable private snapshots; absence is historical v1 behavior. */
   textExecutionPlan?: TextExecutionPlan;
   /** Absent is the exact historical job shape; present values are server-owned and versioned. */

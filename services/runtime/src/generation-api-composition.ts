@@ -23,7 +23,7 @@ import { getProviderOutputSchemaV2, openAiFineTuneRejectsOperation, selectProvid
 import { capabilityRouteConfigHash, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import { responseContractInvocationClosureV2 } from "./generation-response-contract.js";
 import { resolveEffectiveTextExecutionOverrides } from "./text-execution-overrides.js";
-import { createAuxiliaryTurnPreparation } from "./auxiliary-turn-checks.js";
+import { createAuxiliaryTurnPreparation } from "./auxiliary-choice-repair.js";
 import { disabledContinuityReviewExecution, resolveContinuityReviewExecution } from "./continuity-review-execution.js";
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import { queuedResponsePolicyV2Schema } from "../../../packages/contracts/src/generation-response-contract.js";

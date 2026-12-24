@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { auxiliaryTurnCheckSchema } from "./auxiliary-text-execution.js";
+import { auxiliaryChoiceRepairSchema } from "./auxiliary-text-execution.js";
 import { campaignRuntimeStateContentSchema } from "./generation.js";
 import { castBoundarySchema } from "./campaign-cast.js";
 
@@ -393,8 +393,8 @@ export const storyContextPreviewSchema = z.object({
       elapsedSeconds: tokens,
       firstChange: z.union([storySectionSchema, z.enum(["system", "direction_or_instructions", "identical_prompt"])]).nullable()
     }).strict(),
-    /** Which model did each small check. Empty: the story model did all of them. */
-    checks: z.array(auxiliaryTurnCheckSchema).default([])
+    /** The model that repaired the choices of this turn. Null: nobody had to. `auxiliary`: what came of asking the Auxiliary model. */
+    choiceRepair: z.object({ model: z.string().max(512), auxiliary: auxiliaryChoiceRepairSchema.nullable() }).strict().nullable().default(null)
   }).strict().nullable()
 }).strict();
 export type StoryContextPreview = z.infer<typeof storyContextPreviewSchema>;

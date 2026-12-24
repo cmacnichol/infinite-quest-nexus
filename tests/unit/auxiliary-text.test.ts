@@ -3,8 +3,8 @@ import { z } from "zod";
 import { logger } from "../../packages/logger/src/index.js";
 import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
 import { AuthoringResponseError } from "../../services/runtime/src/authoring-response-adapter.js";
-import { AUXILIARY_TURN_OPERATIONS, auxiliaryTextExecutionSnapshotHash, auxiliaryTextExecutionSnapshotSchema } from "../../packages/contracts/src/auxiliary-text-execution.js";
-import { createAuxiliaryTurnPreparation } from "../../services/runtime/src/auxiliary-turn-checks.js";
+import { auxiliaryTextExecutionSnapshotHash, auxiliaryTextExecutionSnapshotSchema } from "../../packages/contracts/src/auxiliary-text-execution.js";
+import { createAuxiliaryTurnPreparation } from "../../services/runtime/src/auxiliary-choice-repair.js";
 import { createAuxiliaryTextResolver, fitsTextExecution, runWithAuxiliary, UnusableAnswerError, type ResolvedAuxiliaryText } from "../../services/runtime/src/auxiliary-text.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import { openAiOutputSchemaVersions, type ProviderOutputSchemaOperationV2 } from "../../packages/contracts/src/provider-output-schema.js";
@@ -149,17 +149,17 @@ describe("a task on the Auxiliary model", () => {
   });
 });
 
-describe("the Auxiliary model of a turn, chosen when the turn is queued", () => {
+describe("the Auxiliary model of a Storyteller turn, chosen when the turn is queued", () => {
   const scope = { ownerUserId, campaignId }, endpointIdentity = "e".repeat(64);
   const execution = (changes: object = {}) => ({ id: auxiliaryId, providerRole: "auxiliary", providerType: "openai_compatible", model: "auxiliary-model", authorityRevision: "a".repeat(64), endpointIdentity, contextWindowTokens: 32_000, maxOutputTokens: 4000,
     configuration: { textResponseFormatPolicy: "auto" }, baseUrl: "http://private-host.test", ...changes }) as unknown as RuntimeTextExecution;
-  function prepare(options: { auxiliary?: RuntimeTextExecution | null | Error; nativePlans?: boolean; ports?: object; capabilities?: object; timeoutMs?: number } = {}) {
-    const query = vi.fn(async () => ({ rows: [{ story: storyId }] })), answer = options.auxiliary === undefined ? execution() : options.auxiliary;
+  function prepare(options: { auxiliary?: RuntimeTextExecution | null | Error; nativePlans?: boolean; ports?: object; capabilities?: object; timeoutMs?: number; style?: string } = {}) {
+    const query = vi.fn(async () => ({ rows: [{ story: storyId, style: options.style ?? "flexible_scene" }] })), answer = options.auxiliary === undefined ? execution() : options.auxiliary;
     const resolveAuxiliaryText = vi.fn(async (_request: object) => { if (answer instanceof Error) throw answer; return { auxiliary: answer && { source: "campaign_auxiliary" as const, execution: answer }, story: async () => null }; });
     const run = createAuxiliaryTurnPreparation({ query } as never, { resolveAuxiliaryText, ...(options.ports ? { authoringTextPlans: { ports: options.ports, responseFormatCapabilities: options.capabilities } } : {}) } as never, { nativePlans: options.nativePlans ?? false, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) });
-    return { resolveAuxiliaryText, query, run: () => run(scope) };
+    return { resolveAuxiliaryText, run: () => run(scope) };
   }
-  const unavailable = (reason: string, extra: object = {}) => ({ event: "auxiliary_model_unavailable", task: "turn_checks", source: "campaign_auxiliary", providerProfileId: auxiliaryId, campaignId, reason, ...extra });
+  const unavailable = (reason: string) => ({ event: "auxiliary_model_unavailable", task: "choice_repair", source: "campaign_auxiliary", providerProfileId: auxiliaryId, campaignId, reason });
 
   it("saves ids and revisions, but no address and no key, and asks with the campaign's story profile", async () => {
     const p = prepare(), snapshot = await p.run();
@@ -172,13 +172,14 @@ describe("the Auxiliary model of a turn, chosen when the turn is queued", () => 
     expect(auxiliaryTextExecutionSnapshotSchema.safeParse(changed).success).toBe(false);
     expect(auxiliaryTextExecutionSnapshotSchema.safeParse({ ...changed, snapshotHash: auxiliaryTextExecutionSnapshotHash(changed) }).success).toBe(true);
   });
-  it("saves nothing without an Auxiliary model", async () => {
+  it("saves nothing without an Auxiliary model, and does not look for one in a Game", async () => {
     expect(await prepare({ auxiliary: null }).run()).toBeUndefined();
+    for (const style of ["action_only", "flexible_action"]) { const game = prepare({ style }); expect(await game.run()).toBeUndefined(); expect(game.resolveAuxiliaryText).not.toHaveBeenCalled(); }
     expect(warn).not.toHaveBeenCalled();
   });
   it("never holds up the turn: it logs a reason by ids only", async () => {
     expect(await prepare({ auxiliary: new Error("private canary") }).run()).toBeUndefined();
-    expect(warn).toHaveBeenLastCalledWith({ event: "auxiliary_model_unavailable", task: "turn_checks", campaignId, reason: "not_prepared" });
+    expect(warn).toHaveBeenLastCalledWith({ event: "auxiliary_model_unavailable", task: "choice_repair", campaignId, reason: "not_prepared" });
     const preset = execution({ providerType: "openrouter", textSelection: { kind: "openrouter_preset", slug: "small" }, configuration: {} });
     expect(await prepare({ auxiliary: preset }).run()).toBeUndefined(); expect(warn).toHaveBeenLastCalledWith(unavailable("native_text_execution_unavailable"));
     expect(await prepare({ auxiliary: preset, nativePlans: true }).run()).toBeUndefined(); expect(warn).toHaveBeenLastCalledWith(unavailable("native_text_execution_unavailable"));
@@ -188,7 +189,7 @@ describe("the Auxiliary model of a turn, chosen when the turn is queued", () => 
     expect(await prepare({ auxiliary: preset, nativePlans: true, ports: slow, timeoutMs: 5 }).run()).toBeUndefined(); expect(warn).toHaveBeenLastCalledWith(unavailable("not_prepared"));
     expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
   });
-  it("with Require verified schema, leaves the checks without a verification to the story model", async () => {
+  it("with Require verified schema, needs a verification for choices", async () => {
     const configuration = { textResponseFormatPolicy: "required" }, model = "gpt-5.4";
     const verified = (...operations: ProviderOutputSchemaOperationV2[]) => createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-12-15T00:00:00Z"), records: operations.map((operation) => {
       const schema = openAiOutputSchemaVersions(operation)[0]!;
@@ -197,10 +198,10 @@ describe("the Auxiliary model of a turn, chosen when the turn is queued", () => 
     }) });
     const auxiliary = execution({ providerType: "openai", model, configuration, executionRevision: "b".repeat(64), name: "Small", temperature: 0, requestTimeoutMs: 30_000 });
     const ports = { resolvePreset: async () => { throw new Error("Unexpected preset."); }, discoverModels: async ({ modelIds }: { modelIds: string[] }) => modelIds.map((id) => ({ id, contextWindowTokens: 16_000, maxOutputTokens: 2000 })) };
-    const some = await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("choices") }).run();
-    expect(Object.keys(some!.route!.responseContracts.contracts)).toEqual(["choices:nonstream"]);
-    expect(some!.route).toMatchObject({ providerType: "openai", effectiveContextWindowTokens: 16_000, effectiveOutputTokens: 2000 });
-    expect(warn).toHaveBeenCalledExactlyOnceWith(unavailable("schema_not_verified", { checks: AUXILIARY_TURN_OPERATIONS.filter((operation) => operation !== "story_choice_repair") }));
+    const snapshot = await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("choices") }).run();
+    expect(Object.keys(snapshot!.route!.responseContracts.contracts)).toEqual(["choices:nonstream"]);
+    expect(snapshot!.route).toMatchObject({ providerType: "openai", effectiveContextWindowTokens: 16_000, effectiveOutputTokens: 2000 });
+    expect(warn).not.toHaveBeenCalled();
     expect(await prepare({ auxiliary, nativePlans: true, ports, capabilities: verified("cast_draft") }).run()).toBeUndefined();
     expect(warn).toHaveBeenLastCalledWith(unavailable("schema_not_verified"));
   });
