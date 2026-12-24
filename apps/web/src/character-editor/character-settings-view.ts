@@ -53,7 +53,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
   // The field's lines are laid out with the section's other lines, at the same spacing.
   providerField.style.display = "contents";
   const providerDefault = note("", "character-settings-provider-default"), providerCheck = button("", () => { void readDefault(true); });
-  providerCheck.dataset.action = "check-tracking-default"; providerCheck.setAttribute("aria-describedby", providerDefault.id); providerWarning.after(providerDefault, providerCheck);
+  providerCheck.dataset.action = "check-tracking-default"; providerCheck.setAttribute("aria-describedby", providerDefault.id); providerWarning.before(providerDefault, providerCheck);
   const cachedProvider = () => options.current.characterTrackingProviderChoice ?? "default";
   let providerSaved = cachedProvider(), providerSeen = providerSaved, providerChosen: CharacterTrackingProviderChoice | null = null, providerLatest = 0, drawnProviders = "";
   let trackingDefault: CampaignTrackingDefault | null | undefined, defaultRead = 0, checking = false;
@@ -121,7 +121,8 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     }));
     drawnProviders = drawn; providerWarning.textContent = view.warning ?? ""; providerDefault.textContent = view.defaultNote;
     if (view.check) providerCheck.textContent = view.check;
-    providerCheck.hidden = view.check === null; providerCheck.disabled = checking;
+    // The button style sets a display of its own, so `hidden` alone does not hide it.
+    providerCheck.hidden = view.check === null; providerCheck.style.display = providerCheck.hidden ? "none" : ""; providerCheck.disabled = checking;
   }
   /** Reads what the default means now. With `check` the server asks the Auxiliary model again first. */
   async function readDefault(check = false) {

@@ -404,8 +404,8 @@ test("an Auxiliary model has the settings of a text model and says what it does"
   await page.locator("#providerAdvancedSettings > summary").click();
   await expect(page.locator("#providerResponseFormatPolicy")).toBeVisible();
   await expect(page.locator("#providerChatOverrides")).toBeVisible();
-  // Character tracking uses text profiles only.
-  await expect(page.locator("#providerTrackingConcurrency")).toBeHidden();
+  // It tracks characters by default, so it can have a limit of its own.
+  await expect(page.locator("#providerTrackingConcurrency")).toBeVisible();
   await expect(page.locator("#providerImageSettings")).toBeHidden();
   await captureEvidence(page, {path:`${folder}/auxiliary-provider.png`});
   await page.locator("#providerName input").fill("Fixture auxiliary");

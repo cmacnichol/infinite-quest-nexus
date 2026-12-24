@@ -54,7 +54,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
   // The field's lines are laid out with the section's other lines, at the same spacing.
   providerField.style.display = "contents";
   const providerDefault = note("", "character-settings-provider-default"), providerCheck = button("", () => { void readDefault(true); });
-  providerCheck.dataset.action = "check-tracking-default"; providerCheck.setAttribute("aria-describedby", providerDefault.id); providerWarning.after(providerDefault, providerCheck);
+  providerCheck.dataset.action = "check-tracking-default"; providerCheck.setAttribute("aria-describedby", providerDefault.id); providerWarning.before(providerDefault, providerCheck);
   const cachedProvider = () => options.current.characterTrackingProviderChoice ?? "default";
   let providerSaved = cachedProvider(), providerSeen = providerSaved, providerChosen: CharacterTrackingProviderChoice | null = null, providerLatest = 0, drawnProviders = "";
   let trackingDefault: CampaignTrackingDefault | null | undefined, defaultRead = 0, checking = false;

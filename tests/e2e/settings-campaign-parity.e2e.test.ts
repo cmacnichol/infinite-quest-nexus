@@ -131,7 +131,7 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     const {writes} = await setup(page);
     const local = "33333333-3333-4333-8333-333333333333", retired = "44444444-4444-4444-8444-444444444444";
     const inherited = "66666666-6666-4666-8666-666666666666";
-    const row: Record<string, unknown> = {...rows[0]!, characterTrackingProviderProfileId:null, textProviderProfileId:inherited};
+    const row: Record<string, unknown> = {...rows[0]!, characterTrackingProviderChoice:"story", textProviderProfileId:inherited};
     await page.route("**/api/v1/campaigns", route => route.fulfill({json:{campaigns:[row,rows[1]]}}));
     const expired = {version:1,model:"fixture",expectedRegistryDigest:"a".repeat(64),advertisedAt:null,
       operations:[{operation:"cast_discovery",streaming:false,status:"unknown",reason:"expired",
@@ -146,35 +146,78 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
       capabilities:{editing:true,discovery:true,autoMatch:true,backfill:false,context:false},contextDisabledReason:null,
       counts:{identities:0,details:0,conflicts:0},tracking:null,characterTracking:{setting:null,effective:"track_and_use",limitedBy:null},characterMatching:{setting:null,effective:"confident_v3",limitedBy:null}}}));
     await page.route("**/campaigns/"+a+"/cast/non-character-rules", route => route.fulfill({json:{rules:[]}}));
+    await page.route("**/campaigns/"+a+"/cast/tracking-default", route => route.fulfill({json:{auxiliary:null,problem:null}}));
     await page.goto(url(a, "characters"));
     const section = page.locator(".campaign-character-settings"), picker = section.getByRole("combobox",{name:"Tracking provider",exact:true});
     const list = section.locator('wa-select[label="Tracking provider"]');
-    await expect(list.locator("wa-option")).toHaveText(["Story provider","Local model","OpenRouter"]);
+    await expect(list.locator("wa-option")).toHaveText(["Default: story model","Story provider","Local model","OpenRouter"]);
     await expect(section).toContainText("Tracking verification expired. Nexus cannot check this OpenRouter model by itself. Choose an OpenRouter preset, or another tracking provider in the character settings.");
     await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-provider-expired-${size}.png`});
     await expect(picker).toHaveValue("Story provider");
-    await expect(section).toContainText("Tracks characters in new turns and in scans of earlier turns. Story provider uses the same provider as the story.");
+    await expect(section).toContainText("Tracks characters in new turns and in scans of earlier turns. Default is the campaign's Auxiliary model when it can track characters, and else the story model. Story provider is always the story model.");
+    await expect(section).toContainText("Default now uses the story model, because there is no default Auxiliary model.");
+    await expect(section.getByRole("button",{name:/^Check/})).toHaveCount(0);
     expect((await list.locator('[part~="combobox"]').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await chooseOption(picker, local);
     await expect(section).not.toContainText("Tracking verification expired.");
     await expect(section.getByRole("status").filter({hasText:"Tracking provider saved. It applies to turns from now on."})).toBeVisible();
-    expect(writes).toEqual([{path:"/campaigns/"+a,body:{characterTrackingProviderProfileId:local}}]);
+    expect(writes).toEqual([{path:"/campaigns/"+a,body:{characterTrackingProviderChoice:local}}]);
     await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-provider-${size}.png`});
     // Opened again, the saved provider is still chosen.
-    row.characterTrackingProviderProfileId = local;
+    row.characterTrackingProviderChoice = local;
     await page.reload();
     await expect(picker).toHaveValue("Local model");
-    await chooseOption(picker, "");
+    await chooseOption(picker, "story");
     await expect.poll(()=>writes.length).toBe(2);
-    expect(writes[1]).toEqual({path:"/campaigns/"+a,body:{characterTrackingProviderProfileId:null}});
+    expect(writes[1]).toEqual({path:"/campaigns/"+a,body:{characterTrackingProviderChoice:"story"}});
     await expect(picker).toHaveValue("Story provider");
     // A saved provider that was turned off stays in the list, with a warning.
-    row.characterTrackingProviderProfileId = retired;
+    row.characterTrackingProviderChoice = retired;
     await page.reload();
     await expect(picker).toHaveAttribute("placeholder", "Retired text (unavailable)");
     await expect(section).toContainText("This provider cannot track characters now. New turns are not tracked until you choose another provider or enable it.");
     await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-provider-unavailable-${size}.png`});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
+for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
+  test(`the Characters section says which model the default is and checks it at ${size}`, async ({page}) => {
+    await page.setViewportSize({width,height:900});
+    const {writes} = await setup(page), auxiliary = {providerProfileId:"77777777-7777-4777-8777-777777777777",name:"House auxiliary",model:"fixture-small"};
+    const row: Record<string, unknown> = {...rows[0]!, characterTrackingProviderChoice:"default", auxiliaryModelChoice:"default", textProviderProfileId:textId};
+    let problem: string | null = null;
+    await page.route("**/api/v1/campaigns", route => route.fulfill({json:{campaigns:[row,rows[1]]}}));
+    await page.route("**/api/v1/providers", route => route.fulfill({json:{providers:[{...profileRow,id:textId,name:"House text",providerRole:"text"},
+      {...profileRow,id:"33333333-3333-4333-8333-333333333333",name:"Local model",providerRole:"text",isDefault:false},{...profileRow,id:auxiliary.providerProfileId,name:auxiliary.name,providerRole:"auxiliary"}]}}));
+    await page.route("**/campaigns/"+a+"/cast/workspace-status", route => route.fulfill({json:{revision:0,boundary:{turnNumber:0,timelineRevision:0},
+      capabilities:{editing:true,discovery:true,autoMatch:true,backfill:false,context:false},contextDisabledReason:null,
+      counts:{identities:0,details:0,conflicts:0},tracking:null,characterTracking:{setting:"track_and_use",effective:"track_and_use",limitedBy:null},characterMatching:{setting:"confident_v3",effective:"confident_v3",limitedBy:null}}}));
+    await page.route("**/campaigns/"+a+"/cast/non-character-rules", route => route.fulfill({json:{rules:[]}}));
+    await page.route("**/campaigns/"+a+"/cast/tracking-default", route => route.fulfill({json:{auxiliary,problem}}));
+    await page.route("**/campaigns/"+a+"/cast/tracking-default/check", async route => { await new Promise(done => setTimeout(done,300)); problem = null; await route.fulfill({json:{auxiliary,problem}}); });
+    await page.goto(url(a, "characters"));
+    const section = page.locator(".campaign-character-settings"), picker = section.getByRole("combobox",{name:"Tracking provider",exact:true}), check = section.getByRole("button",{name:/^Check/});
+    await expect(picker).toHaveValue("Default: House auxiliary");
+    await expect(section.locator('wa-select[label="Tracking provider"] wa-option')).toHaveText(["Default: House auxiliary","Story provider","House text","Local model"]);
+    await expect(section).toContainText("Default now uses fixture-small. When it cannot read a turn, the story model reads that turn.");
+    await expect(check).toHaveCount(0);
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-default-${size}.png`});
+    // The Auxiliary model fails the check, so the story model tracks until somebody checks it again.
+    problem = "invalid_answer";
+    await page.reload();
+    await expect(picker).toHaveValue("Default: story model");
+    await expect(section).toContainText("Default now uses the story model instead of House auxiliary. The model did not copy a short test text correctly.");
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/tracking-default-refused-${size}.png`});
+    expect(await fits(page)).toBe(true);
+    expect((await check.boundingBox())!.height).toBeGreaterThanOrEqual(width < 600 ? 44 : 32);
+    await check.click();
+    await expect(section.getByRole("status").filter({hasText:"Checking… This can take a minute."})).toBeVisible();
+    await expect(section.getByRole("status").filter({hasText:"The model can track characters."})).toBeVisible();
+    await expect(check).toHaveCount(0);
+    await expect(picker).toHaveValue("Default: House auxiliary");
+    await expect(picker).toBeFocused();
+    expect(writes).toEqual([]);
   });
 }
 
@@ -258,7 +301,7 @@ test("a campaign keeps the default Auxiliary model, leaves the work to its story
   const choice = page.getByRole("combobox",{name:"Auxiliary model",exact:true}), save = page.getByRole("button",{name:"Save story behavior"});
   await expect(choice).toHaveValue("Default: House auxiliary");
   await expect(optionsOf(page.locator('wa-select[label="Auxiliary model"]'))).toHaveText(["Default: House auxiliary","Story model","House auxiliary","Desk model"]);
-  await expect(page.getByText("Default now uses fixture-small. Character tracking has a setting of its own, Tracking provider.")).toBeVisible();
+  await expect(page.getByText("Default now uses fixture-small. Character tracking uses it too, unless Tracking provider in the character settings says otherwise.")).toBeVisible();
   await page.getByRole("heading",{name:"Story behavior",exact:true}).scrollIntoViewIfNeeded();
   await captureEvidence(page,{path:"test-results/review-assets/auxiliary-choice/campaign-default.png",fullPage:true});
   for (const value of ["story","default",own]) {
