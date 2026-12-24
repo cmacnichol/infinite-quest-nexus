@@ -142,5 +142,5 @@ Each story turn sends a long prompt, and much of it repeats the turn before. A p
 - **OpenRouter response caching is a different feature.** `cache_enabled` in a saved preset returns a whole earlier answer when exactly the same request is sent again. It does not make the next turn cheaper.
 - **LM Studio** reuses a matching start automatically, as long as the same model stays loaded. Another request to that model between two turns can remove the gain:
   - **Automatic character tracking** sends a request after accepted turns when an **OpenAI-compatible** profile points at LM Studio. It does not run with an **LM Studio native** profile, so prefer that profile for a local model.
-  - **Flesh out** and scene character suggestions also send requests, with every profile type.
+  - **Flesh out** and scene character suggestions also send requests, with every profile type. An [Auxiliary model](./auxiliary.md) on another server keeps them away from the story model.
   - Do not turn character tracking off for this reason. Campaigns without it do not get the order that makes the prompt repeat.

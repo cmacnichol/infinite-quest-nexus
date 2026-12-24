@@ -32,6 +32,7 @@ Editing a world draft never changes an existing campaign. Moving a campaign to a
 | Role | Purpose | Required? |
 | --- | --- | --- |
 | Story text | Generates narration and choices | Required to generate new turns |
+| Auxiliary model | Does supporting work, such as completing a character, so that the story model does not have to | Optional |
 | Chronicle embeddings | Adds semantic retrieval to lexical Chronicle search | Optional |
 | Illustrations | Generates artwork after an accepted turn | Optional |
 

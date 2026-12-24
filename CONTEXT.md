@@ -197,6 +197,10 @@ _Avoid_: Scene mode, Storyteller (reserved for the Play Mode)
 The kind of model service a provider profile connects to, chosen when the profile is created. It decides which settings the profile offers and which Wire dialects its requests use.
 _Avoid_: Adapter, backend, vendor
 
+**Auxiliary model**:
+The text model that does supporting work, such as Flesh out, so that the campaign's story model only has to write the story. It is a provider role of its own with one default for all campaigns. The story model takes over when there is none, or when it cannot do a task.
+_Avoid_: Helper model, secondary model, utility model, agent
+
 **Wire dialect**:
 The published API standard a request to a provider is written in, such as Chat Completions, Responses, Messages, or LM Studio native. One Provider type may use more than one.
 _Avoid_: Protocol, format, API style
