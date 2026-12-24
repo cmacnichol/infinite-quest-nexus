@@ -115,17 +115,20 @@ A Storyteller turn with an Auxiliary model takes two requests:
 1. The story model writes the story and its notes: the continuity summary, the open threads and the facts. The player can read the story while it is written, as before.
 2. The Auxiliary model writes the four choices, the custom suggestion and the picture prompt.
 
-**It was measured first.** The content was synthetic, with about 29,400 input tokens and a brief story. The story model had 31 billion parameters, and the Auxiliary model 26 billion with 4 of them active (4-bit):
+**It was measured first.** The content was synthetic, with about 29,400 input tokens and a brief story. The story model had 31 billion parameters, and the Auxiliary model 26 billion with 4 of them active (4-bit). During the runs the server became more than three times faster, so there are two results. These are the runs with a warm prompt cache:
 
-| 19 runs of each form | One request | Split turn |
+| | Slow server, 20 runs | Fast server, 13 runs |
 | --- | --- | --- |
-| Whole turn, median (16 runs with a warm prompt cache) | 100.7 s | 91.2 s |
-| Time saved, on average | | 7.5% (95% interval: 4.5% to 10.4%) |
-| Turns that were not valid | 0 of 19 | 3 of 19 |
+| Speed of the story model | 9 tokens a second | 32 tokens a second |
+| Whole turn in one request, median | 100.7 s | 28.8 s |
+| Split turn, median | 92.0 s | 27.1 s |
+| Time saved, on average | 7.3% (7.5 s) | 7.3% (2.2 s) |
 
-- In all three turns that were not valid, the story model wrote into `superseded_facts`, which has to stay empty. The request now says so in a line of its own.
-- The second request took 4 to 5 seconds, and all 19 answers were usable.
-- A longer story gains less in percent, because the choices take the same time. A story model that is as fast as the Auxiliary model gains nothing.
+- **The Auxiliary model has to be clearly faster than the story model.** In five more runs both wrote about 25 to 30 tokens a second, and the split saved nothing.
+- **A longer story gains less in percent,** because the choices take the same time.
+- **The first version gave turns that were not valid:** 3 of 19. In all three, the story model wrote into `superseded_facts`, which has to stay empty. The request now says so in a line of its own, and 28 of 28 split turns were valid after that. Of all 47 turns in one request, one had the same mistake.
+- **The notes did not suffer.** With the present request, the story model kept all 196 facts that we looked for.
+- **All 47 answers of the Auxiliary model were usable.** They took 5 seconds on the slow server and 1.5 seconds on the fast one.
 
 **The notes stay with the story model.** The turn would be 41% faster if they moved too. But the Auxiliary model kept only 16 of 21 facts: it lost a promise, named the wrong owner of an object and removed a finished goal. The notes are what later turns know about this one, and nothing would report such a mistake. A bad choice is seen at once and changes nothing by itself.
 

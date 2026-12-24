@@ -58,7 +58,7 @@ Every campaign starts on **Default**. Choose **Story model** if the campaign use
 
 ## Storyteller turns
 
-In a Storyteller campaign, your story model writes the story and its notes. Then the Auxiliary model writes the four choices, the custom suggestion and the picture prompt. You can read the story in the meantime. In a test with a slow local story model, a whole turn was about 7% faster. A long story gains less, and a fast story model gains nothing.
+In a Storyteller campaign, your story model writes the story and its notes. Then the Auxiliary model writes the four choices, the custom suggestion and the picture prompt. You can read the story in the meantime. In our tests, a whole turn was about 7% faster when the Auxiliary model wrote clearly faster than the story model: 7 seconds on a slow server and 2 seconds on a fast one. When both write about equally fast, you gain nothing. A long story gains less.
 
 **Each new turn sends text to the Auxiliary model:** the new story text and the scene before it, the continuity summary, the open threads, the looks of the characters in the scene, the name of the point-of-view character, the rules of the world and, if you changed it, the story prompt. Choose [**Story model**](#choose-for-one-campaign) in a campaign to prevent this.
 
