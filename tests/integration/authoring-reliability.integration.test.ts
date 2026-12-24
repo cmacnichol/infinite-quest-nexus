@@ -281,6 +281,8 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" }, ...sent });
       const saved = (await pool.query("SELECT execution_snapshot AS value FROM authoring_jobs WHERE id = $1", [job.id])).rows[0].value;
       expect(saved.protocols.characterResponse).toBe("compatible-json-v1"); expect(saved).not.toHaveProperty("version");
+      // An open job counts against the limit of its owner, and would refuse the jobs of later tests.
+      await pool.query("DELETE FROM authoring_jobs WHERE id = $1", [job.id]);
     });
 
     it.each([
