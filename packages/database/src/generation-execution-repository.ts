@@ -123,6 +123,7 @@ import { readStartingProfile } from "./starting-profile-repository.js";
 import { normalizeCampaignEventTriggers } from "../../contracts/src/campaign-event-triggers.js";
 import { withTransaction } from "./pool.js";
 import { deriveTextExecutionPlan, textExecutionPlanSchema, textExecutionRouteBasisSchema, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
+import type { AuxiliaryTextExecutionSnapshot, AuxiliaryTurnCheck } from "../../contracts/src/auxiliary-text-execution.js";
 import { continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
 import { stableJsonHash } from "../../contracts/src/provider-output-schema.js";
 
@@ -611,6 +612,10 @@ export type GenerationOrchestrationState = {
   textExecutionRouteBasis?: TextExecutionRouteBasis;
   /** Reviewer route and limits resolved at enqueue; absence means a historical job. */
   continuityReviewExecution?: ContinuityReviewExecutionSnapshot;
+  /** The Auxiliary model of this turn, chosen at enqueue. Absent: the story model does every check. */
+  auxiliaryTextExecution?: AuxiliaryTextExecutionSnapshot;
+  /** Which model did each check that the Auxiliary model was asked for, oldest first. */
+  auxiliaryChecks?: readonly AuxiliaryTurnCheck[];
   /** Version 2 plans are immutable private snapshots; absence is historical v1 behavior. */
   textExecutionPlan?: TextExecutionPlan;
   /** Absent is the exact historical job shape; present values are server-owned and versioned. */
@@ -2349,7 +2354,7 @@ export function createPostgresGenerationExecutionRepository(
         if ((value.primaryResult && Object.hasOwn(value.primaryResult, "requestBodyRef"))
           || (value.validatedMainDraft && Object.hasOwn(value.validatedMainDraft, "requestBodyRef"))) return false;
         const { queuedResponsePolicy: _queued, frozenResponseContracts: _frozen, textExecutionRouteBasis: _basis, textExecutionPlan: _plan,
-          continuityReviewExecution: _reviewExecution,
+          continuityReviewExecution: _reviewExecution, auxiliaryTextExecution: _auxiliaryExecution,
           responseContractInvocations: _ledger, preparedResponseFailures: suppliedFailures, ...mutable } = value;
         const priorFailures = prior.preparedResponseFailures;
         const appendOnly = priorFailures === undefined || (suppliedFailures !== undefined
@@ -2357,6 +2362,7 @@ export function createPostgresGenerationExecutionRepository(
         const merged: GenerationOrchestrationState = {
           ...mutable,
           ...(prior.continuityReviewExecution === undefined ? {} : { continuityReviewExecution: prior.continuityReviewExecution }),
+          ...(prior.auxiliaryTextExecution === undefined ? {} : { auxiliaryTextExecution: prior.auxiliaryTextExecution }),
           ...(prior.textExecutionRouteBasis === undefined ? {} : { textExecutionRouteBasis: prior.textExecutionRouteBasis }),
           ...(prior.textExecutionPlan === undefined ? {} : { textExecutionPlan: prior.textExecutionPlan }),
           ...(prior.queuedResponsePolicy === undefined ? {} : { queuedResponsePolicy: prior.queuedResponsePolicy }),
@@ -2369,11 +2375,12 @@ export function createPostgresGenerationExecutionRepository(
         await responseContractState(client, scope, merged);
         return changed(await client.query<{ id: string }>(
         `UPDATE generation_jobs SET orchestration_private =
-              CASE WHEN $4::jsonb ? 'generationReview' THEN ($4::jsonb - 'queuedResponsePolicy' - 'frozenResponseContracts' - 'responseContractInvocations' - 'textExecutionPlan' - 'textExecutionRouteBasis' - 'continuityReviewExecution')
-                   WHEN orchestration_private ? 'generationReview' THEN (($4::jsonb - 'queuedResponsePolicy' - 'frozenResponseContracts' - 'responseContractInvocations' - 'textExecutionPlan' - 'textExecutionRouteBasis' - 'continuityReviewExecution') || jsonb_build_object('generationReview', orchestration_private->'generationReview'))
-                   ELSE ($4::jsonb - 'queuedResponsePolicy' - 'frozenResponseContracts' - 'responseContractInvocations' - 'textExecutionPlan' - 'textExecutionRouteBasis' - 'continuityReviewExecution')
+              CASE WHEN $4::jsonb ? 'generationReview' THEN ($4::jsonb - 'queuedResponsePolicy' - 'frozenResponseContracts' - 'responseContractInvocations' - 'textExecutionPlan' - 'textExecutionRouteBasis' - 'continuityReviewExecution' - 'auxiliaryTextExecution')
+                   WHEN orchestration_private ? 'generationReview' THEN (($4::jsonb - 'queuedResponsePolicy' - 'frozenResponseContracts' - 'responseContractInvocations' - 'textExecutionPlan' - 'textExecutionRouteBasis' - 'continuityReviewExecution' - 'auxiliaryTextExecution') || jsonb_build_object('generationReview', orchestration_private->'generationReview'))
+                   ELSE ($4::jsonb - 'queuedResponsePolicy' - 'frozenResponseContracts' - 'responseContractInvocations' - 'textExecutionPlan' - 'textExecutionRouteBasis' - 'continuityReviewExecution' - 'auxiliaryTextExecution')
                END
                || CASE WHEN orchestration_private ? 'continuityReviewExecution' THEN jsonb_build_object('continuityReviewExecution', orchestration_private->'continuityReviewExecution') ELSE '{}'::jsonb END
+               || CASE WHEN orchestration_private ? 'auxiliaryTextExecution' THEN jsonb_build_object('auxiliaryTextExecution', orchestration_private->'auxiliaryTextExecution') ELSE '{}'::jsonb END
                || CASE WHEN orchestration_private ? 'textExecutionRouteBasis' THEN jsonb_build_object('textExecutionRouteBasis', orchestration_private->'textExecutionRouteBasis') ELSE '{}'::jsonb END
                || CASE WHEN orchestration_private ? 'textExecutionPlan' THEN jsonb_build_object('textExecutionPlan', orchestration_private->'textExecutionPlan') ELSE '{}'::jsonb END
                || CASE WHEN orchestration_private ? 'queuedResponsePolicy' THEN jsonb_build_object('queuedResponsePolicy', orchestration_private->'queuedResponsePolicy') ELSE '{}'::jsonb END

@@ -29,16 +29,21 @@ function frozenRoute(routeBasis: TextExecutionRouteBasis, providerType: string, 
   };
 }
 
+type FrozenRequestIdentity = Pick<Parameters<typeof bindFrozenResponseContractInvocationV2>[0], "invocationKey" | "operation">;
+const CONTINUITY_REVIEW: FrozenRequestIdentity = { invocationKey: "continuity_review:nonstream", operation: "story_continuity_review" };
+
 /**
  * Binds and measures the reviewer request from the job's frozen reviewer
  * route.  It deliberately has no dependency on the writer route or writer
- * response-contract closure.
+ * response-contract closure.  The Auxiliary model has such a route too, with
+ * other operations.
  */
 export function prepareFrozenContinuityReviewRequest(
   route: NonNullable<ContinuityReviewExecutionSnapshot["primary"]>,
   request: ProviderRequest,
   /** Prefer the frozen job revision, falling back to the native route snapshot when present. */
-  dialectRevision: TextDialectRevision | undefined = route.routeBasis.openAiResponses?.dialectRevision
+  dialectRevision: TextDialectRevision | undefined = route.routeBasis.openAiResponses?.dialectRevision,
+  identity: FrozenRequestIdentity = CONTINUITY_REVIEW
 ) {
   const trustedOperationPrompt = route.routeBasis.selection.kind === "openrouter_preset"
     && route.routeBasis.presetSystemPrompt
@@ -48,8 +53,7 @@ export function prepareFrozenContinuityReviewRequest(
   const plan = deriveTextExecutionPlan(route.routeBasis, trustedOperationPrompt);
   const contract = bindFrozenResponseContractInvocationV2({
     frozen: route.responseContracts,
-    invocationKey: "continuity_review:nonstream",
-    operation: "story_continuity_review",
+    ...identity,
     routeBasis: route.routeBasis,
     plan,
     trustedOperationPrompt
@@ -81,8 +85,7 @@ export function prepareFrozenContinuityReviewRequest(
   };
   const preparedRequest = route.routeBasis.selection.kind === "openrouter_preset"
     ? serializeCheckedBoundFrozenPresetProviderRequest(profile, canonical, {
-      frozen: route.responseContracts, routeBasis: route.routeBasis, plan,
-      invocationKey: "continuity_review:nonstream", operation: "story_continuity_review",
+      frozen: route.responseContracts, routeBasis: route.routeBasis, plan, ...identity,
       trustedOperationPrompt
     }, checked)
     : serializeCheckedProviderRequest(profile, canonical, { ...checked, responseContract: contract });

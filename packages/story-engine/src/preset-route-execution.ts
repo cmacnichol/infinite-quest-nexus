@@ -11,8 +11,8 @@ export type LogicalReservation =
   | Readonly<{ kind: "authoring"; ownerUserId: string; jobId: string; stageId: string; jobGeneration: number; stageGeneration: number; leaseToken: string; operation: "initial" | "repair" }>
   | Readonly<{ kind: "illustration"; ownerUserId: string; promptJobId: string; claimAttempt: number; leaseOwner: string; operation: "initial" | "repair" }>
   | Readonly<{ kind: "direct"; ownerUserId: string; requestScopeId: string; invocationId: string; operation: "initial" | "repair";
-    /** The campaign that this call's cost belongs to. */
-    campaign?: Readonly<{ campaignId: string; providerProfileId: string; operation: string }>;
+    /** The campaign that this call's cost belongs to, and the turn job when the call is a part of one. */
+    campaign?: Readonly<{ campaignId: string; providerProfileId: string; operation: string; generationJobId?: string }>;
     /** At most one request may ever be dispatched for `requestScopeId`. */
     singleDispatch?: true }>;
 

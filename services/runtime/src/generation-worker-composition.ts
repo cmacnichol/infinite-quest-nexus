@@ -89,6 +89,7 @@ export function createGenerationExecutionCollaborators(
       "text",
       model
     ),
+    loadAuxiliaryTextExecution: (ownerUserId, providerProfileId, model) => providers.execution.text({ ownerUserId }, providerProfileId, "auxiliary", model),
     preparedTextExecutor: providers.preparedTextExecutor,
     verifyTextExecutionRouteAuthority: async (ownerUserId, routeBasis) => {
       // Route choices and prompt policy are frozen with the queued job.  A

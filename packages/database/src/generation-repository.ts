@@ -13,6 +13,7 @@ import type {
 } from "../../contracts/src/index.js";
 import { readQueuedResponsePolicyVersioned, readResponseContractInvocationAuditVersioned, type QueuedResponsePolicyVersioned } from "../../contracts/src/generation-response-contract.js";
 import { providerFailureEvidenceSchema } from "../../contracts/src/provider-failure.js";
+import type { AuxiliaryTextExecutionSnapshot } from "../../contracts/src/auxiliary-text-execution.js";
 import { continuityReviewExecutionSnapshotHash, continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
 import {
   GenerationApplicationError,
@@ -183,6 +184,11 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     ownerUserId: string; campaignId: string; requestedProviderProfileId: string | null; requestedModel: string;
     requestedTextSelection?: TextModelSelection;
   }>) => Promise<string | null>;
+  /**
+   * Remote-capable preflight, called before the enqueue transaction: the Auxiliary model that does the small checks of this
+   * turn. Undefined, and never an error, when there is none or it cannot be used now: the story model does the checks.
+   */
+  prepareAuxiliaryTextExecution?: (scope: Readonly<{ ownerUserId: string; campaignId: string }>) => Promise<AuxiliaryTextExecutionSnapshot | undefined>;
   /** Transaction-local revision and authority fence for metadata already resolved by preflight. */
   verifyQueuedTextExecution?: (client: DatabaseClient, scope: Readonly<{
     ownerUserId: string; campaignId: string; providerProfileId: string; requestedModel: string;
@@ -579,6 +585,7 @@ export function createPostgresGenerationCommandRepository(
       const cacheMarkerModel = preparedTextExecution ? preparedTextExecution.cacheMarkerModel ?? null : await dependencies.resolveCacheMarkerModel?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
         requestedProviderProfileId: request.providerProfileId || null, requestedModel,
         ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) }) ?? null;
+      const auxiliaryTextExecution = await dependencies.prepareAuxiliaryTextExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
       const legacyPreparedBasis = legacyPreparedValue === undefined
         ? undefined
         : readTextExecutionRouteBasis(legacyPreparedValue);
@@ -702,6 +709,7 @@ export function createPostgresGenerationCommandRepository(
               json({ requestFingerprint }), json(promptSnapshot), json(authority.baseIdentity), json(generationPolicy), json({
                 ...(queuedResponsePolicy ? { queuedResponsePolicy } : {}),
                 continuityReviewExecution,
+                ...(auxiliaryTextExecution ? { auxiliaryTextExecution } : {}),
                 ...(preparedBasis ? { textExecutionRouteBasis: preparedBasis } : {})
               })]
           );
@@ -738,6 +746,7 @@ export function createPostgresGenerationCommandRepository(
       const cacheMarkerModel = preparedTextExecution ? preparedTextExecution.cacheMarkerModel ?? null : await dependencies.resolveCacheMarkerModel?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
         requestedProviderProfileId: request.providerProfileId || null, requestedModel,
         ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) }) ?? null;
+      const auxiliaryTextExecution = await dependencies.prepareAuxiliaryTextExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
       const legacyPreparedBasis = legacyPreparedValue === undefined
         ? undefined
         : readTextExecutionRouteBasis(legacyPreparedValue);
@@ -921,6 +930,7 @@ export function createPostgresGenerationCommandRepository(
               baseTurnNumber, json(baseState), baseScratchpadSafeForPrompt, json(authority.baseIdentity), json(generationPolicy), json({
                 ...(queuedResponsePolicy ? { queuedResponsePolicy } : {}),
                 continuityReviewExecution,
+                ...(auxiliaryTextExecution ? { auxiliaryTextExecution } : {}),
                 ...(preparedBasis ? { textExecutionRouteBasis: preparedBasis } : {})
               })]
           );
