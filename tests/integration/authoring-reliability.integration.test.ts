@@ -17,7 +17,7 @@ import { createProvider } from "../helpers/provider-application-fixtures.js";
 import { worldContentSchema, playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
 import { sectionRefineRequest } from "../../packages/client-core/src/characters/section-refine.js";
 import { apiErrorEnvelopeSchema } from "../../packages/contracts/src/http.js";
-import { authoringSubmitSchema } from "../../packages/contracts/src/authoring.js";
+import { authoringSubmitSchema, type AuthoringJobView } from "../../packages/contracts/src/authoring.js";
 import { sourceParagraphMap } from "../../packages/contracts/src/source-normalization.js";
 import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
 import { renderSourceExtractionProviderRequest } from "../../services/runtime/src/source-authoring-adapter.js";
@@ -508,18 +508,26 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
     }
   });
   describe("a queued world or character that does not fit its native text model", () => {
-    let nativeId: string;
+    let nativeId: string, jobIds: string[] = [];
     beforeEach(async () => {
-      nativeAccountingFixture = true;
+      nativeAccountingFixture = true; jobIds = [];
       nativeId = (await createProvider(pool, { name: `native-budget-${crypto.randomUUID()}`, providerType: "openrouter", providerRole: "text", baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`,
         defaultModel: "@preset/charged-terminal", textSelection: { kind: "openrouter_preset", slug: "charged-terminal" }, contextWindowTokens: 16_384, maxOutputTokens: 2_048, temperature: 0.2, enabled: true, isDefault: true, configuration: {}, apiKey: "test" }, config.credentialEncryptionKey)).id;
     });
-    afterEach(async () => { await pool.query("DELETE FROM provider_profiles WHERE id = $1", [nativeId]); });
+    // A job that is left open counts against the limit of its owner, and would refuse the job of the next test.
+    afterEach(async () => {
+      await pool.query("DELETE FROM authoring_jobs WHERE id = ANY($1::uuid[])", [jobIds]);
+      await pool.query("DELETE FROM provider_profiles WHERE id = $1", [nativeId]);
+    });
     const long = "The keeper walked the long road to the harbor and counted every lamp on the way. ".repeat(1_100);
+
+    /** What a test compares. The whole job also holds the long text, which would bury the reason of a failure. */
+    const summary = (job: AuthoringJobView) => ({ status: job.status, revision: job.revision, stages: job.stages.map(({ key, status, generation, attemptCount, failure }) => ({ key, status, generation, attemptCount, failure })) });
 
     async function submitted(request: object) {
       const scope = { ownerUserId: await initialOwnerId(pool) }, api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
       const { id } = await api.submit(scope, authoringSubmitSchema.parse({ idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" }, ...request }));
+      jobIds.push(id);
       const graph = createWorkerProviderApplicationComposition(pool, { credentialSecret: config.credentialEncryptionKey, transport, nativeTextExecutionPlanAdmission: true });
       const worker = createRuntimeAuthoringWorkerApplication({ pool, providers: graph.worldGeneration, nativePresetPlansEnabled: true, sha256 });
       return { api, scope, id, read: async () => (await api.get(scope, id))!, run: () => worker.runNext({ workerId: "native-budget-test", leaseSeconds: 60 }) };
@@ -532,12 +540,12 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       const { api, scope, id, read, run } = await submitted({ kind, ...request });
       expect(await run()).toBe(false);
       const stopped = await read();
-      expect(stopped).toMatchObject({ status: "failed", stages: [{ status: "failed", attemptCount: 1, failure: { code: "authoring_context_exceeded", stage, retryable: false } }] });
+      expect(summary(stopped)).toMatchObject({ status: "failed", stages: [{ status: "failed", attemptCount: 1, failure: { code: "authoring_context_exceeded", stage, retryable: false } }] });
       expect(stoppedJobText(stopped)).toContain(reason);
-      expect((await api.list(scope)).jobs.find((job) => job.id === id)).toMatchObject({ status: "failed" });
+      expect((await api.list(scope)).jobs.find((job) => job.id === id)?.status).toBe("failed");
       // Nothing is left to claim, so it does not come back when a lease ends.
       expect(await run()).toBe(false);
-      expect(await read()).toEqual(stopped);
+      expect(summary(await read())).toEqual(summary(stopped));
       expect(nativeRequests).toHaveLength(0);
       expect((await pool.query("SELECT execution_snapshot->>'version' AS version FROM authoring_jobs WHERE id = $1", [id])).rows).toEqual([{ version: "3" }]);
       expect((await pool.query("SELECT 1 FROM prepared_text_physical_attempts WHERE logical_reservation->>'jobId' = $1", [id])).rows).toEqual([]);
@@ -549,22 +557,27 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       expect(await run()).toBe(true);
       expect(await run()).toBe(false);
       const stopped = await read(), characters = ({ stages }: typeof stopped) => stages.filter(({ key }) => key.startsWith("character:"));
-      expect(stopped).toMatchObject({ status: "recoverable", result: { world: { title: fixture.world.title, backgroundStory: long.trim() } } });
+      const keptWorld = (job: typeof stopped) => worldContentSchema.parse(job.result).world;
+      expect(stopped.status).toBe("recoverable");
+      expect(keptWorld(stopped).title).toBe(fixture.world.title);
+      expect(keptWorld(stopped).backgroundStory === long.trim()).toBe(true);
       expect(characters(stopped).filter(({ status }) => status === "failed")).toMatchObject([{ attemptCount: 1, failure: { code: "authoring_context_exceeded", stage: "character", retryable: false } }]);
       expect(stoppedJobText(stopped)).toMatch(/generated world is too long.*choose Review available results/u);
       expect(await run()).toBe(false);
-      expect(await read()).toEqual(stopped);
+      expect(summary(await read())).toEqual(summary(stopped));
 
       // Retry lets the other characters run too. The world stays, whatever they do.
       await api.retry(scope, id, characters(stopped).find(({ status }) => status === "failed")!.id, stopped.revision);
       expect(await run()).toBe(false);
       const again = await read();
-      expect(again).toMatchObject({ status: "recoverable", result: { world: { title: fixture.world.title } } });
+      expect(again.status).toBe("recoverable");
+      expect(keptWorld(again).title).toBe(fixture.world.title);
       expect(characters(again).filter(({ status, generation }) => status === "failed" && generation === 1)).toHaveLength(2);
       expect(nativeRequests).toHaveLength(1);
 
       const world = again.stages.find(({ key }) => key === "world")!;
-      expect(await api.review(scope, id, { expectedRevision: again.revision, content: worldContentSchema.parse(again.result), selectedStageIds: [world.id] })).toMatchObject({ canApply: true, reviewedStageIds: [world.id] });
+      const { canApply, reviewedStageIds } = (await api.review(scope, id, { expectedRevision: again.revision, content: worldContentSchema.parse(again.result), selectedStageIds: [world.id] }))!;
+      expect({ canApply, reviewedStageIds }).toEqual({ canApply: true, reviewedStageIds: [world.id] });
     });
   });
   it.each(["world", "character", "organizer"] as const)("exhausted %s repair is sanitized 502, logs safe, and database revisions unchanged", async (stage) => {
