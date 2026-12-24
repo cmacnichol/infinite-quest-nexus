@@ -230,6 +230,42 @@ describe("generation response-contract production preflight collaborators", () =
     expect(parsed!.queuedPolicy.invocationKeys).toEqual(expectedKeys);
   });
 
+  it.each([[undefined, "json_schema"], ["lmstudio", "json_schema"], ["omlx", "json_object"]] as const)("sends a verified version 1 Story schema unless the named server cannot use it (%s)", async (compatibleServer, mode) => {
+    const named = { ...profile, providerType: "openai_compatible", configuration: { textResponseFormatPolicy: "auto", ...(compatibleServer ? { compatibleServer } : {}) } };
+    const eligibility = vi.fn((input: { operation: "story"; streaming: boolean; schemaHash: string; routeConfigHash: string }) => ({ status: "verified", reason: "verified", verification: {
+      version: 1, providerType: "openai_compatible", endpointIdentity: named.endpointIdentity, model: named.model, routeConfigHash: input.routeConfigHash,
+      adapterProtocol: "text-schema-adapter-v1", operation: input.operation, schemaHash: input.schemaHash, streaming: input.streaming,
+      verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true
+    } }));
+    const responseFormatCapabilities = { registryDigest, eligibility };
+    const queued = readQueuedResponsePolicy(await createQueuedResponsePolicyResolver({ loadQueuedTextProfile: vi.fn(async () => named), responseFormatCapabilities } as never)({} as never, {
+      ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
+      operationKind: "append", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null
+    } as never))!;
+    const worker = createGenerationExecutionCollaborators({} as never, {} as never, { generation: {} } as never, {
+      execution: { text: vi.fn(async () => named) }, responseFormatInventory: { listModels: vi.fn(async () => ({ models: [] })) }, responseFormatCapabilities,
+      promptTools: { content: vi.fn() }, costs: { recordGenerationCost: vi.fn() }, costContext: vi.fn(), attributeCosts: { attributeGenerationCostsToTurn: vi.fn() }
+    } as unknown as WorkerGenerationProviderCollaborators);
+    const frozen = await worker.resolveResponseContracts!("owner", named as never, queued, {
+      id: queued.providerProfileId, providerType: named.providerType, model: queued.model, endpointIdentity: named.endpointIdentity, configurationHash: queued.providerConfigurationHash
+    });
+    expect(frozen.contracts["story:nonstream"]).toMatchObject({ version: 1, mode });
+    expect(eligibility).toHaveBeenCalledTimes(mode === "json_schema" ? 1 : 0);
+  });
+
+  it("asks for version 2 when a schema is required on a server that gets no version 1 schema", async () => {
+    const queue = (compatibleServer?: string) => createQueuedResponsePolicyResolver({
+      loadQueuedTextProfile: vi.fn(async () => ({ ...profile, providerType: "openai_compatible",
+        configuration: { textResponseFormatPolicy: "required", ...(compatibleServer ? { compatibleServer } : {}) } })),
+      responseFormatCapabilities: { registryDigest }
+    } as never)({} as never, {
+      ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
+      operationKind: "append", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null
+    } as never);
+    await expect(queue()).resolves.toMatchObject({ version: 1, policy: "required" });
+    await expect(queue("omlx")).rejects.toMatchObject({ details: { reason: "response_schema_v2_required" } });
+  });
+
   it("keeps legacy policy physically absent across the queue callback", async () => {
     const apiProviders = {
       loadQueuedTextProfile: vi.fn(async () => ({ ...profile, configuration: { textResponseFormatPolicy: "legacy" } })),

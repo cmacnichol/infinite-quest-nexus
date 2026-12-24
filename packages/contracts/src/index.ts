@@ -1,6 +1,7 @@
 export * from "./provider-roles.js";
 export * from "./openai-reasoning.js";
 export * from "./chat-completions.js";
+export * from "./compatible-server.js";
 export * from "./imports.js";
 export * from "./memory.js";
 export * from "./generation.js";

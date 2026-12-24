@@ -8,6 +8,7 @@ import {
 } from "../../packages/contracts/src/provider-output-schema.js";
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
+import { SCHEMA_NOT_ENFORCED_CODE } from "../../packages/story-engine/src/provider-response-format.js";
 import { syntheticRequestInput, testedSchemaVersions, validateResponse } from "./structured-output-probe.js";
 
 export type AnthropicSmokeStep = Readonly<{
@@ -49,10 +50,11 @@ export function failureDetail(error: unknown): string {
   const cause = source.cause && typeof source.cause === "object" ? source.cause as Record<string, unknown> : {};
   const failure = projectProviderFailureEvidence(source.providerFailure ?? cause.providerFailure);
   const status = failure?.httpStatus ?? source.statusCode ?? cause.statusCode;
-  const code = source.diagnosticCode ?? source.responseFormatDiagnosticCode ?? cause.diagnosticCode ?? source.code;
+  const code = source.code === SCHEMA_NOT_ENFORCED_CODE ? source.code : source.diagnosticCode ?? source.responseFormatDiagnosticCode ?? cause.diagnosticCode ?? source.code;
   const messages = new Map([
     ["provider_schema_unsupported", "provider_schema_unsupported"],
     ["provider_schema_invalid", "provider_schema_invalid"],
+    [SCHEMA_NOT_ENFORCED_CODE, "The server answered without enforcing the schema"],
     ["provider_route_unavailable", "provider_route_unavailable"],
     ["provider_refusal", "provider_refusal"],
     ["provider_account_limit", "Check account credit and spending limits"],
