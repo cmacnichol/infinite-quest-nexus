@@ -220,6 +220,23 @@ describe("earlier turns are read without the player", () => {
     expect((await pool.query("SELECT 1 FROM campaign_cast_scans WHERE campaign_id=$1", [scope.campaignId])).rowCount).toBe(1);
   });
 
+  it.each([["claims", "lease_token=gen_random_uuid(),lease_expires_at=clock_timestamp()+interval '1 minute'"], ["claims and settles", "next_attempt_at=clock_timestamp()+interval '1 minute'"]])("leaves a campaign to the worker that %s it between the reading and the lock", async (_name, change) => {
+    const { scope } = await campaign(1), row = async () => (await pool.query("SELECT lease_token,lease_expires_at,next_attempt_at FROM campaign_cast_auto_scans WHERE campaign_id=$1", [scope.campaignId])).rows[0];
+    await pool.query("INSERT INTO campaign_cast_auto_scans(campaign_id,owner_user_id) VALUES($1,$2)", [scope.campaignId, ownerUserId]);
+    // The other worker is done right after this one has read that the campaign is free.
+    let other: unknown;
+    const late = { connect: async () => {
+      const client = await pool.connect();
+      return { release: () => client.release(), query: async (text: string, values?: unknown[]) => {
+        const result = await client.query(text, values);
+        if (text.includes("SKIP LOCKED")) { expect(result.rowCount).toBe(1); await pool.query(`UPDATE campaign_cast_auto_scans SET ${change} WHERE campaign_id=$1`, [scope.campaignId]); other = await row(); }
+        return result;
+      } };
+    } } as unknown as DatabasePool;
+    expect(await createCastAutoScanRepository(late, () => true, () => true).claim(60)).toBeNull();
+    expect(other).toBeDefined(); expect(await row()).toEqual(other);
+  });
+
   it("only checks the model for new turns where reading earlier turns is switched off", async () => {
     const { scope } = await campaign(2), { api, work } = services({ castBackfillEnabled: false });
     await work();
