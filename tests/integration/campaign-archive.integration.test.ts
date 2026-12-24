@@ -1660,7 +1660,9 @@ integration("campaign archive export", () => {
     );
     try {
       await expect.poll(async () => Number((await pool.query<{ count: string }>(
-        "SELECT count(*)::text AS count FROM pg_locks WHERE locktype='advisory' AND NOT granted"
+        `SELECT count(*)::text AS count FROM pg_locks
+          WHERE locktype='advisory' AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
       )).rows[0]!.count), { interval: 10, timeout: 2_000 }).toBeGreaterThan(0);
       const cleanupPromise = cleanupExpiredArchivePreviews(pool, config, new Date(Date.now() + 3_600_000));
       await expect.poll(async () => Number((await pool.query<{ count: string }>(
