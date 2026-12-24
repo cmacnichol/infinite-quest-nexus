@@ -6,9 +6,9 @@ import { parseChoiceRepair, parseStoryOnlyOutput, type StoryOnlyParseResult } fr
 import type { StoryNotes } from "./auxiliary-comparison-cases.js";
 
 /**
- * PROTOTYPES. The application does not send any of these requests. They exist so that the comparison can measure a Storyteller turn
- * that is written in two steps: the story model writes the text, and a separate request writes what follows from it. Issue 491 decides
- * whether the application adopts them.
+ * PROTOTYPES. They exist so that the comparison can measure a Storyteller turn that is written in two steps: the story model writes
+ * the text, and a separate request writes what follows from it. The split of the choices and the picture prompt comes from issue 491
+ * and says the same as the application's own prompt there. The application never moves the notes, because a small model loses facts.
  */
 export type FollowUps = Pick<StoryTurnOutput, "choices" | "custom_action_suggestion" | "image_prompt">;
 export type StoryPart = Omit<StoryTurnOutput, keyof FollowUps>;
@@ -28,7 +28,8 @@ export function refusedStory(parsed: StoryOnlyParseResult & { ok: false }): Refu
 export const PROTOTYPE_WITHOUT_FOLLOW_UPS = [
   "Split-turn output contract (prototype). This contract takes precedence over the required shape above.",
   "Another request writes the choices, the custom action suggestion and the illustration prompt after this turn.",
-  "Leave out the keys choices, custom_action_suggestion and image_prompt. Return every other key of the required shape, exactly as the output contract describes it."
+  "Leave out the keys choices, custom_action_suggestion and image_prompt. Return every other key of the required shape, exactly as the output contract describes it.",
+  "superseded_facts is always []. When this turn changes or corrects a fact, report it only in canonical_fact_updates."
 ].join("\n");
 
 /** Added in the same place. Only the text of the turn is left. */
