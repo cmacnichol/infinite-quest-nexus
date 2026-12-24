@@ -9,6 +9,11 @@ export function integrationTestCommand(testFile: string): {
 
 export function parseShardArgument(argumentsList: readonly string[]): IntegrationShard;
 
+export function orderSlowestFirst(
+  files: readonly string[],
+  timings: Readonly<Record<string, number>>,
+): { file: string; weight: number }[];
+
 export function selectShard(
   files: readonly string[],
   timings: Readonly<Record<string, number>>,

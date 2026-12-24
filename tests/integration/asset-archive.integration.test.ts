@@ -529,7 +529,9 @@ integration("asset archive portability", () => {
       let cleanupBlocked = false;
       for (let attempt = 0; attempt < 100; attempt += 1) {
         const waiting = await pool.query<{ count: string }>(
-          "SELECT count(*)::text AS count FROM pg_locks WHERE locktype = 'advisory' AND granted = false"
+          `SELECT count(*)::text AS count FROM pg_locks
+            WHERE locktype = 'advisory' AND granted = false
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
         );
         if (Number(waiting.rows[0]?.count ?? 0) > 0) {
           cleanupBlocked = true;

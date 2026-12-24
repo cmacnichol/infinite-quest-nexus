@@ -47,16 +47,21 @@ export function parseShardArgument(argumentsList) {
   return { index, total };
 }
 
-/** Assigns the slowest files first, each to the least-loaded shard. Files without a timing get the median weight. */
-export function selectShard(files, timings, { index, total }) {
+const byName = (left, right) => left.localeCompare(right, "en-US");
+
+/** Files without a timing get the median weight. */
+export function orderSlowestFirst(files, timings) {
   const known = files.map((file) => timings[file]).filter((seconds) => seconds > 0).sort((left, right) => left - right);
   const fallback = known[Math.floor((known.length - 1) / 2)] ?? 1;
-  const byName = (left, right) => left.localeCompare(right, "en-US");
-  const weighted = files
+  return files
     .map((file) => ({ file, weight: timings[file] > 0 ? timings[file] : fallback }))
     .sort((left, right) => right.weight - left.weight || byName(left.file, right.file));
+}
+
+/** Assigns the slowest files first, each to the least-loaded shard. */
+export function selectShard(files, timings, { index, total }) {
   const shards = Array.from({ length: total }, () => ({ load: 0, files: [] }));
-  for (const { file, weight } of weighted) {
+  for (const { file, weight } of orderSlowestFirst(files, timings)) {
     const lightest = shards.reduce((best, shard) => (shard.load < best.load ? shard : best));
     lightest.load += weight;
     lightest.files.push(file);

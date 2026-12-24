@@ -29,6 +29,7 @@
     "settings:operator": "tsx scripts/instance-settings.ts",
     "system-archive": "tsx scripts/system-archive.ts",
     "test": "pnpm test:unit && pnpm test:integration",
+    "test:local": "node scripts/run-local-tests.mjs",
     "test:unit": "vitest run tests/unit",
     "test:watch": "vitest",
     "test:integration": "node scripts/run-isolated-integration.mjs",
