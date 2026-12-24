@@ -198,7 +198,7 @@ The kind of model service a provider profile connects to, chosen when the profil
 _Avoid_: Adapter, backend, vendor
 
 **Auxiliary model**:
-The text model that does supporting work, such as Flesh out, so that the campaign's story model only has to write the story. It is a provider role of its own with one default for all campaigns. The story model takes over when there is none, or when it cannot do a task.
+The text model that does supporting work, such as Flesh out, so that the campaign's story model only has to write the story. It is a provider role of its own with one default for all worlds and campaigns. A campaign can name another profile, or leave the work to its story model. The story model takes over when there is none, or when it cannot do a task.
 _Avoid_: Helper model, secondary model, utility model, agent
 
 **Wire dialect**:
