@@ -265,8 +265,8 @@ function validateIllustrationTextExecutionSnapshotForInsert(
   ) ?? undefined;
 }
 
-function validateIllustrationAuxiliaryTextForInsert(value: IllustrationAuxiliaryText | undefined, ownerUserId: string): IllustrationAuxiliaryText | undefined {
-  if (value === undefined) return undefined;
+function validateIllustrationAuxiliaryTextForInsert(value: IllustrationAuxiliaryText | null | undefined, ownerUserId: string): IllustrationAuxiliaryText | undefined {
+  if (!value) return undefined;
   const { source, providerProfileId, model } = value;
   const textExecutionSnapshot = validateIllustrationTextExecutionSnapshotForInsert(value.textExecutionSnapshot, ownerUserId);
   if (source !== "campaign_auxiliary" && source !== "default_auxiliary" || typeof providerProfileId !== "string" || typeof model !== "string"
@@ -732,7 +732,7 @@ async function createProvisionalSegmentInTransaction(
   providers: IllustrationProviderCollaborators,
   visualReference?: string,
   textExecutionSnapshot?: IllustrationTextExecutionSnapshot,
-  suppliedAuxiliaryText?: IllustrationAuxiliaryText,
+  suppliedAuxiliaryText?: IllustrationAuxiliaryText | null,
 ): Promise<boolean> {
   const auxiliaryText = validateIllustrationAuxiliaryTextForInsert(suppliedAuxiliaryText, ownerUserId);
   const set = await client.query<{ turn_id: string | null }>(
@@ -833,16 +833,16 @@ export async function createProvisionalSegment(
   providers: IllustrationProviderCollaborators,
   visualReference?: string,
   suppliedTextExecutionSnapshot?: IllustrationTextExecutionSnapshot,
-  suppliedAuxiliaryText?: IllustrationAuxiliaryText,
+  /** Null: the generation has none. */
+  suppliedAuxiliaryText?: IllustrationAuxiliaryText | null,
 ): Promise<boolean> {
   if (isDatabasePool(client)) {
     const operationPrompt = promptContent(await illustrationPrompts(providers, ownerUserId, campaignId), "illustration_refinement");
     const textExecutionSnapshot = suppliedTextExecutionSnapshot ?? await prepareIllustrationTextExecution(
       ownerUserId, campaignId, config, operationPrompt, providers,
     );
-    // A caller that froze the story model has looked for an Auxiliary model at the same time.
-    const auxiliaryText = suppliedAuxiliaryText ?? (suppliedTextExecutionSnapshot ? undefined
-      : await prepareIllustrationAuxiliaryText(ownerUserId, campaignId, config, operationPrompt, providers));
+    const auxiliaryText = suppliedAuxiliaryText !== undefined ? suppliedAuxiliaryText
+      : await prepareIllustrationAuxiliaryText(ownerUserId, campaignId, config, operationPrompt, providers);
     return withTransaction(client, (transaction) => createProvisionalSegmentInTransaction(
       transaction, ownerUserId, campaignId, generationJobId, setId, segmentData, config, providers, visualReference,
       textExecutionSnapshot, auxiliaryText

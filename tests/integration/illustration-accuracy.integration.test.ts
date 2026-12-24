@@ -640,8 +640,8 @@ integration("illustration accuracy", () => {
     const profile = (providerRole: "text" | "auxiliary", defaultModel: string) => createProvider(pool, { name: `${defaultModel} ${crypto.randomUUID()}`, providerType: "openai_compatible", providerRole,
       baseUrl: "http://127.0.0.1:9914", defaultModel, contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, isDefault: true, configuration: {} }, credentialSecret);
 
-    /** One queued passage of a campaign. Each entry of `answers` belongs to one model. */
-    async function queued(models: Readonly<{ auxiliary?: boolean; story?: boolean; choice?: "story" | "profile" }>, config: Record<string, unknown> = {}) {
+    /** One queued passage of a campaign. Each entry of `answers` belongs to one model. `frozen`: null when the turn began without an Auxiliary model. */
+    async function queued(models: Readonly<{ auxiliary?: boolean; story?: boolean; choice?: "story" | "profile"; frozen?: null }>, config: Record<string, unknown> = {}) {
       await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE status IN ('queued','refining','recoverable')");
       const imported = await campaign({ segmentPromptMode: "ai_refined", ...config });
       const named = models.choice === "profile" ? await profile("auxiliary", "campaign-writer") : null;
@@ -649,7 +649,7 @@ integration("illustration accuracy", () => {
       if (models.choice) await pool.query("UPDATE campaigns SET auxiliary_model_choice=$2,auxiliary_provider_profile_id=$3 WHERE id=$1", [imported.campaignId, models.choice, named?.id ?? null]);
       const generation = await streamingGeneration(imported.campaignId), row = await loadConfig(pool, ownerUserId, imported.campaignId);
       const setId = (await createProvisionalSet(pool, ownerUserId, imported.campaignId, generation.id))!;
-      await createProvisionalSegment(pool, ownerUserId, imported.campaignId, generation.id, setId, passage, row, providers());
+      await createProvisionalSegment(pool, ownerUserId, imported.campaignId, generation.id, setId, passage, row, providers(), undefined, undefined, models.frozen);
       const segmentId = (await pool.query<{ id: string }>("SELECT id FROM turn_illustration_segments WHERE illustration_set_id=$1", [setId])).rows[0]!.id;
       const requests: Request[] = [], costs: Record<string, unknown>[] = [];
       return {
@@ -775,8 +775,10 @@ integration("illustration accuracy", () => {
       await expect(work.job()).resolves.toMatchObject({ status: "completed", auxiliary_provider_profile_id: null, prompt_model_role: "story" });
     });
 
-    it("gives the passages that are queued after the turn was accepted the models of that turn", async () => {
-      const work = await queued({}, { segmentWordCount: 100 }), frozen = { source: "default_auxiliary", providerProfileId: work.auxiliary!.id, model: "auxiliary-writer" };
+    it.each(["an Auxiliary model", "none"])("gives the passages that are queued after the turn was accepted the models of that turn: %s", async (kind) => {
+      // Both times a default Auxiliary model exists when the passages are queued.
+      const work = await queued(kind === "none" ? { frozen: null } : {}, { segmentWordCount: 100 });
+      const frozen = kind === "none" ? null : { source: "default_auxiliary", providerProfileId: work.auxiliary!.id, model: "auxiliary-writer" };
       const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id",
         [work.campaignId, `${acceptedNarration} ${"The lamps along the pier went out one by one, and the crew kept its eyes on the dark water. ".repeat(24)}`])).rows[0]!;
       await profile("auxiliary", "later-auxiliary-writer");
@@ -785,7 +787,7 @@ integration("illustration accuracy", () => {
       expect(await reconcileNextAcceptedStreamingIllustration(pool, createApiIllustrationApplication(pool).generation)).toBe(true);
       const jobs = (await pool.query("SELECT auxiliary_source,auxiliary_provider_profile_id,auxiliary_requested_model,prompt_model_role FROM illustration_prompt_jobs WHERE campaign_id=$1", [work.campaignId])).rows;
       expect(jobs.length).toBeGreaterThan(1);
-      expect(jobs).toEqual(jobs.map(() => ({ auxiliary_source: frozen.source, auxiliary_provider_profile_id: frozen.providerProfileId, auxiliary_requested_model: frozen.model, prompt_model_role: "auxiliary" })));
+      expect(jobs).toEqual(jobs.map(() => ({ auxiliary_source: frozen?.source ?? null, auxiliary_provider_profile_id: frozen?.providerProfileId ?? null, auxiliary_requested_model: frozen?.model ?? null, prompt_model_role: frozen ? "auxiliary" : null })));
     });
 
     it("sends no picture text of a campaign to an Auxiliary model that the campaign did not choose", async () => {

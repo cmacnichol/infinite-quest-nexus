@@ -299,7 +299,7 @@ export type ProvisionalIllustrationSegmentRequest = Readonly<{
   visualReference?: string;
   /** Private preflight evidence supplied by the streaming executor. */
   textExecutionSnapshot?: unknown;
-  /** The Auxiliary model that this generation froze for its pictures, when there is one. */
+  /** The Auxiliary model that this generation froze for its pictures. Null: it has none, so nobody looks for one. */
   auxiliaryText?: unknown;
 }>;
 
