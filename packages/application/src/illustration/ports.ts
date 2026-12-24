@@ -169,7 +169,7 @@ export interface IllustrationGenerationTransactionPort {
   enqueueAcceptedTurnIllustrationSegments(
     database: IllustrationTransactionContext,
     scope: AcceptedTurnIllustrationScope,
-    request?: Readonly<{ generationJobId?: string; textExecutionSnapshot?: unknown }>,
+    request?: Readonly<{ generationJobId?: string; textExecutionSnapshot?: unknown; auxiliaryText?: unknown }>,
   ): Promise<IllustrationSegmentSetResult | null>;
 }
 

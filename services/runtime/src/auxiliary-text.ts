@@ -128,3 +128,16 @@ export async function runWithAuxiliary<T>(input: Readonly<{
   if (!story) throw failure ?? input.unconfigured();
   return run(story, "story");
 }
+
+/**
+ * For queued work. A job saves who is asked next before the story model is asked, so it cannot use `runWithAuxiliary`: a
+ * worker that stops between the two must not ask the Auxiliary model again.
+ */
+export type { AuxiliaryModelSource };
+export const auxiliaryFallbackReason = fallbackReason;
+export function logAuxiliaryFallback(input: Readonly<{
+  task: string; campaignId?: string; jobId?: string; source: AuxiliaryModelSource; reason: AuxiliaryFallbackReason;
+  providerProfileId: string | null; storyProviderProfileId: string | null;
+}>): void {
+  logger.warn({ event: "auxiliary_model_fallback", ...input });
+}

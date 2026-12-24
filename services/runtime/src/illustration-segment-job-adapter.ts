@@ -41,6 +41,7 @@ import {
   containsMechanicsLanguage,
   logProviderTransportError
 } from "../../../packages/story-engine/src/index.js";
+import { UnusableIllustrationPromptError } from "./illustration-platform-adapter.js";
 import { insertImageJob, keepingLease } from "./illustration-image-job-adapter.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 import { prepareAuthoringResponseContractExecution } from "./authoring-text-execution-preparation.js";
@@ -57,6 +58,11 @@ import {
   type TextExecutionRouteBasis
 } from "@infinite-quest/contracts";
 import { deriveTextExecutionPlan } from "./provider-preset-resolution.js";
+import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
+import {
+  auxiliaryFallbackReason, logAuxiliaryFallback, runWithAuxiliary,
+  type AuxiliaryFallbackReason, type AuxiliaryModelSource, type AuxiliaryTextSource
+} from "./auxiliary-text.js";
 import { bindFrozenResponseContractInvocationV2, readFrozenResponseContractsV2 } from "../../../packages/contracts/src/generation-response-contract.js";
 import { normalizeTextSelection } from "../../../packages/contracts/src/provider-selection.js";
 import type { ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
@@ -68,8 +74,10 @@ function promptContent(snapshot: Record<string, any> | undefined, key: string): 
 
 function promptSnapshotForTextExecution(
   loaded: Record<string, any>,
-  snapshot: IllustrationTextExecutionSnapshot | undefined,
+  story: IllustrationTextExecutionSnapshot | undefined,
+  auxiliary: IllustrationAuxiliaryText | undefined,
 ) {
+  const snapshot = story?.state === "prepared" ? story : auxiliary?.textExecutionSnapshot;
   return snapshot?.state === "prepared"
     && promptContent(loaded, "illustration_refinement") !== snapshot.operationPrompt
     ? {
@@ -156,6 +164,18 @@ export type IllustrationTextExecutionSnapshot = Readonly<{
   version: 2;
   state: "unavailable";
   errorCode: "illustration_text_route_unavailable";
+}>;
+
+/**
+ * The Auxiliary model of a queued prompt, which is asked first. The story model stays in the columns and in the snapshot that
+ * every job has, because it does the work when the Auxiliary model cannot.
+ */
+export type IllustrationAuxiliaryText = Readonly<{
+  source: AuxiliaryModelSource;
+  providerProfileId: string;
+  model: string;
+  /** Absent when requests are sent without a prepared plan. */
+  textExecutionSnapshot?: IllustrationTextExecutionSnapshot;
 }>;
 
 function hasExactObjectKeys(value: object, expected: readonly string[]): boolean {
@@ -245,6 +265,96 @@ function validateIllustrationTextExecutionSnapshotForInsert(
   ) ?? undefined;
 }
 
+function validateIllustrationAuxiliaryTextForInsert(value: IllustrationAuxiliaryText | undefined, ownerUserId: string): IllustrationAuxiliaryText | undefined {
+  if (value === undefined) return undefined;
+  const { source, providerProfileId, model } = value;
+  const textExecutionSnapshot = validateIllustrationTextExecutionSnapshotForInsert(value.textExecutionSnapshot, ownerUserId);
+  if (source !== "campaign_auxiliary" && source !== "default_auxiliary" || typeof providerProfileId !== "string" || typeof model !== "string"
+    || textExecutionSnapshot && (textExecutionSnapshot.state !== "prepared" || textExecutionSnapshot.routeBasis.credentialReference !== providerProfileId)) {
+    throw new Error("The Auxiliary model of the illustration prompt is invalid.");
+  }
+  return { source, providerProfileId, model, ...(textExecutionSnapshot ? { textExecutionSnapshot } : {}) };
+}
+
+type IllustrationTextPlans = NonNullable<IllustrationProviderCollaborators["illustrationTextPlans"]>;
+
+/** Freezes the route of one model for a prompt request. Throws when it cannot be prepared. */
+async function freezeIllustrationRoute(
+  ownerUserId: string,
+  execution: RuntimeTextExecution,
+  operationPrompt: string,
+  options: IllustrationTextPlans,
+): Promise<IllustrationTextExecutionSnapshot> {
+  const prepared = await prepareAuthoringResponseContractExecution({
+    ownerUserId,
+    execution,
+    operationPrompts: { illustrationPromptRefinement: operationPrompt },
+    ...(asksForIllustrationCast(operationPrompt)
+      ? { preferredSchemaVersions: { illustration_prompt_refinement: ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION } } : {}),
+    ports: options.ports,
+    ...(options.responseFormatCapabilities === undefined ? {} : { responseFormatCapabilities: options.responseFormatCapabilities })
+  });
+  const providerType = frozenResponseProviderType(prepared.frozenResponseContracts);
+  if (execution.providerType !== providerType) throw new Error("Illustration provider type does not match the frozen authority.");
+  const plan = prepared.plans.illustrationPromptRefinement;
+  if (!plan) throw new Error("Illustration refinement preparation did not produce a frozen route plan.");
+  return {
+    version: 3,
+    state: "prepared",
+    ownerUserId,
+    operationPrompt,
+    providerType,
+    requestConfiguration: typeof execution.configuration.httpReferer === "string" ? { httpReferer: execution.configuration.httpReferer } : {},
+    routeBasis: prepared.routeBasis,
+    plan,
+    frozenResponseContracts: prepared.frozenResponseContracts,
+    trustedOperationPrompt: prepared.trustedOperationPrompts.illustrationPromptRefinement!
+  };
+}
+
+/** The prepared route of the Auxiliary model, or undefined when requests are sent without one. Throws when it cannot be prepared. */
+async function freezeAuxiliaryRoute(
+  ownerUserId: string,
+  execution: RuntimeTextExecution,
+  operationPrompt: string,
+  options: IllustrationTextPlans | undefined,
+): Promise<IllustrationTextExecutionSnapshot | undefined> {
+  if (options?.nativePresetPlansEnabled === true && options.preparedExecutor && options.loadAuthority) {
+    return freezeIllustrationRoute(ownerUserId, execution, operationPrompt, options);
+  }
+  if (options?.nativePresetPlansEnabled === true || normalizeTextSelection({
+    providerType: execution.providerType, providerRole: "auxiliary", defaultModel: execution.model
+  }).kind === "openrouter_preset") {
+    throw Object.assign(new Error("The Auxiliary model for the illustration prompt could not be prepared."), { code: "illustration_text_route_unavailable" });
+  }
+  return undefined;
+}
+
+/**
+ * The Auxiliary model for new picture prompts, frozen like the story model. Undefined when there is none, or when it cannot be
+ * prepared: then the story model writes the prompts. Never throws, because an accepted turn does not depend on its pictures.
+ * Does provider I/O, so call it before a transaction begins.
+ */
+export async function prepareIllustrationAuxiliaryText(
+  ownerUserId: string,
+  campaignId: string,
+  config: SegmentConfigRow,
+  operationPrompt: string,
+  providers: Pick<IllustrationProviderCollaborators, "resolveAuxiliaryText" | "illustrationTextPlans">,
+): Promise<IllustrationAuxiliaryText | undefined> {
+  if (config.segment_prompt_mode !== "ai_refined") return undefined;
+  try {
+    const { auxiliary } = await providers.resolveAuxiliaryText({ ownerUserId, campaignId, storyProviderProfileId: config.campaign_text_provider_id });
+    if (!auxiliary) return undefined;
+    const { source, execution } = auxiliary;
+    const textExecutionSnapshot = await freezeAuxiliaryRoute(ownerUserId, execution, operationPrompt, providers.illustrationTextPlans);
+    return { source, providerProfileId: execution.id, model: execution.model, ...(textExecutionSnapshot ? { textExecutionSnapshot } : {}) };
+  } catch {
+    logger.warn({ event: "auxiliary_model_unavailable", task: "illustration_prompt", reason: "route_not_prepared", campaignId });
+    return undefined;
+  }
+}
+
 /**
  * Performs any preset/model discovery before a caller opens its parent Story
  * transaction. A selected native route is never allowed to downgrade into the
@@ -274,57 +384,37 @@ export async function prepareIllustrationTextExecution(
     if (!options.preparedExecutor || !options.loadAuthority) {
       return { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
     }
-    const prepared = await prepareAuthoringResponseContractExecution({
-      ownerUserId,
-      execution,
-      operationPrompts: { illustrationPromptRefinement: operationPrompt },
-      ...(asksForIllustrationCast(operationPrompt)
-        ? { preferredSchemaVersions: { illustration_prompt_refinement: ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION } } : {}),
-      ports: options.ports,
-      ...(options.responseFormatCapabilities === undefined ? {} : { responseFormatCapabilities: options.responseFormatCapabilities })
-    });
-    const providerType = frozenResponseProviderType(prepared.frozenResponseContracts);
-    if (execution.providerType !== providerType) throw new Error("Illustration provider type does not match the frozen authority.");
-    const plan = prepared.plans.illustrationPromptRefinement;
-    if (!plan) throw new Error("Illustration refinement preparation did not produce a frozen route plan.");
-    return {
-      version: 3,
-      state: "prepared",
-      ownerUserId,
-      operationPrompt,
-      providerType,
-      requestConfiguration: typeof execution.configuration.httpReferer === "string" ? { httpReferer: execution.configuration.httpReferer } : {},
-      routeBasis: prepared.routeBasis,
-      plan,
-      frozenResponseContracts: prepared.frozenResponseContracts,
-      trustedOperationPrompt: prepared.trustedOperationPrompts.illustrationPromptRefinement!
-    };
+    return await freezeIllustrationRoute(ownerUserId, execution, operationPrompt, options);
   } catch {
     return { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
   }
 }
 
-/** Prepares one campaign route before direct/rebuild/backfill transactions begin. */
+/** What a new set of prompts is queued with: the story model's route, and the Auxiliary model when there is one. */
+type IllustrationTextPreparation = Readonly<{
+  textExecutionSnapshot?: IllustrationTextExecutionSnapshot | undefined;
+  auxiliaryText?: IllustrationAuxiliaryText | undefined;
+}>;
+
+/** Prepares both routes of one campaign before direct/rebuild/backfill transactions begin. */
 export async function prepareCampaignIllustrationTextExecution(
   pool: DatabasePool,
   ownerUserId: string,
   campaignId: string,
   providers: IllustrationProviderCollaborators,
-): Promise<IllustrationTextExecutionSnapshot | undefined> {
+): Promise<IllustrationTextPreparation> {
   let config: SegmentConfigRow;
   try {
     config = await loadConfig(pool, ownerUserId, campaignId);
   } catch {
-    return undefined;
+    return {};
   }
-  const snapshot = await illustrationPrompts(providers, ownerUserId, campaignId);
-  return prepareIllustrationTextExecution(
-    ownerUserId,
-    campaignId,
-    config,
-    promptContent(snapshot, "illustration_refinement"),
-    providers,
-  );
+  const operationPrompt = promptContent(await illustrationPrompts(providers, ownerUserId, campaignId), "illustration_refinement");
+  const [textExecutionSnapshot, auxiliaryText] = await Promise.all([
+    prepareIllustrationTextExecution(ownerUserId, campaignId, config, operationPrompt, providers),
+    prepareIllustrationAuxiliaryText(ownerUserId, campaignId, config, operationPrompt, providers)
+  ]);
+  return { textExecutionSnapshot, auxiliaryText };
 }
 
 export async function loadConfig(client: DatabaseClient | DatabasePool, ownerUserId: string, campaignId: string): Promise<SegmentConfigRow> {
@@ -642,14 +732,16 @@ async function createProvisionalSegmentInTransaction(
   providers: IllustrationProviderCollaborators,
   visualReference?: string,
   textExecutionSnapshot?: IllustrationTextExecutionSnapshot,
+  suppliedAuxiliaryText?: IllustrationAuxiliaryText,
 ): Promise<boolean> {
+  const auxiliaryText = validateIllustrationAuxiliaryTextForInsert(suppliedAuxiliaryText, ownerUserId);
   const set = await client.query<{ turn_id: string | null }>(
     "SELECT turn_id FROM turn_illustration_sets WHERE id = $1 AND owner_user_id = $2",
     [setId, ownerUserId]
   );
   if (!set.rows[0] || !await lockActiveProvisionalGeneration(client, ownerUserId, campaignId, generationJobId, set.rows[0].turn_id)) return false;
   const promptSnapshot = promptSnapshotForTextExecution(
-    await illustrationPrompts(providers, ownerUserId, campaignId), textExecutionSnapshot,
+    await illustrationPrompts(providers, ownerUserId, campaignId), textExecutionSnapshot, auxiliaryText,
   );
   const sanitizedSegment = stripMechanicsLeakage(segmentData.text).text;
   if (!sanitizedSegment) return false; // Silent skip if no fiction text
@@ -684,7 +776,7 @@ async function createProvisionalSegmentInTransaction(
     : frozenTextProvider(textExecutionSnapshot) ?? await directProvider(
       providers, ownerUserId, "text", config.campaign_text_provider_id,
     );
-  if (!textProvider) {
+  if (!textProvider && !auxiliaryText) {
     await queueSegmentDeliveryOrFail(
       anyRefusal,
       client, ownerUserId, { ...segment, turn_id: set.rows[0].turn_id, illustration_cast: directCast }, config, directPrompt,
@@ -695,16 +787,31 @@ async function createProvisionalSegmentInTransaction(
     );
     return true;
   }
+  await insertPromptJob(client, { segment, turnId: null, generationJobId, textProvider, maxAttempts: config.max_attempts, promptSnapshot, textExecutionSnapshot, auxiliaryText });
+  return true;
+}
+
+/** Without an Auxiliary model its columns stay empty, and the story model is the only one that is asked. */
+async function insertPromptJob(client: DatabaseClient, job: Readonly<{
+  segment: SegmentRow; turnId: string | null; generationJobId: string | null;
+  textProvider: Readonly<{ providerProfileId: string; model: string }> | null;
+  maxAttempts: number; promptSnapshot: unknown;
+  textExecutionSnapshot: IllustrationTextExecutionSnapshot | undefined;
+  auxiliaryText: IllustrationAuxiliaryText | undefined;
+}>) {
+  const { segment, textProvider, auxiliaryText: auxiliary } = job, saved = (value: unknown) => value ? JSON.stringify(value) : null;
   await client.query(
     `INSERT INTO illustration_prompt_jobs (
-       owner_user_id, campaign_id, generation_job_id, segment_id, provider_profile_id, requested_model,
-       max_attempts, prompt_snapshot, text_execution_snapshot
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       owner_user_id, campaign_id, turn_id, generation_job_id, segment_id, provider_profile_id, requested_model,
+       max_attempts, prompt_snapshot, text_execution_snapshot, auxiliary_source, auxiliary_provider_profile_id,
+       auxiliary_requested_model, auxiliary_text_execution_snapshot, prompt_model_role
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      ON CONFLICT (segment_id) DO NOTHING`,
-    [ownerUserId, campaignId, generationJobId, segment.id, textProvider.providerProfileId, textProvider.model,
-      config.max_attempts, JSON.stringify(promptSnapshot), textExecutionSnapshot ? JSON.stringify(textExecutionSnapshot) : null]
+    [segment.owner_user_id, segment.campaign_id, job.turnId, job.generationJobId, segment.id,
+      textProvider?.providerProfileId ?? null, textProvider?.model ?? "", job.maxAttempts, JSON.stringify(job.promptSnapshot),
+      saved(job.textExecutionSnapshot), auxiliary?.source ?? null, auxiliary?.providerProfileId ?? null, auxiliary?.model ?? null,
+      saved(auxiliary?.textExecutionSnapshot), auxiliary ? "auxiliary" : null]
   );
-  return true;
 }
 
 export async function createProvisionalSegment(
@@ -726,20 +833,24 @@ export async function createProvisionalSegment(
   providers: IllustrationProviderCollaborators,
   visualReference?: string,
   suppliedTextExecutionSnapshot?: IllustrationTextExecutionSnapshot,
+  suppliedAuxiliaryText?: IllustrationAuxiliaryText,
 ): Promise<boolean> {
   if (isDatabasePool(client)) {
-    const promptSnapshot = await illustrationPrompts(providers, ownerUserId, campaignId);
+    const operationPrompt = promptContent(await illustrationPrompts(providers, ownerUserId, campaignId), "illustration_refinement");
     const textExecutionSnapshot = suppliedTextExecutionSnapshot ?? await prepareIllustrationTextExecution(
-      ownerUserId, campaignId, config, promptContent(promptSnapshot, "illustration_refinement"), providers,
+      ownerUserId, campaignId, config, operationPrompt, providers,
     );
+    // A caller that froze the story model has looked for an Auxiliary model at the same time.
+    const auxiliaryText = suppliedAuxiliaryText ?? (suppliedTextExecutionSnapshot ? undefined
+      : await prepareIllustrationAuxiliaryText(ownerUserId, campaignId, config, operationPrompt, providers));
     return withTransaction(client, (transaction) => createProvisionalSegmentInTransaction(
       transaction, ownerUserId, campaignId, generationJobId, setId, segmentData, config, providers, visualReference,
-      textExecutionSnapshot
+      textExecutionSnapshot, auxiliaryText
     ));
   }
   return createProvisionalSegmentInTransaction(
     client, ownerUserId, campaignId, generationJobId, setId, segmentData, config, providers, visualReference,
-    suppliedTextExecutionSnapshot,
+    suppliedTextExecutionSnapshot, suppliedAuxiliaryText,
   );
 }
 
@@ -754,11 +865,12 @@ export async function promoteProvisionalSet(
   providers: IllustrationProviderCollaborators,
   visualReference?: string,
   textExecutionSnapshot?: IllustrationTextExecutionSnapshot,
+  auxiliaryText?: IllustrationAuxiliaryText,
 ): Promise<void> {
   if (isDatabasePool(client)) {
     return withTransaction(client, (transaction) => promoteProvisionalSet(
       transaction, ownerUserId, generationJobId, turnId, campaignId, finalNarration,
-      config, providers, visualReference, textExecutionSnapshot
+      config, providers, visualReference, textExecutionSnapshot, auxiliaryText
     ));
   }
   const parent = await client.query<{ text_execution_snapshot: unknown | null }>(
@@ -791,7 +903,7 @@ export async function promoteProvisionalSet(
   if (!provisional.rows[0] || !await alignStreamedSegments(client, ownerUserId, provisional.rows[0].id, finalNarration, pieces)) {
     if (provisional.rows[0]) await closeUnacceptedIllustrationSets(client, ownerUserId, [provisional.rows[0].id], "superseded",
       { code: "narration_superseded", message: "The streamed narration was replaced before acceptance." });
-    await createTurnSet(client, ownerUserId, turnId, "missing", providers, textExecutionSnapshot, generationJobId);
+    await createTurnSet(client, ownerUserId, turnId, "missing", providers, { textExecutionSnapshot, auxiliaryText }, generationJobId);
     await bindStreamedChildrenToTurn(client, ownerUserId, generationJobId, turnId);
     return;
   }
@@ -820,7 +932,7 @@ export async function promoteProvisionalSet(
     if (!existingOrdinals.has(piece.ordinal)) {
       await createProvisionalSegment(
         client, ownerUserId, campaignId, generationJobId, setId, piece, config, providers,
-        visualReference || dbVisualReference, textExecutionSnapshot,
+        visualReference || dbVisualReference, textExecutionSnapshot, auxiliaryText,
       );
     }
   }
@@ -936,7 +1048,7 @@ async function createTurnSet(
   turnId: string,
   mode: "missing" | "rebuild",
   providers: IllustrationProviderCollaborators,
-  textExecutionSnapshot?: IllustrationTextExecutionSnapshot,
+  prepared: IllustrationTextPreparation = {},
   suppliedGenerationJobId?: string,
 ) {
   const turnResult = await client.query<{
@@ -985,8 +1097,9 @@ async function createTurnSet(
   const generationParent = generationParents.rows[0];
   const generationJobId = generationParent?.id;
   const validatedTextExecutionSnapshot = validateIllustrationTextExecutionSnapshotForInsert(
-    textExecutionSnapshot, ownerUserId,
+    prepared.textExecutionSnapshot, ownerUserId,
   );
+  const auxiliaryText = validateIllustrationAuxiliaryTextForInsert(prepared.auxiliaryText, ownerUserId);
   if (generationParent?.parent_snapshot !== null && generationParent?.parent_snapshot !== undefined) {
     const validatedParentSnapshot = validateIllustrationTextExecutionSnapshotForInsert(
       generationParent.parent_snapshot as IllustrationTextExecutionSnapshot, ownerUserId,
@@ -997,7 +1110,7 @@ async function createTurnSet(
   }
   const config = await loadConfig(client, ownerUserId, turn.campaign_id);
   const promptSnapshot = promptSnapshotForTextExecution(
-    await illustrationPrompts(providers, ownerUserId, turn.campaign_id), validatedTextExecutionSnapshot,
+    await illustrationPrompts(providers, ownerUserId, turn.campaign_id), validatedTextExecutionSnapshot, auxiliaryText,
   );
   const visualReference = await readTurnVisualReference(client, { ownerUserId, campaignId: turn.campaign_id }, { turnId });
   const castSource = await readIllustrationCastSource(client, { ownerUserId, campaignId: turn.campaign_id }, { turnId });
@@ -1060,7 +1173,7 @@ async function createTurnSet(
       : frozenTextProvider(validatedTextExecutionSnapshot) ?? await directProvider(
         providers, ownerUserId, "text", config.campaign_text_provider_id,
       );
-    if (!textProvider) {
+    if (!textProvider && !auxiliaryText) {
       await queueSegmentDelivery(
         client, ownerUserId, { ...segment, illustration_cast: directCast }, config, directPrompt, "ai_fallback",
         providers,
@@ -1069,15 +1182,8 @@ async function createTurnSet(
       );
       continue;
     }
-    await client.query(
-      `INSERT INTO illustration_prompt_jobs (
-         owner_user_id, campaign_id, turn_id, generation_job_id, segment_id, provider_profile_id,
-         requested_model, max_attempts, prompt_snapshot, text_execution_snapshot
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [ownerUserId, turn.campaign_id, turnId, generationJobId ?? null, segment.id, textProvider.providerProfileId,
-        textProvider.model, config.max_attempts, JSON.stringify(promptSnapshot),
-        validatedTextExecutionSnapshot ? JSON.stringify(validatedTextExecutionSnapshot) : null]
-    );
+    await insertPromptJob(client, { segment, turnId, generationJobId: generationJobId ?? null, textProvider, maxAttempts: config.max_attempts,
+      promptSnapshot, textExecutionSnapshot: validatedTextExecutionSnapshot, auxiliaryText });
   }
   return { setId, duplicate: false, segmentCount: eligiblePieces.length };
 }
@@ -1105,11 +1211,11 @@ export async function generateTurnIllustrationSegments(
     );
     if (active.rows[0]) return { setId: active.rows[0].id, duplicate: true, segmentCount: 0 };
   }
-  const textExecutionSnapshot = campaignId
+  const prepared = campaignId
     ? await prepareCampaignIllustrationTextExecution(pool, ownerUserId, campaignId, providers)
     : undefined;
   return withTransaction(pool, (client) => createTurnSet(
-    client, ownerUserId, turnId, request.mode, providers, textExecutionSnapshot
+    client, ownerUserId, turnId, request.mode, providers, prepared
   ));
 }
 
@@ -1121,6 +1227,7 @@ export async function enqueueAcceptedTurnIllustrationSegments(
   providers: IllustrationProviderCollaborators,
   textExecutionSnapshot?: IllustrationTextExecutionSnapshot,
   generationJobId?: string,
+  auxiliaryText?: IllustrationAuxiliaryText,
 ) {
   const enabled = await client.query(
     `SELECT 1 FROM campaign_illustration_configs
@@ -1128,7 +1235,7 @@ export async function enqueueAcceptedTurnIllustrationSegments(
     [campaignId, ownerUserId]
   );
   if (!enabled.rows[0]) return null;
-  return createTurnSet(client, ownerUserId, turnId, "missing", providers, textExecutionSnapshot, generationJobId);
+  return createTurnSet(client, ownerUserId, turnId, "missing", providers, { textExecutionSnapshot, auxiliaryText }, generationJobId);
 }
 
 export async function previewIllustrationBackfill(
@@ -1188,7 +1295,7 @@ export async function enqueueIllustrationBackfill(
     [campaignId, ownerUserId, request.idempotencyKey]
   );
   if (existing.rows[0]) return { ...existing.rows[0], duplicate: true };
-  const textExecutionSnapshot = await prepareCampaignIllustrationTextExecution(pool, ownerUserId, campaignId, providers);
+  const prepared = await prepareCampaignIllustrationTextExecution(pool, ownerUserId, campaignId, providers);
   return withTransaction(pool, async (client) => {
     const duplicate = await client.query(
       `SELECT id, status, estimated_turns AS "turnCount", estimated_segments AS "segmentCount",
@@ -1214,7 +1321,7 @@ export async function enqueueIllustrationBackfill(
     );
     let queuedSets = 0;
     for (const turn of turns.rows) {
-      const queued = await createTurnSet(client, ownerUserId, turn.id, request.mode, providers, textExecutionSnapshot);
+      const queued = await createTurnSet(client, ownerUserId, turn.id, request.mode, providers, prepared);
       if (!queued.duplicate) queuedSets += 1;
     }
     const inserted = await client.query(
@@ -1383,17 +1490,24 @@ export async function describeSegmentIllustration(
     describesPeople: cast !== null || reference !== "",
     ...(shown ? { describedPeople: illustrationDescribedPeople(shown) } : {})
   });
-  const selected = config.segment_prompt_mode === "ai_refined"
-    ? await directProvider(providers, ownerUserId, "text", config.campaign_text_provider_id) : null;
-  if (!selected) return described(directPrompt, directCast);
+  if (config.segment_prompt_mode !== "ai_refined") return described(directPrompt, directCast);
+  const selected = await directProvider(providers, ownerUserId, "text", config.campaign_text_provider_id);
+  const { auxiliary } = await providers.resolveAuxiliaryText({
+    ownerUserId, campaignId: segment.campaign_id, storyProviderProfileId: config.campaign_text_provider_id
+  });
+  if (!selected && !auxiliary) return described(directPrompt, directCast);
 
   const instruction = promptContent(prompts, "illustration_refinement");
-  try {
-    const frozen = await prepareIllustrationTextExecution(ownerUserId, segment.campaign_id, config, instruction, providers);
+  let asked = selected?.providerProfileId ?? null;
+  const write = async (execution: RuntimeTextExecution, source: AuxiliaryTextSource) => {
+    asked = execution.id;
+    const frozen = source === "story"
+      ? await prepareIllustrationTextExecution(ownerUserId, segment.campaign_id, config, instruction, providers)
+      : await freezeAuxiliaryRoute(ownerUserId, execution, instruction, providers.illustrationTextPlans);
     if (frozen?.state === "unavailable") {
       throw Object.assign(new Error("The selected illustration text route could not be prepared."), { code: frozen.errorCode });
     }
-    const textProvider = frozenTextProvider(frozen) ?? { providerProfileId: selected.providerProfileId, model: selected.model };
+    const textProvider = frozenTextProvider(frozen) ?? { providerProfileId: execution.id, model: execution.model };
     const result = await refinementPort.refinePrompt({
       ownerUserId,
       campaignId: segment.campaign_id,
@@ -1401,6 +1515,7 @@ export async function describeSegmentIllustration(
       segmentId,
       requestScopeId: randomUUID(),
       ...textProvider,
+      ...(source === "story" ? {} : { auxiliary: true }),
       systemPrompt: instruction,
       fictionText: segment.source_text,
       storyContext: await loadBriefIllustrationStoryContext(pool, segment, reference, cast !== null),
@@ -1410,14 +1525,21 @@ export async function describeSegmentIllustration(
     await withTransaction(pool, (client) => recordRefinementCost(client, costPort, {
       ownerUserId, campaignId: segment.campaign_id, turnId: segment.turn_id, ...textProvider
     }, result.metadata));
-    const resolved = refinedScene(cast, result, instruction);
-    return described(resolved?.scene ?? result.prompt, resolved?.cast);
+    const scene = refinedScene(cast, result, instruction);
+    return described(scene?.scene ?? result.prompt, scene?.cast);
+  };
+  try {
+    const story = async () => selected && providers.execution.text({ ownerUserId }, selected.providerProfileId, "text", selected.model);
+    return await runWithAuxiliary({ resolved: { auxiliary, story }, run: write, context: { task: "illustration_description", campaignId: segment.campaign_id },
+      unconfigured: () => Object.assign(new Error("No text provider is available for this picture."), { statusCode: 409 }) });
   } catch (error) {
     logProviderTransportError(error, {
       campaignId: segment.campaign_id,
-      providerProfileId: selected.providerProfileId,
+      ...(asked ? { providerProfileId: asked } : {}),
       storyOperation: "illustration_prompt_refinement"
     });
+    // Without a story model nobody else can write it, so the player gets the text that needs no model.
+    if (!selected) return described(directPrompt, directCast);
     throw Object.assign(new Error("The description of this picture could not be written again."), { statusCode: 502, cause: error });
   }
 }
@@ -1585,14 +1707,16 @@ export function parseRefinedIllustration(content: string): IllustrationSceneAnsw
   const normalized = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
   let prompt = normalized, characters: IllustrationSceneAnswer["characters"];
   if (normalized.startsWith("{")) {
-    const parsed = JSON.parse(normalized) as Record<string, unknown>;
+    let parsed: Record<string, unknown>;
+    try { parsed = JSON.parse(normalized) as Record<string, unknown>; }
+    catch (error) { throw new UnusableIllustrationPromptError((error as Error).message); }
     const extracted = parsed.image_prompt ?? parsed.prompt ?? parsed.imagePrompt;
-    if (typeof extracted !== "string") throw new Error("Prompt refinement did not return image_prompt.");
+    if (typeof extracted !== "string") throw new UnusableIllustrationPromptError("Prompt refinement did not return image_prompt.");
     prompt = extracted.trim();
     characters = refinedCharacters(parsed.characters);
   }
   if (!prompt || prompt.length > 20_000 || containsMechanicsLanguage(prompt)) {
-    throw new Error("Refined prompt failed the fiction-only boundary.");
+    throw new UnusableIllustrationPromptError("Refined prompt failed the fiction-only boundary.");
   }
   return { prompt, ...(characters ? { characters } : {}) };
 }
@@ -1803,10 +1927,14 @@ async function lockPromptClaim(client: DatabaseClient, claim: PromptClaim): Prom
   return Boolean(live.rows[0]);
 }
 
-/** The generation stopped writing during the request. The job waits until the text is accepted or written on. */
+/**
+ * The generation stopped writing during the request. The job waits until the text is accepted or written on. The one try of a
+ * story model that took over from the Auxiliary model stays open.
+ */
 async function holdPromptJob(client: DatabaseClient, claim: PromptClaim) {
   await client.query(
     `UPDATE illustration_prompt_jobs SET status = 'recoverable', next_attempt_at = now(), lease_owner = NULL, lease_expires_at = NULL,
+            max_attempts = CASE WHEN prompt_model_role = 'story' THEN LEAST(attempts + 1, 10) ELSE max_attempts END,
             error_code = 'generation_not_active', error_message = 'The turn was not being written when the prompt was ready.', updated_at = now()
       WHERE id = $1`,
     [claim.id]
@@ -1824,6 +1952,21 @@ async function endPromptJobWithoutIllustrations(client: DatabaseClient, claim: P
   await failSegment(client, segment);
 }
 
+/**
+ * The Auxiliary model could not write the prompt. The job says so before the story model is asked, which then has one try: a
+ * worker that stops in between goes on with the story model. Not a failure for the player, who sees that the prompt is written.
+ */
+async function handPromptJobToStory(client: DatabaseClient, claim: PromptClaim, error: Readonly<{ code: string; message: string }>): Promise<boolean> {
+  const handed = await client.query(
+    `UPDATE illustration_prompt_jobs
+        SET status = 'recoverable', prompt_model_role = 'story', max_attempts = LEAST(attempts + 1, 10), next_attempt_at = now(),
+            error_code = $2, error_message = $3, lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+      WHERE id = $1 AND prompt_model_role = 'auxiliary' RETURNING id`,
+    [claim.id, error.code, error.message]
+  );
+  return Boolean(handed.rows[0]);
+}
+
 export async function runIllustrationPromptJob(
   pool: DatabasePool,
   workerId: string,
@@ -1836,7 +1979,7 @@ export async function runIllustrationPromptJob(
     await client.query("SELECT set_config('app.text_plan_protocol', '2', true)");
     const result = await client.query<any>(
       `WITH candidate AS (
-         SELECT id FROM illustration_prompt_jobs
+         SELECT id, status = 'refining' AND prompt_model_role = 'auxiliary' AS auxiliary_interrupted FROM illustration_prompt_jobs
           WHERE ((status IN ('queued', 'recoverable') AND next_attempt_at <= now())
              OR (status = 'refining' AND lease_expires_at < now()))
             AND NOT ${passageWaitsForGenerationSql("illustration_prompt_jobs")}
@@ -1844,14 +1987,27 @@ export async function runIllustrationPromptJob(
        )
        UPDATE illustration_prompt_jobs jobs
           SET status = 'refining', attempts = attempts + 1, lease_owner = $1,
-              lease_expires_at = now() + ($2::text || ' seconds')::interval, updated_at = now()
+              lease_expires_at = now() + ($2::text || ' seconds')::interval, updated_at = now(),
+              -- The worker stopped while the Auxiliary model wrote. The story model has the one try that follows.
+              prompt_model_role = CASE WHEN candidate.auxiliary_interrupted THEN 'story' ELSE jobs.prompt_model_role END,
+              max_attempts = CASE WHEN candidate.auxiliary_interrupted THEN LEAST(jobs.attempts + 1, 10) ELSE jobs.max_attempts END
          FROM candidate WHERE jobs.id = candidate.id
-       RETURNING jobs.*`,
+       RETURNING jobs.*, candidate.auxiliary_interrupted`,
       [workerId, leaseSeconds]
     );
     return result.rows[0] || null;
   });
   if (!claimed) return false;
+  // Two models can write the prompt. The job says which one is asked now, and keeps saying who wrote it.
+  const byAuxiliary = claimed.prompt_model_role === "auxiliary";
+  const route: Readonly<{ providerProfileId: string | null; model: string; snapshot: unknown }> = byAuxiliary
+    ? { providerProfileId: claimed.auxiliary_provider_profile_id, model: claimed.auxiliary_requested_model, snapshot: claimed.auxiliary_text_execution_snapshot }
+    : { providerProfileId: claimed.provider_profile_id, model: claimed.requested_model, snapshot: claimed.text_execution_snapshot };
+  const logHandover = (reason: AuxiliaryFallbackReason) => logAuxiliaryFallback({
+    task: "illustration_prompt", campaignId: claimed.campaign_id, jobId: claimed.id, source: claimed.auxiliary_source, reason,
+    providerProfileId: claimed.auxiliary_provider_profile_id, storyProviderProfileId: claimed.provider_profile_id
+  });
+  if (claimed.auxiliary_interrupted) logHandover("provider_failed");
   const segmentResult = await pool.query<SegmentRow & { ordinal: number }>(
     `SELECT segments.id, segments.owner_user_id, segments.campaign_id, segments.turn_id,
             segments.generation_job_id, segments.ordinal,
@@ -1875,15 +2031,19 @@ export async function runIllustrationPromptJob(
   }
   try {
     // The worker can stop during the last attempt. The job then comes back here and must not ask again.
-    if (claimed.attempts > claimed.max_attempts) {
+    if (!byAuxiliary && claimed.attempts > claimed.max_attempts) {
       throw Object.assign(new Error("Every attempt for this illustration prompt was used."), { code: "refinement_exhausted" });
+    }
+    const { providerProfileId, model } = route;
+    if (!providerProfileId) {
+      throw Object.assign(new Error("No text model is available for this illustration prompt."), { code: "illustration_text_route_unavailable" });
     }
     let frozen: IllustrationTextExecutionSnapshot | null;
     try {
       frozen = readIllustrationTextExecutionSnapshot(
-        claimed.text_execution_snapshot,
+        route.snapshot,
         claimed.owner_user_id,
-        claimed.provider_profile_id,
+        providerProfileId,
         promptContent(claimed.prompt_snapshot, "illustration_refinement"),
       );
     } catch {
@@ -1907,14 +2067,14 @@ export async function runIllustrationPromptJob(
       try {
         current = await loadAuthority({
           ownerUserId: claimed.owner_user_id,
-          providerProfileId: claimed.provider_profile_id
+          providerProfileId
         });
       } catch {
         throw Object.assign(new Error("The saved illustration text route no longer has current provider authority."), {
           code: "illustration_text_route_unavailable"
         });
       }
-      if (current.id !== claimed.provider_profile_id
+      if (current.id !== providerProfileId
         || !isTextExecutionRole(current.providerRole)
         || (frozen.version === 3 && current.providerType !== frozen.providerType)
         || current.authorityRevision !== frozen.routeBasis.authorityRevision
@@ -1944,8 +2104,9 @@ export async function runIllustrationPromptJob(
           );
           return Boolean(current.rows[0]);
         },
-        providerProfileId: claimed.provider_profile_id,
-        model: claimed.requested_model,
+        providerProfileId,
+        model,
+        ...(byAuxiliary ? { auxiliary: true } : {}),
         systemPrompt: instruction,
         fictionText: segment.source_text,
         storyContext,
@@ -1979,18 +2140,21 @@ export async function runIllustrationPromptJob(
       if (!completed.rows[0]) throw Object.assign(new Error("Illustration prompt claim expired before completion."), { code: "lease_lost" });
       await recordRefinementCost(client, costPort, {
         ownerUserId: claimed.owner_user_id, campaignId: claimed.campaign_id, turnId: passage.turn_id, promptJobId: claimed.id,
-        providerProfileId: claimed.provider_profile_id, model: claimed.requested_model
+        providerProfileId, model
       }, result.metadata);
     });
   } catch (error) {
     logProviderTransportError(error, {
       campaignId: claimed.campaign_id,
-      providerProfileId: claimed.provider_profile_id,
+      ...(route.providerProfileId ? { providerProfileId: route.providerProfileId } : {}),
       storyOperation: "illustration_prompt_refinement"
     });
-    await withTransaction(pool, async (client) => {
+    const errorCode = (fallback: string) => typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : fallback;
+    const errorMessage = (error instanceof Error ? error.message : String(error)).slice(0, 4000);
+    const handedOver = await withTransaction(pool, async (client) => {
       const passage = await lockPassageParent(client, segment);
       if (!await lockPromptClaim(client, claimed)) return;
+      if (byAuxiliary) return handPromptJobToStory(client, claimed, { code: errorCode("refinement_failed"), message: errorMessage });
       if (!passage) return holdPromptJob(client, claimed);
       const config = await loadEnabledConfig(client, claimed.owner_user_id, claimed.campaign_id);
       if (!config) return endPromptJobWithoutIllustrations(client, claimed, passage);
@@ -2009,9 +2173,7 @@ export async function runIllustrationPromptJob(
                   error_code = $3, error_message = $4,
                   lease_owner = NULL, lease_expires_at = NULL
             WHERE id = $1 AND lease_owner = $2 AND status = 'refining' AND lease_expires_at > clock_timestamp() RETURNING id`,
-          [claimed.id, workerId,
-            typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "refinement_exhausted",
-            error instanceof Error ? error.message.slice(0, 4000) : String(error).slice(0, 4000)]
+          [claimed.id, workerId, errorCode("refinement_exhausted"), errorMessage]
         );
         if (!fallback.rows[0]) throw Object.assign(new Error("Illustration prompt claim expired before fallback."), { code: "lease_lost" });
       } else {
@@ -2021,13 +2183,12 @@ export async function runIllustrationPromptJob(
                   error_code = $3, error_message = $4,
                   lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
             WHERE id = $1 AND lease_owner = $2 AND status = 'refining' AND lease_expires_at > clock_timestamp() RETURNING id`,
-          [claimed.id, workerId,
-            typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "refinement_failed",
-            error instanceof Error ? error.message.slice(0, 4000) : String(error).slice(0, 4000)]
+          [claimed.id, workerId, errorCode("refinement_failed"), errorMessage]
         );
         if (recoverable.rows[0]) await captureSegmentActivity(client, segment.id, claimed.owner_user_id, "illustration_segment.failed");
       }
     });
+    if (handedOver) logHandover(auxiliaryFallbackReason(error));
   }
   return true;
 }

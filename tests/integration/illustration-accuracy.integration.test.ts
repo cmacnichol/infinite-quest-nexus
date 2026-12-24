@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IllustrationPromptRefinementPort, IllustrationWorkerPorts } from "../../packages/application/src/index.js";
 import { createIllustrationApplication } from "../../packages/application/src/index.js";
 import { illustrationConfigSchema } from "../../packages/contracts/src/generation.js";
@@ -8,6 +8,7 @@ import { storyImportRequestSchema } from "../../packages/contracts/src/imports.j
 import { createPostgresIllustrationAssetPublicationRepository } from "../../packages/database/src/illustration-asset-publication-repository.js";
 import { createPostgresIllustrationRepositories } from "../../packages/database/src/illustration-repository.js";
 import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
+import { reconcileNextAcceptedStreamingIllustration } from "../../packages/database/src/generation-execution-repository.js";
 import type { IllustrationCast } from "../../packages/contracts/src/illustration-cast.js";
 import { readIllustrationCastSource } from "../../packages/database/src/turn-illustration-cast.js";
 import { readTurnVisualReference } from "../../packages/database/src/turn-visual-reference.js";
@@ -16,6 +17,9 @@ import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { segmentIllustrationText } from "../../packages/domain/src/illustrations.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { logger } from "../../packages/logger/src/index.js";
+import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
+import { UnusableIllustrationPromptError } from "../../services/runtime/src/illustration-platform-adapter.js";
 import { createIllustrationRepositoryFactories } from "../../services/runtime/src/illustration-repository-bindings.js";
 import { createIllustrationWorkerPorts } from "../../services/runtime/src/illustration-composition.js";
 import { enqueueIllustration, retryImageJob, runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
@@ -33,6 +37,7 @@ import {
 } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
+import { createApiIllustrationApplication } from "../helpers/runtime-application-fixtures.js";
 import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -616,6 +621,192 @@ integration("illustration accuracy", () => {
       await expect(runIllustrationResolutionJob(pool, "cost-worker", 30, providers())).resolves.toBe(false);
       await work.generationIs("generating");
       await expect(runIllustrationResolutionJob(pool, "cost-worker", 30, providers())).resolves.toBe(true);
+    });
+  });
+
+  describe("with an Auxiliary model", () => {
+    const passage = segmentIllustrationText(acceptedNarration, 500)[0]!;
+    type Request = Parameters<IllustrationPromptRefinementPort["refinePrompt"]>[0];
+    type Answer = () => Promise<Pick<RefinedPrompt, "prompt">>;
+    const written: Answer = async () => ({ prompt: "A lantern bridge at dusk" });
+    const refused: Answer = async () => { throw new UnusableIllustrationPromptError("Refined prompt failed the fiction-only boundary."); };
+    let warned: { mock: { calls: unknown[][] }; mockRestore(): void };
+    beforeEach(() => { warned = vi.spyOn(logger, "warn").mockReturnValue(undefined); });
+    afterEach(async () => {
+      warned.mockRestore();
+      await pool.query("UPDATE provider_profiles SET enabled=false,is_default=false WHERE provider_role IN ('text','auxiliary')");
+    });
+    const fallbacks = () => warned.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry.event === "auxiliary_model_fallback");
+    const profile = (providerRole: "text" | "auxiliary", defaultModel: string) => createProvider(pool, { name: `${defaultModel} ${crypto.randomUUID()}`, providerType: "openai_compatible", providerRole,
+      baseUrl: "http://127.0.0.1:9914", defaultModel, contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, isDefault: true, configuration: {} }, credentialSecret);
+
+    /** One queued passage of a campaign. Each entry of `answers` belongs to one model. */
+    async function queued(models: Readonly<{ auxiliary?: boolean; story?: boolean }>, config: Record<string, unknown> = {}) {
+      await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE status IN ('queued','refining','recoverable')");
+      const imported = await campaign({ segmentPromptMode: "ai_refined", ...config });
+      const story = models.story === false ? null : await profile("text", "story-writer"), auxiliary = models.auxiliary === false ? null : await profile("auxiliary", "auxiliary-writer");
+      const generation = await streamingGeneration(imported.campaignId), row = await loadConfig(pool, ownerUserId, imported.campaignId);
+      const setId = (await createProvisionalSet(pool, ownerUserId, imported.campaignId, generation.id))!;
+      await createProvisionalSegment(pool, ownerUserId, imported.campaignId, generation.id, setId, passage, row, providers());
+      const segmentId = (await pool.query<{ id: string }>("SELECT id FROM turn_illustration_segments WHERE illustration_set_id=$1", [setId])).rows[0]!.id;
+      const requests: Request[] = [], costs: Record<string, unknown>[] = [];
+      return {
+        campaignId: imported.campaignId, segmentId, story, auxiliary, requests, costs, generationId: generation.id,
+        asked: () => requests.map((request) => request.model),
+        job: async () => (await pool.query("SELECT * FROM illustration_prompt_jobs WHERE segment_id=$1", [segmentId])).rows[0],
+        passage: async () => (await pool.query("SELECT status, prompt_source, resolved_prompt, direct_prompt FROM turn_illustration_segments WHERE id=$1", [segmentId])).rows[0],
+        pictures: async () => (await pool.query("SELECT id FROM image_jobs WHERE segment_id=$1", [segmentId])).rowCount,
+        activity: async () => (await pool.query<{ kind: string }>("SELECT snapshot->>'kind' AS kind FROM activity_event_outbox WHERE source='illustration_segment' AND source_id=$1", [segmentId])).rows.map((entry) => entry.kind),
+        run: (answer: Answer, answers: Record<string, Answer> = {}) => runIllustrationPromptJob(pool, "auxiliary-worker", 30, { async refinePrompt(request) {
+          requests.push(request);
+          return { providerRole: "text", providerProfileId: request.providerProfileId, model: request.model, metadata: {}, ...await (answers[request.model] ?? answer)() };
+        } }, { recordIllustrationCost: async (_client, cost) => { costs.push(cost as never); return null; } }, providers()),
+        /** The worker that has the job stops before it can save anything. */
+        abandon: () => pool.query("UPDATE illustration_prompt_jobs SET status='refining', attempts=attempts+1, lease_owner='gone', lease_expires_at=now() - interval '1 minute' WHERE segment_id=$1", [segmentId])
+      };
+    }
+
+    it("freezes both models with the job, and the Auxiliary model writes the prompt", async () => {
+      const work = await queued({});
+      await expect(work.job()).resolves.toMatchObject({ status: "queued", provider_profile_id: work.story!.id, requested_model: "story-writer", text_execution_snapshot: null,
+        auxiliary_source: "default_auxiliary", auxiliary_provider_profile_id: work.auxiliary!.id, auxiliary_requested_model: "auxiliary-writer", prompt_model_role: "auxiliary" });
+      // Models that are chosen later are not for this picture.
+      await profile("text", "later-story-writer"); await profile("auxiliary", "later-auxiliary-writer");
+      await expect(work.run(written)).resolves.toBe(true);
+      expect(work.requests).toEqual([expect.objectContaining({ providerProfileId: work.auxiliary!.id, model: "auxiliary-writer", auxiliary: true })]);
+      await expect(work.job()).resolves.toMatchObject({ status: "completed", attempts: 1, prompt_model_role: "auxiliary" });
+      await expect(work.passage()).resolves.toMatchObject({ prompt_source: "ai_refined" });
+      expect(work.costs).toEqual([expect.objectContaining({ providerProfileId: work.auxiliary!.id, requestedModel: "auxiliary-writer" })]);
+      expect(fallbacks()).toEqual([]);
+    });
+
+    it("sends the same request to the story model as without an Auxiliary model, and stores the job as before", async () => {
+      const without = await queued({ auxiliary: false }), columns = Object.entries(await without.job());
+      expect(columns.filter(([name]) => /^auxiliary_|^prompt_model_role$/u.test(name)).map(([, value]) => value)).toEqual([null, null, null, null, null]);
+      await without.run(written);
+      expect(without.requests).toEqual([expect.not.objectContaining({ auxiliary: true })]);
+      await expect(without.job()).resolves.toMatchObject({ status: "completed", attempts: 1, max_attempts: 3, prompt_model_role: null });
+      const work = await queued({});
+      await work.run(refused); await work.run(written);
+      // The two campaigns differ in their ids and in the title of their world.
+      const comparable = ({ campaignId: _campaign, segmentId: _segment, promptJobId: _job, claimAttempt: _attempt, currentClaim: _claim, providerProfileId: _profile, storyContext, ...request }: Request) =>
+        ({ ...request, storyContext: storyContext.replace(/Lantern Coast \w+/gu, "Lantern Coast") });
+      expect(comparable(work.requests[1]!)).toEqual(comparable(without.requests[0]!));
+      const { auxiliary, model: _model, ...first } = comparable(work.requests[0]!), { model: _story, ...second } = comparable(work.requests[1]!);
+      expect(auxiliary).toBe(true); expect(first).toEqual(second);
+    });
+
+    it.each([
+      ["an unusable answer", refused, "invalid_output"],
+      ["a failed request", async () => { throw new Error("Private provider text"); }, "provider_failed"],
+      ["a passage that is too large for it", async () => { throw new ContextBudgetError("context_budget_exceeded", 0, 1); }, "too_large"]
+    ] as const)("asks the frozen story model once after %s", async (_case, answer, reason) => {
+      const work = await queued({}, { maxAttempts: 5 });
+      await work.run(answer);
+      await expect(work.job()).resolves.toMatchObject({ status: "recoverable", attempts: 1, max_attempts: 2, prompt_model_role: "story", lease_owner: null });
+      expect(await work.activity()).toEqual(["illustration_segment.refining"]);
+      await profile("text", "later-story-writer");
+      await work.run(written);
+      expect(work.asked()).toEqual(["auxiliary-writer", "story-writer"]);
+      await expect(work.job()).resolves.toMatchObject({ status: "completed", attempts: 2, prompt_model_role: "story" });
+      expect(work.costs).toEqual([expect.objectContaining({ providerProfileId: work.story!.id, requestedModel: "story-writer" })]);
+      const { id: jobId } = await work.job();
+      expect(fallbacks()).toEqual([{ event: "auxiliary_model_fallback", task: "illustration_prompt", campaignId: work.campaignId, jobId, source: "default_auxiliary", reason,
+        providerProfileId: work.auxiliary!.id, storyProviderProfileId: work.story!.id }]);
+    });
+
+    it("draws the passage from its own text when both models fail", async () => {
+      const work = await queued({}, { maxAttempts: 5 });
+      await work.run(refused); await work.run(refused);
+      await expect(work.run(written)).resolves.toBe(false);
+      expect(work.asked()).toEqual(["auxiliary-writer", "story-writer"]);
+      await expect(work.job()).resolves.toMatchObject({ status: "fallback", prompt_model_role: "story" });
+      const passageRow = await work.passage();
+      expect(passageRow).toMatchObject({ status: "generating", prompt_source: "ai_fallback", resolved_prompt: passageRow.direct_prompt });
+      expect(await work.pictures()).toBe(1);
+    });
+
+    it("goes on with the story model after a restart, during the Auxiliary request or after it", async () => {
+      const during = await queued({}, { maxAttempts: 5 });
+      await during.abandon();
+      await during.run(written);
+      expect(during.asked()).toEqual(["story-writer"]);
+      await expect(during.job()).resolves.toMatchObject({ status: "completed", attempts: 2, prompt_model_role: "story" });
+      expect(fallbacks()).toEqual([expect.objectContaining({ reason: "provider_failed", providerProfileId: during.auxiliary!.id })]);
+
+      const after = await queued({}, { maxAttempts: 5 });
+      await after.run(refused);
+      await after.abandon();
+      // The story model had its one try, so the picture is made without another request.
+      await after.run(written);
+      expect(after.asked()).toEqual(["auxiliary-writer"]);
+      await expect(after.job()).resolves.toMatchObject({ status: "fallback", error_code: "refinement_exhausted" });
+      expect(await after.pictures()).toBe(1);
+    });
+
+    it("keeps the one try of the story model while the turn waits", async () => {
+      const work = await queued({});
+      await work.run(refused);
+      await work.run(async () => { await pool.query("UPDATE generation_jobs SET status='recoverable' WHERE id=$1", [work.generationId]); return written(); });
+      await pool.query("UPDATE generation_jobs SET status='generating' WHERE id=$1", [work.generationId]);
+      await work.run(written);
+      expect(work.asked()).toEqual(["auxiliary-writer", "story-writer", "story-writer"]);
+      await expect(work.job()).resolves.toMatchObject({ status: "completed", prompt_model_role: "story" });
+    });
+
+    it("works without a story model, and uses the passage itself when the Auxiliary model fails", async () => {
+      for (const [answer, status, source] of [[written, "completed", "ai_refined"], [refused, "fallback", "ai_fallback"]] as const) {
+        const work = await queued({ story: false });
+        await expect(work.job()).resolves.toMatchObject({ provider_profile_id: null, prompt_model_role: "auxiliary" });
+        await work.run(answer); await work.run(answer);
+        expect(work.asked()).toEqual(["auxiliary-writer"]);
+        await expect(work.job()).resolves.toMatchObject({ status });
+        await expect(work.passage()).resolves.toMatchObject({ status: "generating", prompt_source: source });
+      }
+    });
+
+    it("goes on with the story model when the Auxiliary model was deleted", async () => {
+      const work = await queued({});
+      await pool.query("DELETE FROM provider_profiles WHERE id=$1", [work.auxiliary!.id]);
+      await work.run(written); await work.run(written);
+      expect(work.asked()).toEqual(["story-writer"]);
+      await expect(work.job()).resolves.toMatchObject({ status: "completed", auxiliary_provider_profile_id: null, prompt_model_role: "story" });
+    });
+
+    it("gives the passages that are queued after the turn was accepted the models of that turn", async () => {
+      const work = await queued({}, { segmentWordCount: 100 }), frozen = { source: "default_auxiliary", providerProfileId: work.auxiliary!.id, model: "auxiliary-writer" };
+      const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id",
+        [work.campaignId, `${acceptedNarration} ${"The lamps along the pier went out one by one, and the crew kept its eyes on the dark water. ".repeat(24)}`])).rows[0]!;
+      await profile("auxiliary", "later-auxiliary-writer");
+      await pool.query(`UPDATE generation_jobs SET status='completed',result_turn_id=$2,expected_turn_number=2,streaming_segments_state=jsonb_build_object('provisionalSetId',
+        (SELECT id FROM turn_illustration_sets WHERE generation_job_id=$1),'provisionalIllustrationReconciliation','pending','illustrationAuxiliaryText',$3::jsonb) WHERE id=$1`, [work.generationId, turn.id, JSON.stringify(frozen)]);
+      expect(await reconcileNextAcceptedStreamingIllustration(pool, createApiIllustrationApplication(pool).generation)).toBe(true);
+      const jobs = (await pool.query("SELECT auxiliary_source,auxiliary_provider_profile_id,auxiliary_requested_model,prompt_model_role FROM illustration_prompt_jobs WHERE campaign_id=$1", [work.campaignId])).rows;
+      expect(jobs.length).toBeGreaterThan(1);
+      expect(jobs).toEqual(jobs.map(() => ({ auxiliary_source: frozen.source, auxiliary_provider_profile_id: frozen.providerProfileId, auxiliary_requested_model: frozen.model, prompt_model_role: "auxiliary" })));
+    });
+
+    it("writes a new description for the player by the same order", async () => {
+      const work = await queued({});
+      await work.run(written);
+      const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [work.campaignId, acceptedNarration])).rows[0]!;
+      await pool.query("UPDATE turn_illustration_sets SET turn_id=$2,status='generating' WHERE campaign_id=$1", [work.campaignId, turn.id]);
+      await pool.query("UPDATE turn_illustration_segments SET turn_id=$2 WHERE campaign_id=$1", [work.campaignId, turn.id]);
+      const asked: Request[] = [], costs: Record<string, unknown>[] = [];
+      const describePicture = (answers: Record<string, Answer>) => describeSegmentIllustration(pool, work.segmentId, providers(), { async refinePrompt(request) {
+        asked.push(request);
+        return { providerRole: "text", providerProfileId: request.providerProfileId, model: request.model, metadata: {}, ...await answers[request.model]!() };
+      } }, { recordIllustrationCost: async (_client, cost) => { costs.push(cost as never); return null; } });
+      await expect(describePicture({ "auxiliary-writer": written })).resolves.toMatchObject({ prompt: expect.stringContaining("A lantern bridge at dusk") });
+      await expect(describePicture({ "auxiliary-writer": refused, "story-writer": written })).resolves.toMatchObject({ prompt: expect.stringContaining("A lantern bridge at dusk") });
+      await expect(describePicture({ "auxiliary-writer": refused, "story-writer": refused })).rejects.toMatchObject({ statusCode: 502 });
+      expect(asked.map((request) => request.model)).toEqual(["auxiliary-writer", "auxiliary-writer", "story-writer", "auxiliary-writer", "story-writer"]);
+      expect(asked.map((request) => request.auxiliary === true)).toEqual([true, true, false, true, false]);
+      expect(costs.map((cost) => cost.requestedModel)).toEqual(["auxiliary-writer", "story-writer"]);
+      expect(fallbacks()).toEqual([1, 2].map(() => expect.objectContaining({ task: "illustration_description", reason: "invalid_output" })));
+      // Nobody else can write it: the text that needs no model.
+      await pool.query("UPDATE provider_profiles SET enabled=false,is_default=false WHERE provider_role='text'");
+      await expect(describePicture({ "auxiliary-writer": refused })).resolves.toMatchObject({ prompt: expect.stringContaining("The ferry groaned") });
     });
   });
 
