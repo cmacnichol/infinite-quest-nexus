@@ -37,6 +37,44 @@ describe("character portrait prompt", () => {
     const sent = (role: string) => characterPortraitPrompt({ name: "Asker", appearance: {}, genre: "Mystery", tone: "", about: { pronouns: "he/him", role, description: "" } });
     expect(sent("Loyal dog")).not.toContain("Clothing"); expect(sent("Ferry keeper")).toContain(OR_CLOTHES);
   });
+  describe("swimwear, or a note that there is no shirt", () => {
+    const about = { pronouns: "", role: "Lifeguard", description: "" }, SWIMWEAR = ", in swimwear that suits the genre";
+    const clothing = (appearance: object, more: object = {}) => characterPortraitPrompt({ name: "Mara", appearance, genre: "Mystery", tone: "", about: { ...about, ...more } }).split("\n").filter((entry) => entry.startsWith("Clothing"));
+    it.each([
+      [{ eyes: "Grey", distinguishingFeatures: "anchor tattoo across the shoulders; always in a red bikini" }, "always in a red bikini"],
+      [{ eyes: "Grey", otherVisualDetails: "Tall. Lives in faded swim trunks, shirtless." }, "Lives in faded swim trunks, shirtless"],
+      [{ otherVisualDetails: "A tall woman in a blue one-piece swimsuit" }, "A tall woman in a blue one-piece swimsuit"],
+      [{ ancestryOrSpecies: "Norwegian", genderPresentation: "Female", equipmentAndAccessories: "whistle over a yellow bathing suit" }, "whistle over a yellow bathing suit"],
+      [{ build: "Muscular, bare-chested" }, `Muscular, bare-chested${SWIMWEAR}`],
+      [{ eyes: "Grey", otherVisualDetails: "A lifeguard who never wears a shirt." }, `A lifeguard who never wears a shirt${SWIMWEAR}`]
+    ])("replaces the plain shirt: %j", (appearance, expected) => { expect(clothing(appearance)).toEqual([`Clothing: ${expected}`]); });
+    it("counts in the free text and in what the character wears now, also next to an appearance", () => {
+      expect(clothing({ eyes: "Grey" }, { description: "Runs the kiosk. Shirtless and sunburnt, in board shorts." })).toEqual(["Clothing: Shirtless and sunburnt, in board shorts"]);
+      expect(clothing({ eyes: "Grey" }, { wearing: "a green bikini and a straw hat" })).toEqual(["Clothing: a green bikini and a straw hat"]);
+      expect(clothing({ build: "bare-chested" }, { wearing: "red swim trunks" })).toEqual(["Clothing: red swim trunks"]);
+      expect(castPortraitAbout({ profile: { "state.clothing": "red swim trunks" } } as never)).toEqual({ pronouns: "", role: "", description: "", wearing: "red swim trunks" });
+    });
+    it("leaves other clothes of the moment and the recorded clothes as they were", () => {
+      expect(clothing({ eyes: "Grey" }, { wearing: "a torn, muddy cloak" })).toEqual([CLOTHES]);
+      expect(clothing({ clothing: "Oilskin coat" }, { wearing: "red swim trunks" })).toEqual(["Clothing: Oilskin coat"]);
+    });
+    it.each([
+      [{ eyes: "Grey", otherVisualDetails: "Never wears a swimsuit" }], [{ eyes: "Grey", otherVisualDetails: "No longer shirtless" }], [{ eyes: "Grey", equipmentAndAccessories: "no top hat" }],
+      [{ eyes: "Grey", equipmentAndAccessories: "two travel trunks" }]
+    ])("does not read it into other words: %j", (appearance) => { expect(clothing(appearance)).toEqual([CLOTHES]); });
+    it("does not take a role for clothes", () => { expect(clothing({ eyes: "Grey" }, { role: "Swimsuit designer" })).toEqual([CLOTHES]); });
+    it.each([
+      [{ apparentAge: "16", build: "bare-chested" }, {}], [{ apparentAge: "late teens", otherVisualDetails: "in a bikini" }, {}], [{ genderPresentation: "boy", build: "shirtless" }, {}],
+      [{ ancestryOrSpecies: "Norwegian", apparentAge: "seventeen", build: "shirtless" }, {}],
+      [{ eyes: "Grey" }, { description: "A 12-year-old in swim trunks." }], [{}, { description: "A fifteen year old girl in a swimsuit." }]
+    ])("keeps the plain shirt for someone who is not an adult: %j %j", (appearance, more) => { expect(clothing(appearance, more)).toEqual([CLOTHES]); });
+    it.each([[{ apparentAge: "18" }], [{ apparentAge: "early 20s" }], [{ apparentAge: "nineteen" }], [{ apparentAge: "twenty-five" }], [{ apparentAge: "1,000 years" }], [{ apparentAge: "mid forties", genderPresentation: "girl next door" }]])(
+      "takes an adult for one: %j", (appearance) => { expect(clothing(appearance, { wearing: "a red bikini" })).toEqual(["Clothing: a red bikini"]); });
+    it("still says nothing for an animal", () => {
+      expect(clothing({ ancestryOrSpecies: "grey wolf", otherVisualDetails: "Follows a woman in a bikini" })).toEqual([]);
+      expect(clothing({ otherVisualDetails: "An old dog that follows a woman in a bikini" })).toEqual([]);
+    });
+  });
   it("keeps the recorded clothes of an animal", () => { expect(prompt({ ancestryOrSpecies: "grey wolf", clothing: "a leather collar" })).toContain("Clothing: a leather collar"); });
   it("puts a campaign edit before the authored value, and reads the older appearance text", () => {
     const authored = profile({ eyes: "Grey", hair: "Black" });
