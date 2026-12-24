@@ -20,11 +20,11 @@ describe("provider profile character tracking limit", () => {
     expect(providerHtml).toMatch(/id="providerRequestTimeoutMinutes"[\s\S]*<wa-input id="providerTrackingConcurrency" label="Character tracking requests at once" type="number" min="1" max="1000" step="1"/u);
     expect(providerHtml).not.toMatch(/id="providerTrackingConcurrency"[^>]*required/u);
   });
-  it("saves it for a text profile, drops it when empty, and shows the saved value", () => {
+  it("saves it for a text or an Auxiliary profile, drops it when empty, and shows the saved value", () => {
     expect(providerScript).toContain("configuration.trackingConcurrency = trackingConcurrency;");
     expect(providerScript).toContain("else delete configuration.trackingConcurrency;");
     expect(providerScript).toContain('elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";');
-    expect(providerScript).toContain('elements.providerTrackingConcurrency.hidden = elements.providerRole.value !== "text";');
+    expect(providerScript).toContain('elements.providerTrackingConcurrency.hidden = !isTextExecutionRole(elements.providerRole.value);');
   });
 
   it("offers Anthropic and OpenAI as text provider types with their own base URLs", () => {
@@ -170,10 +170,10 @@ describe("Nexus management UI contracts", () => {
     expect(options.campaignId).toBe("campaign-a");
     // The Tracking provider: the owner's profiles, and a campaign from an older server carries no value.
     expect(options.providers()).toBe(providers);
-    expect(options.current.characterTrackingProviderProfileId).toBeUndefined();
-    await options.save({ characterTrackingProviderProfileId: "profile-a" });
-    expect(api).toHaveBeenLastCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTrackingProviderProfileId: "profile-a" }) });
-    expect(options.current.characterTrackingProviderProfileId).toBe("profile-a");
+    expect(options.current.characterTrackingProviderChoice).toBeUndefined();
+    await options.save({ characterTrackingProviderChoice: "profile-a" });
+    expect(api).toHaveBeenLastCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTrackingProviderChoice: "profile-a" }) });
+    expect(options.current.characterTrackingProviderChoice).toBe("profile-a");
     expect(options.isCurrent()).toBe(true);
     await options.save({ characterTracking: "off" });
     expect(api).toHaveBeenCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTracking: "off" }) });

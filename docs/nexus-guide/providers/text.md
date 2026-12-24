@@ -101,15 +101,15 @@ When a streamed request is closed for silence, the error says the request went i
 
 ## Character tracking on its own provider
 
-A campaign can track characters with a different text profile than the one that writes its story. This lets a slower or cheaper model, such as one on your own computer, read the story for characters while the story provider keeps writing.
+A campaign can track characters with a different text profile than the one that writes its story. This lets a slower or cheaper model, such as one on your own computer, read the story for characters while the story provider keeps writing. If you want this for all campaigns, set up an [Auxiliary model](./auxiliary.md#character-tracking) instead: campaigns on **Default** use it by themselves.
 
 1. Create a text profile of type **OpenAI-compatible** or **OpenRouter**. For a local server, enter its OpenAI-compatible **Base URL**, for example `http://localhost:1234/v1`, and choose the model. LM Studio native and Manifest profiles cannot track characters.
 2. In the advanced settings, set the **Request timeout** to the longest time one request may take. Tracking requests are not streamed, so this is a limit on the whole request. Tracking allows at least 5 minutes and at most 60.
 3. Set **Character tracking requests at once** to the number of requests the server can run together. Use 1 for a local server that runs one request at a time. Leave it empty to use the installation's shared limit. The limit counts only character tracking on this profile; story requests are not counted and do not wait for it.
 4. Save and enable the profile.
-5. Open the campaign's settings, find **Character tracking and matching**, and choose the profile under **Tracking provider**. **Story provider** goes back to the provider that writes the story.
+5. Open the campaign's settings, find **Character tracking and matching**, and choose the profile under **Tracking provider**. **Default** goes back to the campaign's Auxiliary model, or to the story model without one. **Story provider** is always the provider that writes the story.
 
-The choice applies to turns from then on. If the profile is later disabled, the select shows it as unavailable and new turns are not tracked until you enable it or choose another provider. The story is never sent to a different provider in its place.
+The choice applies to turns from then on. If the profile is later disabled, the select shows it as unavailable and new turns are not tracked until you enable it or choose another provider. The story is never sent to a different provider in its place, also not to the Auxiliary model. If you delete the profile, its campaigns change to **Story provider**.
 
 The number of tracking requests at once is a Portable Setting: it is kept with the profile in a System Archive and restored by System Import.
 
@@ -142,5 +142,5 @@ Each story turn sends a long prompt, and much of it repeats the turn before. A p
 - **OpenRouter response caching is a different feature.** `cache_enabled` in a saved preset returns a whole earlier answer when exactly the same request is sent again. It does not make the next turn cheaper.
 - **LM Studio** reuses a matching start automatically, as long as the same model stays loaded. Another request to that model between two turns can remove the gain:
   - **Automatic character tracking** sends a request after accepted turns when an **OpenAI-compatible** profile points at LM Studio. It does not run with an **LM Studio native** profile, so prefer that profile for a local model.
-  - **Flesh out** and scene character suggestions also send requests, with every profile type. An [Auxiliary model](./auxiliary.md) on another server keeps them away from the story model.
+  - **Flesh out**, scene character suggestions and picture prompts also send requests, with every profile type. An [Auxiliary model](./auxiliary.md) on another server keeps them away from the story model.
   - Do not turn character tracking off for this reason. Campaigns without it do not get the order that makes the prompt repeat.

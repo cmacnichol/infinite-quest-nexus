@@ -11,8 +11,8 @@ import "./provider-editor.css";
 import markup from "./provider-editor.html?raw";
 
 /** The work that the default Auxiliary model does. Add a task here when it moves to the Auxiliary model: the pages name the tasks nowhere else. */
-const AUXILIARY_WORK = ["Flesh out for story characters", "Suggest characters for a scene", "choice repair in Storyteller"];
-const AUXILIARY_NOTE = `The Auxiliary model does supporting work: ${new Intl.ListFormat("en").format(AUXILIARY_WORK)}. The default one works for all campaigns, also those with a story model of their own, unless a campaign chooses otherwise in its settings. The story model takes over what it cannot do, and does all of it when no Auxiliary model is set.`;
+const AUXILIARY_WORK = ["Flesh out for story characters", "Suggest characters for a scene", "Write picture prompts", "Generate and refine a world character", "Organize with AI", "Suggest a cast", "Character tracking", "choice repair in Storyteller"];
+const AUXILIARY_NOTE = `The Auxiliary model does supporting work: ${new Intl.ListFormat("en").format(AUXILIARY_WORK)}. The default one works for worlds and for all campaigns, also those with a story model of their own, unless a campaign chooses otherwise in its settings. The story model takes over what it cannot do, and does all of it when no Auxiliary model is set.`;
 
 export function mountProviderEditor(root, ports) {
   const document = root.ownerDocument;
@@ -1043,7 +1043,7 @@ export function mountProviderEditor(root, ports) {
             + (elements.providerType.value === "openai" ? " For pictures from OpenAI, choose OpenAI-compatible with the base URL https://api.openai.com/v1." : "");
     elements.providerStreaming.disabled = sogni;
     if (sogni) elements.providerStreaming.checked = false;
-    elements.providerTrackingConcurrency.hidden = elements.providerRole.value !== "text";
+    elements.providerTrackingConcurrency.hidden = !isTextExecutionRole(elements.providerRole.value);
     // Only an Anthropic request carries a cache marker with a lifetime.
     elements.providerPromptCacheLifetime.hidden = !anthropic;
     syncModelPrices();
@@ -1138,9 +1138,9 @@ export function mountProviderEditor(root, ports) {
           .filter(([key, value]) => key === "preset" || value !== defaults[key]));
       }
     }
-    // Empty, or a profile that is not a text profile: character tracking shares the installation limit.
+    // Empty, or a profile that cannot track characters: character tracking shares the installation limit.
     const trackingConcurrency = Number(elements.providerTrackingConcurrency.value);
-    if (elements.providerRole.value === "text" && elements.providerTrackingConcurrency.value.trim() !== ""
+    if (isTextExecutionRole(elements.providerRole.value) && elements.providerTrackingConcurrency.value.trim() !== ""
       && Number.isSafeInteger(trackingConcurrency) && trackingConcurrency >= 1 && trackingConcurrency <= 1000) configuration.trackingConcurrency = trackingConcurrency;
     else delete configuration.trackingConcurrency;
     // One hour is the default and is stored as no value, so a profile saved without a change keeps its configuration.

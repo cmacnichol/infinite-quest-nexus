@@ -204,6 +204,13 @@ export function normalizeImportedPlayableCharacter(value: unknown, imported: Pla
   });
 }
 
+/** The empty fields of a character that must be complete, as the issues of a refused answer. */
+export function missingProfileDetails(profile: CharacterProfile | undefined, path: readonly (string | number)[] = []) {
+  return emptyProfileFields(profile).map((field) => ({
+    code: "custom" as const, path: [...path, ...field], message: "Generated character left this field empty.", params: { authoringReason: "missing_profile_detail" }
+  }));
+}
+
 function emptyProfileFields(profile: CharacterProfile | undefined): string[][] {
   const complete = profile ?? characterProfileSchema.parse({});
   return PROFILE_SECTIONS.flatMap((section) => Object.entries(complete[section])
@@ -237,9 +244,7 @@ export function completeCharacterReader<T extends { profile?: CharacterProfile |
         return { ...character, profile: fillEmptyFields(character.profile!, first.profile) };
       }
       first = character;
-      throw new z.ZodError(empty.map((path) => ({
-        code: "custom", path: [...options.path ?? [], ...path], message: "Generated character left this field empty.", params: { authoringReason: "missing_profile_detail" }
-      })));
+      throw new z.ZodError(missingProfileDetails(character.profile, options.path));
     }
   };
 }

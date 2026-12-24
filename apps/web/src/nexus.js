@@ -224,7 +224,8 @@ function showCampaignCharacterSettings(campaign) {
       get autoPhotoNewCharacters() { return selectedCampaign?.autoPhotoNewCharacters ?? null; },
       // Undefined from an older server, which hides the Tracking provider.
       get textProviderProfileId() { return selectedCampaign?.textProviderProfileId; },
-      get characterTrackingProviderProfileId() { return selectedCampaign?.characterTrackingProviderProfileId; }
+      get characterTrackingProviderChoice() { return selectedCampaign?.characterTrackingProviderChoice; },
+      get auxiliaryModelChoice() { return selectedCampaign?.auxiliaryModelChoice; }
     },
     providers: () => providers,
     isCurrent: () => selectedCampaign?.id === campaignId,

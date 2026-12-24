@@ -12,7 +12,6 @@ import { estimateContinuityReviewPlanningTokens, prepareContinuityRepair, prepar
 import { continuityReviewAttemptOutcomeSchema } from "../../../packages/contracts/src/generation-review.js";
 import { prepareGenerationReview } from "./generation-review-adapter.js";
 import { recoverInterruptedStory } from "../../../packages/story-engine/src/interrupted-story.js";
-import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
 import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenCacheMarkerModel, readFrozenChatCompletions, readFrozenReasoningEffort, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView, readFrozenPromptCacheLifetime } from "../../../packages/application/src/memory/generation-context.js";
@@ -77,7 +76,7 @@ import { POINT_OF_VIEW_UNAVAILABLE_MESSAGE, pointOfViewRecoveryMetadata } from "
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import { withTransaction } from "../../../packages/database/src/pool.js";
 import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
-import type { IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
+import type { IllustrationAuxiliaryText, IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
 import {
   activatedEventsFromResponse,
   buildEventExtensionPrompt,
@@ -150,7 +149,7 @@ import { prepareFrozenContinuityReviewRequest } from "./continuity-review-execut
 import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, matchesProfileRevision, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
-import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
+import { prepareCastTracking, type CastTrackingCollaborators } from "./cast-tracking-provider.js";
 import { askAuxiliaryForChoices } from "./auxiliary-choice-repair.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
@@ -301,10 +300,7 @@ type GenerationCostAttribution = Readonly<{
   localCallId?: string;
 }>;
 
-export type GenerationExecutionCollaborators = Readonly<{
-  prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
-  /** The campaign's own tracking provider, or null when the story text provider tracks characters. Throws when it is set but cannot be used. */
-  resolveCastTrackingExecution?: ResolveCastTrackingExecution;
+export type GenerationExecutionCollaborators = CastTrackingCollaborators & Readonly<{
   /** Records provider-free lexical cast mentions with the accepted turn when the campaign's level grants them. Default off. */
   castLexicalMentionsEnabled?: boolean;
   /** Installation flags the commit resolves each campaign's Character tracking level against. */
@@ -315,6 +311,10 @@ export type GenerationExecutionCollaborators = Readonly<{
   prepareIllustrationTextExecution?(
     input: Readonly<{ ownerUserId: string; campaignId: string; operationPrompt: string }>
   ): Promise<IllustrationTextExecutionSnapshot | undefined>;
+  /** The Auxiliary model for the picture prompts of this turn. Undefined when there is none, or when it cannot be used. */
+  prepareIllustrationAuxiliaryText?(
+    input: Readonly<{ ownerUserId: string; campaignId: string; operationPrompt: string }>
+  ): Promise<IllustrationAuxiliaryText | undefined>;
   loadTextExecution(
     ownerUserId: string,
     providerProfileId: string,
@@ -1653,6 +1653,23 @@ function snapshottedStoryLength(context: GenerationExecutionPayload["context_opt
   return { profile, minWords, maxWords };
 }
 
+/**
+ * What the generation froze counts first, also when that is no Auxiliary model: all pictures of a turn have the same models,
+ * whatever the settings are when it is accepted or written again. Pictures never stop a turn.
+ */
+async function illustrationAuxiliaryTextFor(job: GenerationExecutionPayload, collaborators: GenerationExecutionCollaborators) {
+  const { provisionalSetId, illustrationAuxiliaryText: frozen } = job.streaming_segments_state ?? {};
+  // A turn that already has streamed pictures, but says nothing about an Auxiliary model, began with a version without one.
+  if (frozen !== undefined || provisionalSetId) return frozen;
+  try {
+    return await collaborators.prepareIllustrationAuxiliaryText?.({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id,
+      operationPrompt: collaborators.promptFromSnapshot(job.prompt_snapshot, "illustration_refinement") });
+  } catch {
+    logger.warn({ event: "illustration_auxiliary_preparation_failed", generationJobId: job.id });
+    return undefined;
+  }
+}
+
 async function persistOrchestration(
   repository: GenerationExecutionRepository,
   scope: GenerationLeaseScope,
@@ -2504,6 +2521,7 @@ async function executeLoadedGeneration(
           illustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
         }
       }
+      const illustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators);
       const { turnId } = await phase("turn_commit", () => repository.commitAcceptedTurn({
         scope, job, story,
         provider: providerDescriptor as { id: string; providerType: string; model: string },
@@ -2515,6 +2533,7 @@ async function executeLoadedGeneration(
         orchestration: frozenOrchestration as GenerationOrchestrationState,
         fictionAction: frozen.fictionAction as string,
         ...(illustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot } : {}),
+        ...(illustrationAuxiliaryText ? { illustrationAuxiliaryText } : {}),
         collaborators: { memory: collaborators.memory, illustration: collaborators.illustration,
           attributeGenerationCostsToTurn: collaborators.attributeGenerationCostsToTurn },
         onIllustrationEnqueueError(error, acceptedTurnId) {
@@ -3290,6 +3309,8 @@ async function executeLoadedGeneration(
     const { illustrationConfig, segmentTracker } = streamingIllustration;
     let provisionalSetId: string | null = null;
     let streamingIllustrationTextExecutionSnapshot = job.streaming_segments_state?.illustrationTextExecutionSnapshot as IllustrationTextExecutionSnapshot | undefined;
+    /** Null once it is known that this turn has none. */
+    let streamingIllustrationAuxiliaryText = job.streaming_segments_state?.illustrationAuxiliaryText ?? null;
     let illustrationPreflightAttempted = Boolean(streamingIllustrationTextExecutionSnapshot);
     const prepareStreamingIllustrationText = async () => {
       if (illustrationPreflightAttempted) return streamingIllustrationTextExecutionSnapshot;
@@ -3305,6 +3326,7 @@ async function executeLoadedGeneration(
           errorMessage: error instanceof Error ? error.message : String(error) });
         streamingIllustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
       }
+      streamingIllustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators) ?? null;
       return streamingIllustrationTextExecutionSnapshot;
     };
     let visualReference: Promise<string> | undefined;
@@ -3386,7 +3408,8 @@ async function executeLoadedGeneration(
             const streamingState: GenerationStreamingState = {
               ...(job.streaming_segments_state || {}),
               provisionalSetId,
-              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
+              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              illustrationAuxiliaryText: streamingIllustrationAuxiliaryText
             };
             assertActiveGenerationUpdate(
               await repository.saveStreamingSegments(scope, streamingState),
@@ -3406,7 +3429,8 @@ async function executeLoadedGeneration(
               segment,
               config: illustrationConfig,
               visualReference: await streamingVisualReference(),
-              ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
+              ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              auxiliaryText: streamingIllustrationAuxiliaryText
             }
           );
         }
@@ -3433,7 +3457,8 @@ async function executeLoadedGeneration(
             const streamingState: GenerationStreamingState = {
               ...(job.streaming_segments_state || {}),
               provisionalSetId,
-              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
+              ...(streamingIllustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              illustrationAuxiliaryText: streamingIllustrationAuxiliaryText
             };
             assertActiveGenerationUpdate(
               await repository.saveStreamingSegments(scope, streamingState),
@@ -3461,7 +3486,8 @@ async function executeLoadedGeneration(
               },
               config: illustrationConfig,
               visualReference: await streamingVisualReference(),
-              ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
+              ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {}),
+              auxiliaryText: streamingIllustrationAuxiliaryText
             }
           );
         }
@@ -5205,9 +5231,9 @@ async function executeLoadedGeneration(
       let admission: NonNullable<GenerationOrchestrationState["castDiscoveryAdmission"]>;
       try {
         // A campaign's tracking provider that cannot be used is not replaced by the story provider: the turn commits and tracking is marked unavailable.
-        const discoveryExecution = await collaborators.resolveCastTrackingExecution?.({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id })
-          ?? await castDiscoveryAdmissionExecution(job, provider, collaborators.loadTextExecution);
-        admission = { status: "ready", execution: await collaborators.prepareCastDiscoveryExecution({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id, execution: discoveryExecution }) };
+        const { storyFallback, ...execution } = await prepareCastTracking(collaborators, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id,
+          story: () => castDiscoveryAdmissionExecution(job, provider, collaborators.loadTextExecution) });
+        admission = { status: "ready", execution, ...(storyFallback ? { storyFallback } : {}) };
       } catch (error) {
         admission = { status: "unavailable" };
         logger.warn({ event: "cast_discovery_admission_unavailable", generationJobId: job.id,
@@ -5268,6 +5294,7 @@ async function executeLoadedGeneration(
         illustrationTextExecutionSnapshot = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
       }
     }
+    const illustrationAuxiliaryText = await illustrationAuxiliaryTextFor(job, collaborators);
     const { turnId } = await phase("turn_commit", () => repository.commitAcceptedTurn({
       scope,
       job,
@@ -5282,7 +5309,8 @@ async function executeLoadedGeneration(
       orchestration,
       fictionAction: safeAction,
       ...(illustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot } : {}),
-      ...(castAdmission?.status === "ready" ? { castDiscoveryExecution: castAdmission.execution }
+      ...(illustrationAuxiliaryText ? { illustrationAuxiliaryText } : {}),
+      ...(castAdmission?.status === "ready" ? { castDiscoveryExecution: castAdmission.storyFallback ? { ...castAdmission.execution, storyFallback: castAdmission.storyFallback } : castAdmission.execution }
         : castAdmission?.status === "unavailable" ? { castDiscoveryUnavailable: true } : {}),
       ...(collaborators.castLexicalMentionsEnabled === true ? { castLexicalMentions: true } : {}),
       ...(collaborators.characterTracking ? { characterTracking: collaborators.characterTracking } : {}),

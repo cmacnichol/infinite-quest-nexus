@@ -262,7 +262,8 @@ async function resolvePrompt(
   const current = binding(scope.family);
   const source = scope.family === "prompt"
     ? `SELECT COALESCE(NULLIF(segments.resolved_prompt, ''), segments.direct_prompt, '') AS prompt,
-              jobs.provider_profile_id, jobs.requested_model
+              CASE WHEN jobs.prompt_model_role = 'auxiliary' THEN jobs.auxiliary_provider_profile_id ELSE jobs.provider_profile_id END AS provider_profile_id,
+              CASE WHEN jobs.prompt_model_role = 'auxiliary' THEN jobs.auxiliary_requested_model ELSE jobs.requested_model END AS requested_model
          FROM illustration_prompt_jobs jobs
          JOIN turn_illustration_segments segments
            ON segments.id = jobs.segment_id AND segments.owner_user_id = jobs.owner_user_id`

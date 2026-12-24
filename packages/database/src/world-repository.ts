@@ -1177,6 +1177,7 @@ function createPostgresCampaignRepository(
                 c.text_provider_profile_id AS "textProviderProfileId",
                 c.image_provider_profile_id AS "imageProviderProfileId",
                 c.character_tracking_provider_profile_id AS "characterTrackingProviderProfileId",
+                COALESCE(c.character_tracking_provider_profile_id::text, c.character_tracking_provider_choice) AS "characterTrackingProviderChoice",
                 COALESCE(c.auxiliary_provider_profile_id::text, c.auxiliary_model_choice) AS "auxiliaryModelChoice",
                 wv.version_number AS "worldVersionNumber", latest.version_number AS "latestWorldVersionNumber",
                 (latest.version_number > wv.version_number) AS "worldUpdateAvailable",
@@ -1440,10 +1441,13 @@ function createPostgresCampaignRepository(
         });
       }
       const auxiliaryProviderProfileId = request.auxiliaryModelChoice === "default" || request.auxiliaryModelChoice === "story" ? null : request.auxiliaryModelChoice ?? null;
+      // An older client says null for the story text provider. It does not know the default, so it can only mean `story`.
+      const trackingChoice = request.characterTrackingProviderProfileId === undefined ? request.characterTrackingProviderChoice : request.characterTrackingProviderProfileId ?? "story";
+      const trackingProviderProfileId = trackingChoice === "default" || trackingChoice === "story" ? null : trackingChoice ?? null;
       for (const [profileId, role, types] of [
         [request.textProviderProfileId, "text", null],
         [request.imageProviderProfileId, "image", null],
-        [request.characterTrackingProviderProfileId, "text", TRACKING_PROVIDER_TYPES],
+        [trackingProviderProfileId, "text", TRACKING_PROVIDER_TYPES],
         [auxiliaryProviderProfileId, "auxiliary", null]
       ] as const) {
         if (!profileId) continue;
@@ -1466,7 +1470,8 @@ function createPostgresCampaignRepository(
              character_matching = COALESCE($13, character_matching),
              auto_flesh_out_new_characters = COALESCE($14, auto_flesh_out_new_characters),
              auto_photo_new_characters = COALESCE($15, auto_photo_new_characters),
-             character_tracking_provider_profile_id = CASE WHEN $16 THEN $17 ELSE character_tracking_provider_profile_id END,
+             character_tracking_provider_profile_id = CASE WHEN $16::text IS NULL THEN character_tracking_provider_profile_id ELSE $17 END,
+             character_tracking_provider_choice = COALESCE($16, character_tracking_provider_choice),
              auxiliary_model_choice = COALESCE($18, auxiliary_model_choice),
              auxiliary_provider_profile_id = CASE WHEN $18::text IS NULL THEN auxiliary_provider_profile_id ELSE $19 END, updated_at = now()
           WHERE id = $1 AND owner_user_id = $2
@@ -1483,7 +1488,8 @@ function createPostgresCampaignRepository(
           request.storyLengthProfile ?? null, request.storyContextBudgetTokens ?? null,
           request.turnControlStyle ?? null, request.characterTracking ?? null, request.characterMatching ?? null,
           request.autoFleshOutNewCharacters ?? null, request.autoPhotoNewCharacters ?? null,
-          request.characterTrackingProviderProfileId !== undefined, request.characterTrackingProviderProfileId ?? null,
+          // `story` stands beneath a named profile, for the day that the profile goes.
+          trackingProviderProfileId ? "story" : trackingChoice ?? null, trackingProviderProfileId,
           auxiliaryProviderProfileId ? "profile" : request.auxiliaryModelChoice ?? null, auxiliaryProviderProfileId]
       );
       const row = updated.rows[0];

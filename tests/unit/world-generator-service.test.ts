@@ -32,6 +32,7 @@ import { worldContentSchema } from "../../packages/contracts/src/world-library.j
 import type { WorldGenerationProviderCollaborators } from "../../services/runtime/src/provider-application-composition.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
+import { withAuxiliaryText } from "../helpers/auxiliary-text.js";
 
 const NATIVE_PROFILE_ID = "22222222-2222-4222-8222-222222222222";
 
@@ -239,13 +240,13 @@ it("dispatches standalone character repair through one prepared preset workflow"
   });
   const getPreset = vi.fn(async () => ({ slug: "character", name: "Character", versionId: "v1", version: 1, configHash: "b".repeat(64), config: { models: ["native-model"] }, systemPrompt: "Preset character instructions." }));
   const listModels = vi.fn(async () => [{ id: "native-model", contextWindowTokens: 8192, maxOutputTokens: 1024 }]);
-  const providers = {
+  const providers = withAuxiliaryText({
     resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: NATIVE_PROFILE_ID, model: "inherited-model" }) },
     execution: { text: async () => ({ id: NATIVE_PROFILE_ID, name: "Native", providerRole: "text", providerType: "openrouter", model: "inherited-model", contextWindowTokens: 8192, maxOutputTokens: 1024, temperature: 0.7, requestTimeoutMs: 30_000, configuration: {}, executionRevision: "execution", authorityRevision: "authority", textSelection: { kind: "openrouter_preset", slug: "character" }, execute: async () => { throw new Error("legacy execute must not receive enabled native work"); } }) },
     prompts: { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: {} }) },
     promptTools: { content: (_snapshot: unknown, key: keyof typeof PROMPT_TEMPLATE_CATALOG) => PROMPT_TEMPLATE_CATALOG[key].defaultContent },
     authoringTextPlans: { nativePresetPlansEnabled: true, preparedExecutor: { execute: executePrepared }, loadAuthority: async () => ({ id: NATIVE_PROFILE_ID, providerRole: "text", authorityRevision: "authority" }), ports: { resolvePreset: async () => getPreset(), discoverModels: async () => listModels() } }
-  } as unknown as WorldGenerationProviderCollaborators;
+  }) as unknown as WorldGenerationProviderCollaborators;
 
   const content = worldContentSchema.parse({ world: { title: "The Moving Roads" }, playableCharacters: [] });
   const result = await generatePlayableCharacterPreviewForOwner({} as never, "owner-id", {

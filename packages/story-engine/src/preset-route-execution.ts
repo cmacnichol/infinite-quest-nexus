@@ -8,8 +8,12 @@ import type { ReportedProviderCost } from "./providers.js";
 export type LogicalReservation =
   | Readonly<{ kind: "cast_discovery"; ownerUserId: string; jobId: string; chunkOrdinal: number; claimAttempt: number; retryGeneration?: number; leaseToken: string }>
   | Readonly<{ kind: "story"; ownerUserId: string; generationJobId: string; invocationId: string; workerId: string }>
-  | Readonly<{ kind: "authoring"; ownerUserId: string; jobId: string; stageId: string; jobGeneration: number; stageGeneration: number; leaseToken: string; operation: "initial" | "repair" }>
-  | Readonly<{ kind: "illustration"; ownerUserId: string; promptJobId: string; claimAttempt: number; leaseOwner: string; operation: "initial" | "repair" }>
+  | Readonly<{ kind: "authoring"; ownerUserId: string; jobId: string; stageId: string; jobGeneration: number; stageGeneration: number; leaseToken: string; operation: "initial" | "repair";
+    /** Only for a request to the Auxiliary model. The story model can follow in the same claim. */
+    providerProfileId?: string }>
+  | Readonly<{ kind: "illustration"; ownerUserId: string; promptJobId: string; claimAttempt: number; leaseOwner: string; operation: "initial" | "repair";
+    /** Only for a request to the Auxiliary model, because the job names the story model. */
+    providerProfileId?: string }>
   | Readonly<{ kind: "direct"; ownerUserId: string; requestScopeId: string; invocationId: string; operation: "initial" | "repair";
     /** The campaign that this call's cost belongs to, and the turn job when the call is a part of one. */
     campaign?: Readonly<{ campaignId: string; providerProfileId: string; operation: string; generationJobId?: string }>;

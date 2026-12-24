@@ -729,7 +729,7 @@ const DOMAIN_SQL = {
              ) || CASE
                WHEN campaign.character_tracking IS NOT NULL OR campaign.auto_flesh_out_new_characters OR NOT campaign.auto_photo_new_characters
                  OR campaign.character_matching IS NOT NULL OR campaign.non_character_rules <> '[]'::jsonb
-                 OR campaign.character_tracking_provider_profile_id IS NOT NULL
+                 OR campaign.character_tracking_provider_profile_id IS NOT NULL OR campaign.character_tracking_provider_choice <> 'default'
                THEN jsonb_build_object('characterSettings',jsonb_build_object(
                  'characterTracking',campaign.character_tracking,
                  'autoFleshOutNewCharacters',campaign.auto_flesh_out_new_characters,
@@ -742,6 +742,9 @@ const DOMAIN_SQL = {
                  -- Kept out of the strict authority object, and written only when set, for the same reason.
                  WHEN campaign.character_tracking_provider_profile_id IS NOT NULL
                  THEN jsonb_build_object('characterTrackingProviderProfileId',campaign.character_tracking_provider_profile_id)
+                 -- Beneath a named profile the choice says nothing, so that record keeps its bytes too.
+                 WHEN campaign.character_tracking_provider_choice <> 'default'
+                 THEN jsonb_build_object('characterTrackingProviderChoice',campaign.character_tracking_provider_choice)
                  ELSE '{}'::jsonb END)
                ELSE '{}'::jsonb END || CASE
                WHEN campaign.auxiliary_model_choice <> 'default'

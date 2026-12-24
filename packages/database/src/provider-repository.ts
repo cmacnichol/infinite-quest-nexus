@@ -472,8 +472,8 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
       if (!row) throw httpError("Provider profile not found.", 404);
       if (row.provider_role === "text") {
         await client.query("UPDATE campaigns SET text_provider_profile_id=NULL WHERE owner_user_id=$1 AND text_provider_profile_id=$2", [command.ownerUserId, row.id]);
-        // Character tracking returns to the story text provider.
-        await client.query("UPDATE campaigns SET character_tracking_provider_profile_id=NULL WHERE owner_user_id=$1 AND character_tracking_provider_profile_id=$2", [command.ownerUserId, row.id]);
+        // Character tracking returns to the story text provider, and not to the default: the text must not start going to an Auxiliary model unnoticed.
+        await client.query("UPDATE campaigns SET character_tracking_provider_choice='story',character_tracking_provider_profile_id=NULL WHERE owner_user_id=$1 AND character_tracking_provider_profile_id=$2", [command.ownerUserId, row.id]);
         await client.query("DELETE FROM model_chains WHERE owner_user_id=$1 AND provider_profile_id=$2", [command.ownerUserId, row.id]);
         await client.query("DELETE FROM generation_jobs WHERE owner_user_id=$1 AND provider_profile_id=$2", [command.ownerUserId, row.id]);
       }

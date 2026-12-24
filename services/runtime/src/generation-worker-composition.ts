@@ -32,7 +32,7 @@ import {
   type GenerationExecutionCollaborators,
   type GenerationExecutorDependencies
 } from "./generation-executor-adapter.js";
-import { loadConfig, prepareIllustrationTextExecution } from "./illustration-segment-job-adapter.js";
+import { loadConfig, prepareIllustrationAuxiliaryText, prepareIllustrationTextExecution } from "./illustration-segment-job-adapter.js";
 import type { ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 type WorkerGenerationRepository = GenerationClaimRepository & GenerationExecutionRepository;
@@ -68,6 +68,7 @@ export function createGenerationExecutionCollaborators(
   return {
     ...(providers.prepareCastDiscoveryExecution ? { prepareCastDiscoveryExecution: providers.prepareCastDiscoveryExecution } : {}),
     ...(providers.resolveCastTrackingExecution ? { resolveCastTrackingExecution: providers.resolveCastTrackingExecution } : {}),
+    ...(providers.resolveCastTrackingAuxiliary ? { resolveCastTrackingAuxiliary: providers.resolveCastTrackingAuxiliary } : {}),
     ...(providers.castLexicalMentionsEnabled === true ? { castLexicalMentionsEnabled: true } : {}),
     ...(providers.characterTracking ? { characterTracking: providers.characterTracking } : {}),
     memory: memory.generation,
@@ -82,6 +83,10 @@ export function createGenerationExecutionCollaborators(
         return undefined;
       }
       return prepareIllustrationTextExecution(ownerUserId, campaignId, config, operationPrompt, providers);
+    },
+    prepareIllustrationAuxiliaryText: async ({ ownerUserId, campaignId, operationPrompt }) => {
+      const config = await loadConfig(pool, ownerUserId, campaignId).catch(() => null);
+      return config ? prepareIllustrationAuxiliaryText(ownerUserId, campaignId, config, operationPrompt, providers) : undefined;
     },
     loadTextExecution: (ownerUserId, providerProfileId, model) => providers.execution.text(
       { ownerUserId },

@@ -150,7 +150,7 @@ Recording Observations and mentions of Cast members from accepted narration so t
 _Avoid_: Trackers, cast discovery (in user-facing prose)
 
 **Character tracking provider**:
-The provider profile a campaign uses to track characters. Empty means the story text provider.
+The provider profile a campaign names to track characters. It is never replaced by another one. A campaign without one is on Default, the Auxiliary model with the story model behind it, or on Story provider, always the story model.
 _Avoid_: Scan provider, discovery provider
 
 **Automatic match**:

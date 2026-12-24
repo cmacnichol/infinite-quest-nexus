@@ -92,6 +92,7 @@ describe("provider application composition capability cache transactions", () =>
         castAutoMatchEnabled: autoMatch, castContextEnabled: false });
       expect(typeof graph.generation.prepareCastDiscoveryExecution).toBe(discovery ? "function" : "undefined");
       expect(typeof graph.generation.resolveCastTrackingExecution).toBe(discovery ? "function" : "undefined");
+      expect(typeof graph.generation.resolveCastTrackingAuxiliary).toBe(discovery ? "function" : "undefined");
       expect(pool.query).not.toHaveBeenCalled();
     }
   });

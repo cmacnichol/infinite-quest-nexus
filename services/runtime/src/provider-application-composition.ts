@@ -47,10 +47,9 @@ import type { SchemaVerification, SchemaVerificationV2 } from "@infinite-quest/c
 import type { DirectAuthoringTextPlanOptions, PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import { prepareCastDiscoveryExecution } from "./campaign-cast-discovery-adapter.js";
 import { createTextModelCheckRepository } from "../../../packages/database/src/text-model-check-repository.js";
-import { createCastModelVerification, type CastModelCheckMode } from "./cast-model-verification.js";
+import { createCastModelVerification } from "./cast-model-verification.js";
 import { createAuxiliaryTextResolver, type ResolveAuxiliaryText } from "./auxiliary-text.js";
-import { createCastTrackingProviderResolver, type ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
-import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
+import { createCastTrackingAuxiliaryResolver, createCastTrackingProviderResolver, type CastDiscoveryPreparation, type CastTrackingCollaborators } from "./cast-tracking-provider.js";
 import { createPreparedTextExecutor } from "./prepared-text-executor.js";
 import { readCampaignMatchingSettings } from "../../../packages/database/src/campaign-cast-matching-repository.js";
 import { createTextProviderCapacityRepository } from "../../../packages/database/src/text-provider-capacity-repository.js";
@@ -104,14 +103,9 @@ export type ProviderConsumerRuntime = Readonly<{
   costContext(client: DatabaseClient): Parameters<ProviderCostPort["recordCost"]>[0];
 }>;
 
-/** `modelCheck` absent: only what is known about the model is used, and nothing is sent. */
-export type CastDiscoveryPreparation = { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution; modelCheck?: CastModelCheckMode };
-
-export type ApiGenerationProviderCollaborators = ProviderConsumerRuntime & Readonly<{
+/** The members of `CastTrackingCollaborators` are there exactly when character discovery is on for the installation. */
+export type ApiGenerationProviderCollaborators = ProviderConsumerRuntime & CastTrackingCollaborators & Readonly<{
   authoringTextPlans?: DirectAuthoringTextPlanOptions;
-  prepareCastDiscoveryExecution?(input: CastDiscoveryPreparation): Promise<CastDiscoveryExecution>;
-  /** Present exactly when `prepareCastDiscoveryExecution` is. Null: the story text provider tracks characters. */
-  resolveCastTrackingExecution?: ResolveCastTrackingExecution;
   /** Provider-free lexical mention tracking is available while editing is enabled; the campaign's level decides at commit. */
   castLexicalMentionsEnabled?: boolean;
   /** Installation flags each campaign's Character tracking level resolves against. */
@@ -421,8 +415,13 @@ function createInternals(
     resolveDirect: (request) => runtime.resolution.resolveDirect(request),
     loadTextExecution: (ownerUserId, providerProfileId, model) => runtime.execution.text({ ownerUserId }, providerProfileId, "text", model)
   });
-  const castDiscovery = options.castDiscoveryEnabled === true
-    ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution, resolveCastTrackingExecution } : {};
+  const resolveCastTrackingAuxiliary = createCastTrackingAuxiliaryResolver({
+    readCampaignTrackingChoice: async (ownerUserId, campaignId) => (await pool.query<{ choice: string }>(
+      "SELECT character_tracking_provider_choice AS choice FROM campaigns WHERE id=$1 AND owner_user_id=$2", [campaignId, ownerUserId])).rows[0]?.choice ?? null,
+    resolveAuxiliaryText: runtime.resolveAuxiliaryText
+  });
+  const castDiscovery: CastTrackingCollaborators = options.castDiscoveryEnabled === true
+    ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution, resolveCastTrackingExecution, resolveCastTrackingAuxiliary } : {};
 
   const worldGeneration = Object.freeze({ ...runtime, prompts: worldPrompts, costs: worldCosts, authoringTextPlans });
   const infiniteWorlds = Object.freeze({

@@ -124,6 +124,7 @@ const branchCampaignRowSchema = z.object({
   textProviderProfileId: z.uuid().nullable(),
   imageProviderProfileId: z.uuid().nullable(),
   characterTrackingProviderProfileId: z.uuid().nullable(),
+  characterTrackingProviderChoice: z.enum(["default", "story"]),
   auxiliaryModelChoice: z.enum(["default", "story", "profile"]),
   auxiliaryProviderProfileId: z.uuid().nullable(),
   stateRevision: z.number().int().min(0),
@@ -676,6 +677,7 @@ function createPostgresCampaignAuthorityRepository(
                 c.text_provider_profile_id AS "textProviderProfileId",
                 c.image_provider_profile_id AS "imageProviderProfileId",
                 c.character_tracking_provider_profile_id AS "characterTrackingProviderProfileId",
+                c.character_tracking_provider_choice AS "characterTrackingProviderChoice",
                 c.auxiliary_model_choice AS "auxiliaryModelChoice",
                 c.auxiliary_provider_profile_id AS "auxiliaryProviderProfileId",
                 cs.revision AS "stateRevision", cs.default_triggers AS "defaultTriggers",
@@ -794,8 +796,8 @@ function createPostgresCampaignAuthorityRepository(
            character_snapshot, legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
            character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters,
            character_matching, non_character_rules, character_tracking_provider_profile_id,
-           auxiliary_model_choice, auxiliary_provider_profile_id
-         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22)
+           auxiliary_model_choice, auxiliary_provider_profile_id, character_tracking_provider_choice
+         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23)
          RETURNING id`,
         [
           scope.ownerUserId,
@@ -819,7 +821,8 @@ function createPostgresCampaignAuthorityRepository(
           json(source.nonCharacterRules),
           source.characterTrackingProviderProfileId,
           source.auxiliaryModelChoice,
-          source.auxiliaryProviderProfileId
+          source.auxiliaryProviderProfileId,
+          source.characterTrackingProviderChoice
         ]
       );
       const branchCampaignId = branchCampaign.rows[0]?.id;

@@ -29,6 +29,7 @@ import { worldContentSchema } from "../../packages/contracts/src/world-library.j
 import { createProviderWorldGenerationCollaborator } from "../../services/runtime/src/world-campaign-composition.js";
 import type { WorldGenerationProviderCollaborators } from "../../services/runtime/src/provider-application-composition.js";
 import { getDashboardStats } from "../helpers/memory-aware-services.js";
+import { withAuxiliaryText } from "../helpers/auxiliary-text.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -446,7 +447,7 @@ integration("world generation supporting PostgreSQL adapters", () => {
       { name: "Wrong", profile }, { name: "Iris", profile, rpgStats: [{ name: "discard" }] }
     ];
     const execute = vi.fn(async (_request: ProviderRequest) => ({ content: JSON.stringify(payloads.shift()), responseId: "r", finishReason: "stop", outputLimited: false, modelInstanceId: "test", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {} }));
-    const providers = { resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) }, execution: { text: async () => ({ execute }) }, prompts: { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: {} }) }, promptTools: { content: () => "Create a character." } } as unknown as WorldGenerationProviderCollaborators;
+    const providers = withAuxiliaryText({ resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) }, execution: { text: async () => ({ execute }) }, prompts: { loadWorldGenerationPromptSnapshot: async () => ({ snapshot: {} }) }, promptTools: { content: () => "Create a character." } }) as unknown as WorldGenerationProviderCollaborators;
     const collaborator = createProviderWorldGenerationCollaborator(pool, providers, createPostgresWorldCampaignTransactionPort(pool), repositoryModule.createPostgresWorldGenerationProgressRepository());
     const content = worldContentSchema.parse({ world: { title: "Atlas" }, entities: [...Array.from({ length: 19_998 }, (_, n) => ({ type: "npc", name: `N${n}` })), { kind: "character", title: "Hidden" }, { category: "person", label: "Person" }] });
     const result = await collaborator.suggestCastPreview({ ownerUserId }, { content, count: 3 });
@@ -461,7 +462,7 @@ integration("world generation supporting PostgreSQL adapters", () => {
     const legacy = await collaborator.generatePlayableCharacterPreview({ ownerUserId }, { content, prompt: "Create legacy playable" });
     expect(legacy.character.campaignUse).toBe("playable");
     expect(execute.mock.calls[3]![0].systemPrompt).toContain("character-authoring-v4-complete-profile");
-    const unavailable = { ...providers, resolution: { resolveDirect: async () => ({ status: "unavailable" }) } } as unknown as WorldGenerationProviderCollaborators;
+    const unavailable = withAuxiliaryText({ ...providers, resolution: { resolveDirect: async () => ({ status: "unavailable" }) } }) as unknown as WorldGenerationProviderCollaborators;
     const offline = createProviderWorldGenerationCollaborator(pool, unavailable, createPostgresWorldCampaignTransactionPort(pool), repositoryModule.createPostgresWorldGenerationProgressRepository());
     await expect(offline.suggestCastPreview({ ownerUserId }, { content, count: 3 })).rejects.toMatchObject({ statusCode: 409 });
     expect(content.entities).toHaveLength(20_000);

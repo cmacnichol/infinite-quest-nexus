@@ -45,7 +45,13 @@ In character review, **Skip for now** only moves past an item for the current re
 
 **Character tracking and matching.** Each campaign decides how matching works. In Nexus, open the campaign's settings and choose the **Story behavior** tab. In the new web app, open the campaign's settings and find the section **Character tracking and matching**. Under **Character matching**, **Automatic when confident** makes clear matches for you and lets you undo them, and **Always ask** makes every new name wait for your answer. A change is saved at once and applies to turns from now on. Items already waiting stay in **Needs attention**. A campaign that was made before automatic matching, or imported from an older archive, shows a notice at the top of the Characters list until you choose. It says that characters are now matched automatically when the match is clear, for new turns only. Choose **Keep automatic** to accept that, or **Always ask** to turn it off. Either choice ends the notice. The notice waits until a story turn has finished before it saves; the settings section does not. Until you choose, the settings show **Automatic when confident** already selected, so the notice is the way to accept it. New campaigns start with **Automatic when confident**. If the server's administrator has turned automatic matching off, the campaign shows that, and only **Always ask** is available.
 
-**Tracking provider** chooses which of your text providers reads the story for characters. **Story provider** uses the one that writes the story. Another provider is used for new turns and for scans of earlier turns; your story is still written by the story provider. If the chosen provider is turned off, the list shows it as unavailable and new turns are not tracked until you turn it on or choose another one. Some installations do not show this setting.
+**Tracking provider** chooses who reads the story for characters, in new turns and in scans of earlier turns. Your story is still written by the story provider.
+
+- **Default** uses your [Auxiliary model](../nexus-guide/providers/auxiliary.md) if there is one that can do it, and otherwise the model that writes the story. The list and the text below it name the model. If the Auxiliary model cannot read a turn, the story model reads that turn.
+- **Story provider** always uses the model that writes the story.
+- One of your text providers does it alone. No other provider gets the text in its place.
+
+If the default says that your Auxiliary model cannot track characters, it also says why. Choose **Check again** after you changed something. If a provider that you chose is turned off, the list shows it as unavailable and new turns are not tracked until you turn it on or choose another one. Some installations do not show this setting.
 
 OpenAI, OpenAI-compatible and OpenRouter text profiles can track characters. With an OpenAI or OpenAI-compatible profile the game checks by itself whether the model can do it: it sends the model a short made-up text and looks at the answer. It does this once for each model and settings, and again after 30 days. With OpenRouter, choose a preset, or ask your operator to check the model. If a model cannot be used, **Tracking and tools** says why and what you can do, such as choosing another model under **Tracking provider**. A tracking failure leaves your accepted story intact.
 
@@ -63,7 +69,7 @@ If a campaign has turns that were never read for characters, such as an imported
 - If the provider does not answer, the game waits and tries again. If the model cannot track characters, the game says why and tries again later. **Try again now** does it at once.
 - **Details, or choose turns yourself** holds the controls for one scan: pause and resume it, cancel it, retry failed turns, or preview and start a range of your own. After **Cancel**, the game does not start by itself again until you start it.
 
-Every turn is sent to your tracking provider once, so a long story can take a while and can cost money with a paid provider. To prevent it, set the campaign's character tracking to **Off**, or cancel the scan.
+Every turn is sent to the model that tracks characters once, and to the story model as well if the Auxiliary model could not read it, so a long story can take a while and can cost money with a paid provider. To prevent it, set the campaign's character tracking to **Off**, or cancel the scan.
 
 On the Story page and in the new web app, **Likely included for this input** under **Tracking and tools** estimates which characters fit the current story context. Enter the intended story input and choose **Refresh estimate**. It explains selection and omissions within the available budget without sending a model request. Refresh after the story or characters change; later routing and action assessment can change the final selection.
 
@@ -131,7 +137,7 @@ You cannot save character changes while a story turn is being written or is wait
 
 ### Organize the Starting Character
 
-**Organize with AI** is on the Starting Character's page. It asks the campaign's text model to sort the character's existing notes and details into the right fields. Review each proposal beside the existing value, untick any you do not want, and choose **Apply selected**. This saves the ticked proposals at once. **Cancel** changes nothing.
+**Organize with AI** is on the Starting Character's page. It asks the campaign's [Auxiliary model](../nexus-guide/providers/auxiliary.md) or, without one, its story model to sort the character's existing notes and details into the right fields. Review each proposal beside the existing value, untick any you do not want, and choose **Apply selected**. This saves the ticked proposals at once. **Cancel** changes nothing.
 
 ## Flesh out a character
 

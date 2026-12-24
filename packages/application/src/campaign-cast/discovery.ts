@@ -8,6 +8,10 @@ export type CastDiscoveryExecution = { providerProfileId: string; plan: TextExec
     providerType: ResponseContractProviderType; configuration: Readonly<Record<string, unknown>>;
     identityPolicy?: CastIdentityPolicy; factPolicy?: CastFactPolicy | undefined; promptIdentifier?: CastDiscoveryPromptIdentifier; castPresetsEnabled?: boolean | undefined };
 };
+/** The story model, prepared beside a default Auxiliary model (ADR 0060). It reads a turn once when the Auxiliary model could not. */
+export type CastStoryFallback = { source: "campaign_auxiliary" | "default_auxiliary"; execution: CastDiscoveryExecution };
+/** What a job or a scan is queued with. A model that the player named has no fallback. */
+export type CastTrackingExecution = CastDiscoveryExecution & { storyFallback?: CastStoryFallback };
 export type CastDiscoveryClaim = {
   id: string; scope: CastScope; source: CastDiscoverySource; chunkOrdinal: number; chunkCount: number;
   execution: CastDiscoveryExecution; attempt: number; retryGeneration?: number; leaseToken: string; output: CastDiscoveryOutput | null;
