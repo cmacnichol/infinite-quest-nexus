@@ -2958,7 +2958,7 @@ describe("generation executor adapter", () => {
       }), resolveCastTrackingExecution: vi.fn(async () => {
         if (discovery === "tracking-unavailable") throw Object.assign(new Error("CAST_PRIVATE_SECRET_STORY_CANARY"), { code: "cast_tracking_provider_unavailable" });
         return discovery === "tracking" ? trackingExecution : null;
-      }), resolveCastTrackingAuxiliary: vi.fn(async () => discovery === "auxiliary" ? { source: "default_auxiliary", execution: auxiliaryExecution } : null) }),
+      }), resolveCastTrackingAuxiliary: vi.fn(async () => discovery === "auxiliary" || discovery.startsWith("saved") ? { source: "default_auxiliary", execution: auxiliaryExecution } : null) }),
       promptFromSnapshot: vi.fn(() => "Write fiction."), recordProfileCost: vi.fn(async () => undefined), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
     } as unknown as GenerationExecutionCollaborators;
     const warningLogs = discovery === "unavailable" || discovery === "tracking-unavailable" ? vi.spyOn(logger, "warn") : undefined;
@@ -2983,7 +2983,9 @@ describe("generation executor adapter", () => {
       .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId, execution: trackingExecution });
     if (discovery === "ready" || discovery === "tracking" || discovery === "tracking-unavailable") expect(collaborators.resolveCastTrackingExecution)
       .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId });
-    if (discovery.startsWith("saved")) expect(collaborators.resolveCastTrackingExecution).not.toHaveBeenCalled();
+    // What the generation stored is not chosen again. That it stored no Auxiliary model holds too, although there is one by now.
+    if (discovery.startsWith("saved")) { expect(collaborators.resolveCastTrackingExecution).not.toHaveBeenCalled(); expect(collaborators.resolveCastTrackingAuxiliary).not.toHaveBeenCalled(); }
+    if (discovery === "saved") expect(vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0].castDiscoveryExecution).not.toHaveProperty("storyFallback");
     if (discovery === "unavailable") expect(collaborators.prepareCastDiscoveryExecution)
       .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId, execution: provider });
     if (warningLogs) {
