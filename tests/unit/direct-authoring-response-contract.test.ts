@@ -6,8 +6,9 @@ import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine
 import { estimateStoryTokens } from "../../packages/story-engine/src/token-estimate.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
-import { prepareDirectAuthoringTextExecution, useCompatibleCharacterJson } from "../../services/runtime/src/authoring-text-execution-preparation.js";
+import { prepareDirectAuthoringTextExecution, UnverifiedAuthoringModelError } from "../../services/runtime/src/authoring-text-execution-preparation.js";
 import type { ProviderResult } from "../../packages/story-engine/src/providers.js";
+import { nativeTextPlans, nativeTextProfile, type StructuredOutput } from "../helpers/native-text-plans.js";
 
 const PROFILE_ID = "11111111-1111-4111-8111-111111111111";
 const ENDPOINT_ID = "endpoint-identity";
@@ -88,20 +89,6 @@ function discoveryPorts(preset = false,
 }
 
 describe("direct authoring v2 response contracts", () => {
-  it("selects compatible JSON only for unverified Auto character operations or explicit Legacy JSON", () => {
-    const provider = { ...execution(undefined), providerType: "openai_compatible" as const, configuration: { textResponseFormatPolicy: "auto" } };
-    const capabilities = createProviderResponseFormatCapabilities({
-      records: [{ ...verification("supporting_character"), providerType: "openai_compatible", visibleAnswer: true,
-        routeConfigHash: capabilityRouteConfigHash(provider.configuration), providerRoutingSlugs: [] }],
-      now: () => Date.parse("2026-09-20T00:00:00.000Z")
-    });
-    expect(useCompatibleCharacterJson(provider, "supporting_character", capabilities)).toBe(false);
-    expect(useCompatibleCharacterJson(provider, "standalone_character", capabilities)).toBe(true);
-    expect(useCompatibleCharacterJson({ ...provider, configuration: { textResponseFormatPolicy: "legacy" } }, "supporting_character", capabilities)).toBe(true);
-    expect(useCompatibleCharacterJson({ ...provider, configuration: {} }, "standalone_character", capabilities)).toBe(false);
-    expect(useCompatibleCharacterJson({ ...provider, providerType: "openrouter" }, "standalone_character", capabilities)).toBe(false);
-  });
-
   it("rejects a preset when native preparation is unavailable, including an explicit alias override", async () => {
     const provider = execution({ kind: "openrouter_preset", slug: "authoring" });
     await expect(prepareDirectAuthoringTextExecution({
@@ -301,7 +288,7 @@ describe("direct authoring v2 response contracts", () => {
         loadAuthority: async () => ({ id: PROFILE_ID, providerRole: "text", authorityRevision: "authority-revision", endpointIdentity: ENDPOINT_ID }),
         ports, responseFormatCapabilities: directCapabilities()
       } as never
-    })).rejects.toThrow(/verified response contract|required response contract/i);
+    })).rejects.toBeInstanceOf(UnverifiedAuthoringModelError);
     expect(preparedExecute).not.toHaveBeenCalled();
     expect(provider.execute).not.toHaveBeenCalled();
   });
@@ -373,5 +360,62 @@ describe("direct authoring v2 response contracts", () => {
       }
     })).rejects.toMatchObject({ code: "context_budget_exceeded", scope: "provider_request" });
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("Structured output of a direct authoring request", () => {
+  const advertised = ["response_format", "structured_outputs"];
+  /** Plain JSON, a request with a schema, or a refusal. */
+  async function sentAs(structuredOutput: StructuredOutput, extra: Record<string, unknown> = {}, verified: Parameters<typeof nativeTextPlans>[1] = [], parameters: string[] | null = null,
+    operationPrompts: Parameters<typeof prepareDirectAuthoringTextExecution>[0]["operationPrompts"] = { castDraft: "Draft.", castDraftRepair: "Draft." }) {
+    const profile = nativeTextProfile(structuredOutput, extra), plans = nativeTextPlans(profile, verified, parameters);
+    const outcome = await prepareDirectAuthoringTextExecution({ ownerUserId: "owner-1", execution: { ...profile, execute: vi.fn() } as never, operationPrompts, options: plans.options })
+      .then(prepared => prepared ? "schema" : "plain JSON", (error: unknown) => { if (error instanceof UnverifiedAuthoringModelError) return "refused"; throw error; });
+    return { outcome, modelLists: plans.discoverModels.mock.calls.length };
+  }
+
+  it.each([
+    ["openai_compatible", "legacy", "plain JSON"], ["openai_compatible", "auto", "plain JSON"], ["openai_compatible", "required", "refused"], ["openai_compatible", undefined, "refused"],
+    ["lmstudio", "legacy", "plain JSON"], ["lmstudio", "auto", "plain JSON"], ["lmstudio", "required", "refused"], ["lmstudio", undefined, "refused"],
+    ["openrouter", "legacy", "plain JSON"], ["openrouter", "auto", "plain JSON"], ["openrouter", "required", "refused"], ["openrouter", undefined, "refused"],
+    // Their profiles do not offer "Use schema when verified", and a Manifest profile without a saved choice uses Legacy JSON.
+    ["manifest", "legacy", "plain JSON"], ["manifest", "auto", "refused"], ["manifest", "required", "refused"], ["manifest", undefined, "plain JSON"],
+    ["openai", "legacy", "plain JSON"], ["openai", "auto", "refused"], ["openai", "required", "refused"],
+    ["anthropic", "legacy", "plain JSON"], ["anthropic", "auto", "refused"], ["anthropic", "required", "refused"]
+  ] as const)("sends work of an unverified %s model with %s as: %s", async (providerType, structuredOutput, expected) => {
+    const model = providerType === "manifest" ? "vendor/test-model" : "test-model";
+    expect((await sentAs(structuredOutput, { providerType, model }, [], providerType === "openrouter" ? advertised : null)).outcome).toBe(expected);
+  });
+
+  it.each(["openai_compatible", "lmstudio", "openrouter"] as const)("uses the schema of a verified %s model, unless Legacy JSON is chosen", async (providerType) => {
+    const parameters = providerType === "openrouter" ? advertised : null;
+    expect((await sentAs("auto", { providerType }, ["cast_draft"], parameters)).outcome).toBe("schema");
+    expect((await sentAs("required", { providerType }, ["cast_draft"], parameters)).outcome).toBe("schema");
+    expect((await sentAs("legacy", { providerType }, ["cast_draft"], parameters)).outcome).toBe("plain JSON");
+  });
+
+  it("sends plain JSON when only some operations of the task are verified", async () => {
+    const prompts = { worldOutline: "World.", seedCharacter: "Character." };
+    for (const [providerType, parameters] of [["openai_compatible", null], ["openrouter", advertised]] as const) {
+      expect((await sentAs("auto", { providerType }, ["world_outline"], parameters as string[] | null, prompts)).outcome).toBe("plain JSON");
+      expect((await sentAs("required", { providerType }, ["world_outline"], parameters as string[] | null, prompts)).outcome).toBe("refused");
+      expect((await sentAs("auto", { providerType }, ["world_outline", "world_seed_character"], parameters as string[] | null, prompts)).outcome).toBe("schema");
+    }
+  });
+
+  it("sends plain JSON when the model list rules out the schema that a record allows", async () => {
+    expect((await sentAs("auto", {}, ["cast_draft"], ["temperature"])).outcome).toBe("plain JSON");
+    expect((await sentAs("required", {}, ["cast_draft"], ["temperature"])).outcome).toBe("refused");
+  });
+
+  it("does not ask the server for its models when it will send plain JSON anyway", async () => {
+    expect(await sentAs("legacy")).toEqual({ outcome: "plain JSON", modelLists: 0 });
+    expect(await sentAs("auto")).toEqual({ outcome: "plain JSON", modelLists: 0 });
+  });
+
+  it("says what to change when it refuses a model", async () => {
+    const profile = nativeTextProfile("required");
+    await expect(prepareDirectAuthoringTextExecution({ ownerUserId: "owner-1", execution: { ...profile, execute: vi.fn() } as never, operationPrompts: { organizer: "Organize." }, options: nativeTextPlans(profile).options }))
+      .rejects.toMatchObject({ code: "response_contract_unverified", statusCode: 422, details: { code: "response_contract_unverified" }, message: expect.stringMatching(/not verified for this task.*Structured output/u) });
   });
 });

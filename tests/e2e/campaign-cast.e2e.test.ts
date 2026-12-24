@@ -1513,12 +1513,14 @@ for (const surface of ["Story", "Nexus"]) for (const seeded of [false, true]) te
 test("Story keeps manual editing available with an offline provider", async ({ page }) => {
   const api = await fixture(page, false, true, false, false, false, true, false);
   let previews = 0;
-  await page.route("**/flesh-out-preview", route => { previews++; return route.fulfill({ status: 503, json: { code: "cast_discovery_unavailable" } }); });
+  const unverified = "The text model is not verified for this task. Open its provider profile in Settings, then change Structured output from “Require verified schema” or verify the model.";
+  await page.route("**/flesh-out-preview", route => { previews++; return route.fulfill({ status: 503, json: previews === 1 ? { code: "cast_model_unverified", message: unverified } : { code: "cast_discovery_unavailable" } }); });
   const dialog = page.locator("#campaignCastDialog");
   await expect(dialog.locator(".character-page h1")).toHaveText("Mara");
   await dialog.locator(".character-page-actions").getByRole("button", { name: "Flesh out", exact: true }).click();
   const region = dialog.locator(".cast-flesh-out");
-  await region.getByRole("button", { name: "Generate complete character" }).click(); await expect(region).toContainText("Check the campaign's text provider"); await expect(region.getByRole("button", { name: "Try again" })).toBeEnabled();
+  await region.getByRole("button", { name: "Generate complete character" }).click(); await expect(region).toContainText(unverified);
+  await region.getByRole("button", { name: "Try again" }).click(); await expect(region).toContainText("Check the campaign's text provider"); await expect(region.getByRole("button", { name: "Try again" })).toBeEnabled();
   expect(api.writes).toEqual([]);
   const story = dialog.locator('.character-page-section[data-section="Story"]'), field = story.getByLabel("Background", { exact: true });
   await story.getByRole("button", { name: "Edit", exact: true }).click();
@@ -1526,7 +1528,7 @@ test("Story keeps manual editing available with an offline provider", async ({ p
   await story.getByRole("button", { name: "Save", exact: true }).click();
   await expect(story.getByRole("status")).toContainText("Saved Background.");
   await expect.poll(() => api.writes.length).toBe(1); expect(api.writes[0].draftEvidenceFences).toBeUndefined();
-  expect(previews).toBe(1);
+  expect(previews).toBe(2);
 });
 
 for (const width of [1280, 390]) test(`lifecycle review, merge, undo, remove and promotion at ${width}`, async ({ page }) => {

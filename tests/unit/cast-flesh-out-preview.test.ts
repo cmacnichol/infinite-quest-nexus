@@ -6,6 +6,7 @@ import { fleshOutEligiblePaths, fleshOutMissingPaths } from "../../packages/doma
 import { logger } from "../../packages/logger/src/index.js";
 import { ProviderTransportError } from "../../packages/story-engine/src/providers.js";
 import { auxiliaryProfileId, withAuxiliaryText, type AuxiliaryMock } from "../helpers/auxiliary-text.js";
+import { nativeTextPlans, nativeTextProfile, type StructuredOutput } from "../helpers/native-text-plans.js";
 
 const ownerUserId = "11111111-1111-4111-8111-111111111111", campaignId = "22222222-2222-4222-8222-222222222222", id = "33333333-3333-4333-8333-333333333333", evidenceId = "44444444-4444-4444-8444-444444444444";
 const scope = { ownerUserId, campaignId }, boundary = { turnNumber: 1, timelineRevision: 0 };
@@ -255,5 +256,58 @@ describe("Flesh out and the Auxiliary model", () => {
     // Another worker took the job over, or the database did not answer. Nobody knows what was sent, so nothing more is.
     const lost = both(works), claim = automatic(lost); claim.jobs.markDispatched.mockResolvedValue(false); await claim.run();
     expect(lost.auxiliary).not.toHaveBeenCalled(); expect(lost.execute).not.toHaveBeenCalled(); expect(claim.jobs.fail).not.toHaveBeenCalled();
+  });
+});
+
+describe("Flesh out with native text plans and a model without a verification", () => {
+  const role = (value: string) => ({ proposals: [{ path: "story.role", value, evidenceIds: [] }] }), fields = blank("story.role");
+  /** Both models answer on their own. `auxiliary` null: there is no Auxiliary model. */
+  function models(story: StructuredOutput, auxiliary: StructuredOutput | null = null, options: { verified?: "cast_draft"[]; auxiliaryLimits?: Record<string, unknown> } = {}) {
+    const profile = nativeTextProfile(story), plans = nativeTextPlans(profile, options.verified);
+    const plain = { story: vi.fn().mockResolvedValue(result(role("Story model"))), auxiliary: vi.fn().mockResolvedValue(result(role("Auxiliary model"))) };
+    plans.execute.mockResolvedValue(result(role("Schema")));
+    const providers = { ...withAuxiliaryText({ resolution: { resolveDirect: vi.fn().mockResolvedValue({ status: "resolved", providerProfileId: profile.id, model: profile.model }) }, execution: { text: async () => ({ ...profile, execute: plain.story }) } },
+      () => auxiliary === null ? null : { ...nativeTextProfile(auxiliary, { id: auxiliaryProfileId, providerRole: "auxiliary", ...options.auxiliaryLimits }) as object, execute: plain.auxiliary }), authoringTextPlans: plans.options };
+    const jobs = { claim: vi.fn().mockResolvedValue({ id, scope, context: contextOf(fields) }), markDispatched: vi.fn().mockResolvedValue(true), renew: vi.fn().mockResolvedValue(undefined), fail: vi.fn(), complete: vi.fn() };
+    const sent = () => [plain.auxiliary, plain.story, plans.execute].map(execute => execute.mock.calls.length);
+    return { plain, plans, sent, jobs, preview: () => createCastFleshOut({ draftPreviewContext: async () => contextOf(fields) } as never, providers as never).preview(scope, id, request),
+      automatic: () => createCastFleshOutWorker(jobs as never, providers as never).runNext("worker") };
+  }
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
+  afterEach(() => { warn.mockRestore(); });
+
+  it.each(["legacy", "auto"] as const)("asks for plain JSON with %s", async (structuredOutput) => {
+    const view = models(structuredOutput); expect((await view.preview()).proposals).toMatchObject([{ value: "Story model" }]); expect(view.sent()).toEqual([0, 1, 0]);
+    const both = models("required", structuredOutput); expect((await both.preview()).proposals).toMatchObject([{ value: "Auxiliary model" }]); expect(both.sent()).toEqual([1, 0, 0]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+  it("sends the schema of a verified model", async () => {
+    const view = models("auto", null, { verified: ["cast_draft"] }); expect((await view.preview()).proposals).toMatchObject([{ value: "Schema" }]); expect(view.sent()).toEqual([0, 0, 1]);
+  });
+  it.each(["legacy", "auto"] as const)("sends one automatic request with %s, also when its answer cannot be read", async (structuredOutput) => {
+    const view = models(structuredOutput); await view.automatic(); expect(view.sent()).toEqual([0, 1, 0]); expect(view.jobs.complete).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ value: "Story model" })]);
+    const unread = models("auto", structuredOutput); unread.plain.auxiliary.mockResolvedValue({ ...result(null), content: "I cannot." }); await unread.automatic();
+    expect(unread.sent()).toEqual([1, 0, 0]); expect(unread.jobs.fail).toHaveBeenCalledWith(expect.anything(), "invalid_output");
+  });
+  it("says in the log and to the player that a model which requires a schema is not verified", async () => {
+    const view = models("required", "required");
+    await expect(view.preview()).rejects.toMatchObject({ code: "cast_model_unverified", explanation: expect.stringMatching(/not verified for this task.*Structured output/u) }); expect(view.sent()).toEqual([0, 0, 0]);
+    expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "auxiliary_model_fallback", reason: "schema_not_verified" })], [{ event: "cast_flesh_out_preview_failed", campaignId, diagnostic: "schema_not_verified" }]]);
+    warn.mockClear(); await view.automatic(); expect(view.sent()).toEqual([0, 0, 0]);
+    // The stored reason stays the one that says nothing was sent.
+    expect(view.jobs.fail).toHaveBeenCalledWith(expect.anything(), "provider_unavailable");
+    expect(warn).toHaveBeenLastCalledWith(expect.objectContaining({ event: "cast_flesh_out_failed", diagnostic: "provider_unavailable", reason: "schema_not_verified" }));
+  });
+  it("leaves the work to the story model when only the Auxiliary model requires a schema", async () => {
+    const view = models("auto", "required"); expect((await view.preview()).proposals).toMatchObject([{ value: "Story model" }]);
+    expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "auxiliary_model_fallback", reason: "schema_not_verified" })]]);
+    await view.automatic(); expect(view.jobs.markDispatched).toHaveBeenCalledTimes(1); expect(view.jobs.complete).toHaveBeenCalledTimes(1);
+  });
+  it("counts the whole output limit of the Auxiliary profile only for a request with a schema", async () => {
+    const auxiliaryLimits = { contextWindowTokens: 30_000, maxOutputTokens: 29_000 };
+    const plain = models("auto", "auto", { auxiliaryLimits }); await plain.preview(); expect(plain.sent()).toEqual([1, 0, 0]);
+    const schema = models("auto", "auto", { auxiliaryLimits, verified: ["cast_draft"] }); await schema.preview(); expect(schema.sent()).toEqual([0, 0, 1]);
+    expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "auxiliary_model_fallback", reason: "too_large" })]]);
   });
 });

@@ -703,6 +703,19 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
+  it("Flesh out passes on what to change about a model without a verification, and nothing else the server says", async () => {
+    const refusal = (domainCode: string, text: string) => Object.assign(new Error(text), { statusCode: 503, domainCode }), unverified = "The text model is not verified for this task.";
+    const fleshOutPreview = vi.fn().mockRejectedValueOnce(refusal("cast_model_unverified", unverified)).mockRejectedValue(refusal("cast_discovery_unavailable", "cast_discovery_unavailable"));
+    const castApi = api([person(MARA, "Mara")], { fleshOutPreview }); castApi.detail = vi.fn(async () => detailOf(person(MARA, "Mara"), { castEditing: true }));
+    const { panel, dialog, click, settle } = setup(castApi);
+    await panel.open(); click("Mara"); await settle(); await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    const region = () => dialog.querySelector(".cast-flesh-out")!, press = (text: string) => [...region().querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === text)!.click();
+    dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-flesh-out']")!.click(); press("Generate complete character");
+    await vi.waitFor(() => expect(region().textContent).toContain(unverified)); press("Try again");
+    await vi.waitFor(() => expect(region().textContent).toContain("Check the campaign's text provider")); expect(region().textContent).not.toMatch(/cast_|not verified/u);
+    panel.requestClose();
+  });
+
   it("Flesh out refuses under the generation lock without reading the story", async () => {
     let active = false;
     const fleshOutPreview = vi.fn();

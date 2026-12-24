@@ -5,6 +5,7 @@ import { ContextBudgetError } from "../../packages/story-engine/src/context-budg
 import { AuthoringResponseError } from "../../services/runtime/src/authoring-response-adapter.js";
 import { auxiliaryTextExecutionSnapshotHash, auxiliaryTextExecutionSnapshotSchema } from "../../packages/contracts/src/auxiliary-text-execution.js";
 import { createAuxiliaryTurnPreparation } from "../../services/runtime/src/auxiliary-choice-repair.js";
+import { UnverifiedAuthoringModelError } from "../../services/runtime/src/authoring-text-execution-preparation.js";
 import { createAuxiliaryTextResolver, fitsTextExecution, runWithAuxiliary, UnusableAnswerError, type ResolvedAuxiliaryText } from "../../services/runtime/src/auxiliary-text.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import { openAiOutputSchemaVersions, type ProviderOutputSchemaOperationV2 } from "../../packages/contracts/src/provider-output-schema.js";
@@ -102,29 +103,25 @@ describe("a task on the Auxiliary model", () => {
 
   it("runs once there, and never looks up the story model", async () => {
     const models = resolved(), run = vi.fn(async (execution: RuntimeTextExecution, source: string) => `${execution.id} ${source}`);
-    expect(await runWithAuxiliary({ resolved: models, run, unconfigured, context, fits: () => true })).toBe(`${auxiliaryId} default_auxiliary`);
+    expect(await runWithAuxiliary({ resolved: models, run, unconfigured, context })).toBe(`${auxiliaryId} default_auxiliary`);
     expect(run).toHaveBeenCalledTimes(1); expect(models.story).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
   });
   it("runs once on the story model when there is none, also when that run fails", async () => {
-    const run = vi.fn(async (_execution: RuntimeTextExecution, _source: string) => { throw new Error("down"); }), fits = vi.fn();
-    await expect(runWithAuxiliary({ resolved: resolved({ auxiliary: null }), run, unconfigured, context, fits })).rejects.toThrow("down");
-    expect(run.mock.calls).toEqual([[storyModel, "story"]]); expect(fits).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
-  });
-  it("sends a request that is too large to the story model alone", async () => {
-    const run = vi.fn(async (_execution: RuntimeTextExecution, source: string) => source);
-    expect(await runWithAuxiliary({ resolved: resolved(), run, unconfigured, context, fits: () => false })).toBe("story"); expect(run).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith({ event: "auxiliary_model_fallback", ...context, source: "default_auxiliary", reason: "too_large", providerProfileId: auxiliaryId, storyProviderProfileId: storyId });
+    const run = vi.fn(async (_execution: RuntimeTextExecution, _source: string) => { throw new Error("down"); });
+    await expect(runWithAuxiliary({ resolved: resolved({ auxiliary: null }), run, unconfigured, context })).rejects.toThrow("down");
+    expect(run.mock.calls).toEqual([[storyModel, "story"]]); expect(warn).not.toHaveBeenCalled();
   });
   it.each([
     ["a provider that is down", new Error("socket hang up private canary"), "provider_failed"], ["a timeout", failure("authoring_provider_timeout"), "provider_failed"],
     ["an answer that is still wrong after its repair", failure("invalid_authoring_output"), "invalid_output"], ["an answer that was cut", failure("authoring_output_limit"), "invalid_output"],
     ["an answer the task refuses", new UnusableAnswerError(["private canary"]), "invalid_output"], ["an answer of another shape", new z.ZodError([]), "invalid_output"],
-    ["a request the provider finds too long", failure("authoring_context_exceeded"), "too_large"], ["a request over the checked limit", new ContextBudgetError("context_budget_exceeded", 2, 1), "too_large"]
+    ["a request the provider finds too long", failure("authoring_context_exceeded"), "too_large"], ["a request over the checked limit", new ContextBudgetError("context_budget_exceeded", 2, 1), "too_large"],
+    ["a model without the verification that its profile requires", new UnverifiedAuthoringModelError(new Error("private canary")), "schema_not_verified"]
   ])("tries once with the story model after %s", async (_name, error, reason) => {
     const run = vi.fn(async (_execution: RuntimeTextExecution, source: string) => { if (source !== "story") throw error; return source; });
     expect(await runWithAuxiliary({ resolved: resolved(), run, unconfigured, context, fatal: () => false })).toBe("story");
     expect(run.mock.calls.map(([execution]) => execution.id)).toEqual([auxiliaryId, storyId]);
-    expect(warn).toHaveBeenCalledTimes(1); expect(warn).toHaveBeenCalledWith(expect.objectContaining({ event: "auxiliary_model_fallback", task: "test_task", reason }));
+    expect(warn.mock.calls).toEqual([[{ event: "auxiliary_model_fallback", ...context, source: "default_auxiliary", reason, providerProfileId: auxiliaryId, storyProviderProfileId: storyId }]]);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
   });
   it.each([["the task calls fatal", new Error("claim lost"), () => true], ["of a cancelled task", failure("authoring_cancelled"), () => false]])("does not try again after an error that %s", async (_name, error, fatal) => {
@@ -137,7 +134,6 @@ describe("a task on the Auxiliary model", () => {
     await expect(runWithAuxiliary({ resolved: resolved(), run, unconfigured, context })).rejects.toThrow("story failed"); expect(run).toHaveBeenCalledTimes(2);
     const none = { story: async () => null };
     await expect(runWithAuxiliary({ resolved: resolved(none), run, unconfigured, context })).rejects.toThrow("default_auxiliary failed");
-    await expect(runWithAuxiliary({ resolved: resolved(none), run, unconfigured, context, fits: () => false })).rejects.toThrow("no provider");
     await expect(runWithAuxiliary({ resolved: resolved({ ...none, auxiliary: null }), run, unconfigured, context })).rejects.toThrow("no provider");
   });
   it("measures a request against the window without its output reserve", () => {

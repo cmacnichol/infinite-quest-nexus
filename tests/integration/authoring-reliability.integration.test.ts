@@ -34,7 +34,8 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
   let config: RuntimeConfig;
   let worldId: string;
   let campaignId: string;
-  let replies: string[] = [];
+  type Reply = string | ((request: { messages: { role: string; content: string }[] }) => string);
+  let replies: Reply[] = [];
   let requests: unknown[] = [];
   let apiLogs: unknown[] = [];
   let nativeAccountingFixture = false;
@@ -70,8 +71,8 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
               : { completion_tokens: 7, cost: "0.2", currency: "EUR" } }));
           return;
         }
-        requests.push(JSON.parse(body));
-        const reply = replies.shift();
+        const received = JSON.parse(body), next = replies.shift(), reply = typeof next === "function" ? next(received) : next;
+        requests.push(received);
         response.writeHead(reply === undefined ? 500 : 200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(reply === undefined ? { error: { message: "Unexpected synthetic provider request" } } : { id: crypto.randomUUID(), choices: [{ message: { role: "assistant", content: reply }, finish_reason: "stop" }] }));
       });
@@ -174,7 +175,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
     expect(saved.json().revision).toBe(2);
     expect((await snapshot()).drafts[0].revision).toBe(2);
   });
-  describe("compatible character generation with native plans enabled", () => {
+  describe("plain JSON authoring with native plans enabled", () => {
     const profile = (policy: string) => pool.query("UPDATE provider_profiles SET configuration = $2 WHERE id = $1", [providerId, {
       textResponseFormatPolicy: policy, chatCompletions: { preset: "modern", streamUsageOption: true }
     }]);
@@ -204,8 +205,57 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       const application = createApiWorldCampaignApplication(pool, createApiProviderApplicationComposition(pool, options()));
       await expect(application.generatePlayableCharacterPreview({ ownerUserId: await initialOwnerId(pool) }, {
         content, prompt, campaignUse: "supporting"
-      })).rejects.toThrow("verified response contract");
+      })).rejects.toMatchObject({ code: "response_contract_unverified" });
       expect(requests).toHaveLength(0);
+    });
+
+    const organized = { candidate: { story: { role: "road guide" } }, evidence: [{ path: "story.role", source: "legacyGuidance", quote: "road guide" }], unassignedText: [], conflicts: [], warnings: [] };
+    const worldReplies = () => [JSON.stringify(fixture.world), ...fixture.world.character_seeds.map((seed) => JSON.stringify({ ...fixture.character, id: seed.id, name: seed.name }))];
+    const work = {
+      world: () => ({ url: "/api/v1/worlds/generate-preview", payload: { prompt }, answers: worldReplies() }),
+      cast: () => ({ url: "/api/v1/worlds/playable-characters/suggest-cast-preview", payload: { content, count: 3 }, answers: [JSON.stringify({ seeds: [{ name: "Tamsin Reed", role: "Keeper", concept: "Keeps the lamps." }] })] }),
+      organizer: () => ({ url: `/api/v1/worlds/${worldId}/draft/playable-characters/organize`, payload: { expectedRevision: 0, character: { id: fixture.character.id, name: fixture.character.name, characterText: "A road guide." } }, answers: [JSON.stringify(organized)] })
+    };
+    async function send(task: keyof typeof work) {
+      const graph = createApiProviderApplicationComposition(pool, options()), { url, payload, answers } = work[task]();
+      const server = await buildServer(inertStorageServerOptions({ pool, config, providers: createProviderApplicationAdapter(graph), worldCampaign: createApiWorldCampaignApplication(pool, graph) }));
+      try {
+        replies = answers;
+        const expectedRevision = (await snapshot()).drafts[0].revision;
+        return { calls: answers.length, response: await server.inject({ method: "POST", url, payload: "expectedRevision" in payload ? { ...payload, expectedRevision } : payload }) };
+      } finally { await server.close(); }
+    }
+
+    it.each(["world", "cast", "organizer"] as const)("sends the %s request as plain JSON for an unverified model, and refuses it when a schema is required", async task => {
+      for (const policy of ["auto", "legacy"]) {
+        await profile(policy); requests = [];
+        const { response, calls } = await send(task);
+        expect(response.statusCode, response.body).toBe(200); expect(requests).toHaveLength(calls);
+        for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" } });
+      }
+      await profile("required"); requests = [];
+      const { response } = await send(task);
+      expect(response.statusCode, response.body).toBe(422); expect(requests).toHaveLength(0);
+      expect(response.json()).toMatchObject({ code: "response_contract_unverified", message: expect.stringContaining("Structured output") });
+    });
+
+    it.each(["auto", "legacy"])("finishes a queued world proposal using %s, and keeps its choice", async policy => {
+      await profile(policy);
+      const scope = { ownerUserId: await initialOwnerId(pool) };
+      const api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+      const job = await api.submit(scope, { kind: "world_concept", idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" }, prompt });
+      const graph = createWorkerProviderApplicationComposition(pool, options());
+      const worker = createRuntimeAuthoringWorkerApplication({ pool, providers: graph.worldGeneration, nativePresetPlansEnabled: true, sha256 });
+      // A queued world gives its characters ids of its own, so each answer takes the seed from its request.
+      replies = [JSON.stringify(fixture.world), ...fixture.world.character_seeds.map((): Reply => ({ messages }) => {
+        const { seed } = JSON.parse(messages.at(-1)!.content); return JSON.stringify({ ...fixture.character, id: seed.id, name: seed.name });
+      })];
+      for (let turn = 0; turn < 6 && (await api.get(scope, job.id))?.status !== "awaiting_review"; turn++) await worker.runNext({ workerId: "world-test", leaseSeconds: 60 });
+      expect(await api.get(scope, job.id)).toMatchObject({ status: "awaiting_review" });
+      expect(requests).toHaveLength(1 + fixture.world.character_seeds.length);
+      for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" } });
+      const saved = (await pool.query("SELECT execution_snapshot AS value FROM authoring_jobs WHERE id = $1", [job.id])).rows[0].value;
+      expect(saved.protocols.characterResponse).toBe("compatible-json-v1"); expect(saved).not.toHaveProperty("version");
     });
 
     it("keeps an unverified Auto playable character proposal reviewable without changing the draft", async () => {

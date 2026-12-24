@@ -144,7 +144,9 @@ export async function askAuxiliaryForChoices<T extends object>(ports: AuxiliaryC
     await ports.recordCost(execution, result);
   } catch (error) {
     logProviderTransportError(error, { generationJobId: ports.generationJobId, campaignId: ports.campaignId, providerProfileId: execution.id, storyOperation: CHOICE_REPAIR.operation });
-    return fallback(auxiliaryFallbackReason(error));
+    const reason = auxiliaryFallbackReason(error);
+    // A saved route is verified, so its request can only fail at the provider.
+    return fallback(reason === "schema_not_verified" ? "provider_failed" : reason);
   }
   logger.info({ event: "turn_generation_provider_completed", ...context, storyOperation: CHOICE_REPAIR.operation, providerType: execution.providerType, requestedModel: model, outputLimited: result.outputLimited,
     inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens, totalTokens: result.usage.totalTokens, durationMs: Date.now() - startedAt });

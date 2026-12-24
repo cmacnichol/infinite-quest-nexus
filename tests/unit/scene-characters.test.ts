@@ -6,6 +6,7 @@ import { buildSceneSuggestionInput, createSceneSuggestions } from "../../service
 import { CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1 } from "../../packages/contracts/src/index.js";
 import { logger } from "../../packages/logger/src/index.js";
 import { auxiliaryProfileId, withAuxiliaryText, type AuxiliaryMock } from "../helpers/auxiliary-text.js";
+import { nativeTextPlans, nativeTextProfile, type StructuredOutput } from "../helpers/native-text-plans.js";
 
 const corin = { name: "Corin Vale", role: "Ferry pilot", personality: "Talks to the river." }, boundary = { turnNumber: 3, timelineRevision: 1 };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -86,8 +87,30 @@ describe("scene character suggestions and the Auxiliary model", () => {
     expect(await view.names()).toEqual(["Story Person"]); expect(execute).toHaveBeenCalledTimes(calls); expect(view.execute).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "auxiliary_model_fallback", reason })]]); expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
   });
-  it("shows the usual error when the story model fails too", async () => {
-    const view = tasks({ execute: vi.fn().mockRejectedValue(new Error("down")) }); view.execute.mockReset().mockRejectedValue(new Error("down"));
+  it("shows the usual error when the story model fails too, and logs why", async () => {
+    const view = tasks({ execute: vi.fn().mockRejectedValue(new Error("down")) }); view.execute.mockReset().mockRejectedValue(new Error("private canary"));
     await expect(view.names()).rejects.toMatchObject({ code: "cast_discovery_unavailable" }); expect(view.execute).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenLastCalledWith({ event: "cast_scene_suggestions_failed", campaignId, diagnostic: "provider_failed" });
+    view.execute.mockReset().mockResolvedValue(answer("I cannot help with the private canary."));
+    await expect(view.names()).rejects.toMatchObject({ code: "cast_discovery_unavailable" });
+    expect(warn).toHaveBeenLastCalledWith(expect.objectContaining({ event: "cast_scene_suggestions_failed", diagnostic: "invalid_authoring_output" })); expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
+  });
+
+  describe("with native text plans and a model without a verification", () => {
+    function native(structuredOutput: StructuredOutput, verified: "cast_suggestion"[] = []) {
+      const profile = nativeTextProfile(structuredOutput, { id: storyId }), plans = nativeTextPlans(profile, verified), execute = vi.fn().mockResolvedValue(answer(seeds("Story Person")));
+      plans.execute.mockResolvedValue(answer(seeds("Schema Person")));
+      const providers = withAuxiliaryText({ resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: storyId, model: profile.model }) }, execution: { text: async () => ({ ...profile, execute }) } });
+      const suggest = createSceneSuggestions({ sceneContext: async () => context } as never, { ...providers, authoringTextPlans: plans.options } as never);
+      return { sent: () => [execute.mock.calls.length, plans.execute.mock.calls.length], names: async () => (await suggest({ ownerUserId, campaignId }, { expectedCastRevision: 7, expectedBoundary: boundary })).suggestions.map(item => item.name) };
+    }
+    it.each(["legacy", "auto"] as const)("asks for plain JSON with %s", async (structuredOutput) => {
+      const view = native(structuredOutput); expect(await view.names()).toEqual(["Story Person"]); expect(view.sent()).toEqual([1, 0]);
+      const verified = native("auto", ["cast_suggestion"]); expect(await verified.names()).toEqual(["Schema Person"]); expect(verified.sent()).toEqual([0, 1]);
+    });
+    it("says in the log and to the player that a model which requires a schema is not verified", async () => {
+      const view = native("required"); await expect(view.names()).rejects.toMatchObject({ code: "cast_model_unverified", explanation: expect.stringContaining("Structured output") }); expect(view.sent()).toEqual([0, 0]);
+      expect(warn.mock.calls).toEqual([[{ event: "cast_scene_suggestions_failed", campaignId, diagnostic: "schema_not_verified" }]]);
+    });
   });
 });

@@ -18,12 +18,12 @@ import {
   type LoadedAuthoringStage
 } from "./authoring-stage-adapter.js";
 import { buildSourceExtractionPrompt, buildSourceWorldPrompt, characterAuthoringPrompt, effectiveAuthoringPrompt, SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, SOURCE_WORLD_PROMPT_PROTOCOL_VERSION } from "../../../packages/domain/src/authoring-prompts.js";
-import type { AuthoringSubmit } from "@infinite-quest/contracts";
+import { authoringTextOperationV2Schema, type AuthoringSubmit } from "@infinite-quest/contracts";
 import { logger } from "../../../packages/logger/src/index.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { SourceExtractionSplitNeededError } from "./source-authoring-adapter.js";
 import { resolveSourceAuthoringTextExecution } from "./source-authoring-budget.js";
-import { prepareAuthoringResponseContractExecution, useCompatibleCharacterJson } from "./authoring-text-execution-preparation.js";
+import { prepareAuthoringResponseContractExecution, prepareUnlessPlainJson, UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 
 type RuntimeRepository = AuthoringExecutionRepository;
 
@@ -156,8 +156,8 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
             if (!auxiliary) return story;
             try {
               return { ...story, auxiliary: { source: auxiliary.source, snapshot: await freeze(claim.ownerUserId, input, auxiliary.execution, prompts) } };
-            } catch {
-              logger.warn({ event: "auxiliary_model_unavailable", source: auxiliary.source, reason: "route_not_prepared", jobId: claim.jobId, providerProfileId: auxiliary.execution.id });
+            } catch (error) {
+              logger.warn({ event: "auxiliary_model_unavailable", source: auxiliary.source, reason: error instanceof UnverifiedAuthoringModelError ? "schema_not_verified" : "route_not_prepared", jobId: claim.jobId, providerProfileId: auxiliary.execution.id });
               return story;
             }
           },
@@ -197,19 +197,21 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
     if (options.nativePresetPlansEnabled !== true || planOptions?.nativePresetPlansEnabled !== true) {
       return createAuthoringExecutionSnapshot(provider, prompts, protocols, options.sha256);
     }
-    if (input.kind === "character" && useCompatibleCharacterJson(provider, "standalone_character", planOptions.responseFormatCapabilities)) {
-      return createAuthoringExecutionSnapshot(provider, prompts, {
-        ...AUTHORING_EXECUTION_PROTOCOLS, characterResponse: "compatible-json-v1"
-      }, options.sha256);
-    }
-    const prepared = await prepareAuthoringResponseContractExecution({
+    const operationPrompts = authoringOperationPrompts(prompts, input), capabilities = planOptions.responseFormatCapabilities;
+    const prepared = await prepareUnlessPlainJson({
+      execution: provider,
+      operations: Object.keys(operationPrompts).map((operation) => authoringTextOperationV2Schema.parse(operation)),
+      ...(capabilities === undefined ? {} : { capabilities })
+    }, () => prepareAuthoringResponseContractExecution({
       ownerUserId,
       execution: provider,
-      operationPrompts: authoringOperationPrompts(prompts, input),
+      operationPrompts,
       ports: planOptions.ports,
-      ...(planOptions.responseFormatCapabilities === undefined ? {} : { responseFormatCapabilities: planOptions.responseFormatCapabilities })
-    });
-    return createAuthoringExecutionSnapshot(provider, prompts, protocols, options.sha256, prepared);
+      ...(capabilities === undefined ? {} : { responseFormatCapabilities: capabilities })
+    }));
+    // Worlds and sources use the key too. Its name is from the time when only a character could be plain JSON, and stored jobs have it.
+    return prepared ? createAuthoringExecutionSnapshot(provider, prompts, protocols, options.sha256, prepared)
+      : createAuthoringExecutionSnapshot(provider, prompts, { ...protocols, characterResponse: "compatible-json-v1" }, options.sha256);
   }
   return {
     runNext: (input) => options.signal?.aborted === true ? Promise.resolve(false) : application.runNext(input),
