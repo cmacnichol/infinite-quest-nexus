@@ -24,12 +24,15 @@ export type TextModelLimit = Readonly<{
 
 export type TextExecutionPlanDiscoveryPorts = Readonly<{
   resolvePreset(input: Readonly<{ ownerUserId: string; providerProfileId: string; slug: string }>): Promise<ResolvedPreset>;
-  discoverModels(input: Readonly<{ ownerUserId: string; providerProfileId: string; modelIds: readonly string[] }>): Promise<readonly TextModelLimit[]>;
+  /** `providerRole` is absent for a story text profile. */
+  discoverModels(input: Readonly<{ ownerUserId: string; providerProfileId: string; providerRole?: "auxiliary"; modelIds: readonly string[] }>): Promise<readonly TextModelLimit[]>;
 }>;
 
 export type TextExecutionPlanProfile = Readonly<{
   ownerUserId: string;
   providerProfileId: string;
+  /** Set for an Auxiliary profile. It says where to look the profile up and is no part of the frozen route. */
+  providerRole?: "auxiliary";
   profileRevision: string;
   configuration?: Readonly<Record<string, unknown>>;
   authorityRevision?: string;
@@ -205,7 +208,8 @@ async function resolvePlanInputs(input: Omit<ResolveTextExecutionPlansInput, "op
 
   const ids = selection.kind === "model" ? [selection.modelId] : modelIds(config);
   rejectMutableOpenRouterModelIds(profile.providerType, ids);
-  const discovered = await input.ports.discoverModels({ ownerUserId: profile.ownerUserId, providerProfileId: profile.providerProfileId, modelIds: ids });
+  const discovered = await input.ports.discoverModels({ ownerUserId: profile.ownerUserId, providerProfileId: profile.providerProfileId,
+    ...(profile.providerRole ? { providerRole: profile.providerRole } : {}), modelIds: ids });
   const byId = limitsById(discovered);
   // An omitted selected model is unknown capacity; unrelated inventory entries
   // cannot make a requested route safe.

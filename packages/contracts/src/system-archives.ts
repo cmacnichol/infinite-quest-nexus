@@ -12,6 +12,7 @@ import {
   isExcludedPortableMetadataKey
 } from "./archives.js";
 import { providerRoleSchema, providerTypeSchema } from "./generation.js";
+import { isTextExecutionRole, isTextProviderRole } from "./provider-roles.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 import { continuityReviewExecutionPolicySchema } from "./continuity-review-execution.js";
 import { modelPricesSchema } from "./model-prices.js";
@@ -929,25 +930,25 @@ const systemPortableProviderV2Schema = systemPortableProviderSchema.safeExtend({
     updatedAt: archiveTimestampSchema
   }).strict().superRefine((authority, context) => {
     if (authority.configuration.reasoningEffort && !allowsOpenAiReasoning(authority.providerType, authority.providerRole)) {
-      context.addIssue({ code: "custom", path: ["configuration", "reasoningEffort"], message: "Reasoning effort requires a native OpenAI text or intent profile." });
+      context.addIssue({ code: "custom", path: ["configuration", "reasoningEffort"], message: "Reasoning effort requires a native OpenAI profile that writes text." });
     }
-    if (authority.configuration.chatCompletions && (authority.providerType !== "openai_compatible" || authority.providerRole !== "text")) {
+    if (authority.configuration.chatCompletions && (authority.providerType !== "openai_compatible" || !isTextExecutionRole(authority.providerRole))) {
       context.addIssue({ code: "custom", path: ["configuration", "chatCompletions"], message: "Chat presets require a compatible text profile." });
     }
     if (authority.configuration.continuityReviewExecutionPolicy != null && authority.providerRole !== "text") {
       context.addIssue({ code: "custom", path: ["configuration", "continuityReviewExecutionPolicy"], message: "Continuity reviewer execution policy requires a text provider profile." });
     }
-    if (authority.configuration.modelPrices !== undefined && authority.providerRole !== "text" && authority.providerRole !== "intent") {
-      context.addIssue({ code: "custom", path: ["configuration", "modelPrices"], message: "Model prices require a text or intent provider role." });
+    if (authority.configuration.modelPrices !== undefined && !isTextProviderRole(authority.providerRole)) {
+      context.addIssue({ code: "custom", path: ["configuration", "modelPrices"], message: "Model prices require a provider role that writes text." });
     }
     if (authority.configuration.textExecutionOverrides !== undefined
-      && authority.providerRole !== "text" && authority.providerRole !== "intent") {
-      context.addIssue({ code: "custom", path: ["configuration", "textExecutionOverrides"], message: "Text execution overrides require a text or intent provider role." });
+      && !isTextProviderRole(authority.providerRole)) {
+      context.addIssue({ code: "custom", path: ["configuration", "textExecutionOverrides"], message: "Text execution overrides require a provider role that writes text." });
     }
     const selection = authority.textSelection;
     if (!selection) return;
-    if (authority.providerRole !== "text" && authority.providerRole !== "intent") {
-      context.addIssue({ code: "custom", path: ["textSelection"], message: "Text selections require a text or intent provider role." });
+    if (!isTextProviderRole(authority.providerRole)) {
+      context.addIssue({ code: "custom", path: ["textSelection"], message: "Text selections require a provider role that writes text." });
     }
     if (selection.kind === "openrouter_preset" && authority.providerType !== "openrouter") {
       context.addIssue({ code: "custom", path: ["textSelection"], message: "OpenRouter presets require an OpenRouter provider." });

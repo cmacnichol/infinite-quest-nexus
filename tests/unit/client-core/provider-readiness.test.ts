@@ -126,6 +126,13 @@ describe("provider readiness", () => {
     expect(providerReadinessForRole("image", [profile(), { ...image, healthStatus: "unavailable" }], [inventory(), imageInventory], now, Date.parse).state).toBe("unavailable");
   });
 
+  it("counts no Auxiliary model as the story model, and none as a problem", () => {
+    const auxiliary = profile({ id: "55555555-5555-4555-8555-555555555555", name: "Synthetic auxiliary", providerRole: "auxiliary" });
+    expect(providerReadinessForRole("text", [auxiliary], [inventory()], now, Date.parse)).toMatchObject({ state: "not-configured", profileId: null });
+    expect(providerReadinessForRole("text", [profile()], [inventory()], now, Date.parse)).toEqual(
+      providerReadinessForRole("text", [profile(), { ...auxiliary, healthStatus: "unavailable" }], [inventory()], now, Date.parse));
+  });
+
   it("uses an enabled non-default profile when the default is disabled and rejects only-disabled roles", () => {
     const disabledDefault = profile({ enabled: false });
     const alternate = profile({ id: "44444444-4444-4444-8444-444444444444", name: "Alternate text", isDefault: false, defaultModel: "vendor/alternate-model", textSelection: { kind: "model", modelId: "vendor/alternate-model" }, responseFormatCapability: { ...storyCapability, model: "vendor/alternate-model" } });

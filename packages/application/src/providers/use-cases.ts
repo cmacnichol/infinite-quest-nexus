@@ -9,7 +9,7 @@ import type {
   SafeProviderConfiguration,
   SafeProviderConfigurationFields
 } from "./types.js";
-import { allowsOpenAiReasoning, openAiReasoningEffortSchema, chatCompletionsSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
+import { allowsOpenAiReasoning, isTextExecutionRole, isTextProviderRole, openAiReasoningEffortSchema, chatCompletionsSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
 
 function freezeConfiguration(configuration: SafeProviderConfiguration): SafeProviderConfiguration {
   return Object.freeze({ ...configuration }) as SafeProviderConfiguration;
@@ -106,8 +106,8 @@ export function assertTextExecutionOverrides(configuration: unknown, providerRol
   if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return;
   const source = configuration as Record<string, unknown>;
   if (!("textExecutionOverrides" in source) || source.textExecutionOverrides === undefined) return;
-  if (providerRole !== undefined && providerRole !== "text" && providerRole !== "intent") {
-    throw Object.assign(new Error("Text execution overrides are available only for text or intent provider profiles."), { statusCode: 400 });
+  if (providerRole !== undefined && !isTextProviderRole(providerRole)) {
+    throw Object.assign(new Error("Text execution overrides are available only for provider profiles that write text."), { statusCode: 400 });
   }
   if (source.textExecutionOverrides === null) return;
   if (!textExecutionOverridesSchema.safeParse(source.textExecutionOverrides).success) {
@@ -141,8 +141,8 @@ export function assertModelPrices(configuration: unknown, providerRole?: string)
   if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return;
   const source = configuration as Record<string, unknown>;
   if (source.modelPrices === undefined) return;
-  if (providerRole !== undefined && providerRole !== "text" && providerRole !== "intent") {
-    throw Object.assign(new Error("Model prices are available only for text or intent provider profiles."), { statusCode: 400 });
+  if (providerRole !== undefined && !isTextProviderRole(providerRole)) {
+    throw Object.assign(new Error("Model prices are available only for provider profiles that write text."), { statusCode: 400 });
   }
   if (!modelPricesSchema.safeParse(source.modelPrices).success) {
     throw Object.assign(new Error("modelPrices must give an input and an output price per model, in US dollars per token."), { statusCode: 400 });
@@ -153,10 +153,10 @@ export function assertProviderConfiguration(configuration: unknown, providerRole
   if (configuration && typeof configuration === "object" && "reasoningEffort" in configuration
     && (!allowsOpenAiReasoning(providerType, providerRole)
       || !openAiReasoningEffortSchema.safeParse(configuration.reasoningEffort).success)) {
-    throw Object.assign(new Error("Reasoning effort requires a native OpenAI text or intent profile and a valid effort."), { statusCode: 400 });
+    throw Object.assign(new Error("Reasoning effort requires a native OpenAI profile that writes text, and a valid effort."), { statusCode: 400 });
   }
   if (configuration && typeof configuration === "object" && "chatCompletions" in configuration
-    && ((providerRole !== undefined && providerRole !== "text") || (providerType !== undefined && providerType !== "openai_compatible")
+    && ((providerRole !== undefined && !isTextExecutionRole(providerRole)) || (providerType !== undefined && providerType !== "openai_compatible")
       || !chatCompletionsSchema.safeParse(configuration.chatCompletions).success)) {
     throw Object.assign(new Error("Chat presets require a compatible text profile and valid Chat settings."), { statusCode: 400 });
   }

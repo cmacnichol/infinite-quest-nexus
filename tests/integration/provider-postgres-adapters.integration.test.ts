@@ -57,7 +57,7 @@ integration("provider PostgreSQL adapters", () => {
     return { ownerUserId, campaignId: campaign.rows[0]!.id, turnId: turn.rows[0]!.id };
   }
 
-  function profileCommand(ownerUserId: string, name: string, role: "text" | "image" | "embedding" | "intent" = "text") {
+  function profileCommand(ownerUserId: string, name: string, role: ProviderRole = "text") {
     return {
       ownerUserId,
       name,
@@ -641,6 +641,30 @@ integration("provider PostgreSQL adapters", () => {
         selectedProviderProfileId: disabledImage.id
       })).rejects.toMatchObject({ statusCode: 400 });
     });
+  });
+
+  it("keeps one default Auxiliary model beside the story default, and resolves none when there is no enabled one", async () => {
+    const scoped = await fixture("auxiliary-role");
+    const direct = (providerRole: "text" | "auxiliary") => inTransaction((client) => createPostgresProviderRepositories(client).resolution.resolveDirect({ ownerUserId: scoped.ownerUserId, providerRole }));
+    const change = (providerProfileId: string, changes: object) => inTransaction((client) => createPostgresProviderRepositories(client).profiles.updateProfile({ ownerUserId: scoped.ownerUserId, providerProfileId, changes }));
+    const create = (name: string, role: ProviderRole, extra: object = {}) => inTransaction((client) => createPostgresProviderRepositories(client).profiles.createProfile({ ...profileCommand(scoped.ownerUserId, `${name} ${crypto.randomUUID()}`, role), ...extra }));
+    const story = await create("Story", "text", { isDefault: true });
+    expect(await direct("auxiliary")).toEqual({ status: "unconfigured", requestedRole: "auxiliary", resolvedRole: null });
+
+    const first = await create("First", "auxiliary", { configuration: toSafeProviderConfiguration({ textExecutionOverrides: { parameters: { temperature: 0.2 } } }) });
+    expect(first).toMatchObject({ providerRole: "auxiliary", textSelection: { kind: "model", modelId: "auxiliary-model" }, configuration: { textResponseFormatPolicy: "required" } });
+    // A sole enabled profile counts as the default.
+    expect(await direct("auxiliary")).toMatchObject({ status: "resolved", resolvedRole: "auxiliary", providerProfileId: first.id, model: "auxiliary-model" });
+    const second = await create("Second", "auxiliary");
+    await inTransaction((client) => createPostgresProviderRepositories(client).profiles.setDefaultProfile({ ownerUserId: scoped.ownerUserId, providerProfileId: first.id, providerRole: "auxiliary" }));
+    await change(second.id, { isDefault: true });
+    expect((await pool.query("SELECT id FROM provider_profiles WHERE owner_user_id=$1 AND is_default ORDER BY provider_role", [scoped.ownerUserId])).rows).toEqual([{ id: second.id }, { id: story.id }]);
+    expect(await direct("auxiliary")).toMatchObject({ providerProfileId: second.id });
+    expect(await direct("text")).toMatchObject({ providerProfileId: story.id });
+    // The story of a campaign never takes an Auxiliary profile.
+    await expect(inTransaction((client) => createPostgresProviderRepositories(client).resolution.resolveDirect({ ownerUserId: scoped.ownerUserId, providerRole: "text", selectedProviderProfileId: second.id }))).rejects.toMatchObject({ statusCode: 400 });
+    for (const id of [first.id, second.id]) await change(id, { enabled: false, isDefault: false });
+    expect(await direct("auxiliary")).toMatchObject({ status: "unconfigured" });
   });
 
   it("records stable health transitions without exposing a raw provider error", async () => {

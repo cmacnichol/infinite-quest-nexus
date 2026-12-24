@@ -509,6 +509,12 @@ describe("System Archive contracts", () => {
     expect(() => systemRecordEnvelopeSchema.parse(provider({}))).not.toThrow();
     expect(() => systemRecordEnvelopeSchema.parse(provider({ modelPrices: { "model-a": { input: "3" } } }))).toThrow();
     expect(() => systemRecordEnvelopeSchema.parse(provider({ modelPrices }, "embedding"))).toThrow();
+    // An Auxiliary profile carries what a text profile carries.
+    for (const [settings, type] of [[configuration, "anthropic"], [{ reasoningEffort: "medium" }, "openai"], [{ chatCompletions }, "openai_compatible"]] as const) {
+      expect(systemRecordEnvelopeSchema.parse(provider(settings, "auxiliary", type)))
+        .toMatchObject({ record: { kind: "auxiliary", authority: { providerRole: "auxiliary", configuration: settings } } });
+    }
+    expect(() => systemRecordEnvelopeSchema.parse(provider({ chatCompletions }, "auxiliary"))).toThrow();
   });
 
   it("carries a saved tracking concurrency through export and import and accepts a profile from before it", () => {

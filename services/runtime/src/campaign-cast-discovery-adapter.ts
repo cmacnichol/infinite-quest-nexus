@@ -1,4 +1,4 @@
-import { preferredCastVerification, TRACKING_PROVIDER_TYPES, CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
+import { isTextExecutionRole, preferredCastVerification, TRACKING_PROVIDER_TYPES, CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
   assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, originalProviderSchemaVersion, readTextExecutionPlan, selectProviderOutputSchemaV2, type CastFactPolicy, type CastIdentityPolicy } from "@infinite-quest/contracts";
 import { logger } from "../../../packages/logger/src/index.js";
 import { CastDiscoveryExtractionError, type CastDiscoveryExecution, type CastDiscoveryExtractorPort } from "../../../packages/application/src/campaign-cast/discovery.js";
@@ -32,7 +32,7 @@ export async function prepareCastDiscoveryExecution(input: {
   /** Absent: `sentence_v2`, or `strict` for a direct model whose route has verified only the older response schema. */
   factPolicy?: CastFactPolicy; castPresetsEnabled?: boolean;
 }): Promise<CastDiscoveryExecution> {
-  if (input.execution.providerRole !== "text" || !TRACKING_PROVIDER_TYPES.includes(input.execution.providerType)) {
+  if (!isTextExecutionRole(input.execution.providerRole) || !TRACKING_PROVIDER_TYPES.includes(input.execution.providerType)) {
     throw new Error("Cast discovery requires a schema-capable text provider.");
   }
   // The profile's own deadline, so a slow provider can be given the time it needs. Never less than the older fixed five minutes.

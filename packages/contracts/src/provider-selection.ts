@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isTextProviderRole } from "./provider-roles.js";
 
 export const MAX_PROVIDER_MODEL_ID_LENGTH = 500;
 
@@ -22,8 +23,8 @@ type TextSelectionInput = Readonly<{
 }>;
 
 function assertPresetAllowed(input: TextSelectionInput): void {
-  if (input.providerType !== "openrouter" || (input.providerRole !== "text" && input.providerRole !== "intent")) {
-    throw new Error("OpenRouter presets are available only for OpenRouter text or intent provider profiles.");
+  if (input.providerType !== "openrouter" || !isTextProviderRole(input.providerRole)) {
+    throw new Error("OpenRouter presets are available only for OpenRouter profiles that write text.");
   }
 }
 

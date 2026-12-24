@@ -11,7 +11,7 @@ import type { ModelParameterAdvertisement, TextResponseFormatPolicy } from "@inf
 import type { PresetPage, ResolvedPreset } from "@infinite-quest/contracts";
 
 /** Resolved by Fastify or loaded from a claimed job; never accepted from a browser as authority. */
-export type ProviderRole = "text" | "image" | "embedding" | "intent";
+export type ProviderRole = "text" | "image" | "embedding" | "intent" | "auxiliary";
 export type DirectProviderRole = Exclude<ProviderRole, "embedding">;
 export type ProviderHealthStatus = "unknown" | "healthy" | "degraded" | "unavailable";
 
@@ -130,12 +130,18 @@ export type IntentProviderProfileView = ProviderProfileViewBase & Readonly<{
   capability: "intent_classification";
 }>;
 
+export type AuxiliaryProviderProfileView = ProviderProfileViewBase & Readonly<{
+  providerRole: "auxiliary";
+  capability: "auxiliary_text_generation";
+}>;
+
 /** Role is a required discriminator so text/image settings cannot be reused implicitly. */
 export type ProviderProfileView =
   | TextProviderProfileView
   | ImageProviderProfileView
   | EmbeddingProviderProfileView
-  | IntentProviderProfileView;
+  | IntentProviderProfileView
+  | AuxiliaryProviderProfileView;
 
 export type ProviderProfileWriteFields<R extends ProviderRole = ProviderRole> = Readonly<{
   name: string;

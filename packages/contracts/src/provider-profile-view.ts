@@ -3,6 +3,7 @@ import { chatCompletionsSchema } from "./chat-completions.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { apiTimestampSchema } from "./http.js";
+import { isTextExecutionRole } from "./provider-roles.js";
 import { providerRoleSchema, providerTypeSchema } from "./generation.js";
 import { textModelSelectionSchema } from "./provider-selection.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
@@ -128,9 +129,9 @@ export const safeProviderProfileViewSchema = z.object({
   createdAt: apiTimestampSchema, updatedAt: apiTimestampSchema, responseFormatCapability: responseFormatCapabilitySchema.optional()
 }).strict().superRefine((value, context) => {
   if (value.configuration.reasoningEffort && !allowsOpenAiReasoning(value.providerType, value.providerRole)) {
-    context.addIssue({ code: "custom", path: ["configuration", "reasoningEffort"], message: "Reasoning effort requires a native OpenAI text or intent profile." });
+    context.addIssue({ code: "custom", path: ["configuration", "reasoningEffort"], message: "Reasoning effort requires a native OpenAI profile that writes text." });
   }
-  if (value.configuration.chatCompletions && (value.providerType !== "openai_compatible" || value.providerRole !== "text")) {
+  if (value.configuration.chatCompletions && (value.providerType !== "openai_compatible" || !isTextExecutionRole(value.providerRole))) {
     context.addIssue({ code: "custom", path: ["configuration", "chatCompletions"], message: "Chat presets require a compatible text profile." });
   }
   if (value.providerRole !== "text" && value.configuration.continuityReviewExecutionPolicy != null) {

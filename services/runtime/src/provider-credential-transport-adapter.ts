@@ -14,6 +14,7 @@ import type {
 } from "../../../packages/application/src/providers/index.js";
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
 import { modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type ProviderListingProblem, type TextModelSelection } from "@infinite-quest/contracts";
+import { isTextExecutionRole, isTextProviderRole } from "../../../packages/contracts/src/provider-roles.js";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
   loadPrivateProviderCredentialRow,
@@ -87,7 +88,9 @@ type RuntimeTextExecutionPolicy = Readonly<{
   frozenChatCompletions?: import("@infinite-quest/contracts").ChatCompletions | null;
 }>;
 
-export type RuntimeTextExecution = RuntimeProviderDescriptor<"text" | "intent"> & Readonly<{
+export type RuntimeTextRole = "text" | "intent" | "auxiliary";
+
+export type RuntimeTextExecution = RuntimeProviderDescriptor<RuntimeTextRole> & Readonly<{
   execute(
     request: ProviderRequest,
     policy?: RuntimeTextExecutionPolicy,
@@ -109,7 +112,8 @@ export type RuntimeProviderExecutionPort = Readonly<{
   text(
     scope: Readonly<{ ownerUserId: string }>,
     providerProfileId: string,
-    providerRole: "text" | "intent",
+    /** A list accepts a profile of any of these roles; the returned execution names the stored one. */
+    providerRole: RuntimeTextRole | readonly RuntimeTextRole[],
     model?: string,
     /** A caller-supplied selected-model cap may narrow, never enlarge, the profile cap. */
     verifiedModelContextWindowTokens?: number,
@@ -304,7 +308,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
       }
       try {
         const profile = transportProfile(row);
-        const models = request.providerRole === "text" && options.responseFormatCapabilities
+        const models = isTextExecutionRole(request.providerRole) && options.responseFormatCapabilities
           ? (await options.responseFormatCapabilities.discoverInventory(
             capabilityKey(row, request.ownerUserId),
             async () => ({
@@ -335,9 +339,9 @@ export function createRuntimeProviderAdapter(options: Readonly<{
             name: "displayName" in value ? value.displayName : value.name,
             ...(value.loaded ? { loaded: true as const } : {}),
             ...(() => { const contextWindowTokens = "contextLength" in value ? value.contextLength : value.contextWindowTokens; return contextWindowTokens !== undefined && contextWindowTokens > 0 ? { contextWindowTokens } : {}; })(),
-            ...(request.providerRole === "text" ? modelAdvisories(value) : {}),
-            ...(request.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
-            ...(request.providerRole === "text" && "promptCacheWritePriced" in value && value.promptCacheWritePriced ? { promptCacheWritePriced: true } : {})
+            ...(isTextExecutionRole(request.providerRole) ? modelAdvisories(value) : {}),
+            ...(isTextExecutionRole(request.providerRole) && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
+            ...(isTextExecutionRole(request.providerRole) && "promptCacheWritePriced" in value && value.promptCacheWritePriced ? { promptCacheWritePriced: true } : {})
           }))
         };
       } catch (error) {
@@ -345,7 +349,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
         if (error instanceof ProviderModelInventoryError && error.code !== "invalid_model_list" && row.providerType !== "lmstudio") {
           // A restricted list says nothing about generation health. Do not cache
           // this result, or report a successful inventory to a refresh caller.
-          if (!request.refresh && request.providerRole === "text" && isExplicitResponseModel(request.directModel ?? "")
+          if (!request.refresh && isTextExecutionRole(request.providerRole) && isExplicitResponseModel(request.directModel ?? "")
             && (row.providerType === "openai" || row.providerType === "openai_compatible")
             && row.contextWindowTokens > 0 && row.maxOutputTokens > 0) {
             return { providerProfileId: request.providerProfileId, providerRole: request.providerRole, models: [] };
@@ -364,7 +368,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
     discoverCandidateModels: (candidate) => discoverCandidateModels(candidate, null),
     async listPresets(request) {
       const row = await load(request.ownerUserId, request.providerProfileId);
-      if ((row.providerRole !== "text" && row.providerRole !== "intent") || row.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider profile not found."), { statusCode: 404 });
+      if (!isTextProviderRole(row.providerRole) || row.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider profile not found."), { statusCode: 404 });
       const credentialRevision = row.encryptedCredential
         ? `${row.encryptedCredential.keyVersion}|${row.encryptedCredential.nonce}|${row.encryptedCredential.authTag}|${row.encryptedCredential.ciphertext}`
         : "";
@@ -380,16 +384,16 @@ export function createRuntimeProviderAdapter(options: Readonly<{
     },
     async getPreset(request) {
       const row = await load(request.ownerUserId, request.providerProfileId);
-      if ((row.providerRole !== "text" && row.providerRole !== "intent") || row.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider profile not found."), { statusCode: 404 });
+      if (!isTextProviderRole(row.providerRole) || row.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider profile not found."), { statusCode: 404 });
       return Object.freeze({ providerProfileId: request.providerProfileId, preset: await discoverOpenRouterPreset(transportProfile(row), request.slug, options.transport, request.signal) });
     },
     async discoverCandidatePresets(candidate, request) {
-      if ((candidate.providerRole !== "text" && candidate.providerRole !== "intent") || candidate.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider candidate is required."), { statusCode: 400 });
+      if (!isTextProviderRole(candidate.providerRole) || candidate.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider candidate is required."), { statusCode: 400 });
       const profile: TextProviderProfile = { providerType: candidate.providerType, baseUrl: candidate.baseUrl.replace(/\/+$/, ""), model: candidate.defaultModel, contextWindowTokens: candidate.contextWindowTokens, maxOutputTokens: candidate.maxOutputTokens, temperature: candidate.temperature, requestTimeoutMs: candidate.requestTimeoutMs, configuration: validateProviderConfiguration(candidate.providerType, candidate.configuration, candidate.providerRole) };
       return Object.freeze({ providerProfileId: null, page: await discoverOpenRouterPresets(profile, request, options.transport) });
     },
     async resolveCandidatePreset(candidate, slug, signal) {
-      if ((candidate.providerRole !== "text" && candidate.providerRole !== "intent") || candidate.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider candidate is required."), { statusCode: 400 });
+      if (!isTextProviderRole(candidate.providerRole) || candidate.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider candidate is required."), { statusCode: 400 });
       const profile: TextProviderProfile = { providerType: candidate.providerType, baseUrl: candidate.baseUrl.replace(/\/+$/, ""), model: candidate.defaultModel, contextWindowTokens: candidate.contextWindowTokens, maxOutputTokens: candidate.maxOutputTokens, temperature: candidate.temperature, requestTimeoutMs: candidate.requestTimeoutMs, configuration: validateProviderConfiguration(candidate.providerType, candidate.configuration, candidate.providerRole) };
       return Object.freeze({ providerProfileId: null, preset: await discoverOpenRouterPreset(profile, slug, options.transport, signal) });
     }
@@ -425,8 +429,8 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           name: value.displayName,
           ...(value.loaded ? { loaded: true as const } : {}),
           ...(value.contextLength > 0 ? { contextWindowTokens: value.contextLength } : {}),
-          ...(candidate.providerRole === "text" ? modelAdvisories(value) : {}),
-          ...(candidate.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {})
+          ...(isTextExecutionRole(candidate.providerRole) ? modelAdvisories(value) : {}),
+          ...(isTextExecutionRole(candidate.providerRole) && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {})
         }))
       };
     } catch (error) {
@@ -437,13 +441,15 @@ export function createRuntimeProviderAdapter(options: Readonly<{
   const execution: RuntimeProviderExecutionPort = {
     async text(scope, providerProfileId, providerRole, model, verifiedModelContextWindowTokens) {
       const row = await load(scope.ownerUserId, providerProfileId);
-      if (row.providerRole !== providerRole) {
-        throw Object.assign(new Error(`Enabled ${providerRole} provider profile not found.`), { statusCode: 404 });
+      const roles = typeof providerRole === "string" ? [providerRole] : providerRole;
+      const storedRole = roles.find((role) => role === row.providerRole);
+      if (!storedRole) {
+        throw Object.assign(new Error(`Enabled ${roles.join(" or ")} provider profile not found.`), { statusCode: 404 });
       }
       const selectedModel = model?.trim() || row.defaultModel;
       const contextWindowTokens = resolveAuthoringContextWindowTokens(row.contextWindowTokens, verifiedModelContextWindowTokens);
       return Object.freeze({
-        ...descriptor(row, providerRole, selectedModel, contextWindowTokens),
+        ...descriptor(row, storedRole, selectedModel, contextWindowTokens),
         execute: (
           request: ProviderRequest,
           policy?: RuntimeTextExecutionPolicy,
@@ -512,12 +518,12 @@ export function createRuntimeProviderAdapter(options: Readonly<{
     execution,
     discoverCandidateModelsWithCredential: discoverCandidateModels,
     async discoverCandidatePresetsWithCredential(candidate, request, credential) {
-      if ((candidate.providerRole !== "text" && candidate.providerRole !== "intent") || candidate.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider candidate is required."), { statusCode: 400 });
+      if (!isTextProviderRole(candidate.providerRole) || candidate.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider candidate is required."), { statusCode: 400 });
       const profile: TextProviderProfile = { providerType: candidate.providerType, baseUrl: candidate.baseUrl.replace(/\/+$/, ""), model: candidate.defaultModel, contextWindowTokens: candidate.contextWindowTokens, maxOutputTokens: candidate.maxOutputTokens, temperature: candidate.temperature, requestTimeoutMs: candidate.requestTimeoutMs, configuration: validateProviderConfiguration(candidate.providerType, candidate.configuration, candidate.providerRole), ...(credential?.trim() ? { apiKey: credential.trim() } : {}) };
       return Object.freeze({ providerProfileId: null, page: await discoverOpenRouterPresets(profile, request, options.transport) });
     },
     async resolveCandidatePresetWithCredential(candidate, slug, credential, signal) {
-      if ((candidate.providerRole !== "text" && candidate.providerRole !== "intent") || candidate.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider candidate is required."), { statusCode: 400 });
+      if (!isTextProviderRole(candidate.providerRole) || candidate.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider candidate is required."), { statusCode: 400 });
       const profile: TextProviderProfile = { providerType: candidate.providerType, baseUrl: candidate.baseUrl.replace(/\/+$/, ""), model: candidate.defaultModel, contextWindowTokens: candidate.contextWindowTokens, maxOutputTokens: candidate.maxOutputTokens, temperature: candidate.temperature, requestTimeoutMs: candidate.requestTimeoutMs, configuration: validateProviderConfiguration(candidate.providerType, candidate.configuration, candidate.providerRole), ...(credential?.trim() ? { apiKey: credential.trim() } : {}) };
       return Object.freeze({ providerProfileId: null, preset: await discoverOpenRouterPreset(profile, slug, options.transport, signal) });
     },
@@ -535,7 +541,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
       );
       const row = result.rows[0];
       if (!row) return null;
-      const textSelection = row.provider_role === "text" || row.provider_role === "intent"
+      const textSelection = isTextProviderRole(row.provider_role)
         ? normalizeTextSelection({ providerType: row.provider_type, providerRole: row.provider_role, defaultModel: row.default_model,
           ...(row.text_selection === null || row.text_selection === undefined ? {} : { textSelection: row.text_selection as TextModelSelection }) })
         : undefined;

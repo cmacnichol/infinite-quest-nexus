@@ -13,6 +13,12 @@ describe("text model selection compatibility", () => {
     })).toEqual({ kind: "openrouter_preset", slug: "nexus-nsfw" });
   });
 
+  test("gives an Auxiliary profile the same choice of a model or a preset", () => {
+    const auxiliary = { providerType: "openrouter", providerRole: "auxiliary" } as const;
+    expect(normalizeTextSelection({ ...auxiliary, defaultModel: "@preset/small-tasks" })).toEqual({ kind: "openrouter_preset", slug: "small-tasks" });
+    expect(normalizeTextSelection({ ...auxiliary, defaultModel: "vendor/small-model" })).toEqual({ kind: "model", modelId: "vendor/small-model" });
+  });
+
   test("rejects an OpenRouter preset alias for an embedding profile", () => {
     expect(() => normalizeTextSelection({
       providerType: "openrouter",

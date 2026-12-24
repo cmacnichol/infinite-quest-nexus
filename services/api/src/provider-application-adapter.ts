@@ -21,6 +21,7 @@ import {
 import { castFactPolicyOutputSchemaVersion, preferredCastVerification } from "../../../packages/contracts/src/campaign-cast-discovery.js";
 import { TRACKING_PROVIDER_TYPES } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { normalizeTextSelection, selectionCompatibilityId } from "../../../packages/contracts/src/provider-selection.js";
+import { isTextExecutionRole, isTextProviderRole } from "../../../packages/contracts/src/provider-roles.js";
 import { modelAdvisories } from "../../../packages/contracts/src/provider-profile-view.js";
 import { openAiProbeIdentity, providerBaseUrlSchema } from "../../../packages/contracts/src/provider-endpoint.js";
 import type { ProviderRequest, ProviderResult } from "../../../packages/story-engine/src/index.js";
@@ -38,7 +39,7 @@ type ApiRuntimeProviderAdapter = Readonly<{
     text(
       scope: Readonly<{ ownerUserId: string }>,
       providerProfileId: string,
-      providerRole: "text" | "intent",
+      providerRole: "text" | "intent" | "auxiliary",
       model?: string,
     ): Promise<Readonly<{
       model: string;
@@ -118,7 +119,7 @@ function explainVerificationPolicy(
 }
 
 function responseFormatCapability(profile: ProviderProfileView, model: string, advertisement: ModelParameterAdvertisement | null | undefined, capabilities: ProviderApiComposition["responseFormatCapabilities"], textOutputUnsupported = false) {
-  if (profile.providerRole !== "text" || !capabilities) return undefined;
+  if (!isTextExecutionRole(profile.providerRole) || !capabilities) return undefined;
   const identity = capabilityIdentity(profile, model, advertisement, capabilities.now?.() ?? new Date().toISOString());
   const explain = explainVerificationPolicy(profile, identity, capabilities);
   const supportedProvider = acceptsResponseContractsV1(profile.providerType);
@@ -244,7 +245,7 @@ function profileResponse(
     hasApiKey: profile.hasCredential,
     createdAt: profile.createdAt,
     updatedAt: profile.updatedAt,
-    ...(baseUrl && profile.providerRole === "text" && profile.defaultModel.trim().length > 0
+    ...(baseUrl && isTextExecutionRole(profile.providerRole) && profile.defaultModel.trim().length > 0
       ? { responseFormatCapability: responseFormatCapability(profile, profile.defaultModel, null, capabilities) }
       : {})
   };
@@ -253,8 +254,8 @@ function profileResponse(
 export type ProviderApiTransportAdapter = ReturnType<typeof createProviderApplicationAdapter>;
 
 function assertTextSelectionRole(input: Readonly<{ providerRole: ProviderRole; textSelection?: unknown }>): void {
-  if (input.textSelection !== undefined && input.providerRole !== "text" && input.providerRole !== "intent") {
-    throw Object.assign(new Error("Text selections are available only for text or intent provider profiles."), { statusCode: 400 });
+  if (input.textSelection !== undefined && !isTextProviderRole(input.providerRole)) {
+    throw Object.assign(new Error("Text selections are available only for provider profiles that write text."), { statusCode: 400 });
   }
 }
 
@@ -272,7 +273,7 @@ function candidateForPresetSave(ownerUserId: string, profile: ProviderProfileVie
 }
 
 function updatedSelection(profile: Pick<ProviderCandidate, "providerType" | "providerRole" | "defaultModel" | "textSelection">, input: ProviderProfileUpdate) {
-  if (profile.providerRole !== "text" && profile.providerRole !== "intent") return undefined;
+  if (!isTextProviderRole(profile.providerRole)) return undefined;
   return normalizeTextSelection({ providerType: profile.providerType, providerRole: profile.providerRole,
     defaultModel: input.defaultModel ?? (input.textSelection === undefined ? profile.defaultModel : selectionCompatibilityId(input.textSelection)),
     ...(input.textSelection === undefined && input.defaultModel !== undefined ? {} : { textSelection: input.textSelection ?? profile.textSelection }) });
@@ -292,7 +293,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     async create(ownerUserId: string, input: ProviderProfileInput) {
       assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
-      const textSelection = input.providerRole === "text" || input.providerRole === "intent"
+      const textSelection = isTextProviderRole(input.providerRole)
         ? normalizeTextSelection(input)
         : undefined;
       const defaultModel = textSelection ? selectionCompatibilityId(textSelection) : input.defaultModel;
@@ -312,7 +313,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
           maxOutputTokens: input.maxOutputTokens,
           temperature: input.temperature,
           requestTimeoutMs: input.requestTimeoutMs,
-          configuration: toSafeProviderConfiguration(input.providerType === "openai_compatible" && input.providerRole === "text"
+          configuration: toSafeProviderConfiguration(input.providerType === "openai_compatible" && isTextExecutionRole(input.providerRole)
             ? { textResponseFormatPolicy: "legacy", chatCompletions: { preset: "modern" }, ...input.configuration }
             : input.configuration),
           enabled: input.enabled,
@@ -344,7 +345,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
       }
       assertProviderConfiguration(input.configuration, current.providerRole, current.providerType);
       const nextSelection = updatedSelection(current, input);
-      if (current.providerType === "manifest" && current.providerRole === "text") {
+      if (current.providerType === "manifest" && isTextExecutionRole(current.providerRole)) {
         const issue = manifestSchemaPolicyIssue(nextSelection?.kind === "model" ? nextSelection.modelId : current.defaultModel,
           (input.configuration ?? current.configuration).textResponseFormatPolicy);
         if (issue) throw Object.assign(new Error(issue), { statusCode: 400 });
@@ -428,7 +429,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
         providerRole,
         refresh
       });
-      const exposeTextResponseFormatMetadata = providerRole === "text";
+      const exposeTextResponseFormatMetadata = isTextExecutionRole(providerRole);
       return inventory.models.map((model) => ({
         id: model.id,
         displayName: model.name,
@@ -445,21 +446,21 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     async presets(ownerUserId: string, providerProfileId: string, offset: number, limit: number, refresh = false, signal?: AbortSignal) {
       const profile = (await composition.application.listProfiles({ ownerUserId })).find((candidate) => candidate.id === providerProfileId);
       if (!profile) throw Object.assign(new Error("Provider profile not found."), { statusCode: 404 });
-      if ((profile.providerRole !== "text" && profile.providerRole !== "intent") || profile.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider profile is required."), { statusCode: 400 });
+      if (!isTextProviderRole(profile.providerRole) || profile.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider profile is required."), { statusCode: 400 });
       return projectSafePresetPage((await composition.application.listPresets({ ownerUserId, providerProfileId, offset, limit, refresh, ...(signal ? { signal } : {}) })).page);
     },
 
     async preset(ownerUserId: string, providerProfileId: string, slug: string, signal?: AbortSignal) {
       const profile = (await composition.application.listProfiles({ ownerUserId })).find((candidate) => candidate.id === providerProfileId);
       if (!profile) throw Object.assign(new Error("Provider profile not found."), { statusCode: 404 });
-      if ((profile.providerRole !== "text" && profile.providerRole !== "intent") || profile.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider profile is required."), { statusCode: 400 });
+      if (!isTextProviderRole(profile.providerRole) || profile.providerType !== "openrouter") throw Object.assign(new Error("OpenRouter text provider profile is required."), { statusCode: 400 });
       return projectSafePresetDetail((await composition.application.getPreset({ ownerUserId, providerProfileId, slug, ...(signal ? { signal } : {}) })).preset);
     },
 
     async discoverModels(ownerUserId: string, input: ProviderProfileInput) {
       assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
-      const textSelection = input.providerRole === "text" || input.providerRole === "intent"
+      const textSelection = isTextProviderRole(input.providerRole)
         ? normalizeTextSelection(input)
         : undefined;
       const inventory = await composition.runtime.discoverCandidateModelsWithCredential({
@@ -484,16 +485,16 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
         loaded: model.loaded === true,
         instanceId: model.id,
         contextLength: model.contextWindowTokens ?? 0,
-        ...(input.providerRole === "text" ? modelAdvisories(model) : {}),
-        ...(input.providerRole === "text" && model.responseFormatAdvertisement ? { responseFormatAdvertisement: model.responseFormatAdvertisement } : {}),
-        ...(input.providerRole === "text" && composition.responseFormatCapabilities?.registryDigest ? { responseFormatRegistryDigest: composition.responseFormatCapabilities.registryDigest } : {})
+        ...(isTextExecutionRole(input.providerRole) ? modelAdvisories(model) : {}),
+        ...(isTextExecutionRole(input.providerRole) && model.responseFormatAdvertisement ? { responseFormatAdvertisement: model.responseFormatAdvertisement } : {}),
+        ...(isTextExecutionRole(input.providerRole) && composition.responseFormatCapabilities?.registryDigest ? { responseFormatRegistryDigest: composition.responseFormatCapabilities.registryDigest } : {})
       }));
     },
 
     async discoverPresets(ownerUserId: string, input: ProviderProfileInput, offset: number, limit: number, signal?: AbortSignal) {
       assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
-      const textSelection = input.providerRole === "text" || input.providerRole === "intent" ? normalizeTextSelection(input) : undefined;
+      const textSelection = isTextProviderRole(input.providerRole) ? normalizeTextSelection(input) : undefined;
       const candidate: ProviderCandidate = { ownerUserId, name: input.name, providerType: input.providerType, providerRole: input.providerRole, baseUrl: input.baseUrl, defaultModel: textSelection ? selectionCompatibilityId(textSelection) : input.defaultModel, ...(textSelection ? { textSelection } : {}), contextWindowTokens: input.contextWindowTokens, maxOutputTokens: input.maxOutputTokens, temperature: input.temperature, requestTimeoutMs: input.requestTimeoutMs, configuration: toSafeProviderConfiguration(input.configuration), enabled: input.enabled, isDefault: input.isDefault };
       return projectSafePresetPage((await composition.runtime.discoverCandidatePresetsWithCredential(candidate, { offset, limit, ...(signal ? { signal } : {}) }, input.apiKey ?? null)).page);
     },
@@ -501,7 +502,7 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
     async resolvePreset(ownerUserId: string, input: ProviderProfileInput, slug: string, signal?: AbortSignal) {
       assertProviderConfiguration(input.configuration, input.providerRole, input.providerType);
       assertTextSelectionRole(input);
-      const textSelection = input.providerRole === "text" || input.providerRole === "intent" ? normalizeTextSelection(input) : undefined;
+      const textSelection = isTextProviderRole(input.providerRole) ? normalizeTextSelection(input) : undefined;
       const candidate: ProviderCandidate = { ownerUserId, name: input.name, providerType: input.providerType, providerRole: input.providerRole, baseUrl: input.baseUrl, defaultModel: textSelection ? selectionCompatibilityId(textSelection) : input.defaultModel, ...(textSelection ? { textSelection } : {}), contextWindowTokens: input.contextWindowTokens, maxOutputTokens: input.maxOutputTokens, temperature: input.temperature, requestTimeoutMs: input.requestTimeoutMs, configuration: toSafeProviderConfiguration(input.configuration), enabled: input.enabled, isDefault: input.isDefault };
       return projectSafePresetDetail((await composition.runtime.resolveCandidatePresetWithCredential(candidate, slug, input.apiKey ?? null, signal)).preset);
     },

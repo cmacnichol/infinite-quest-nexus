@@ -7,7 +7,8 @@ const providers = [
   { id: "c", name: "LM Studio", providerRole: "text", providerType: "lmstudio", enabled: true },
   { id: "d", name: "Pictures", providerRole: "image", providerType: "sogni", enabled: true },
   { id: "e", name: "Off", providerRole: "text", providerType: "openrouter", enabled: false },
-  { id: "f", name: "Memory", providerRole: "embedding", providerType: "openai_compatible", enabled: true }];
+  { id: "f", name: "Memory", providerRole: "embedding", providerType: "openai_compatible", enabled: true },
+  { id: "h", name: "Auxiliary", providerRole: "auxiliary", providerType: "openrouter", enabled: true, isDefault: true }];
 
 describe("Tracking provider select", () => {
   it("lists the story provider first, then the profiles that can track characters, by name", () => {

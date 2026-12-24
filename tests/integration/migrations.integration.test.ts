@@ -133,6 +133,30 @@ integration("standard database migration runner", () => {
     }
   });
 
+  it("accepts Auxiliary provider profiles, and refuses to go back while there is one", async () => {
+    const [up, down] = (await readFile(resolve("database/migrations/0171_auxiliary_provider_role.sql"), "utf8")).split("-- Down Migration");
+    const client = await pool.connect();
+    const add = (role: string) => client.query("INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url) SELECT id,$1,'openrouter',$2,'https://fixture.invalid' FROM users WHERE system_key='initial-owner'",
+      [`Role ${role} ${crypto.randomUUID()}`, role]);
+    const refused = async (work: Promise<unknown>, expected: object) => { await expect(work).rejects.toMatchObject(expected); await client.query("ROLLBACK TO SAVEPOINT step"); };
+    try {
+      await client.query("BEGIN");
+      for (const role of ["text", "image", "embedding", "intent"]) await add(role);
+      const kept = (await client.query("SELECT count(*)::int AS count FROM provider_profiles")).rows[0].count;
+      await client.query("SAVEPOINT step");
+      await refused(add("other"), { constraint: "provider_profiles_provider_role_check" });
+      await add("auxiliary");
+      await client.query("SAVEPOINT step");
+      await refused(client.query(down!), { message: expect.stringContaining("Auxiliary provider profiles in use") });
+      await client.query("DELETE FROM provider_profiles WHERE provider_role='auxiliary'");
+      await client.query(down!);
+      expect((await client.query("SELECT count(*)::int AS count FROM provider_profiles")).rows[0].count).toBe(kept);
+      await client.query("SAVEPOINT step");
+      await refused(add("auxiliary"), { constraint: "provider_profiles_provider_role_check" });
+      await client.query(up!); await add("auxiliary");
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+
   it("backfills live Story and illustration attempt charges exactly once without attributing orphaned evidence", async () => {
     const databaseName = `infinitequest_durable_costs_${crypto.randomUUID().replaceAll("-", "")}`;
     const databaseUrlValue = new URL(databaseUrl!);
