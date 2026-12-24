@@ -1112,7 +1112,7 @@ function factFormatRepairApplicationsMatchExecutionJob(
 export type GenerationStreamingState = Record<string, unknown> & {
   provisionalSetId?: string | null;
   illustrationTextExecutionSnapshot?: unknown;
-  /** The Auxiliary model for the picture prompts of this turn, frozen with the story model. Absent when there is none. */
+  /** The Auxiliary model for the picture prompts of this turn, frozen with the story model. Null: it has none. Absent: not chosen yet. */
   illustrationAuxiliaryText?: unknown;
 };
 
@@ -1948,7 +1948,8 @@ async function commitAcceptedTurn(
     worldVersionId: campaign.world_version_id
   });
   await client.query("SAVEPOINT accepted_turn_illustration_enqueue");
-  const auxiliaryText = job.streaming_segments_state?.illustrationAuxiliaryText ?? input.illustrationAuxiliaryText;
+  const frozenAuxiliaryText = job.streaming_segments_state?.illustrationAuxiliaryText;
+  const auxiliaryText = frozenAuxiliaryText === undefined ? input.illustrationAuxiliaryText : frozenAuxiliaryText;
   try {
     if (job.streaming_segments_state?.provisionalSetId) {
       const illustrationConfig = await collaborators.illustration.loadStreamingIllustrationConfig(
