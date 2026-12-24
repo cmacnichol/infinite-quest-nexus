@@ -15,6 +15,13 @@ describe("interrupted story recovery", () => {
     expect(recoverInterruptedStory(JSON.stringify(story).slice(0, -1))).toBeNull();
     expect(recoverInterruptedStory(JSON.stringify({ narration: story.narration }))).toBeNull();
   });
+  it("accepts a story without choices only when a second request writes them", () => {
+    const { choices: _choices, custom_action_suggestion: _suggestion, image_prompt: _image, ...notes } = story, raw = `Here it is: ${JSON.stringify(notes)}`;
+    expect(recoverInterruptedStory(raw)).toBeNull(); expect(recoverInterruptedStory(raw, true)).toEqual({ ...notes, image_prompt: "" });
+    expect(recoverInterruptedStory(JSON.stringify(story), true)).toEqual(story);
+    expect(recoverInterruptedStory(raw.slice(0, -1), true)).toBeNull(); expect(recoverInterruptedStory(JSON.stringify({ narration: story.narration }), true)).toBeNull();
+    expect(recoverInterruptedStory(raw + JSON.stringify({ ...notes, narration: "Mira closes the door." }), true)).toBeNull();
+  });
   it("rejects mechanic leakage and accepts identical repeated objects", () => {
     expect(recoverInterruptedStory(JSON.stringify({ ...story, narration: "Roll a d20 for a difficulty check." }))).toBeNull();
     expect(recoverInterruptedStory(JSON.stringify(story) + "\n" + JSON.stringify(story))).toEqual(story);

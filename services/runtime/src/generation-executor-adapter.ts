@@ -2,7 +2,7 @@ import { manifestRoutingSchema } from "../../../packages/contracts/src/manifest-
 import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
 import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
-import { readFrozenHistoryRevision } from "../../../packages/application/src/memory/generation-context.js";
+import { readFrozenHistoryRevision, readFrozenTurnFollowUps } from "../../../packages/application/src/memory/generation-context.js";
 import { readStoryWriterRequest } from "../../../packages/contracts/src/story-writer-request.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { castTrackingProblemSchema, type CastTrackingProblem } from "../../../packages/contracts/src/campaign-cast-automatic.js";
@@ -75,8 +75,9 @@ import type {
 import { POINT_OF_VIEW_UNAVAILABLE_MESSAGE, pointOfViewRecoveryMetadata } from "../../../packages/database/src/point-of-view-repository.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import { withTransaction } from "../../../packages/database/src/pool.js";
+import { readIllustrationCastSource } from "../../../packages/database/src/turn-illustration-cast.js";
 import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
-import type { IllustrationAuxiliaryText, IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
+import { PREVIOUS_TURN_CHARACTERS, type IllustrationAuxiliaryText, type IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
 import {
   activatedEventsFromResponse,
   buildEventExtensionPrompt,
@@ -86,7 +87,9 @@ import {
   buildSceneCoveragePrompt,
   buildStoryMemoryUserPrompt,
   buildStoryUserPrompt,
+  buildTurnFollowUpsInput,
   containsMechanicsLanguage,
+  extractJsonObject,
   extractPartialNarration,
   ContextBudgetError,
   resolveEffectiveContextWindowTokens,
@@ -119,6 +122,13 @@ import {
   parseStoryOnlyOutput,
   parseChoiceRepair,
   mergeChoiceRepair,
+  parseTurnFollowUps,
+  placeholderChoices,
+  TURN_FOLLOW_UPS_SYSTEM,
+  withoutFollowUps,
+  type StoryOutputOptions,
+  type StoryWithoutChoices,
+  type TurnFollowUps,
   PreparedRouteTerminalError,
   PreparedResponseContractError,
   performPrivateRoll,
@@ -134,6 +144,7 @@ import {
   characterVisualReference,
   generationStagePolicy,
   isIllustrationSegmentEligible,
+  selectIllustrationCast,
   sha256,
   stableStringify
 } from "../../../packages/domain/src/index.js";
@@ -320,7 +331,7 @@ export type GenerationExecutionCollaborators = CastTrackingCollaborators & Reado
     providerProfileId: string,
     model?: string
   ): Promise<GenerationTextProvider>;
-  /** Loads the Auxiliary model that was saved with a Storyteller turn. Absent: the story model repairs the choices. */
+  /** Loads the Auxiliary model that was saved with a Storyteller turn. Absent: the story model does its work. */
   loadAuxiliaryTextExecution?(ownerUserId: string, providerProfileId: string, model: string): Promise<GenerationTextProvider>;
   /** Task 5 supplies the physical v2 route transport. Native jobs may only dispatch through this plan-aware seam. */
   preparedTextExecutor?: PreparedAuthoringTextExecutor;
@@ -410,6 +421,7 @@ type TurnGenerationPhase =
   | "story_generation"
   | "primary_result_checkpoint"
   | "primary_preview_flush"
+  | "turn_follow_ups"
   | "story_validation"
   | "generation_validation_record"
   | "generation_review_checkpoint"
@@ -1503,6 +1515,19 @@ function parseRequiredEventCoverage(content: string, events: readonly ActivatedE
   return parseEventCoverageOutput(content, [...new Set(events.map((event) => event.id))]);
 }
 
+/** The story of a split turn that still needs its choices. Null: it has them, or it is of no use even with them. */
+function storyWithoutFollowUps(content: string, primary: NonNullable<GenerationOrchestrationState["primaryResult"]>, options: StoryOutputOptions): StoryWithoutChoices | null {
+  const parsed = parseStoryOnlyOutput(content, options);
+  if (parsed.ok) return null;
+  if (parsed.kind === "choices") return parsed.base;
+  // Perhaps only its facts have a wrong form. The player can have them repaired, but only in a complete turn.
+  try {
+    const repair = prepareFactFormatRepair(JSON.stringify({ ...extractJsonObject(content) as object, ...placeholderChoices }), primary.requestBody, primary.sentFactIds);
+    const repaired = repair && parseStoryOnlyOutput(JSON.stringify(repair.plan.story), options);
+    return repaired?.ok ? repaired.story : null;
+  } catch { return null; }
+}
+
 function compatibleValidatedMainDraft(
   value: GenerationOrchestrationState["validatedMainDraft"] | undefined,
   job: GenerationExecutionPayload,
@@ -2262,6 +2287,7 @@ async function executeLoadedGeneration(
   let historyRevision: 1 | 2 = 1;
   let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
   let cacheMarkerModel: string | null = null;
+  let turnFollowUps: ReturnType<typeof readFrozenTurnFollowUps> = null;
   let promptCacheLifetime: "5m" | null = null;
   let frozenEffort: ReturnType<typeof readFrozenReasoningEffort>;
   let frozenChat: ReturnType<typeof readFrozenChatCompletions>;
@@ -2274,6 +2300,7 @@ async function executeLoadedGeneration(
     if (!needsNewerBinary) historyRevision = readFrozenHistoryRevision(job.context_options, frozenStoryMemoryPolicySnapshot);
     if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
     if (!needsNewerBinary) cacheMarkerModel = readFrozenCacheMarkerModel(job.context_options);
+    if (!needsNewerBinary) turnFollowUps = readFrozenTurnFollowUps(job.context_options);
     if (!needsNewerBinary && dialectRevision >= 6) frozenEffort = readFrozenReasoningEffort(job.context_options);
     if (!needsNewerBinary && dialectRevision >= 5) frozenChat = readFrozenChatCompletions(job.context_options);
     if (!needsNewerBinary) promptCacheLifetime = readFrozenPromptCacheLifetime(job.context_options);
@@ -2872,7 +2899,8 @@ async function executeLoadedGeneration(
       orchestration = await persistOrchestration(repository, scope, job, {
         primaryResult: undefined,
         primaryReservation: undefined,
-        automaticRepair: undefined
+        automaticRepair: undefined,
+        turnFollowUps: undefined
       });
     }
 
@@ -2957,6 +2985,11 @@ async function executeLoadedGeneration(
 
     const frozenResponseContracts = job.orchestration_private?.frozenResponseContracts;
     const frozenContracts = frozenResponseContracts?.contracts;
+    // A verified format has no story without choices. With "Use schema when verified" that is known only here. The contracts are
+    // saved, so a restart decides the same.
+    const splitsTurn = turnFollowUps !== null
+      && !Object.entries(frozenContracts ?? {}).some(([key, contract]) => /^(?:story|choices):/u.test(key) && contract?.mode === "json_schema");
+    const sentStoryInput = (input: string) => splitsTurn ? withoutFollowUps(input) : input;
     const planningReviewerRoute = job.orchestration_private?.continuityReviewExecution?.enabled
       ? job.orchestration_private.continuityReviewExecution.primary
       : null;
@@ -3018,7 +3051,7 @@ async function executeLoadedGeneration(
             : undefined,
           frozenStoryMemoryPolicySnapshot?.contextProtocol,
           storytellerTrackersInactive(generationPolicy),
-          contextLayout, historyRevision
+          contextLayout, historyRevision, sentStoryInput
         );
         const reservation = {
           recentTurnIds: reservationPlan.promptContext.recentTurns?.map((turn) => turn.sourceId) ?? [],
@@ -3067,7 +3100,7 @@ async function executeLoadedGeneration(
           : undefined,
         frozenStoryMemoryPolicySnapshot?.contextProtocol,
         storytellerTrackersInactive(generationPolicy),
-        contextLayout, historyRevision
+        contextLayout, historyRevision, sentStoryInput
       );
       promptContext = planned.promptContext;
       const { storyInput, contextPlan } = planned;
@@ -3498,7 +3531,7 @@ async function executeLoadedGeneration(
 
     const unboundStoryRequest = {
       systemPrompt: storySystemPrompt,
-      input: storyInput
+      input: sentStoryInput(storyInput)
     };
     const storyRequest = bindCampaignResponseContract(job, "story_generation", unboundStoryRequest);
     const primaryRequest = bindCampaignResponseContract(job, "story_generation", streamsPrimary
@@ -3598,7 +3631,7 @@ async function executeLoadedGeneration(
         if (frozenContracts && !failure) throw error;
         const rawOutput = failure?.partialContent || latestStreamContent;
         if (!rawOutput || rawOutput.length > 1_000_000) throw error;
-        const recovered = recoverInterruptedStory(rawOutput);
+        const recovered = recoverInterruptedStory(rawOutput, splitsTurn);
         const diagnostic = failureDiagnosticFor(error, job.attempts, "story_generation");
         interruptedOutput = { rawOutput, diagnostic, recovered: recovered !== null };
         // Preserve failure evidence. A recovered object still traverses every
@@ -3661,6 +3694,66 @@ async function executeLoadedGeneration(
         });
       }
     }
+    const auxiliaryChoicePorts = (task: "choice_repair" | "turn_follow_ups") => ({
+      task, ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id,
+      loadExecution: collaborators.loadAuxiliaryTextExecution, preparedTextExecutor: collaborators.preparedTextExecutor,
+      recordCost: (execution: GenerationTextProvider, answer: ProviderResult) => collaborators.recordProfileCost(pool, execution, {
+        ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, category: "story", operation: "story_choice_repair",
+        ...(answer.physicalAttemptId ? { localCallId: answer.physicalAttemptId } : {})
+      }, answer),
+      onDispatch: () => collaborators.onProviderDispatch?.("story_choice_repair"),
+      renewLease: () => repository.renewLease(scope, leaseSeconds), logContext: generationLogContext(job, workerId)
+    });
+    const storyOutput = result.content;
+    const savedFollowUps = orchestration.turnFollowUps;
+    const unfinishedStory = splitsTurn && !validatedDraft && !savedChoiceRepair && orchestration.primaryResult
+      && (!savedFollowUps || savedFollowUps.status === "asking_story_model") && (!interruptedOutput || interruptedOutput.recovered)
+      ? storyWithoutFollowUps(storyOutput, orchestration.primaryResult, storyOutputOptions) : null;
+    // A split turn (ADR 0060). Its story is saved, and the player can read it. Its choices and picture prompt are written now and
+    // saved in the same place, so that every later step sees a complete turn.
+    if (unfinishedStory) await phase("turn_follow_ups", async () => {
+      let auxiliary = savedFollowUps?.auxiliary ?? null;
+      let kept: TurnFollowUps = savedFollowUps?.status === "asking_story_model" ? savedFollowUps.kept : { choices: null, imagePrompt: null };
+      if (!savedFollowUps) {
+        const { narration, continuity_summary: continuitySummary, open_threads: openThreads } = unfinishedStory;
+        const cast = await withTransaction(pool, (client) => readIllustrationCastSource(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id }, { generationJobId: job.id })).catch(() => null);
+        const people = cast ? selectIllustrationCast(cast.people, narration, cast.previousNarration.slice(-PREVIOUS_TURN_CHARACTERS)).members : [];
+        const writerPrompt = promptSnapshot.template("story_system"), { rules, latestTurn, characterAuthority } = generationContext.authority;
+        const request = {
+          systemPrompt: TURN_FOLLOW_UPS_SYSTEM,
+          input: buildTurnFollowUpsInput({
+            storyPrompt: writerPrompt.source === "shipped" ? undefined : writerPrompt.content, worldRules: rules ?? [],
+            pointOfViewCharacter: characterAuthority?.name || people.find((person) => person.leads)?.name,
+            continuitySummary, openThreads, people, previousScene: latestTurn?.narration ?? "", newNarration: narration
+          }),
+          budgetOutput: { kind: "story_choice_repair" as const }
+        };
+        assertActiveGenerationUpdate(await repository.renewLease(scope, leaseSeconds), "asking the Auxiliary model for the choices");
+        const asked = await askAuxiliaryForChoices(auxiliaryChoicePorts("turn_follow_ups"), orchestration.auxiliaryTextExecution, request, (content) => {
+          kept = parseTurnFollowUps(content);
+          if (!kept.choices || !kept.imagePrompt) throw new Error("The answer is not complete.");
+          return kept;
+        });
+        auxiliary = asked?.outcome ?? null;
+        if (!asked?.value) {
+          // Saved before the request, so that a restart does not pay the story model twice. Saving also checks the lease, so a turn
+          // that was cancelled in the meantime does not pay it at all.
+          orchestration = await persistOrchestration(repository, scope, job, { turnFollowUps: { auxiliary, status: "asking_story_model", kept } });
+          try {
+            const own = parseTurnFollowUps((await callCampaignTextProvider(ledgerDependencies, provider, job, "story_choice_repair", request)).content);
+            kept = { choices: kept.choices ?? own.choices, imagePrompt: kept.imagePrompt ?? own.imagePrompt };
+          } catch (error) {
+            // Any other failure is in the log. The player gets the story, and can have the choices written again.
+            if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
+          }
+        }
+      }
+      result = { ...result, content: JSON.stringify({ ...extractJsonObject(storyOutput) as object, ...kept.choices, ...(kept.imagePrompt ? { image_prompt: kept.imagePrompt } : {}) }) };
+      orchestration = await persistOrchestration(repository, scope, job, {
+        primaryResult: { ...orchestration.primaryResult!, response: result },
+        turnFollowUps: { auxiliary, status: kept.choices ? "written" : "failed" }
+      });
+    });
     let validation = validatedDraft || resumedChoiceStory
       ? {
           parsed: { ok: true as const, story: validatedDraft?.story || resumedChoiceStory! },
@@ -3713,7 +3806,7 @@ async function executeLoadedGeneration(
         },
         providerResponseId: result.responseId || null,
         finishReason: result.finishReason || null,
-        rawOutput: interruptedOutput?.rawOutput ?? (result.content || null),
+        rawOutput: interruptedOutput?.rawOutput ?? (storyOutput || null),
         validationErrors: initialValidationErrors,
         overwrite: true
       }));
@@ -3827,19 +3920,10 @@ async function executeLoadedGeneration(
         const existing = orchestration.choiceRepair;
         let auxiliaryStory: StoryTurnOutput | null = null;
         // Asked only before the story model has a checkpoint. An accepted answer needs none: the validated draft below records
-        // it, and the player's one story repair stays unused.
-        if (!existing && orchestration.auxiliaryTextExecution) {
+        // it, and the player's one story repair stays unused. In a split turn the Auxiliary model has already had its try.
+        if (!existing && orchestration.auxiliaryTextExecution && !orchestration.turnFollowUps) {
           assertActiveGenerationUpdate(await repository.renewLease(scope, leaseSeconds), "asking the Auxiliary model");
-          const asked = await phase("story_choice_repair", () => askAuxiliaryForChoices({
-            ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id,
-            loadExecution: collaborators.loadAuxiliaryTextExecution, preparedTextExecutor: collaborators.preparedTextExecutor,
-            recordCost: (execution, answer) => collaborators.recordProfileCost(pool, execution, {
-              ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, category: "story", operation: "story_choice_repair",
-              ...(answer.physicalAttemptId ? { localCallId: answer.physicalAttemptId } : {})
-            }, answer),
-            onDispatch: () => collaborators.onProviderDispatch?.("story_choice_repair"),
-            renewLease: () => repository.renewLease(scope, leaseSeconds), logContext: generationLogContext(job, workerId)
-          }, orchestration.auxiliaryTextExecution, {
+          const asked = await phase("story_choice_repair", () => askAuxiliaryForChoices(auxiliaryChoicePorts("choice_repair"), orchestration.auxiliaryTextExecution, {
             systemPrompt: storyOnlyChoiceRepairSystemPrompt!,
             input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, storyOnlyChoiceRepairSystemPrompt!, choiceRepairPointOfViewName),
             budgetOutput: { kind: "story_choice_repair" }

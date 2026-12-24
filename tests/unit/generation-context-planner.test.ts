@@ -846,6 +846,18 @@ describe("layered generation context planner", () => {
       reviewerSerializations: reservation.reviewerSerializationCount, elapsedMilliseconds: Math.round(reservation.elapsedMilliseconds * 100) / 100 } })}\n`);
   }, 20_000);
 
+  it("counts what the sent request adds to the story input, and leaves less optional context for it", () => {
+    const context: any = recentContext(), addition = `,"output_contract":"${"Leave out the choices. ".repeat(20)}"}`;
+    context.authority.protectedFacts = Array.from({ length: 400 }, (_, index) => ({ id: `90000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, turnNumber: index + 1, content: `The harbor bell ${index + 1} remains silent.` }));
+    context.authority.currentContinuity.canonicalFacts = context.authority.protectedFacts.map(({ id, content }: { id: string; content: string }) => ({ id, content }));
+    const plan = (limit: number, sent?: (input: string) => string) => planGenerationPromptContext(context, plannerProvider(), "System", "Wait", [], { profile: "brief", minWords: 100, maxWords: 120 }, "scene", limit, limit - 100,
+      "22222222-2222-4222-8222-222222222222", "story_memory", defaultStoryMemoryPolicy("r3"), undefined, undefined, undefined, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, false, null, 1, sent);
+    const add = (input: string) => `${input.slice(0, -1)}${addition}`, [roomy, more] = [plan(80_000), plan(80_000, add)], [tight, less] = [plan(8_000), plan(8_000, add)];
+    expect(more.storyInput).toBe(roomy.storyInput); expect(more.contextPlan.requestTokens).toBeGreaterThan(roomy.contextPlan.requestTokens + 80);
+    expect(less.storyInput).not.toContain("output_contract"); expect(less.promptContext.protectedFacts!.length).toBeLessThan(tight.promptContext.protectedFacts!.length);
+    expect(less.contextPlan.requestTokens + less.contextPlan.safetyAllowanceTokens).toBeLessThanOrEqual(7_900);
+  }, 30_000);
+
   it("uses available context for 910 facts and drops oldest facts only when the request is full", () => {
     const context: any = recentContext();
     context.authority.protectedFacts = Array.from({ length: 910 }, (_, index) => ({

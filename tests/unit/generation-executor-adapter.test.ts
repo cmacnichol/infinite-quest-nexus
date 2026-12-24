@@ -22,7 +22,7 @@ import { ContextBudgetError } from "../../packages/story-engine/src/context-budg
 import { ProviderTransportError } from "../../packages/story-engine/src/provider-http.js";
 import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine/src/provider-request.js";
 import { continuityReviewCheckpointSchema, reviewBindingHash } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
-import { currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot, type ProviderRequest } from "../../packages/story-engine/src/index.js";
+import { currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot, STORY_WITHOUT_FOLLOW_UPS, TURN_FOLLOW_UPS_SYSTEM, type ProviderRequest } from "../../packages/story-engine/src/index.js";
 import {
   createGenerationExecutor,
   castAdmissionFailureReason,
@@ -3666,7 +3666,7 @@ describe("generation executor adapter", () => {
   });
 });
 
-describe("choice repair on the Auxiliary model, and the checks of a Game turn", () => {
+describe("the Auxiliary model in a turn, and the checks of a Game turn", () => {
   const auxiliaryId = "00000000-0000-4000-8000-0000000000a1", stat = { id: "courage", name: "Courage", value: 60, note: "Brave deeds" };
   const bell = { id: "bell-event", sourceTriggerId: "bell-trigger", name: "Bell", timing: "before", condition: "", effect: "", instructions: "A bell rings in the hall.", reason: "", sourceTurn: 2 };
   const trigger = (id: string, timing: "before" | "after") => ({ id, label: id, timing, condition: `The condition of ${id}`, effect: "The lantern goes out.", addTextAfter: false, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null });
@@ -3690,10 +3690,11 @@ describe("choice repair on the Auxiliary model, and the checks of a Game turn", 
   const logged = (event: string) => (warn.mock.calls as unknown as Array<[Record<string, unknown>]>).map(([entry]) => entry).filter((entry) => entry.event === event);
 
   /** One turn with a saved Auxiliary model. `calls` lists each request as `model operation`, in order. */
-  function turn(options: { auxiliary?: Answers; story?: Answers; storyteller?: boolean; events?: readonly object[]; triggers?: readonly object[]; stats?: readonly object[]; snapshot?: object | null;
+  function turn(options: { auxiliary?: Answers; story?: Answers; storyteller?: boolean; split?: boolean; events?: readonly object[]; triggers?: readonly object[]; stats?: readonly object[]; snapshot?: object | null;
     profile?: object; context?: object; load?: () => Promise<never> }) {
     const job = completeGenerationExecutionPayload(), calls: string[] = [], requests: Array<{ call: string; systemPrompt: string; input: string }> = [], costs: Array<[string, string, string]> = [];
     job.generation_base_identity = { ...job.generation_base_identity!, stateFingerprint: "a".repeat(64) };
+    if (options.split) Object.assign(job.context_options, { turnFollowUps: "turn-follow-ups-v1" });
     if (options.storyteller) {
       job.resolved_input_mode = "scene";
       job.generation_policy = currentStoryOnlyGenerationPolicy();
@@ -3816,6 +3817,134 @@ describe("choice repair on the Auxiliary model, and the checks of a Game turn", 
       const t = await offered({ auxiliary: { story_choice_repair: good } });
       t.active.lease = false; await t.run().catch(() => undefined);
       expect(t.calls).toEqual([first]);
+    });
+  });
+
+  describe("a split turn in Storyteller", () => {
+    const { choices: _choices, custom_action_suggestion: _suggestion, image_prompt: _image, ...notes } = JSON.parse(story("You open the door."));
+    const four = ["Enter the tower.", "Call the keeper.", "Study the lock.", "Wait outside."], picture = "A person opens a heavy door at dusk.", alone = JSON.stringify(notes);
+    const answer = (changes: object = {}) => JSON.stringify({ choices: four, custom_action_suggestion: "Look up.", image_prompt: picture, ...changes });
+    const first = "story story_generation", auxiliaryCall = "auxiliary story_choice_repair", storyCall = "story story_choice_repair";
+    const split = (options: Parameters<typeof turn>[0]) => turn({ storyteller: true, split: true, ...options, story: { story_generation: alone, ...options.story } });
+    const accepted = (image_prompt = picture) => expect.objectContaining({ story: expect.objectContaining({ narration: "You open the door.", choices: four, custom_action_suggestion: "Look up.", image_prompt, continuity_summary: "The door is open." }) });
+    const followUps = (t: ReturnType<typeof turn>) => t.job.orchestration_private.turnFollowUps, saved = (t: ReturnType<typeof turn>) => JSON.parse(t.job.orchestration_private.primaryResult!.response.content);
+    const authority = { rules: ["Magic is rare."], worldCanon: {}, selectedCharacterId: null, currentContinuity: {}, characterAuthority: { source: "campaign_profile", name: "Mara", characterText: "", profile: null }, latestTurn: { action: "Wait.", narration: "Rain falls on the pier." } };
+
+    it("asks the story model for the story, and the Auxiliary model for its choices and picture prompt", async () => {
+      const t = split({ context: { authority }, auxiliary: { story_choice_repair: answer() } });
+      await t.run();
+      expect(t.calls).toEqual([first, auxiliaryCall]); expect(t.committed()).toBe(1); expect(t.repository.commitAcceptedTurn).toHaveBeenCalledWith(accepted()); expect(warn).not.toHaveBeenCalled();
+      expect(t.requests[1]!.systemPrompt).toBe(TURN_FOLLOW_UPS_SYSTEM);
+      expect(JSON.parse(t.requests[1]!.input)).toEqual({ world_rules: ["Magic is rare."], point_of_view_character: "Mara", continuity_summary: "The door is open.", open_threads: [], people: [], previous_scene: "Rain falls on the pier.", new_narration: "You open the door." });
+      expect(followUps(t)).toEqual({ auxiliary: { model: "auxiliary-model", result: "accepted" }, status: "written" }); expect(t.outcome()).toBeUndefined();
+      // The attempt keeps what the provider wrote. The player can read the story before the second request.
+      expect(t.repository.recordAttempt).toHaveBeenCalledWith(expect.objectContaining({ rawOutput: alone, validationErrors: [] }));
+      expect(t.repository.savePartialNarration.mock.invocationCallOrder.at(-1)).toBeLessThan(t.auxiliaryModel.execute.mock.invocationCallOrder[0]!);
+      expect(t.costs).toEqual([[claim.providerProfileId, "story_generation", claim.jobId], [auxiliaryId, "story_choice_repair", claim.jobId]]);
+    });
+    it("starts the story request like that of a normal turn, byte for byte", async () => {
+      const t = split({ context: { authority }, auxiliary: { story_choice_repair: answer() } }), normal = turn({ storyteller: true, context: { authority } }), without = turn({ storyteller: true, context: { authority }, snapshot: null });
+      for (const each of [t, normal, without]) await each.run();
+      expect(normal.calls).toEqual([first]); expect(without.requests).toEqual(normal.requests); expect(without.job.orchestration_private.primaryResult).toEqual(normal.job.orchestration_private.primaryResult);
+      const [asked, usual] = [t.requests[0]!, normal.requests[0]!];
+      // Recorded before the split existed.
+      expect(sha256(JSON.stringify([usual.systemPrompt, usual.input]))).toBe("5a98aa1d5caa787dfcca3788747cb7388f5831cf3d8593119221c00c9a832399");
+      expect(asked.systemPrompt).toBe(usual.systemPrompt); expect(asked.input.startsWith(usual.input.slice(0, -1))).toBe(true);
+      expect(JSON.parse(asked.input)).toEqual({ ...JSON.parse(usual.input), output_contract: STORY_WITHOUT_FOLLOW_UPS });
+    });
+    it.each([
+      ["a provider that is down", { auxiliary: { story_choice_repair: down() } }, "provider_failed"], ["an answer that was cut", { auxiliary: { story_choice_repair: cut(answer()) } }, "invalid_output"], ["text that is no JSON", { auxiliary: { story_choice_repair: "no" } }, "invalid_output"],
+      ["three choices and no picture prompt", { auxiliary: { story_choice_repair: choices("A.", "B.", "C.") } }, "invalid_output"], ["a request that is too large", { profile: { contextWindowTokens: 700, maxOutputTokens: 600 } }, "too_large"]
+    ])("asks the story model once after %s", async (_name, options, reason) => {
+      const t = split({ ...options, story: { story_choice_repair: answer() } });
+      await t.run();
+      expect(t.calls).toEqual([first, ...reason === "too_large" ? [] : [auxiliaryCall], storyCall]); expect(t.committed()).toBe(1); expect(t.repository.commitAcceptedTurn).toHaveBeenCalledWith(accepted());
+      expect(followUps(t)).toEqual({ auxiliary: { model: "auxiliary-model", result: reason }, status: "written" }); expect(t.job.orchestration_private.choiceRepair).toBeUndefined();
+      expect(logged("auxiliary_model_fallback")).toEqual([expect.objectContaining({ task: "turn_follow_ups", source: "default_auxiliary", providerProfileId: auxiliaryId, reason })]); expect(JSON.stringify(warn.mock.calls)).not.toMatch(/CANARY|You open/u);
+      if (reason !== "too_large") expect({ ...t.requests[2]!, call: "" }).toEqual({ ...t.requests[1]!, call: "" });
+    });
+    it.each([
+      ["was deleted", { load: async () => { throw new Error("gone"); } }, { model: "auxiliary-model", result: "unavailable" }], ["got a new key", { profile: { authorityRevision: "b".repeat(64) } }, { model: "auxiliary-model", result: "unavailable" }],
+      ["was saved by a newer version", { snapshot: { ...frozen(), version: 2 } }, null]
+    ])("asks the story model when the profile %s", async (_name, options, auxiliary) => {
+      const t = split({ ...options, story: { story_choice_repair: answer() } });
+      await t.run();
+      expect(t.calls).toEqual([first, storyCall]); expect(t.committed()).toBe(1); expect(followUps(t)).toEqual({ auxiliary, status: "written" }); expect(logged("auxiliary_model_unavailable")).toEqual([expect.objectContaining({ task: "turn_follow_ups" })]);
+    });
+    it.each([
+      ["the picture prompt of the first answer with the choices of the second", answer({ choices: ["Wait."] }), answer({ image_prompt: "" }), picture], ["the choices of the first answer with the picture prompt of the second", answer({ image_prompt: "Roll a d20." }), answer({ choices: [] }), picture],
+      ["the first answer where both are usable", answer({ choices: [] }), answer({ image_prompt: "Another picture." }), picture], ["choices without a picture prompt when the story model fails", answer({ image_prompt: "" }), down(), ""]
+    ])("uses %s", async (_name, auxiliary, own, image) => {
+      const t = split({ auxiliary: { story_choice_repair: auxiliary }, story: { story_choice_repair: own } });
+      await t.run();
+      expect(t.calls).toEqual([first, auxiliaryCall, storyCall]); expect(t.committed()).toBe(1); expect(t.repository.commitAcceptedTurn).toHaveBeenCalledWith(accepted(image)); expect(followUps(t)).toMatchObject({ status: "written" });
+    });
+    it("keeps the story and its picture prompt when both models fail, and lets the story model repair the choices", async () => {
+      const t = split({ auxiliary: { story_choice_repair: answer({ choices: ["Wait."] }) }, story: { story_choice_repair: ["no", choices(...four)] } });
+      await t.run();
+      expect(t.calls).toEqual([first, auxiliaryCall, storyCall]); expect(t.committed()).toBe(0); expect(t.review()).toMatchObject({ state: "pending", stage: "choices" });
+      expect(followUps(t)).toEqual({ auxiliary: { model: "auxiliary-model", result: "invalid_output" }, status: "failed" }); expect(saved(t)).toEqual({ ...notes, image_prompt: picture });
+      authorizeReviewRetry(t.job, t.review()!); await t.run();
+      expect(t.calls.slice(3)).toEqual([storyCall]); expect(t.committed()).toBe(1); expect(t.repository.commitAcceptedTurn).toHaveBeenCalledWith(accepted());
+      expect(JSON.parse(t.requests[3]!.input)).not.toHaveProperty("new_narration"); expect(t.outcome()).toBeUndefined();
+    });
+    it("needs no second request when the story model wrote the whole turn", async () => {
+      const t = split({ story: { story_generation: JSON.stringify({ ...notes, ...JSON.parse(answer()) }) } });
+      await t.run();
+      expect(t.calls).toEqual([first]); expect(t.committed()).toBe(1); expect(t.repository.commitAcceptedTurn).toHaveBeenCalledWith(accepted()); expect(followUps(t)).toBeUndefined();
+    });
+    it.each([["is no JSON", "no"], ["names a rule of the game", JSON.stringify({ ...notes, narration: "Roll a d20." })], ["has notes in a wrong form", JSON.stringify({ ...notes, open_threads: 7 })]])("asks for no choices when the story %s, and writes both again after Retry", async (_name, bad) => {
+      const t = split({ auxiliary: { story_choice_repair: ["no", answer()] }, story: { story_generation: [bad, alone, alone], story_choice_repair: "no" } });
+      await t.run();
+      expect(t.calls).toEqual([first]); expect(t.review()).toMatchObject({ state: "pending", stage: "structure" });
+      authorizeReviewRetry(t.job, t.review()!); await t.run();
+      expect(t.calls).toEqual([first, first, auxiliaryCall, storyCall]); expect(followUps(t)).toMatchObject({ status: "failed" });
+    });
+    it("goes on with the choices after a worker stops, and never pays the story model twice for the same work", async () => {
+      const t = split({ auxiliary: { story_choice_repair: ["no", "no"] }, story: { story_choice_repair: answer() } }), ask = t.auxiliaryModel.execute.getMockImplementation()!, own = t.storyModel.execute.getMockImplementation()!;
+      const dies = (reply: typeof ask) => async (request: ProviderRequest) => { t.active.lease = false; return reply(request); };
+      t.auxiliaryModel.execute.mockImplementationOnce(dies(ask));
+      await t.run().catch(() => undefined);
+      expect(t.calls).toEqual([first, auxiliaryCall]); expect(followUps(t)).toBeUndefined(); expect(saved(t)).toEqual(notes);
+      // The next worker asks the Auxiliary model again, and stops while the story model answers.
+      t.active.lease = true; t.storyModel.execute.mockImplementationOnce(dies(own));
+      await t.run().catch(() => undefined);
+      expect(t.calls.slice(2)).toEqual([auxiliaryCall, storyCall]); expect(followUps(t)).toMatchObject({ status: "asking_story_model" });
+      t.active.lease = true; await t.run();
+      expect(t.calls).toHaveLength(4); expect(t.committed()).toBe(0); expect(t.review()).toMatchObject({ state: "pending", stage: "choices" }); expect(followUps(t)).toMatchObject({ status: "failed" });
+    });
+    it("keeps the usable part of the first answer through a restart", async () => {
+      const t = split({ auxiliary: { story_choice_repair: answer({ image_prompt: "" }) }, story: { story_choice_repair: answer() } }), own = t.storyModel.execute.getMockImplementation()!;
+      t.storyModel.execute.mockImplementation(async (request) => { if (t.calls.includes(auxiliaryCall)) t.active.lease = false; return own(request); });
+      await t.run().catch(() => undefined);
+      t.active.lease = true; await t.run();
+      expect(t.calls).toEqual([first, auxiliaryCall, storyCall]); expect(t.committed()).toBe(1); expect(t.repository.commitAcceptedTurn).toHaveBeenCalledWith(accepted(""));
+    });
+    it("asks nobody again when a worker stops after the choices were saved", async () => {
+      const t = split({ auxiliary: { story_choice_repair: answer() } });
+      t.repository.recordAttempt.mockImplementationOnce(async () => { t.active.lease = false; throw new Error("The worker stopped."); });
+      await t.run().catch(() => undefined);
+      expect(t.committed()).toBe(0); expect(saved(t)).toEqual({ ...notes, ...JSON.parse(answer()) });
+      t.active.lease = true; await t.run();
+      expect(t.calls).toEqual([first, auxiliaryCall]); expect(t.committed()).toBe(1);
+    });
+    it("pays nobody after the turn was cancelled", async () => {
+      const t = split({ auxiliary: { story_choice_repair: answer() } });
+      t.repository.savePartialNarration.mockImplementation(async () => { t.active.lease = false; return true; });
+      await t.run().catch(() => undefined);
+      expect(t.calls).toEqual([first]); expect(t.committed()).toBe(0);
+    });
+    it("asks for the choices of a story whose connection broke after its last character, and does not accept it by itself", async () => {
+      const t = split({ auxiliary: { story_choice_repair: answer() } });
+      Object.assign(t.storyModel.configuration, { streaming: true });
+      t.storyModel.execute.mockImplementationOnce(async (request) => { t.calls.push(first); await request.onChunk?.(alone, alone); throw down(); });
+      await t.run();
+      expect(t.calls).toEqual([first, auxiliaryCall]); expect(t.committed()).toBe(0); expect(saved(t)).toMatchObject({ narration: "You open the door.", choices: four, image_prompt: picture });
+    });
+    it("does nothing without the saved decision of the queue", async () => {
+      const t = turn({ storyteller: true, story: { story_generation: alone } });
+      await t.run();
+      expect(t.calls).toEqual([first]); expect(t.review()).toMatchObject({ state: "pending", stage: "choices" });
     });
   });
 

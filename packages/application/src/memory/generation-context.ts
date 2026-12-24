@@ -1,6 +1,6 @@
 import { chatCompletionsSchema, openAiReasoningEffortSchema } from "@infinite-quest/contracts";
 import { FIRST_TEXT_DIALECT_REVISION, isTextDialectRevision, type TextDialectRevision } from "@infinite-quest/contracts";
-import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationContextLayoutSchema, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, z, type GenerationContextLayout, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
+import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationContextLayoutSchema, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, turnFollowUpsVersionSchema, z, type GenerationContextLayout, type TurnFollowUpsVersion, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
 import { protectedFactSchema, protectedFactSourceCoverageSchema } from "./story-history-facts.js";
 export type { ReviewEvidenceReference } from "@infinite-quest/contracts";
@@ -80,6 +80,11 @@ export function readFrozenGenerationPointOfView(contextOptions: unknown): { char
 export function readFrozenContextLayout(contextOptions: unknown): GenerationContextLayout | null {
   if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "contextLayout")) return null;
   return generationContextLayoutSchema.parse((contextOptions as Record<string, unknown>).contextLayout);
+}
+/** Reads the frozen `context_options.turnFollowUps` job input; absent means one request for the whole turn. Throws on an unknown version. */
+export function readFrozenTurnFollowUps(contextOptions: unknown): TurnFollowUpsVersion | null {
+  if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "turnFollowUps")) return null;
+  return turnFollowUpsVersionSchema.parse((contextOptions as Record<string, unknown>).turnFollowUps);
 }
 
 /** A missing marker preserves the exact history packing and evidence rules of queued jobs. */

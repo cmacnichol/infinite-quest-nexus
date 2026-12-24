@@ -300,7 +300,9 @@ export function planGenerationPromptContext(
   /** The job's frozen key order. Null for a job from before the layout. */
   contextLayout: GenerationContextLayout | null = null,
   /** Older jobs must reproduce their original packing and evidence exactly. */
-  historyRevision: 1 | 2 = 1
+  historyRevision: 1 | 2 = 1,
+  /** What the sent request adds to `storyInput`, so that its size counts here. */
+  sentStoryInput: (storyInput: string) => string = (storyInput) => storyInput
 ) {
   const authority = context.authority;
   const historyCoverage = isHistoryCoverageContextProtocol(frozenContextProtocol);
@@ -478,7 +480,8 @@ export function planGenerationPromptContext(
     // binding retains its credential and destination outside this planner.
     baseUrl: ""
   };
-  const serialize = serializeStoryRequest ?? ((input: string) => serializeProviderRequest(serializationProfile, { systemPrompt, input }).body);
+  const serializeSent = serializeStoryRequest ?? ((input: string) => serializeProviderRequest(serializationProfile, { systemPrompt, input }).body);
+  const serialize = (storyInput: string) => serializeSent(sentStoryInput(storyInput));
   const reviewEnabled = Boolean(reviewInputTokens && attemptId && policy?.continuityReview !== "off");
   let ledgerMeasurementActive = false;
   let ledgerWriterSerializationCount = 0;

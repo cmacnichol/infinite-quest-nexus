@@ -168,6 +168,13 @@ export type GenerationPointOfViewInput = z.infer<typeof generationPointOfViewInp
 export const generationContextLayoutSchema = z.literal("stable-prefix-v1");
 export type GenerationContextLayout = z.infer<typeof generationContextLayoutSchema>;
 
+/**
+ * Frozen job input `context_options.turnFollowUps`, written by the server only: a second request writes the choices and the
+ * picture prompt of this Storyteller turn (ADR 0060). Absent means that the story model writes the whole turn.
+ */
+export const turnFollowUpsVersionSchema = z.literal("turn-follow-ups-v1");
+export type TurnFollowUpsVersion = z.infer<typeof turnFollowUpsVersionSchema>;
+
 export const generationRetryLatestRequestSchema = generationRequestSchema.extend({
   expectedCurrentTurnNumber: z.coerce.number().int().min(1)
 });

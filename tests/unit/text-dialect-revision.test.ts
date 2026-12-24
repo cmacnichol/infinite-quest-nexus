@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFrozenCacheMarkerModel, readFrozenDialectRevision, readFrozenPromptCacheLifetime } from "../../packages/application/src/memory/generation-context.js";
+import { readFrozenCacheMarkerModel, readFrozenDialectRevision, readFrozenPromptCacheLifetime, readFrozenTurnFollowUps } from "../../packages/application/src/memory/generation-context.js";
 import {
   CURRENT_TEXT_DIALECT_REVISION, FIRST_TEXT_DIALECT_REVISION, TEXT_DIALECT_REVISIONS, isTextDialectRevision,
   type TextDialectRevision
@@ -237,6 +237,12 @@ describe("what revision 4 changes", () => {
     for (const cacheMarkerModel of ["", " ", 4, null, "x".repeat(501)]) {
       expect(() => readFrozenCacheMarkerModel({ cacheMarkerModel })).toThrow(/malformed/);
     }
+  });
+
+  it("reads the frozen split of a turn, and refuses a version that it does not know", () => {
+    expect(readFrozenTurnFollowUps(undefined)).toBeNull(); expect(readFrozenTurnFollowUps({ dialectRevision: 4 })).toBeNull();
+    expect(readFrozenTurnFollowUps({ turnFollowUps: "turn-follow-ups-v1" })).toBe("turn-follow-ups-v1");
+    for (const turnFollowUps of ["turn-follow-ups-v2", true, null, undefined]) expect(() => readFrozenTurnFollowUps({ turnFollowUps })).toThrow();
   });
 
   it("marks the end of the world's rules and canon for a model the job froze, with no lifetime", () => {
