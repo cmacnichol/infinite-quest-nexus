@@ -8,6 +8,7 @@ import { abandonResponseBody } from "./provider-response.js";
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
+import { advertisedCompatibleServer } from "../../contracts/src/compatible-server.js";
 import { discoverOpenAiModels, openAiModelRows, readModelList, textModelAdvisories } from "./providers/text/openai-responses-models.js";
 import { textWireDialect } from "./providers/text/wires.js";
 import { advertisedOutput } from "./model-outputs.js";
@@ -40,7 +41,8 @@ export function inventoryItems(models: any[], advertiseResponseFormat = false): 
     // A successful text inventory always records what was observed. Null is
     // unknown (absent/malformed); [] is the provider's explicit negative.
     const responseFormatAdvertisement = { supportedParameters, discoveredAt: new Date().toISOString() };
-    const advisories = advertiseResponseFormat ? textModelAdvisories(model) : {};
+    const compatibleServer = advertisedCompatibleServer(model);
+    const advisories = advertiseResponseFormat ? { ...textModelAdvisories(model), ...(compatibleServer ? { compatibleServer } : {}) } : {};
     if (instances.length) return instances.map((instance: any) => ({
       id: String(model.key || model.id || instance.id || ""),
       displayName: String(model.display_name || model.name || model.key || model.id || ""),

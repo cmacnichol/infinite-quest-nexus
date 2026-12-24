@@ -345,6 +345,20 @@ describe("provider application contracts", () => {
     }
   });
 
+  it.each(["omlx", "lmstudio"])("keeps the named server %s on a compatible text profile and refuses it anywhere else", compatibleServer => {
+    const configuration = { compatibleServer };
+    expect(toSafeProviderConfiguration(configuration)).toEqual(configuration);
+    for (const role of ["text", "auxiliary"]) expect(() => assertProviderConfiguration(configuration, role, "openai_compatible")).not.toThrow();
+    expect(() => assertProviderConfiguration({ compatibleServer: undefined }, "image", "openai")).not.toThrow();
+    for (const [role, type] of [["text", "openrouter"], ["text", "manifest"], ["text", "lmstudio"], ["image", "openai_compatible"], ["embedding", "openai_compatible"]] as const) {
+      expect(() => assertProviderConfiguration(configuration, role, type)).toThrow(/compatible text profile and a known server/);
+    }
+    for (const unknown of ["vllm", "", null, true]) {
+      expect(toSafeProviderConfiguration({ compatibleServer: unknown })).toEqual({});
+      expect(() => assertProviderConfiguration({ compatibleServer: unknown }, "text", "openai_compatible")).toThrow(/known server/);
+    }
+  });
+
   it("rejects malformed model prices, and prices on a profile that generates no text", async () => {
     const ports = dependencies();
     const application = createProviderApplication(ports);

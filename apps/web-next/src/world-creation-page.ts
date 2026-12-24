@@ -16,7 +16,8 @@ import {
   type WorldGenerationPreviewResponse,
   type WorldGenerationProgressResponse
 } from "./world-creation-api";
-import { authoringFailureText } from "./authoring-errors";
+import { showAuthoringCommands, stillFailed, type FailedCommand } from "./authoring-commands";
+import { authoringFailureText, stoppedJobText, stoppedStages } from "./authoring-errors";
 import {
   addCreationCollectionItem,
   appendCreationCharacter,
@@ -67,8 +68,9 @@ import {
 } from "./character-workspace-session.js";
 import type { MountedPage } from "./world-library-page";
 import { openImageLibrary } from "./characters/image-library.js";
+import { keepFocus } from "./characters/keep-focus.js";
 import { confirmAction } from "./ui/confirm-dialog.js";
-import { createButton, createField, createRadioGroup, FIELD_SELECTOR, setFieldError, setRadioOption, type ButtonControl, type ButtonKind, type FieldControl, type SelectControl } from "./ui/controls.js";
+import { createButton, createField, createRadioGroup, drawn, FIELD_SELECTOR, setFieldError, setRadioOption, type ButtonControl, type ButtonKind, type FieldControl, type SelectControl } from "./ui/controls.js";
 import { createJsonEditor } from "./worlds/json-editor.js";
 import { showStageState } from "./worlds/stage-index.js";
 import { mountPromptField } from "./worlds/prompt-field.js";
@@ -352,6 +354,7 @@ export function mountWorldCreationPage(
   let durableChecked = false;
   let durableCapabilityRequest: Promise<boolean> | null = null;
   let authoringSession: AuthoringJobSession | null = null;
+  let failedCommand: FailedCommand | null = null;
   const authoringController = new AbortController();
   let authoringListCursor: string | undefined;
   let authoringListBusy = false;
@@ -360,6 +363,8 @@ export function mountWorldCreationPage(
     if (!authoringJobs || disposed || authoringListBusy || (!reset && !authoringListCursor)) return;
     authoringListBusy = true;
     const list = requiredElement<HTMLOListElement>(authoringResume, "[data-authoring-resume-list]");
+    // A browser takes the focus from a button that is switched off.
+    const restoreFocus = keepFocus(authoringResume);
     moreProposals.disabled = showProposals.disabled = true;
     try {
       const cursor = reset ? undefined : authoringListCursor;
@@ -374,8 +379,15 @@ export function mountWorldCreationPage(
       authoringListCursor = page.nextCursor === cursor ? undefined : page.nextCursor;
       moreProposals.hidden = !authoringListCursor;
       authoringResumeStatus.textContent = listedAuthoringIds.size ? "Choose a saved world proposal to resume." : authoringListCursor ? "No world proposals on this page. Load more to continue." : "No saved world proposals were found.";
-    } catch { if (!disposed) authoringResumeStatus.textContent = "Saved proposals could not be loaded. Try again."; }
-    finally { authoringListBusy = false; if (!disposed) moreProposals.disabled = showProposals.disabled = false; }
+    } catch { commandFailed("Saved proposals could not be loaded. Try again."); }
+    finally {
+      authoringListBusy = false;
+      if (!disposed) {
+        moreProposals.disabled = showProposals.disabled = false;
+        await drawn(reset ? showProposals : moreProposals);
+        restoreFocus();
+      }
+    }
   }
   let pendingSubmission: Extract<AuthoringSubmit, { kind: "world_concept" }> | null = null;
   let savedCharacterParent: AuthoringJobView | null = null;
@@ -405,33 +417,48 @@ export function mountWorldCreationPage(
     return result;
   }
 
+  /** Every poll writes the status line, so the message of a failed command is kept until the proposal changes. */
+  function commandFailed(message: string): void {
+    if (disposed) return;
+    const proposal = authoringSession?.state();
+    failedCommand = proposal ? { message, proposal } : null;
+    authoringResumeStatus.textContent = message;
+  }
+
+  /** Runs a command for the open proposal. A failure says nothing about a proposal that was opened since. */
+  function runAuthoringCommand(command: Promise<unknown> | undefined, failure: string): void {
+    const session = authoringSession;
+    void command?.catch(() => { if (session === authoringSession) commandFailed(failure); });
+  }
+
   function updateAuthoringResume(): void {
     if (disposed) return;
     const snapshot = authoringSession?.state();
     if (!snapshot) return;
+    // This section is read aloud when something is put in it, so what is the same as at the last poll is not written again.
+    const listed = `${snapshot.jobId} · ${snapshot.job.status.replaceAll("_", " ")}`;
     authoringResume.querySelectorAll<HTMLElement>('[data-action="select-authoring-job"]').forEach((choice) => {
-      if (choice.dataset.jobId === snapshot.jobId) choice.textContent = `${snapshot.jobId} · ${snapshot.job.status.replaceAll("_", " ")}`;
+      if (choice.dataset.jobId === snapshot.jobId && choice.textContent !== listed) choice.textContent = listed;
     });
-    authoringResumeStatus.textContent = snapshot.unavailable ? "This proposal is unavailable or expired. Your local draft is preserved." : snapshot.saveState === "conflict"
+    const reason = stoppedJobText(snapshot.job);
+    failedCommand = stillFailed(failedCommand, snapshot);
+    const status = failedCommand ? failedCommand.message : snapshot.unavailable ? "This proposal is unavailable or expired. Your local draft is preserved." : snapshot.saveState === "conflict"
       ? "A proposal changed in another tab. Reload or compare before saving."
-      : `Proposal ${snapshot.jobId} is ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}.`;
+      : `Proposal ${snapshot.jobId} is ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}.${reason ? ` ${reason}` : ""}`;
+    if (authoringResumeStatus.textContent !== status) authoringResumeStatus.textContent = status;
+    const restoreFocus = keepFocus(authoringResume);
     const terminal = snapshot.unavailable || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status);
     adoptResult.hidden = terminal || (!snapshot.pendingGeneratedResult && !authoringSession?.currentCandidate());
     compareResult.hidden = terminal || (!snapshot.pendingGeneratedResult && snapshot.saveState !== "conflict");
     reloadReview.hidden = terminal || snapshot.saveState !== "conflict";
-    authoringStageActions.replaceChildren(...snapshot.job.stages.filter((stage) => !terminal && (stage.status === "recoverable" || stage.status === "failed") && !snapshot.job.stages.some(other => other.key === stage.key && other.generation > stage.generation)).map((stage) => {
-      const retry = button("retry-authoring-stage", `Retry ${stage.key}`);
-      retry.dataset.stageId = stage.id;
-      retry.disabled = snapshot.commandPending;
-      return retry;
-    }));
-    if (authoringApply && !createdWorld) {
-      const retryApply = button("retry-authoring-apply", "Retry world apply");
-      retryApply.disabled = creationController !== null;
-      authoringStageActions.append(retryApply);
-    }
+    showAuthoringCommands(authoringStageActions, [
+      ...(terminal ? [] : stoppedStages(snapshot.job)).map(({ id, key }) =>
+        ({ action: "retry-authoring-stage", label: `Retry ${key}`, stageId: id, disabled: snapshot.commandPending })),
+      ...(authoringApply && !createdWorld ? [{ action: "retry-authoring-apply", label: "Retry world apply", disabled: creationController !== null }] : [])
+    ]);
     cancelProposal.hidden = terminal || ["queued", "running", "awaiting_review", "recoverable", "cancel_requested"].includes(snapshot.job.status) === false;
     cancelProposal.disabled = snapshot.commandPending;
+    restoreFocus();
   }
 
   function syncAuthoredDraft(): void {
@@ -471,6 +498,7 @@ export function mountWorldCreationPage(
 
   function beginAuthoringSession(job: Awaited<ReturnType<AuthoringJobsApi["loadAuthoringJob"]>>): void {
     if (disposed || (job.kind !== "world_concept" && job.kind !== "story_source") || job.target.kind !== "new_world") return;
+    failedCommand = null;
     if (authoringSession?.state().jobId === job.id) {
       authoringSession.receive(job);
       if (job.kind === "story_source") sourceAuthoringPanel?.resume(job);
@@ -1368,21 +1396,25 @@ export function mountWorldCreationPage(
     }
     const actionButton = target.closest<ButtonControl>("[data-action]");
     const action = actionButton?.dataset.action;
+    if (failedCommand && authoringResume.contains(actionButton)) {
+      failedCommand = null;
+      updateAuthoringResume();
+    }
     if (action === "generate-world") void generate();
     else if (action === "resume-authoring") void listAuthoringProposals(true);
     else if (action === "more-authoring") void listAuthoringProposals(false);
-    else if (action === "select-authoring-job" && actionButton?.dataset.jobId && authoringJobs) void authoringJobs.loadAuthoringJob(actionButton.dataset.jobId, authoringController.signal).then(beginAuthoringSession).catch(() => { authoringResumeStatus.textContent = "This saved proposal is unavailable or expired."; });
-    else if (action === "retry-authoring-stage" && actionButton?.dataset.stageId) void authoringSession?.retry(actionButton.dataset.stageId).catch(() => { authoringResumeStatus.textContent = "Retry could not be confirmed. Reload the proposal before trying again."; });
+    else if (action === "select-authoring-job" && actionButton?.dataset.jobId && authoringJobs) runAuthoringCommand(authoringJobs.loadAuthoringJob(actionButton.dataset.jobId, authoringController.signal).then(beginAuthoringSession), "This saved proposal is unavailable or expired.");
+    else if (action === "retry-authoring-stage" && actionButton?.dataset.stageId) runAuthoringCommand(authoringSession?.retry(actionButton.dataset.stageId), "Retry could not be confirmed. Reload the proposal before trying again.");
     else if (action === "adopt-authoring-result") adoptAuthoringResult();
-    else if (action === "compare-authoring") void compareAuthoringResult().catch(() => { authoringResumeStatus.textContent = "Server review could not be loaded for comparison."; });
+    else if (action === "compare-authoring") runAuthoringCommand(compareAuthoringResult(), "Server review could not be loaded for comparison.");
     else if (action === "dismiss-authoring-compare") authoringComparison.hidden = true;
-    else if (action === "reload-authoring") void authoringSession?.reload().then(() => { if (!disposed && !authoringSession?.state().localDirty) adoptAuthoringResult(); }).catch(() => { authoringResumeStatus.textContent = "Server review could not be loaded."; });
-    else if (action === "cancel-authoring") void authoringSession?.cancel().catch(() => { authoringResumeStatus.textContent = "Cancellation could not be confirmed. Reload the proposal."; });
+    else if (action === "reload-authoring") runAuthoringCommand(authoringSession?.reload().then(() => { if (!disposed && !authoringSession?.state().localDirty) adoptAuthoringResult(); }), "Server review could not be loaded.");
+    else if (action === "cancel-authoring") runAuthoringCommand(authoringSession?.cancel(), "Cancellation could not be confirmed. Reload the proposal.");
     else if (action === "restore-reviewed-parent" && savedCharacterParent) {
       try {
         restoreReviewedCharacterParent(savedCharacterParent);
         actionButton?.remove();
-      } catch { authoringResumeStatus.textContent = "The character no longer matches the saved parent draft."; }
+      } catch { commandFailed("The character no longer matches the saved parent draft."); }
     }
     else if (action === "cancel-generation") cancelGeneration();
     else if (action === "continue-manual") {

@@ -2,6 +2,7 @@ import { logger } from "../../packages/logger/src/index.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
 import { ProviderHttpError, type ProviderRequest, type ProviderResult } from "../../packages/story-engine/src/providers.js";
 import {
@@ -15,9 +16,10 @@ import {
   buildSourceExtractionPrompt,
   buildSourceWorldPrompt
 } from "../../packages/domain/src/authoring-prompts.js";
-import { createRuntimeSourceAuthoringRequestBudget } from "../../services/runtime/src/source-authoring-budget.js";
+import { projectAuthoringIssues } from "../../packages/domain/src/authoring-output.js";
+import { createRuntimeSourceAuthoringRequestBudget, RuntimeSourceAuthoringBudgetError } from "../../services/runtime/src/source-authoring-budget.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
-import { createSourceAuthoringAdapter, createSourceWorldAuthoringAdapter, renderSourceExtractionProviderRequest, renderSourceExtractionRequest, renderSourceWorldProviderRequest } from "../../services/runtime/src/source-authoring-adapter.js";
+import { createSourceAuthoringAdapter, createSourceWorldAuthoringAdapter, LONGEST_SOURCE_EXTRACTION_ISSUE, renderSourceExtractionProviderRequest, renderSourceExtractionRequest, renderSourceWorldProviderRequest } from "../../services/runtime/src/source-authoring-adapter.js";
 
 const fixture = readFileSync(new URL("../fixtures/authoring/source-chapter.txt", import.meta.url), "utf8");
 
@@ -887,6 +889,33 @@ describe("source authoring adapter", () => {
     })).rejects.toMatchObject({ code: "source_split_needed", chunkId: chunk.id });
     expect(executeInitial).toHaveBeenCalledOnce();
     expect(executeRepair).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["splits the part after an answer that hit the output limit", { ...result('{"facts":['), outputLimited: true }, { code: "source_split_needed" }],
+    ["names the fault of an unusable answer, and lets the player try again", result("not valid JSON"),
+      { authoringFailure: { code: "invalid_authoring_output", stage: "source", retryable: true, issues: [{ path: "facts", message: "Generated source response is not valid JSON." }] } }]
+  ])("%s when there is no room for the repair request", async (_name, answer, expected) => {
+    const { source, chunk } = sourceAndChunk();
+    const executeInitial = vi.fn(async () => answer);
+    const adapter = createSourceAuthoringAdapter({ requestBudget: { executeInitial,
+      executeRepair: async () => { throw new RuntimeSourceAuthoringBudgetError("Synthetic full part."); } }, delay: async () => undefined });
+
+    await expect(adapter.extractSourceChunk({ source, chunk, boundaryParagraphId: source.paragraphs[1]!.id, mode: "faithful", instructions: "" }))
+      .rejects.toMatchObject(expected);
+    expect(executeInitial).toHaveBeenCalledOnce();
+  });
+
+  it("plans room for the longest issue that an extraction can have", () => {
+    const path = ["facts", 199, "citations", 199, "paragraphId"], length = (issue: unknown) => JSON.stringify(issue).length;
+    const issues = [
+      ...["missing", "invalid_type", "too_small", "too_big", "invalid_value", "invalid_union", "invalid_format", "unrecognized_keys", "not_multiple_of"].map((code) => ({ code })),
+      ...["source_json_decode", "source_envelope", "source_schema", "source_evidence", "source_citation_target", "source_coordinate_order", "source_coordinates", "source_quote", "source_quote_ambiguous", "source_output_limit"]
+        .map((authoringReason) => ({ code: "custom", params: { authoringReason } }))
+    ].flatMap((issue) => projectAuthoringIssues(new z.ZodError([{ path, message: "", ...issue } as z.ZodIssue])));
+    expect(issues).toHaveLength(19);
+    expect(new Set(issues.map((issue) => issue.path))).toEqual(new Set([LONGEST_SOURCE_EXTRACTION_ISSUE.path]));
+    expect(Math.max(...issues.map(length))).toBeLessThanOrEqual(length(LONGEST_SOURCE_EXTRACTION_ISSUE));
   });
 
   it("repairs malformed JSON and asks for a split after an over-200-fact response without accepting a prefix", async () => {

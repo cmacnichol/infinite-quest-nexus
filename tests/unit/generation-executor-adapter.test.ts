@@ -22,7 +22,8 @@ import { ContextBudgetError } from "../../packages/story-engine/src/context-budg
 import { ProviderTransportError } from "../../packages/story-engine/src/provider-http.js";
 import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine/src/provider-request.js";
 import { continuityReviewCheckpointSchema, reviewBindingHash } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
-import { currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot, STORY_WITHOUT_FOLLOW_UPS, TURN_FOLLOW_UPS_SYSTEM, type ProviderRequest } from "../../packages/story-engine/src/index.js";
+import { projectGenerationFailureDiagnostic } from "../../packages/contracts/src/generation-review.js";
+import { currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity, PreparedResponseContractError, SCHEMA_NOT_ENFORCED_CODE, serializeProviderRequest, storyOnlyPromptSnapshot, STORY_WITHOUT_FOLLOW_UPS, TURN_FOLLOW_UPS_SYSTEM, type ProviderRequest } from "../../packages/story-engine/src/index.js";
 import {
   createGenerationExecutor,
   castAdmissionFailureReason,
@@ -1628,6 +1629,32 @@ describe("generation executor adapter", () => {
     failedLogs.mockRestore();
     expect(repository.commitAcceptedTurn).not.toHaveBeenCalled();
     expect(JSON.stringify(vi.mocked(repository.markFailed).mock.calls)).not.toContain("PRIVATE_PROVIDER_CANARY");
+  });
+
+  it("records that the server did not enforce a required schema as a reason of its own", async () => {
+    const job = completeGenerationExecutionPayload();
+    const markFailed = vi.fn(async (_input: { lastFailureDiagnostic?: unknown }) => true);
+    const repository = {
+      loadExecutionPayload: vi.fn(async () => job), renewLease: vi.fn(async () => true), markGenerating: vi.fn(async () => true),
+      saveOrchestration: vi.fn(async () => true), savePartialNarration: vi.fn(async () => true), saveStreamingSegments: vi.fn(async () => true),
+      markFailed, commitAcceptedTurn: vi.fn()
+    } as unknown as GenerationExecutionRepository;
+    const provider = {
+      id: claim.providerProfileId, name: "Server without grammar", providerRole: "text" as const, providerType: "openai_compatible" as const,
+      model: "test-model", contextWindowTokens: 16_000, maxOutputTokens: 2_000, temperature: 0, requestTimeoutMs: 1_000, configuration: {},
+      execute: vi.fn(async () => { throw new PreparedResponseContractError(
+        Object.assign(new Error("private"), { code: SCHEMA_NOT_ENFORCED_CODE }), { body: "{}", payloadHash: "0" }, { diagnosticCode: "provider_schema_unsupported" }); })
+    };
+    const collaborators = {
+      memory: { loadGenerationContext: vi.fn(async () => ({ authority: {}, candidates: [], baseIdentity: job.generation_base_identity, chronicleRetrieval: DEDICATED_CHUNKED_AUDIT })) },
+      illustration: { loadStreamingIllustrationConfig: vi.fn(async () => null) }, loadTextExecution: vi.fn(async () => provider), promptFromSnapshot: vi.fn(() => "Write fiction."),
+      recordProfileCost: vi.fn(async () => undefined), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
+    } as unknown as GenerationExecutionCollaborators;
+    await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+      .execute({ workerId: "validation-phase", leaseSeconds: 30, claim })).resolves.toBe(true);
+    const diagnostic = markFailed.mock.calls[0]?.[0].lastFailureDiagnostic;
+    expect(diagnostic).toMatchObject({ category: "format", code: "provider_schema_not_enforced" });
+    expect(projectGenerationFailureDiagnostic(diagnostic)).toMatchObject({ code: "provider_schema_not_enforced", message: expect.stringContaining("did not enforce the response schema") });
   });
 
   it.each(["applied", "exception"] as const)("logs a typed OpenRouter error when the job failure write is %s", async recordingOutcome => {

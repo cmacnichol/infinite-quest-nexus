@@ -21,7 +21,9 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   invalid_union: "Generated content does not match an allowed structure.",
   invalid_format: "Generated content has an invalid format.",
   unrecognized_keys: "Generated content contains unsupported fields.",
-  not_multiple_of: "Generated content contains an invalid numeric value."
+  not_multiple_of: "Generated content contains an invalid numeric value.",
+  // The one code that is not about generated content: the profile requires a verified model, and nothing was sent.
+  model_unverified: "The text model is not verified for this task. Open its provider profile in Settings, then change Structured output from “Require verified schema” or verify the model."
 };
 
 const ALLOWED_CODES = new Set(["custom", ...Object.keys(CODE_MESSAGES)]);

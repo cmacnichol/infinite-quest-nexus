@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { historicalCapabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
 import { capabilityRouteConfigHash, ProviderCapabilityCache } from "../../services/runtime/src/provider-capability-cache.js";
@@ -25,6 +26,17 @@ describe("provider capability cache", () => {
       { tokenLimitField: "max_tokens" }, { jsonObject: false }]) {
       expect(digest({ preset: "modern", ...override })).not.toBe(modern);
     }
+  });
+
+  it("asks for new records when the named server is treated differently, and leaves every other profile's records valid", () => {
+    const settings = { streaming: true, textResponseFormatPolicy: "auto", chatCompletions: { preset: "modern", streamUsageOption: true } };
+    const before = capabilityRouteConfigHash(settings);
+    expect(capabilityRouteConfigHash({ ...settings, compatibleServer: "omlx" })).not.toBe(before);
+    // The bytes of a hash without the setting: records in use were written with them.
+    expect(capabilityRouteConfigHash({})).toBe(createHash("sha256")
+      .update('{"version":1,"streaming":false,"textResponseFormatPolicy":"required"}').digest("hex"));
+    // Nexus treats LM Studio as it treats an unnamed server, so naming it asks for nothing.
+    for (const same of ["lmstudio", undefined, null, "", "vllm", 1]) expect(capabilityRouteConfigHash({ ...settings, compatibleServer: same })).toBe(before);
   });
 
   it("single-flights matching loads and expires exactly at twenty-four hours", async () => {
