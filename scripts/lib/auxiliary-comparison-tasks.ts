@@ -240,10 +240,10 @@ function triggerBeforeCasesOf({ names }: CaseInput): ComparisonCase[] {
       (content) => ({ answers: activatedAnswers(content, triggers, "before", 18) })) }));
 }
 export const TRIGGERS_FULL = "trigger-after, full context", TRIGGERS_SHORT = "trigger-after, short context";
-/** One turn per run, because the full context takes a server long to read. Each run judges another turn with other names. */
+/** With the full context one turn per run, because a server takes long to read it. Each run judges another turn. The short context judges every turn. */
 function triggerAfterCasesOf({ names, run, contextTokens }: CaseInput): ComparisonCase[] {
-  const cases = triggersAfterCases(names), { id, action, narration, triggers } = cases[(run - 1) % cases.length]!;
-  return [[TRIGGERS_FULL, fullContext(names, contextTokens)] as const, [TRIGGERS_SHORT, shortContext(names)] as const].map(([step, context]) => ({ id, step, expected: known(triggers),
+  const cases = triggersAfterCases(names), full = cases[(run - 1) % cases.length]!, short = shortContext(names);
+  return [[TRIGGERS_FULL, fullContext(names, contextTokens), full] as const, ...cases.map((item) => [TRIGGERS_SHORT, short, item] as const)].map(([step, context, { id, action, narration, triggers }]) => ({ id, step, expected: known(triggers),
     ask: direct({ systemPrompt: prompt("event_trigger"), input: buildEventTriggerPrompt("after", context, action, 18, triggers.map((check) => eventTrigger(check, "after")), narration) },
       (content) => ({ answers: activatedAnswers(content, triggers, "after", 18) })) }));
 }

@@ -302,7 +302,7 @@ Below the table:
 - **A whole Storyteller turn** compares a turn written at once, as today, with a turn in two steps: the story model writes the text, then the Auxiliary model writes the choices, the suggestion and the picture prompt. **Text ready** is the time until the player could read. The parts of a split turn are added run by run, and **Runs** counts the runs in which each part and the turn written at once were valid. The requests for the second step, and those for separate story notes, are prototypes. Nexus does not use them.
 - **Details** gives averages for each task. `wroteFollowUps` and `wroteMore` show how often the story model wrote parts that it was told to leave out, which costs the time that the split should save. `modifierAsExpected` shows how often the action assessment makes an easy action easier and a hard one harder.
 - **Facts in the story notes** shows which facts of the turn the notes keep, lose or get wrong.
-- **Event triggers after the story** shows whether the check finds the same events with a short context. An event that depends on something from long ago can only be found with the full one.
+- **Event triggers after the story** shows whether the check finds the same events with a short context: the rules, the world, the story notes and the latest scene. An event that depends on something from long ago is still found if the notes have it. If only the old narration says it, the check needs the full context.
 - **Three story turns in a row** shows how many tokens the server took from its cache. If the number falls when small requests run in between, those requests push the story out of the cache.
 - **First reading** is a rule of thumb. Read the numbers before you decide.
 

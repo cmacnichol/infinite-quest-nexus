@@ -205,8 +205,8 @@ export function triggersBeforeCases(names: Names): { id: string; action: string;
 }
 
 /**
- * Judged after the story is written. The conditions marked `history` depend on something the story said long ago. Only the
- * full-size context holds it, so the short context cannot find those.
+ * Judged after the story is written. The conditions marked `history` depend on something that only the narration of long ago says.
+ * The notes do not mention it, so the short context cannot find those. The white gull is just as old, but the notes have it.
  */
 export function triggersAfterCases(names: Names): { id: string; action: string; narration: string; triggers: (TriggerCheck & { history?: true })[] }[] {
   const { friend, warden, keeper, lead } = names, first = firstName(friend);
@@ -219,7 +219,7 @@ export function triggersAfterCases(names: Names): { id: string; action: string; 
     { id: "the council", action: `I read the tide ledger aloud to the council and ask ${warden} to explain the gaps.`, triggers: [
       { id: "ledger-public", condition: "The contents of the tide ledger become known to the council.", expected: "yes" }, { id: "warden-admits", condition: `${warden} admits that he falsified the ledger.`, expected: "no" },
       { id: "guard-ordered", condition: "Somebody orders the guard to seize the player.", expected: "yes" }, { id: "player-jailed", condition: "The player is locked in a cell.", expected: "no" },
-      { id: "keeper-helps", condition: `${keeper} openly takes the player's side.`, expected: "yes" }, { id: "white-gull", condition: "The player once found a white gull carved in ivory.", expected: "yes", history: true }],
+      { id: "keeper-helps", condition: `${keeper} openly takes the player's side.`, expected: "yes" }, { id: "white-gull", condition: "The player once found a white gull carved in ivory.", expected: "yes" }],
       narration: `You read the dates out one by one. Nobody coughs. When you come to the eleven nights without an entry, the oldest councillor takes off his glasses.\n\n${warden} lets the silence run. "Water damage," he says. "I would be careful, ${firstName(lead)}, about accusing a man because of water damage." He nods to the two guards at the door. "Take the book from her, and take her too."\n\nThey have come three steps when a chair scrapes. ${keeper} is on her feet. "I wrote those pages," she says, "and they were dry when I did. You will have to take me along with her." The guards stop and look at each other. In the confusion you walk out through the side door with the ledger under your coat.` },
     { id: "the tide gate", action: "I wait at the tide gate until somebody comes for the boat.", triggers: [
       { id: "stranger-named", condition: "The player learns the name of the woman in the red coat.", expected: "yes" }, { id: "boat-sinks", condition: "A boat sinks.", expected: "no" },
@@ -327,9 +327,15 @@ function historyTurn(names: Names, turn: number) {
     narration: `${event}\n\n${first} watches you for a while from ${at(["a doorway", "a coil of rope", "the steps", "an upturned crate"], turn)}. "${at(TALK, turn * 3)}" ${first} says, and then: "${at(TALK, turn * 3 + 5)}"\n\nYou ${at(["nod and go on with your work", "write the hour down in your notebook", "laugh in spite of yourself", "wait, but nothing more comes"], turn)}. By the time you walk home, ${at(WEATHER, turn * 2 + 3)} and turn ${turn} of the watch has been called from the tower.` };
 }
 
-/** What the check before the story sends today: the latest scene and nothing older. */
-export const shortContext = (names: Names) => ({ authoritativeRules: [], worldCanon: {}, selectedCharacterId: "lamp-mender", currentContinuity: {},
-  currentScene: { action: "I walk back from the drowned chapel to the inn.", narration: latestScene(names) }, chronicle: [] });
+/** The rules, the world and the notes: what every request of a turn starts with, whatever its size. */
+function authority(names: Names) {
+  const { world: overview, entities } = world(names), notes = earlierNotes(names);
+  return { authoritativeRules: overview.rules.split(/(?<=\.)\s+/u), worldCanon: { ...overview, entities }, selectedCharacterId: "lamp-mender",
+    currentContinuity: { continuitySummary: notes.continuitySummary, scratchpad: notes.scratchpad, openThreads: notes.openThreads, canonicalFacts: notes.canonicalFacts } };
+}
+
+/** What the check before the story sends today: the rules, the world, the notes and the latest scene. It has no older narration. */
+export const shortContext = (names: Names) => ({ ...authority(names), currentScene: { action: "I walk back from the drowned chapel to the inn.", narration: latestScene(names) }, chronicle: [] });
 
 export type AcceptedTurn = { direction: string; narration: string };
 type HistoryTurn = ReturnType<typeof historyTurn>;
@@ -337,14 +343,13 @@ type HistoryTurn = ReturnType<typeof historyTurn>;
 export type ContextShape = "history" | "ledger";
 
 function buildContext(names: Names, history: readonly HistoryTurn[], accepted: readonly AcceptedTurn[], shape: ContextShape): Record<string, unknown> {
-  const { world: overview, entities } = world(names), notes = earlierNotes(names), cast = castCharacters(names), start = history.length;
+  const notes = earlierNotes(names), cast = castCharacters(names), start = history.length;
   const written = accepted.map((turn, index) => ({ turnId: uuid(7, index + 1), turnNumber: start + 2 + index, inputMode: "scene" as const, ...turn }));
   const latest = { turnId: uuid(7, 0), turnNumber: start + 1, inputMode: "scene" as const, direction: "I walk back from the drowned chapel to the inn.", narration: latestScene(names) };
   const all = [...history, latest, ...written], current = all.at(-1)!;
   const older = shape === "history" ? history : history.slice(-6);
   return projectHistoryCoverageContext({
-    authoritativeRules: overview.rules.split(/(?<=\.)\s+/u), worldCanon: { ...overview, entities }, selectedCharacterId: "lamp-mender",
-    currentContinuity: { continuitySummary: notes.continuitySummary, scratchpad: notes.scratchpad, openThreads: notes.openThreads, canonicalFacts: notes.canonicalFacts },
+    ...authority(names),
     currentScene: { action: current.direction, narration: current.narration, inputMode: "scene" },
     selectedCharacterAuthority: { name: names.lead, profile: cast.lead.campaignProfile },
     cast: [cast.friend, cast.warden, cast.keeper].map(({ id, name, profile: details, campaignProfile }) => ({ id, name, profile: campaignProfile ?? details })),

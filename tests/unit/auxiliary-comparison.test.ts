@@ -7,7 +7,7 @@ import {
   compareTurns, ComparisonRequestError, createDirectTransport, createNexusTransport, formatReport, formatTable, measureCase, median, parseComparisonOptions, runComparison, suggest, summarize,
   type ComparisonOptions, type ComparisonReport, type ComparisonTransport, type Sample
 } from "../../scripts/lib/auxiliary-comparison.js";
-import { assessmentCases, earlierNotes, eventCoverageCases, firstName, fullContext, namesForRun, sceneCoverageCases, storyTurnCase, trackingCase, triggersAfterCases, triggersBeforeCases, visibleFactIds } from "../../scripts/lib/auxiliary-comparison-cases.js";
+import { assessmentCases, earlierNotes, eventCoverageCases, firstName, fullContext, namesForRun, sceneCoverageCases, shortContext, storyTurnCase, trackingCase, triggersAfterCases, triggersBeforeCases, visibleFactIds } from "../../scripts/lib/auxiliary-comparison-cases.js";
 import { parsePrototypeFollowUps, parsePrototypeNarration, parsePrototypeNotes, parsePrototypeStoryPart, PROTOTYPE_FOLLOW_UPS_SYSTEM, PROTOTYPE_NARRATION_ONLY, PROTOTYPE_NOTES_SYSTEM, PROTOTYPE_WITHOUT_FOLLOW_UPS } from "../../scripts/lib/auxiliary-comparison-prototypes.js";
 import { COMPARISON_TASKS, TASK_IDS, type ModelReply, type ModelRequest, type TaskId } from "../../scripts/lib/auxiliary-comparison-tasks.js";
 import { completeProfile } from "../helpers/complete-profile.js";
@@ -204,6 +204,16 @@ describe("the requests of each task", () => {
     expect(repeated / 4).toBeGreaterThan(15_000);
   });
 
+  it("gives the short context everything but the older narration", () => {
+    const names = namesForRun(1), short = shortContext(names), full = fullContext(names, 2_000);
+    for (const key of ["authoritativeRules", "worldCanon", "selectedCharacterId", "currentContinuity"] as const) expect(short[key]).toEqual(full[key]);
+    expect(short.chronicle).toEqual([]);
+    // The notes have the gull. Only old narration has the oath.
+    expect(JSON.stringify(short)).toContain("white gull");
+    expect(JSON.stringify(short)).not.toMatch(/\b(?:swear|swore|oath)\b/u);
+    expect(JSON.stringify(full)).toContain("swear the oath");
+  });
+
   it("uses other names in each run", () => {
     expect(new Set([1, 2, 3, 4, 5].map((run) => namesForRun(run).lead)).size).toBe(5);
     expect(namesForRun(1, 9).town).not.toBe(namesForRun(1, 10).town);
@@ -257,7 +267,7 @@ describe("a whole comparison", () => {
     expect(report.cache.filter((row) => row.turn > 1).every((row) => row.repeatedTokens > 1_000)).toBe(true);
     expect(report.storyWhileBusy!.busy.requests).toBeGreaterThan(0);
     expect(report.turns).toMatchObject([{ form: "follow-ups", runs: 3, wholeTurnMs: 1_000, splitTurnMs: 1_400, differencePercent: 40, textReadyMs: 1_000 }, { form: "follow-ups and notes", splitTurnMs: 1_800 }]);
-    expect(report.triggerContexts).toEqual(["story", "auxiliary"].map((role) => ({ role, compared: 15, sameAnswers: 15, history: 3, historyFoundFull: 3, historyFoundShort: 3 })));
+    expect(report.triggerContexts).toEqual(["story", "auxiliary"].map((role) => ({ role, compared: 16, sameAnswers: 16, history: 2, historyFoundFull: 2, historyFoundShort: 2 })));
     expect(report.suggestions).toContainEqual({ step: "scene-coverage", suggestion: "move", reason: "as good, and faster" });
     expect(saved.filter((partial) => !partial.complete).length).toBeGreaterThan(TASK_IDS.length);
     expect(saved.at(-1)).toEqual(report);
