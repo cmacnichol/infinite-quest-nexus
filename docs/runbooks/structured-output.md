@@ -34,4 +34,6 @@ Execution reserves a private exclusive-create report outside the repository befo
 $env:OPENAI_COMPATIBLE_CHAT_SETTINGS = '{"preset":"modern","streamUsageOption":true,"jsonObject":false}'
 ```
 
-Copy any `tokenLimitField`, `instructionRole` and `sampling` overrides too. Match `OPENAI_COMPATIBLE_STREAMING` and `OPENAI_COMPATIBLE_SCHEMA_POLICY` to the profile. Regenerate evidence when the effective settings change. Disabling the JSON-object hint leaves schema-bound requests strict. Keep credentials out of the settings object.
+Copy any `tokenLimitField`, `instructionRole` and `sampling` overrides too. Match `OPENAI_COMPATIBLE_STREAMING` and `OPENAI_COMPATIBLE_SCHEMA_POLICY` to the profile. Set `OPENAI_COMPATIBLE_SERVER=omlx` if the profile names oMLX as its server software. Regenerate evidence when the effective settings change. Disabling the JSON-object hint leaves schema-bound requests strict. Keep credentials out of the settings object.
+
+A line with `schema_not_enforced` or "The server answered without enforcing the schema" means that the server sent a `Warning` header instead of using the schema. The command writes no record for that request. On oMLX, install its `grammar` package, restart it and run the command again.

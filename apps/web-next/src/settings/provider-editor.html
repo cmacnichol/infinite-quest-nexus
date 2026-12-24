@@ -172,15 +172,16 @@
           <fieldset id="providerChatSettings" hidden>
             <legend>Chat Completions</legend>
             <div class="provider-fields">
+              <wa-select id="providerChatServer" label="Server software" value="">
+                <wa-option value="">Other or unknown</wa-option>
+                <wa-option value="omlx">oMLX</wa-option>
+                <wa-option value="lmstudio">LM Studio (compatible)</wa-option>
+              </wa-select>
+              <wa-button id="applyProviderChatSettings" variant="neutral" appearance="outlined">Apply recommended settings</wa-button>
+              <p id="providerChatServerNote" class="provider-note provider-wide" aria-live="polite"></p>
               <wa-select id="providerChatPreset" label="Request preset" value="modern">
                 <wa-option value="modern">Modern</wa-option>
                 <wa-option value="legacy">Legacy</wa-option>
-              </wa-select>
-              <wa-select id="providerChatSetup" label="Apply server defaults">
-                <wa-option value="">Choose a setup…</wa-option>
-                <wa-option value="unknown">Unknown server</wa-option>
-                <wa-option value="omlx">oMLX</wa-option>
-                <wa-option value="lmstudio">LM Studio (compatible)</wa-option>
               </wa-select>
             </div>
             <p id="providerChatSummary" class="provider-note" aria-live="polite"></p>

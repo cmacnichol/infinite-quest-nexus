@@ -1,7 +1,7 @@
 import type { AuthoringJobListItem } from "../../../packages/contracts/src/authoring";
 import { authoringJobLabel } from "./authoring-job-label";
 import { AuthoringJobsApiError, type AuthoringJobsApi } from "./authoring-jobs-api";
-import { BUTTON_SELECTOR, createButton, type ButtonControl } from "./ui/controls.js";
+import { BUTTON_SELECTOR, createButton, drawn, type ButtonControl } from "./ui/controls.js";
 
 export interface CharacterProposalList {
   readonly element: HTMLElement;
@@ -36,6 +36,20 @@ export function mountCharacterProposalList(document: Document, api: AuthoringJob
     for (const button of element.querySelectorAll<ButtonControl>(BUTTON_SELECTOR)) button.disabled = value;
   }
 
+  /**
+   * A browser takes the focus from a button that is switched off, so call this before `setBusy(true)`. After `setBusy(false)`,
+   * the returned function focuses `next`. It does nothing when the focus was not in the list, or when the player has moved on.
+   */
+  function holdFocus(): (next: HTMLElement) => Promise<void> {
+    const held = document.activeElement;
+    if (!held || !element.contains(held)) return async () => {};
+    return async next => {
+      await drawn(next);
+      const now = document.activeElement;
+      if (!signal.aborted && (!now || now === held || now === document.body)) next.focus({ preventScroll: true });
+    };
+  }
+
   /** What the player presses to go on with the proposal. A finished one can only be deleted. */
   function choiceFor(job: AuthoringJobListItem, label: string): HTMLElement {
     if (job.status === "failed" || job.status === "cancelled") return Object.assign(document.createElement("span"), { textContent: label });
@@ -65,6 +79,7 @@ export function mountCharacterProposalList(document: Document, api: AuthoringJob
       keep.addEventListener("click", () => { closeConfirmation?.(); remove.focus(); });
       confirm.addEventListener("click", async () => {
         if (busy || signal.aborted) return;
+        const focus = holdFocus();
         setBusy(true);
         status.textContent = "Deleting proposal…";
         try {
@@ -76,7 +91,7 @@ export function mountCharacterProposalList(document: Document, api: AuthoringJob
           status.textContent = error instanceof AuthoringJobsApiError && ["conflict", "not_found"].includes(error.kind)
             ? "This proposal changed or is no longer available. Refresh the list before deleting."
             : "Could not confirm deletion. Refresh the list and try again.";
-          show.focus();
+          void focus(show);
           return;
         }
         if (signal.aborted) return;
@@ -86,7 +101,7 @@ export function mountCharacterProposalList(document: Document, api: AuthoringJob
         listed.delete(job.id);
         setBusy(false);
         status.textContent = listed.size || nextCursor ? "Proposal deleted." : "Proposal deleted. No saved character proposals remain.";
-        (neighbor?.querySelector<HTMLElement>("[data-delete-proposal]") ?? (more.hidden ? show : more)).focus();
+        void focus(neighbor?.querySelector<HTMLElement>("[data-delete-proposal]") ?? (more.hidden ? show : more));
         options.removed(job.id);
       });
       confirmation.append(warning, keep, confirm);
@@ -100,6 +115,7 @@ export function mountCharacterProposalList(document: Document, api: AuthoringJob
 
   async function load(reset: boolean) {
     if (signal.aborted || busy || (!reset && !nextCursor)) return;
+    const focus = holdFocus();
     closeConfirmation?.();
     setBusy(true);
     try {
@@ -115,7 +131,10 @@ export function mountCharacterProposalList(document: Document, api: AuthoringJob
     } catch {
       if (!signal.aborted) status.textContent = "Saved character proposals could not be loaded. Try again.";
     } finally {
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) {
+        setBusy(false);
+        void focus(reset || more.hidden ? show : more);
+      }
     }
   }
 

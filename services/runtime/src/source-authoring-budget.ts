@@ -12,7 +12,7 @@ import type { RuntimeProviderExecutionPort } from "./provider-credential-transpo
 import { logger } from "../../../packages/logger/src/index.js";
 import { providerTransportErrorDetails, ProviderHttpError } from "../../../packages/story-engine/src/providers.js";
 import type { AuthoringDiagnosticContext } from "./authoring-response-adapter.js";
-import { estimatedInputSafetyAllowanceTokens, estimateStoryTokens } from "../../../packages/story-engine/src/index.js";
+import { ContextBudgetError, estimatedInputSafetyAllowanceTokens, estimateStoryTokens } from "../../../packages/story-engine/src/index.js";
 
 const SOURCE_CONTEXT_FRACTION = 0.8;
 
@@ -163,6 +163,24 @@ function toPrepared(
   });
 }
 
+/**
+ * A native route measures a body against its own limit, and plain JSON against a context window that its profile asks for.
+ * For a queued job that is a reason to store, as when the budget of a story import is exceeded, so all give the same error.
+ * Direct requests keep the error of the route.
+ */
+export function queuedBudgetError(error: unknown): unknown {
+  return error instanceof ContextBudgetError
+    ? new RuntimeSourceAuthoringBudgetError("The complete authoring request exceeds the context budget of its route or its profile.") : error;
+}
+
+export function prepareNative(prepare: () => PreparedProviderRequest): PreparedProviderRequest {
+  try {
+    return prepare();
+  } catch (error) {
+    throw queuedBudgetError(error);
+  }
+}
+
 /** Source requests always retain their complete selected text in the measured body. */
 function assertMeasuredLegacySourceRequest(request: ProviderRequest): void {
   if (request.canonicalBudgeting === true) {
@@ -194,27 +212,28 @@ export function createRuntimeSourceAuthoringRequestBudget(
   });
   const prepareInitial = (request: ProviderRequest) => {
     assertMeasuredLegacySourceRequest(request);
-    const prepared = nativeExecution?.prepareInitial(request) ?? serializeLegacyProviderRequest(profile, request);
+    const prepared = nativeExecution ? prepareNative(() => nativeExecution.prepareInitial(request)) : serializeLegacyProviderRequest(profile, request);
     const result = toPrepared(request, prepared, Number.MAX_SAFE_INTEGER, false);
+    if (budget.countTokens(result.body) > inputLimit) throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds its effective input budget.");
+    return result;
+  };
+  const serializeRepair = (request: ProviderRequest, dropped: boolean) => {
+    if (!nativeExecution) return toPrepared(request, serializeLegacyProviderRequest(profile, request), inputLimit, dropped);
+    const prepared = prepareNative(() => nativeExecution.prepareRepair(request));
+    // Above its own limit, which is higher than the source limit, the route has already dropped the rejected answer.
+    const droppedByRoute = request.rejectedResponse !== undefined && nativeExecution.renderRepair(request).body !== prepared.body;
+    const result = toPrepared(request, prepared, Number.MAX_SAFE_INTEGER, dropped || droppedByRoute);
     if (budget.countTokens(result.body) > inputLimit) throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds its effective input budget.");
     return result;
   };
   const prepareRepair = (request: ProviderRequest) => {
     assertMeasuredLegacySourceRequest(request);
-    if (nativeExecution) {
-      const rendered = nativeExecution.renderRepair(request);
-      const prepared = nativeExecution.prepareRepair(request);
-      const droppedRejectedResponse = request.rejectedResponse !== undefined && rendered.body !== prepared.body;
-      const result = toPrepared(request, prepared, Number.MAX_SAFE_INTEGER, droppedRejectedResponse);
-      if (budget.countTokens(result.body) > inputLimit) throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds its effective input budget.");
-      return result;
-    }
     try {
-      return toPrepared(request, serializeLegacyProviderRequest(profile, request), inputLimit, false);
+      return serializeRepair(request, false);
     } catch (error) {
       if (!(error instanceof RuntimeSourceAuthoringBudgetError) || !request.rejectedResponse) throw error;
       const { rejectedResponse: _rejectedResponse, ...withoutDiagnostic } = request;
-      return toPrepared(withoutDiagnostic, serializeLegacyProviderRequest(profile, withoutDiagnostic), inputLimit, true);
+      return serializeRepair(withoutDiagnostic, true);
     }
   };
   let requestAttempt = 0;

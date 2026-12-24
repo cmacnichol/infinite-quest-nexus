@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withTextExecutionOverrides } from "../../services/runtime/src/text-execution-overrides.js";
+import { nativeTextProfile } from "../helpers/native-text-plans.js";
 
 describe("public text execution overrides", () => {
   it("reuses the strict generation parameter contract and requires a positive conservative cap", async () => {
@@ -97,5 +99,28 @@ describe("public text execution overrides", () => {
       ...envelope,
       record: { ...envelope.record, authority: { ...authority, configuration: { textExecutionOverrides: { privateKey: true } } } }
     }).success).toBe(false);
+  });
+});
+
+describe("the context window of plain JSON", () => {
+  const execute = vi.fn(async (..._call: unknown[]) => ({}));
+  const plain = (textExecutionOverrides?: unknown) => withTextExecutionOverrides({ ...nativeTextProfile("legacy", { contextWindowTokens: 8000, maxOutputTokens: 1000,
+    configuration: { ...(textExecutionOverrides ? { textExecutionOverrides } : {}) } }), execute } as never);
+  const long = "word ".repeat(6000), capped = { conservativeContextWindowTokens: 4000 };
+  beforeEach(() => execute.mockClear());
+
+  it("does not send a request that is larger than the window that was asked for", async () => {
+    await expect(plain(capped).execute({ systemPrompt: "Draft.", input: long })).rejects.toMatchObject({ code: "context_budget_exceeded" });
+    expect(execute).not.toHaveBeenCalled();
+  });
+  it("leaves out a rejected answer that does not fit, and nothing else", async () => {
+    await plain(capped).execute({ systemPrompt: "Draft.", input: "Mara", recoveryInput: "Try again.", rejectedResponse: long });
+    expect(execute.mock.calls[0]![0]).toEqual({ systemPrompt: "Draft.", input: "Mara", recoveryInput: "Try again." });
+    const fits = { systemPrompt: "Draft.", input: "Mara", recoveryInput: "Try again.", rejectedResponse: "{}" };
+    await plain(capped).execute(fits); expect(execute.mock.calls[1]![0]).toBe(fits);
+  });
+  it("measures nothing when nobody asked for a window", async () => {
+    await plain().execute({ systemPrompt: "Draft.", input: long }); await plain({ parameters: { max_tokens: 500 } }).execute({ systemPrompt: "Draft.", input: long });
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 });

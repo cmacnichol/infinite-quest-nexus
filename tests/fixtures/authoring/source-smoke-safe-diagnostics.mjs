@@ -1,6 +1,6 @@
 const SAFE_ISSUE_CODES = new Set([
   "custom", "missing", "invalid_json", "invalid_type", "too_small", "too_big",
-  "invalid_value", "invalid_union", "invalid_format", "unrecognized_keys", "not_multiple_of"
+  "invalid_value", "invalid_union", "invalid_format", "unrecognized_keys", "not_multiple_of", "model_unverified"
 ]);
 const SAFE_FAILURE_CODES = new Set([
   "invalid_authoring_output", "authoring_output_limit", "authoring_provider_unavailable",

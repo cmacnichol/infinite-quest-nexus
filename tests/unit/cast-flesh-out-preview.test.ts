@@ -304,6 +304,11 @@ describe("Flesh out with native text plans and a model without a verification", 
     expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "auxiliary_model_fallback", reason: "schema_not_verified" })]]);
     await view.automatic(); expect(view.jobs.markDispatched).toHaveBeenCalledTimes(1); expect(view.jobs.complete).toHaveBeenCalledTimes(1);
   });
+  it("keeps the saved request overrides in plain JSON", async () => {
+    const view = models("auto", "legacy", { auxiliaryLimits: { configuration: { textResponseFormatPolicy: "legacy", textExecutionOverrides: { parameters: { temperature: 0.1, max_tokens: 700 } } } } });
+    await view.preview(); await view.automatic(); expect(view.sent()).toEqual([2, 0, 0]);
+    for (const call of view.plain.auxiliary.mock.calls) expect(call[1]).toEqual({ maxOutputTokens: 700, temperature: 0.1 });
+  });
   it("counts the whole output limit of the Auxiliary profile only for a request with a schema", async () => {
     const auxiliaryLimits = { contextWindowTokens: 30_000, maxOutputTokens: 29_000 };
     const plain = models("auto", "auto", { auxiliaryLimits }); await plain.preview(); expect(plain.sent()).toEqual([1, 0, 0]);

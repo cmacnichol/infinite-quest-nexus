@@ -9,7 +9,9 @@ Nexus creates one editable draft owned by the current server-resolved user. The 
 
 ## AI-assisted proposals
 
-When durable AI authoring is enabled for the instance, a proposal can resume after a refresh or worker restart. Review generated content before applying it to a draft; applying remains revision-checked and never publishes a world or changes a campaign. You can retry a recoverable proposal while it is retained.
+When durable AI authoring is enabled for the instance, a proposal can resume after a refresh or worker restart. Review generated content before applying it to a draft; applying remains revision-checked and never publishes a world or changes a campaign. You can retry a recoverable proposal while it is retained. A proposal that stopped says why, and what can help: **Retry**, a change in Settings, or a new proposal.
+
+A concept that is too long for the text model stops the proposal at once. Start a new one with a shorter concept, or with a text model that has a larger context window. If the generated world is too long for the model to write its characters, the world stays in the proposal: select **Review available results** to go on with what is finished.
 
 Proposals expire after seven days of inactivity. Opening or listing a proposal does not extend that deadline. If the capability is disabled, use the synchronous compatibility flow; existing unexpired durable proposals are retained only for their original deadline. See [Durable AI authoring operations](../../runbooks/ai-authoring.md).
 

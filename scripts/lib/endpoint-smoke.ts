@@ -1,4 +1,5 @@
 import { chatCompletionsSchema, type ChatCompletions } from "../../packages/contracts/src/chat-completions.js";
+import { acceptsSchemasV1, compatibleServerSchema, type CompatibleServer } from "../../packages/contracts/src/compatible-server.js";
 import { openAiApiRoot } from "../../packages/contracts/src/provider-endpoint.js";
 import { callTextProvider, discoverModels, ProviderHttpError, ProviderModelInventoryError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
@@ -12,6 +13,7 @@ import { getProviderOutputSchema } from "../../packages/story-engine/src/provide
 import type { SchemaVerification, SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
+import { SCHEMA_NOT_ENFORCED_CODE } from "../../packages/story-engine/src/provider-response-format.js";
 import { matchesOpenAiModel } from "../../packages/story-engine/src/providers/text/openai-model.js";
 import { failureDetail, usageDetail } from "./anthropic-smoke.js";
 import { compatibleOutputSchemaVersions } from "../../services/runtime/src/cast-model-check.js";
@@ -46,6 +48,8 @@ export type EndpointSmokeInput = Readonly<{
   /** The streaming setting of the profile the records are for. It is part of the route configuration a record binds. */
   profileStreaming: boolean;
   chatCompletions?: ChatCompletions;
+  /** The server software the profile names. It is part of the route configuration a record binds. */
+  compatibleServer?: CompatibleServer | undefined;
   schemaPolicy?: "required" | "auto" | "legacy";
   /** How long one request may take. A local server may load the model on the first request. */
   requestTimeoutMs?: number;
@@ -93,6 +97,13 @@ export function endpointChatSettings(value: string | undefined): ChatCompletions
   }
 }
 
+export function endpointServer(value: string | undefined): CompatibleServer | undefined {
+  if (!value) return undefined;
+  const server = compatibleServerSchema.safeParse(value);
+  if (!server.success) throw new Error(`OPENAI_COMPATIBLE_SERVER must be ${compatibleServerSchema.options.join(" or ")}, or unset.`);
+  return server.data;
+}
+
 export function endpointSchemaPolicy(value: string | undefined): "required" | "auto" {
   if (value === undefined || value === "required") return "required";
   if (value === "auto") return "auto";
@@ -121,9 +132,11 @@ export async function probeEndpointSchemas(input: EndpointSmokeInput, policy: "a
 async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, includeLegacy = false): Promise<EndpointSmokeResult> {
   const now = input.now ?? (() => new Date());
   if (input.providerType !== "openai_compatible" && input.chatCompletions) throw new Error("Chat settings require an OpenAI-compatible profile.");
+  if (input.providerType !== "openai_compatible" && input.compatibleServer) throw new Error("A server can be named only for an OpenAI-compatible profile.");
   const configuration = {
     streaming: input.profileStreaming, textResponseFormatPolicy: input.schemaPolicy ?? "required",
-    ...(input.chatCompletions ? { chatCompletions: chatCompletionsSchema.parse(input.chatCompletions) } : {})
+    ...(input.chatCompletions ? { chatCompletions: chatCompletionsSchema.parse(input.chatCompletions) } : {}),
+    ...(input.compatibleServer ? { compatibleServer: input.compatibleServer } : {})
   };
   const profile: TextProviderProfile = {
     configuration,
@@ -168,7 +181,7 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
             schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
             routeConfigHash, adapterProtocol: "text-schema-adapter-v1", providerRoutingSlugs: [] }
         }, input.transport);
-        if ((streaming && !chunks) || result.outputLimited || result.finishReason !== "stop" || !sameModel(result.returnedModel)
+        if (result.schemaNotEnforced || (streaming && !chunks) || result.outputLimited || result.finishReason !== "stop" || !sameModel(result.returnedModel)
           || !validateResponse(operation, JSON.parse(result.content), schema.schema).ok) {
           record(schema.version, streaming, "failed", "V1 response did not qualify");
           return;
@@ -196,6 +209,8 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
       const listed = models.find(model => model.id === input.model || model.instanceId === input.model);
       record("models", false, outcome(Boolean(listed)), listed
         ? `${models.length} listed, model ${listed.loaded ? "loaded" : "not loaded"}, context length ${listed.contextLength || "not stated"}`
+          + (expectsJson && listed.compatibleServer && listed.compatibleServer !== input.compatibleServer
+            ? `, the list names the server ${listed.compatibleServer}: set OPENAI_COMPATIBLE_SERVER=${listed.compatibleServer} if the profile names it` : "")
         : `${models.length} listed, the named model is not among them`);
     } catch (error) {
       record("models", false, "failed", error instanceof ProviderModelInventoryError ? error.message : failureDetail(error));
@@ -293,32 +308,37 @@ async function probeEndpoint(input: EndpointSmokeInput, schemaOnly = false, incl
           }, input.transport);
           let validation: ReturnType<typeof validateResponse>;
           try { validation = validateResponse(operation, JSON.parse(result.content), original); } catch { validation = { ok: false, reason: "not_json" }; }
-          const reason = result.outputLimited ? "output_limit" : streaming && !chunks ? "missing_stream"
+          const reason = result.schemaNotEnforced ? "schema_not_enforced" : result.outputLimited ? "output_limit" : streaming && !chunks ? "missing_stream"
             : result.finishReason !== "stop" ? "unexpected_completion" : validation.ok ? "" : validation.reason;
           detail = `${reason ? `${reason}, ` : ""}${usageDetail(result)}${modelDetail(result.returnedModel)}`;
           if (!reason && sameModel(result.returnedModel)) {
             successes.push({ evidence, detail });
             continue;
           }
+          // Such a server answers instead of rejecting the form, and may enforce the next one.
+          retry = result.schemaNotEnforced === true;
         } catch (error) {
           detail = failureDetail(error);
           // A server may reject an unsupported schema as an invalid request.
           // A bad answer, transport error or rate limit cannot qualify another form.
           const cause = error instanceof Error ? error.cause : undefined;
-          retry = cause instanceof ProviderHttpError && cause.schemaRejected === true;
-          if (retry) detail += ", schema rejected";
+          const rejected = cause instanceof ProviderHttpError && cause.schemaRejected === true;
+          if (rejected) detail += ", schema rejected";
+          retry = rejected || (error as { code?: unknown } | null)?.code === SCHEMA_NOT_ENFORCED_CODE;
         }
         failures.push({ version: schema.version, streaming, detail });
         break;
       }
       if (successes.length === modes.length) {
+        const automatic = (input.schemaPolicy === "auto" || includeLegacy)
+          && (operation === "story" || operation === "choices" || operation === "continuity_review");
+        const withoutV1 = automatic && !acceptsSchemasV1(configuration) ? `; no version 1 record for ${input.compatibleServer}` : "";
         const history = failures.map(attempt => `; the server did not pass ${attempt.version} (${attempt.detail})`).join("");
         for (const { evidence, detail } of successes) {
           records.push({ ...evidence, visibleAnswer: true, ...(operation === "cast_discovery" ? { castEvidence: true as const } : {}) });
-          record(schema.version, evidence.streaming, "passed", detail + history);
+          record(schema.version, evidence.streaming, "passed", detail + history + withoutV1);
         }
-        if ((input.schemaPolicy === "auto" || includeLegacy)
-          && (operation === "story" || operation === "choices" || operation === "continuity_review")) {
+        if (automatic && !withoutV1) {
           await probeV1(operation, modes);
         }
         failures.length = 0;
