@@ -115,18 +115,16 @@ A Storyteller turn with an Auxiliary model takes two requests:
 1. The story model writes the story and its notes: the continuity summary, the open threads and the facts. The player can read the story while it is written, as before.
 2. The Auxiliary model writes the four choices, the custom suggestion and the picture prompt.
 
-**It was measured first.** The content was synthetic, with about 29,400 input tokens and a brief story. The story model had 31 billion parameters, and the Auxiliary model 26 billion with 4 of them active (4-bit). These are the medians of 8 runs of each form:
+**It was measured first.** The content was synthetic, with about 29,400 input tokens and a brief story. The story model had 31 billion parameters, and the Auxiliary model 26 billion with 4 of them active (4-bit):
 
-| | One request | Split turn |
+| 19 runs of each form | One request | Split turn |
 | --- | --- | --- |
-| Story model | 100.2 s | 84.5 s |
-| Auxiliary model | | 4.8 s |
-| Whole turn | 100.2 s | 88.8 s |
-| Valid answers | 8 of 8 | 8 of 8 |
-| Facts kept in the notes | 55 of 56 | 56 of 56 |
+| Whole turn, median (16 runs with a warm prompt cache) | 100.7 s | 91.2 s |
+| Time saved, on average | | 7.5% (95% interval: 4.5% to 10.4%) |
+| Turns that were not valid | 0 of 19 | 3 of 19 |
 
-- The split turn was about 11% faster, and 10.4% with three earlier runs of each form. One of those three split turns was not valid, because of its notes.
-- Its story was about 8% shorter: 247 instead of 268 words. That is about 3 seconds of the gain.
+- In all three turns that were not valid, the story model wrote into `superseded_facts`, which has to stay empty. The request now says so in a line of its own.
+- The second request took 4 to 5 seconds, and all 19 answers were usable.
 - A longer story gains less in percent, because the choices take the same time. A story model that is as fast as the Auxiliary model gains nothing.
 
 **The notes stay with the story model.** The turn would be 41% faster if they moved too. But the Auxiliary model kept only 16 of 21 facts: it lost a promise, named the wrong owner of an object and removed a finished goal. The notes are what later turns know about this one, and nothing would report such a mistake. A bad choice is seen at once and changes nothing by itself.
@@ -143,7 +141,7 @@ A Storyteller turn with an Auxiliary model takes two requests:
 - The story profile has **Use schema when verified**, and there is a verification. The worker decides this once, before its first request, and saves it. A verification that appears later does not change the turn.
 - The Auxiliary profile has a native route, which it gets with native text execution and **Require verified schema**.
 
-A split form of the schemas would need new verifications by every operator. That was not worth 11%.
+A split form of the schemas would need new verifications by every operator. The gain is too small for that.
 
 **The finished story is never written again because of its choices.** It is saved with its cost before the second request, and a restart goes on from there. If the Auxiliary model fails, or its answer lacks valid choices or a usable picture prompt, the story model gets the same small request once. A usable part of either answer is kept. If there are still no valid choices, the turn waits for Retry, and the story model repairs them. If only the picture prompt is missing, the turn is accepted without one.
 
@@ -179,7 +177,7 @@ So a condition can no longer refer to something that only the text of an old tur
 - An older version ignores the choice. Its down migration refuses while a campaign is not on **Default**.
 - An older worker ignores the saved Auxiliary model and the split of a turn. It writes the turn in one request, and repairs the choices with the story model. If the story was already saved without choices, the turn waits for Retry and then has no picture prompt.
 - With an Auxiliary model, each split turn sends story text to it, and not only a turn that needs a repair. **Story model** in the campaign prevents that.
-- If both models run on one server, it has to keep both loaded. A server that unloads the story model for the Auxiliary model also loses its prompt cache, and the turn gets slower. This was not measured.
+- If both models run on one server, it has to keep both loaded. A server that unloads the story model for the Auxiliary model also loses its prompt cache, and the turn gets slower. The server that we measured kept both loaded, and the requests to the Auxiliary model did not push out the prompt cache of the story.
 - An older version goes on with the story model of a queued picture prompt. It cannot read a character job that stored an Auxiliary model, so its down migration refuses while one is open.
 - A character job still needs a story model to start, as before. The other tasks work with an Auxiliary model alone.
 - With an Auxiliary model, a picture prompt has two tries, whatever number the campaign has set.
