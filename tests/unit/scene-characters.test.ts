@@ -1,8 +1,11 @@
 import { parseHTML } from "linkedom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderSceneCharacters } from "../../apps/web/src/character-editor/scene-characters.js";
 import { isNewSceneName } from "../../packages/domain/src/cast-scene.js";
-import { buildSceneSuggestionInput } from "../../services/runtime/src/cast-scene-suggestions.js";
+import { buildSceneSuggestionInput, createSceneSuggestions } from "../../services/runtime/src/cast-scene-suggestions.js";
+import { CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1 } from "../../packages/contracts/src/index.js";
+import { logger } from "../../packages/logger/src/index.js";
+import { auxiliaryProfileId, withAuxiliaryText, type AuxiliaryMock } from "../helpers/auxiliary-text.js";
 
 const corin = { name: "Corin Vale", role: "Ferry pilot", personality: "Talks to the river." }, boundary = { turnNumber: 3, timelineRevision: 1 };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -37,5 +40,54 @@ describe("New character for this scene", () => {
     const context = { boundary, castRevision: 1, knownNames: Array.from({ length: 80 }, (_, index) => `Person Number${index}`), nonCharacterRules: [], location: "Pier", textProviderProfileId: null, worldContent: { world: { premise: "A coast." } }, storyStyle: "", latestScene: "Rain. ".repeat(900) };
     const full = buildSceneSuggestionInput(context), small = buildSceneSuggestionInput(context, "", 900);
     expect(full.existingNames).toHaveLength(80); expect(small.existingNames).toHaveLength(20); expect(small.latestScene.length).toBeLessThan(full.latestScene.length); expect(small.location).toBe("Pier");
+  });
+});
+
+describe("scene character suggestions and the Auxiliary model", () => {
+  const ownerUserId = "11111111-1111-4111-8111-111111111111", campaignId = "22222222-2222-4222-8222-222222222222", storyId = "33333333-3333-4333-8333-333333333333";
+  const context = { boundary, castRevision: 7, knownNames: ["Mara Venn"], nonCharacterRules: [], location: "Pier", textProviderProfileId: storyId, worldContent: { world: { premise: "A coast." } }, storyStyle: "", latestScene: "Rain. ".repeat(900) };
+  const answer = (content: unknown) => ({ content: typeof content === "string" ? content : JSON.stringify(content), responseId: "r", finishReason: "stop", outputLimited: false, modelInstanceId: "m", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCost: null, rawMetadata: {} });
+  const seeds = (name: string) => ({ seeds: [{ name, role: "Ferry pilot", concept: "Talks to the river." }] });
+  function tasks(auxiliary: AuxiliaryMock | null = null, contextWindowTokens = 100_000) {
+    const execute = vi.fn().mockResolvedValue(answer(seeds("Story Person")));
+    const providers = withAuxiliaryText({ resolution: { resolveDirect: vi.fn().mockResolvedValue({ status: "resolved", providerProfileId: storyId, model: "m" }) }, execution: { text: vi.fn().mockResolvedValue({ execute, model: "m", contextWindowTokens, maxOutputTokens: 1000 }) } }, () => auxiliary);
+    const suggest = createSceneSuggestions({ sceneContext: vi.fn().mockResolvedValue(context) } as never, providers as never);
+    return { execute, providers, names: async () => (await suggest({ ownerUserId, campaignId }, { expectedCastRevision: 7, expectedBoundary: boundary, direction: "From the river" })).suggestions.map(item => item.name) };
+  }
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
+  afterEach(() => { warn.mockRestore(); });
+
+  it("asks the Auxiliary model, and not the story model", async () => {
+    const execute = vi.fn().mockResolvedValue(answer(seeds("Auxiliary Person"))), view = tasks({ execute });
+    expect(await view.names()).toEqual(["Auxiliary Person"]); expect(execute).toHaveBeenCalledTimes(1); expect(view.providers.resolution.resolveDirect).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
+  });
+  it("sends the same request as before to the same model when no Auxiliary model is set, or it is disabled", async () => {
+    const view = tasks(null, 2600); expect(await view.names()).toEqual(["Story Person"]);
+    // The window of 2,600 tokens leaves 1,340 after the reserve, so the scene is cut exactly as it was.
+    const input = buildSceneSuggestionInput(context as never, "From the river", 1340); expect(input.latestScene.length).toBeLessThan(context.latestScene.trim().length);
+    expect(view.execute.mock.calls).toEqual([[{ systemPrompt: CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1, input: JSON.stringify(input), responseFormatFallback: "forbid", maxOutputTokens: 2048 }]]);
+    expect(view.providers.resolution.resolveDirect.mock.calls).toEqual([[{ ownerUserId, providerRole: "text", selectedProviderProfileId: storyId }]]);
+    expect(view.providers.execution.text.mock.calls).toEqual([[{ ownerUserId }, storyId, "text", "m"]]); expect(warn).not.toHaveBeenCalled();
+  });
+  it("leaves the work to the story model when the Auxiliary model cannot be used, or is too small", async () => {
+    expect(await tasks(new Error("Select a model for this auxiliary provider profile.")).names()).toEqual(["Story Person"]);
+    expect(warn).toHaveBeenLastCalledWith(expect.objectContaining({ event: "auxiliary_model_unavailable" }));
+    const execute = vi.fn(), view = tasks({ execute, contextWindowTokens: 2600 }); expect(await view.names()).toEqual(["Story Person"]);
+    expect(execute).not.toHaveBeenCalled(); expect(JSON.parse(view.execute.mock.calls[0]![0].input).latestScene).toBe(context.latestScene.trim());
+    expect(warn).toHaveBeenLastCalledWith(expect.objectContaining({ event: "auxiliary_model_fallback", task: "cast_scene_suggestion", reason: "too_large", providerProfileId: auxiliaryProfileId, storyProviderProfileId: storyId }));
+  });
+  it.each([
+    ["fails", 1, "provider_failed", () => Promise.reject(new Error("private canary"))],
+    ["gives an answer of another shape twice", 2, "invalid_output", async () => answer("I cannot help with the private canary.")],
+    ["names only people the story already has", 1, "invalid_output", async () => answer(seeds("Mara Venn"))]
+  ])("asks the story model once when the Auxiliary model %s", async (_name, calls, reason, reply) => {
+    const execute = vi.fn().mockImplementation(reply), view = tasks({ execute });
+    expect(await view.names()).toEqual(["Story Person"]); expect(execute).toHaveBeenCalledTimes(calls); expect(view.execute).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "auxiliary_model_fallback", reason })]]); expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
+  });
+  it("shows the usual error when the story model fails too", async () => {
+    const view = tasks({ execute: vi.fn().mockRejectedValue(new Error("down")) }); view.execute.mockReset().mockRejectedValue(new Error("down"));
+    await expect(view.names()).rejects.toMatchObject({ code: "cast_discovery_unavailable" }); expect(view.execute).toHaveBeenCalledTimes(1);
   });
 });

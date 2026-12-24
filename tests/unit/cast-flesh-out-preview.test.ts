@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
-import { characterProfileSchema } from "../../packages/contracts/src/index.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CAST_FLESH_OUT_SYSTEM_PROMPT_V2, characterProfileSchema } from "../../packages/contracts/src/index.js";
 import { CampaignCastError } from "../../packages/application/src/campaign-cast/ports.js";
-import { createCastFleshOut, createCastFleshOutWorker, parseCastFleshOutAnswer } from "../../services/runtime/src/cast-flesh-out.js";
+import { buildCastFleshOutInput, createCastFleshOut, createCastFleshOutWorker, parseCastFleshOutAnswer } from "../../services/runtime/src/cast-flesh-out.js";
 import { fleshOutEligiblePaths, fleshOutMissingPaths } from "../../packages/domain/src/cast-flesh-out.js";
 import { logger } from "../../packages/logger/src/index.js";
+import { ProviderTransportError } from "../../packages/story-engine/src/providers.js";
+import { auxiliaryProfileId, withAuxiliaryText, type AuxiliaryMock } from "../helpers/auxiliary-text.js";
 
 const ownerUserId = "11111111-1111-4111-8111-111111111111", campaignId = "22222222-2222-4222-8222-222222222222", id = "33333333-3333-4333-8333-333333333333", evidenceId = "44444444-4444-4444-8444-444444444444";
 const scope = { ownerUserId, campaignId }, boundary = { turnNumber: 1, timelineRevision: 0 };
@@ -15,10 +17,10 @@ const result = (content: unknown) => ({ content: JSON.stringify(content), respon
 /** Leaves the character only these blank fields, so an answer with them is complete. */
 const blank = (...paths: string[]) => ({ observedPaths: fleshOutEligiblePaths(character as never, null).filter(path => !paths.includes(path)) });
 const contextOf = (extra: Record<string, unknown> = {}) => ({ character, boundary, castRevision: 1, evidence: [evidence], observedPaths: [], starting: null, textProviderProfileId: id, worldContent: { world: {} }, storyStyle: "", latestScene: "", you: { world: "Iven", latestScene: "Mara" }, ...extra });
-function setup(proposals: unknown, extra: Record<string, unknown> = {}, contextWindowTokens = Number.POSITIVE_INFINITY) {
+function setup(proposals: unknown, extra: Record<string, unknown> = {}, contextWindowTokens = Number.POSITIVE_INFINITY, auxiliary: AuxiliaryMock | null = null) {
   const execute = vi.fn().mockResolvedValue(result({ proposals }));
   const repository = { draftPreviewContext: vi.fn().mockResolvedValue(contextOf(extra)) };
-  const providers = { resolution: { resolveDirect: vi.fn().mockResolvedValue({ status: "resolved", providerProfileId: id, model: "m" }) }, execution: { text: vi.fn().mockResolvedValue({ execute, model: "m", contextWindowTokens, maxOutputTokens: 1000 }) } };
+  const providers = withAuxiliaryText({ resolution: { resolveDirect: vi.fn().mockResolvedValue({ status: "resolved", providerProfileId: id, model: "m" }) }, execution: { text: vi.fn().mockResolvedValue({ execute, model: "m", contextWindowTokens, maxOutputTokens: 1000 }) } }, () => auxiliary);
   return { execute, repository, providers, service: createCastFleshOut(repository as never, providers as never), sent: () => JSON.parse((execute.mock.calls[0]![0] as { input: string }).input) as Record<string, any> };
 }
 
@@ -177,5 +179,81 @@ describe("Flesh out preview", () => {
     expect(older.execute).toHaveBeenCalledTimes(1);
     const bare = setup(proposals, { evidence: [] });
     expect((await bare.service.draftPreview(scope, id, { ...request, expectedCharacterRevision: 4 })).proposals).toEqual([]); expect(bare.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("Flesh out and the Auxiliary model", () => {
+  const role = (value: string) => [{ path: "story.role", value, evidenceIds: [] }], fields = blank("story.role");
+  /** Both models answer on their own, so a test can see who was asked. */
+  function both(auxiliaryAnswer: (execute: ReturnType<typeof vi.fn>) => void, auxiliary: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+    const execute = vi.fn(); auxiliaryAnswer(execute);
+    return { ...setup(role("Story model"), { ...fields, ...extra }, 100_000, { execute, ...auxiliary }), auxiliary: execute };
+  }
+  const works = (execute: ReturnType<typeof vi.fn>) => { execute.mockResolvedValue(result({ proposals: role("Auxiliary model") })); };
+  function automatic(view: { providers: unknown }) {
+    const jobs = { claim: vi.fn().mockResolvedValue({ id, scope, context: contextOf(fields) }), markDispatched: vi.fn().mockResolvedValue(true), renew: vi.fn().mockResolvedValue(undefined), fail: vi.fn(), complete: vi.fn() };
+    return { jobs, run: () => createCastFleshOutWorker(jobs as never, view.providers as never).runNext("worker") };
+  }
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => { warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never); });
+  afterEach(() => { warn.mockRestore(); });
+
+  it("asks the Auxiliary model, and not the story model", async () => {
+    const view = both(works);
+    expect((await view.service.preview(scope, id, request)).proposals).toMatchObject([{ value: "Auxiliary model", tag: "suggested" }]);
+    expect(view.auxiliary).toHaveBeenCalledTimes(1); expect(view.execute).not.toHaveBeenCalled(); expect(view.providers.resolution.resolveDirect).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
+  });
+  it("sends the same request as before to the same model when no Auxiliary model is set, or it is disabled", async () => {
+    const extra = { ...fields, latestScene: "The ferry lands. ".repeat(300) }, wire = { systemPrompt: CAST_FLESH_OUT_SYSTEM_PROMPT_V2, responseFormatFallback: "forbid", maxOutputTokens: 8192 };
+    const view = setup(role("Guard"), extra, 2800); await view.service.preview(scope, id, { ...request, direction: "Older" });
+    // The window of 2,800 tokens leaves 1,520 after the reserve, so the scene is cut exactly as it was.
+    const input = buildCastFleshOutInput(contextOf(extra) as never, "Older", 1520); expect(input.latestScene.length).toBeLessThan(extra.latestScene.length);
+    expect(view.execute.mock.calls).toEqual([[{ ...wire, input: JSON.stringify(input) }]]);
+    expect(view.providers.resolution.resolveDirect.mock.calls).toEqual([[{ ownerUserId, providerRole: "text", selectedProviderProfileId: id }]]);
+    expect(view.providers.execution.text.mock.calls).toEqual([[{ ownerUserId }, id, "text", "m"]]);
+    const job = automatic(setup(role("Guard"), fields)); await job.run();
+    expect(job.jobs.markDispatched).toHaveBeenCalledWith(expect.anything(), { providerProfileId: id, model: "m" }); expect(warn).not.toHaveBeenCalled();
+  });
+  it("leaves the work to the story model when the Auxiliary model cannot be used", async () => {
+    const view = setup(role("Story model"), fields, 100_000, new Error("Select a model for this auxiliary provider profile."));
+    expect((await view.service.preview(scope, id, request)).proposals).toMatchObject([{ value: "Story model" }]);
+    expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "auxiliary_model_unavailable", campaignId })]]);
+  });
+  it("sends a request that is too large for the Auxiliary model to the story model, uncut", async () => {
+    const latestScene = "The ferry lands. ".repeat(300), view = both(works, { contextWindowTokens: 3000 }, { latestScene });
+    expect((await view.service.preview(scope, id, request)).proposals).toMatchObject([{ value: "Story model" }]);
+    expect(view.auxiliary).not.toHaveBeenCalled(); expect(view.sent().latestScene).toBe(latestScene.trim());
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ event: "auxiliary_model_fallback", task: "cast_flesh_out", reason: "too_large", providerProfileId: auxiliaryProfileId, storyProviderProfileId: id }));
+  });
+  it.each([
+    ["fails", 2, "provider_failed", (execute: ReturnType<typeof vi.fn>) => { execute.mockRejectedValue(new ProviderTransportError("private canary", { operation: "text generation", timedOut: true } as never)); }],
+    ["gives an answer that cannot be read twice", 2, "invalid_output", (execute: ReturnType<typeof vi.fn>) => { execute.mockResolvedValue({ ...result(null), content: "I cannot help with the private canary." }); }],
+    ["offers nothing that can be used", 2, "invalid_output", (execute: ReturnType<typeof vi.fn>) => { execute.mockResolvedValue(result({ proposals: [{ path: "story.role", value: "guard", evidenceIds: ["66666666-6666-4666-8666-666666666666"] }] })); }]
+  ])("asks the story model once when the Auxiliary model %s", async (_name, calls, reason, answer) => {
+    const view = both(answer);
+    expect((await view.service.preview(scope, id, request)).proposals).toMatchObject([{ value: "Story model" }]);
+    expect(view.auxiliary).toHaveBeenCalledTimes(calls); expect(view.execute).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([[expect.objectContaining({ event: "auxiliary_model_fallback", reason })]]); expect(JSON.stringify(warn.mock.calls)).not.toContain("canary");
+  });
+  it("shows the usual error when the story model fails too", async () => {
+    const view = both(execute => { execute.mockRejectedValue(new Error("down")); }); view.execute.mockReset().mockRejectedValue(new Error("down"));
+    await expect(view.service.preview(scope, id, request)).rejects.toMatchObject({ code: "cast_discovery_unavailable" }); expect(view.execute).toHaveBeenCalledTimes(1);
+  });
+  it("runs the automatic action on the Auxiliary model, and stores which one it was", async () => {
+    const view = both(works), job = automatic(view); await job.run();
+    expect(job.jobs.markDispatched.mock.calls).toEqual([[expect.anything(), { providerProfileId: auxiliaryProfileId, model: "auxiliary-model" }]]);
+    expect(job.jobs.complete).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ value: "Auxiliary model" })]); expect(view.execute).not.toHaveBeenCalled();
+  });
+  it("lets the story model run the automatic action only while nothing was sent", async () => {
+    const small = both(works, { contextWindowTokens: 1500 }), fits = automatic(small); await fits.run();
+    expect(small.auxiliary).not.toHaveBeenCalled(); expect(fits.jobs.markDispatched.mock.calls).toEqual([[expect.anything(), { providerProfileId: id, model: "m" }]]); expect(fits.jobs.complete).toHaveBeenCalledTimes(1);
+    for (const [answer, diagnostic] of [[() => Promise.reject(new Error("socket hang up")), "provider_failed"], [async () => ({ ...result(null), content: "I cannot." }), "invalid_output"]] as const) {
+      const sent = both(execute => { execute.mockImplementation(answer); }), job = automatic(sent); await job.run();
+      expect(sent.auxiliary).toHaveBeenCalledTimes(1); expect(sent.execute).not.toHaveBeenCalled(); expect(job.jobs.markDispatched).toHaveBeenCalledTimes(1);
+      expect(job.jobs.fail).toHaveBeenCalledWith(expect.anything(), diagnostic);
+    }
+    // Another worker took the job over, or the database did not answer. Nobody knows what was sent, so nothing more is.
+    const lost = both(works), claim = automatic(lost); claim.jobs.markDispatched.mockResolvedValue(false); await claim.run();
+    expect(lost.auxiliary).not.toHaveBeenCalled(); expect(lost.execute).not.toHaveBeenCalled(); expect(claim.jobs.fail).not.toHaveBeenCalled();
   });
 });

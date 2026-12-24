@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { ProviderRole } from "../../packages/application/src/providers/index.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
+import { createPostgresProviderRepositories } from "../../packages/database/src/provider-repository.js";
+import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
+import { createApiProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
 import { castFleshOutFixture, fleshOutAnswer } from "../helpers/cast-flesh-out-fixture.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -98,6 +102,45 @@ integration("Flesh out, asked for by the player", () => {
     } finally { await f.app.close(); }
   });
 
+  it("charges the campaign for the model that was asked: the Auxiliary model, and the story model when that failed", async () => {
+    const f = await castFleshOutFixture(pool, ownerUserId), created: string[] = [], sent: string[] = [];
+    let auxiliaryAnswers = true;
+    const answer = JSON.stringify({ proposals: [{ path: "story.role", value: "Ferry keeper", evidenceIds: [] }] });
+    const transport = { validateSdkEndpoint: async () => undefined, close: async () => undefined, async fetch(_profile: unknown, _operation: unknown, url: string, init?: { body?: unknown }) {
+      const slug = /\/presets\/([a-z-]+)$/u.exec(url)?.[1];
+      if (slug) return Response.json({ data: { slug, name: slug, status: "active", designated_version: { id: `${slug}-v1`, version: 1, system_prompt: "Fixture preset.", config: { model: `vendor/${slug}` } } } });
+      if (!url.endsWith("/chat/completions")) return Response.json({ data: ["story-work", "auxiliary-work"].map(name => ({ id: `vendor/${name}`, name, context_length: 32_768, top_provider: { context_length: 32_768, max_completion_tokens: 4096 } })) });
+      const model = (JSON.parse(String(init?.body)) as { model: string }).model; sent.push(model);
+      if (model === "vendor/auxiliary-work" && !auxiliaryAnswers) return Response.json({ error: { message: "Private text" } }, { status: 500 });
+      return Response.json({ id: randomUUID(), model, choices: [{ message: { content: answer }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: model === "vendor/auxiliary-work" ? 0.001 : 0.02 } });
+    } };
+    const profile = async (providerRole: ProviderRole, slug: string) => {
+      const id = (await createPostgresProviderRepositories(pool as never).profiles.createProfile({ ownerUserId, name: `${slug} ${randomUUID()}`, providerType: "openrouter", providerRole, baseUrl: "https://models.fixture.invalid/v1", defaultModel: `@preset/${slug}`,
+        textSelection: { kind: "openrouter_preset", slug }, contextWindowTokens: 32_768, maxOutputTokens: 4096, temperature: 0.4, requestTimeoutMs: 60_000, configuration: {} as never, enabled: true, isDefault: false })).id;
+      created.push(id); return id;
+    };
+    try {
+      const storyId = await profile("text", "story-work"), auxiliaryId = await profile("auxiliary", "auxiliary-work"), id = await f.add();
+      await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [f.campaignId, storyId]);
+      const providers = createApiProviderApplicationComposition(pool, { credentialSecret: "fixture-credential-secret-32-bytes", transport: transport as never, nativeTextExecutionPlanAdmission: true }).generation;
+      const application = createApiCampaignCastApplication(pool, { castEditingEnabled: true, castPresetsEnabled: true, castLifecycleEnabled: true, castDiscoveryEnabled: true } as never, providers);
+      const ask = async () => { sent.length = 0; expect((await application.fleshOutPreview!(f.scope, id, await f.fences() as never)).proposals).toMatchObject([{ path: "story.role", value: "Ferry keeper" }]); return [...sent]; };
+      const charged = async () => (await pool.query("SELECT provider_profile_id AS profile,resolved_model AS model,category,operation,count(*)::int AS calls,sum(amount)::float AS amount FROM provider_cost_events WHERE campaign_id=$1 GROUP BY 1,2,3,4 ORDER BY amount", [f.campaignId])).rows;
+      // The answer leaves fields out, so each model that answers is asked for the rest as well.
+      const charge = (profileId: string, model: string, calls: number, amount: number) => ({ profile: profileId, model, category: "story", operation: "cast_flesh_out", calls, amount });
+      const byAuxiliary = charge(auxiliaryId, "vendor/auxiliary-work", 2, 0.002);
+      expect(await ask()).toEqual(["vendor/auxiliary-work", "vendor/auxiliary-work"]); expect(await charged()).toEqual([byAuxiliary]);
+      auxiliaryAnswers = false;
+      const models = await ask();
+      expect(models[0]).toBe("vendor/auxiliary-work"); expect(models.slice(-2)).toEqual(["vendor/story-work", "vendor/story-work"]); expect(models.filter(model => model === "vendor/story-work")).toHaveLength(2);
+      expect(await charged()).toEqual([byAuxiliary, charge(storyId, "vendor/story-work", 2, 0.04)]);
+      await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=$1", [auxiliaryId]);
+      expect(await ask()).toEqual(["vendor/story-work", "vendor/story-work"]); expect(await charged()).toEqual([byAuxiliary, charge(storyId, "vendor/story-work", 4, 0.08)]);
+    } finally {
+      await f.app.close(); await pool.query("DELETE FROM campaigns WHERE id=$1", [f.campaignId]);
+      await pool.query("DELETE FROM provider_profiles WHERE id=ANY($1::uuid[])", [created]);
+    }
+  });
   it("still answers an older client, with story values only", async () => {
     const f = await castFleshOutFixture(pool, ownerUserId);
     try {

@@ -7,6 +7,7 @@ import { createPostgresCampaignCastRepository } from "../../packages/database/sr
 import type { DatabasePool } from "../../packages/database/src/pool.js";
 import { characterProfileSchema, worldContentSchema } from "../../packages/contracts/src/world-library.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { withAuxiliaryText, type AuxiliaryMock } from "./auxiliary-text.js";
 import { storeStartingProfile } from "./starting-profile.js";
 
 export const fleshOutAnswer = (proposals: unknown) => ({ content: JSON.stringify({ proposals }), responseId: "r", finishReason: "stop", outputLimited: false, modelInstanceId: "m", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCost: null, rawMetadata: {} });
@@ -25,7 +26,8 @@ export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: strin
   await storeStartingProfile(pool, campaignId, { name: "Iven", profile: characterProfileSchema.parse({ story: { role: "Scout" } }) });
   await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
   const execute = vi.fn(async (_request: { systemPrompt: string; input: string }) => fleshOutAnswer([]));
-  const providers = { resolution: { resolveDirect: vi.fn(async (): Promise<unknown> => ({ status: "resolved", providerProfileId: randomUUID(), model: "m" })) }, execution: { text: vi.fn(async () => ({ execute, model: "m", contextWindowTokens: 100_000, maxOutputTokens: 4096 })) } };
+  const auxiliary: { current: AuxiliaryMock | null } = { current: null };
+  const providers = withAuxiliaryText({ resolution: { resolveDirect: vi.fn(async (): Promise<unknown> => ({ status: "resolved", providerProfileId: randomUUID(), model: "m" })) }, execution: { text: vi.fn(async () => ({ execute, model: "m", contextWindowTokens: 100_000, maxOutputTokens: 4096 })) } }, () => auxiliary.current);
   const config = { castEditingEnabled: true, castPresetsEnabled: true, castLifecycleEnabled: true, castDiscoveryEnabled: true, ...context } as const;
   const repository = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true, lifecycleEnabled: true, discoveryEnabled: true });
   const app = Fastify();
@@ -44,7 +46,7 @@ export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: strin
     return (await repository.fromWorld!(scope, { characterId: "ilya", expectedWorldVersionId: versionId, previewFingerprint: preview.previewFingerprint, expectedCastRevision: preview.castRevision, expectedBoundary: preview.boundary, idempotencyKey: randomUUID() })).character.id;
   }
   const preview = async (id: string, extra: Record<string, unknown> = {}) => app.inject({ method: "POST", url: `${base}/${id}/flesh-out-preview`, payload: { ...await fences(), ...extra } });
-  return { app, base, scope, boundary, campaignId, worldId, versionId, turnId, narration, evidence, execute, providers, repository, fences, write, people, mention, add, addFromWorld, preview,
+  return { app, base, scope, boundary, campaignId, worldId, versionId, turnId, narration, evidence, execute, auxiliary, providers, repository, fences, write, people, mention, add, addFromWorld, preview,
     events: async () => (await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM campaign_cast_events WHERE campaign_id=$1", [campaignId])).rows[0]!.count,
     detail: async (id: string) => (await app.inject({ url: `${base}/${id}` })).json(), signInAs(id: string) { owner = id; } };
 }

@@ -60,6 +60,15 @@ integration("New character for this scene", () => {
     expect(JSON.stringify(f.execute.mock.calls)).not.toMatch(/STAT-CANARY|\b41\b/);
   });
 
+  it("asks the Auxiliary model, and the story model once when that offers nobody new", async () => {
+    const f = await fixture(), asked: unknown[] = []; f.answer([{ name: corin.name, role: corin.role, concept: corin.personality }]);
+    const auxiliary = (seeds: unknown[]) => { f.auxiliary.current = { execute: async (request: unknown) => { asked.push(request); return { content: JSON.stringify({ seeds }), responseId: "r", finishReason: "stop", outputLimited: false }; } }; };
+    auxiliary([{ name: "Dana Reeve", role: "Someone", concept: "Quiet." }]);
+    expect((await f.suggest()).json().suggestions).toMatchObject([{ name: "Dana Reeve" }]); expect(f.execute).not.toHaveBeenCalled();
+    auxiliary([{ name: "Iven", role: "Someone", concept: "Quiet." }]);
+    expect((await f.suggest()).json().suggestions).toEqual([corin]); expect(asked).toHaveLength(2); expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+
   it("sends the location of the character the next turn follows", async () => {
     const f = await fixture({ castContextEnabled: true, storyMemoryCapability: "r3" }), mara = await f.add(); f.answer([]);
     await pool.query("UPDATE campaigns SET turn_control_style='flexible_scene' WHERE id=$1", [f.campaignId]);
