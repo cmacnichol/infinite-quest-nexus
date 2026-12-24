@@ -10,7 +10,8 @@ import { parseChoiceRepair, type ChoiceFields } from "./story-only-output.js";
 export const STORY_WITHOUT_FOLLOW_UPS = [
   "Split-turn output contract. This contract takes precedence over the required shape above.",
   "Another request writes the choices, the custom action suggestion and the illustration prompt after this turn.",
-  "Leave out the keys choices, custom_action_suggestion and image_prompt. Return every other key of the required shape, exactly as the output contract describes it."
+  "Leave out the keys choices, custom_action_suggestion and image_prompt. Return every other key of the required shape, exactly as the output contract describes it.",
+  "superseded_facts is always []. When this turn changes or corrects a fact, report it only in canonical_fact_updates."
 ].join("\n");
 
 /** Adds the contract as the last key of a story request. All bytes before it stay the same, because a provider reuses a prompt only up to the first changed byte. */

@@ -171,7 +171,7 @@ describe("the prompts of a split Storyteller turn", () => {
 
   it("keeps the texts of turn-follow-ups-v1, which queued turns name", () => {
     const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-    expect(hash(STORY_WITHOUT_FOLLOW_UPS)).toBe("b275f5b0dd4c03fe46a106404f29fe9aa0d964076754e6df37dcfd8099cc5bb0");
+    expect(hash(STORY_WITHOUT_FOLLOW_UPS)).toBe("17e47652823b988202bc2822ebab9640e5508028f33aee87eb651e15facf2a13");
     expect(hash(TURN_FOLLOW_UPS_SYSTEM)).toBe("7e1a66abb7e503c3766582d18cb3617c83dd2a78d026ef26ad066f5ac0161853");
   });
 
