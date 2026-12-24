@@ -11,6 +11,7 @@ import {
   illustrationDescribedPeople,
   illustrationSceneWithoutLooks,
   illustrationStartingPerson,
+  leaderWord,
   resolveIllustrationScene,
   selectIllustrationCast
 } from "../../packages/domain/src/illustration-cast.js";
@@ -48,13 +49,13 @@ describe("the people an illustration may show", () => {
     const { cast } = resolveIllustrationScene(selectIllustrationCast(people, passage, "Ilse waves from the quay."), { prompt: "[C2] steadies a boat while [C1] lifts a lantern.",
       characters: [{ id: "C2", look: "an old man with a white beard" }, { id: "C1", look: "a tall woman with a black braid" }] });
     const described = illustrationDescribedPeople(cast);
-    expect(described).toEqual([{ characterId: tomas.id, look: "an old man with a white beard" }, { characterId: mara.id, look: "a tall woman with a black braid" }]);
+    expect(described).toEqual([{ characterId: tomas.id, look: "an old man with a white beard" }, { characterId: mara.id, look: "a tall woman with a black braid, early thirties, scar through the left eyebrow" }]);
     expect(illustrationDescribedPeopleSchema.parse(described)).toEqual(described);
 
     const again = describedIllustrationCast(people, [...described, { characterId: crypto.randomUUID(), look: "a stranger" }, { characterId: tomas.id, look: "an old man" }]);
     expect(illustrationCastSchema.parse(again)).toEqual(again);
     expect(again.members.map(({ name, aliases, leads, look }) => [name, aliases, leads, look])).toEqual([
-      ["Old Tomas", ["the ferryman"], false, "an old man"], ["Mara Venn", ["Mara"], true, "a tall woman with a black braid"]]);
+      ["Old Tomas", ["the ferryman"], false, "an old man"], ["Mara Venn", ["Mara"], true, "a tall woman with a black braid, early thirties, scar through the left eyebrow"]]);
     expect(again.visible).toEqual(again.members.map(({ id, look }) => ({ id, look })));
 
     // A Starting Character can be without a cast row. Nobody else is.
@@ -110,7 +111,7 @@ describe("the people an illustration may show", () => {
   it("describes what is worn now in place of the usual clothing", () => {
     const text = illustrationCastList(selectIllustrationCast(people, passage, "Ilse waves."));
     expect(text.split("\n")).toEqual([
-      "[C1] Mara Venn, also called Mara. Leads this turn. Pronouns: she/her. Age: early thirties; build: tall and lean; hair: black braid; wears now: a borrowed grey cloak; marks: scar through the left eyebrow.",
+      "[C1] Mara Venn, also called Mara. Leads this turn: \"you\" or \"I\" in the passage. Pronouns: she/her. Age: early thirties; build: tall and lean; hair: black braid; wears now: a borrowed grey cloak; marks: scar through the left eyebrow.",
       "[C2] Old Tomas, also called the ferryman. Age: about seventy; hair: white beard; details: Stooped, with rope-burned hands.",
       "[C3] Ilse. Not clearly named in this passage, but may be there. No recorded look; use only what the passage says."
     ]);
@@ -148,14 +149,14 @@ describe("the people an illustration may show", () => {
 
 describe("a scene written with cast ids", () => {
   const cast = selectIllustrationCast(people, passage, "Ilse waves.");
-  const looks = { mara: "a tall lean woman in her thirties, black braid, grey cloak", tomas: "a stooped man of seventy, white beard" };
+  const looks = { mara: "a tall lean woman in her thirties, black braid, scarred eyebrow, grey cloak", tomas: "a stooped man of seventy, white beard" };
 
   it("writes in each look once and records who is visible", () => {
     const { scene, cast: resolved } = resolveIllustrationScene(cast, {
       prompt: "Medium shot, two people. [C1] lifts a brass lantern beside [C2]. [C1] looks away.",
       characters: [{ id: "C1", look: looks.mara }, { id: "[C2]", look: `${looks.tomas}.` }]
     });
-    expect(scene).toBe("Medium shot, two people. A tall lean woman in her thirties, black braid, grey cloak, lifts a brass lantern beside a stooped man of seventy, white beard. The same person looks away.");
+    expect(scene).toBe("Medium shot, two people. A tall lean woman in her thirties, black braid, scarred eyebrow, grey cloak, lifts a brass lantern beside a stooped man of seventy, white beard. The same woman looks away.");
     expect(resolved).toEqual({ ...cast, visible: [{ id: "C1", look: looks.mara }, { id: "C2", look: looks.tomas }] });
     expect(illustrationSceneWithoutLooks(scene, resolved)).not.toMatch(/braid|beard/u);
   });
@@ -165,14 +166,14 @@ describe("a scene written with cast ids", () => {
     ["round brackets", "(C1) and (C2) stand on the quay."],
     ["no brackets", "C1 and C2 stand on the quay."]
   ])("reads ids written with %s", (_case, prompt) => {
-    const cast = selectIllustrationCast(people, passage, "");
+    const cast = selectIllustrationCast([illustrationCastPerson(ilse, null, true), illustrationCastPerson(character("Old Tomas"), null, false)], passage, "");
     const { scene, cast: seen } = resolveIllustrationScene(cast, { prompt, characters: [{ id: "C1", look: "a tall woman" }, { id: "C2", look: "an old man" }] });
     expect(scene.replace(/[()]/gu, "")).toBe("A tall woman and an old man stand on the quay.");
     expect(seen.visible?.map((entry) => entry.id)).toEqual(["C1", "C2"]);
   });
 
   it("leaves text alone that only looks like an id", () => {
-    const { scene } = resolveIllustrationScene(selectIllustrationCast(people, passage, ""), { prompt: "[C1] stands at gate C9 (C7).", characters: [{ id: "C1", look: "a tall woman" }] });
+    const { scene } = resolveIllustrationScene(selectIllustrationCast([illustrationCastPerson(ilse, null, true)], passage, ""), { prompt: "[C1] stands at gate C9 (C7).", characters: [{ id: "C1", look: "a tall woman" }] });
     expect(scene).toBe("A tall woman stands at gate C9 (C7).");
   });
 
@@ -193,17 +194,17 @@ describe("a scene written with cast ids", () => {
   it("replaces a name the answer used after all, and adds someone it left out of the text", () => {
     const characters = [{ id: "C1", look: looks.mara }, { id: "C2", look: looks.tomas }];
     expect(resolveIllustrationScene(cast, { prompt: "Mara Venn lifts a lantern on a boat.", characters }).scene)
-      .toBe(`A tall lean woman in her thirties, black braid, grey cloak, lifts a lantern on a boat.\n\nAlso in the scene: ${looks.tomas}.`);
+      .toBe(`A tall lean woman in her thirties, black braid, scarred eyebrow, grey cloak, lifts a lantern on a boat.\n\nAlso in the scene: ${looks.tomas}.`);
   });
 
   it("keeps a possessive readable", () => {
     expect(resolveIllustrationScene(cast, { prompt: "Close-up of [C1]'s hand.", characters: [{ id: "C1", look: looks.mara }] }).scene)
-      .toBe(`Close-up of a person (${looks.mara})'s hand.`);
+      .toBe(`Close-up of a woman (${looks.mara})'s hand.`);
   });
 
   it("assumes the leader and the named people when an answer does not say who is visible", () => {
     const { scene, cast: resolved } = resolveIllustrationScene(cast, { prompt: "Lantern, boat, Old Tomas at the oars" });
-    expect(scene).toMatch(/^Lantern, boat, Old Tomas at the oars\n\nPeople in the picture:\nMara Venn: age: early thirties;.*\nOld Tomas: age: about seventy;/u);
+    expect(scene).toMatch(/^Lantern, boat, Old Tomas at the oars\n\nPeople in the picture:\nMara Venn: woman; age: early thirties;.*\nOld Tomas: age: about seventy;/u);
     expect(resolved.visible!.map((entry) => entry.id)).toEqual(["C1", "C2"]);
     // An id already says who is there.
     expect(resolveIllustrationScene(cast, { prompt: "[C2] rows alone" }).cast.visible!.map((entry) => entry.id)).toEqual(["C2"]);
@@ -224,6 +225,97 @@ describe("a scene written with cast ids", () => {
     expect(direct.people.split("\n").map((line) => line.split(": ")[0])).toEqual(['Mara Venn ("you" in the passage)', "Old Tomas"]);
     expect(direct.cast.visible!.map((entry) => entry.id)).toEqual(["C1", "C2"]);
     expect(directIllustrationCast(selectIllustrationCast([illustrationCastPerson(ilse, null, true)], "She rows.", ""), "She rows.").people).toBe("");
+  });
+});
+
+describe("how a prompt calls the people", () => {
+  const appearance = { apparentAge: "18-year-old", genderPresentation: "Boy, androgynous", build: "wiry", hair: "dark red braid", eyes: "Pale grey", clothing: "a blue coat" };
+  const corin = character("Corin Hale", { campaignProfile: profile({ appearance }) });
+  const led = (person: CastCharacter, ...others: CastCharacter[]) =>
+    selectIllustrationCast([illustrationCastPerson(person, null, true), ...others.map((other) => illustrationCastPerson(other, null, false))], "You wait.", others.map((other) => other.name).join(" and "));
+  const scene = (person: CastCharacter, look: string, prompt = "[C1] waits.") => resolveIllustrationScene(led(person), { prompt, characters: [{ id: "C1", look }] }).scene;
+  const known = (value: Record<string, string>, pronouns = "") => character("Robin", { campaignProfile: profile({ identity: { pronouns }, appearance: value }) });
+
+  it.each([
+    ["18-year-old with a blue coat", "An 18-year-old boy with a blue coat, androgynous, wiry, dark red braid, pale grey eyes, waits."],
+    ["18-year-old boy, wiry, red braid, grey eyes", "An 18-year-old boy, wiry, red braid, grey eyes, androgynous, waits."],
+    ["a wiry teenager with a red braid and grey eyes", "A wiry teenage boy with a red braid and grey eyes, androgynous, waits."],
+    ["an androgynous 18-year-old figure, slim, short hair, eyes closed", "An androgynous 18-year-old boy, slim, short hair, eyes closed, waits."]
+  ])("adds the recorded gender and lasting features that %j leaves out", (look, expected) => {
+    expect(scene(corin, look)).toBe(expected);
+  });
+
+  it("keeps what the passage changed, and never adds clothes", () => {
+    const text = scene(corin, "a slim androgynous 18-year-old boy, hair cropped and bleached, one eye swollen shut, a borrowed uniform");
+    expect(text).toBe("A slim androgynous 18-year-old boy, hair cropped and bleached, one eye swollen shut, a borrowed uniform, waits.");
+    expect(scene(corin, "a boy")).not.toContain("coat");
+  });
+
+  it.each([
+    [{ genderPresentation: "male", apparentAge: "12" }, "", "boy"], [{ genderPresentation: "feminine", apparentAge: "about forty" }, "", "woman"],
+    [{ hair: "red" }, "he/him", "man"], [{ apparentAge: "early teens" }, "she/her", "girl"], [{ ancestryOrSpecies: "elf" }, "she/her", "female elf"],
+    [{ genderPresentation: "non-binary woman-born" }, "she/her", "person"], [{ genderPresentation: "androgynous" }, "he/him", "man"], [{ genderPresentation: "androgynous" }, "", "person"], [{ hair: "red" }, "they/them", "person"], [{ hair: "red" }, "", "person"]
+  ])("calls someone with %j and the pronouns %j a %s", (value, pronouns, word) => {
+    expect(resolveIllustrationScene(led(known(value, pronouns)), { prompt: "[C1] waits. [C1] sighs." }).scene).toMatch(new RegExp(`^A ${word} \\(.*\\) waits\\. The same ${word} sighs\\.$`, "u"));
+  });
+
+  it("says the gender of someone whose look is not recorded", () => {
+    expect(resolveIllustrationScene(led(known({}, "she/her")), { prompt: "[C1] waits." }).scene).toBe("A woman waits.");
+    expect(directIllustrationCast(led(known({ hair: "red" }, "she/her")), "You wait.").people).toBe('Robin ("you" in the passage): woman; hair: red.');
+  });
+
+  it.each([
+    ["You are pressed against a wall. Rain falls on your hood.", "A boy in a hood is pressed against a wall. Rain falls on the same boy's hood."],
+    ["I'm at the door, and Tomas waves to me.", "A boy in a hood is at the door, and an old man waves to the same boy."],
+    ["Close-up of [C1]. Snow lies on my sleeve.", "Close-up of a boy in a hood. Snow lies on the same boy's sleeve."],
+    ['A sign reads "You are here" above [C1].', 'A sign reads "You are here" above a boy in a hood.'],
+    ["A portrait of King Henry I hangs behind [C1].", "A portrait of King Henry I hangs behind a boy in a hood."]
+  ])("puts the leader where a scene says %j", (prompt, expected) => {
+    const cast = led(character("Corin Hale"), character("Tomas"));
+    expect(resolveIllustrationScene(cast, { prompt, characters: [{ id: "C1", look: "a boy in a hood" }, ...prompt.includes("Tomas") ? [{ id: "C2", look: "an old man" }] : []] }).scene).toBe(expected);
+  });
+
+  it("takes a scene that leaves the leader out for a look through their eyes", () => {
+    const { scene: text, cast } = resolveIllustrationScene(led(corin, character("Tomas")), { prompt: "Close-up. [C2] smiles at you.", characters: [{ id: "C2", look: "an old man" }] });
+    expect(text).toBe("Close-up. An old man smiles at the viewer.");
+    expect(cast.visible!.map((entry) => entry.id)).toEqual(["C2"]);
+  });
+
+  it("hears who leads a passage in the first person, but not from what somebody says", () => {
+    expect(["You wait.", "I wait by my door.", "“You there!” Tomas calls.", 'Tomas says, "I am late."', "Tomas waits."].map(leaderWord)).toEqual(["you", "I", null, null, null]);
+    expect(directIllustrationCast(led(corin), "I wait by the door.").people).toMatch(/^Corin Hale \("I" in the passage\): age/u);
+  });
+});
+
+describe("someone whom the passage calls by a part of the name", () => {
+  const marian = character("Marian Wells", { campaignProfile: profile({ appearance: { hair: "grey curls" } }) });
+  const read = (text: string, ...others: CastCharacter[]) => {
+    const cast = selectIllustrationCast([people[0]!, ...[marian, ...others].map((person) => illustrationCastPerson(person, null, false))], text, "");
+    return cast.members.filter((member) => !member.leads).map(({ name, named }) => [name, named]);
+  };
+
+  it("is in the cast and is drawn", () => {
+    const text = "Marian places a hand on your shoulder.";
+    expect(read(text)).toEqual([["Marian Wells", true]]);
+    expect(directIllustrationCast(selectIllustrationCast([people[0]!, illustrationCastPerson(marian, null, false)], text, ""), text).people).toContain("Marian Wells: hair: grey curls");
+  });
+
+  it("is still known by the part after the story gave the full name", () => {
+    const cast = selectIllustrationCast([people[0]!, illustrationCastPerson(marian, null, false)], "Marian steps forward.", "This is Marian Wells, the harbour master.");
+    expect(cast.members[1]).toMatchObject({ name: "Marian Wells", aliases: ["Marian"], named: true });
+    expect(illustrationCastList(cast)).not.toContain("Not clearly named");
+    expect(read("Marian Wells waves. Marian smiles.")).toEqual([["Marian Wells", true]]);
+  });
+
+  it("is not guessed when the part can mean somebody else", () => {
+    expect(read("Marian waves.", character("Marian Reed"))).toEqual([]);
+    expect(read("You wait on Marian Avenue.")).toEqual([]);
+    expect(selectIllustrationCast([people[0]!, illustrationCastPerson(marian, null, false)], "Marian waves.", "Marian Wells Stone and Marian Wells nod.").members[1]).toMatchObject({ aliases: [] });
+  });
+
+  it("can be the leader, whom only the text model names", () => {
+    const cast = selectIllustrationCast([illustrationCastPerson(character("Corin Hale"), null, true)], "You wait.", "");
+    expect(resolveIllustrationScene(cast, { prompt: "Corin waits.", characters: [{ id: "C1", look: "a boy in a hood" }] }).scene).toBe("A boy in a hood waits.");
   });
 });
 

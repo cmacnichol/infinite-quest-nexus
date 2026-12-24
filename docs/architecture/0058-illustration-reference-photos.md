@@ -18,7 +18,7 @@ Not every model does. A model that ignores the pictures would get a prompt about
 
 **Each photo is made small and loses its metadata.** The worker reads the original from the asset storage, turns it upright, reduces it to at most 1,024 pixels on a side and encodes it again as JPEG. Nothing is stored.
 
-**The prompt says who is who, and what to take from the photos.** The look of a person becomes "the person in image 1, a lean woman". A closing text asks for the face, hair, skin tone and build of the images, and for clothing, pose, expression, light and background from the description. Everything is drawn in the art style of the prompt. This wording is added when the request is sent, on top of the limit of 3,400 characters.
+**The prompt says who is who, and what to take from the photos.** The look of a person becomes "the person in image 1, a lean woman". A recorded list keeps the word in front of it: "the boy in image 1 (hair: black)". A closing text asks for the face, hair, skin tone and build of the images, and for clothing, pose, expression, light and background from the description. Everything is drawn in the art style of the prompt. This wording is added when the request is sent, on top of the limit of 3,400 characters.
 
 **Support is known, listed, or found by trying.**
 
