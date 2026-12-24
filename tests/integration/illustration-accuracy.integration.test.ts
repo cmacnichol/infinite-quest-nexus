@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IllustrationPromptRefinementPort, IllustrationWorkerPorts } from "../../packages/application/src/index.js";
@@ -18,10 +20,12 @@ import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool 
 import { segmentIllustrationText } from "../../packages/domain/src/illustrations.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 import { logger } from "../../packages/logger/src/index.js";
+import { createProviderNetworkPolicy } from "../../packages/security/src/provider-network-policy.js";
 import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
+import { createProviderTransport } from "../../packages/story-engine/src/provider-transport.js";
 import { UnusableIllustrationPromptError } from "../../services/runtime/src/illustration-platform-adapter.js";
 import { createIllustrationRepositoryFactories } from "../../services/runtime/src/illustration-repository-bindings.js";
-import { createIllustrationWorkerPorts } from "../../services/runtime/src/illustration-composition.js";
+import { createApiIllustrationApplication as composeApiIllustration, createIllustrationWorkerPorts } from "../../services/runtime/src/illustration-composition.js";
 import { enqueueIllustration, retryImageJob, runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { runIllustrationResolutionJob } from "../../services/runtime/src/illustration-resolution-job-adapter.js";
 import {
@@ -31,14 +35,17 @@ import {
   generateTurnIllustrationSegments,
   loadConfig,
   orphanProvisionalSet,
+  prepareCampaignIllustrationTextExecution,
   promoteProvisionalSet,
   regenerateSegmentIllustration,
   runIllustrationPromptJob
 } from "../../services/runtime/src/illustration-segment-job-adapter.js";
+import { createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
 import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
 import { createApiIllustrationApplication } from "../helpers/runtime-application-fixtures.js";
 import { storeStartingProfile } from "../helpers/starting-profile.js";
+import { serveModelList } from "./provider-transport-test-helper.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -839,6 +846,144 @@ integration("illustration accuracy", () => {
       // Nobody else can write it: the text that needs no model.
       await pool.query("UPDATE provider_profiles SET enabled=false,is_default=false WHERE provider_role='text'");
       await expect(describePicture({ "auxiliary-writer": refused })).resolves.toMatchObject({ prompt: expect.stringContaining("The ferry groaned") });
+    });
+
+    describe("while native text plans are on", () => {
+      type StructuredOutput = "legacy" | "auto" | "required";
+      const unavailable = { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" };
+      const transport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: ["127.0.0.0/8"] }), fetcher: (input, init) => globalThis.fetch(input, init) });
+      let server: Server, baseUrl = "";
+      /** What reached the provider. `down` names the models that answer with an error. */
+      let sent: { model: string; response_format?: { type?: string } }[] = [], down: string[] = [];
+      beforeAll(async () => {
+        server = createServer((request, response) => {
+          if (serveModelList(request, response, "story-writer")) return;
+          let body = "";
+          request.on("data", (chunk) => { body += chunk; });
+          request.on("end", () => {
+            const received = JSON.parse(body); sent.push(received);
+            const answer = down.includes(received.model) ? { error: { message: "down" } }
+              : { id: crypto.randomUUID(), choices: [{ message: { role: "assistant", content: JSON.stringify({ prompt: `A lantern bridge by ${received.model}` }) }, finish_reason: "stop" }] };
+            response.writeHead("error" in answer ? 400 : 200, { "content-type": "application/json" }); response.end(JSON.stringify(answer));
+          });
+        });
+        await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+        baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+      });
+      beforeEach(() => { sent = []; down = []; });
+      // The worker takes the oldest prompt, whoever queued it.
+      afterEach(async () => { await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE status IN ('queued','refining','recoverable')"); });
+      afterAll(async () => { await transport.close(); await new Promise<void>((done) => server.close(() => done())); });
+
+      const native = () => createWorkerProviderApplicationComposition(pool, { credentialSecret, transport, nativeTextExecutionPlanAdmission: true }).illustration;
+      const writer = (providerRole: "text" | "auxiliary", defaultModel: string, textResponseFormatPolicy: StructuredOutput) => createProvider(pool, { name: `${defaultModel} ${crypto.randomUUID()}`, providerType: "openai_compatible", providerRole,
+        baseUrl, defaultModel, contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, isDefault: true, configuration: { textResponseFormatPolicy } }, credentialSecret);
+      const choose = (id: string, policy: StructuredOutput) => pool.query("UPDATE provider_profiles SET configuration=configuration || jsonb_build_object('textResponseFormatPolicy',$2::text) WHERE id=$1", [id, policy]);
+      const work = () => { const ports = createIllustrationWorkerPorts(pool, native()); return runIllustrationPromptJob(pool, "native-worker", 30, ports.promptRefinement, ports.costs, native()); };
+      const stopped = () => warned.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => /unavailable$/u.test(String(entry.event)));
+      const jobs = async (campaignId: string) => (await pool.query(`SELECT jobs.status, jobs.generation_job_id, jobs.provider_profile_id, jobs.requested_model, jobs.text_execution_snapshot, jobs.auxiliary_provider_profile_id,
+        jobs.auxiliary_requested_model, jobs.auxiliary_text_execution_snapshot, jobs.prompt_model_role FROM illustration_prompt_jobs jobs WHERE jobs.campaign_id=$1 AND jobs.status<>'cancelled' ORDER BY jobs.created_at`, [campaignId])).rows;
+      const passages = async (campaignId: string) => (await pool.query(`SELECT segments.prompt_source, segments.resolved_prompt, segments.direct_prompt, segments.generation_job_id FROM turn_illustration_segments segments
+        JOIN turn_illustration_sets sets ON sets.id=segments.illustration_set_id WHERE segments.campaign_id=$1 AND sets.is_active ORDER BY segments.ordinal`, [campaignId])).rows;
+
+      /** A campaign whose running turn has one passage for a picture. `auxiliary` is the setting of the Auxiliary model, when there is one. */
+      async function streamed(output: StructuredOutput, auxiliaryOutput?: StructuredOutput) {
+        await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE status IN ('queued','refining','recoverable')");
+        const { campaignId } = await campaign({ segmentPromptMode: "ai_refined" });
+        const story = await writer("text", "story-writer", output), auxiliary = auxiliaryOutput ? await writer("auxiliary", "auxiliary-writer", auxiliaryOutput) : null;
+        const generation = await streamingGeneration(campaignId), setId = (await createProvisionalSet(pool, ownerUserId, campaignId, generation.id))!;
+        await createProvisionalSegment(pool, ownerUserId, campaignId, generation.id, setId, segmentIllustrationText(acceptedNarration, 100)[0]!, await loadConfig(pool, ownerUserId, campaignId), native());
+        return { campaignId, story, auxiliary, generationId: generation.id, setId };
+      }
+
+      it.each(["legacy", "auto"] as const)("queues and sends plain JSON for both models with %s, whatever the profiles say later", async (output) => {
+        const { campaignId, story, auxiliary, generationId } = await streamed(output, output);
+        const frozen = { generation_job_id: generationId, provider_profile_id: story.id, requested_model: "story-writer", text_execution_snapshot: null,
+          auxiliary_provider_profile_id: auxiliary!.id, auxiliary_requested_model: "auxiliary-writer", auxiliary_text_execution_snapshot: null };
+        expect(await jobs(campaignId)).toEqual([{ ...frozen, status: "queued", prompt_model_role: "auxiliary" }]);
+        // A retry asks the models that were chosen when the prompt was queued, in the same form.
+        await choose(story.id, "required"); await choose(auxiliary!.id, "required"); await writer("text", "later-story-writer", "required");
+        down = ["auxiliary-writer"];
+        await expect(work()).resolves.toBe(true);
+        expect(await jobs(campaignId)).toEqual([{ ...frozen, status: "recoverable", prompt_model_role: "story" }]);
+        await expect(work()).resolves.toBe(true);
+        expect(await jobs(campaignId)).toEqual([{ ...frozen, status: "completed", prompt_model_role: "story" }]);
+        expect(sent.at(-1)).toMatchObject({ model: "story-writer", response_format: { type: "json_object" } });
+        expect(new Set(sent.map(({ model }) => model))).toEqual(new Set(["auxiliary-writer", "story-writer"]));
+        expect(JSON.stringify(sent)).not.toContain("json_schema");
+        expect(await passages(campaignId)).toEqual([expect.objectContaining({ prompt_source: "ai_refined", resolved_prompt: expect.stringContaining("A lantern bridge by story-writer") })]);
+        expect(stopped()).toEqual([]);
+      });
+
+      it("uses the passage itself for an unverified model that needs a schema, and the log says why", async () => {
+        const { campaignId, story } = await streamed("required");
+        expect(await jobs(campaignId)).toEqual([]);
+        const [passage, ...others] = await passages(campaignId);
+        expect(others).toEqual([]); expect(passage).toMatchObject({ prompt_source: "ai_fallback", resolved_prompt: passage.direct_prompt });
+        expect(stopped()).toEqual([{ event: "illustration_text_route_unavailable", task: "illustration_prompt", reason: "schema_not_verified", campaignId, providerProfileId: story.id }]);
+        expect(sent).toEqual([]);
+      });
+
+      it("decides for each of the two models by its own profile", async () => {
+        const strictAuxiliary = await streamed("legacy", "required");
+        expect(await jobs(strictAuxiliary.campaignId)).toEqual([expect.objectContaining({ provider_profile_id: strictAuxiliary.story.id, text_execution_snapshot: null, auxiliary_provider_profile_id: null, prompt_model_role: null })]);
+        expect(stopped()).toEqual([{ event: "auxiliary_model_unavailable", task: "illustration_prompt", reason: "schema_not_verified", campaignId: strictAuxiliary.campaignId }]);
+
+        const strictStory = await streamed("required", "legacy");
+        // This is also how a version before this rule saved a prompt for a "Legacy JSON" profile. Such a prompt stays as it was queued.
+        expect(await jobs(strictStory.campaignId)).toEqual([expect.objectContaining({ provider_profile_id: null, text_execution_snapshot: unavailable, auxiliary_text_execution_snapshot: null, prompt_model_role: "auxiliary" })]);
+        await choose(strictStory.story.id, "legacy");
+        down = ["auxiliary-writer"];
+        await work(); await work();
+        expect(new Set(sent.map(({ model }) => model))).toEqual(new Set(["auxiliary-writer"]));
+        expect(await jobs(strictStory.campaignId)).toEqual([expect.objectContaining({ status: "fallback" })]);
+      });
+
+      it("gives every passage of a turn the choice that the turn froze", async () => {
+        const { campaignId, story, setId, generationId } = await streamed("legacy");
+        const choice = (await prepareCampaignIllustrationTextExecution(pool, ownerUserId, campaignId, native())).textExecutionSnapshot;
+        expect(choice).toEqual({ version: 3, state: "plain_json", providerProfileId: story.id, model: "story-writer" });
+        const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, `${acceptedNarration} ${"The lamps along the pier went out one by one. ".repeat(40)}`])).rows[0]!;
+        await choose(story.id, "required"); await writer("text", "later-story-writer", "required");
+        await pool.query("UPDATE generation_jobs SET status='completed',result_turn_id=$2,expected_turn_number=2,streaming_segments_state=$3 WHERE id=$1", [generationId, turn.id,
+          JSON.stringify({ provisionalSetId: setId, provisionalIllustrationReconciliation: "pending", illustrationPlainText: choice, illustrationAuxiliaryText: null })]);
+        expect(await reconcileNextAcceptedStreamingIllustration(pool, composeApiIllustration(pool, native()).generation)).toBe(true);
+        const queuedJobs = await jobs(campaignId);
+        expect(queuedJobs.length).toBeGreaterThan(1);
+        expect(queuedJobs).toEqual(queuedJobs.map(() => expect.objectContaining({ generation_job_id: generationId, provider_profile_id: story.id, requested_model: "story-writer", text_execution_snapshot: null })));
+        expect(stopped()).toEqual([]);
+      });
+
+      it("makes the pictures again by the present setting for a turn that was accepted without a route", async () => {
+        const { campaignId, story, generationId } = await streamed("required");
+        const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!;
+        await pool.query("UPDATE generation_jobs SET status='completed',result_turn_id=$2,expected_turn_number=2,streaming_segments_state=$3 WHERE id=$1",
+          [generationId, turn.id, JSON.stringify({ illustrationTextExecutionSnapshot: unavailable })]);
+        await generateTurnIllustrationSegments(pool, turn.id, { mode: "rebuild" }, native());
+        expect(await jobs(campaignId)).toEqual([]);
+        await choose(story.id, "legacy");
+        await generateTurnIllustrationSegments(pool, turn.id, { mode: "rebuild" }, native());
+        const rebuilt = await jobs(campaignId);
+        // The generation keeps its evidence, which its own prompt jobs would have to copy.
+        expect(rebuilt).toEqual([expect.objectContaining({ generation_job_id: null, provider_profile_id: story.id, requested_model: "story-writer", text_execution_snapshot: null })]);
+        await expect(work()).resolves.toBe(true);
+        expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "completed" })]);
+        const current = (await pool.query("SELECT DISTINCT sets.generation_job_id, segments.prompt_source FROM turn_illustration_sets sets JOIN turn_illustration_segments segments ON segments.illustration_set_id=sets.id WHERE sets.turn_id=$1 AND sets.is_active", [turn.id])).rows;
+        expect(current).toEqual([{ generation_job_id: generationId, prompt_source: "ai_refined" }]);
+      });
+
+      it("writes a new description for the player as plain JSON", async () => {
+        const { campaignId, setId } = await streamed("legacy", "auto");
+        const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!;
+        await pool.query("UPDATE turn_illustration_sets SET turn_id=$2,status='generating' WHERE id=$1", [setId, turn.id]);
+        const passageId = (await pool.query<{ id: string }>("UPDATE turn_illustration_segments SET turn_id=$2 WHERE illustration_set_id=$1 RETURNING id", [setId, turn.id])).rows[0]!.id;
+        const ports = createIllustrationWorkerPorts(pool, native());
+        for (const [failing, author] of [[[], "auxiliary-writer"], [["auxiliary-writer"], "story-writer"]] as const) {
+          down = [...failing];
+          await expect(describeSegmentIllustration(pool, passageId, native(), ports.promptRefinement, ports.costs)).resolves.toMatchObject({ prompt: expect.stringContaining(`A lantern bridge by ${author}`) });
+          expect(sent.at(-1)).toMatchObject({ model: author, response_format: { type: "json_object" } });
+        }
+      });
     });
   });
 

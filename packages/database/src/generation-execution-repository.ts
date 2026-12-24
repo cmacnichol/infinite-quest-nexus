@@ -1125,7 +1125,10 @@ function factFormatRepairApplicationsMatchExecutionJob(
 
 export type GenerationStreamingState = Record<string, unknown> & {
   provisionalSetId?: string | null;
+  /** The route of the story model for the picture prompts of this turn. Its prompt jobs have to copy it. */
   illustrationTextExecutionSnapshot?: unknown;
+  /** In place of that route: the profile and the model that write the picture prompts of this turn as plain JSON. */
+  illustrationPlainText?: unknown;
   /** The Auxiliary model for the picture prompts of this turn, frozen with the story model. Null: it has none. Absent: not chosen yet. */
   illustrationAuxiliaryText?: unknown;
 };
@@ -1310,11 +1313,11 @@ export async function reconcileNextAcceptedStreamingIllustration(
     const config = await illustration.loadStreamingIllustrationConfig(client, {
       ownerUserId: job.owner_user_id, campaignId: job.campaign_id
     });
+    const textExecutionSnapshot = job.streaming_segments_state.illustrationTextExecutionSnapshot ?? job.streaming_segments_state.illustrationPlainText;
     await illustration.promoteProvisionalSet(client, {
       ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, turnId: job.result_turn_id
     }, { finalNarration: job.narration, config,
-      ...(job.streaming_segments_state.illustrationTextExecutionSnapshot
-        ? { textExecutionSnapshot: job.streaming_segments_state.illustrationTextExecutionSnapshot } : {}),
+      ...(textExecutionSnapshot ? { textExecutionSnapshot } : {}),
       ...(job.streaming_segments_state.illustrationAuxiliaryText ? { auxiliaryText: job.streaming_segments_state.illustrationAuxiliaryText } : {}) });
     await client.query(
       `UPDATE generation_jobs

@@ -78,18 +78,21 @@ job's frozen response selection.
 | Require verified schema | Stops a new job before dispatch unless the server has current verification for the selected model and operation. |
 
 The policy also applies to the work outside turns: worlds and characters, cast
-suggestions, **Organize with AI**, **Flesh out**, scene character suggestions and
-stories imported as worlds. **Legacy JSON** always sends plain JSON there. **Use
-schema when verified** sends plain JSON if one of the operations that the task needs
-has no current verification. **Require verified schema** stops the task before
+suggestions, **Organize with AI**, **Flesh out**, scene character suggestions, stories
+imported as worlds and picture prompts. **Legacy JSON** always sends plain JSON there.
+**Use schema when verified** sends plain JSON if one of the operations that the task
+needs has no current verification. **Require verified schema** stops the task before
 anything is sent, and the page names this setting. **Flesh out** and scene character
 suggestions also log the reason `schema_not_verified`. A Manifest profile without a
 saved policy counts as **Legacy JSON**.
 
-Two kinds of work differ. A queued world, character or story import shows no message
-with **Require verified schema**: it waits until you change the setting, verify the
-model or cancel the job. Picture prompts always need a verified model or a preset
-while native text execution is on; otherwise the passage itself is the prompt.
+Two kinds of work show no message with **Require verified schema**. A queued world,
+character or story import waits until you change the setting, verify the model or
+cancel the job. A picture is still made: if no Auxiliary model writes the prompt, the
+passage itself is the prompt. The log then has `illustration_text_route_unavailable`
+with the reason `schema_not_verified`. A picture prompt keeps the choice that it was
+queued with, and all pictures of one turn have the same choice. A new setting counts
+from the next turn on, and when you make the pictures of a turn again.
 
 The provider editor shows a server-owned advisory summary for the selected model:
 **verified**, **advertised**, **unsupported**, or **unknown**. An advertised
