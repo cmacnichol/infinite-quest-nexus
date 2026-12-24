@@ -1833,6 +1833,7 @@ function assertRoundThreeArchiveRelationships(
     refinementPrompt: "Preserve the fiction-only release aesthetic.",
     artStyle: "Release woodcut print",
     negativePrompt: "text, release frame",
+    referencePhotos: true,
     createdAt: representativeTimestamp,
     updatedAt: representativeTimestamp,
   });
