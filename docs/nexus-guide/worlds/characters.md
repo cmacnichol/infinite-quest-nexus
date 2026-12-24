@@ -35,6 +35,8 @@ When an effective default text model is configured:
 
 The model fills in every identity, story and appearance field. What you write comes first, and it makes up a fitting detail for everything else, so check those details in the review. To leave something open, say so in the prompt. If the first answer leaves fields empty, Infinite Quest asks the model once more for them. The same applies to supporting characters and to **Refine**.
 
+If you have a default [Auxiliary model](../providers/auxiliary.md), it writes the character. If it fails, or still leaves fields empty after the second request, the default text model writes the character from the start.
+
 Generation never persists the candidate automatically. Unsaved premise and canon editor values may guide the candidate as bounded generation-only context. If either is empty, Nexus shows **World context is incomplete** and requires **Go back** or **Generate anyway**. If generation cannot be validated, your prompt and candidate fields remain available to review and retry; validated failures identify the affected stage or field and include a correlation ID. If the text provider is unavailable, use **Provider Setup** to open `/nexus/#providers` before retrying.
 
 
@@ -54,6 +56,7 @@ An import keeps every fact from its file, but often puts them all in one or two 
 - The name, statistics and trackers from the import do not change. If the import has no statistics or trackers, the model suggests some.
 - The imported text stays with the character as **Retained guidance**.
 - If the first answer leaves fields empty, Infinite Quest asks the model once more for them.
+- Your default [Auxiliary model](../providers/auxiliary.md) does this too, and the default text model takes over if it cannot complete the character.
 
 To give your own instructions instead, select **AI-assisted** and describe the changes.
 
@@ -98,7 +101,7 @@ Conversion adds characters to the local world draft and leaves the original enti
 
 ## Suggest a starting cast
 
-In **Mechanics & Characters**, choose **Suggest cast**. Enter an optional direction and request three to eight character seeds. Review their names, roles and concepts, then choose **Expand selected**. The default text provider receives one seed request and one expansion per selected seed, plus any repair calls.
+In **Mechanics & Characters**, choose **Suggest cast**. Enter an optional direction and request three to eight character seeds. Review their names, roles and concepts, then choose **Expand selected**. Your default [Auxiliary model](../providers/auxiliary.md) or, without one, the default text provider receives one seed request and one expansion per selected seed, plus any repair calls. If the Auxiliary model cannot do one of them, the default text provider does it.
 
 You can stop after the current character, retry a single failed row, edit a finished suggestion in the character editor, or drop it. **Add selected to draft** adds the reviewed characters to **Starts in the story**. **Save world** persists the roster. Unadded suggestions last until the dialog closes or the page reloads. Manual character entry remains available when the provider is offline.
 
