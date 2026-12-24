@@ -106,9 +106,29 @@ export class StreamingSegmentTracker {
   }
 }
 
-export function directIllustrationPrompt(segmentText: string, template?: string): string {
-  const segment = stripMechanicsLeakage(stripPromptPart(segmentText)).text;
-  return renderPromptTemplate(template || PROMPT_TEMPLATE_CATALOG.illustration_direct.defaultContent, { segment });
+/** Above the people when the text around them does not introduce them. */
+export const PEOPLE_HEADING = "People in the picture:";
+
+/** An image model reads the first part of a prompt best, so a long passage gives way to the people and the style. */
+const DIRECT_PASSAGE_CHARACTERS = 1_500;
+
+/** The part of a passage that a prompt without a text model shows. */
+export function directIllustrationPassage(segmentText: string): string {
+  return truncateAtBoundary(stripMechanicsLeakage(stripPromptPart(segmentText)).text, DIRECT_PASSAGE_CHARACTERS);
+}
+
+/** `people` is one line for each person in the passage. Empty when nobody is known. */
+export function directIllustrationPrompt(segmentText: string, template?: string, people = ""): string {
+  const segment = directIllustrationPassage(segmentText);
+  const characters = stripPromptPart(people), content = template || PROMPT_TEMPLATE_CATALOG.illustration_direct.defaultContent;
+  if (content.includes("{{characters}}")) {
+    // Without people their part of the template goes too, so no heading is left without a list.
+    const used = characters ? content : content.split(/\n{2,}/u)
+      .filter((part) => !part.includes("{{characters}}") || part.includes("{{segment}}")).join("\n\n");
+    return renderPromptTemplate(used, { segment, characters }).trim();
+  }
+  const rendered = renderPromptTemplate(content, { segment });
+  return characters ? `${rendered}\n\n${PEOPLE_HEADING}\n${characters}` : rendered;
 }
 
 /**
@@ -117,11 +137,27 @@ export function directIllustrationPrompt(segmentText: string, template?: string)
  */
 export const MAX_ILLUSTRATION_PROVIDER_PROMPT_CHARACTERS = 3_400;
 
+/** The style leads, because an image model gives the first words the most weight. */
+const STYLE_LINE = /^Art style:[^\S\n]*([^\n]*)(?:\n|$)/iu;
+/** Blocks at the end of a prompt. The style stood there in prompts from before 2026-12-23. */
 const COMPOSED_PROMPT_BLOCK = /\n\s*(?:ART STYLE|CANONICAL CHARACTER REFERENCE):\s*\n/i;
 
-/** The scene part of a provider prompt, without the blocks composition appends. */
+/** A model can write the style and the scene in one line. That line is then the scene, because nothing else says what to draw. */
+function splitStyleLine(prompt: string): { style: string; scene: string } {
+  const text = stripPromptPart(prompt).trim(), line = STYLE_LINE.exec(text);
+  if (!line) return { style: "", scene: text };
+  const style = line[1]!.trim(), scene = text.slice(line[0].length).trim();
+  return scene ? { style, scene } : { style: "", scene: style };
+}
+
+/** The scene part of a provider prompt, without the style line and the blocks composition adds. */
 export function illustrationScenePrompt(prompt: string): string {
-  return stripPromptPart(prompt).split(COMPOSED_PROMPT_BLOCK, 1)[0]!.trim();
+  return splitStyleLine(prompt).scene.split(COMPOSED_PROMPT_BLOCK, 1)[0]!.trim();
+}
+
+/** The style written in a finished prompt, or undefined. A user can change it there for one picture. */
+export function illustrationPromptStyle(prompt: string): string | undefined {
+  return splitStyleLine(prompt).style || undefined;
 }
 
 /**
@@ -132,6 +168,7 @@ export function illustrationTemplateWording(templates: readonly (string | undefi
   return [
     PROMPT_TEMPLATE_CATALOG.illustration_direct.defaultContent,
     PROMPT_TEMPLATE_CATALOG.illustration_character_reference.defaultContent,
+    PEOPLE_HEADING, "you in the passage the same person another person also in the scene",
     ...templates
   ].filter((template): template is string => Boolean(template))
     .map((template) => template.replace(/{{[A-Za-z][A-Za-z0-9_]*}}/g, " "))
@@ -152,13 +189,13 @@ export function composeIllustrationProviderPrompt(
 ): string {
   const scene = stripMechanicsLeakage(illustrationScenePrompt(scenePrompt)).text;
   const character = stripMechanicsLeakage(stripPromptPart(characterVisualReference)).text;
-  const artStyle = stripMechanicsLeakage(stripPromptPart(options.artStyle ?? "")).text;
+  const artStyle = stripMechanicsLeakage(stripPromptPart(options.artStyle ?? "")).text.replace(/\s+/gu, " ");
   const maximumCharacters = options.maximumCharacters ?? MAX_ILLUSTRATION_PROVIDER_PROMPT_CHARACTERS;
   const render = (sceneText: string) => {
-    const styled = artStyle ? `${sceneText}\n\nART STYLE:\n${artStyle}` : sceneText;
-    return character
-      ? renderPromptTemplate(template || PROMPT_TEMPLATE_CATALOG.illustration_character_reference.defaultContent, { scene: styled, character })
-      : styled;
+    const described = character
+      ? renderPromptTemplate(template || PROMPT_TEMPLATE_CATALOG.illustration_character_reference.defaultContent, { scene: sceneText, character })
+      : sceneText;
+    return artStyle ? `Art style: ${artStyle}\n\n${described}` : described;
   };
   const full = render(scene);
   if (full.length <= maximumCharacters) return full;

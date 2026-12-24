@@ -24,7 +24,7 @@ const spellings = (character: CastCharacter) => [character.name, ...character.al
  * Text references only: no identity, portrayal, location or encounter assertions. The character who led the turn is "you" in it
  * and gets no mention. `leaderCharacterId` is the id the turn recorded; null or absent is the Starting Character.
  */
-export function findCastMentions(source: CastDiscoverySource, characters: readonly CastCharacter[], leaderCharacterId?: string | null): CastMention[] {
+export function findCastMentions(source: Pick<CastDiscoverySource, "paragraphs">, characters: readonly CastCharacter[], leaderCharacterId?: string | null): CastMention[] {
   const leaderId = leaderCharacterId ? characters.find(character => character.id === leaderCharacterId)?.mergedIntoCharacterId ?? leaderCharacterId
     : characters.find(character => character.origin.kind === "protagonist")?.id;
   // Merge targets already carry the reviewed names. Historical source names must

@@ -32,6 +32,9 @@ const OPENAI_SNAPSHOTS = new Map([
 // Both spellings dispatch to the same OpenAI API root. Custom endpoints have no verified aliases.
 const OPENAI_ENDPOINTS = new Set(["https://api.openai.com", "https://api.openai.com/v1"].map(providerEndpointIdentity));
 
+/** Whether an address is the API of OpenAI itself, and not a server that speaks the same protocol. */
+export const isOpenAiEndpoint = (baseUrl: string): boolean => OPENAI_ENDPOINTS.has(providerEndpointIdentity(baseUrl));
+
 export function matchesOpenAiModel(endpointIdentity: string | undefined, requested: string, returned: unknown): boolean {
   if (typeof returned !== "string" || !returned) return false;
   return returned === requested

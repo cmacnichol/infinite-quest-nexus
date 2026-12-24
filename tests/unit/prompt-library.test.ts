@@ -10,6 +10,7 @@ import {
   promptCompatibilityRequirement,
   storyMemoryPromptCompatibilityRequirement,
   promptTemplateOverrideSchema,
+  promptVariables,
   renderPromptTemplate,
   sampleValuesForPrompt
 } from "../../packages/contracts/src/prompt-library.js";
@@ -701,7 +702,7 @@ describe("Prompt Library catalog", () => {
   it("provides safe example values for every template variable", () => {
     for (const template of Object.values(PROMPT_TEMPLATE_CATALOG)) {
       const sample = sampleValuesForPrompt(template.key);
-      expect(Object.keys(sample)).toEqual(template.variables);
+      expect(Object.keys(sample)).toEqual(promptVariables(template));
     }
   });
 
@@ -719,6 +720,14 @@ describe("Prompt Library catalog", () => {
       campaignId,
       content: "Keep narration above {{minWords}} words."
     }).success).toBe(false);
+  });
+
+  it("accepts a direct illustration template with or without the optional people, and nothing else", () => {
+    const parse = (content: string) => promptTemplateOverrideSchema.safeParse({ key: "illustration_direct", scope: "campaign", campaignId: crypto.randomUUID(), content }).success;
+    expect(parse("Draw {{segment}}")).toBe(true);
+    expect(parse("{{characters}} in {{segment}}")).toBe(true);
+    expect(parse("Draw {{characters}}")).toBe(false);
+    expect(parse("Draw {{segment}} for {{character}}")).toBe(false);
   });
 
   it("builds a complete safe provider-request preview for every catalog entry", () => {

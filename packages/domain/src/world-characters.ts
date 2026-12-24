@@ -281,6 +281,31 @@ export function characterLegacyText(campaignProfile: unknown, snapshot: unknown)
   return sections.filter(Boolean).join("\n\n") || null;
 }
 
+/** Each appearance field with the label a picture reference uses, and the short one a cast list uses. */
+const APPEARANCE_LABELS = [
+  ["ancestryOrSpecies", "Ancestry or species", "ancestry"],
+  ["apparentAge", "Apparent age", "age"],
+  ["genderPresentation", "Gender presentation", "gender presentation"],
+  ["build", "Build", "build"],
+  ["skinOrComplexion", "Skin or complexion", "skin"],
+  ["face", "Face", "face"],
+  ["eyes", "Eyes", "eyes"],
+  ["hair", "Hair", "hair"],
+  ["distinguishingFeatures", "Distinguishing features", "marks"],
+  ["clothing", "Clothing", "usually wears"],
+  ["equipmentAndAccessories", "Equipment and accessories", "carries"],
+  ["otherVisualDetails", "Other visual details", "details"]
+] as const;
+export type AppearanceEntry = Readonly<{ field: (typeof APPEARANCE_LABELS)[number][0]; label: string; shortLabel: string; value: string }>;
+
+export function characterAppearanceEntries(profile: CharacterProfile): AppearanceEntry[] {
+  return APPEARANCE_LABELS.flatMap(([field, label, shortLabel]) => {
+    const stored = profile.appearance[field];
+    const value = Array.isArray(stored) ? stored.join("; ") : stored;
+    return value ? [{ field, label, shortLabel, value }] : [];
+  });
+}
+
 export function characterVisualReference(
   campaignProfile: unknown,
   snapshot: unknown,
@@ -288,20 +313,7 @@ export function characterVisualReference(
 ): string {
   const effective = effectiveCampaignCharacter(campaignProfile, snapshot);
   const profile = effective.profile;
-  const appearanceValues = profile ? [
-    profile.appearance.ancestryOrSpecies ? `Ancestry or species: ${profile.appearance.ancestryOrSpecies}` : "",
-    profile.appearance.apparentAge ? `Apparent age: ${profile.appearance.apparentAge}` : "",
-    profile.appearance.genderPresentation ? `Gender presentation: ${profile.appearance.genderPresentation}` : "",
-    profile.appearance.build ? `Build: ${profile.appearance.build}` : "",
-    profile.appearance.skinOrComplexion ? `Skin or complexion: ${profile.appearance.skinOrComplexion}` : "",
-    profile.appearance.face ? `Face: ${profile.appearance.face}` : "",
-    profile.appearance.eyes ? `Eyes: ${profile.appearance.eyes}` : "",
-    profile.appearance.hair ? `Hair: ${profile.appearance.hair}` : "",
-    profile.appearance.distinguishingFeatures.length ? `Distinguishing features: ${profile.appearance.distinguishingFeatures.join("; ")}` : "",
-    profile.appearance.clothing ? `Clothing: ${profile.appearance.clothing}` : "",
-    profile.appearance.equipmentAndAccessories ? `Equipment and accessories: ${profile.appearance.equipmentAndAccessories}` : "",
-    profile.appearance.otherVisualDetails ? `Other visual details: ${profile.appearance.otherVisualDetails}` : ""
-  ].filter(Boolean) : [];
+  const appearanceValues = profile ? characterAppearanceEntries(profile).map(({ label, value }) => `${label}: ${value}`) : [];
   if (profile && appearanceValues.length === 0) return "";
   const values = profile ? [
     effective.name ? `Name: ${effective.name}` : "",

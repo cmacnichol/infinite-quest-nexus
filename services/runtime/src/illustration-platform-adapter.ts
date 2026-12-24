@@ -9,6 +9,7 @@ import type {
   IllustrationPromptRefinementPort
 } from "../../../packages/application/src/index.js";
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
+import type { IllustrationSceneAnswer } from "../../../packages/domain/src/index.js";
 import {
   type ImageProviderArtifact
 } from "../../../packages/story-engine/src/index.js";
@@ -44,8 +45,8 @@ export type PromptRefinementAdapterDependencies = Readonly<{
     model: string,
   ): Promise<RuntimeTextExecution>;
   recordProviderHealth: ImageProviderAdapterDependencies["recordProviderHealth"];
-  buildRefinementInput(fictionText: string, storyContext: string): string;
-  parseRefinedPrompt(content: string): string;
+  buildRefinementInput(fictionText: string, storyContext: string, castList?: string): string;
+  parseRefinedIllustration(content: string): IllustrationSceneAnswer;
   /** Frozen v2 routes dispatch through the shared plan-aware executor. */
   preparedTextExecutor?: PreparedAuthoringTextExecutor;
 }>;
@@ -76,7 +77,7 @@ function assertIllustrationPromptEnvelope(content: string): void {
   try { value = JSON.parse(content); } catch { throw new Error("Prompt refinement did not return the required JSON envelope."); }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Prompt refinement did not return the required JSON envelope.");
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).length !== 1 || typeof record.image_prompt !== "string") {
+  if (typeof record.image_prompt !== "string" || Object.keys(record).some((key) => key !== "image_prompt" && key !== "characters")) {
     throw new Error("Prompt refinement did not return the required image_prompt envelope.");
   }
 }
@@ -250,7 +251,7 @@ export function createIllustrationPromptRefinementAdapter(
           : undefined;
         const providerRequest = {
           systemPrompt: request.textExecutionPlan?.prompt ?? request.systemPrompt,
-          input: dependencies.buildRefinementInput(request.fictionText, request.storyContext)
+          input: dependencies.buildRefinementInput(request.fictionText, request.storyContext, request.castList)
         };
         const result = request.textExecutionPlan
           ? await (() => {
@@ -322,7 +323,7 @@ export function createIllustrationPromptRefinementAdapter(
           providerRole: "text",
           providerProfileId: request.providerProfileId,
           model: request.model,
-          prompt: dependencies.parseRefinedPrompt(result.content),
+          ...dependencies.parseRefinedIllustration(result.content),
           metadata: sanitizedProviderMetadata({
             responseId: result.responseId,
             finishReason: result.finishReason,

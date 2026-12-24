@@ -13,7 +13,8 @@ import {
   type PromptSnapshotV2,
   type PromptSnapshot,
   type PromptTemplateKey,
-  type PromptCatalogKey
+  type PromptCatalogKey,
+  promptVariables
 } from "../../contracts/src/prompt-library.js";
 import {
   STORY_PROMPT_PROTOCOL_VERSION,
@@ -419,7 +420,7 @@ export function createPromptRepository(database: DatabaseClient, previewOptions:
         description: definition.description,
         campaignOverrideAllowed: definition.campaignOverrideAllowed,
         maxLength: definition.maxLength,
-        variables: definition.variables,
+        variables: promptVariables(definition),
         sampleValues: (legacyPromptTemplateKeys as readonly string[]).includes(definition.key) ? sampleValuesForPrompt(definition.key as PromptTemplateKey) : {},
         defaultContent: definition.defaultContent,
         effectiveContent: frozen.content,

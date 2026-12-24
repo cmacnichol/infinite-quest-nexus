@@ -3,6 +3,7 @@ import { resolveChatCompletions } from "../../contracts/src/chat-completions.js"
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../contracts/src/text-provider-capabilities.js";
 import { captureCancelledIllustrationActivity, captureGenerationActivity } from "./generation-activity.js";
 import { providerAuthorityRevision } from "./provider-repository.js";
+import { closeIllustrationsOfGeneration } from "./unaccepted-illustrations.js";
 import type {
   GenerationContextLayout,
   GenerationRequest,
@@ -1407,6 +1408,8 @@ export function createPostgresGenerationCommandRepository(
         const row = result.rows[0];
         if (!row) throw notFound({ jobId: scope.jobId });
         if (!row.id) throw new GenerationApplicationError("invalid_state", { reason: "discard_source_state", generationStatus: row.generationStatus });
+        await closeIllustrationsOfGeneration(client, scope.ownerUserId, scope.jobId,
+          { code: "generation_discarded", message: "The turn was discarded before its text was accepted." });
         await captureGenerationActivity(client, scope.jobId, scope.ownerUserId, ["generation.discarded"]);
         return mutationResult(row);
       });

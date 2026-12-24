@@ -228,6 +228,7 @@ function mockPool(options: MockPoolOptions = {}): DatabasePool {
     const sql = String(queryInput).replaceAll(/\s+/g, " ").trim();
     options.onQuery?.(sql);
     if (sql.startsWith("UPDATE generation_jobs SET status = 'cancelled'")) activityStatus = "cancelled";
+    if (sql.startsWith("SELECT id FROM turn_illustration_sets WHERE generation_job_id = $1")) return { rows: [] };
     if (sql.startsWith("UPDATE generation_jobs SET status = 'discarded'")) activityStatus = "discarded";
     if (sql.startsWith("UPDATE generation_jobs SET activity_revision = activity_revision + 1")) {
       expect(params).toEqual([JOB_ID, OWNER_ID]);

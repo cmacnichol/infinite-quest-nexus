@@ -1,8 +1,10 @@
 import { captureSegmentActivity } from "../../../packages/database/src/illustration-activity.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import { initialOwnerId, withTransaction } from "../../../packages/database/src/pool.js";
+import { passageWaitsForGenerationSql } from "../../../packages/database/src/unaccepted-illustrations.js";
 import { logger } from "../../../packages/logger/src/index.js";
-import { illustrationScenePrompt, illustrationTemplateWording } from "../../../packages/domain/src/index.js";
+import { illustrationScenePrompt, illustrationSceneWithoutLooks, illustrationTemplateWording } from "../../../packages/domain/src/index.js";
+import { readIllustrationCast } from "../../../packages/contracts/src/illustration-cast.js";
 import { containsMechanicsLanguage } from "../../../packages/story-engine/src/index.js";
 import { enqueueIllustration } from "./illustration-image-job-adapter.js";
 import { enqueueSegmentProviderImage } from "./illustration-segment-job-adapter.js";
@@ -120,8 +122,9 @@ async function claimResolutionJob(pool: DatabasePool, workerId: string, leaseSec
       `SELECT id, owner_user_id, campaign_id, turn_id, segment_id, source_policy, matching_scope, confidence_profile,
               repetition_window, query_context_snapshot, attempts, max_attempts
          FROM illustration_resolution_jobs
-        WHERE (status IN ('queued', 'recoverable') AND next_attempt_at <= now())
-           OR (status = 'matching' AND lease_expires_at < now())
+        WHERE ((status IN ('queued', 'recoverable') AND next_attempt_at <= now())
+           OR (status = 'matching' AND lease_expires_at < now()))
+          AND NOT ${passageWaitsForGenerationSql("illustration_resolution_jobs")}
         ORDER BY created_at ASC
         FOR UPDATE SKIP LOCKED LIMIT 1`
     );
@@ -142,6 +145,7 @@ async function claimResolutionJob(pool: DatabasePool, workerId: string, leaseSec
 async function resolutionContext(client: DatabaseClient, job: ResolutionRow) {
   const result = await client.query<{
     image_prompt: string;
+    illustration_cast: unknown;
     world_id: string;
     world_version_id: string;
     entities: string[];
@@ -153,7 +157,7 @@ async function resolutionContext(client: DatabaseClient, job: ResolutionRow) {
               NULLIF($5::jsonb->>'imagePrompt', ''),
               NULLIF(turns.image_prompt, ''),
               ''
-            ) AS image_prompt,
+            ) AS image_prompt, segments.illustration_cast,
             world_versions.world_id, campaigns.world_version_id,
             COALESCE(ARRAY(
               SELECT DISTINCT unnest(memories.entities)
@@ -182,7 +186,7 @@ async function resolutionContext(client: DatabaseClient, job: ResolutionRow) {
   if (!row.image_prompt.trim() || containsMechanicsLanguage(row.image_prompt)) {
     throw Object.assign(new Error("Resolution prompt failed the fiction-only boundary."), { code: "unsafe_prompt", permanent: true });
   }
-  return row;
+  return { ...row, image_prompt: illustrationSceneWithoutLooks(row.image_prompt, readIllustrationCast(row.illustration_cast)) };
 }
 
 /** Plain lexemes for the database pre-rank; punctuation inside tokens is tsquery syntax. */

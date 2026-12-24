@@ -201,7 +201,7 @@ export const illustrationConfigSchema = z.object({
   maxAttempts: z.coerce.number().int().min(1).max(10).default(3),
   segmentWordCount: z.coerce.number().int().min(100).max(5_000).default(500),
   imagesPerSegment: z.coerce.number().int().min(1).max(2).default(1),
-  segmentPromptMode: illustrationSegmentPromptModeSchema.default("direct"),
+  segmentPromptMode: illustrationSegmentPromptModeSchema.default("ai_refined"),
   refinementPrompt: z.string().trim().min(1).max(4_000).default(DEFAULT_ILLUSTRATION_REFINEMENT_PROMPT),
   artStyle: z.string().trim().max(500).default(""),
   negativePrompt: z.string().trim().max(500).default(DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT)

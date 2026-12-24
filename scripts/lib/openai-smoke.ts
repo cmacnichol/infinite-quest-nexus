@@ -13,7 +13,7 @@ import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-res
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import { matchesOpenAiModel } from "../../packages/story-engine/src/providers/text/openai-model.js";
 import { failureDetail, usageDetail } from "./anthropic-smoke.js";
-import { syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
+import { syntheticRequestInput, testedSchemaVersions, validateResponse } from "./structured-output-probe.js";
 
 export type OpenAiSmokeStep = Readonly<{
   /** `turn` is a plain turn, `cache write` and `cache read` share the same prefix. Any other name is the schema version that was sent. */
@@ -143,10 +143,7 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
     }
   }
 
-  const schemas = input.operations.flatMap(operation => {
-    const versions = openAiOutputSchemaVersions(operation);
-    return operation === "cast_discovery" ? versions : versions.slice(0, 1);
-  });
+  const schemas = input.operations.flatMap(operation => testedSchemaVersions(operation, openAiOutputSchemaVersions(operation)));
   for (const schema of schemas) {
     const operation = schema.operation;
     const issues = openAiSchemaIssues(schema.schema, { model: input.model });
