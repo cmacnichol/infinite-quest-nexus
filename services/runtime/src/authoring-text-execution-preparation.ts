@@ -50,6 +50,7 @@ import type { LogicalReservation, PhysicalAttemptAccountingScope, PhysicalAttemp
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import { effectiveSchemaPolicy } from "../../../packages/contracts/src/provider-capability-identity.js";
+import { authoringIssueMessage } from "../../../packages/contracts/src/authoring-error-projection.js";
 import type { ProviderResponseFormatCapabilities } from "./provider-response-format-capabilities.js";
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import { resolveTextExecutionPlans, type TextExecutionPlanDiscoveryPorts } from "./provider-preset-resolution.js";
@@ -174,7 +175,7 @@ export class UnverifiedAuthoringModelError extends Error {
   readonly statusCode = 422;
   readonly details = { code: "response_contract_unverified" };
   constructor(cause: unknown) {
-    super("The text model is not verified for this task. Open its provider profile in Settings, then change Structured output from “Require verified schema” or verify the model.", { cause });
+    super(authoringIssueMessage("", "model_unverified"), { cause });
     this.name = "UnverifiedAuthoringModelError";
   }
 }

@@ -17,8 +17,9 @@ import { createProvider } from "../helpers/provider-application-fixtures.js";
 import { worldContentSchema, playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
 import { sectionRefineRequest } from "../../packages/client-core/src/characters/section-refine.js";
 import { apiErrorEnvelopeSchema } from "../../packages/contracts/src/http.js";
+import { authoringSubmitSchema } from "../../packages/contracts/src/authoring.js";
 import { logger } from "../../packages/logger/src/index.js";
-import { parseAuthoringFailure } from "../../apps/web-next/src/authoring-errors.js";
+import { parseAuthoringFailure, unverifiedModelText } from "../../apps/web-next/src/authoring-errors.js";
 import fixture from "../fixtures/authoring/reliability.json" with { type: "json" };
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -265,6 +266,51 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" }, ...sent });
       const saved = (await pool.query("SELECT execution_snapshot AS value FROM authoring_jobs WHERE id = $1", [job.id])).rows[0].value;
       expect(saved.protocols.characterResponse).toBe("compatible-json-v1"); expect(saved).not.toHaveProperty("version");
+    });
+
+    it.each([
+      ["world_concept", "world", () => ({ prompt })],
+      ["character", "character", () => ({ prompt, content })],
+      ["story_source", "source", () => ({ name: "chapter.txt", text: "Iris wears a blue coat.", mode: "faithful", boundaryParagraphId: "paragraph:0", instructions: "" })]
+    ] as const)("stops a queued %s job that needs a verified model, names the setting, and goes on after the change", async (kind, stage, request) => {
+      await profile("required");
+      const scope = { ownerUserId: await initialOwnerId(pool) };
+      const api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+      const { id } = await api.submit(scope, authoringSubmitSchema.parse({ kind, idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" }, ...request() }));
+      const read = async () => (await api.get(scope, id))!;
+      const graph = createWorkerProviderApplicationComposition(pool, options());
+      const worker = createRuntimeAuthoringWorkerApplication({ pool, providers: graph.worldGeneration, nativePresetPlansEnabled: true, sha256 });
+      const run = () => worker.runNext({ workerId: "unverified-test", leaseSeconds: 60 });
+
+      expect(await run()).toBe(false);
+      const stopped = await read();
+      expect(stopped).toMatchObject({ status: "recoverable", stages: [{ status: "recoverable", attemptCount: 1, failure: { stage, retryable: true, issues: [{ code: "model_unverified" }] } }] });
+      expect(unverifiedModelText(stopped)).toContain("Structured output");
+      // An API or a page from before this reason refuses the whole list of proposals for one code that it does not know.
+      expect(stopped.stages[0]!.failure!.code).toBe("authoring_provider_unavailable");
+      expect((await api.list(scope)).jobs.find((job) => job.id === id)).toMatchObject({ status: "recoverable" });
+      // It waits for the player now, and does not come back when a lease ends.
+      expect(await run()).toBe(false);
+      expect(await read()).toEqual(stopped);
+
+      // Retry alone does not help. After the change it does.
+      await api.retry(scope, id, stopped.stages[0]!.id, stopped.revision);
+      expect(unverifiedModelText(await read())).toBeNull();
+      await run();
+      const again = await read(), current = again.stages.find((entry) => entry.generation === 2)!;
+      expect(current).toMatchObject({ status: "recoverable", failure: { issues: [{ code: "model_unverified" }] } });
+      expect(requests).toHaveLength(0);
+
+      await profile("auto");
+      await api.retry(scope, id, current.id, again.revision);
+      replies = [JSON.stringify(kind === "character" ? fixture.character : fixture.world)];
+      expect(await run()).toBe(true);
+      const resumed = await read();
+      expect(resumed.stages.find((entry) => entry.generation === 3)).toMatchObject({ status: "validated" });
+      expect(unverifiedModelText(resumed)).toBeNull();
+      // A story import plans its parts before it asks the model.
+      expect(requests).toMatchObject(kind === "story_source" ? [] : [{ response_format: { type: "json_object" } }]);
+      await api.cancel(scope, id, resumed.revision);
     });
 
     it("keeps an unverified Auto playable character proposal reviewable without changing the draft", async () => {

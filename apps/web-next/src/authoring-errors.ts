@@ -1,9 +1,17 @@
-import { authoringFailureSchema, type AuthoringFailure } from "../../../packages/contracts/src/authoring.js";
-import { projectAuthoringFailure } from "../../../packages/contracts/src/authoring-error-projection.js";
+import { authoringFailureSchema, type AuthoringFailure, type AuthoringJobView } from "../../../packages/contracts/src/authoring.js";
+import { authoringIssueMessage, projectAuthoringFailure } from "../../../packages/contracts/src/authoring-error-projection.js";
 
 export function parseAuthoringFailure(value: unknown): AuthoringFailure | null {
   const parsed = authoringFailureSchema.safeParse(value);
   return parsed.success ? projectAuthoringFailure(parsed.data) : null;
+}
+
+/** What to change before Retry can help a saved job whose profile requires a verified model. Null when it does not wait for that. */
+export function unverifiedModelText({ stages }: Pick<AuthoringJobView, "stages">): string | null {
+  const waits = stages.some((stage) => stage.status === "recoverable"
+    && stage.failure?.issues.some((issue) => issue.code === "model_unverified")
+    && !stages.some((other) => other.key === stage.key && other.generation > stage.generation));
+  return waits ? `${authoringIssueMessage("", "model_unverified")} Then choose Retry.` : null;
 }
 
 export function authoringFailureText(failure: AuthoringFailure): string {
