@@ -150,6 +150,26 @@
       "expected": {"a": "attach:aldous"}
     },
     {
+      "id": "name_part/surname-model-writes-the-full-name",
+      "topic": "name_part",
+      "roster": [{"id": "aldous", "name": "Aldous Vane"}, {"id": "mara", "name": "Mara Venn"}],
+      "worldNames": [],
+      "rules": [],
+      "narration": "Vane closed the ledger.",
+      "output": [{"localKey": "a", "name": "Aldous Vane", "existingCharacterId": "aldous", "quotes": ["Vane closed the ledger."]}],
+      "expected": {"a": "attach:aldous"}
+    },
+    {
+      "id": "shared_surname/model-writes-the-full-name",
+      "topic": "shared_surname",
+      "roster": [{"id": "aldous", "name": "Aldous Vane"}, {"id": "elena", "name": "Elena Vane"}],
+      "worldNames": [],
+      "rules": [],
+      "narration": "Vane closed the ledger.",
+      "output": [{"localKey": "a", "name": "Aldous Vane", "existingCharacterId": "aldous", "quotes": ["Vane closed the ledger."]}],
+      "expected": {"a": "review"}
+    },
+    {
       "id": "name_part/first-name",
       "topic": "name_part",
       "roster": [{"id": "aldous", "name": "Aldous Vane"}, {"id": "mara", "name": "Mara Venn"}],

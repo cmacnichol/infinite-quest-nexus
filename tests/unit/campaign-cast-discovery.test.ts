@@ -484,6 +484,32 @@ describe("confident_v3 matching", () => {
     const starting: CastCharacter = { ...aldous, origin: { kind: "protagonist", selectedCharacterId: "aldous" } };
     expect(run("Vane nodded.", [vane], { knownCharacters: [starting] }).accepted[0]?.identityBasis).toBe("unique_name");
   });
+  it("reads a known person's full name as the part that the narration has", () => {
+    const detail = "Vane has blue eyes.", full = named("Aldous Vane", "Vane nodded.", aldousId);
+    expect(run("Vane nodded.", [full]).accepted).toEqual([expect.objectContaining({ name: "Vane", existingCharacterId: aldousId, identityBasis: "unique_name" })]);
+    expect(run("Vane nodded.", [{ ...full, aliases: ["Vane"] }]).accepted).toEqual([expect.objectContaining({ name: "Vane", aliases: [] })]);
+    expect(run(detail, [named("Aldous Vane", detail, aldousId, { observations: [{ field: "appearance.description", value: "blue eyes", mode: "fact",
+      speakerCharacterId: null, paragraphId: "p1", quote: detail }] })]).accepted[0]?.observations).toHaveLength(1);
+    expect(run("Aldous Vane nodded.", [named("Aldous Vane", "Aldous Vane nodded.", aldousId)]).accepted[0]?.name).toBe("Aldous Vane");
+    // "You" vouches for the full name of the Point-of-View Character, also beside a part of the name.
+    const you = "You sign as Vane and leave.";
+    expect(run(you, [named("Aldous Vane", you, aldousId)], { pointOfViewCharacterId: aldousId }).accepted[0]?.name).toBe("Aldous Vane");
+  });
+  it("holds a full name that the narration lacks when its part would be held too", () => {
+    const full = named("Aldous Vane", "Vane nodded.", aldousId);
+    const held = (result: ReturnType<typeof run>, code = "identity_needs_review") => {
+      expect(result.accepted.filter((item) => item.existingCharacterId === aldousId)).toEqual([]);
+      expect(result.unresolved).toContainEqual({ candidate: expect.objectContaining({ name: "Aldous Vane" }), code });
+    };
+    held(run("Vane nodded.", [full], { knownCharacters: [aldous, elena] }));
+    held(run("Vane nodded. Elena Vane left.", [full]));
+    held(run("Vane nodded.", [full, { ...full, localKey: "again" }]));
+    // Nothing to read the name from, no known person, somebody else's name, or an older policy.
+    held(run("The guard nodded.", [named("Aldous Vane", "The guard nodded.", aldousId)]), "identity_not_supported");
+    held(run("Vane nodded.", [named("Aldous Vane", "Vane nodded.", null)]), "identity_not_supported");
+    held(run("Vane nodded.", [named("Aldous Vane", "Vane nodded.", elenaId)], { knownCharacters: [aldous, { ...elena, name: "Elena Marsh" }] }), "identity_not_supported");
+    held(run("Vane nodded.", [full], { identityPolicy: "unique_name" }), "identity_not_supported");
+  });
   it("holds a name part when the model declined or chose someone else", () => {
     expectHeld(run("Vane nodded.", [named("Vane", "Vane nodded.", null)]));
     expectHeld(run("Vane nodded.", [named("Vane", "Vane nodded.", elenaId)], { knownCharacters: [aldous, { ...elena, name: "Elena Marsh" }] }));
