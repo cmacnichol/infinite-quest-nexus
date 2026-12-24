@@ -52,6 +52,7 @@
 .provider-numbers { grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
 .provider-wide { grid-column: 1 / -1; }
 .provider-fields > wa-checkbox { align-self: end; }
+.provider-fields > wa-button { align-self: end; justify-self: start; }
 .provider-switches { display: flex; flex-wrap: wrap; gap: .25rem 2rem; }
 
 /* A list or field with the buttons that belong to it */

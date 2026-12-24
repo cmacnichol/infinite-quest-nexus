@@ -34,6 +34,7 @@ import { logger } from "../../../packages/logger/src/index.js";
 import { createRuntimeSourceAuthoringRequestBudget, RuntimeSourceAuthoringBudgetError, type NativeSourceAuthoringRequestExecution } from "./source-authoring-budget.js";
 import { createSourceAuthoringAdapter, createSourceWorldAuthoringAdapter, renderSourceExtractionProviderRequest } from "./source-authoring-adapter.js";
 import type { SourceWorldSelection } from "../../../packages/domain/src/source-world-proposal.js";
+import { withTextExecutionOverrides } from "./text-execution-overrides.js";
 import {
   renderPreparedAuthoringRequest,
   serializePreparedAuthoringRequest,
@@ -286,6 +287,9 @@ function authoringReservation(stage: LoadedAuthoringStage, repair: boolean, role
   };
 }
 
+/** Marks a plain JSON job whose limits have the request overrides in them. Jobs from before that run without the overrides. */
+export const PLAIN_TEXT_OVERRIDES = "plain-text-overrides-v1";
+
 function compatibleSnapshot(snapshot: AuthoringExecutionSnapshot, execution: RuntimeTextExecution, sha256: (value: string) => string): boolean {
   const current = createAuthoringExecutionSnapshot(execution, snapshot.prompts, snapshot.protocols, sha256);
   return current.configurationHash === snapshot.configurationHash
@@ -527,6 +531,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
           { ownerUserId: stage.ownerUserId }, stage.snapshot.providerProfileId, role, stage.snapshot.model,
           stage.snapshot.contextWindowTokens
         );
+        if (stage.snapshot.protocols.textOverrides === PLAIN_TEXT_OVERRIDES) provider = withTextExecutionOverrides(provider);
       } catch {
         throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
       }

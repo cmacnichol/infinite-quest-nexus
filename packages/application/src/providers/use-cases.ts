@@ -9,7 +9,7 @@ import type {
   SafeProviderConfiguration,
   SafeProviderConfigurationFields
 } from "./types.js";
-import { allowsOpenAiReasoning, isTextExecutionRole, isTextProviderRole, openAiReasoningEffortSchema, chatCompletionsSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
+import { allowsOpenAiReasoning, isTextExecutionRole, isTextProviderRole, openAiReasoningEffortSchema, chatCompletionsSchema, compatibleServerSchema, continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
 
 function freezeConfiguration(configuration: SafeProviderConfiguration): SafeProviderConfiguration {
   return Object.freeze({ ...configuration }) as SafeProviderConfiguration;
@@ -70,6 +70,7 @@ function isSafeConfigurationEntry(key: string, value: unknown): boolean {
   if (key === "textResponseFormatPolicy") return value === "legacy" || value === "auto" || value === "required";
   if (key === "reasoningEffort") return openAiReasoningEffortSchema.safeParse(value).success;
   if (key === "chatCompletions") return chatCompletionsSchema.safeParse(value).success;
+  if (key === "compatibleServer") return compatibleServerSchema.safeParse(value).success;
   if (key === "promptCacheLifetime") return value === "5m" || value === "1h";
   if (key === "textExecutionOverrides") return textExecutionOverridesSchema.safeParse(value).success;
   if (key === "continuityReviewExecutionPolicy") return value === null || continuityReviewExecutionPolicySchema.safeParse(value).success;
@@ -159,6 +160,11 @@ export function assertProviderConfiguration(configuration: unknown, providerRole
     && ((providerRole !== undefined && !isTextExecutionRole(providerRole)) || (providerType !== undefined && providerType !== "openai_compatible")
       || !chatCompletionsSchema.safeParse(configuration.chatCompletions).success)) {
     throw Object.assign(new Error("Chat presets require a compatible text profile and valid Chat settings."), { statusCode: 400 });
+  }
+  if (configuration && typeof configuration === "object" && "compatibleServer" in configuration && configuration.compatibleServer !== undefined
+    && ((providerRole !== undefined && !isTextExecutionRole(providerRole)) || (providerType !== undefined && providerType !== "openai_compatible")
+      || !compatibleServerSchema.safeParse(configuration.compatibleServer).success)) {
+    throw Object.assign(new Error("compatibleServer requires a compatible text profile and a known server."), { statusCode: 400 });
   }
   assertResponseFormatPolicy(configuration);
   assertPromptCacheLifetime(configuration);

@@ -3,6 +3,7 @@ import { createProviderApplicationAdapter } from "../../services/api/src/provide
 import { providerEndpointIdentity } from "../../services/runtime/src/provider-capability-cache.js";
 import { getProviderOutputSchemaV2, openAiOutputSchemaVersions, lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
+import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 
 const owner = "00000000-0000-4000-8000-000000000001";
@@ -118,6 +119,26 @@ describe("provider API configuration boundary", () => {
       "policy_mismatch", "policy_mismatch", "missing_verification", "missing_verification", "missing_verification"
     ]);
     for (const summary of summaries) expect(summary).toMatchObject({ status: "unknown", verifiedAt: null, expiresAt: null });
+  });
+
+  it("shows no version 1 schema as verified for oMLX, even with a matching record, and keeps version 2 records", async () => {
+    const configuration = { textResponseFormatPolicy: "auto", compatibleServer: "omlx" };
+    const story = getProviderOutputSchema("story"), cast = getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v2");
+    const shared = { providerType: "openai_compatible" as const, endpointIdentity: providerEndpointIdentity(input.baseUrl), model: "model",
+      routeConfigHash: capabilityRouteConfigHash(configuration), streaming: false, verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
+      providerRoutingSlugs: [], visibleAnswer: true as const };
+    const records = [
+      { ...shared, version: 1 as const, adapterProtocol: "text-schema-adapter-v1" as const, operation: "story" as const, schemaHash: story.schemaHash, nativeOpenTrackerObjects: story.requiresOpenTrackerObjects },
+      { ...shared, version: 2 as const, adapterProtocol: "text-schema-adapter-v2" as const, operation: "cast_discovery" as const, schemaHash: cast.schemaHash, nativeOpenTrackerObjects: cast.requiresOpenTrackerObjects, castEvidence: true as const }
+    ];
+    const value = adapter(createProviderResponseFormatCapabilities({ records, now: () => Date.parse("2026-12-15T00:00:00.000Z") }));
+    value.application.listProfiles.mockResolvedValue([{ ...input, id, providerType: "openai_compatible", configuration,
+      health: { status: "healthy", consecutiveFailures: 0, lastCheckedAt: null } }]);
+    const operations = (await value.adapter.list(owner))[0]!.responseFormatCapability!.operations;
+    for (const operation of ["story", "choices", "continuity_review"]) {
+      for (const row of operations.filter(item => item.operation === operation)) expect(row).toMatchObject({ status: "unknown", reason: "server_text_limits", verifiedAt: null });
+    }
+    expect(operations.find(row => row.operation === "cast_discovery")).toMatchObject({ status: "verified", schemaHash: cast.schemaHash });
   });
 
   it("shows a verified schema on an OpenAI-compatible profile whose server lists no parameters, and leaves OpenRouter unknown", async () => {

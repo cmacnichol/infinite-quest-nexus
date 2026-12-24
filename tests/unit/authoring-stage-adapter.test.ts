@@ -14,6 +14,7 @@ import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { createAuthoringExecutionSnapshot, createRuntimeAuthoringStageDispatcher, executeAuthoringStage } from "../../services/runtime/src/authoring-stage-adapter.js";
 import { prepareAuthoringResponseContractExecution, prepareAuthoringTextExecution, prepareDirectAuthoringTextExecution, serializePreparedAuthoringRequest } from "../../services/runtime/src/authoring-text-execution-preparation.js";
+import { withTextExecutionOverrides } from "../../services/runtime/src/text-execution-overrides.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { ProviderHttpError, type ProviderResult } from "../../packages/story-engine/src/providers.js";
@@ -1141,6 +1142,21 @@ describe("executeAuthoringStage", () => {
     });
     await expect(dispatch(runtimeStage({ snapshot: pinned }))).rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_unavailable" } });
     expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("keeps the request overrides of a queued plain JSON job, and leaves an older job as it was", async () => {
+    const configuration = { textResponseFormatPolicy: "legacy", textExecutionOverrides: { parameters: { temperature: 0.1, max_tokens: 300 }, conservativeContextWindowTokens: 6000 } };
+    const provider = { ...descriptor, providerRole: "text", providerType: "openai_compatible", configuration }, protocols = { ...snapshot.protocols, characterResponse: "compatible-json-v1" };
+    const execute = vi.fn().mockResolvedValue(providerResult(JSON.stringify(characterContent())));
+    const run = (pinned: AuthoringExecutionSnapshot, own: Record<string, unknown> = configuration) =>
+      createRuntimeAuthoringStageDispatcher({ execution: { text: vi.fn(async () => ({ ...provider, configuration: own, execute })) } as never, sha256 })(runtimeStage({ snapshot: pinned }));
+    const older = createAuthoringExecutionSnapshot(provider, snapshot.prompts, protocols, sha256);
+    await run(older); expect(execute.mock.calls[0]![1]).toBeUndefined();
+    const current = createAuthoringExecutionSnapshot(withTextExecutionOverrides(provider as never), snapshot.prompts, { ...protocols, textOverrides: "plain-text-overrides-v1" }, sha256);
+    expect(current).toMatchObject({ contextWindowTokens: 6000, maxOutputTokens: 300 });
+    await run(current); expect(execute.mock.calls[1]![1]).toEqual({ maxOutputTokens: 300, temperature: 0.1 });
+    // Other overrides since then are a changed setting, as any other.
+    await expect(run(current, { textResponseFormatPolicy: "legacy" })).rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_unavailable" } }); expect(execute).toHaveBeenCalledTimes(2);
   });
 
   it.each(["world", "character"])("rejects an incompatible pinned %s prompt protocol before provider calls", async (protocol) => {

@@ -145,6 +145,13 @@ function contextLimit(
   return Math.min(...limits);
 }
 
+/** A direct model whose output limit fills its context window cannot take any request. */
+export function assertRoomForInput(contextWindowTokens: number, maxOutputTokens: number): void {
+  if (contextWindowTokens <= maxOutputTokens) {
+    throw Object.assign(new Error("The direct model context limit must leave room for input after reserving output."), { code: "context_window_too_small" });
+  }
+}
+
 function limitsById(discovered: readonly TextModelLimit[]): ReadonlyMap<string, TextModelLimit> {
   const values = new Map<string, TextModelLimit>();
   for (const model of discovered) {
@@ -219,9 +226,7 @@ async function resolvePlanInputs(input: Omit<ResolveTextExecutionPlansInput, "op
   const requestedParameters = effectiveParameters(profile, inherited, overrides);
   const providerPolicy = selection.kind === "openrouter_preset" ? config.provider ?? {} : {};
   const sharedMaxOutputTokens = Math.min(...ids.map((modelId) => outputLimit(requestedParameters, profile.maxOutputTokens, byId.get(modelId)?.maxOutputTokens)));
-  if (selection.kind === "model" && contextWindowTokens <= sharedMaxOutputTokens) {
-    throw Object.assign(new Error("The direct model context limit must leave room for input after reserving output."), { code: "context_window_too_small" });
-  }
+  if (selection.kind === "model") assertRoomForInput(contextWindowTokens, sharedMaxOutputTokens);
   const candidates = ids.map((modelId) => freeze({
     modelId,
     providerPolicy,
