@@ -19,7 +19,7 @@ import {
 import { validateCharacterProfileFiction } from "../../../packages/domain/src/authoring-output.js";
 import { projectAuthoringIssues } from "../../../packages/domain/src/authoring-output.js";
 import { AuthoringResponseError, runAuthoringResponse } from "./authoring-response-adapter.js";
-import { prepareDirectAuthoringTextExecution } from "./authoring-text-execution-preparation.js";
+import { prepareDirectAuthoringWork } from "./authoring-text-execution-preparation.js";
 import { assertFitsAuxiliary, runWithAuxiliary, type AuxiliaryTextSource } from "./auxiliary-text.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 
@@ -322,7 +322,7 @@ async function organizeWith(
   character: CharacterProfileOrganizationRequest["character"],
   providers: CharacterOrganizationProviderCollaborators,
   worldId: string,
-  provider: RuntimeTextExecution,
+  execution: RuntimeTextExecution,
   source: AuxiliaryTextSource
 ) {
   const promptSnapshot = (await providers.prompts.loadCharacterOrganizationPromptSnapshot({
@@ -335,9 +335,9 @@ async function organizeWith(
     providers.promptTools.content(promptSnapshot, "character_profile_organizer"),
     providers.promptTools.content(promptSnapshot, "character_profile_repair"),
   );
-  const preparedExecution = await prepareDirectAuthoringTextExecution({
+  const { prepared: preparedExecution, provider } = await prepareDirectAuthoringWork({
     ownerUserId,
-    execution: provider,
+    execution,
     ...(providers.authoringTextPlans === undefined ? {} : { options: providers.authoringTextPlans }),
     operationPrompts: { organizer: organizerPrompt, organizerRepair: organizerRepairPrompt }
   });

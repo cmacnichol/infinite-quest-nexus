@@ -7,7 +7,7 @@ import { CURRENT_TEXT_DIALECT_REVISION } from "../../../packages/contracts/src/t
 import type { SchemaVerificationV2 } from "../../../packages/contracts/src/text-response-format.js";
 import { ProviderDestinationNotAllowedError } from "../../../packages/security/src/provider-network-policy.js";
 import { ProviderHttpError, ProviderTransportError } from "../../../packages/story-engine/src/provider-http.js";
-import { PreparedResponseContractError } from "../../../packages/story-engine/src/provider-response-format.js";
+import { PreparedResponseContractError, SCHEMA_NOT_ENFORCED_CODE } from "../../../packages/story-engine/src/provider-response-format.js";
 import { matchesOpenAiModel } from "../../../packages/story-engine/src/providers/text/openai-model.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
@@ -58,9 +58,10 @@ export function canCheckCastModel(providerType: string): providerType is "openai
   return providerType === "openai" || providerType === "openai_compatible";
 }
 
-function requestProblem(error: unknown): "form_refused" | CastTrackingProblem {
+function requestProblem(error: unknown): "form_refused" | "form_not_enforced" | CastTrackingProblem {
   const causes: unknown[] = [];
   for (let cause: unknown = error; cause instanceof Error && causes.length < 5; cause = cause.cause) causes.push(cause);
+  if (causes.some(cause => (cause as { code?: unknown }).code === SCHEMA_NOT_ENFORCED_CODE)) return "form_not_enforced";
   const http = causes.find((cause): cause is ProviderHttpError => cause instanceof ProviderHttpError);
   if (http) {
     if (http.schemaRejected === true) return "form_refused";
@@ -109,6 +110,8 @@ export async function checkCastModel(execution: RuntimeTextExecution, now: () =>
                 providerConfigurationHash: routeConfigHash, routeConfigHash, verificationRegistryHash: "0".repeat(64) }
             }
           }, { temperature: 0, requestTimeoutMs: Math.max(CHECK_TIMEOUT_MS, execution.requestTimeoutMs) });
+          // The server may still enforce another form, so this answer proves nothing and the next form is tried.
+          if (result.schemaNotEnforced) { problem = "schema_not_enforced"; continue forms; }
           if (result.outputLimited) { problem = "output_limit"; break forms; }
           // A tracking request refuses such an answer, so no other form or second try can help.
           if (!matchesOpenAiModel(endpointIdentity, model, result.returnedModel)) return { records: [], problem: "model_mismatch" };
@@ -120,6 +123,7 @@ export async function checkCastModel(execution: RuntimeTextExecution, now: () =>
         } catch (error) {
           const reason = requestProblem(error);
           if (reason === "form_refused") { problem = "schema_rejected"; continue forms; }
+          if (reason === "form_not_enforced") { problem = "schema_not_enforced"; continue forms; }
           if (reason === "invalid_answer") { problem = reason; continue; }
           // Another form cannot help a server that is away or refuses the key.
           return { records: [], problem: reason };

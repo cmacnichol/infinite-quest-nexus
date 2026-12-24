@@ -58,6 +58,8 @@ export type SafeProviderConfigurationFields = Readonly<{
   continuityReviewExecutionPolicy?: ContinuityReviewExecutionPolicy | null;
   reasoningEffort?: import("@infinite-quest/contracts").OpenAiReasoningEffort;
   chatCompletions?: import("@infinite-quest/contracts").ChatCompletions;
+  /** OpenAI-compatible text profiles: the server software, when the person knows it. */
+  compatibleServer?: import("@infinite-quest/contracts").CompatibleServer;
   /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
   promptCacheLifetime?: "5m" | "1h";
   /** Entered prices by model id, in US dollars per token, for a provider type that publishes none. */

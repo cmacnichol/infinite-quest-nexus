@@ -177,9 +177,11 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
     expect((await snapshot()).drafts[0].revision).toBe(2);
   });
   describe("plain JSON authoring with native plans enabled", () => {
-    const profile = (policy: string) => pool.query("UPDATE provider_profiles SET configuration = $2 WHERE id = $1", [providerId, {
-      textResponseFormatPolicy: policy, chatCompletions: { preset: "modern", streamUsageOption: true }
+    const profile = (policy: string, extra: Record<string, unknown> = {}) => pool.query("UPDATE provider_profiles SET configuration = $2 WHERE id = $1", [providerId, {
+      textResponseFormatPolicy: policy, chatCompletions: { preset: "modern", streamUsageOption: true }, ...extra
     }]);
+    /** Saved request overrides, and what they look like in a request. The Modern preset sends a temperature only with `sampling`. */
+    const overrides = { chatCompletions: { preset: "modern", streamUsageOption: true, sampling: true }, textExecutionOverrides: { parameters: { temperature: 0.15, max_tokens: 1500 } } }, overridden = { temperature: 0.15, max_completion_tokens: 1500 };
     const options = () => ({ credentialSecret: config.credentialEncryptionKey, transport, nativeTextExecutionPlanAdmission: true });
     afterAll(async () => { await pool.query("UPDATE provider_profiles SET configuration = '{}' WHERE id = $1", [providerId]); });
 
@@ -240,8 +242,15 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       expect(response.json()).toMatchObject({ code: "response_contract_unverified", message: expect.stringContaining("Structured output") });
     });
 
-    it.each(["auto", "legacy"])("finishes a queued world proposal using %s, and keeps its choice", async policy => {
-      await profile(policy);
+    it.each(["world", "cast", "organizer"] as const)("keeps the saved request overrides in the plain JSON of the %s request", async task => {
+      await profile("legacy", overrides); requests = [];
+      const { response, calls } = await send(task);
+      expect(response.statusCode, response.body).toBe(200); expect(requests).toHaveLength(calls);
+      for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" }, ...overridden });
+    });
+
+    it.each([["auto", {}, {}], ["legacy", {}, {}], ["legacy", overrides, overridden]])("finishes a queued world proposal using %s, and keeps its choice with the overrides %j", async (policy, extra, sent) => {
+      await profile(policy, extra);
       const scope = { ownerUserId: await initialOwnerId(pool) };
       const api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
       const job = await api.submit(scope, { kind: "world_concept", idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" }, prompt });
@@ -254,7 +263,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       for (let turn = 0; turn < 6 && (await api.get(scope, job.id))?.status !== "awaiting_review"; turn++) await worker.runNext({ workerId: "world-test", leaseSeconds: 60 });
       expect(await api.get(scope, job.id)).toMatchObject({ status: "awaiting_review" });
       expect(requests).toHaveLength(1 + fixture.world.character_seeds.length);
-      for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" } });
+      for (const request of requests) expect(request).toMatchObject({ response_format: { type: "json_object" }, ...sent });
       const saved = (await pool.query("SELECT execution_snapshot AS value FROM authoring_jobs WHERE id = $1", [job.id])).rows[0].value;
       expect(saved.protocols.characterResponse).toBe("compatible-json-v1"); expect(saved).not.toHaveProperty("version");
     });

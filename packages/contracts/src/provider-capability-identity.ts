@@ -1,4 +1,5 @@
 import { resolveChatCompletions } from "./chat-completions.js";
+import { compatibleServerForRecords } from "./compatible-server.js";
 import { sha256Hex } from "./hash.js";
 
 type RouteConfiguration = Readonly<Record<string, unknown>>;
@@ -29,12 +30,15 @@ export function capabilityRouteConfigHash(configuration: RouteConfiguration): st
   const legacy = resolveChatCompletions();
   const unchanged = !settings || (settings.tokenLimitField === legacy.tokenLimitField && settings.instructionRole === legacy.instructionRole
     && settings.sampling && settings.streamUsageOption && settings.jsonObject);
+  // A record says what one server did with a schema, so naming a server that Nexus treats differently asks for new ones.
+  const server = compatibleServerForRecords(configuration);
   return sha256Hex(JSON.stringify({
     version: 1,
     streaming: providerStreamingEnabled(configuration),
     textResponseFormatPolicy: effectiveSchemaPolicy(configuration),
     ...(configuration.reasoningEffort === undefined ? {} : { reasoningEffort: configuration.reasoningEffort }),
-    ...(unchanged ? {} : { chatCompletions: settings })
+    ...(unchanged ? {} : { chatCompletions: settings }),
+    ...(server ? { compatibleServer: server } : {})
   }));
 }
 

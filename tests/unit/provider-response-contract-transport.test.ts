@@ -1,3 +1,4 @@
+import { logger } from "../../packages/logger/src/index.js";
 import { providerProfileInputSchema } from "../../packages/contracts/src/generation.js";
 import { STORY_SYSTEM_PROMPT, STORY_MEMORY_PROMPT_PROTOCOL_VERSION, storyOutputEncodingContract } from "../../packages/contracts/src/story-prompt.js";
 import { composeEffectiveStorySystemPrompt } from "../../packages/story-engine/src/effective-story-system-prompt.js";
@@ -394,6 +395,59 @@ describe("prepared response-contract transport", () => {
       expect(JSON.stringify(failure)).not.toContain("PRIVATE");
       expect(onChunk).not.toHaveBeenCalled();
     } finally { await provider.close(); }
+  });
+
+  describe("a server that answers without enforcing the schema", () => {
+    const WARNING = '199 omlx "response_format strict json_schema not enforced; grammar-constrained decoding unavailable, output is best-effort and NOT schema-enforced"';
+    const answer = '{"visible":true}';
+    const reply = (streaming: boolean, warning: string | null, cancelled = vi.fn()) => {
+      const headers = { "content-type": streaming ? "text/event-stream" : "application/json", ...(warning ? { warning } : {}) };
+      const text = streaming
+        ? `data: ${JSON.stringify({ id: "omlx-id", model: profile.model, choices: [{ delta: { content: answer }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`
+        : JSON.stringify({ id: "omlx-id", model: profile.model, choices: [{ message: { content: answer }, finish_reason: "stop" }] });
+      let sent = false;
+      return new Response(new ReadableStream({ pull(controller) {
+        if (sent) return controller.close();
+        sent = true; controller.enqueue(new TextEncoder().encode(text));
+      }, cancel: cancelled }, { highWaterMark: 0 }), { headers });
+    };
+    const call = (configuration: Record<string, unknown>, streaming: boolean, response: Response, changes: Record<string, unknown> = {}) => {
+      const onChunk = vi.fn();
+      const provider = transport((async () => response) as typeof fetch);
+      return { onChunk, result: callTextProvider({ ...profile, providerType: "openai_compatible", configuration }, {
+        systemPrompt: "system", input: "input", ...(streaming ? { onChunk } : {}), responseContract: verifiedStoryContract("openai_compatible", streaming), ...changes
+      }, provider).finally(() => provider.close()) };
+    };
+
+    it.each([[false, {}], [true, {}], [false, { textResponseFormatPolicy: "required" }], [true, { textResponseFormatPolicy: "required", compatibleServer: "omlx" }]] as const)(
+      "stops a required schema before the first token (stream %s, %j)", async (streaming, configuration) => {
+        const cancelled = vi.fn();
+        const { onChunk, result } = call(configuration, streaming, reply(streaming, WARNING, cancelled));
+        await expect(result).rejects.toMatchObject({ name: "PreparedResponseContractError", code: "provider_schema_not_enforced",
+          diagnosticCode: "provider_schema_unsupported", retryable: false, partialContent: "" });
+        expect(cancelled).toHaveBeenCalledOnce();
+        expect(onChunk).not.toHaveBeenCalled();
+      });
+
+    it.each([[false, "auto"], [true, "auto"], [false, "legacy"]] as const)("keeps and marks the answer when no schema is required (stream %s, %s)", async (streaming, textResponseFormatPolicy) => {
+      const warnings = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+      try {
+        await expect(call({ textResponseFormatPolicy }, streaming, reply(streaming, WARNING)).result).resolves.toMatchObject({ content: answer, schemaNotEnforced: true });
+        expect(warnings).toHaveBeenCalledWith(expect.objectContaining({ event: "provider_schema_not_enforced", operation: "story", streaming, outcome: "kept" }));
+      } finally { warnings.mockRestore(); }
+    });
+
+    it("finds the header among others and ignores every other warning", async () => {
+      await expect(call({}, false, reply(false, `110 proxy "Response is Stale", ${WARNING}`)).result).rejects.toMatchObject({ code: "provider_schema_not_enforced" });
+      for (const other of [null, '199 proxy "response_format not enforced"', '199 omlx "context truncated"', '110 omlx "Response is Stale"']) {
+        const result = await call({}, false, reply(false, other)).result;
+        expect(result.content).toBe(answer);
+        expect(result).not.toHaveProperty("schemaNotEnforced");
+      }
+      // A request without a schema has nothing to enforce, and another provider type is not read.
+      const unbound = await call({}, false, reply(false, WARNING), { responseContract: contract("json_object") }).result;
+      expect(unbound).not.toHaveProperty("schemaNotEnforced");
+    });
   });
 
   it("pins verified v2 OpenRouter routes on the exact schema request", async () => {

@@ -515,6 +515,13 @@ describe("System Archive contracts", () => {
       .toMatchObject({ record: { authority: { configuration: { chatCompletions } } } });
     expect(() => systemRecordEnvelopeSchema.parse(provider({ chatCompletions }))).toThrow();
     expect(() => systemRecordEnvelopeSchema.parse(provider({ chatCompletions }, "image", "openai_compatible"))).toThrow();
+    for (const compatibleServer of ["omlx", "lmstudio"]) for (const role of ["text", "auxiliary"]) {
+      const named = { chatCompletions, compatibleServer };
+      expect(systemRecordEnvelopeSchema.parse(provider(named, role, "openai_compatible"))).toMatchObject({ record: { authority: { configuration: named } } });
+    }
+    expect(() => systemRecordEnvelopeSchema.parse(provider({ compatibleServer: "omlx" }, "text", "manifest"))).toThrow();
+    expect(() => systemRecordEnvelopeSchema.parse(provider({ compatibleServer: "omlx" }, "image", "openai_compatible"))).toThrow();
+    expect(() => systemRecordEnvelopeSchema.parse(provider({ compatibleServer: "vllm" }, "text", "openai_compatible"))).toThrow();
     const configuration = { modelPrices, promptCacheLifetime: "5m", retryLimit: 2 };
     const parsed = systemRecordEnvelopeSchema.parse(provider(configuration));
     expect((parsed.record as { authority: { configuration: unknown } }).authority.configuration).toEqual(configuration);
