@@ -116,15 +116,9 @@ three times, and a retry without a change counts too.
 Pictures show no message with **Require verified schema**. A picture is still made: if no
 Auxiliary model writes the prompt, the passage itself is the prompt. The log then has
 `illustration_text_route_unavailable` with the reason `schema_not_verified`. A picture
-prompt keeps the choice that it was queued with. A new setting counts for prompts that
-are queued later, and when you make the pictures of a turn again.
-
-Two cases do not follow the setting yet. Passages that are queued only when a turn is
-accepted always get a plain JSON request, also with **Require verified schema**. These
-are the last passage of a streamed turn and all passages of a turn that was not
-streamed. The Auxiliary model of a new turn always gets plain JSON too. With an
-OpenRouter preset as the story model, the story model writes no picture prompts for
-new turns, only when you make the pictures again.
+prompt keeps the choice that it was queued with, and all pictures of one turn have the
+same choice. A new setting counts from the next turn on, and when you make the pictures
+of a turn again.
 
 The provider editor shows a server-owned advisory summary for the selected model:
 **verified**, **advertised**, **unsupported**, or **unknown**. An advertised

@@ -123,6 +123,8 @@ export type ApiGenerationProviderCollaborators = ProviderConsumerRuntime & CastT
 export type WorkerGenerationProviderCollaborators = ApiGenerationProviderCollaborators & Readonly<{
   attributeCosts: Pick<ProviderCostPort, "attributeGenerationCostsToTurn">;
   preparedTextExecutor: PreparedAuthoringTextExecutor;
+  /** For the picture prompts of a turn. Required, because without it they are prepared as if native text plans were off. */
+  illustrationTextPlans: DirectAuthoringTextPlanOptions;
 }>;
 
 export type IllustrationProviderCollaborators = ProviderConsumerRuntime & Readonly<{
@@ -472,6 +474,7 @@ function createInternals(
       responseFormatCapabilities,
       responseFormatInventory: base.runtime.inventory,
       preparedTextExecutor,
+      illustrationTextPlans: authoringTextPlans,
       loadQueuedTextProfile: (client: DatabaseClient, ownerUserId: string, providerProfileId: string, model?: string) =>
         bind(client).runtime.execution.text({ ownerUserId }, providerProfileId, "text", model)
     }),

@@ -1060,7 +1060,7 @@ integration("illustration accuracy", () => {
           textSelection: { kind: "openrouter_preset", slug: "picture-prompts" }, contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, configuration: {}, apiKey: "test" }, credentialSecret);
         await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [campaignId, preset.id]);
         const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!;
-        // The story worker saves this for every turn of a preset.
+        // Older versions of the story worker saved this for every turn of a preset.
         await pool.query("UPDATE generation_jobs SET status='completed',result_turn_id=$2,expected_turn_number=2,streaming_segments_state=$3 WHERE id=$1",
           [generationId, turn.id, JSON.stringify({ illustrationTextExecutionSnapshot: unavailable })]);
         await expect(generateTurnIllustrationSegments(pool, turn.id, { mode: "rebuild" }, native())).resolves.toMatchObject({ duplicate: false });
