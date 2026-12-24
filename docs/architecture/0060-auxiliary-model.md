@@ -55,7 +55,8 @@ The story model then gets the same task from the start, with its ordinary checks
 | Characters that wait for the player in each usable answer | 0.2 | 1.0 |
 | Characters refused because of a wrong quote in each usable answer | 0.1 | 0.2 |
 
-- The comparison cannot enforce the answer format, and real tracking does. So fewer answers should be unusable in the application, and the story model reads those.
+- The comparison cannot enforce the answer format. Real tracking asks the server to enforce it, so fewer answers should be unusable in the application.
+- A server that ignores this request makes the Auxiliary model useless for tracking. We tried that in the application with longer turns and a connection that only added the format to the prompt: 1 of 11 first answers was usable. The story model then read the turns, so each took two requests. The check before tracking does not find this, because its short text is easy to copy.
 - Most characters that waited were the right ones, but the model wrote their full name where the text has only the first. Nexus can correct that itself ([#498](https://github.com/cmacnichol/infinite-quest-nexus/pull/498)). With that change, 0.2 characters wait in each answer (17 new answers).
 - A refused character is missing until another turn names them. That is the disadvantage that stays, and **Story provider** in the campaign avoids it.
 

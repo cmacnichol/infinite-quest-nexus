@@ -68,6 +68,8 @@ Tracking reads each turn once, so it is often the largest part of the supporting
 | One of your text profiles | [That profile](./text.md#character-tracking-on-its-own-provider), and never another one |
 
 - **The model has to pass a check first.** Nexus sends it a short made-up text, once for each model and its settings. Only OpenAI, OpenAI-compatible and OpenRouter profiles can track characters. Until the check has passed, the story model tracks as before.
+- **Your model server has to enforce the answer format** (`response_format` with a JSON schema). Some servers accept the format and only add it to the prompt. A small model then often leaves out required parts, the story model reads the turn again, and tracking takes longer than without an Auxiliary model. Nexus cannot see this in its check. oMLX, for example, enforces the format only with its optional `grammar` package, and writes a warning to its log without it.
+- **To find out,** look for `auxiliary_model_fallback` with `invalid_output` in the Nexus log. If it is there for most turns, choose **Story provider** as the tracking provider.
 - **If the model fails the check,** the character settings say why. Change the profile, then select **Check again**.
 - **When it cannot read a turn, the story model reads that turn.** Each of them gets one try for each part of the turn. A scan of earlier turns changes to the story model for good when this happens in three turns in a row.
 - **A turn or a scan that is already queued keeps its models.** An Auxiliary model that you add later starts with the next turn.
