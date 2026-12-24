@@ -17,10 +17,11 @@ import { prepareAuthoringResponseContractExecution, prepareAuthoringTextExecutio
 import { withTextExecutionOverrides } from "../../services/runtime/src/text-execution-overrides.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
-import { ProviderHttpError, type ProviderResult } from "../../packages/story-engine/src/providers.js";
+import { ProviderHttpError, type ProviderRequest, type ProviderResult } from "../../packages/story-engine/src/providers.js";
 import { PreparedRouteTerminalError, type PresetRouteFailureReason } from "../../packages/story-engine/src/preset-route-execution.js";
 import { expandWorldCharacterSeed, generateStandalonePlayableCharacter, generateWorldOutline } from "../../services/runtime/src/provider-world-generation-adapter.js";
-import { createSourceAuthoringAdapter } from "../../services/runtime/src/source-authoring-adapter.js";
+import { createSourceAuthoringAdapter, renderSourceExtractionProviderRequest } from "../../services/runtime/src/source-authoring-adapter.js";
+import { createRuntimeSourceAuthoringRequestBudget } from "../../services/runtime/src/source-authoring-budget.js";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const descriptor = { id: "text-1", model: "model-pinned", contextWindowTokens: 8192, maxOutputTokens: 1024, requestTimeoutMs: 10_000, temperature: 0.7, configuration: {} };
@@ -722,6 +723,124 @@ describe("executeAuthoringStage", () => {
       expect(execute).not.toHaveBeenCalled();
       await run(stageKey, limits, selection(facts.slice(0, 1)));
       expect(execute).toHaveBeenCalled();
+    });
+  });
+
+  describe("the repair of a full part of a story import", () => {
+    const paragraph = (index: number) => `Paragraph ${index} says that the keeper walked the long road to the harbor and counted lamps.`;
+    const story = Array.from({ length: 240 }, (_, index) => paragraph(index)).join("\n\n");
+    const limits = { contextWindowTokens: 8_192, maxOutputTokens: 1_024 };
+    const protocols = { ...snapshot.protocols, source: SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, sourceWorld: SOURCE_WORLD_PROMPT_PROTOCOL_VERSION };
+    type Answer = (evidenceId: string) => ProviderResult;
+    type Part = ReturnType<typeof planSourceChunks>[number];
+
+    const fact = (evidenceId: string, category = "event") => ({ category, subject: "The keeper", predicate: "counts", value: "The keeper counts the lamps.", provenance: "stated", citations: [{ evidenceId }] });
+    const facts = (...items: ReturnType<typeof fact>[]) => providerResult(JSON.stringify({ facts: items }));
+    const usable: Answer = (evidenceId) => facts(fact(evidenceId));
+    const cutOff: Answer = () => ({ ...providerResult('{"facts":['), outputLimited: true });
+
+    /** The planning and extraction steps of one import, with the answers of the model in their order. */
+    async function importer(kind: "legacy" | "native", text = story, size = limits) {
+      const source = normalizeSourceDocument("chapter.txt", text, "job-1"), boundaryParagraphId = source.paragraphs.at(-1)!.id;
+      const sent: ProviderRequest[] = []; let answers: Answer[] = [];
+      const answer = async (request: ProviderRequest) => {
+        sent.push(request);
+        return answers.shift()!(JSON.parse(request.input).chunk.paragraphSpans[0].evidenceId);
+      };
+      const legacy = { ...descriptor, ...size, name: "Legacy source", providerRole: "text" as const, providerType: "lmstudio" as const, execute: answer };
+      const native = { ...legacy, id: "00000000-0000-4000-8000-000000000051", name: "Native source", providerType: "openrouter" as const, model: "source-model",
+        endpointIdentity: "source-endpoint", executionRevision: "source-profile", authorityRevision: "source-authority", textSelection: { kind: "openrouter_preset" as const, slug: "source" },
+        execute: async () => { throw new Error("legacy source execution must not run"); } };
+      const prompt = (repair: boolean) => buildSourceExtractionPrompt({ instructions: "", sourceText: "", mode: "faithful", chunk: { sourceRange: { start: 0, end: 0 }, paragraphSpans: [] }, repair }).systemPrompt;
+      const prepared = kind === "legacy" ? undefined : await prepareAuthoringResponseContractExecution({
+        ownerUserId: "owner-1", execution: native, operationPrompts: { sourceExtraction: prompt(false), sourceExtractionRepair: prompt(true) },
+        ports: {
+          resolvePreset: async () => ({ slug: "source", name: "Source", versionId: "source-v1", version: 1, configHash: "a".repeat(64), config: { models: ["source-model"] }, systemPrompt: "Frozen source preset." }),
+          discoverModels: async () => [{ id: "source-model", ...size }]
+        }
+      });
+      const provider = prepared ? native : legacy;
+      const dispatch = createRuntimeAuthoringStageDispatcher({
+        execution: { text: async () => provider } as never, sha256,
+        ...(prepared ? { preparedExecutor: { execute: async (input: any) => {
+          // The executor of a preset serializes the request again, and refuses other bytes than the measured ones.
+          expect(input.preparedRequest.body).toBe(serializePreparedAuthoringRequest({ execution: native, prepared, operation: input.logicalReservation.operation === "repair" ? "sourceExtractionRepair" : "sourceExtraction", request: input.request }).body);
+          return answer(input.request);
+        } } } : {})
+      });
+      const step = (stageKey: string, extra: object = {}) => dispatch(runtimeStage({
+        input: { kind: "story_source", idempotencyKey: "source-key", target: { kind: "new_world" }, name: "chapter.txt", text, mode: "faithful", boundaryParagraphId, instructions: "" },
+        snapshot: createAuthoringExecutionSnapshot(provider, {}, protocols, sha256, prepared), stageKey, ...extra
+      }));
+      return {
+        sent,
+        async plan() {
+          const output = await step("source:plan");
+          if (output.kind !== "source_plan") throw new Error("Expected a plan.");
+          return output.chunks as Part[];
+        },
+        extract(chunks: readonly Part[], part: Part, ...replies: Answer[]) {
+          sent.length = 0; answers = replies;
+          return step(`source:chunk:${part.id}`, { parentOutputs: [{ kind: "source_plan", chunks }] });
+        }
+      };
+    }
+
+    /** A legacy plan as jobs stored it before: a full part has no room for the issues of an unusable answer. */
+    function planWithoutRoom(text = story, size = limits) {
+      const source = normalizeSourceDocument("chapter.txt", text, "job-1");
+      const budget = createRuntimeSourceAuthoringRequestBudget({ ...descriptor, ...size, providerType: "lmstudio" } as never);
+      return planSourceChunks({ source, boundaryParagraphId: source.paragraphs.at(-1)!.id, systemPrompt: "", instructions: "", budget: budget.budget, includeChunkCoordinates: true, mode: "faithful",
+        renderRequest: (frame) => budget.render(renderSourceExtractionProviderRequest({ ...frame, sourceRange: frame.sourceRange ?? { start: 0, end: 0 }, paragraphSpans: frame.paragraphSpans ?? [], mode: "faithful", issues: [] })) });
+    }
+
+    describe.each(["legacy", "native"] as const)("with %s plans", (kind) => {
+      it.each<[string, Answer, string]>([
+        ["a short answer that is not JSON", () => providerResult("not json"), "Generated source response is not valid JSON."],
+        // This answer passes the limit of the native route, and not the lower limit of a story import.
+        ["a long answer with one wrong citation", (id) => facts(...Array.from({ length: 14 }, () => fact(id)), fact(`evidence:${"0".repeat(24)}`)), "Generated source citation does not identify a selected source paragraph."],
+        ["a longer answer with a fault in each fact", (id) => facts(...Array.from({ length: 25 }, () => fact(id, "weather"))), "Generated content contains an unsupported value."],
+        ["an answer that hit the output limit", cutOff, "Generated source output was truncated before completion."]
+      ])("repairs %s in the same try", async (_name, unusable, message) => {
+        const { sent, plan, extract } = await importer(kind), chunks = await plan();
+        expect(chunks.length).toBeGreaterThan(2);
+        for (const part of chunks) {
+          expect(await extract(chunks, part, unusable, usable)).toMatchObject({ kind: "source_extraction", facts: [{ value: "The keeper counts the lamps." }] });
+          expect(sent).toHaveLength(2);
+          expect(JSON.parse(sent[1]!.recoveryInput!).issues[0]).toMatchObject({ message });
+        }
+      });
+
+      it("still splits a full part when its repair hits the output limit as well", async () => {
+        const { sent, plan, extract } = await importer(kind), chunks = await plan();
+        await expect(extract(chunks, chunks[0]!, cutOff, cutOff)).rejects.toMatchObject({ code: "source_split_needed", chunkId: chunks[0]!.id });
+        expect(sent).toHaveLength(2);
+      });
+
+      it("keeps a short story in one part", async () => {
+        const text = [0, 1, 2].map(paragraph).join("\n\n");
+        expect(await (await importer(kind, text)).plan()).toMatchObject([{ id: "source-chunk:0", sourceRange: { start: 0, end: text.length } }]);
+      });
+    });
+
+    it("goes on with a plan that was stored before, and names the fault when a part has no room for a repair", async () => {
+      const chunks = planWithoutRoom(), { extract } = await importer("legacy"), seen = new Set<string>();
+      for (const part of chunks) {
+        expect(await extract(chunks, part, usable)).toMatchObject({ kind: "source_extraction" });
+        seen.add(await extract(chunks, part, () => providerResult("not json"), usable).then((output) => output.kind, (error) => `${error.authoringFailure.code} ${error.authoringFailure.retryable}`));
+      }
+      expect([...seen].sort()).toEqual(["invalid_authoring_output true", "source_extraction"]);
+    });
+
+    it("does not refuse a story that needs the room of the repair for its text", async () => {
+      // One paragraph in 200 parts leaves about five characters for each, which is less than an issue needs.
+      const text = "a".repeat(1_000), size = (contextWindowTokens: number) => ({ ...limits, contextWindowTokens });
+      const fits = (contextWindowTokens: number) => { try { return planWithoutRoom(text, size(contextWindowTokens)).length <= 200; } catch { return false; } };
+      let low = 2_000, high = limits.contextWindowTokens;
+      while (high - low > 1) { const middle = Math.floor((low + high) / 2); if (fits(middle)) high = middle; else low = middle; }
+
+      expect(await (await importer("legacy", text, size(high))).plan()).toEqual(planWithoutRoom(text, size(high)));
+      await expect((await importer("legacy", text, size(low))).plan()).rejects.toMatchObject({ authoringFailure: { code: "source_requires_larger_context" } });
     });
   });
 
