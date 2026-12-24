@@ -45,6 +45,21 @@ The story model then gets the same task from the start, with its ordinary checks
 
 **Character tracking checks the model first.** A model tracks characters only if its provider type can do it, its settings name a model, and Nexus has a passed check of the answer format. The default Auxiliary model needs the same. Without that the story model tracks as before, the log has `auxiliary_model_unavailable`, and the character settings say which model tracks and why, with a button that checks again. Accepting a turn does not wait for a check: the story model reads that turn, and the check runs beside it.
 
+**A small model tracks faster, but not as well.** We measured 24 requests for each model with three made-up scenes. The Auxiliary model had 26 billion parameters with 4 of them active (4-bit), and the story model 31 billion:
+
+| | Story model | Auxiliary model |
+| --- | --- | --- |
+| Time, median | 42 s | 12 s |
+| Usable answers | 24 of 24 | 19 of 24 |
+| Characters accepted in each usable answer | 1.9 | 1.4 |
+| Characters that wait for the player in each usable answer | 0.2 | 1.0 |
+| Characters refused because of a wrong quote in each usable answer | 0.1 | 0.2 |
+
+- The comparison cannot enforce the answer format. Real tracking asks the server to enforce it, so fewer answers should be unusable in the application.
+- A server that ignores this request makes the Auxiliary model useless for tracking. We tried that in the application with longer turns and a connection that only added the format to the prompt: 1 of 11 first answers was usable. The story model then read the turns, so each took two requests. The check before tracking does not find this, because its short text is easy to copy.
+- Most characters that waited were the right ones, but the model wrote their full name where the text has only the first. Nexus can correct that itself ([#498](https://github.com/cmacnichol/infinite-quest-nexus/pull/498)). With that change, 0.2 characters wait in each answer (17 new answers).
+- A refused character is missing until another turn names them. That is the disadvantage that stays, and **Story provider** in the campaign avoids it.
+
 **Character tracking keeps its allowance of two requests for each part of a turn.** The first belongs to the Auxiliary model and the second to the story model. The job changes to the story model in the transaction that starts the second try, so this holds also when a worker stops and nobody knows whether the first request arrived. Characters are only recorded with the end of a part, so no turn counts twice. The story model reads the rest of that turn. After three turns in a row that needed the story model, the rest of a scan stays with it, so that a long scan does not pay for a model that cannot do it. One odd answer does not change a scan.
 
 **A named tracking provider has no fallback.** That is so for the campaign's **Tracking provider** and for the profile named in a scan. If it cannot be used, the turn stays unread until the player decides. The limit on tracking requests at once is the one of the profile that is asked.
