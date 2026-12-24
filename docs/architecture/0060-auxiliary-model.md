@@ -54,7 +54,7 @@ The story model then gets the same task from the start, with its ordinary checks
 | Check | Story model | Auxiliary model |
 | --- | --- | --- |
 | The text contains the requested scene (`scene_coverage_validation`) | 36 of 36 right | 32 of 36 right |
-| The text contains the events that were due (`event_coverage_validation`) | All right | 33 of 36 right |
+| The text contains the events that were due (`event_coverage_validation`) | 36 of 36 right | 33 of 36 right |
 | Events after the story (`event_trigger_after`) | None missed, 9 s | 7 of 48 missed, 3.6 s |
 | Events before the story (`event_trigger_before`) | 126 of 126 right, 10.7 s | 128 of 132 right, 4.7 s |
 | Assessment of the action (`rpg_assessment`) | 28 of 28 right, 8.9 s | 23 of 28 right, 3.7 s |
