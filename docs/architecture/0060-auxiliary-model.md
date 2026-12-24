@@ -37,10 +37,10 @@ Every text request of a campaign goes to its story model: the story itself, and 
 
 | Reason in the log | When |
 | --- | --- |
-| `too_large` | The request does not fit the context window of the Auxiliary model. Nothing was sent to it |
+| `too_large` | The request does not fit the context window of the Auxiliary model. Nothing was sent to it, or its provider refused the request as too long |
 | `schema_not_verified` | The profile has **Require verified schema**, and the Auxiliary model has no verification for the task. Nothing was sent to it |
 | `provider_failed` | The request failed, or the profile could not prepare it for another reason |
-| `invalid_output` | The answer could not be used after the ordinary repair, it was incomplete, or it offered nothing new |
+| `invalid_output` | The answer could not be used after the ordinary repair, it was incomplete, it offered nothing new, or another model gave it |
 
 The story model then gets the same task from the start, with its ordinary checks and repairs. It does not see the rejected answer. The log has `auxiliary_model_fallback` with the task, the reason and the two profile IDs, never story text. A profile that cannot be loaded is skipped and logged as `auxiliary_model_unavailable`.
 

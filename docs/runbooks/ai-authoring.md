@@ -67,6 +67,30 @@ that answer instead, or splits the chunk after an output limit, and no such even
 written. A request that is too large for an Auxiliary model writes only
 `auxiliary_model_fallback` with the reason `too_large`.
 
+`authoring_route_failed` records a stage whose request ended without a usable answer while
+the job uses native text plans: the stored failure `code`, the `routeCode` and `reason` of
+the route, the `physicalAttemptId`, and the HTTP status if there was one. The route has
+already made its own attempts, so the stage does not run again by itself.
+
+| What happened | Stored code | Retry can help |
+| --- | --- | --- |
+| The provider refused the request, the key, the model or the format | `authoring_provider_rejected` | No |
+| The provider was busy, had a fault or could not be reached; or the profile changed just before the request | `authoring_provider_unavailable` | Yes |
+| No answer came within the request timeout | `authoring_provider_timeout` | Yes |
+| The provider found the request too long | `authoring_context_exceeded` | No |
+| The answer was over the size limit of the server | `authoring_output_limit` | No |
+| Another model or provider answered | `invalid_authoring_output` with the issue `model_mismatch` | Yes |
+| The answer was empty, or not in the requested format | `invalid_authoring_output` | Yes |
+| A worker stopped after it had sent the request, so the outcome is unknown | `authoring_retry_exhausted` | Yes |
+| The request was cancelled while the worker still had its claim | `authoring_cancelled` | No |
+
+A failure that Retry cannot help ends the job, unless the job has work to keep. A character
+of a world leaves it recoverable when the world is finished, and a part of a story when
+another part is. A world draft or a character of an import always leaves it recoverable,
+because the reviewed facts would be lost. Retry sends a new request; nothing else sends one
+twice. A worker that lost its claim stores nothing, because the stage belongs to another
+worker then.
+
 `authoring_transport_retry`, `authoring_repair_started`, and
 `authoring_validation_completed` explain the work between provider calls. Failed
 validation records bounded, sanitized issue paths and reasons. These diagnostics

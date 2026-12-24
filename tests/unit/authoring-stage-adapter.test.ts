@@ -679,7 +679,7 @@ describe("executeAuthoringStage", () => {
     expect(text).toHaveBeenCalledWith({ ownerUserId: "owner-1" }, "text-1", "text", "model-pinned", snapshot.contextWindowTokens);
   });
 
-  describe("a story import that does not fit its text model", () => {
+  describe("a story import that its text model cannot do", () => {
     const text = Array.from({ length: 120 }, (_, index) => `Paragraph ${index} says that the keeper walked the long road to the harbor and counted lamps.`).join("\n\n");
     const source = normalizeSourceDocument("chapter.txt", text, "job-1"), first = source.paragraphs[0]!, boundaryParagraphId = source.paragraphs.at(-1)!.id;
     const protocols = { ...snapshot.protocols, source: SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION, sourceWorld: SOURCE_WORLD_PROMPT_PROTOCOL_VERSION };
@@ -724,10 +724,16 @@ describe("executeAuthoringStage", () => {
       expect(execute).not.toHaveBeenCalled();
       await run(stageKey, limits, selection(facts.slice(0, 1)));
       expect(execute).toHaveBeenCalled();
+
+      // A provider that refuses the request must not end the job either, because the reviewed facts would be lost.
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never);
+      execute.mockRejectedValueOnce(new PreparedRouteTerminalError("prepared_route_terminal", "authentication", "PRIVATE"));
+      expect(await run(stageKey, limits, selection(facts.slice(0, 1)))).toEqual({ code: "authoring_provider_rejected", stage: "source", retryable: true, issues: [] });
+      warn.mockRestore();
     });
   });
 
-  describe("a world or a character that does not fit its native text model", () => {
+  describe("a world or a character that its native text model cannot do", () => {
     const operationPrompts = { worldOutline: "Write the world.", worldOutlineRepair: "Repair the world.", seedCharacter: "Write the character.", seedCharacterRepair: "Repair the character.",
       standaloneCharacter: "Create the character.", standaloneCharacterRepair: "Create the character." };
     const native = { ...descriptor, maxOutputTokens: 2048, id: "00000000-0000-4000-8000-0000000000cc", name: "Native", providerRole: "text" as const, providerType: "openrouter" as const, endpointIdentity: "endpoint",
@@ -755,8 +761,12 @@ describe("executeAuthoringStage", () => {
     afterEach(() => { warn.mockRestore(); });
 
     /** What the worker stores when the step stops, and how often the model was asked. */
-    async function run(step: string, length: number, answer: ProviderResult = providerResult("not json")) {
-      const execute = vi.fn(async (_request: unknown) => answer);
+    async function run(step: string, length: number, ...answers: (ProviderResult | Error)[]) {
+      const execute = vi.fn(async (_request: unknown) => {
+        const answer = answers.length > 1 ? answers.shift()! : answers[0] ?? providerResult("not json");
+        if (answer instanceof Error) throw answer;
+        return answer;
+      });
       const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text: async () => native } as never, sha256, preparedExecutor: { execute } });
       const failure = await dispatch(runtimeStage({ snapshot: frozen, ...steps[step]!(length) })).then((output) => output.kind, (error) => error.authoringFailure ?? error);
       return { failure, asked: execute.mock.calls.length };
@@ -789,6 +799,35 @@ describe("executeAuthoringStage", () => {
       expect(await direct(4_000)).toMatchObject({ authoringFailure: { code: "invalid_authoring_output" } }); expect(execute).toHaveBeenCalledTimes(2);
       const last = await longest(async (length) => { await direct(length); return execute.mock.calls.length > 0; });
       expect(await direct(last)).toBeInstanceOf(ContextBudgetError); expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([["a world", "world"], ["a character", "character"], ["a character of a world", "character"]] as const)("stores why the provider gave no answer for %s, and logs it without the provider's words", async (step, stage) => {
+      const refused = new PreparedRouteTerminalError("prepared_route_terminal", "unknown", "PRIVATE", "attempt-1", { cause: new ProviderHttpError(400, null, "PRIVATE") });
+      const failure = { code: "authoring_provider_rejected", stage, retryable: false, issues: [] };
+      expect(await run(step, 4_000, refused)).toEqual({ failure, asked: 1 });
+      expect(warn.mock.calls).toEqual([[{ event: "authoring_route_failed", authoringJobId: "job-1", stageKey: expect.any(String), stageId: "stage-1", stageGeneration: 1,
+        code: "authoring_provider_rejected", routeCode: "prepared_route_terminal", reason: "unknown", physicalAttemptId: "attempt-1", httpStatus: null }]]);
+      // The same for the request that repairs an unusable answer.
+      expect(await run(step, 4_000, providerResult("not json"), new PreparedRouteTerminalError("prepared_route_exhausted", "provider_unavailable", "PRIVATE")))
+        .toEqual({ failure: { ...failure, code: "authoring_provider_unavailable", retryable: true }, asked: 2 });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("PRIVATE");
+    });
+
+    it("gives a step whose claim was lost no reason, because another worker has it", async () => {
+      const lost = new PreparedRouteTerminalError("prepared_route_lease_lost", "cancelled", "The lease was lost.");
+      expect((await run("a character", 4_000, lost)).failure).toBe(lost);
+      expect(warn.mock.calls.filter(([entry]) => (entry as { event: string }).event === "authoring_route_failed")).toEqual([]);
+    });
+
+    it("stores the reason of the story model when neither provider answers", async () => {
+      const execute = vi.fn()
+        .mockRejectedValueOnce(new PreparedRouteTerminalError("prepared_route_terminal", "invalid_identity", "PRIVATE"))
+        .mockRejectedValueOnce(new PreparedRouteTerminalError("prepared_route_deadline_exceeded", "deadline", "PRIVATE"));
+      const dispatch = createRuntimeAuthoringStageDispatcher({ execution: { text: async () => native } as never, sha256, preparedExecutor: { execute } });
+      await expect(dispatch(runtimeStage({ snapshot: { ...frozen, auxiliary: { source: "default_auxiliary", snapshot: frozen } } as never, ...steps["a character"]!(4_000) })))
+        .rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_timeout", stage: "character", retryable: true } });
+      expect(warn.mock.calls.map(([entry]) => entry)).toMatchObject([{ event: "auxiliary_model_fallback", reason: "invalid_output" }, { event: "authoring_route_failed", code: "authoring_provider_timeout" }]);
+      expect(execute).toHaveBeenCalledTimes(2);
     });
 
     it("stores the reason of the story model when neither model has room", async () => {

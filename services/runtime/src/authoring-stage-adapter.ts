@@ -17,7 +17,7 @@ import type { AuthoringIssue, AuthoringTextOperation } from "../../../packages/c
 import { isTextExecutionRole } from "../../../packages/contracts/src/provider-roles.js";
 import { stableStringify } from "../../../packages/domain/src/text.js";
 import type { RuntimeProviderExecutionPort, RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
-import { AuthoringResponseError } from "./authoring-response-adapter.js";
+import { AuthoringResponseError, preparedRouteFailure } from "./authoring-response-adapter.js";
 import { auxiliaryFallbackReason, logAuxiliaryFallback } from "./auxiliary-text.js";
 import {
   allocateOutlineCharacterIds,
@@ -42,6 +42,7 @@ import {
   type PreparedAuthoringTextExecutor,
   type PreparedDirectAuthoringTextExecution
 } from "./authoring-text-execution-preparation.js";
+import { PreparedRouteTerminalError } from "../../../packages/story-engine/src/preset-route-execution.js";
 import type { PreparedProviderRequest } from "../../../packages/story-engine/src/provider-request.js";
 import type { ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 export type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
@@ -326,6 +327,22 @@ function storableBudgetError(stage: LoadedAuthoringStage, error: unknown): unkno
 }
 
 /**
+ * Gives a step whose native text route ended a reason that the job can store. A step without one would stay at "running"
+ * until its lease ends, and start again without any use, because the route never sends a request twice. The world draft of a
+ * story import can always be tried again: the job would lose the reviewed facts if it ended. A lost claim stores nothing.
+ */
+function storableRouteError(stage: LoadedAuthoringStage, error: unknown): unknown {
+  if (!(error instanceof PreparedRouteTerminalError)) return error;
+  const failure = preparedRouteFailure(error);
+  if (!failure) return error;
+  logger.warn({
+    event: "authoring_route_failed", authoringJobId: stage.jobId, stageKey: stage.stageKey, stageId: stage.stageId, stageGeneration: stage.stageGeneration,
+    code: failure.code, routeCode: error.code, reason: error.reason, physicalAttemptId: error.attemptId, httpStatus: error.providerFailure?.httpStatus ?? null
+  });
+  return new AuthoringResponseError({ ...failure, stage: providerFailureStage(stage), retryable: failure.retryable || isSourceWorldStage(stage.stageKey) });
+}
+
+/**
  * Provider-bound half of the durable adapter. It reloads credentials by exact
  * pinned profile/model and rejects drift instead of resolving a newer default.
  * A job with an Auxiliary model asks that one first, and its story model once when that fails.
@@ -340,7 +357,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
     const { auxiliary, ...storySnapshot } = stage.snapshot;
     const askStoryModel = () => {
       const story = { ...stage, snapshot: storySnapshot };
-      return dispatch(story, "text").catch((error: unknown) => { throw storableBudgetError(story, error); });
+      return dispatch(story, "text").catch((error: unknown) => { throw storableRouteError(story, storableBudgetError(story, error)); });
     };
     if (!auxiliary) return askStoryModel();
     try { return await dispatch({ ...stage, snapshot: auxiliary.snapshot }, "auxiliary"); }

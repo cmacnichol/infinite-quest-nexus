@@ -4,8 +4,9 @@ import type { AuxiliaryModelChoice } from "../../../packages/contracts/src/index
 import { logger } from "../../../packages/logger/src/index.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
 import { estimatedInputSafetyAllowanceTokens } from "../../../packages/story-engine/src/provider-request.js";
+import { PreparedRouteTerminalError } from "../../../packages/story-engine/src/preset-route-execution.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
-import { AuthoringResponseError } from "./authoring-response-adapter.js";
+import { AuthoringResponseError, preparedRouteFailure } from "./authoring-response-adapter.js";
 import { UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { RuntimeSourceAuthoringBudgetError } from "./source-authoring-budget.js";
@@ -82,11 +83,9 @@ export function auxiliaryFallbackReason(error: unknown): AuxiliaryFallbackReason
   if (error instanceof ContextBudgetError || error instanceof RuntimeSourceAuthoringBudgetError) return "too_large";
   if (error instanceof UnverifiedAuthoringModelError) return "schema_not_verified";
   if (error instanceof UnusableAnswerError || error instanceof z.ZodError) return "invalid_output";
-  if (error instanceof AuthoringResponseError) {
-    const { code } = error.authoringFailure;
-    return code === "authoring_context_exceeded" ? "too_large" : code === "invalid_authoring_output" || code === "authoring_output_limit" ? "invalid_output" : "provider_failed";
-  }
-  return "provider_failed";
+  const code = error instanceof AuthoringResponseError ? error.authoringFailure.code
+    : error instanceof PreparedRouteTerminalError ? preparedRouteFailure(error)?.code : undefined;
+  return code === "authoring_context_exceeded" ? "too_large" : code === "invalid_authoring_output" || code === "authoring_output_limit" ? "invalid_output" : "provider_failed";
 }
 
 /**

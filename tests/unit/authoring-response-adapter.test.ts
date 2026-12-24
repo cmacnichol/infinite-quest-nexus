@@ -9,12 +9,16 @@ import {
   type ProviderResult
 } from "../../packages/story-engine/src/providers.js";
 import { ProviderResponseTooLargeError } from "../../packages/story-engine/src/provider-response.js";
-import { PreparedRouteTerminalError, type PresetRouteFailureReason } from "../../packages/story-engine/src/preset-route-execution.js";
+import { classifyPresetRouteFailure, PreparedRouteTerminalError, type PresetRouteFailureReason } from "../../packages/story-engine/src/preset-route-execution.js";
+import { responseFailureEvidence } from "../../packages/story-engine/src/provider-failure-diagnostics.js";
+import { PreparedResponseContractError } from "../../packages/story-engine/src/provider-response-format.js";
 import { extractJsonObject } from "../../packages/story-engine/src/output.js";
+import { authoringFailureSchema } from "../../packages/contracts/src/authoring.js";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { validateGeneratedCharacter } from "../../packages/domain/src/authoring-output.js";
 import {
   AuthoringResponseError,
+  preparedRouteFailure,
   runAuthoringResponse
 } from "../../services/runtime/src/authoring-response-adapter.js";
 
@@ -90,6 +94,65 @@ function creativeCharacter(overrides: Record<string, unknown> = {}) {
 function parseCreativeCharacter(content: string) {
   return validateGeneratedCharacter(extractJsonObject(content), "creative");
 }
+
+describe("why a native text route ended", () => {
+  const http = (status: number, extra: object = {}) => Object.assign(new ProviderHttpError(status, null, "PRIVATE"), extra);
+  const transport = (timedOut: boolean) => timedOut ? timeoutError() : new ProviderTransportError("PRIVATE", { ...timeoutError().transport, timedOut: false });
+  /** The error as the executor builds it: the provider's own error is inside the one of the response contract. */
+  function ended(cause: Error, reason: PresetRouteFailureReason = classifyPresetRouteFailure(cause).reason, code = "prepared_route_terminal") {
+    const details = { body: "PRIVATE", payloadHash: "hash" };
+    return new PreparedRouteTerminalError(code, reason, "PRIVATE", "attempt", { cause: new PreparedResponseContractError(cause, details) });
+  }
+  const rejected = { code: "authoring_provider_rejected", retryable: false, issues: [] }, unavailable = { code: "authoring_provider_unavailable", retryable: true, issues: [] },
+    timeout = { code: "authoring_provider_timeout", retryable: true, issues: [] };
+
+  it.each([
+    ["a refused request", http(400), rejected], ["a refused key", http(401), rejected], ["an unknown model", http(404), rejected],
+    ["an account without credit", http(429, { code: "provider_account_limit", routeFailureReason: "authentication", retryable: false }), rejected],
+    ["a busy provider that says it is no use to wait", http(429, { routeFailureReason: "provider_unavailable", retryable: false }), rejected],
+    ["a refusal by the model", Object.assign(new Error("PRIVATE"), { routeFailureReason: "refusal", diagnosticCode: "provider_refusal" }), rejected],
+    ["an address that the server may not use", new ProviderDestinationNotAllowedError("dns"), rejected],
+    ["a rate limit", http(429), unavailable], ["a server fault", http(500), unavailable], ["an unavailable provider", http(503), unavailable],
+    ["an overloaded provider with a status of its own", http(529, { routeFailureReason: "provider_unavailable" }), unavailable],
+    ["a lost connection", transport(false), unavailable],
+    ["a request that ran out of time", transport(true), timeout], ["a gateway that ran out of time", http(504), timeout],
+    ["a request that is too large", http(413), { code: "authoring_context_exceeded", retryable: false, issues: [] }],
+    ["an answer over the size limit of the server", new ProviderResponseTooLargeError(1), { code: "authoring_output_limit", retryable: false, issues: [] }],
+    ["an answer that cannot be read", new SyntaxError("PRIVATE"), { code: "invalid_authoring_output", retryable: true, issues: [{ path: "", code: "custom", message: "Generated content failed validation." }] }]
+  ])("finds the reason for %s", (_name, cause, expected) => {
+    expect(preparedRouteFailure(ended(cause))).toEqual(expected);
+  });
+
+  it("reads what the route knows when that says more than the provider's error", () => {
+    expect(preparedRouteFailure(ended(http(503), "deadline"))).toEqual(unavailable);
+    expect(preparedRouteFailure(ended(new Error("PRIVATE"), "deadline"))).toEqual(timeout);
+    expect(preparedRouteFailure(ended(new Error("PRIVATE"), "cancelled"))).toMatchObject({ code: "authoring_cancelled", retryable: false });
+    expect(preparedRouteFailure(new PreparedRouteTerminalError("prepared_route_terminal", "unknown", "PRIVATE"))).toEqual(unavailable);
+    const providerFailure = responseFailureEvidence(new Response(null, { status: 400 }), { error: { code: "context_length_exceeded" } }, "parsed");
+    expect(preparedRouteFailure(new PreparedRouteTerminalError("prepared_route_terminal", "unknown", "PRIVATE", "attempt", { cause: http(400) }, { providerFailure }))).toMatchObject({ code: "authoring_context_exceeded", retryable: false });
+  });
+
+  it("names another model as the reason, in words of the application", () => {
+    expect(preparedRouteFailure(ended(new Error("PRIVATE"), "invalid_identity"))).toEqual({ code: "invalid_authoring_output", retryable: true,
+      issues: [{ path: "", code: "model_mismatch", message: "The answer came from another model or provider than the provider profile asks for." }] });
+  });
+
+  it("stores nothing for a lost claim, and does not blame the provider for a stopped worker or a changed profile", () => {
+    const before = (code: string, reason: PresetRouteFailureReason) => preparedRouteFailure(new PreparedRouteTerminalError(code, reason, "PRIVATE"));
+    expect(before("prepared_route_lease_lost", "cancelled")).toBeNull();
+    expect(preparedRouteFailure(ended(http(400), "cancelled", "prepared_route_lease_lost"))).toBeNull();
+    expect(before("prepared_route_unknown_outcome", "ambiguous_transport")).toMatchObject({ code: "authoring_retry_exhausted", retryable: true });
+    expect(before("prepared_route_preflight_failed", "unknown")).toEqual(unavailable);
+  });
+
+  it("has a reason that a job can store for every end of a route", () => {
+    const reasons: PresetRouteFailureReason[] = ["rate_limit", "provider_unavailable", "model_unavailable", "authentication", "schema_invalid", "refusal", "cancelled", "deadline", "ambiguous_transport", "invalid_identity", "unknown"];
+    for (const reason of reasons) for (const cause of [http(400), http(503), transport(true), new Error("PRIVATE")]) {
+      const failure = authoringFailureSchema.parse({ ...preparedRouteFailure(ended(cause, reason)), stage: "world" });
+      expect(JSON.stringify(failure)).not.toContain("PRIVATE");
+    }
+  });
+});
 
 describe("runAuthoringResponse", () => {
   it("renders fixed application failures without raw details", () => {

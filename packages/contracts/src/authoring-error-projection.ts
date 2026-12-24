@@ -22,7 +22,9 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   invalid_format: "Generated content has an invalid format.",
   unrecognized_keys: "Generated content contains unsupported fields.",
   not_multiple_of: "Generated content contains an invalid numeric value.",
-  // The one code that is not about generated content: the profile requires a verified model, and nothing was sent.
+  // The last two are not about generated content. Here, the answer was not read, because another model wrote it.
+  model_mismatch: "The answer came from another model or provider than the provider profile asks for.",
+  // Here, the profile requires a verified model, and nothing was sent.
   model_unverified: "The text model is not verified for this task. Open its provider profile in Settings, then change Structured output from “Require verified schema” or verify the model."
 };
 
