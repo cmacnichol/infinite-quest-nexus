@@ -62,6 +62,8 @@ Each passage stores a cast list in `turn_illustration_segments.illustration_cast
 
 The list does not change afterwards. Retries, the fallback after a failed prompt, and regenerated pictures use the same people. If the cast cannot be read, the column stays null and the leader's visual reference is added to the prompt, as for passages from before migration `0167`. [ADR 0057](../architecture/0057-illustration-cast-list.md) records the decision.
 
+**Portraits.** A campaign can send the portraits of these people with the request, so that they look the same in every picture. The setting starts off. The job stores up to four people and their portraits in `image_jobs.reference_photos` when it is queued, so a retry sends the same ones. The worker reduces each portrait, removes its metadata, and adds the words that connect it to a person in the prompt. When the model takes no pictures or the provider refuses them, the request goes without them and the outcome is stored with the job. [ADR 0058](../architecture/0058-illustration-reference-photos.md) records the rules.
+
 A finished prompt has the art style first, then the scene. Exclusions travel apart from it; see [Style and exclusions](../nexus-guide/providers/images.md#style-and-exclusions).
 
 ## Library matching

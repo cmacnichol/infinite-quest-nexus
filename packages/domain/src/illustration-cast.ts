@@ -227,7 +227,7 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const wholeWord = (term: string) => new RegExp(`(?<![\\p{L}\\p{N}])${literal(term)}(?![\\p{L}\\p{N}])`, "gu");
 
 /** Where a text names someone, the longest spelling first. */
-function findName(person: Pick<IllustrationCastMember, "name" | "aliases">, text: string): RegExpExecArray | undefined {
+export function findName(person: Pick<IllustrationCastMember, "name" | "aliases">, text: string): RegExpExecArray | undefined {
   return [person.name, ...person.aliases].sort((a, b) => b.length - a.length).map((term) => {
     const opener = SENTENCE_OPENERS.has(term.toLocaleLowerCase("en-US"));
     return [...text.matchAll(wholeWord(term))].find((match) => !opener || !sentenceInitial(text, match.index));

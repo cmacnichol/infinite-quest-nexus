@@ -67,6 +67,7 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0051: The cast journal owns the Starting Character profile](./0051-cast-journal-owns-starting-character-profile.md)
 - [ADR 0055: An imported Infinite Worlds world keeps its original file](./0055-infinite-worlds-original-source.md)
 - [ADR 0057: An illustration prompt describes the people of its passage](./0057-illustration-cast-list.md)
+- [ADR 0058: Portraits go with a picture request as reference photos](./0058-illustration-reference-photos.md)
 
 ADR 0014 supersedes only the backward-compatibility portions of ADR 0013 that allowed legacy top-level character guidance to remain authoritative. It does not supersede structured rosters or campaign character snapshots.
 

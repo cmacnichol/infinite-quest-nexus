@@ -22,6 +22,7 @@ import {
   type PrivateIllustrationAssetPublicationComposition
 } from "../../runtime/src/illustration-asset-publication-composition.js";
 import { runImageJob } from "../../runtime/src/illustration-image-job-adapter.js";
+import { createReferencePhotoReader } from "../../runtime/src/illustration-reference-photos.js";
 import {
   createProductionSystemArchiveWorkerLane,
   type ProductionSystemArchiveWorkerLane,
@@ -163,6 +164,7 @@ function defaultOptionalLanes(
   authoring: AuthoringWorkerApplication | undefined,
   signal: AbortSignal,
 ): WorkerOptionalLanes {
+  const referencePhotos = createReferencePhotoReader((request) => illustrationPublication.readOriginalAsset(request));
   return {
     activityMaintenance: createActivityComposition(pool).maintenance.tick,
     illustration: async () => {
@@ -177,7 +179,8 @@ function defaultOptionalLanes(
         imageProvider: illustration,
         promptRefinement: illustration,
         artifactDownload: illustration,
-        costs: { recordIllustrationCost: async () => null }
+        costs: { recordIllustrationCost: async () => null },
+        referencePhotos
       }, illustrationPublication.coordinator);
     },
     chronicle: () => memory.runNextChronicle({

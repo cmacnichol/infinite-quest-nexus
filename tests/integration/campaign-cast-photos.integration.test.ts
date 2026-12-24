@@ -268,7 +268,10 @@ integration("campaign cast character photo links", () => {
   });
 
   it("system archive round-trips photos with history across per-domain calls and rejects a photo whose asset is absent", async () => {
-    const { scope, mara, asset, earlier } = await castWithPhoto({ history: true });
+    const { scope, mara, asset, earlier } = await castWithPhoto({ history: true }), other = (await fixture()).scope;
+    // Whether portraits go with picture requests travels too. The key is left out while it is off, because an older Nexus refuses it.
+    for (const [campaignId, on] of [[scope.campaignId, true], [other.campaignId, false]] as const) await pool.query(
+      "INSERT INTO campaign_illustration_configs(campaign_id,owner_user_id,enabled,reference_photos) VALUES($1,$2,false,$3)", [campaignId, ownerUserId, on]);
     const records: SystemRecordEnvelope[] = [];
     await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot({ ownerUserId }, async snapshot => {
       for (const domain of SYSTEM_ARCHIVE_DOMAINS) for await (const record of snapshot.streamDomain(domain)) records.push(record);
@@ -277,6 +280,9 @@ integration("campaign cast character photo links", () => {
     expect((campaign.record as { castPhotos?: unknown }).castPhotos).toEqual({ formatVersion: 1, photos: [
       { characterId: mara.character.id, assetId: earlier!.id, source: "uploaded", setAt: EARLIER, supersededAt: MICRO },
       { characterId: mara.character.id, assetId: asset.id, source: "library", setAt: MICRO }] });
+    const exportedSetting = (campaignId: string) => records.map(record => record.record as { eventType?: string; campaignId?: string; content?: string })
+      .filter(record => record.eventType === "illustration-config" && record.campaignId === campaignId).map(record => JSON.parse(record.content!).referencePhotos);
+    expect([exportedSetting(scope.campaignId), exportedSetting(other.campaignId)]).toEqual([[true], [undefined]]);
     const restore = async (withAsset: boolean) => {
       const databaseName = `cast_photo_${randomUUID().replaceAll("-", "")}`;
       await pool.query(`CREATE DATABASE ${databaseName}`);
@@ -297,12 +303,15 @@ integration("campaign cast character photo links", () => {
           for (const domain of SYSTEM_ARCHIVE_DOMAINS) await transaction.insertLogicalDomains(records.filter(record => record.domain === domain));
         });
         const copied = (await createPostgresCampaignCastRepository(destination).current({ ...target, campaignId: scope.campaignId })).characters.find(person => person.name === "Mara")!;
-        return { copied, setAt: await setAtText(destination, scope.campaignId),
+        const settings = new Map((await destination.query<{ campaign_id: string; reference_photos: boolean }>("SELECT campaign_id,reference_photos FROM campaign_illustration_configs")).rows
+          .map(row => [row.campaign_id, row.reference_photos]));
+        return { copied, sendsPortraits: [settings.get(scope.campaignId), settings.get(other.campaignId)], setAt: await setAtText(destination, scope.campaignId),
           history: await withTransaction(destination, client => readCastPhotoHistory(client, { ...target, campaignId: scope.campaignId })) };
       } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
     };
     const restored = await restore(true);
     expect(restored.copied.id).not.toBe(mara.character.id);
+    expect(restored.sendsPortraits).toEqual([true, false]);
     expect(restored.copied.photo).toEqual({ assetId: asset.id, source: "library" });
     expect(restored.setAt.sort()).toEqual([EARLIER, MICRO]);
     expect(restored.history.map(({ characterId, ...link }) => [characterId, link])).toEqual([

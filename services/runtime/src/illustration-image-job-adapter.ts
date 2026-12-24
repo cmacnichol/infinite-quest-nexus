@@ -7,6 +7,7 @@ import {
   type IllustrationRequest,
   type WorldCoverRequest
 } from "../../../packages/contracts/src/generation.js";
+import type { IllustrationReferencePhotoProblem } from "../../../packages/contracts/src/illustration-reference-photos.js";
 import { DEFAULT_IMAGE_SIZE, providerImageDefaults } from "../../../packages/contracts/src/image-settings.js";
 import type {
   IllustrationImageExecutionResult,
@@ -36,6 +37,7 @@ import {
 import { abandonResponseBody } from "../../../packages/story-engine/src/provider-response.js";
 import { pinnedConnectOptions } from "../../../packages/story-engine/src/provider-transport.js";
 import { loadOrNotFound } from "./database-result.js";
+import { planReferencePhotos, sendWithReferencePhotos, type ReferencePhotoRequest } from "./illustration-reference-photos.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 
 type IllustrationConfigRow = {
@@ -57,6 +59,8 @@ type IllustrationConfigRow = {
   refinement_prompt?: string;
   art_style?: string;
   negative_prompt?: string;
+  reference_photos?: boolean;
+  reference_photo_problem?: IllustrationReferencePhotoProblem | null;
   updated_at?: Date;
 };
 
@@ -102,7 +106,7 @@ type ImageJobRow = {
   completed_at: Date | null;
 };
 /** A claim reads every column. `portrait_request_key` is empty for an automatic portrait. */
-type ClaimedImageJobRow = ImageJobRow & { character_id: string | null; portrait_request_key: string | null };
+type ClaimedImageJobRow = ImageJobRow & { character_id: string | null; portrait_request_key: string | null; reference_photos: unknown };
 
 function publicConfig(row?: IllustrationConfigRow) {
   const sourcePolicy = row?.source_policy ?? (row?.enabled ? "generate_only" : "off");
@@ -127,6 +131,8 @@ function publicConfig(row?: IllustrationConfigRow) {
     artStyle: row?.art_style ?? "",
     negativePrompt: row?.negative_prompt ?? DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT,
     defaultNegativePrompt: DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT,
+    referencePhotos: row?.reference_photos ?? false,
+    referencePhotoProblem: row?.reference_photo_problem ?? null,
     updatedAt: row?.updated_at?.toISOString() ?? null
   };
 }
@@ -185,8 +191,12 @@ export async function getIllustrationConfig(pool: DatabasePool, campaignId: stri
     `SELECT enabled, source_policy, matching_scope, confidence_profile, repetition_window,
             provider_profile_id, model, size, aspect_ratio, quality, output_format, max_attempts,
             segment_word_count, images_per_segment, segment_prompt_mode, refinement_prompt,
-            art_style, negative_prompt, updated_at
-       FROM campaign_illustration_configs WHERE campaign_id = $1 AND owner_user_id = $2`,
+            art_style, negative_prompt, reference_photos, updated_at,
+            (SELECT NULLIF(NULLIF(jobs.reference_photos->>'outcome', 'sent'), 'planned') FROM image_jobs jobs
+              WHERE config.reference_photos AND jobs.campaign_id = config.campaign_id AND jobs.owner_user_id = config.owner_user_id
+                AND jobs.status = 'completed' AND jobs.reference_photos IS NOT NULL AND jobs.created_at > config.updated_at
+              ORDER BY jobs.created_at DESC LIMIT 1) AS reference_photo_problem
+       FROM campaign_illustration_configs config WHERE campaign_id = $1 AND owner_user_id = $2`,
     [campaignId, ownerUserId]
   );
   return publicConfig(result.rows[0]);
@@ -218,8 +228,8 @@ export async function setIllustrationConfig(pool: DatabasePool, campaignId: stri
        campaign_id, owner_user_id, enabled, source_policy, matching_scope, confidence_profile, repetition_window,
        provider_profile_id, model, size, aspect_ratio, quality, output_format, max_attempts,
        segment_word_count, images_per_segment, segment_prompt_mode, refinement_prompt,
-       art_style, negative_prompt
-     ) SELECT c.id, c.owner_user_id, $3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
+       art_style, negative_prompt, reference_photos
+     ) SELECT c.id, c.owner_user_id, $3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,COALESCE($21::boolean, false)
          FROM campaigns c WHERE c.id = $1 AND c.owner_user_id = $2
      ON CONFLICT (campaign_id) DO UPDATE SET enabled = EXCLUDED.enabled,
        source_policy = EXCLUDED.source_policy, matching_scope = EXCLUDED.matching_scope,
@@ -230,16 +240,19 @@ export async function setIllustrationConfig(pool: DatabasePool, campaignId: stri
        images_per_segment = EXCLUDED.images_per_segment, segment_prompt_mode = EXCLUDED.segment_prompt_mode,
        refinement_prompt = EXCLUDED.refinement_prompt,
        art_style = EXCLUDED.art_style, negative_prompt = EXCLUDED.negative_prompt,
+       -- A client that does not know this setting leaves it out. Its save must not send portraits, or stop them.
+       reference_photos = COALESCE($21::boolean, campaign_illustration_configs.reference_photos),
        updated_at = now()
      RETURNING enabled, source_policy, matching_scope, confidence_profile, repetition_window,
                provider_profile_id, model, size, aspect_ratio, quality, output_format, max_attempts,
                segment_word_count, images_per_segment, segment_prompt_mode, refinement_prompt,
-               art_style, negative_prompt, updated_at`,
+               art_style, negative_prompt, reference_photos, updated_at`,
     [campaignId, ownerUserId, sourcePolicy !== "off", sourcePolicy, config.matchingScope,
       config.confidenceProfile, config.repetitionWindow, config.providerProfileId, config.model, config.size,
       config.aspectRatio, config.quality, config.outputFormat, config.maxAttempts,
       config.segmentWordCount, config.imagesPerSegment, config.segmentPromptMode, config.refinementPrompt,
-      config.artStyle ?? "", config.negativePrompt ?? DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT]
+      config.artStyle ?? "", config.negativePrompt ?? DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT,
+      config.referencePhotos ?? null]
   );
   return publicConfig(loadOrNotFound(result, "Campaign"));
 }
@@ -260,19 +273,20 @@ export async function insertImageJob(
     generationJobId?: string | null;
     targetVariantIndex?: number | null;
     prompt: string;
-    config: ReturnType<typeof publicConfig>;
+    config: Omit<ReturnType<typeof publicConfig>, "referencePhotos" | "referencePhotoProblem">;
   }
 ): Promise<ImageJobRow | null> {
   if (isDatabasePool(client)) return withTransaction(client, transaction => insertImageJob(transaction, values));
   const prompt = values.prompt.trim();
   if (!prompt || containsMechanicsLanguage(prompt)) return null;
   const jobId = crypto.randomUUID();
+  const referencePhotos = values.segmentId ? await planReferencePhotos(client, { id: values.segmentId, ownerUserId: values.ownerUserId }, prompt) : null;
   const result = await client.query<ImageJobRow>(
     `INSERT INTO image_jobs (
        id, owner_user_id, campaign_id, turn_id, world_id, target_type, segment_id, image_count,
        provider_profile_id, requested_model, prompt, prompt_hash,
        size, aspect_ratio, quality, output_format, max_attempts, provider_type, provider_request_metadata,
-       generation_job_id, negative_prompt
+       generation_job_id, negative_prompt, reference_photos
      ) SELECT $1::uuid,$2,$3,$4,$5,$6,$7::uuid,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, provider_type,
               jsonb_build_object(
                 'idempotencyKey', ($1::uuid)::text || ':0',
@@ -281,14 +295,15 @@ export async function insertImageJob(
                 'segmentId', ($7::uuid)::text,
                 'targetVariantIndex', $18::integer
               ),
-              $19::uuid, $20
+              $19::uuid, $20, $21::jsonb
          FROM provider_profiles WHERE id = $9 AND owner_user_id = $2
      RETURNING ${jobColumns}`,
     [jobId, values.ownerUserId, values.campaignId ?? null, values.turnId ?? null, values.worldId ?? null,
       values.targetType ?? "turn_illustration", values.segmentId ?? null, values.config.imagesPerSegment,
       values.config.providerProfileId, values.config.model, prompt, sha256(prompt), values.config.size,
       values.config.aspectRatio, values.config.quality, values.config.outputFormat, values.config.maxAttempts,
-      values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim()]
+      values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim(),
+      referencePhotos ? JSON.stringify(referencePhotos) : null]
   );
   if (result.rows[0]) await captureImageActivity(client, result.rows[0].id, values.ownerUserId, "image.queued");
   return result.rows[0] || null;
@@ -827,7 +842,7 @@ async function runImageJobThroughPorts(
         permanent: true
       });
     }
-    const result = await keepingLease(pool, { table: "image_jobs", activeStatus: "generating", id: job.id }, workerId, leaseSeconds, () => ports.imageProvider.executeImage({
+    const execute = (photos: ReferencePhotoRequest | null) => ports.imageProvider.executeImage({
       ownerUserId: job.owner_user_id,
       jobId: job.id,
       providerProfileId: job.provider_profile_id,
@@ -841,8 +856,11 @@ async function runImageJobThroughPorts(
       quality: job.quality,
       outputFormat: job.output_format,
       negativePrompt: job.negative_prompt,
-      remoteJobId: job.remote_job_id
-    }));
+      remoteJobId: job.remote_job_id,
+      ...photos
+    });
+    const result = await keepingLease(pool, { table: "image_jobs", activeStatus: "generating", id: job.id }, workerId, leaseSeconds, () =>
+      job.remote_job_id ? execute(null) : sendWithReferencePhotos(pool, job, workerId, ports, execute));
     if (result.status === "pending") {
       await persistPendingPortImageJob(pool, job, workerId, result);
       return true;

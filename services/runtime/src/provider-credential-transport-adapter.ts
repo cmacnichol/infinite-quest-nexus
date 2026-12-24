@@ -30,6 +30,7 @@ import {
   discoverOpenRouterPreset,
   discoverOpenRouterPresets,
   encryptCredential,
+  imageReferenceLimit,
   pollImageProvider,
   ProviderHttpError,
   ProviderModelInventoryError,
@@ -100,6 +101,8 @@ export type RuntimeEmbeddingExecution = RuntimeProviderDescriptor<"embedding"> &
 export type RuntimeImageExecution = RuntimeProviderDescriptor<"image"> & Readonly<{
   submit(request: ImageProviderRequest): Promise<ImageProviderSubmissionResult>;
   poll(remoteJobId: string): Promise<ImageProviderPollResult>;
+  /** How many reference photos the model takes. Null when only an attempt can tell. */
+  referenceLimit(): Promise<number | null>;
 }>;
 
 export type RuntimeProviderExecutionPort = Readonly<{
@@ -497,7 +500,8 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           transportProfile(row, selectedModel),
           { remoteJobId },
           options.transport
-        )
+        ),
+        referenceLimit: () => imageReferenceLimit(transportProfile(row, selectedModel), options.transport)
       });
     }
   };

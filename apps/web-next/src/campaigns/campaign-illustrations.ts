@@ -2,7 +2,7 @@ import { illustrationConfigResponseSchema, illustrationConfigSchema, imageSizePr
 import { campaignApi } from "../campaign-editor-api.js";
 import { block, problemText } from "../ui/blocks.js";
 import { confirmAction } from "../ui/confirm-dialog.js";
-import { createButton, createField, createSelect, focusWhenReady, type ButtonControl, type ChoiceOption } from "../ui/controls.js";
+import { createButton, createCheckbox, createField, createSelect, focusWhenReady, type ButtonControl, type ChoiceOption } from "../ui/controls.js";
 import { createImageSizeField } from "../ui/image-size-field.js";
 import { loadPart } from "../ui/load-part.js";
 import { createSettingsForm, moreFields } from "../ui/settings-form.js";
@@ -21,6 +21,13 @@ const CONFIDENCE = choices(["strict", "Strict"], ["balanced", "Balanced"], ["bro
 const QUALITY = choices(["auto", "Automatic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]);
 const FORMATS = choices(["png", "PNG"], ["jpeg", "JPEG"], ["webp", "WebP"]);
 const PROMPTS = choices(["ai_refined", "Written by AI"], ["direct", "The text of the segment"]);
+/** The provider types that get portraits. The others make their pictures as before. */
+const PORTRAIT_PROVIDERS = ["openai_compatible", "openrouter"];
+const PORTRAIT_PROBLEMS = {
+  refused: "The last picture was made without portraits, because the image provider did not accept them. Nexus tries again after you change and save the picture settings.",
+  unsupported: "The last picture was made without portraits, because the image model takes none. Another model may.",
+  unavailable: "The last picture was made without portraits, because they could not be read or the provider did not say whether its model takes them."
+} as const;
 /** A saved value that is not in the list stays there. */
 const including = (options: ChoiceOption[], value: string) => options.some((option) => option.value === value) ? options : [...options, { value, label: value }];
 
@@ -65,6 +72,22 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
   const model = createModelField(document, { label: "Image model", value: config.model, kind: "image", provider: () => providerInUse()?.id ?? null, load: ports.models, live: context.live });
   const artStyle = createField(document, "Art style", { value: config.artStyle, maxLength: 500, hint: "Leads the prompt of every new picture. A few words are enough, such as ink and watercolor." });
   const negativePrompt = createField(document, "Keep out of pictures", { value: config.negativePrompt, maxLength: 500, hint: "Short terms with commas between them. OpenRouter passes them on only to GPT Image models." });
+  const portraits = createCheckbox(document, "Send portraits with the picture request", config.referencePhotos,
+    "Up to four people in a picture then look like their portraits. The portraits go to your image provider, which may charge more for such a picture. This works with GPT Image from OpenAI, with OpenRouter models that take pictures, and with your own server if its model can edit pictures.");
+  portraits.dataset.setting = "reference-photos";
+  portraits.className = "settings-form-wide";
+  const portraitNote = document.createElement("p");
+  portraitNote.setAttribute("role", "status");
+  portraitNote.className = "settings-form-wide";
+  let portraitProblem = config.referencePhotoProblem;
+  const noteOnPortraits = () => {
+    const type = providerInUse()?.providerType;
+    const note = !portraits.checked ? "" : type && !PORTRAIT_PROVIDERS.includes(type) ? "The chosen image provider gets no portraits. Its pictures are made as before."
+      : portraitProblem ? PORTRAIT_PROBLEMS[portraitProblem] : "";
+    if (portraitNote.textContent !== note) portraitNote.textContent = note;
+    portraitNote.hidden = !note;
+  };
+  portraits.addEventListener("change", noteOnPortraits);
   const size = createImageSizeField(document, "Size", config.size, "What a model can draw differs. Some servers use the nearest size they know.");
   const aspectRatio = createField(document, "Aspect ratio", { value: config.aspectRatio, required: true, hint: "Such as 1:1 or 16:9. OpenRouter and Sogni go by it." });
   aspectRatio.setAttribute("pattern", "\\d{1,3}:\\d{1,3}");
@@ -79,13 +102,14 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
   const pictures = createSettingsForm(document, {
     title: "Automatic pictures",
     submit: "Save picture settings",
-    content: [source, provider, model.element, artStyle, negativePrompt,
+    content: [source, provider, model.element, artStyle, negativePrompt, portraits, portraitNote,
       moreFields(document, "Size, quality and prompt", size.element, aspectRatio, quality, format, words, count, prompt, attempts),
       moreFields(document, "Pictures from the library", scope, confidence, repetition)],
     read: () => ({
       sourcePolicy: source.value ?? "off", providerProfileId: provider.value ?? "", model: model.field.value.trim(), artStyle: artStyle.value, negativePrompt: negativePrompt.value,
       size: size.value, aspectRatio: aspectRatio.value, quality: quality.value ?? "", outputFormat: format.value ?? "", segmentWordCount: words.value, imagesPerSegment: count.value,
-      segmentPromptMode: prompt.value ?? "", maxAttempts: attempts.value, matchingScope: scope.value ?? "", confidenceProfile: confidence.value ?? "", repetitionWindow: repetition.value
+      segmentPromptMode: prompt.value ?? "", maxAttempts: attempts.value, matchingScope: scope.value ?? "", confidenceProfile: confidence.value ?? "", repetitionWindow: repetition.value,
+      referencePhotos: portraits.checked
     }),
     live: context.live,
     onChange: context.unsaved,
@@ -100,6 +124,8 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
       if (!result.success) throw new Error(result.error.issues[0]!.message);
       await campaignApi.saveSettings(campaign.id, "illustrations", result.data, signal);
       isSaved = true;
+      portraitProblem = null;
+      noteOnPortraits();
       return "Picture settings saved.";
     }
   });
@@ -108,6 +134,7 @@ async function pictureForms(context: CampaignSettingsContext, ports: CampaignIll
   const useProviderSettings = () => {
     const current = providerInUse(), settings = providerImageDefaults(current?.configuration);
     size.providerSize(settings.size);
+    noteOnPortraits();
     // A compatible server draws the size. It never gets an aspect ratio.
     aspectRatio.hidden = current?.providerType === "openai_compatible";
     if (isSaved) return;

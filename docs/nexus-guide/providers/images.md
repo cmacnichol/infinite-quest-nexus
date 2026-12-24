@@ -37,6 +37,33 @@ You can edit both instructions on the campaign's **Prompts** page:
 
 An instruction that you never edited changes to the new default with the update. To use the new default in place of your own, select **Use my default** or **Restore shipped default** there.
 
+### Send portraits with the picture request
+
+A description gives a slightly different person in every picture. To keep the same face, let Nexus send the portraits of the characters:
+
+1. See on the campaign's **Characters** page whether the characters who appear often have a portrait you like. Nexus makes one for each new character, unless [**Auto photo**](../../player-guide/characters-and-stats.md#auto-photo) is off.
+2. Open the campaign and choose **Illustrations**.
+3. Under **Automatic pictures**, select **Send portraits with the picture request**.
+4. Select **Save picture settings**.
+
+The setting is off for every campaign until you switch it on. **The portraits then go to your image provider.** If a portrait shows a real person, think about whether that provider may have it. Nexus sends a copy of at most 1,024 pixels on a side, without the metadata of the file, such as the place where a photo was taken.
+
+Nexus sends the portraits of at most four people who can be seen in the segment and whom the prompt clearly describes. When two of them have the same description and the prompt does not name them, neither portrait is sent, so that nobody gets the wrong face. The face, hair, skin tone and build come from the portrait. Clothing, pose, expression, light and background come from the description, and the art style stays the one of the campaign.
+
+| Provider | Works with |
+| --- | --- |
+| OpenAI | GPT Image models |
+| OpenRouter | Image models that list input pictures, up to the number they allow |
+| Your own compatible server | Models that can edit pictures, through `/v1/images/edits`. This includes stable-diffusion.cpp and mlx-serve, directly or behind llama-swap |
+| Sogni, LM Studio, Manifest | Not supported. Pictures are made as before |
+
+- **A picture can cost more.** Some providers charge for the pictures they receive.
+- **If a provider refuses the portraits,** Nexus asks once more without them. The picture settings and the latest turn then say that the picture was made without portraits. For your own server, Nexus stops trying until you change and save the picture settings, for example after you load another model.
+- **A picture without portraits** can also mean that the provider refused the text. Nexus cannot tell the two apart.
+- **The setting stays with the campaign** when you branch it, move it to another world version, or include it in a System Archive. A campaign imported from a Campaign Archive starts with the setting off.
+
+Covers, character portraits and a picture of a whole turn send no portraits.
+
 ### GPT Image and compatible servers
 
 Select **OpenAI-compatible** with the **Illustrations** role. Enter the image endpoint and its own credential. The native OpenAI Story profile handles text only.
@@ -88,7 +115,7 @@ Where the exclusions go depends on the model, because many image models draw wha
 | Any other model on a compatible server, such as mlx-serve | The field `negative_prompt` |
 | Any other model on OpenRouter | Not sent, because OpenRouter has no field for them |
 
-Composed prompts are limited to 3,400 characters. When a scene is longer, Nexus shortens the scene and keeps the art style.
+Composed prompts are limited to 3,400 characters. When a scene is longer, Nexus shortens the scene and keeps the art style. The words that connect portraits to people come on top of this limit.
 
 Image provider defaults and campaign settings have different scopes. Campaigns own the selected profile, model, requested size, aspect ratio, quality, format, and attempt count. Sogni profiles additionally own image count, polling intervals, and the remote generation deadline. Only the Supernet SDK adapter exposes a content-filter override; Creative Workflow uses provider-default filtering.
 
