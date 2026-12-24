@@ -16,9 +16,9 @@ import { initializeCastWithClient } from "./campaign-cast-repository.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { castDiscoveryDismissResultSchema, retryCastDiscoverySchema, castDiscoveryRetryResultSchema, type RetryCastDiscovery } from "../../contracts/src/campaign-cast-discovery.js";
 
-import type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
+import type { CastDiscoveryClaim, CastDiscoveryExecution, CastStoryFallback, CastTrackingExecution } from "../../application/src/campaign-cast/discovery.js";
 import { responseContractProviderTypeSchema } from "../../contracts/src/text-response-format.js";
-export type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
+export type { CastDiscoveryClaim, CastDiscoveryExecution, CastStoryFallback, CastTrackingExecution } from "../../application/src/campaign-cast/discovery.js";
 type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[] } };
 const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "output_limit", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
 
@@ -77,18 +77,37 @@ export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecuti
 
 const readExecution = readCastDiscoveryExecution;
 
+const storyFallbackSource = z.enum(["campaign_auxiliary", "default_auxiliary"]);
+/** The two columns that a job or a scan is queued with. The fallback has its own one, because an older build refuses a snapshot with a key it does not know. */
+export function castTrackingColumns({ storyFallback, ...execution }: CastTrackingExecution): { execution: CastDiscoveryExecution; storyFallback: CastStoryFallback | null } {
+  return { execution: readExecution(execution), storyFallback: storyFallback ? { source: storyFallbackSource.parse(storyFallback.source), execution: readExecution(storyFallback.execution) } : null };
+}
+/** The way back: what a scan passes on to its jobs. */
+export function readCastTrackingExecution(row: { execution_snapshot: unknown; story_fallback: unknown }): CastTrackingExecution {
+  const storyFallback = readStoryFallback(row.story_fallback);
+  return { ...readExecution(row.execution_snapshot), ...(storyFallback ? { storyFallback } : {}) };
+}
+/** Null also for one that this build cannot run. The job then goes on without it, and tracking of the other campaigns does not stop. */
+function readStoryFallback(value: unknown, factPolicies?: readonly CastFactPolicy[]): CastStoryFallback | null {
+  if (value === null || value === undefined) return null;
+  try {
+    const fallback = z.object({ source: storyFallbackSource, execution: z.unknown() }).strict().parse(value);
+    return isHeldCastDiscoverySnapshot(fallback.execution, factPolicies) ? null : { source: fallback.source, execution: readExecution(fallback.execution) };
+  } catch { return null; }
+}
+
 /** Caller owns the accepted-turn transaction. No provider or nested transaction occurs here. */
 export async function enqueueCastDiscoveryWithClient(client: DatabaseClient, input: {
-  scope: CastScope; turnId: string; execution?: CastDiscoveryExecution; admissionUnavailable?: boolean; enabled: boolean;
+  scope: CastScope; turnId: string; execution?: CastTrackingExecution; admissionUnavailable?: boolean; enabled: boolean;
 }): Promise<string | null> {
   if (!input.enabled) return null;
   if (!input.execution && input.admissionUnavailable !== true) throw new Error("Discovery admission is required.");
   if (input.execution && input.admissionUnavailable) throw new Error("Conflicting discovery admission.");
   return enqueueFrozenDiscovery(client, { scope: input.scope, turnId: input.turnId, admissionUnavailable: input.admissionUnavailable === true,
-    execution: input.execution ? readExecution(input.execution) : { unavailable: true } });
+    ...(input.execution ? castTrackingColumns(input.execution) : { execution: { unavailable: true }, storyFallback: null }) });
 }
 
-async function enqueueFrozenDiscovery(client: DatabaseClient, input: { scope: CastScope; turnId: string; admissionUnavailable: boolean; execution: unknown }) {
+async function enqueueFrozenDiscovery(client: DatabaseClient, input: { scope: CastScope; turnId: string; admissionUnavailable: boolean; execution: unknown; storyFallback: unknown }) {
   const scope = castScopeSchema.parse(input.scope), execution = input.execution;
   const campaign = (await client.query("SELECT active_turn_number FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!campaign) throw new Error("Campaign not found.");
@@ -103,12 +122,13 @@ async function enqueueFrozenDiscovery(client: DatabaseClient, input: { scope: Ca
     narrationRevision: turn.correction_revision, timelineRevision: state.timeline_revision, narration: turn.effective_narration });
   const chunks = chunkCastDiscoverySource(source);
   const result = await client.query(`INSERT INTO campaign_cast_discovery_jobs(owner_user_id,campaign_id,turn_id,turn_number,narration_revision,timeline_revision,
-    source_hash,protocol,source,chunks,execution_snapshot,status,diagnostic_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+    source_hash,protocol,source,chunks,execution_snapshot,status,diagnostic_code,story_fallback) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
     ON CONFLICT(campaign_id,turn_id,narration_revision,timeline_revision,protocol) DO NOTHING RETURNING id`,
   [scope.ownerUserId, scope.campaignId, source.turnId, source.turnNumber, source.narrationRevision, source.timelineRevision,
     source.sourceHash, CAST_DISCOVERY_PROTOCOL, JSON.stringify(source), JSON.stringify(chunks.chunks), JSON.stringify(execution),
     input.admissionUnavailable || chunks.status !== "ready" ? "failed" : "queued",
-    input.admissionUnavailable ? "admission_unavailable" : chunks.status === "ready" ? null : chunks.status]);
+    input.admissionUnavailable ? "admission_unavailable" : chunks.status === "ready" ? null : chunks.status,
+    input.storyFallback ? JSON.stringify(input.storyFallback) : null]);
   if (result.rows[0]) return result.rows[0].id;
   const prior = (await client.query(`SELECT id,source_hash FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND turn_id=$2
     AND narration_revision=$3 AND timeline_revision=$4 AND protocol=$5`, [scope.campaignId, source.turnId, source.narrationRevision, source.timelineRevision, CAST_DISCOVERY_PROTOCOL])).rows[0];
@@ -135,7 +155,8 @@ export async function reconcileCastDiscoveryBoundary(client: DatabaseClient, sco
       // A changed source keeps its frozen admission. A held one is copied as it is, because this build may not be able to read it.
       if (retained) await enqueueFrozenDiscovery(client, { scope, turnId: job.turn_id, admissionUnavailable: job.execution_snapshot.unavailable === true,
         execution: job.execution_snapshot.unavailable === true ? { unavailable: true }
-          : isHeldCastDiscoverySnapshot(job.execution_snapshot) ? job.execution_snapshot : readExecution(job.execution_snapshot) });
+          : isHeldCastDiscoverySnapshot(job.execution_snapshot) ? job.execution_snapshot : readExecution(job.execution_snapshot),
+        storyFallback: job.story_fallback });
       continue;
     }
     // Revoke in-flight work without resetting spent attempts or replaying published chunks.
@@ -199,11 +220,39 @@ async function lockLiveClaim(client: DatabaseClient, claim: CastDiscoveryClaim) 
   return row ? { row, campaign } : null;
 }
 
+/** A turn that was accepted without a provider gains no first-appearance permission afterwards, whichever model reads it. */
+export function withoutFirstAppearance(...executions: (CastDiscoveryExecution | undefined)[]): void {
+  for (const execution of executions) if (execution?.admission) execution.admission.castPresetsEnabled = false;
+}
+
+/** This many turns of a scan in a row that the Auxiliary model could not read move the rest of the scan to the story model. */
+const SCAN_FALLBACK_TURNS = 3;
+
+/**
+ * Hands a job over to its story model, in the transaction that claims it. The Auxiliary model is not asked again after that,
+ * also not by a worker that starts after this one stopped.
+ */
+async function fallBackToStory(client: DatabaseClient, job: { id: string; campaign_id: string; turn_number: number; scan_id: string | null; diagnostic_code: string | null; execution_snapshot: { providerProfileId: string } }, fallback: CastStoryFallback) {
+  const providerProfileId = job.execution_snapshot.providerProfileId, storyProviderProfileId = fallback.execution.providerProfileId;
+  await client.query("UPDATE campaign_cast_discovery_jobs SET execution_snapshot=$2,story_fallback=NULL WHERE id=$1", [job.id, JSON.stringify(fallback.execution)]);
+  logger.warn({ event: "auxiliary_model_fallback", task: "cast_discovery", jobId: job.id, campaignId: job.campaign_id, source: fallback.source,
+    reason: job.diagnostic_code === "source_requires_manual_scan" ? "too_large" : job.diagnostic_code === "invalid_output" || job.diagnostic_code === "output_limit" ? "invalid_output" : "provider_failed",
+    providerProfileId, storyProviderProfileId });
+  if (!job.scan_id) return;
+  // One odd answer does not move a long scan. A model that fails turn after turn does, so that the rest of the scan does not pay for it.
+  const moved = await client.query(`UPDATE campaign_cast_scans s SET execution_snapshot=s.story_fallback->'execution',story_fallback=NULL,updated_at=clock_timestamp()
+    WHERE s.id=$1 AND s.story_fallback->'execution'->>'providerProfileId'=$2 AND (SELECT count(*) FILTER (WHERE latest.model=$2) FROM (
+      SELECT j.execution_snapshot->>'providerProfileId' AS model FROM campaign_cast_discovery_jobs j
+      WHERE j.scan_id=s.id AND (j.id=$3 OR j.status IN ('complete','failed') AND j.turn_number<$5) ORDER BY j.turn_number DESC LIMIT $4) latest)=$4`,
+  [job.scan_id, storyProviderProfileId, job.id, SCAN_FALLBACK_TURNS, job.turn_number]);
+  if (moved.rowCount) logger.warn({ event: "auxiliary_model_scan_fallback", scanId: job.scan_id, campaignId: job.campaign_id, providerProfileId, storyProviderProfileId });
+}
+
 export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: () => boolean, scansEnabled = () => false, presetsEnabled = () => false,
   factPolicies: readonly CastFactPolicy[] = CAST_RUNNABLE_FACT_POLICIES) {
   return {
     /** Explicit user retry. Any replacement admission must be prepared before this transaction. */
-    async retryFailed(rawScope: CastScope, rawId: string, rawRequest: RetryCastDiscovery, replacement?: CastDiscoveryExecution, transactionClient?: DatabaseClient) {
+    async retryFailed(rawScope: CastScope, rawId: string, rawRequest: RetryCastDiscovery, replacement?: CastTrackingExecution, transactionClient?: DatabaseClient) {
       const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId), request = retryCastDiscoverySchema.parse(rawRequest);
       const retry = async (client: DatabaseClient) => {
         const cast = await initializeCastWithClient(client, scope);
@@ -234,13 +283,14 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         if (!job.chunks.length || job.chunk_ordinal >= job.chunks.length) throw new CampaignCastError("cast_invalid_request");
         if (job.execution_snapshot.unavailable && !replacement) throw new CampaignCastError("cast_discovery_admission_required");
         if (isHeldCastDiscoverySnapshot(replacement ?? job.execution_snapshot, factPolicies)) throw new CampaignCastError("cast_discovery_unavailable");
-        const execution = readExecution(replacement ?? job.execution_snapshot);
-        if (job.execution_snapshot.unavailable && execution.admission) execution.admission.castPresetsEnabled = false;
+        // Without a replacement the job keeps its models: after a fallback that is the story model.
+        const { execution, storyFallback } = replacement ? castTrackingColumns(replacement) : { execution: readExecution(job.execution_snapshot), storyFallback: job.story_fallback };
+        if (job.execution_snapshot.unavailable) withoutFirstAppearance(execution, storyFallback?.execution);
         const generation = job.retry_generation + 1;
         await client.query(`UPDATE campaign_cast_discovery_jobs SET status='queued',attempt=0,retry_generation=$2,
-          execution_snapshot=$3,identity_snapshot=CASE WHEN checkpoint IS NULL THEN NULL ELSE identity_snapshot END,
+          execution_snapshot=$3,story_fallback=$4,identity_snapshot=CASE WHEN checkpoint IS NULL THEN NULL ELSE identity_snapshot END,
           lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,diagnostic_code=NULL,dismissed_at=NULL,available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,
-        [id, generation, JSON.stringify(execution)]);
+        [id, generation, JSON.stringify(execution), storyFallback ? JSON.stringify(storyFallback) : null]);
         await client.query(`INSERT INTO campaign_cast_discovery_retries(job_id,campaign_id,owner_user_id,idempotency_key,request_hash,retry_generation)
           VALUES($1,$2,$3,$4,$5,$6)`, [id, scope.campaignId, scope.ownerUserId, request.idempotencyKey, requestHash, generation]);
         return castDiscoveryRetryResultSchema.parse({ jobId: id, retryGeneration: generation });
@@ -327,8 +377,11 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           await client.query("UPDATE campaign_cast_discovery_jobs SET status='failed',diagnostic_code='provider_failed',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL WHERE id=$1", [job.id]);
           return null;
         }
+        // The default Auxiliary model had its one try at this part, whatever became of it. Its story model reads the rest of the turn.
+        const fallback = job.attempt > 0 && job.checkpoint === null ? readStoryFallback(job.story_fallback, factPolicies) : null;
+        if (fallback) await fallBackToStory(client, job, fallback);
         const token = randomUUID();
-        const leaseMs = readExecution(job.execution_snapshot).plan.requestTimeoutMs! + 60000;
+        const leaseMs = (fallback?.execution ?? readExecution(job.execution_snapshot)).plan.requestTimeoutMs! + 60000;
         const identities = job.identity_snapshot ?? await captureCastDiscoveryIdentities(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
         const result = await client.query(`UPDATE campaign_cast_discovery_jobs SET status='running',lease_token=$2,lease_owner=$3,
           lease_expires_at=clock_timestamp()+($5::integer * interval '1 millisecond'),attempt=attempt+CASE WHEN checkpoint IS NULL THEN 1 ELSE 0 END,
@@ -370,19 +423,21 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         if (code === "output_limit") {
           // The same request would be cut off again, so the part is divided instead. The attempt stays spent:
           // the first half keeps one dispatch at this ordinal. At attempt 2, claim() would report provider_failed.
+          // A story model that is to take over gets the halves, or the whole part when it cannot be divided.
           const chunks = live.row.chunks as CastDiscoverySource[], ordinal = live.row.chunk_ordinal as number;
           const halves = live.row.attempt < 2 && chunks.length < 32 ? splitCastDiscoveryChunk(chunks[ordinal]!,
             new Set(chunks.flatMap((chunk) => chunk.paragraphs.map((paragraph) => paragraph.id)))) : null;
           if (halves) {
             const divided = chunks.toSpliced(ordinal, 1, ...halves);
-            await client.query(`UPDATE campaign_cast_discovery_jobs SET chunks=$2,status='queued',diagnostic_code=NULL,
+            await client.query(`UPDATE campaign_cast_discovery_jobs SET chunks=$2,status='queued',diagnostic_code=CASE WHEN story_fallback IS NULL THEN NULL ELSE 'output_limit' END,
               lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,
             [claim.id, JSON.stringify(divided)]);
             logger.info({ event: "cast_discovery_chunk_split", jobId: claim.id, campaignId: claim.scope.campaignId,
               turnNumber: live.row.turn_number, chunkOrdinal: ordinal, chunkCount: divided.length });
           } else {
-            await client.query(`UPDATE campaign_cast_discovery_jobs SET status='failed',diagnostic_code=$2,
-              lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE id=$1`, [claim.id, code]);
+            await client.query(`UPDATE campaign_cast_discovery_jobs SET status=$3,diagnostic_code=$2,
+              lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE id=$1`,
+            [claim.id, code, live.row.attempt < 2 && readStoryFallback(live.row.story_fallback, factPolicies) ? "queued" : "failed"]);
           }
           return true;
         }

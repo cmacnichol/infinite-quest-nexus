@@ -1,4 +1,4 @@
-import { resolveInheritedTrackingExecution } from "./cast-tracking-provider.js";
+import { prepareCastTracking, readCastTrackingDefault, resolveInheritedTrackingExecution, type CastTrackingCollaborators } from "./cast-tracking-provider.js";
 import { createCampaignCastApplication, CampaignCastError } from "../../../packages/application/src/campaign-cast/index.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
 import { createPostgresCampaignCastRepository } from "../../../packages/database/src/campaign-cast-repository.js";
@@ -18,7 +18,7 @@ import { createCastFleshOut } from "./cast-flesh-out.js";
 import { createSceneSuggestions } from "./cast-scene-suggestions.js";
 
 export function createApiCampaignCastApplication(pool: DatabasePool, config: Pick<RuntimeConfig, "castLifecycleEnabled" | "castPresetsEnabled" | "castEditingEnabled" | "castDiscoveryEnabled" | "castBackfillEnabled" | "castAutoMatchEnabled" | "castContextEnabled" | "storyMemoryCapability">,
-  providers?: Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "prepareCastDiscoveryExecution" | "resolveCastTrackingExecution" | "authoringTextPlans" | "resolveAuxiliaryText">) {
+  providers?: Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | keyof CastTrackingCollaborators | "authoringTextPlans" | "resolveAuxiliaryText">) {
   const jobs = createCastDiscoveryJobRepository(pool, () => config.castEditingEnabled === true && config.castDiscoveryEnabled === true);
   const repository = createPostgresCampaignCastRepository(pool, {
     lifecycleEnabled: config.castLifecycleEnabled === true, castPresetsEnabled: config.castPresetsEnabled === true, editingEnabled: config.castEditingEnabled === true, discoveryEnabled: config.castDiscoveryEnabled === true, backfillEnabled: config.castBackfillEnabled === true, castAutoMatchEnabled: config.castAutoMatchEnabled === true, castContextEnabled: config.castContextEnabled === true, storyMemoryCapability: config.storyMemoryCapability ?? null });
@@ -30,6 +30,11 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
     })
   }, {
     dismissFailed: (scope) => jobs.dismissFailed(scope),
+    async trackingDefault(scope, modelCheck) {
+      if (config.castEditingEnabled !== true || config.castDiscoveryEnabled !== true || !providers) throw new CampaignCastError("cast_discovery_disabled");
+      if (!(await pool.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rowCount) throw new CampaignCastError("cast_not_found");
+      return readCastTrackingDefault(providers, scope, modelCheck);
+    },
     async retryFailed(scope, id, request) {
       try { return await jobs.retryFailed(scope, id, request); }
       catch (error) {
@@ -40,13 +45,11 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
       if (!providers?.prepareCastDiscoveryExecution) throw new CampaignCastError("cast_discovery_unavailable");
       let execution;
       try {
-        let provider = await providers.resolveCastTrackingExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }) ?? null;
-        if (!provider) {
+        execution = await prepareCastTracking(providers, { ...scope, modelCheck: "recheck", async story() {
           const campaign = (await pool.query("SELECT text_provider_profile_id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
           if (!campaign) throw new CampaignCastError("cast_not_found");
-          provider = await resolveInheritedTrackingExecution(providers, scope.ownerUserId, campaign.text_provider_profile_id);
-        }
-        execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider, modelCheck: "recheck" });
+          return resolveInheritedTrackingExecution(providers, scope.ownerUserId, campaign.text_provider_profile_id);
+        } });
       } catch (error) {
         if (error instanceof CampaignCastError && error.code === "cast_not_found") throw error;
         const unavailable = castTrackingUnavailable(error);
@@ -59,7 +62,7 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
   }, createApiCastBackfillApplication(pool, config, providers), { ...createCastFleshOut(repository, providers), sceneSuggestions: createSceneSuggestions(repository, providers) });
 }
 
-type AutomaticScanProviders = Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "prepareCastDiscoveryExecution" | "resolveCastTrackingExecution">;
+type AutomaticScanProviders = Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | keyof CastTrackingCollaborators>;
 const AUTOMATIC_SCAN_LEASE_SECONDS = 60;
 /** An idle worker looks for unread turns this often. */
 const AUTOMATIC_SCAN_LOOK_MS = 10_000;
@@ -73,12 +76,9 @@ export function createAutomaticScanStarter(repository: ReturnType<typeof createC
     if (!claim) { nextLook = now() + AUTOMATIC_SCAN_LOOK_MS; return false; }
     const { scope } = claim;
     try {
-      const execution = await withLease(() => repository.renew(claim, AUTOMATIC_SCAN_LEASE_SECONDS), async () => {
-        const provider = await providers.resolveCastTrackingExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId })
-          ?? await resolveInheritedTrackingExecution(providers, scope.ownerUserId,
-            (await pool.query("SELECT text_provider_profile_id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0]?.text_provider_profile_id ?? null);
-        return providers.prepareCastDiscoveryExecution!({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider, modelCheck: claim.asked ? "recheck" : "check" });
-      });
+      const execution = await withLease(() => repository.renew(claim, AUTOMATIC_SCAN_LEASE_SECONDS), () => prepareCastTracking(providers, { ...scope, modelCheck: claim.asked ? "recheck" : "check",
+        story: async () => resolveInheritedTrackingExecution(providers, scope.ownerUserId,
+          (await pool.query("SELECT text_provider_profile_id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0]?.text_provider_profile_id ?? null) }));
       if (await repository.start(claim, execution)) logger.info({ event: "cast_automatic_scan_started", campaignId: scope.campaignId });
     } catch (error) {
       const unavailable = castTrackingUnavailable(error);

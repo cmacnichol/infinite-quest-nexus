@@ -1,11 +1,11 @@
 import { castScopeSchema, castDiscoverySourceSchema, castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, CAST_DISCOVERY_PROTOCOL, CAST_RUNNABLE_FACT_POLICIES, type CastDiscoverySource, type CastScope, type CastBackfillRequest } from "@infinite-quest/contracts";
-import type { CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
+import type { CastDiscoveryExecution, CastTrackingExecution } from "../../application/src/campaign-cast/discovery.js";
 import { validateCastBackfillRange } from "../../application/src/campaign-cast/backfill.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { buildCastDiscoverySource, chunkCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
 import { withTransaction, type DatabasePool, type DatabaseClient } from "./pool.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
-import { assertCampaignTracksDiscovery, campaignLevelGrantsDiscovery, castFactPolicySql, isHeldCastDiscoverySnapshot, enqueueCastDiscoveryWithClient, readCastDiscoveryExecution } from "./campaign-cast-job-repository.js";
+import { assertCampaignTracksDiscovery, campaignLevelGrantsDiscovery, castFactPolicySql, isHeldCastDiscoverySnapshot, enqueueCastDiscoveryWithClient, castTrackingColumns, readCastTrackingExecution, withoutFirstAppearance } from "./campaign-cast-job-repository.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
 import { startStartingCharacterPortrait, startWaitingAutomation } from "./campaign-cast-auto-photo-repository.js";
@@ -215,16 +215,16 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
             await startWaitingAutomation(client, scope, scan.id);
             return true;
           }
-          const jobId = await enqueueCastDiscoveryWithClient(client, { scope, turnId: source.turnId,
-            execution: readCastDiscoveryExecution(scan.execution_snapshot), enabled: true });
+          const jobId = await enqueueCastDiscoveryWithClient(client, { scope, turnId: source.turnId, execution: readCastTrackingExecution(scan), enabled: true });
           // A new user-requested scan may adopt cancelled work under its newly
           // frozen plan. Keep paid checkpoints and all retry/attempt accounting.
-          const execution = readCastDiscoveryExecution(scan.execution_snapshot);
+          const { execution, storyFallback } = castTrackingColumns(readCastTrackingExecution(scan));
           // As with an explicit retry, a turn admitted without a provider gains no first-appearance permission afterwards.
-          if (staleFailure && existing.unavailable && execution.admission) execution.admission.castPresetsEnabled = false;
+          if (staleFailure && existing.unavailable) withoutFirstAppearance(execution, storyFallback?.execution);
           // A re-queued failure gets a new retry generation, so its paid-call allowance is fresh and earlier calls stay counted.
           await client.query(`UPDATE campaign_cast_discovery_jobs SET scan_id=$2,
             execution_snapshot=CASE WHEN status IN ('cancelled','failed') AND checkpoint IS NULL THEN $3::jsonb ELSE execution_snapshot END,
+            story_fallback=CASE WHEN status IN ('cancelled','failed') AND checkpoint IS NULL THEN $4::jsonb ELSE story_fallback END,
             identity_snapshot=CASE WHEN status='failed' AND checkpoint IS NULL THEN NULL ELSE identity_snapshot END,
             attempt=CASE WHEN status='failed' THEN 0 ELSE attempt END,
             retry_generation=retry_generation+CASE WHEN status='failed' THEN 1 ELSE 0 END,
@@ -232,7 +232,7 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
             available_at=CASE WHEN status='failed' THEN clock_timestamp() ELSE available_at END,
             dismissed_at=NULL,
             status=CASE WHEN status IN ('cancelled','failed') THEN 'queued' ELSE status END,
-            updated_at=clock_timestamp() WHERE id=$1`, [jobId, scan.id, JSON.stringify(execution)]);
+            updated_at=clock_timestamp() WHERE id=$1`, [jobId, scan.id, JSON.stringify(execution), storyFallback ? JSON.stringify(storyFallback) : null]);
           await client.query(`UPDATE campaign_cast_state SET coverage_start_turn=LEAST(coverage_start_turn,$2) WHERE campaign_id=$1`, [scope.campaignId, scan.from_turn]);
           await client.query("UPDATE campaign_cast_scans SET status='running',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
           return true;
@@ -310,7 +310,7 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         return readProgress(client, scope, id);
       });
     },
-    async start(rawScope: CastScope, rawRequest: CastBackfillRequest, rawExecution: CastDiscoveryExecution) {
+    async start(rawScope: CastScope, rawRequest: CastBackfillRequest, rawExecution: CastTrackingExecution) {
       const scope = castScopeSchema.parse(rawScope), request = castBackfillRequestSchema.parse(rawRequest);
       return withTransaction(pool, async client => {
         if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
@@ -335,9 +335,9 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         return readProgress(client, scope, id);
       });
     },
-    async preview(rawScope: CastScope, rawRequest: CastBackfillRequest, rawExecution: CastDiscoveryExecution) {
+    async preview(rawScope: CastScope, rawRequest: CastBackfillRequest, rawExecution: CastTrackingExecution) {
       const scope = castScopeSchema.parse(rawScope), request = castBackfillRequestSchema.parse(rawRequest);
-      const execution = readCastDiscoveryExecution(rawExecution);
+      const { execution } = castTrackingColumns(rawExecution);
       return withTransaction(pool, async client => (await prepareScan(client, scope, request, execution)).preview);
     }
   };
@@ -402,10 +402,10 @@ async function retryScanTurn(pool: DatabasePool, enabled: () => boolean, client:
       [id, turnNumber, job.status === "complete" ? "complete" : "pending"]);
     return "skipped";
   }
-  const scanSnapshot: unknown = job.execution_snapshot.unavailable
-    ? (await client.query("SELECT execution_snapshot FROM campaign_cast_scans WHERE id=$1", [id])).rows[0].execution_snapshot : undefined;
-  if (isHeldCastDiscoverySnapshot(scanSnapshot ?? job.execution_snapshot)) throw new CampaignCastError("cast_discovery_unavailable");
-  const replacement = scanSnapshot === undefined ? undefined : readCastDiscoveryExecution(scanSnapshot);
+  const scan = job.execution_snapshot.unavailable
+    ? (await client.query("SELECT execution_snapshot,story_fallback FROM campaign_cast_scans WHERE id=$1", [id])).rows[0] : undefined;
+  if (isHeldCastDiscoverySnapshot((scan ?? job).execution_snapshot)) throw new CampaignCastError("cast_discovery_unavailable");
+  const replacement = scan && readCastTrackingExecution(scan);
   const retry = await createCastDiscoveryJobRepository(pool, enabled, enabled).retryFailed(scope, job.id, {
     expectedCastRevision: fence.expectedCastRevision, expectedBoundary: fence.expectedBoundary, idempotencyKey
   }, replacement, client);
@@ -492,8 +492,8 @@ export async function cancelCastScansWithClient(client: DatabaseClient, scope: C
 }
 
 /** Creates a scan. The caller holds the campaign lock and has made sure that the campaign has no other unfinished scan. */
-export async function insertCastScanWithClient(client: DatabaseClient, scope: CastScope, request: CastBackfillRequest, rawExecution: CastDiscoveryExecution, enabled: () => boolean): Promise<string> {
-  const execution = readCastDiscoveryExecution(rawExecution);
+export async function insertCastScanWithClient(client: DatabaseClient, scope: CastScope, request: CastBackfillRequest, rawExecution: CastTrackingExecution, enabled: () => boolean): Promise<string> {
+  const { execution, storyFallback } = castTrackingColumns(rawExecution);
   const prepared = await prepareScan(client, scope, request, execution);
   if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
   // A scan that ends at the current turn follows the story unless the request says otherwise. One that ends earlier cannot.
@@ -501,10 +501,11 @@ export async function insertCastScanWithClient(client: DatabaseClient, scope: Ca
   if (request.follow && !reachesBoundary) throw new CampaignCastError("cast_invalid_request");
   const follow = request.follow ?? reachesBoundary;
   const scan = (await client.query(`INSERT INTO campaign_cast_scans(campaign_id,owner_user_id,from_turn,through_turn,boundary,
-    execution_snapshot,idempotency_key,request_hash,status,request_budget,follow) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+    execution_snapshot,idempotency_key,request_hash,status,request_budget,follow,story_fallback) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
   [scope.campaignId, scope.ownerUserId, request.fromTurn, request.throughTurn, JSON.stringify(prepared.preview.boundary),
     JSON.stringify(execution), request.idempotencyKey, sha256(stableStringify(request)),
-    prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued", request.requestBudget ?? null, follow])).rows[0];
+    prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued", request.requestBudget ?? null, follow,
+    storyFallback ? JSON.stringify(storyFallback) : null])).rows[0];
   for (const item of prepared.sources) {
     await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
       VALUES($1,$2,$3,$4,$5,$6,$7)`, [scan.id, scope.campaignId, scope.ownerUserId, item.source.turnNumber, JSON.stringify(item.source), item.status,

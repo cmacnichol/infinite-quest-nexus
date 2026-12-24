@@ -12,7 +12,6 @@ import { estimateContinuityReviewPlanningTokens, prepareContinuityRepair, prepar
 import { continuityReviewAttemptOutcomeSchema } from "../../../packages/contracts/src/generation-review.js";
 import { prepareGenerationReview } from "./generation-review-adapter.js";
 import { recoverInterruptedStory } from "../../../packages/story-engine/src/interrupted-story.js";
-import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
 import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenCacheMarkerModel, readFrozenChatCompletions, readFrozenReasoningEffort, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView, readFrozenPromptCacheLifetime } from "../../../packages/application/src/memory/generation-context.js";
@@ -150,7 +149,7 @@ import { prepareFrozenContinuityReviewRequest } from "./continuity-review-execut
 import { capabilityRouteConfigHash, historicalCapabilityRouteConfigHash, matchesProfileRevision, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
-import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
+import { prepareCastTracking, type CastTrackingCollaborators } from "./cast-tracking-provider.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
 
@@ -300,10 +299,7 @@ type GenerationCostAttribution = Readonly<{
   localCallId?: string;
 }>;
 
-export type GenerationExecutionCollaborators = Readonly<{
-  prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
-  /** The campaign's own tracking provider, or null when the story text provider tracks characters. Throws when it is set but cannot be used. */
-  resolveCastTrackingExecution?: ResolveCastTrackingExecution;
+export type GenerationExecutionCollaborators = CastTrackingCollaborators & Readonly<{
   /** Records provider-free lexical cast mentions with the accepted turn when the campaign's level grants them. Default off. */
   castLexicalMentionsEnabled?: boolean;
   /** Installation flags the commit resolves each campaign's Character tracking level against. */
@@ -5176,9 +5172,9 @@ async function executeLoadedGeneration(
       let admission: NonNullable<GenerationOrchestrationState["castDiscoveryAdmission"]>;
       try {
         // A campaign's tracking provider that cannot be used is not replaced by the story provider: the turn commits and tracking is marked unavailable.
-        const discoveryExecution = await collaborators.resolveCastTrackingExecution?.({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id })
-          ?? await castDiscoveryAdmissionExecution(job, provider, collaborators.loadTextExecution);
-        admission = { status: "ready", execution: await collaborators.prepareCastDiscoveryExecution({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id, execution: discoveryExecution }) };
+        const { storyFallback, ...execution } = await prepareCastTracking(collaborators, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id,
+          story: () => castDiscoveryAdmissionExecution(job, provider, collaborators.loadTextExecution) });
+        admission = { status: "ready", execution, ...(storyFallback ? { storyFallback } : {}) };
       } catch (error) {
         admission = { status: "unavailable" };
         logger.warn({ event: "cast_discovery_admission_unavailable", generationJobId: job.id,
@@ -5253,7 +5249,7 @@ async function executeLoadedGeneration(
       orchestration,
       fictionAction: safeAction,
       ...(illustrationTextExecutionSnapshot ? { illustrationTextExecutionSnapshot } : {}),
-      ...(castAdmission?.status === "ready" ? { castDiscoveryExecution: castAdmission.execution }
+      ...(castAdmission?.status === "ready" ? { castDiscoveryExecution: castAdmission.storyFallback ? { ...castAdmission.execution, storyFallback: castAdmission.storyFallback } : castAdmission.execution }
         : castAdmission?.status === "unavailable" ? { castDiscoveryUnavailable: true } : {}),
       ...(collaborators.castLexicalMentionsEnabled === true ? { castLexicalMentions: true } : {}),
       ...(collaborators.characterTracking ? { characterTracking: collaborators.characterTracking } : {}),

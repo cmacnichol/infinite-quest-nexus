@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { castAutomaticScanSchema, castTrackingProblemSchema, type CastAutomaticScan, type CastTrackingProblem } from "../../contracts/src/campaign-cast-automatic.js";
 import { castScopeSchema, type CastScope } from "../../contracts/src/campaign-cast.js";
-import type { CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
+import type { CastTrackingExecution } from "../../application/src/campaign-cast/discovery.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { CAST_DISCOVERY_PROTOCOL } from "../../contracts/src/campaign-cast-discovery.js";
 import { cancelCastScansWithClient, insertCastScanWithClient } from "./campaign-cast-backfill-repository.js";
@@ -84,7 +84,7 @@ export function createCastAutoScanRepository(pool: DatabasePool, enabled: () => 
      * Starts the scan from the first unread turn to the newest one, and lets it follow the story. False when there is
      * nothing to start any more: the player cancelled, started a scan or turned tracking off while the model was checked.
      */
-    async start(claim: AutomaticScanClaim, execution: CastDiscoveryExecution): Promise<boolean> {
+    async start(claim: AutomaticScanClaim, execution: CastTrackingExecution): Promise<boolean> {
       if (!claim.scan) { await settle(claim, null, CHECKED_RETRY_SECONDS); return false; }
       const { scope } = claim;
       return withTransaction(pool, async client => {
