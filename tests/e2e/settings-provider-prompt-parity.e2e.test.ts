@@ -388,6 +388,49 @@ test("changing provider destinations clears credentials and previously discovere
   expect(discoveries[3]?.providerRole).toBe("embedding");
   expect(discoveries[3]).not.toHaveProperty("apiKey");
 });
+test("an Auxiliary model has the settings of a text model and says what it does", async ({page}) => {
+  const {writes} = await api(page);
+  const discoveries: Record<string, unknown>[] = [];
+  await page.route("**/api/v1/providers/discover-models", route => { discoveries.push(route.request().postDataJSON()); return route.fulfill({json:{models:[]}}); });
+  await page.goto(base + "/app/settings?section=providers");
+  await expect(page.locator("[data-provider-readiness]")).toHaveCount(3);
+  await page.locator("#newProviderButton").click();
+  const note = page.locator("#providerRoleNote");
+  await chooseOption(page.locator("#providerType"), "openai_compatible");
+  await chooseOption(page.locator("#providerRole"), "auxiliary");
+  await expect(note).toContainText("Flesh out for story characters and Suggest characters for a scene");
+  await expect(note).toContainText("all campaigns, also those with a story model of their own");
+  await expect(note).toContainText("does all of it when no Auxiliary model is set");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  await expect(page.locator("#providerResponseFormatPolicy")).toBeVisible();
+  await expect(page.locator("#providerChatOverrides")).toBeVisible();
+  // Character tracking uses text profiles only.
+  await expect(page.locator("#providerTrackingConcurrency")).toBeHidden();
+  await expect(page.locator("#providerImageSettings")).toBeHidden();
+  await captureEvidence(page, {path:`${folder}/auxiliary-provider.png`});
+  await page.locator("#providerName input").fill("Fixture auxiliary");
+  await page.locator("#providerBaseUrl input").fill("http://models.fixture.invalid:8080/v1");
+  await selectCustomModel(page, "fixture-small-model");
+  expect(discoveries[0]).toMatchObject({providerRole:"auxiliary"});
+  await page.locator("#saveProvider").click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({providerType:"openai_compatible",providerRole:"auxiliary",defaultModel:"fixture-small-model"});
+  expect(writes[0]!.configuration).toMatchObject({textResponseFormatPolicy:expect.any(String),chatCompletions:expect.any(Object)});
+  expect(writes[0]!.configuration).not.toHaveProperty("trackingConcurrency");
+  await expect(page.locator("#providerProfileList")).toContainText("Auxiliary model · ");
+  await expect(page.locator("#providerProfileList")).toContainText("Default (only profile)");
+  // Without a story model, only the story model is missing.
+  await expect(page.locator('[data-provider-readiness="text"] [data-readiness-state]')).toHaveText("Not configured");
+  // Types that only write text keep the choice.
+  await page.locator("#newProviderButton").click();
+  await chooseOption(page.locator("#providerRole"), "auxiliary");
+  for (const type of ["anthropic", "openai", "openrouter", "manifest", "lmstudio"]) {
+    await chooseOption(page.locator("#providerType"), type);
+    await expect(page.locator("#providerRole")).toHaveJSProperty("value", "auxiliary");
+    await expect(note).toContainText("The Auxiliary model does supporting work");
+    await expect(page.locator("#providerModelPrices")).toHaveJSProperty("hidden", type !== "anthropic" && type !== "openai");
+  }
+});
 for (const [width,label] of [[1280,"desktop"],[390,"phone"]] as const) {
   test(`an image profile on ${label} says why it has no models, and keeps the picture size`, async ({page}) => {
     await page.setViewportSize({width,height:900});
