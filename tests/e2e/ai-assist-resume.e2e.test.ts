@@ -756,6 +756,8 @@ test("delete a failed character proposal and remove a selected proposal from rec
   })), content());
   await page.goto(`${base}/app/characters/local`);
   await page.getByRole("button", { name: "Show saved character proposals" }).click();
+  const refresh = page.getByRole("button", { name: "Refresh character proposals", exact: true });
+  await expect(refresh).toBeFocused();
   const remove = page.getByRole("button", { name: /Delete New character · failed/ });
   await remove.click();
   await page.getByRole("button", { name: "Keep proposal" }).click();
@@ -769,6 +771,7 @@ test("delete a failed character proposal and remove a selected proposal from rec
   await expect(page.locator("[data-proposal-status]")).toHaveText("Proposal deleted.");
   await expect(remove).toHaveCount(0);
   await expect(page.locator("[data-character-jobs] a")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Delete New character · awaiting review/ })).toBeFocused();
   expect(server.commands).toEqual(["discard"]);
   await page.goto(`${base}/app/characters/resume`);
   await page.getByRole("button", { name: /^New character · awaiting review/ }).click();
@@ -777,6 +780,7 @@ test("delete a failed character proposal and remove a selected proposal from rec
   await page.getByRole("button", { name: /Delete New character · awaiting review/ }).click();
   await confirm.click();
   await expect(page.locator("[data-proposal-status]")).toContainText("No saved character proposals remain");
+  await expect(refresh).toBeFocused();
   await expect(restore).toBeHidden();
   expect([...server.store.keys()]).toEqual(["world-job"]);
   expect(server.commands).toEqual(["discard", "discard"]);
@@ -801,6 +805,7 @@ for (const entry of ["world", "character", "missing-character"] as const) {
     await more.click();
     const choice = page.getByRole(entry === "character" ? "link" : "button", { name: entry === "world" ? new RegExp(`${matching.id} ·`) : /^New character · awaiting review · expires/ });
     await expect(choice).toBeVisible(); await expect(more).toBeHidden(); expect(cursors).toEqual([null, "page-two"]);
+    await expect(entry === "world" ? page.getByRole("heading", { name: "Resume AI Assist", exact: true }) : page.getByRole("button", { name: "Refresh character proposals", exact: true })).toBeFocused();
     await evidence(page, testInfo, `${entry}-second-page`, errors);
     await choice.click();
     if (entry === "world") await expect(page).toHaveURL(/authoringJob=world-job/);

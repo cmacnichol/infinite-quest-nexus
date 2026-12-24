@@ -1123,6 +1123,70 @@ it.each([false, true])("deletes only the confirmed character proposal after a re
   mounted.dispose();
 });
 
+it("gives the focus back in the list of saved characters after a request, unless the player has moved on", async () => {
+  const { root, document } = fixture();
+  const page = (statuses: string[], nextCursor?: string) => ({ jobs: statuses.map(status => ({ id: status, kind: "character", status, revision: 1, target: { kind: "new_world" }, expiresAt: "2030-01-02T12:00:00Z" })), ...(nextCursor ? { nextCursor } : {}) });
+  const list = vi.fn(), discard = vi.fn();
+  const mounted = mountCharacterWorkspacePage(root, "local", { sessionStore: store(session()), authoringJobsApi: {
+    loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), listAuthoringJobs: list, discardAuthoringJob: discard
+  } as never });
+  const show = '[data-action="list-character-jobs"]', more = '[data-action="more-character-jobs"]', confirm = ".proposal-confirm wa-button:last-child";
+  const focused = () => {
+    const { activeElement } = document;
+    return activeElement === document.body ? "nothing" : (activeElement as HTMLElement).dataset.action ?? activeElement!.getAttribute("aria-label")?.split(" · ")[1] ?? activeElement!.getAttribute("name");
+  };
+  /** Presses a button, and tells what has the focus when the request has ended. */
+  async function press(selector: string, request: typeof list, answer: unknown, meanwhile = () => {}): Promise<unknown> {
+    const answered = deferred<unknown>(), button = document.querySelector<HTMLButtonElement>(selector)!;
+    request.mockReturnValueOnce(answered.promise);
+    button.focus(); button.click();
+    expect(button.disabled).toBe(true);
+    // A browser takes the focus from a button that is switched off.
+    document.body.focus(); meanwhile();
+    answered.resolve(answer instanceof Error ? Promise.reject(answer) : answer);
+    await new Promise(done => setTimeout(done));
+    return focused();
+  }
+  const askToDelete = () => click(document, "[data-delete-proposal]");
+  try {
+    await settle();
+    expect(await press(show, list, page(["failed"], "two"))).toBe("list-character-jobs");
+    expect(await press(show, list, new Error("Service unavailable"))).toBe("list-character-jobs");
+    expect(await press(more, list, page(["cancelled"], "three"))).toBe("more-character-jobs");
+    expect(await press(more, list, page(["queued"]))).toBe("list-character-jobs");
+    expect(document.querySelectorAll("[data-character-jobs] li")).toHaveLength(3);
+
+    askToDelete();
+    expect(await press(confirm, discard, new Error("Service unavailable"))).toBe("list-character-jobs");
+    askToDelete();
+    expect(await press(confirm, discard, undefined)).toBe("cancelled");
+    askToDelete();
+    const field = document.createElement("input"); field.setAttribute("name", "other field"); root.append(field);
+    expect(await press(confirm, discard, undefined, () => field.focus())).toBe("other field");
+    expect(await press(show, list, page(["failed"]), () => field.focus())).toBe("other field");
+    askToDelete();
+    expect(await press(confirm, discard, undefined)).toBe("list-character-jobs");
+
+    // A button cannot take the focus before it is drawn as switched on.
+    const drawn = deferred<void>();
+    Object.assign(document.querySelector(show)!, { updateComplete: drawn.promise });
+    expect(await press(show, list, page([]))).toBe("nothing");
+    drawn.resolve(); await settle();
+    expect(focused()).toBe("list-character-jobs");
+  } finally { mounted.dispose(); }
+});
+
+it("does not take the focus when the recovery page loads the saved characters by itself", async () => {
+  const { root, document } = fixture(); document.body.focus();
+  const mounted = mountCharacterWorkspacePage(root, "local", { sessionStore: store(null), authoringJobsApi: {
+    loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), listAuthoringJobs: async () => ({ jobs: [] })
+  } as never });
+  await vi.waitFor(() => expect(root.textContent).toContain("No saved character proposals were found."));
+  await new Promise(done => setTimeout(done));
+  expect(document.activeElement === document.body).toBe(true);
+  mounted.dispose();
+});
+
 it("organizes the current unsaved candidate and invalidates stale results on edit", async () => {
   const { document, window, root } = fixture();
   const pending = deferred<any>();
