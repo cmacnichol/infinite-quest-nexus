@@ -1212,6 +1212,37 @@ integration("durable Story Engine integration", () => {
     }
   });
 
+  it.each(["legacy", "auto"] as const)("queues a plain JSON picture prompt for every passage of a turn with native text plans and %s", async (textResponseFormatPolicy) => {
+    const imported = await campaign();
+    const writer = (providerRole: "text" | "auxiliary") => createProvider(pool, { name: `Picture prompt writer ${crypto.randomUUID()}`, providerType: "openai_compatible", providerRole, baseUrl, defaultModel: "deterministic-mock",
+      contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, configuration: { textResponseFormatPolicy } }, credentialSecret);
+    const story = await writer("text"), auxiliary = await writer("auxiliary");
+    try {
+      await pool.query("UPDATE campaigns SET text_provider_profile_id=$2,auxiliary_model_choice='profile',auxiliary_provider_profile_id=$3 WHERE id=$1", [imported.campaignId, story.id, auxiliary.id]);
+      await setIllustrationConfig(pool, imported.campaignId, illustrationConfigSchema.parse({
+        sourcePolicy: "library_only", segmentPromptMode: "ai_refined", segmentWordCount: 100, matchingScope: "campaign", confidenceProfile: "strict"
+      }));
+      const providers = createWorkerProviderApplicationComposition(pool, { credentialSecret, transport: currentIntegrationProviderTransport(), nativeTextExecutionPlanAdmission: true });
+      const application = composeWorkerGenerationApplication(pool, composeApiIllustration(pool, providers.illustration), apiMemoryApplication(pool, credentialSecret), providers.generation);
+      const content = validStory(Array.from({ length: 60 }, () => "A lantern opens the quiet observatory.").join(" "));
+      for (const streaming of [true, false]) {
+        await pool.query("UPDATE provider_profiles SET configuration = $2::jsonb WHERE id = $1", [providerId, JSON.stringify({ streaming, textResponseFormatPolicy: "auto" })]);
+        const job = await queue(imported.campaignId, "Continue into the accepted scene.");
+        replies.push(streaming ? { content, streamChunks: [content] } : { content });
+        await (await startNextGeneration(application, "native-plan-worker", 30))!.execution;
+        const passages = (await pool.query(`SELECT jobs.status, jobs.provider_profile_id, jobs.text_execution_snapshot, jobs.auxiliary_provider_profile_id, jobs.auxiliary_text_execution_snapshot
+          FROM turn_illustration_segments segments JOIN turns ON turns.id=segments.turn_id JOIN generation_jobs ON generation_jobs.result_turn_id=turns.id
+          LEFT JOIN illustration_prompt_jobs jobs ON jobs.segment_id=segments.id WHERE generation_jobs.id=$1`, [job.id])).rows;
+        expect(passages.length).toBeGreaterThan(1);
+        expect(passages).toEqual(passages.map(() => ({ status: "queued", provider_profile_id: story.id, text_execution_snapshot: null, auxiliary_provider_profile_id: auxiliary.id, auxiliary_text_execution_snapshot: null })));
+      }
+    } finally {
+      await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE campaign_id=$1", [imported.campaignId]);
+      await pool.query("UPDATE provider_profiles SET configuration = $2::jsonb WHERE id = $1", [providerId, JSON.stringify({ textResponseFormatPolicy: "auto" })]);
+      await pool.query("UPDATE provider_profiles SET enabled=false WHERE id = ANY($1::uuid[])", [[story.id, auxiliary.id]]);
+    }
+  });
+
   type PictureModel = "preset" | "verified" | "unverified" | "legacy";
   /** A model that writes picture prompts. The first two get a prepared route, `unverified` may send nothing, and `legacy` sends plain JSON. */
   const pictureModel = (kind: PictureModel, providerRole: "text" | "auxiliary" = "text", slug = "served-picture-prompts") => createProvider(pool, { name: `Picture prompt writer ${crypto.randomUUID()}`, providerRole, baseUrl,
