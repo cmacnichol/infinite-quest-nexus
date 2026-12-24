@@ -15,6 +15,7 @@ import { withTransaction } from "../../../packages/database/src/pool.js";
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
 import { sha256, stableStringify } from "../../../packages/domain/src/text.js";
 import { modelParameterNames, type ModelParameterAdvertisement } from "../../../packages/contracts/src/text-response-format.js";
+import { acceptsSchemasV1 } from "../../../packages/contracts/src/compatible-server.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import { resolveChatCompletions } from "../../../packages/contracts/src/chat-completions.js";
 import {
@@ -194,7 +195,9 @@ export function createGenerationExecutionCollaborators(
       const responseProfile = { ...profile, providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio" };
       const eligibility = (operation: Parameters<typeof getProviderOutputSchema>[0], streaming: boolean) => {
         const schema = getProviderOutputSchema(operation);
-        const result = providers.responseFormatCapabilities.eligibility({
+        const result = !acceptsSchemasV1(profile.configuration)
+          ? { status: "unsupported" as const, reason: "schema_incompatible" as const, verification: null }
+          : providers.responseFormatCapabilities.eligibility({
           advertisement: advertised,
           providerType: responseProfile.providerType,
           endpointIdentity: profile.endpointIdentity ?? "",

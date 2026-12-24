@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Why character tracking cannot send requests now. Safe to show: it never holds a provider message or story text. */
 export const castTrackingProblemSchema = z.enum([
   "provider_missing", "provider_unsupported", "manual_check_required", "model_unnamed",
-  "schema_rejected", "invalid_answer", "model_mismatch", "output_limit", "context_too_small", "provider_refused", "provider_not_allowed", "provider_unreachable", "check_running", "unexpected"
+  "schema_rejected", "schema_not_enforced", "invalid_answer", "model_mismatch", "output_limit", "context_too_small", "provider_refused", "provider_not_allowed", "provider_unreachable", "check_running", "unexpected"
 ]);
 export type CastTrackingProblem = z.infer<typeof castTrackingProblemSchema>;
 
@@ -14,6 +14,7 @@ export const CAST_TRACKING_PROBLEM_COPY: Readonly<Record<CastTrackingProblem, st
   manual_check_required: "Nexus cannot check this OpenRouter model by itself. Choose an OpenRouter preset, or another tracking provider in the character settings.",
   model_unnamed: "The provider does not name one model. Choose a model in the provider's settings.",
   schema_rejected: "The server refused the answer form that character tracking needs. Choose another model or another tracking provider.",
+  schema_not_enforced: "The server did not enforce the answer form that character tracking needs. On oMLX, install grammar support, or choose another tracking provider.",
   invalid_answer: "The model did not copy a short test text correctly. Choose another model or another tracking provider.",
   model_mismatch: "The server answered under another model name. Enter the name the server uses in the provider's settings.",
   output_limit: "The model reached its output limit before its answer was complete. Raise the output limit in the provider's settings.",

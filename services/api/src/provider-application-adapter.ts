@@ -28,6 +28,7 @@ import type { ProviderRequest, ProviderResult } from "../../../packages/story-en
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
 import { originalProviderSchemaVersion, providerOutputSchemaVersionsV2, anthropicOutputSchemaVersions, getProviderOutputSchemaV2, openAiOutputSchemaVersions, selectProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import type { ResponseFormatEligibilityV2Input } from "../../../packages/application/src/providers/response-format.js";
+import { acceptsSchemasV1 } from "../../../packages/contracts/src/compatible-server.js";
 import { capabilityRouteConfigHash, effectiveSchemaPolicy, providerEndpointIdentity, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
 import type { ModelParameterAdvertisement, ResponseSchemaOperation } from "../../../packages/contracts/src/text-response-format.js";
 import { projectSafePresetDetail, projectSafePresetPage } from "../../../packages/contracts/src/provider-presets.js";
@@ -123,6 +124,7 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
   const identity = capabilityIdentity(profile, model, advertisement, capabilities.now?.() ?? new Date().toISOString());
   const explain = explainVerificationPolicy(profile, identity, capabilities);
   const supportedProvider = acceptsResponseContractsV1(profile.providerType);
+  const acceptsV1 = acceptsSchemasV1(profile.configuration);
   const streamingPrimary = providerStreamingEnabled(profile.configuration);
   const providerType = profile.providerType;
   const eligibilityV2 = capabilities.eligibilityV2;
@@ -175,7 +177,9 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
     ["story", true], ["story", false], ["choices", false], ["continuity_review", false]
   ] as const).map(([operation, streaming]) => {
     const schema = getProviderOutputSchema(operation);
-    const result = supportedProvider ? capabilities.eligibility({
+    // Unknown and not unsupported: with Auto the operation works without a schema.
+    const result = !acceptsV1 ? { status: "unknown", reason: "server_text_limits", verification: null }
+      : supportedProvider ? capabilities.eligibility({
       ...identity, providerType: profile.providerType, adapterProtocol: "text-schema-adapter-v1",
       operation, schemaHash: schema.schemaHash, streaming, nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
     }) : { status: "unknown", reason: "discovery_unavailable", verification: null };

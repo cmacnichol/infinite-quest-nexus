@@ -3,7 +3,7 @@ import { CampaignCastError } from "../../packages/application/src/campaign-cast/
 import { CAST_TRACKING_PROBLEM_COPY, castTrackingProblemSchema } from "../../packages/contracts/src/campaign-cast-automatic.js";
 import { openAiOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 import { ProviderHttpError } from "../../packages/story-engine/src/provider-http.js";
-import { PreparedResponseContractError } from "../../packages/story-engine/src/provider-response-format.js";
+import { PreparedResponseContractError, SCHEMA_NOT_ENFORCED_CODE } from "../../packages/story-engine/src/provider-response-format.js";
 import type { StoredTextModelCheck, TextModelCheckOutcome, TextModelCheckRepository } from "../../packages/database/src/text-model-check-repository.js";
 import { castCheckInput, castCheckResponse, checkCastModel, compatibleOutputSchemaVersions, isCastCheckAnswer } from "../../services/runtime/src/cast-model-check.js";
 import { castCheckRetrySeconds, castTrackingLogFields, castTrackingUnavailable, CastTrackingUnavailableError, createCastModelVerification } from "../../services/runtime/src/cast-model-verification.js";
@@ -12,7 +12,7 @@ import type { RuntimeTextExecution } from "../../services/runtime/src/provider-c
 
 const NOW = Date.parse("2026-12-23T12:00:00.000Z"), OWNER = "10000000-0000-4000-8000-000000000001";
 type Request = { input: string; responseContract: { schemaVersion: string; schemaHash: string } };
-type Reply = { content?: unknown; model?: string; finishReason?: string; outputLimited?: boolean } | Error;
+type Reply = { content?: unknown; model?: string; finishReason?: string; outputLimited?: boolean; schemaNotEnforced?: boolean } | Error;
 
 function execution(providerType: string, reply: (request: Request, count: number) => Reply, changes: Record<string, unknown> = {}) {
   const requests: Request[] = [], options: { requestTimeoutMs?: number; temperature?: number }[] = [];
@@ -24,7 +24,7 @@ function execution(providerType: string, reply: (request: Request, count: number
       const answer = reply(request, requests.length);
       if (answer instanceof Error) throw answer;
       return { content: typeof answer.content === "string" ? answer.content : JSON.stringify(answer.content), returnedModel: answer.model ?? "tracker",
-        finishReason: answer.finishReason ?? (providerType === "openai" ? "completed" : "stop"), outputLimited: answer.outputLimited === true };
+        finishReason: answer.finishReason ?? (providerType === "openai" ? "completed" : "stop"), outputLimited: answer.outputLimited === true, ...(answer.schemaNotEnforced ? { schemaNotEnforced: true } : {}) };
     }
   } as unknown as RuntimeTextExecution;
   return { value, requests, options };
@@ -64,6 +64,16 @@ describe("the test request that shows whether a model can track characters", () 
     expect(await check(fake)).toMatchObject({ problem: null });
     expect(fake.requests.map(request => request.responseContract.schemaVersion)).toEqual(versions.slice(0, 2));
     expect(await check(execution("openai_compatible", () => http(400, true)))).toEqual({ records: [], problem: "schema_rejected" });
+  });
+  it("gives no evidence for an answer the server did not hold to the form, and tries the next form", async () => {
+    const unenforced = new PreparedResponseContractError(Object.assign(new Error("x"), { code: SCHEMA_NOT_ENFORCED_CODE }), { body: "{}", payloadHash: "0" });
+    for (const first of [() => unenforced, (request: Request) => ({ ...right(request), schemaNotEnforced: true })]) {
+      const versions = compatibleOutputSchemaVersions("cast_discovery", "cast-discovery-v2").map(schema => schema.version);
+      const fake = execution("openai_compatible", (request, count) => count === 1 ? first(request) : right(request));
+      expect((await check(fake)).records).toEqual([expect.objectContaining({ schemaHash: fake.requests[1]!.responseContract.schemaHash })]);
+      expect(fake.requests.map(request => request.responseContract.schemaVersion)).toEqual(versions.slice(0, 2));
+      expect(await check(execution("openai_compatible", first))).toEqual({ records: [], problem: "schema_not_enforced" });
+    }
   });
   it.each([
     ["a rejected key", http(401), "provider_refused"], ["a busy server", http(429), "provider_unreachable"], ["a broken server", http(503), "provider_unreachable"],

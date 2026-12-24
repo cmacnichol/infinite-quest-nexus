@@ -97,16 +97,20 @@ describe("scene character suggestions and the Auxiliary model", () => {
   });
 
   describe("with native text plans and a model without a verification", () => {
-    function native(structuredOutput: StructuredOutput, verified: "cast_suggestion"[] = []) {
-      const profile = nativeTextProfile(structuredOutput, { id: storyId }), plans = nativeTextPlans(profile, verified), execute = vi.fn().mockResolvedValue(answer(seeds("Story Person")));
+    function native(structuredOutput: StructuredOutput, verified: "cast_suggestion"[] = [], extra: Record<string, unknown> = {}) {
+      const profile = nativeTextProfile(structuredOutput, { id: storyId, ...extra }), plans = nativeTextPlans(profile, verified), execute = vi.fn().mockResolvedValue(answer(seeds("Story Person")));
       plans.execute.mockResolvedValue(answer(seeds("Schema Person")));
       const providers = withAuxiliaryText({ resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: storyId, model: profile.model }) }, execution: { text: async () => ({ ...profile, execute }) } });
       const suggest = createSceneSuggestions({ sceneContext: async () => context } as never, { ...providers, authoringTextPlans: plans.options } as never);
-      return { sent: () => [execute.mock.calls.length, plans.execute.mock.calls.length], names: async () => (await suggest({ ownerUserId, campaignId }, { expectedCastRevision: 7, expectedBoundary: boundary })).suggestions.map(item => item.name) };
+      return { execute, sent: () => [execute.mock.calls.length, plans.execute.mock.calls.length], names: async () => (await suggest({ ownerUserId, campaignId }, { expectedCastRevision: 7, expectedBoundary: boundary })).suggestions.map(item => item.name) };
     }
     it.each(["legacy", "auto"] as const)("asks for plain JSON with %s", async (structuredOutput) => {
       const view = native(structuredOutput); expect(await view.names()).toEqual(["Story Person"]); expect(view.sent()).toEqual([1, 0]);
       const verified = native("auto", ["cast_suggestion"]); expect(await verified.names()).toEqual(["Schema Person"]); expect(verified.sent()).toEqual([0, 1]);
+    });
+    it("keeps the saved request overrides in plain JSON", async () => {
+      const view = native("legacy", [], { configuration: { textResponseFormatPolicy: "legacy", textExecutionOverrides: { parameters: { max_tokens: 700 } } } });
+      await view.names(); expect(view.execute.mock.calls[0]![1]).toEqual({ maxOutputTokens: 700, temperature: 0.4 });
     });
     it("says in the log and to the player that a model which requires a schema is not verified", async () => {
       const view = native("required"); await expect(view.names()).rejects.toMatchObject({ code: "cast_model_unverified", explanation: expect.stringContaining("Structured output") }); expect(view.sent()).toEqual([0, 0]);

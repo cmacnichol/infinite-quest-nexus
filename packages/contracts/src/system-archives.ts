@@ -1,5 +1,6 @@
 import { allowsOpenAiReasoning, openAiReasoningEffortSchema } from "./openai-reasoning.js";
 import { chatCompletionsSchema } from "./chat-completions.js";
+import { compatibleServerSchema } from "./compatible-server.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { MAX_PROVIDER_MODEL_ID_LENGTH, selectionCompatibilityId, textModelSelectionSchema } from "./provider-selection.js";
@@ -249,6 +250,8 @@ const safeProviderConfigurationSchema = z.object({
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
   reasoningEffort: openAiReasoningEffortSchema.optional(),
   chatCompletions: chatCompletionsSchema.optional(),
+  // Absent from archives written before a server could be named, which import unchanged.
+  compatibleServer: compatibleServerSchema.optional(),
   promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
   // Absent from archives written before prices could be entered, which import unchanged.
   modelPrices: modelPricesSchema.optional()
@@ -938,6 +941,9 @@ const systemPortableProviderV2Schema = systemPortableProviderSchema.safeExtend({
     }
     if (authority.configuration.chatCompletions && (authority.providerType !== "openai_compatible" || !isTextExecutionRole(authority.providerRole))) {
       context.addIssue({ code: "custom", path: ["configuration", "chatCompletions"], message: "Chat presets require a compatible text profile." });
+    }
+    if (authority.configuration.compatibleServer && (authority.providerType !== "openai_compatible" || !isTextExecutionRole(authority.providerRole))) {
+      context.addIssue({ code: "custom", path: ["configuration", "compatibleServer"], message: "A server can be named only on a compatible text profile." });
     }
     if (authority.configuration.continuityReviewExecutionPolicy != null && authority.providerRole !== "text") {
       context.addIssue({ code: "custom", path: ["configuration", "continuityReviewExecutionPolicy"], message: "Continuity reviewer execution policy requires a text provider profile." });
