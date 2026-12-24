@@ -56,12 +56,23 @@ describe("why a saved job stopped", () => {
     // The next try would send the same request, so Retry is not the advice even while its button is there.
     ["authoring_context_exceeded", /^(?!.*Retry).*request was too long.*new proposal with a shorter text/u, /new proposal with a shorter text/u],
     ["source_requires_larger_context", /^(?!.*Retry).*more parts than one import can have.*larger context window/u, /larger context window/u],
+    ["source_coverage_incomplete", /^(?!.*Retry).*without leaving text out\. Start a new proposal\.$/u, /leaving text out\. Start a new proposal\.$/u],
     ["source_evidence_invalid", /^(?!.*Retry).*another version of the application\. Start a new proposal\.$/u, /another version.*Start a new proposal\.$/u],
     ["source_review_conflict", /^(?!.*Retry).*fact selections are no longer valid\. Start a new proposal\.$/u, /no longer valid.*Start a new proposal\.$/u]
   ] as const)("explains %s for a job that can go on and for one that ended", (code, open, ended) => {
     expect(text([stage(code)])).toMatch(open);
     expect(text([stage(code, { status: "failed" })], "failed")).toMatch(ended);
     expect(text([stage(code, { status: "failed" })], "failed")).not.toContain("Retry");
+  });
+
+  it.each([
+    ["source:plan", "failed", /not have enough room for a story import\. Start a new proposal.*larger context window, or lower Maximum output/u],
+    ["source:synthesis", "recoverable", /accepted facts are too long.*\. Accept fewer facts, save the selections, then generate the world draft again\./u],
+    ["source:character:source-fact:1", "recoverable", /accepted facts are too long.*\. Accept fewer facts, save/u],
+    ["source:synthesis", "failed", /accepted facts are too long.*\. Start a new proposal and accept fewer facts/u]
+  ] as const)("does not advise a shorter text when %s is too long in a %s job", (key, status, expected) => {
+    const shown = text([stage("authoring_context_exceeded", { key, status })], status);
+    expect(shown).toMatch(expected); expect(shown).not.toMatch(/shorter|Retry/u);
   });
 
   it("has a text for every code, and does not repeat what the direct requests say", () => {

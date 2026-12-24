@@ -43,6 +43,14 @@ Headers events preserve a safe OpenRouter generation ID even if reading the body
 later fails. Failure events report whether headers arrived and the transport code,
 so waiting for headers can be distinguished from failure after headers.
 
+`authoring_source_budget_exceeded` records a stage that stopped before a provider
+call because the request does not fit the model: the stored failure code, the pinned
+context and output limits, and which check failed. The stage does not run again by
+itself. Planning ends the job; a world draft leaves it recoverable, because fewer
+accepted facts can fit. When only the repair of an unusable answer does not fit, the
+stage stores the fault of that answer instead, or splits the chunk after an output
+limit, and no such event is written.
+
 `authoring_transport_retry`, `authoring_repair_started`, and
 `authoring_validation_completed` explain the work between provider calls. Failed
 validation records bounded, sanitized issue paths and reasons. These diagnostics

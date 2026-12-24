@@ -12,7 +12,7 @@ import type { RuntimeProviderExecutionPort } from "./provider-credential-transpo
 import { logger } from "../../../packages/logger/src/index.js";
 import { providerTransportErrorDetails, ProviderHttpError } from "../../../packages/story-engine/src/providers.js";
 import type { AuthoringDiagnosticContext } from "./authoring-response-adapter.js";
-import { estimatedInputSafetyAllowanceTokens, estimateStoryTokens } from "../../../packages/story-engine/src/index.js";
+import { ContextBudgetError, estimatedInputSafetyAllowanceTokens, estimateStoryTokens } from "../../../packages/story-engine/src/index.js";
 
 const SOURCE_CONTEXT_FRACTION = 0.8;
 
@@ -163,6 +163,16 @@ function toPrepared(
   });
 }
 
+/** A native route measures a body against its own limit before this budget does. For a story import both mean that the request does not fit. */
+function prepareNative(prepare: () => PreparedProviderRequest): PreparedProviderRequest {
+  try {
+    return prepare();
+  } catch (error) {
+    if (!(error instanceof ContextBudgetError)) throw error;
+    throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds the context budget of its native route.");
+  }
+}
+
 /** Source requests always retain their complete selected text in the measured body. */
 function assertMeasuredLegacySourceRequest(request: ProviderRequest): void {
   if (request.canonicalBudgeting === true) {
@@ -194,7 +204,7 @@ export function createRuntimeSourceAuthoringRequestBudget(
   });
   const prepareInitial = (request: ProviderRequest) => {
     assertMeasuredLegacySourceRequest(request);
-    const prepared = nativeExecution?.prepareInitial(request) ?? serializeLegacyProviderRequest(profile, request);
+    const prepared = nativeExecution ? prepareNative(() => nativeExecution.prepareInitial(request)) : serializeLegacyProviderRequest(profile, request);
     const result = toPrepared(request, prepared, Number.MAX_SAFE_INTEGER, false);
     if (budget.countTokens(result.body) > inputLimit) throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds its effective input budget.");
     return result;
@@ -203,7 +213,7 @@ export function createRuntimeSourceAuthoringRequestBudget(
     assertMeasuredLegacySourceRequest(request);
     if (nativeExecution) {
       const rendered = nativeExecution.renderRepair(request);
-      const prepared = nativeExecution.prepareRepair(request);
+      const prepared = prepareNative(() => nativeExecution.prepareRepair(request));
       const droppedRejectedResponse = request.rejectedResponse !== undefined && rendered.body !== prepared.body;
       const result = toPrepared(request, prepared, Number.MAX_SAFE_INTEGER, droppedRejectedResponse);
       if (budget.countTokens(result.body) > inputLimit) throw new RuntimeSourceAuthoringBudgetError("The complete serialized source authoring request exceeds its effective input budget.");
