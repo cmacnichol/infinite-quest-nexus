@@ -154,8 +154,8 @@ integration("submitting a turn with a point of view", () => {
       expect(base.castFingerprint).not.toBe(before.generation_base_identity.castFingerprint);
       Object.assign(before.generation_base_identity, { version: "generation-base-v5", pointOfViewCharacterId: f.alden,
         pointOfViewProfileFingerprint: base.pointOfViewProfileFingerprint, castFingerprint: base.castFingerprint });
-      // A job for a story also carries the prompts of its pictures. These two have newer texts.
-      for (const key of ["illustration_direct", "illustration_refinement"] as const) {
+      // A job for a story also carries the prompts of its pictures and of world authoring. These have newer texts.
+      for (const key of ["illustration_direct", "illustration_refinement", "character_generation"] as const) {
         const content = PROMPT_TEMPLATE_CATALOG[key].defaultContent;
         before.prompt_snapshot.templates[key] = { ...before.prompt_snapshot.templates[key], content, hash: sha256(content) };
       }
