@@ -5,8 +5,8 @@ type Row = { seed: Seed; selected: boolean; character?: PlayableCharacter; statu
 type Options = {
   content(): WorldContent;
   provider(): boolean;
-  suggest(content: WorldContent, count: number, direction: string): Promise<CastSuggestionPreviewResponse>;
-  expand(content: WorldContent, seed: Seed): Promise<{ character: PlayableCharacter }>;
+  suggest(content: WorldContent, count: number, direction: string, signal: AbortSignal): Promise<CastSuggestionPreviewResponse>;
+  expand(content: WorldContent, seed: Seed, signal: AbortSignal): Promise<{ character: PlayableCharacter }>;
   edit(character: PlayableCharacter, apply: (character: PlayableCharacter) => void): void;
   add(characters: PlayableCharacter[]): void;
 };
@@ -31,17 +31,19 @@ export function openCastSuggestions(options: Options) {
   status.setAttribute("role", "status"); controls.className = "button-row";
   const cost = element("p"); cost.className = "field-note";
   let rows: Row[] = [], busy = false, stopped = false, requested = false;
+  /** Closing the dialog also ends the request that is running. */
+  const controller = new AbortController(), { signal } = controller;
   const close = () => {
     if ((busy || rows.length) && !window.confirm("Discard unadded cast suggestions?")) return;
     stopped = true; dialog.close();
   };
   dialog.addEventListener("cancel", event => { event.preventDefault(); close(); });
   dialog.onclick = event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) close(); } };
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.addEventListener("close", () => { controller.abort(); dialog.remove(); }, { once: true });
   const updateCost = () => {
     const n = rows.length ? rows.filter(row => row.selected).length : count.valueAsNumber;
     const expansions = Number.isFinite(n) ? n : 8;
-    cost.textContent = `One response for seeds and ${expansions} for selected characters. Retries and repairs can use up to ${(1 + expansions) * 4} provider calls in total. Results are lost on refresh.`;
+    cost.textContent = `One response for seeds and ${expansions} for selected characters. Retries and repairs can use up to ${(1 + expansions) * 4} provider calls in total, or twice as many when the story model takes over from the Auxiliary model. Results are lost on refresh.`;
   };
   count.oninput = updateCost;
   function draw() {
@@ -99,7 +101,7 @@ export function openCastSuggestions(options: Options) {
     if (busy || !count.reportValidity()) return;
     busy = true; requested = true; draw(); status.textContent = "Requesting cast suggestions…";
     try {
-      const result = await options.suggest(options.content(), count.valueAsNumber, direction.value.trim());
+      const result = await options.suggest(options.content(), count.valueAsNumber, direction.value.trim(), signal);
       rows = result.seeds.map(seed => ({ seed: { ...seed }, selected: true, status: "Ready for expansion" }));
       status.textContent = rows.length ? "Review the seeds before expanding." : "No new names were suggested. Edit the direction or retry.";
     } catch { status.textContent = "Seed request failed. Edit the direction or retry."; }
@@ -120,7 +122,7 @@ export function openCastSuggestions(options: Options) {
       }
       status.textContent = `Generating ${index + 1} of ${selected.length}…`; row.status = "Generating…"; draw();
       try {
-        const result = await options.expand(options.content(), row.seed);
+        const result = await options.expand(options.content(), row.seed, signal);
         row.character = { ...result.character, name: result.character.name, id: row.character?.id ?? crypto.randomUUID(),
           campaignUse: "supporting", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [] };
         row.status = "Generated";
