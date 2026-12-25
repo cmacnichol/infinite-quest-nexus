@@ -23,7 +23,8 @@ export function mergeCharacter(content: WorldContent, candidate: PlayableCharact
   if (index >= 0) {
     const original = roster[index]!;
     const eligible = candidateEligible ?? original.pointOfViewEligible;
-    roster[index] = { ...reviewed, id: original.id, source: original.source, campaignUse: original.campaignUse, startingCastDefault: original.startingCastDefault, alwaysInContext: original.alwaysInContext,
+    // The author reviewed the lists that the character is in, so they come from the review.
+    roster[index] = { ...reviewed, id: original.id, source: original.source,
       ...(eligible !== undefined ? { pointOfViewEligible: eligible } : {}) };
   }
   else roster.push(candidateEligible === undefined ? reviewed : { ...reviewed, pointOfViewEligible: candidateEligible });

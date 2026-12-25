@@ -12,7 +12,7 @@ export function reviewedCharacterParent(job: AuthoringJobView): WorldContent {
     const index = parent.playableCharacters.findIndex(character => character.id === selectedId);
     if (index < 0 || candidate.id !== selectedId) throw new Error("Character identity changed.");
     const original = parent.playableCharacters[index]!;
-    parent.playableCharacters[index] = { ...candidate, id: original.id, source: original.source, campaignUse: original.campaignUse, startingCastDefault: original.startingCastDefault, alwaysInContext: original.alwaysInContext };
+    parent.playableCharacters[index] = { ...candidate, id: original.id, source: original.source };
   } else {
     if (candidate.id !== job.result?.id || parent.playableCharacters.some(character => character.id === candidate.id)) throw new Error("Character identity changed.");
     parent.playableCharacters.push(candidate);

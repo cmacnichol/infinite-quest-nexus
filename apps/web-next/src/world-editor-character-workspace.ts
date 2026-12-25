@@ -12,6 +12,7 @@ import {
   type CharacterWorkspaceSessionStore
 } from "./character-workspace-session.js";
 import { sanitizeCharacterWorkspaceValue } from "./character-workspace-sanitizer.js";
+import { sameJson } from "./same-json.js";
 import {
   parseEditableWorldDraft,
   type EditableWorldDraft
@@ -95,12 +96,30 @@ function character(value: unknown): PlayableCharacter {
   return playableCharacterSchema.parse(sanitizeCharacterWorkspaceValue(value));
 }
 
+/** The reference photo is saved by its own request, so it belongs to the draft and not to an edit of the character. */
+function withPhotoOf(current: unknown, value: PlayableCharacter): PlayableCharacter {
+  const { photoAssetId: _returned, ...entry } = value;
+  const kept = (current as Partial<PlayableCharacter> | undefined)?.photoAssetId;
+  return kept === undefined ? entry : { ...entry, photoAssetId: kept };
+}
+
+/** Whether two roster entries are the same character with the same details. Their photos may differ. */
+export function sameWorldCharacter(left: unknown, right: unknown): boolean {
+  try {
+    return sameJson(withPhotoOf(undefined, character(left)), withPhotoOf(undefined, character(right)));
+  } catch {
+    return false;
+  }
+}
+
 export function beginWorldEditorCharacterSession(input: {
   store: CharacterWorkspaceSessionStore;
   worldId: string;
   workflowId: string;
   revision: number;
   draft: EditableWorldDraft;
+  /** The draft has no unsaved changes. */
+  saved: boolean;
   characterId?: string;
   options?: { preset?: CharacterWorkspacePreset; method?: CharacterMethod };
 }): CharacterWorkspaceSession {
@@ -120,6 +139,7 @@ export function beginWorldEditorCharacterSession(input: {
     workflowId: input.workflowId,
     parentRoute: `/app/worlds/${encodeURIComponent(input.worldId)}`,
     expectedWorldRevision: input.revision,
+    ...(input.saved ? { parentSaved: true as const } : {}),
     parentDraft: snapshot,
     worldContext: snapshot,
     rosterSummaries: roster.map(({ id, name }) => ({ id, name })),
@@ -139,7 +159,7 @@ export class DuplicateCharacterNameError extends Error {
 
 export function applyWorldEditorCharacterResult(input: {
   draft: EditableWorldDraft;
-  session: CharacterWorkspaceSession;
+  session: Pick<CharacterWorkspaceSession, "mode" | "candidate">;
   result: CharacterWorkspaceResult;
 }): EditableWorldDraft {
   const draft = structuredClone(input.draft);
@@ -170,6 +190,6 @@ export function applyWorldEditorCharacterResult(input: {
     typeof existing === "object" && existing !== null && (existing as { id?: unknown }).id === characterId
   );
   if (index < 0) throw new RangeError(`No playable character exists with ID ${characterId}.`);
-  draft.playableCharacters[index] = candidate;
+  draft.playableCharacters[index] = withPhotoOf(draft.playableCharacters[index], candidate);
   return draft;
 }

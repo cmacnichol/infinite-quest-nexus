@@ -10,7 +10,7 @@ import { renderOrganizePanel } from "./character-organize-panel";
 import { WORLD_EDITOR_FIELDS } from "../../../packages/client-core/src/characters/profile-fields";
 import { isImportedWorldCharacter, MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../../packages/contracts/src/world-library";
 import type { AuthoringJobView, AuthoringSubmit } from "../../../packages/contracts/src/authoring";
-import type { AuthoringJobsApi } from "./authoring-jobs-api";
+import { AuthoringJobsApiError, type AuthoringJobsApi } from "./authoring-jobs-api";
 import { createAuthoringJobSession, type AuthoringJobSession } from "./authoring-job-session";
 import { renderAuthoringComparison } from "./authoring-comparison";
 import { mountAppShell } from "./app-shell-lifecycle";
@@ -43,6 +43,7 @@ import { renderMechanicsTable } from "./character-mechanics-table";
 import { structuredFieldsFor } from "./world-editor-fields";
 import { confirmAction } from "./ui/confirm-dialog.js";
 import { createButton, createCheckbox, createField, createRadioGroup, FIELD_SELECTOR, setFieldError, setRadioOption, BUTTON_SELECTOR, type ButtonControl, type ButtonKind, type FieldControl } from "./ui/controls.js";
+import { sameJson } from "./same-json";
 import type { MountedPage } from "./world-library-page";
 import { mountPromptField } from "./worlds/prompt-field.js";
 import { showStageState } from "./worlds/stage-index.js";
@@ -226,6 +227,8 @@ export function mountCharacterWorkspacePage(
   const durableController = new AbortController();
 
   let durableSession: AuthoringJobSession | null = null;
+  // The generated character of the open proposal that this page took over. Until then it shows an older one.
+  let takenResult: unknown = null;
   let failedCommand: FailedCommand | null = null;
   let capability: Promise<boolean> | null = null;
   let pendingSubmission: Extract<AuthoringSubmit, { kind: "character" }> | null = null;
@@ -254,6 +257,7 @@ export function mountCharacterWorkspacePage(
   function detachProposal() {
     durableSession?.dispose();
     durableSession = null;
+    takenResult = null;
     failedCommand = null;
     renderGenerationNote();
     required<HTMLElement>(resumePanel, "[data-character-job-controls]").replaceChildren();
@@ -294,7 +298,8 @@ export function mountCharacterWorkspacePage(
   function renderGenerationNote(): void {
     const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
     const job = durableSession?.state();
-    const note = !job || job.unavailable ? "" : GENERATION_NOTES[job.job.status] ?? "";
+    const shown = job?.job.status === "awaiting_review" && waitingCharacter() !== "ready";
+    const note = !job || job.unavailable || shown ? "" : GENERATION_NOTES[job.job.status] ?? "";
     // The same note is not written again: it would be read aloud at every poll, and could hide a newer failure.
     if (status && (note !== generationNote || !status.textContent)) {
       status.setAttribute("role", "status");
@@ -318,7 +323,7 @@ export function mountCharacterWorkspacePage(
       commands.push({ action, label, disabled: snapshot.commandPending, ...(stageId ? { stageId } : {}) });
     }
     const terminal = snapshot.unavailable || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status);
-    if (!terminal && durableSession.currentCandidate()) command("review-character-job", "Review available results");
+    if (!terminal && generatedResult(snapshot.job)) command("review-character-job", "Review available results");
     if (!terminal && (snapshot.pendingGeneratedResult || snapshot.saveState === "conflict")) command("compare-character-job", "Compare local and server review");
     if (!terminal && snapshot.saveState === "conflict") command("reload-character-job", "Reload server review");
     if (!terminal) {
@@ -328,6 +333,34 @@ export function mountCharacterWorkspacePage(
     const restoreFocus = keepFocus(resumePanel);
     showAuthoringCommands(required<HTMLElement>(resumePanel, "[data-character-job-controls]"), commands);
     restoreFocus();
+    // Nothing the author wrote is lost, so the finished character opens by itself. Otherwise the Review step would
+    // go on to show, and Update world draft would save, the character from before.
+    if (!candidateEdited && !snapshot.pendingGeneratedResult && snapshot.saveState !== "conflict" && waitingCharacter() === "ready") reviewDurable();
+    renderWaitingNote();
+  }
+  function generatedResult(job: AuthoringJobView): unknown { return job.result ?? job.reviewedContent ?? null; }
+  /** Whether the open proposal has, or is about to have, a character that this page does not show. */
+  function waitingCharacter(): "running" | "ready" | null {
+    const proposal = durableSession?.state();
+    if (!proposal || proposal.unavailable) return null;
+    if (["queued", "running"].includes(proposal.job.status)) return "running";
+    const result = generatedResult(proposal.job);
+    return proposal.job.status === "awaiting_review" && result && !sameJson(result, takenResult) ? "ready" : null;
+  }
+  /** Says in the Review step that the details there are not those of the generated character. */
+  function renderWaitingNote(): void {
+    const note = canvas.querySelector<HTMLElement>("[data-character-waiting]");
+    if (!note) return;
+    const waiting = waitingCharacter(), said = waiting ?? "";
+    if (note.dataset.characterWaiting === said) return;
+    note.dataset.characterWaiting = said;
+    note.hidden = !waiting;
+    required<HTMLElement>(canvas, ".character-review-destination").hidden = Boolean(waiting);
+    const text = document.createElement("p");
+    text.textContent = waiting === "running"
+      ? "The character is still being generated. The details below are the ones from before."
+      : "The generated character is ready. The details below are the ones from before, not the generated ones.";
+    note.replaceChildren(...(waiting ? [text] : []), ...(waiting === "ready" ? [button("review-character-job", "Show the generated character")] : []));
   }
   function beginDurable(job: AuthoringJobView): void {
     if (disposed || job.kind !== "character") return;
@@ -338,6 +371,7 @@ export function mountCharacterWorkspacePage(
     if (!characterJobMatchesSession(job, activeSession)) { durableStatus("This proposal belongs to a different parent draft. Open it from saved proposals to restore its parent."); return; }
     durableSession?.dispose();
     failedCommand = null;
+    takenResult = null;
     durableSession = createAuthoringJobSession({ job, loadAuthoringJob: authoringApi!.loadAuthoringJob, saveReview: authoringApi!.saveAuthoringReview, retryStage: authoringApi!.retryAuthoringStage, cancel: authoringApi!.cancelAuthoringJob, isHidden: () => document.hidden, onChange: renderDurable });
     if (candidateEdited) { durableSession.edit(state.candidate); durableSession.receive(job); }
     if (!job.request?.completeImport) prompt = job.request?.prompt ?? prompt;
@@ -348,9 +382,13 @@ export function mountCharacterWorkspacePage(
   function reviewDurable(): void {
     const snapshot = durableSession?.state();
     if (!snapshot || ["cancelled", "expired", "failed", "applied"].includes(snapshot.job.status)) return;
+    const taken = takenResult;
+    // Known before the result is taken over, because that reports a change of the proposal at once.
+    takenResult = generatedResult(snapshot.job);
     const result = durableSession?.adoptPendingResult();
     const parsed = playableCharacterSchema.safeParse(result);
-    if (!parsed.success) return;
+    if (!parsed.success) { takenResult = taken; return; }
+    candidateEdited = false;
     if (activeSession.mode === "create") state = { ...state, candidate: { ...state.candidate, id: parsed.data.id } };
     state = applyGeneratedCharacter(state, parsed.data);
     state = { ...state, stage: "review", furthestStageIndex: STAGES.length - 1 }; candidateDirty = true; markDirty(); render();
@@ -655,7 +693,8 @@ export function mountCharacterWorkspacePage(
       readiness.append(row);
     }
     const unsaved = document.createElement("p");
-    unsaved.textContent = "This character remains unsaved world-draft content until the parent world action is completed.";
+    unsaved.textContent = activeSession.origin === "world-creation" ? "This character is saved when you create the world."
+      : `${activeSession.mode === "edit" ? "Update" : "Add to"} world draft also saves the draft. If the draft has other unsaved changes, save them all on the world page.`;
     const errors = validateCharacterStage(state, "review").issues.filter(({ severity }) => severity === "error");
     let errorSummary: HTMLElement | null = null;
     if (errors.length > 0) {
@@ -686,7 +725,12 @@ export function mountCharacterWorkspacePage(
     technical.append(technicalLabel, identifier, facts, readiness);
     const destination = document.createElement("p"); destination.className = "character-review-destination";
     destination.textContent = `${provenance} draft for ${activeSession.worldContext.world.title || "Untitled world"}. Review the details below, then add it to your world draft.`;
-    stage.append(destination);
+    const waitingNote = document.createElement("div");
+    waitingNote.className = "character-review-waiting";
+    waitingNote.dataset.characterWaiting = "";
+    waitingNote.setAttribute("role", "status");
+    waitingNote.hidden = true;
+    stage.append(destination, waitingNote);
     function reviewSection(title: string, destination: CharacterStage, rows: Array<readonly [string, unknown]>): void {
       const section = document.createElement("section");
       section.className = "character-review-section";
@@ -729,6 +773,7 @@ export function mountCharacterWorkspacePage(
     }
     stage.append(returnLink, status);
     canvas.replaceChildren(stage, actions(true));
+    renderWaitingNote();
   }
 
   function render(): void {
@@ -862,9 +907,17 @@ export function mountCharacterWorkspacePage(
         if (disposed || controller.signal.aborted) return null;
         const target = activeSession.origin === "world-creation" ? { kind: "new_world" as const } : { kind: "world_draft" as const, worldId: decodeURIComponent(new URL(activeSession.parentRoute, "https://local.invalid").pathname.split("/").at(-1)!), expectedRevision: activeSession.expectedWorldRevision!, ...(activeSession.mode === "edit" ? { characterId: activeSession.candidate!.id } : {}) };
         if (!pendingSubmission || pendingSubmission.prompt !== submittedPrompt || pendingSubmission.completeImport !== completeImport.completeImport) pendingSubmission = { kind: "character", idempotencyKey: crypto.randomUUID(), target, prompt: submittedPrompt, content: worldContentSchema.parse(activeSession.worldContext), ...(activeSession.mode === "edit" ? { characterId: activeSession.candidate!.id } : {}), ...completeImport };
-        const job = await authoringApi.submitAuthoringJob(pendingSubmission, controller.signal);
+        let job: AuthoringJobView | null = null;
+        try {
+          job = await authoringApi.submitAuthoringJob(pendingSubmission, controller.signal);
+        } catch (error) {
+          // The saved draft has no such character yet or has moved on, or too many proposals are open.
+          // What this page holds is enough to write the character without a saved proposal.
+          if (!(error instanceof AuthoringJobsApiError) || !(error.kind === "not_found" || error.kind === "conflict" || error.status === 429)) throw error;
+        }
         if (disposed || controller.signal.aborted) return null;
-        pendingSubmission = null; beginDurable(job); return null;
+        pendingSubmission = null;
+        if (job) { beginDurable(job); return null; }
       }
       if (disposed || controller.signal.aborted) return null;
       poll(progressKey, sequence, polling.signal);
@@ -981,7 +1034,11 @@ export function mountCharacterWorkspacePage(
         } else if (status) status.textContent = "This character could not be accepted. Return to the world and try again.";
         return;
       }
-      if (durableSession && authoringApi) {
+      // A proposal that ended, or whose result the author did not use, does not hold this character.
+      const proposal = durableSession?.state();
+      const proposed = proposal && !proposal.unavailable && !["cancelled", "expired", "failed", "applied"].includes(proposal.job.status)
+        ? (proposal.job.reviewedContent ?? proposal.job.result) as Partial<PlayableCharacter> | undefined : undefined;
+      if (durableSession && authoringApi && proposed?.id === candidate.id) {
         if (acceptancePending) return;
         if (durableSession.state().saveState === "conflict") { if (status) status.textContent = "Resolve the review conflict before returning to the parent draft."; return; }
         acceptancePending = true;
@@ -999,7 +1056,11 @@ export function mountCharacterWorkspacePage(
       completed = true; clearDirty(); navigate(activeSession.parentRoute);
     }
     if (action === "cancel-character") { refinePanel?.dispose(); refinePanel = null; }
-    if (action === "cancel-character" && !completed && (dependencies.recoveredSession || sessionStore?.complete(activeSession.key, activeSession.workflowId, { status: "cancelled" }))) { completed = true; clearDirty(); navigate(activeSession.parentRoute); }
+    if (action === "cancel-character" && !completed) {
+      // The author leaves even when the session is gone. The world page then says so.
+      if (!dependencies.recoveredSession) sessionStore?.complete(activeSession.key, activeSession.workflowId, { status: "cancelled" });
+      completed = true; clearDirty(); navigate(activeSession.parentRoute);
+    }
   }
 
   root.addEventListener("click", onRootClick);
@@ -1025,11 +1086,17 @@ export function mountCharacterWorkspacePage(
   };
 }
 
+/** The server fills in what a draft leaves out, so both drafts are compared in their complete form. */
+function sameWorldContent(left: unknown, right: unknown): boolean {
+  const first = worldContentSchema.safeParse(left), second = worldContentSchema.safeParse(right);
+  return first.success && second.success && sameJson(first.data, second.data);
+}
+
 function characterJobMatchesSession(job: AuthoringJobView, session: CharacterWorkspaceSession): boolean {
   if (job.kind !== "character" || !job.request) return false;
   const selectedId = job.request.characterId ?? (job.target.kind === "world_draft" ? job.target.characterId : undefined);
   if (selectedId !== (session.mode === "edit" ? session.candidate?.id : undefined)) return false;
-  if (job.target.kind === "new_world") return session.origin === "world-creation" && session.expectedWorldRevision === null && JSON.stringify(job.request.content) === JSON.stringify(session.worldContext);
+  if (job.target.kind === "new_world") return session.origin === "world-creation" && session.expectedWorldRevision === null && sameWorldContent(job.request.content, session.worldContext);
   const route = new URL(session.parentRoute, "https://local.invalid");
   return session.origin === "world-editor" && route.pathname === `/app/worlds/${encodeURIComponent(job.target.worldId)}` && session.expectedWorldRevision === job.target.expectedRevision;
 }

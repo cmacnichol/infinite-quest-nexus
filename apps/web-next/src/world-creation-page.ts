@@ -77,6 +77,7 @@ import { mountPromptField } from "./worlds/prompt-field.js";
 import type { AuthoringJobsApi } from "./authoring-jobs-api.js";
 import { createAuthoringJobSession, type AuthoringJobSession } from "./authoring-job-session.js";
 import { reviewedCharacterParent } from "./authoring-character-parent.js";
+import { sameJson } from "./same-json.js";
 import { renderAuthoringComparison } from "./authoring-comparison.js";
 import { mountSourceAuthoringPanel, type SourceAuthoringPanel } from "./source-authoring-panel.js";
 import { worldContentSchema } from "../../../packages/contracts/src/world-library.js";
@@ -1618,7 +1619,7 @@ export function mountWorldCreationPage(
       if (disposed) return;
       if (job.kind !== "character" || job.target.kind !== "new_world") throw new Error("Parent mismatch");
       reviewedCharacterParent(job);
-      if (!hasLocalWorldCreationContent(state.draft) || JSON.stringify(worldCreationSubmissionSnapshot(state.draft)) === JSON.stringify(worldCreationSubmissionSnapshot(job.request!.content))) {
+      if (!hasLocalWorldCreationContent(state.draft) || sameJson(worldCreationSubmissionSnapshot(state.draft), worldCreationSubmissionSnapshot(job.request!.content))) {
         restoreReviewedCharacterParent(job);
         return;
       }

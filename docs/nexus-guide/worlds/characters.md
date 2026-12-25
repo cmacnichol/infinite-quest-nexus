@@ -49,8 +49,8 @@ An import keeps every fact from its file, but often puts them all in one or two 
 1. Open the world, then **Characters**, and select the character.
 2. Select **Edit in character workspace**, then the **Method** step.
 3. Leave **Use imported data** selected and select **Generate complete character**.
-4. Wait until the page says that the character is ready. If it shows **Review available results** at the top, select that.
-5. Review the result. Select **Update world draft**, then save the world.
+4. Wait. The finished character opens in the **Review** step by itself.
+5. Review the result and select **Update world draft**. This also saves the world draft.
 
 - Only characters that came from an import have this option.
 - The request uses the character as it was when you opened the workspace, together with the world's details.
@@ -61,6 +61,17 @@ An import keeps every fact from its file, but often puts them all in one or two 
 - Your default [Auxiliary model](../providers/auxiliary.md) does this too, and the default text model takes over if it cannot complete the character.
 
 To give your own instructions instead, select **AI-assisted** and describe the changes.
+
+If you typed something in the workspace while the character was written, your text stays. The **Review** step then says that the generated character is ready, and **Show the generated character** opens it.
+
+## Save a character in the web interface
+
+In the web interface at `/app/`, **Add to world draft** and **Update world draft** put the character into the world and save the draft. The world page then says so, for example "was updated in the world draft and saved", and the advice "Only a name so far" or "Needs expansion" goes away. There is no second step.
+
+- If the draft had other unsaved changes, the character joins them. The page says so. Select **Save draft** to keep all of them.
+- If you changed the same character on the world page after you opened the workspace, nothing is replaced. Select **Use the reviewed character** to replace your version.
+- If the save cannot be confirmed, the page offers **Try again**.
+- In a new world, the character is saved when you create the world.
 
 In the world's **Characters** section, the profile is shown as text and the statistics and trackers as tables. A tracker has a **Starting value** and **When it changes**, the rule the story follows to update it. Everything else about a character is under **Advanced JSON**.
 

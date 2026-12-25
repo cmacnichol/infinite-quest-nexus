@@ -542,3 +542,63 @@ it("P27-F3 a successful old save cannot conceal a later observed review conflict
   expect(session.state().observedRevision).toBe(3);
   session.dispose();
 });
+
+describe("a hand edit of a generated character", () => {
+  /** The database returns the keys of an object in an order of its own. */
+  const reordered = <T,>(value: T): T => Array.isArray(value) ? value.map(reordered) as T
+    : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).reverse().map(([key, child]) => [key, reordered(child)])) as T : value;
+  const validated = [{ id: "stage", key: "world", generation: 1, status: "validated" as const, attemptCount: 1 }];
+
+  it("counts as saved when the server returns the same content in another form", async () => {
+    const saveReview = vi.fn(async (_id, input) => ({ ...job(2), reviewedContent: reordered({ ...input.content, world: { ...input.content.world, title: input.content.world.title.trim() } }), reviewedStageIds: ["stage"] }));
+    const session = createAuthoringJobSession({ job: { ...job(), stages: validated }, saveReview });
+    try {
+      session.edit(candidate("Edited "));
+      await session.flush();
+      expect(session.state()).toMatchObject({ localDirty: false, saveState: "saved" });
+      expect(saveReview).toHaveBeenCalledOnce();
+    } finally { session.dispose(); }
+  });
+
+  it("waits for a result while the character is still being written, and the result arrives", async () => {
+    vi.useFakeTimers();
+    const running: AuthoringJobView = { ...job(), status: "running", result: undefined, canApply: false, stages: [{ ...validated[0]!, status: "running" }] };
+    const saveReview = vi.fn().mockRejectedValue(Object.assign(new Error("conflict"), { status: 409 }));
+    const session = createAuthoringJobSession({ job: running, saveReview });
+    try {
+      session.edit(candidate("Typed while waiting"));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(saveReview).not.toHaveBeenCalled();
+      expect(session.state().saveState).toBe("idle");
+      session.receive({ ...job(2), stages: validated });
+      expect(session.state().remoteCandidate).toEqual(candidate("Remote"));
+      expect(session.currentCandidate()).toEqual(candidate("Typed while waiting"));
+    } finally { session.dispose(); vi.useRealTimers(); }
+  });
+
+  it("is not offered against the result that it started from", async () => {
+    const saveReview = vi.fn(async (_id, input) => ({ ...job(2), reviewedContent: input.content, reviewedStageIds: input.selectedStageIds, stages: validated }));
+    const session = createAuthoringJobSession({ job: { ...job(), stages: validated }, saveReview });
+    try {
+      session.adoptPendingResult();
+      session.edit(candidate("Edited after the review"));
+      session.receive({ ...job(), stages: validated });
+      expect(session.hasPendingGeneratedResult()).toBe(false);
+      expect(session.adoptPendingResult()).toEqual(candidate("Edited after the review"));
+      // A result that is really new is still offered.
+      session.receive({ ...job(1, candidate("Generated again")), stages: validated });
+      expect(session.state().remoteCandidate).toEqual(candidate("Generated again"));
+    } finally { session.dispose(); }
+  });
+
+  it("is not offered against the old result after the page is opened again", () => {
+    const reviewed = { ...job(2), reviewedContent: candidate("Reviewed"), reviewedStageIds: ["stage"], stages: validated };
+    const session = createAuthoringJobSession({ job: reviewed });
+    try {
+      session.edit(candidate("Edited once more"));
+      session.receive(reviewed);
+      expect(session.hasPendingGeneratedResult()).toBe(false);
+      expect(session.currentCandidate()).toEqual(candidate("Edited once more"));
+    } finally { session.dispose(); }
+  });
+});

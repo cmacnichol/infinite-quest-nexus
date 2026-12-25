@@ -138,7 +138,7 @@ describe("character workspace session store", () => {
     expect(characterSessionKeyFromPath("/app/characters/")).toBeNull();
   });
 
-  it("creates an opaque session with an exact 30-minute lifetime", () => {
+  it("creates an opaque session that lasts for a working day", () => {
     const storage = new MemoryStorage();
     const store = createCharacterWorkspaceSessionStore(storage, {
       now: () => NOW,
@@ -151,7 +151,7 @@ describe("character workspace session store", () => {
       version: 1,
       key: "opaque-key",
       workflowId: "workflow-1",
-      expiresAt: NOW + 30 * 60 * 1000
+      expiresAt: NOW + 12 * 60 * 60 * 1000
     });
     expect([...storage.values.keys()].sort()).toEqual([
       "iqn:character-workspace:return:opaque-key",
