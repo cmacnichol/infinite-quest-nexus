@@ -290,9 +290,10 @@ integration("independent illustration pipeline", () => {
           }));
           return;
         }
-        if (/^infinite_quest_illustration_prompt_refinement_v[12]$/u.test(parsed.response_format?.json_schema?.name ?? "")) {
+        if (/^infinite_quest_illustration_prompt_refinement_v[123]$/u.test(parsed.response_format?.json_schema?.name ?? "")) {
           const answer = { image_prompt: "Mira raises a lantern on a fogbound road, cinematic fantasy illustration",
-            ...(parsed.response_format.json_schema.name.endsWith("_v2") ? { characters: [{ id: "C1", look: "a traveler with a lantern" }] } : {}) };
+            ...(parsed.response_format.json_schema.name.endsWith("_v2") ? { characters: [{ id: "C1", look: "a traveler with a lantern" }] } : {}),
+            ...(parsed.response_format.json_schema.name.endsWith("_v3") ? { clothing: [], characters: [{ id: "C1", look: "a traveler with a lantern", wears: "" }] } : {}) };
           nativeRefinementRequestBodies.push(body);
           response.writeHead(200, { "content-type": "application/json" });
           response.end(JSON.stringify({
@@ -2730,7 +2731,7 @@ integration("independent illustration pipeline", () => {
     const wireBodies = nativeRefinementRequestBodies.slice(wireStart);
     expect(wireBodies).toEqual([attempts.rows[0]!.request_body]);
     const wireBody = JSON.parse(wireBodies[0]!);
-    expect(wireBody.response_format.json_schema.name).toBe("infinite_quest_illustration_prompt_refinement_v2");
+    expect(wireBody.response_format.json_schema.name).toBe("infinite_quest_illustration_prompt_refinement_v3");
     expect(wireBodies[0]!.match(/PRIVATE_COMPOSED_ILLUSTRATION_PROMPT/g)).toHaveLength(1);
     await expect(pool.query<{ status: string }>(
       "SELECT status FROM illustration_prompt_jobs WHERE id=$1", [target.id]
@@ -2776,7 +2777,7 @@ integration("independent illustration pipeline", () => {
     const rebuildWireBodies = nativeRefinementRequestBodies.slice(rebuildWireStart);
     expect(rebuildWireBodies).toEqual([rebuiltAttempts.rows[0]!.request_body]);
     const rebuildWireBody = JSON.parse(rebuildWireBodies[0]!);
-    expect(rebuildWireBody.response_format.json_schema.name).toBe("infinite_quest_illustration_prompt_refinement_v2");
+    expect(rebuildWireBody.response_format.json_schema.name).toBe("infinite_quest_illustration_prompt_refinement_v3");
     expect(rebuildWireBodies[0]!.match(/PRIVATE_COMPOSED_ILLUSTRATION_PROMPT/g)).toHaveLength(1);
     await expect(pool.query<{ status: string }>(
       "SELECT status FROM illustration_prompt_jobs WHERE id=$1", [rebuiltTarget.id]
@@ -3062,7 +3063,7 @@ integration("independent illustration pipeline", () => {
       const wireBodies = nativeRefinementRequestBodies.slice(wireStart);
       expect(wireBodies).toEqual([attempts.rows[0]!.request_body]);
       const body = JSON.parse(wireBodies[0]!);
-      expect(body.response_format.json_schema.name).toBe("infinite_quest_illustration_prompt_refinement_v2");
+      expect(body.response_format.json_schema.name).toBe("infinite_quest_illustration_prompt_refinement_v3");
       expect(wireBodies[0]!.match(/PRIVATE_STREAMING_ILLUSTRATION_PROMPT/g)).toHaveLength(1);
       await expect(pool.query<{ status: string }>(
         "SELECT status FROM illustration_prompt_jobs WHERE id=$1", [promptJobId]

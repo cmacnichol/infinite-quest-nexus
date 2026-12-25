@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CastCharacter } from "../../packages/contracts/src/campaign-cast.js";
 import { illustrationCastSchema, illustrationDescribedPeopleSchema, readIllustrationCast, type IllustrationCast } from "../../packages/contracts/src/illustration-cast.js";
-import { asksForIllustrationCast, PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
+import { asksForIllustrationCast, asksForIllustrationClothes, PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import {
   describedIllustrationCast,
@@ -330,9 +330,10 @@ describe("a stored cast", () => {
   it("orders the texts about clothing by the headings that the text model reads", () => {
     const instruction = PROMPT_TEMPLATE_CATALOG.illustration_refinement.defaultContent;
     const context = buildBriefIllustrationStoryContext({ campaignTitle: "", worldContent: {}, characterSnapshot: null, previousNarration: "You hang up the coat.", precedingExcerpt: "You put on a hat." });
-    const now = illustrationCastPerson(character("Ilse", { profile: { "state.clothing": "an apron", "state.condition": "a cut hand" } }), null, false).look;
+    const working = character("Ilse", { profile: { "state.clothing": "an apron", "state.condition": "a cut hand" } });
+    const now = illustrationCastPerson(working, null, false).look, older = illustrationCastPerson(working, null, false, { text: "an apron", current: false }).look;
     const usual = illustrationStartingPerson(maraProfile, null, null, null, true).look;
-    const sources = [[context, "Earlier in this turn"], [context, "Previous scene"], [now, "wears now"], [now, "condition"], [usual, "usually wears"]] as const;
+    const sources = [[context, "Previous scene"], [context, "Earlier in this turn"], [now, "condition"], [now, "wears now"], [older, "wore last"], [usual, "usually wears"]] as const;
     for (const [text, heading] of sources) expect(text).toContain(`${heading}: `);
     const positions = sources.map(([, heading]) => instruction.indexOf(`"${heading}"`));
     expect(positions.every((position) => position > 0)).toBe(true);
@@ -341,6 +342,40 @@ describe("a stored cast", () => {
 
   it("asks for visible people only with an instruction that names the list", () => {
     expect(asksForIllustrationCast(PROMPT_TEMPLATE_CATALOG.illustration_refinement.defaultContent)).toBe(true);
+    expect(asksForIllustrationClothes(PROMPT_TEMPLATE_CATALOG.illustration_refinement.defaultContent)).toBe(true);
+    expect(asksForIllustrationClothes("Answer with \"characters\", each with a \"look\".")).toBe(false);
     expect(asksForIllustrationCast("Return one JSON object with image_prompt. Keep the characters small.")).toBe(false);
+  });
+});
+
+describe("clothes apart from the look", () => {
+  const leader = illustrationStartingPerson(maraProfile, null, mara, mara, true), bystander = illustrationCastPerson(tomas, tomas, false);
+  const earlier = "Old Tomas pulls on a yellow oilskin.", cast = selectIllustrationCast([leader, bystander], passage, earlier), texts = { previous: "", earlier, passage };
+  const looks = (characters: { id: string; look: string; wears?: string }[], clothing: Parameters<typeof resolveIllustrationScene>[1]["clothing"] = []) =>
+    Object.fromEntries(resolveIllustrationScene(cast, { prompt: "[C1] lifts a lantern beside [C2].", characters, clothing }, texts).cast.visible!.map((entry) => [entry.id, entry.look]));
+
+  it("puts what each person wears behind their look", () => {
+    const { scene } = resolveIllustrationScene(cast, { prompt: "[C1] lifts a lantern beside [C2].", characters: [{ id: "C1", look: "a tall woman of thirty with a black braid", wears: "a borrowed grey cloak" },
+      { id: "C2", look: "a man of seventy with a white beard", wears: "a yellow oilskin" }], clothing: [{ id: "[C2]", putsOn: ["yellow oilskin"], takesOff: [], all: false, quote: earlier }] }, texts);
+    expect(scene).toContain("wearing a borrowed grey cloak, lifts a lantern beside a man of seventy with a white beard");
+    expect(scene).toMatch(/white beard.*, wearing a yellow oilskin/u);
+  });
+  it("does not let an answer mix up two people", () => {
+    const mixed = looks([{ id: "C1", look: "a tall woman", wears: "a yellow oilskin" }, { id: "C2", look: "an old man", wears: "a yellow oilskin" }], [{ id: "C1", putsOn: ["yellow oilskin"], takesOff: [], all: true, quote: earlier }]);
+    expect(mixed.C1).toMatch(/, wearing a borrowed grey cloak$/u);
+    expect(mixed.C2).toMatch(/, wearing a yellow oilskin$/u);
+  });
+  it("uses the record when a model that knows only the older format leaves the clothes out", () => {
+    expect(looks([{ id: "C1", look: "a tall woman" }]).C1).toMatch(/^a tall woman.*, wearing a borrowed grey cloak$/u);
+    expect(looks([{ id: "C1", look: "" }]).C1).toMatch(/^a woman.*tall and lean.*black braid.*, wearing a borrowed grey cloak$/u);
+  });
+  it("does not name the clothes twice when the look has them", () => {
+    expect(looks([{ id: "C1", look: "a tall woman with a black braid in a borrowed grey cloak" }]).C1).not.toContain("wearing");
+    expect(looks([{ id: "C1", look: "a tall woman with a cloakroom key" }]).C1).toMatch(/, wearing a borrowed grey cloak$/u);
+  });
+  it("keeps the features and the clothes within the length of a look", () => {
+    const long = looks([{ id: "C1", look: `a tall woman with ${"a very long braid and ".repeat(30)}`, wears: "wears now a borrowed grey cloak" }]).C1!;
+    expect(long.length).toBeLessThanOrEqual(300);
+    expect(long).toMatch(/, wearing a borrowed grey cloak$/u);
   });
 });

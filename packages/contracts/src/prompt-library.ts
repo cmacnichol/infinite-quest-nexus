@@ -2,7 +2,7 @@ import { z } from "zod";
 import { sha256Hex } from "./hash.js";
 import type { CastDiscoveryPromptIdentifier, CastFactPolicy } from "./campaign-cast-discovery.js";
 import { ILLUSTRATION_REFINEMENT_DEFAULT } from "./illustration-refinement-default.js";
-export { asksForIllustrationCast } from "./illustration-refinement-default.js";
+export { asksForIllustrationCast, asksForIllustrationClothes } from "./illustration-refinement-default.js";
 import {
   LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   PREVIOUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,

@@ -3,10 +3,12 @@ import { MAX_ILLUSTRATION_CAST_MEMBERS, type IllustrationCast, type Illustration
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
 import { findCastMentions, sentenceInitial } from "./campaign-cast-mentions.js";
 import { hasToken, nameParts, partInOtherName, partStandsAlone } from "./campaign-cast-name-matching.js";
+import { garmentWord, outfitItems } from "./cast-outfit.js";
 import { projectCastName } from "./character-fiction-authority.js";
 import { normalizeEntityTerm } from "./entity-references.js";
 import { directIllustrationPassage, PEOPLE_HEADING } from "./illustrations.js";
-import { completeLook, genderWord, personNoun } from "./illustration-looks.js";
+import { sceneOutfits, type SceneClothingChange, type SceneTexts } from "./illustration-clothes.js";
+import { CLOTHES_LABELS, completeLook, genderWord, personNoun } from "./illustration-looks.js";
 import { castCharacterAuthority } from "./point-of-view-authority.js";
 import { truncateAtBoundary } from "./text.js";
 import { characterAppearanceEntries, effectiveCampaignCharacter, type AppearanceEntry } from "./world-characters.js";
@@ -21,6 +23,7 @@ export type IllustrationCastPerson = Omit<IllustrationCastMember, "id" | "named"
 const LIST_LOOK_CHARACTERS = 600;
 /** An image prompt has room for several people only when each one stays short. */
 const PROMPT_LOOK_CHARACTERS = 300;
+const PROMPT_CLOTHES_CHARACTERS = 140;
 const DIRECT_PEOPLE = 4;
 /** What makes a person recognizable comes first, because a long description is cut at the end. */
 const LOOK_ORDER: readonly AppearanceEntry["field"][] = ["apparentAge", "genderPresentation", "ancestryOrSpecies", "build", "skinOrComplexion",
@@ -49,12 +52,18 @@ function shorten(look: string, limit: number): string {
   return cut > 0 ? look.slice(0, cut) : plain(look, limit);
 }
 
+/**
+ * The recorded clothes of someone. `current`: nothing that happened since can have changed them.
+ * `late`: they come from the pictured turn itself, so the usual clothes say more about how it began.
+ */
+export type IllustrationClothes = Readonly<{ text: string; current: boolean; late?: boolean }>;
+
 /** What can be seen of someone. The recorded situation wins over the usual clothing. */
-function describeLook(profile: CharacterProfile | null, guidance: string, situation: CastCharacter["profile"]): string {
-  const wearsNow = plain(situation["state.clothing"], 160), condition = plain(situation["state.condition"], 120);
+function describeLook(profile: CharacterProfile | null, guidance: string, situation: CastCharacter["profile"], clothes: IllustrationClothes | null): string {
+  const worn = plain(clothes?.text, PROMPT_CLOTHES_CHARACTERS + 20), condition = plain(situation["state.condition"], 120);
   const entries = profile ? characterAppearanceEntries(profile) : [];
   const parts = LOOK_ORDER.flatMap((field) => {
-    if (field === "clothing" && wearsNow) return [`wears now: ${wearsNow}`];
+    if (field === "clothing" && worn && !(clothes!.late && plain(entries.find((candidate) => candidate.field === field)?.value, 160))) return [`${clothes!.current ? CLOTHES_LABELS.current : CLOTHES_LABELS.older}: ${worn}`];
     const entry = entries.find((candidate) => candidate.field === field);
     const value = entry && plain(entry.value, field === "otherVisualDetails" ? 300 : 160);
     return value ? [`${entry.shortLabel}: ${value}`] : [];
@@ -63,6 +72,7 @@ function describeLook(profile: CharacterProfile | null, guidance: string, situat
   return joinWithin([...parts, condition ? `condition: ${condition}` : ""], LIST_LOOK_CHARACTERS);
 }
 
+const recordedNow = (person: CastCharacter | null): IllustrationClothes | null => person?.profile["state.clothing"] ? { text: person.profile["state.clothing"], current: true } : null;
 const spellings = (character: CastCharacter) => [...character.aliases, ...(character.learnedAliases ?? []).map((entry) => entry.alias)];
 
 function names(name: string, aliases: readonly string[]) {
@@ -71,7 +81,7 @@ function names(name: string, aliases: readonly string[]) {
 }
 
 /** Someone from the cast, as they looked at that point in the story. */
-export function illustrationCastPerson(character: CastCharacter, then: CastCharacter | null, leads: boolean): IllustrationCastPerson {
+export function illustrationCastPerson(character: CastCharacter, then: CastCharacter | null, leads: boolean, clothes = recordedNow(then ?? character)): IllustrationCastPerson {
   const profileOf = (person: CastCharacter | null) => person && castCharacterAuthority(person).profile;
   const earlier = profileOf(then), current = profileOf(character);
   // An appearance first written later is better than none.
@@ -79,20 +89,20 @@ export function illustrationCastPerson(character: CastCharacter, then: CastChara
   return {
     character, characterId: character.id, leads, ...names(character.name, spellings(character)),
     pronouns: plain(current?.identity.pronouns, 100),
-    look: describeLook(profile, "", (then ?? character).profile)
+    look: describeLook(profile, "", (then ?? character).profile, clothes)
   };
 }
 
 /** The Starting Character keeps lasting features in the campaign's own profile. The cast row has only the situation. */
 export function illustrationStartingPerson(
-  campaignProfile: unknown, snapshot: unknown, character: CastCharacter | null, then: CastCharacter | null, leads: boolean,
+  campaignProfile: unknown, snapshot: unknown, character: CastCharacter | null, then: CastCharacter | null, leads: boolean, clothes = recordedNow(then ?? character),
 ): IllustrationCastPerson {
   const effective = effectiveCampaignCharacter(campaignProfile, snapshot);
   return {
     character, characterId: character?.id ?? null, leads,
     ...names(effective.name || character?.name || "", [...effective.profile?.identity.aliases ?? [], ...character ? spellings(character) : []]),
     pronouns: plain(effective.profile?.identity.pronouns, 100),
-    look: describeLook(effective.profile, effective.legacyGuidance, (then ?? character)?.profile ?? {})
+    look: describeLook(effective.profile, effective.legacyGuidance, (then ?? character)?.profile ?? {}, clothes)
   };
 }
 
@@ -167,6 +177,7 @@ export function illustrationCastList(cast: IllustrationCast): string {
 }
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const uncapitalized = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 const promptLook = (member: IllustrationCastMember) => shorten(member.look, PROMPT_LOOK_CHARACTERS);
 /** Someone without a recorded look still has a gender when the pronouns say it. */
 const recordedLook = (member: IllustrationCastMember) => {
@@ -198,9 +209,13 @@ export function directIllustrationCast(cast: IllustrationCast, passage: string):
 export type IllustrationSceneAnswer = Readonly<{
   prompt: string;
   /** Absent when the answer has no list, for example with a prompt the user wrote before cast lists. */
-  characters?: ReadonlyArray<Readonly<{ id: string; look: string }>>;
+  characters?: ReadonlyArray<Readonly<{ id: string; look: string; wears?: string }>>;
+  /** Who put on or took off what, up to this moment. */
+  clothing?: readonly SceneClothingChange[];
 }>;
 
+const bareId = (id: string) => id.replace(/[[\]\s]/gu, "").toUpperCase();
+const WEARING = ", wearing ";
 const CAST_ID = /\[\s*(c\d+)\s*\]/giu;
 /** "[C1, C2]", "(C1)" and "[C1 and C2]". */
 const GROUPED_IDS = /[[(]\s*(c\d+(?:(?:\s*[,;/&]\s*|\s+)(?:and\s+)?c\d+)*)\s*[\])]/giu;
@@ -256,17 +271,22 @@ function asPerson(look: string, noun: string, following = ""): string {
 
 /**
  * Turns the text model's scene into one an image model can use: every cast id becomes that person's look. Only people from
- * the list that was sent are accepted, so an invented id cannot bring someone else into the picture.
+ * the list that was sent are accepted, so an invented id cannot bring someone else into the picture. `texts` is what the model
+ * read, for an instruction that asks for clothes apart from the look: Nexus then decides what each person wears.
  */
-export function resolveIllustrationScene(cast: IllustrationCast, answer: IllustrationSceneAnswer): { scene: string; cast: IllustrationCast } {
+export function resolveIllustrationScene(cast: IllustrationCast, answer: IllustrationSceneAnswer, texts?: SceneTexts): { scene: string; cast: IllustrationCast } {
   const members = new Map(cast.members.map((member) => [member.id, member]));
   const visible = new Map<string, string>();
   const nounOf = (member: IllustrationCastMember) => personNoun(member, visible.get(member.id));
-  for (const entry of answer.characters ?? []) {
-    const id = entry.id.replace(/[[\]\s]/gu, "").toUpperCase(), member = members.get(id);
+  const written = (answer.characters ?? []).map((entry) => ({ ...entry, id: bareId(entry.id) }));
+  const outfits = texts && sceneOutfits(cast.members, texts, (answer.clothing ?? []).map((change) => ({ ...change, id: bareId(change.id) })),
+    new Map(written.map((entry) => [entry.id, plain(entry.wears, PROMPT_CLOTHES_CHARACTERS)])));
+  for (const { id, look } of written) {
+    const member = members.get(id);
     if (!member || visible.has(id)) continue;
-    const look = plain(entry.look, PROMPT_LOOK_CHARACTERS);
-    visible.set(id, look ? completeLook(look, member, PROMPT_LOOK_CHARACTERS) : recordedLook(member));
+    const outfit = plain(outfits?.get(id), PROMPT_CLOTHES_CHARACTERS), clothes = outfitNamedIn(look, outfit) ? "" : outfit, limit = PROMPT_LOOK_CHARACTERS - (clothes ? WEARING.length + clothes.length : 0);
+    const features = plain(look, limit) || (clothes ? `a ${personNoun(member)}` : "");
+    visible.set(id, features ? `${completeLook(features, member, limit)}${clothes && WEARING + uncapitalized(clothes)}` : recordedLook(member));
   }
   const used = new Set<string>(), leader = cast.members.find((member) => member.leads);
   const marked = withMarkedIds(answer.prompt, (id) => members.has(id));
@@ -303,6 +323,9 @@ export function resolveIllustrationScene(cast: IllustrationCast, answer: Illustr
   }
   return { scene: scene.trim(), cast: { ...cast, visible: [...visible].map(([id, look]) => ({ id, look })) } };
 }
+
+/** An answer in the older format has the clothes in the look already. */
+const outfitNamedIn = (look: string, outfit: string) => outfitItems(outfit).every((item) => wholeWord(garmentWord(item)).test(look.toLocaleLowerCase("en-US")));
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const wholeWord = (term: string) => new RegExp(`(?<![\\p{L}\\p{N}])${literal(term)}(?![\\p{L}\\p{N}])`, "gu");

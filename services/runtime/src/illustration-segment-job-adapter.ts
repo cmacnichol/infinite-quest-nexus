@@ -35,7 +35,8 @@ import {
   stripMechanicsLeakage,
   truncateAtBoundary,
   truncateTailAtBoundary,
-  type IllustrationSceneAnswer
+  type IllustrationSceneAnswer,
+  type SceneTexts
 } from "../../../packages/domain/src/index.js";
 import {
   containsMechanicsLanguage,
@@ -47,8 +48,10 @@ import type { IllustrationProviderCollaborators } from "./provider-application-c
 import { prepareAuthoringResponseContractExecution, prepareUnlessPlainJson, UnverifiedAuthoringModelError } from "./authoring-text-execution-preparation.js";
 import {
   asksForIllustrationCast,
+  asksForIllustrationClothes,
   frozenResponseProviderType,
   ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION,
+  ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION,
   readIllustrationCast,
   textExecutionPlanSchema,
   textExecutionRouteBasisSchema,
@@ -328,8 +331,8 @@ async function prepareIllustrationRoute(
     ownerUserId,
     execution,
     operationPrompts: { illustrationPromptRefinement: operationPrompt },
-    ...(asksForIllustrationCast(operationPrompt)
-      ? { preferredSchemaVersions: { illustration_prompt_refinement: ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION } } : {}),
+    ...(asksForIllustrationCast(operationPrompt) ? { preferredSchemaVersions: { illustration_prompt_refinement: asksForIllustrationClothes(operationPrompt)
+      ? [ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION, ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION] : [ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION] } } : {}),
     ports: options.ports,
     ...(options.responseFormatCapabilities === undefined ? {} : { responseFormatCapabilities: options.responseFormatCapabilities })
   });
@@ -1550,6 +1553,7 @@ export async function describeSegmentIllustration(
       throw Object.assign(new Error("The selected illustration text route could not be prepared."), { code: frozen.errorCode });
     }
     const textProvider = frozenTextProvider(frozen) ?? { providerProfileId: execution.id, model: execution.model };
+    const context = await loadBriefIllustrationStoryContext(pool, segment, reference, cast !== null);
     const result = await refinementPort.refinePrompt({
       ownerUserId,
       campaignId: segment.campaign_id,
@@ -1560,14 +1564,14 @@ export async function describeSegmentIllustration(
       ...(source === "story" ? {} : { auxiliary: true }),
       systemPrompt: instruction,
       fictionText: segment.source_text,
-      storyContext: await loadBriefIllustrationStoryContext(pool, segment, reference, cast !== null),
+      storyContext: context.text,
       ...(cast ? { castList: illustrationCastList(cast) } : {}),
       ...refinementTextExecution(frozen)
     });
     await withTransaction(pool, (client) => recordRefinementCost(client, costPort, {
       ownerUserId, campaignId: segment.campaign_id, turnId: segment.turn_id, ...textProvider
     }, result.metadata));
-    const scene = refinedScene(cast, result, instruction);
+    const scene = refinedScene(cast, result, instruction, context.scene);
     return described(scene?.scene ?? result.prompt, scene?.cast);
   };
   try {
@@ -1740,14 +1744,23 @@ export async function enqueueSegmentProviderImage(
 function refinedCharacters(value: unknown): IllustrationSceneAnswer["characters"] {
   if (!Array.isArray(value)) return undefined;
   return value.flatMap((entry: unknown) => {
-    const { id, look } = (entry && typeof entry === "object" ? entry : { id: entry }) as { id?: unknown; look?: unknown };
-    return typeof id === "string" ? [{ id, look: typeof look === "string" ? look : "" }] : [];
+    const { id, look, wears } = (entry && typeof entry === "object" ? entry : { id: entry }) as { id?: unknown; look?: unknown; wears?: unknown };
+    return typeof id === "string" ? [{ id, look: typeof look === "string" ? look : "", ...(typeof wears === "string" ? { wears } : {}) }] : [];
+  });
+}
+
+/** The changes of clothes that the text model found. Nexus checks each of them, so an entry that is not usable is only left out. */
+function refinedClothing(value: unknown): IllustrationSceneAnswer["clothing"] {
+  const texts = (items: unknown) => (Array.isArray(items) ? items : [items]).filter((item): item is string => typeof item === "string" && item.trim() !== "");
+  return !Array.isArray(value) ? undefined : value.flatMap((entry: unknown) => {
+    const { id, puts_on, takes_off, change, quote } = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    return typeof id === "string" && typeof quote === "string" ? [{ id, putsOn: texts(puts_on), takesOff: texts(takes_off), all: change === "all", quote }] : [];
   });
 }
 
 export function parseRefinedIllustration(content: string): IllustrationSceneAnswer {
   const normalized = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-  let prompt = normalized, characters: IllustrationSceneAnswer["characters"];
+  let prompt = normalized, characters: IllustrationSceneAnswer["characters"], clothing: IllustrationSceneAnswer["clothing"];
   if (normalized.startsWith("{")) {
     let parsed: Record<string, unknown>;
     try { parsed = JSON.parse(normalized) as Record<string, unknown>; }
@@ -1756,11 +1769,12 @@ export function parseRefinedIllustration(content: string): IllustrationSceneAnsw
     if (typeof extracted !== "string") throw new UnusableIllustrationPromptError("Prompt refinement did not return image_prompt.");
     prompt = extracted.trim();
     characters = refinedCharacters(parsed.characters);
+    clothing = refinedClothing(parsed.clothing);
   }
   if (!prompt || prompt.length > 20_000 || containsMechanicsLanguage(prompt)) {
     throw new UnusableIllustrationPromptError("Refined prompt failed the fiction-only boundary.");
   }
-  return { prompt, ...(characters ? { characters } : {}) };
+  return { prompt, ...(characters ? { characters } : {}), ...(characters && clothing ? { clothing } : {}) };
 }
 
 export const parseRefinedPrompt = (content: string): string => parseRefinedIllustration(content).prompt;
@@ -1797,6 +1811,7 @@ export function buildBriefIllustrationStoryContext(context: IllustrationStoryCon
       ?? characterVisualReference(context.characterProfile, context.characterSnapshot),
     900
   );
+  const before = sceneTextsBefore(context);
   const lines = [
     briefFictionText(overview.title, 160) ? `World: ${briefFictionText(overview.title, 160)}` : "",
     briefFictionText(context.campaignTitle, 160) ? `Campaign: ${briefFictionText(context.campaignTitle, 160)}` : "",
@@ -1808,10 +1823,15 @@ export function buildBriefIllustrationStoryContext(context: IllustrationStoryCon
     characterDescription
       ? `Player character appearance:\n${characterDescription}`
       : "",
-    briefFictionTail(context.previousNarration, 500) ? `Previous scene: ${briefFictionTail(context.previousNarration, 500)}` : "",
-    briefFictionTail(context.precedingExcerpt, 600) ? `Earlier in this turn: ${briefFictionTail(context.precedingExcerpt, 600)}` : ""
+    before.previous ? `Previous scene: ${before.previous}` : "",
+    before.earlier ? `Earlier in this turn: ${before.earlier}` : ""
   ].filter(Boolean);
-  return truncateAtBoundary(lines.join("\n"), 2_400);
+  return truncateAtBoundary(lines.join("\n"), 5_400);
+}
+
+/** The story before a passage, as the text model reads it. A change of clothes can lie several passages back in the same turn. */
+export function sceneTextsBefore(context: Pick<IllustrationStoryContext, "previousNarration" | "precedingExcerpt">) {
+  return { previous: briefFictionTail(context.previousNarration, 500), earlier: briefFictionTail(context.precedingExcerpt, 2_400) };
 }
 
 export function buildIllustrationRefinementInput(sourceText: string, storyContext: string, castList?: string): string {
@@ -1834,7 +1854,7 @@ async function loadBriefIllustrationStoryContext(
   segment: SegmentRow & { ordinal: number },
   visualReference = "",
   hasCastList = false
-): Promise<string> {
+): Promise<{ text: string; scene: SceneTexts }> {
   const result = await pool.query<{
     campaign_title: string;
     world_content: Record<string, unknown>;
@@ -1870,9 +1890,8 @@ async function loadBriefIllustrationStoryContext(
           ORDER BY turn_number DESC LIMIT 1
        ) previous ON true
        LEFT JOIN LATERAL (
-         SELECT source_text FROM turn_illustration_segments
+         SELECT string_agg(source_text, E'\n\n' ORDER BY ordinal) AS source_text FROM turn_illustration_segments
           WHERE illustration_set_id = $5 AND owner_user_id = campaigns.owner_user_id AND ordinal < $6
-          ORDER BY ordinal DESC LIMIT 1
        ) preceding ON true
       WHERE campaigns.id = $1 AND campaigns.owner_user_id = $2`,
     [segment.campaign_id, segment.owner_user_id, segment.turn_id, segment.generation_job_id,
@@ -1883,7 +1902,7 @@ async function loadBriefIllustrationStoryContext(
   const reference = !row || hasCastList ? "" : visualReference || await withTransaction(pool, (client) => readTurnVisualReference(client,
     { ownerUserId: segment.owner_user_id, campaignId: segment.campaign_id },
     row.target_turn_id ? { turnId: row.target_turn_id } : { characterId: row.job_character_id, throughTurn: row.base_turn_number ?? 0 }));
-  return row ? buildBriefIllustrationStoryContext({
+  const context = row && {
     campaignTitle: row.campaign_title,
     worldContent: row.world_content,
     characterSnapshot: row.character_snapshot,
@@ -1892,7 +1911,9 @@ async function loadBriefIllustrationStoryContext(
     previousNarration: row.previous_narration,
     precedingExcerpt: row.preceding_excerpt,
     artStyle: row.art_style
-  }) : "";
+  };
+  const { previous, earlier } = context ? sceneTextsBefore(context) : { previous: "", earlier: "" };
+  return { text: context ? buildBriefIllustrationStoryContext(context) : "", scene: { previous, earlier, passage: stripMechanicsLeakage(segment.source_text).text.trim() } };
 }
 
 /** The settings, or null while illustrations are off. */
@@ -1920,11 +1941,11 @@ function refinementTextExecution(frozen: IllustrationTextExecutionSnapshot | nul
   };
 }
 
-/** An instruction that does not ask who is in the picture gets no meaning from such a list. */
-function refinedScene(cast: IllustrationCast | null, answer: IllustrationSceneAnswer, instruction: string) {
-  return cast && resolveIllustrationScene(cast, {
-    prompt: answer.prompt, ...(answer.characters && asksForIllustrationCast(instruction) ? { characters: answer.characters } : {})
-  });
+/** An instruction that does not ask who is in the picture, or what they wear, gets no meaning from such a list. */
+function refinedScene(cast: IllustrationCast | null, answer: IllustrationSceneAnswer, instruction: string, texts: SceneTexts) {
+  if (!cast || !answer.characters || !asksForIllustrationCast(instruction)) return cast && resolveIllustrationScene(cast, { prompt: answer.prompt });
+  const { prompt, characters, clothing = [] } = answer;
+  return asksForIllustrationClothes(instruction) ? resolveIllustrationScene(cast, { prompt, characters, clothing }, texts) : resolveIllustrationScene(cast, { prompt, characters });
 }
 
 /** A prepared request records its own cost with its physical attempt. */
@@ -2170,7 +2191,7 @@ export async function runIllustrationPromptJob(
         });
       }
     }
-    const storyContext = await loadBriefIllustrationStoryContext(pool, segment, segment.character_visual_reference, cast !== null);
+    const context = await loadBriefIllustrationStoryContext(pool, segment, segment.character_visual_reference, cast !== null);
     const instruction = promptContent(claimed.prompt_snapshot, "illustration_refinement");
     const lease = { table: "illustration_prompt_jobs", activeStatus: "refining", id: claimed.id } as const;
     const result = await keepingLease(pool, lease, workerId, leaseSeconds, () => refinementPort.refinePrompt({
@@ -2195,11 +2216,11 @@ export async function runIllustrationPromptJob(
         ...(byAuxiliary ? { auxiliary: true } : {}),
         systemPrompt: instruction,
         fictionText: segment.source_text,
-        storyContext,
+        storyContext: context.text,
         ...(cast ? { castList: illustrationCastList(cast) } : {}),
         ...refinementTextExecution(frozen)
       }));
-    const resolved = refinedScene(cast, result, instruction);
+    const resolved = refinedScene(cast, result, instruction, context.scene);
     const prompt = resolved?.scene ?? result.prompt;
     const responseId = String(result.metadata.responseId || "");
     await withTransaction(pool, async (client) => {

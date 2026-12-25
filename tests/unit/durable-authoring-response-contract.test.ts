@@ -120,12 +120,17 @@ describe("durable authoring response contracts", () => {
       const contracts = (plan as { frozenResponseContracts?: { contracts: Record<string, { schemaVersion?: string }> } }).frozenResponseContracts!.contracts;
       return contracts["illustration_prompt_refinement:nonstream"]!.schemaVersion;
     };
-    const v1 = "illustration-prompt-refinement-v1", v2 = "illustration-prompt-refinement-v2";
+    const v1 = "illustration-prompt-refinement-v1", v2 = "illustration-prompt-refinement-v2", v3 = "illustration-prompt-refinement-v3";
     const shipped = PROMPT_TEMPLATE_CATALOG.illustration_refinement.defaultContent, earlier = "Return one JSON object with image_prompt.";
+    const withoutClothes = "Return JSON with image_prompt and \"characters\", each with an id and a look.";
+    await expect(version([v1, v2, v3], shipped)).resolves.toBe(v3);
+    // The next best that the model has verified, never an unverified one.
     await expect(version([v1, v2], shipped)).resolves.toBe(v2);
+    await expect(version([v1, v2, v3], withoutClothes)).resolves.toBe(v2);
     await expect(version([v1], shipped)).resolves.toBe(v1);
     await expect(version([v1, v2], earlier)).resolves.toBe(v1);
-    await expect(version([], shipped, true)).resolves.toBe(v2);
+    await expect(version([], shipped, true)).resolves.toBe(v3);
+    await expect(version([], withoutClothes, true)).resolves.toBe(v2);
     await expect(version([], earlier, true)).resolves.toBe(v1);
   });
 

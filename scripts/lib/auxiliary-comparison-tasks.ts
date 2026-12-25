@@ -116,7 +116,7 @@ function pictureCaseOf({ names }: CaseInput): ComparisonCase {
   const cast = selectIllustrationCast([illustrationCastPerson(lead, null, true), ...[friend, warden, keeper].map((person) => illustrationCastPerson(person, null, false))], passage, before);
   const context = buildBriefIllustrationStoryContext({ campaignTitle: "Comparison", worldContent: world(names) as unknown as Record<string, unknown>, characterSnapshot: null, characterVisualReference: "", previousNarration: before, artStyle: "muted ink and watercolour" });
   return { id: "chapel at low tide", expected: known(people), ask: direct({ systemPrompt: prompt("illustration_refinement"), input: buildIllustrationRefinementInput(passage, context, illustrationCastList(cast)) }, (content) => {
-    const { scene, cast: shown } = resolveIllustrationScene(cast, parseRefinedIllustration(content));
+    const { scene, cast: shown } = resolveIllustrationScene(cast, parseRefinedIllustration(content), { previous: before, earlier: "", passage });
     const visible = new Set((shown.visible ?? []).map(({ id }) => cast.members.find((member) => member.id === id)?.characterId));
     return { answers: Object.fromEntries(people.map((person) => [person.id, yesNo(visible.has(person.characterId))])), measures: { promptWords: words(scene) } };
   }) };
@@ -163,11 +163,11 @@ function suggestCastCase({ names }: CaseInput): ComparisonCase {
 export function trackingRequest(names: Names, { narration }: Pick<TrackingCase, "narration">) {
   const { lead, friend, warden, keeper } = castCharacters(names), characters = [lead, friend, warden, keeper];
   const source = buildCastDiscoverySource({ scope: COMPARISON_SCOPE, turnId: "00000000-0000-4000-8007-000000000001", turnNumber: 2, narrationRevision: 0, timelineRevision: 0, narration });
-  const schema = getProviderOutputSchemaV2("cast_discovery", castFactPolicyOutputSchemaVersion.sentence_v2).schema;
-  return { source, characters, request: { systemPrompt: `${castDiscoveryTrustedPrompt("cast-discovery-prompt-v3", "sentence_v2")}\n\nReturn only JSON that matches this JSON Schema:\n${JSON.stringify(schema)}`,
-    input: buildCastDiscoveryInput({ source, knownCharacters: characters, worldCharacters: [], identityPolicy: "confident_v3" }) } };
+  const schema = getProviderOutputSchemaV2("cast_discovery", castFactPolicyOutputSchemaVersion.outfit_v3).schema;
+  return { source, characters, request: { systemPrompt: `${castDiscoveryTrustedPrompt("cast-discovery-prompt-v3", "outfit_v3")}\n\nReturn only JSON that matches this JSON Schema:\n${JSON.stringify(schema)}`,
+    input: buildCastDiscoveryInput({ source, knownCharacters: characters, worldCharacters: [], identityPolicy: "confident_v3", factPolicy: "outfit_v3", pointOfViewCharacterId: LEAD_ID }) } };
 }
-/** A provider that follows the schema must write these two keys, also when they are null. A model that only reads the schema often leaves them out. */
+/** A provider that follows the schema must write these keys, also when they are null. A model that only reads the schema often leaves them out. */
 function withNullableKeys(answer: unknown): { answer: unknown; missingKeys: number } {
   let missingKeys = 0;
   const complete = (item: unknown, key: string) => {
@@ -178,7 +178,7 @@ function withNullableKeys(answer: unknown): { answer: unknown; missingKeys: numb
   const { characters } = (answer ?? {}) as { characters?: unknown };
   if (!Array.isArray(characters)) return { answer, missingKeys };
   const completed = characters.map((person) => {
-    const known = complete(person, "existingCharacterId") as { observations?: unknown } | null;
+    const known = complete(complete(person, "existingCharacterId"), "clothing") as { observations?: unknown } | null;
     return Array.isArray(known?.observations) ? { ...known, observations: known.observations.map((observation) => complete(observation, "speakerCharacterId")) } : known;
   });
   return { answer: { ...answer as object, characters: completed }, missingKeys };
@@ -187,8 +187,8 @@ const trackingCasesOf = ({ names }: CaseInput): ComparisonCase[] => trackingCase
   const { people } = item, { source, characters, request } = trackingRequest(names, item);
   return { id: item.id, expected: known(people), ask: async (ask) => {
     let output: CastDiscoveryOutput | undefined, rules: readonly string[] = [], missingKeys = 0;
-    const claim = { id: "comparison", scope: COMPARISON_SCOPE, source, chunkOrdinal: 0, chunkCount: 1, attempt: 1, leaseToken: "comparison", output: null, execution: { providerProfileId: PROVIDER_ID, admission: { factPolicy: "sentence_v2" } },
-      identities: { revision: 1, characters, worldVersionId: COMPARISON_WORLD_ID, worldCharacters: [] } } as unknown as CastDiscoveryClaim;
+    const claim = { id: "comparison", scope: COMPARISON_SCOPE, source, chunkOrdinal: 0, chunkCount: 1, attempt: 1, leaseToken: "comparison", output: null, execution: { providerProfileId: PROVIDER_ID, admission: { factPolicy: "outfit_v3" } },
+      identities: { revision: 1, characters, worldVersionId: COMPARISON_WORLD_ID, worldCharacters: [], pointOfViewCharacterId: LEAD_ID } } as unknown as CastDiscoveryClaim;
     const outcome = await runCastDiscoveryOnce({ workerId: "comparison", refused: (_claim, issues) => { rules = issues; },
       repository: { claim: async () => claim, checkpoint: async (_claim, value) => { output = value; return true; }, fail: async () => true, publish: async () => "complete" },
       extractor: { extract: async () => {
@@ -202,7 +202,7 @@ const trackingCasesOf = ({ names }: CaseInput): ComparisonCase[] => trackingCase
         } catch { return null; }
       } } });
     if (outcome !== "complete" || !output) throw new RefusedAnswer(rules);
-    const checked = validateCastDiscovery({ source, output, knownCharacters: characters, identityPolicy: "confident_v3", factPolicy: "sentence_v2", pointOfViewCharacterId: LEAD_ID });
+    const checked = validateCastDiscovery({ source, output, knownCharacters: characters, identityPolicy: "confident_v3", factPolicy: "outfit_v3", pointOfViewCharacterId: LEAD_ID });
     const listed = [...checked.accepted, ...checked.unresolved.map((item) => item.candidate)];
     const isListed = (name: string) => listed.some((person) => person.name.toLocaleLowerCase().includes(name.split(" ").at(-1)!.toLocaleLowerCase()) || person.name === firstName(name) || people.some((known) => known.name === name && known.characterId && known.characterId === person.existingCharacterId));
     // The player has to decide about a person that waits. One that was refused is lost.

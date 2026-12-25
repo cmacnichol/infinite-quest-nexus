@@ -159,6 +159,21 @@ integration("illustration accuracy", () => {
 
   const noCosts = { recordIllustrationCost: async () => null };
 
+  it("tells the prompt request about a change of clothes several passages back", async () => {
+    const imported = await campaign({ segmentPromptMode: "ai_refined" });
+    const generation = await streamingGeneration(imported.campaignId);
+    const { segmentIds } = await provisionalSegments(imported.campaignId, generation.id, [
+      "Mira hangs her cloak on a nail and pulls on a green oilskin. ", `${"The path goes on between the stones. ".repeat(20)}`, `${"The rain does not stop. ".repeat(20)}`, "She lifts the lantern."
+    ]);
+    await queuePromptJob(imported.campaignId, generation.id, segmentIds[3]!);
+    const refinement = capturingRefinement();
+    await expect(runIllustrationPromptJob(pool, "accuracy-worker", 30, refinement.port, noCosts, providers())).resolves.toBe(true);
+    const { storyContext } = refinement.requests[0]!;
+    expect(storyContext).toContain("Earlier in this turn: Mira hangs her cloak on a nail and pulls on a green oilskin.");
+    expect(storyContext).toContain("The rain does not stop.");
+    expect(storyContext).not.toContain("She lifts the lantern.");
+  });
+
   it("gives a streamed segment's refinement the world, previous turn, and earlier segment context", async () => {
     const imported = await campaign({ segmentPromptMode: "ai_refined", artStyle: "Ink wash on rice paper" });
     const generation = await streamingGeneration(imported.campaignId);

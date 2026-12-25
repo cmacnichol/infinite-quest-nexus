@@ -42,17 +42,17 @@ function modelAnswer({ systemPrompt, input }: ModelRequest, wrong = false): unkn
   if (systemPrompt === prompts.illustration_refinement.defaultContent) return { image_prompt: "Medium shot, two people. [C1] lifts a bell rope out of wet sand while [C2] holds a lantern in a roofless chapel at night.", characters: [{ id: "C1", look: "a woman in her thirties with short black hair" }, { id: wrong ? "C3" : "C2", look: "a tall man of forty with sandy hair" }] };
   if (systemPrompt === PROTOTYPE_FOLLOW_UPS_SYSTEM) return { ...choices, image_prompt: "Three people at a kitchen table at night, lit by one lamp." };
   if (systemPrompt === PROTOTYPE_NOTES_SYSTEM) return goodNotes(data.point_of_view_character, firstName(RUNS.find((item) => item.lead === data.point_of_view_character)!.keeper));
-  if (systemPrompt.startsWith(castDiscoveryTrustedPrompt("cast-discovery-prompt-v3", "sentence_v2"))) {
+  if (systemPrompt.startsWith(castDiscoveryTrustedPrompt("cast-discovery-prompt-v3", "outfit_v3"))) {
     const paragraphs = data.source.paragraphs as { id: string; text: string }[];
     const known = data.knownCharacters.flatMap((person: { id: string; name: string }) => {
       const quote = paragraphs.find(({ text }) => text.includes(firstName(person.name)));
-      return quote ? [{ localKey: person.id, name: firstName(person.name), aliases: [], existingCharacterId: person.id, identityEvidence: [{ paragraphId: quote.id, quote: quote.text }], observations: [] }] : [];
+      return quote ? [{ localKey: person.id, name: firstName(person.name), aliases: [], existingCharacterId: person.id, identityEvidence: [{ paragraphId: quote.id, quote: quote.text }], clothing: null, observations: [] }] : [];
     });
     const strangers = Object.entries({ "Hale Dunmorrow": "Hale Dunmorrow wears a red coat that is too large for her.", "Oda Fenwright": '"My name is Oda Fenwright," she says.' }).flatMap(([name, quote]) => {
       const paragraph = paragraphs.find(({ text }) => text.includes(quote));
-      return paragraph ? [{ localKey: name, name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: paragraph.id, quote }], observations: [] }] : [];
+      return paragraph ? [{ localKey: name, name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: paragraph.id, quote }], clothing: null, observations: [] }] : [];
     });
-    return { version: 2, characters: [...known.slice(wrong ? 1 : 0), ...strangers] };
+    return { version: 3, characters: [...known.slice(wrong ? 1 : 0), ...strangers] };
   }
   if (systemPrompt === CAST_FLESH_OUT_SYSTEM_PROMPT_V2) return { proposals: data.eligiblePaths.slice(wrong ? 3 : 0).map((path: string) => ({ path, value: path === "appearance.distinguishingFeatures" ? ["a burn on the wrist"] : "Quiet and watchful", evidenceIds: [] })) };
   if (systemPrompt === CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1 || systemPrompt === CAST_WORLD_SUGGESTION_SYSTEM_PROMPT) return { seeds: ["Wenna Tarrow", "Cosmo Beck", "Lisbet Orne", "Hob Sallow"].map((name) => ({ name, role: "Night worker", concept: "Knows who comes and goes." })) };
