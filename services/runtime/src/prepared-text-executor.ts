@@ -33,6 +33,8 @@ function canonicalRequest(request: ProviderRequest): CanonicalProviderRequest {
     systemPrompt: request.systemPrompt,
     input: request.input,
     ...(request.budgetOutput ? { budgetOutput: request.budgetOutput } : {}),
+    // The body names the limit, so without it a preset's body never matches the caller's.
+    ...(request.maxOutputTokens === undefined ? {} : { maxOutputTokens: request.maxOutputTokens }),
     // The body is checked against the caller's, which was written in the revision frozen on its job.
     ...(request.dialectRevision === undefined ? {} : { dialectRevision: request.dialectRevision }),
     ...(request.cacheMarkerModel === undefined ? {} : { cacheMarkerModel: request.cacheMarkerModel }),
