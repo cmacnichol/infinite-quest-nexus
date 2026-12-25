@@ -1,19 +1,16 @@
-import { z } from "zod";
 import { CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1, type CastScope, type SceneSuggestion, type SceneSuggestionsRequest, type SceneSuggestionsResponse } from "../../../packages/contracts/src/index.js";
 import { CampaignCastError, type CampaignCastWritePort, type CastSceneContext } from "../../../packages/application/src/campaign-cast/ports.js";
 import { projectCastFictionText } from "../../../packages/domain/src/character-fiction-authority.js";
 import { isNewSceneName } from "../../../packages/domain/src/cast-scene.js";
-import { extractJsonObject } from "../../../packages/story-engine/src/output.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { runAuthoringResponse } from "./authoring-response-adapter.js";
 import { prepareDirectAuthoringWork } from "./authoring-text-execution-preparation.js";
 import { assertFitsAuxiliary, runWithAuxiliary, UnusableAnswerError, type AuxiliaryTextSource } from "./auxiliary-text.js";
 import { castSuggestionFailure, fleshOutWorld, shrinkFleshOutScene, type CastTextProviders } from "./cast-flesh-out.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
-import { castNameSample } from "./provider-world-generation-adapter.js";
+import { castNameSample, parseSuggestedCharacters } from "./provider-world-generation-adapter.js";
 
 const COUNT = 4, MAX_OUTPUT_TOKENS = 2048;
-const outputSchema = z.object({ seeds: z.array(z.object({ name: z.string().trim().min(1).max(200), role: z.string().trim().min(1).max(2000), concept: z.string().trim().min(1).max(1000) }).strict()).max(8) }).strict();
 
 /** Everything the provider sees: named fiction fields only, so stats, triggers and trackers cannot get in. */
 export function buildSceneSuggestionInput(context: CastSceneContext, direction = "", available = Number.POSITIVE_INFINITY) {
@@ -25,7 +22,7 @@ export function buildSceneSuggestionInput(context: CastSceneContext, direction =
   return input;
 }
 
-export function readSceneSuggestions(context: Pick<CastSceneContext, "knownNames" | "nonCharacterRules">, output: z.infer<typeof outputSchema>): SceneSuggestion[] {
+export function readSceneSuggestions(context: Pick<CastSceneContext, "knownNames" | "nonCharacterRules">, output: ReturnType<typeof parseSuggestedCharacters>): SceneSuggestion[] {
   const known = [...context.knownNames], suggestions: SceneSuggestion[] = [];
   for (const seed of output.seeds) {
     const name = projectCastFictionText(seed.name, 200), role = projectCastFictionText(seed.role, 2000), personality = projectCastFictionText(seed.concept, 1000);
@@ -49,7 +46,7 @@ export function createSceneSuggestions(repository: Pick<CampaignCastWritePort, "
     const output = await runAuthoringResponse({ stage: "character", request: (attempt) => {
       const request = { ...wire, ...(attempt.repair ? { recoveryInput: JSON.stringify({ issues: attempt.issues }) } : {}) };
       return prepared ? prepared.execute({ operation: attempt.repair ? "castSuggestionRepair" : "castSuggestion", request }) : provider.execute(request);
-    }, parse: (content) => outputSchema.parse(extractJsonObject(content)), delay: async () => {}, transportRetryOwner: prepared ? "prepared_executor" : "outer" });
+    }, parse: parseSuggestedCharacters, delay: async () => {}, transportRetryOwner: prepared ? "prepared_executor" : "outer" });
     const suggestions = readSceneSuggestions(context, output);
     // The page can show an empty list. The story model gets a chance to fill it first.
     if (source !== "story" && !suggestions.length) throw new UnusableAnswerError(["no_new_character"]);

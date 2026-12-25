@@ -118,6 +118,13 @@ describe("playable character authoring runtime", () => {
     expect(wire.systemPrompt).toContain("untrusted");
   });
 
+  it("keeps the suggestions of an answer that ends with an empty entry and an extra field, without a second request", async () => {
+    const execute = vi.fn().mockResolvedValue(providerResult(JSON.stringify({ seeds: [{ name: "Iris", role: "scout", concept: "A scout" }, {}], count: 3 })));
+    const content = worldContentSchema.parse({ world: { title: "Atlas" } });
+    expect((await suggestCastPreviewForOwner("owner", { content, count: 3 }, providersWithExecute(execute))).seeds.map((seed) => seed.name)).toEqual(["Iris"]);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
   it("keeps the design notes of an imported Infinite Worlds export out of both requests", async () => {
     const { content } = convertInfiniteWorldsWorld(JSON.parse(readFileSync("tests/fixtures/infinite-worlds-export.json", "utf8")));
     expect(JSON.stringify(content)).toContain("DESIGN-NOTE-MARKER");
