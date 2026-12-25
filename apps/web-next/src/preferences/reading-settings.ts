@@ -18,8 +18,11 @@ export interface ReadingSettings {
   change(values: Partial<ReaderPreferences>): void;
   /** Reads the profile. */
   load(): void;
-  /** Takes what the server has. Changes that are not saved yet stay. */
-  accept(saved: ReaderPreferences | undefined): void;
+  /**
+   * Call it when a request that brings the profile begins, and give the answer to its result. Changes that are not saved
+   * yet stay. After a save since the request began, the answer can be older than what is saved, so it does not count.
+   */
+  request(): (saved: ReaderPreferences | undefined) => void;
   /** Tries again what failed. */
   retry(): void;
   /** Saves at once what still waits. */
@@ -41,7 +44,7 @@ function shown(preferences: ReaderPreferences, device: StoryWidth): ReaderPrefer
 
 export function createReadingSettings(options: Readonly<{
   display: DisplayPreferencesStore;
-  /** Reads the profile, which then arrives through `accept`. */
+  /** Reads the profile, which then arrives through `request`. */
   load(): Promise<unknown>;
   save(preferences: ReaderPreferences): Promise<unknown>;
 }>): ReadingSettings {
@@ -54,6 +57,8 @@ export function createReadingSettings(options: Readonly<{
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** Only one at a time, or an older change could arrive last. */
   let sending = false;
+  /** Counts the beginning and the end of each save. */
+  let saves = 0;
   let disposed = false;
 
   const publish = (next: ReadingSettingsStatus = status): void => {
@@ -66,6 +71,7 @@ export function createReadingSettings(options: Readonly<{
     timer = null;
     if (sending) return;
     sending = true;
+    saves += 1;
     const sent = revision, preferences = { ...saved, ...edited };
     publish("saving");
     let done = true;
@@ -74,6 +80,7 @@ export function createReadingSettings(options: Readonly<{
       saved = preferences;
     } catch { done = false; }
     sending = false;
+    saves += 1;
     if (sent === revision) {
       if (done) edited = {};
       publish(done ? "saved" : "failed");
@@ -108,12 +115,15 @@ export function createReadingSettings(options: Readonly<{
       timer = setTimeout(() => { void save(); }, SAVE_DELAY_MS);
       publish("saving");
     },
-    accept(next) {
-      if (disposed) return;
-      saved = next ?? DEFAULT_READER_PREFERENCES;
-      const first = !known;
-      known = true;
-      publish(first ? "ready" : status);
+    request() {
+      const began = saves;
+      return (next) => {
+        if (disposed || began !== saves) return;
+        saved = next ?? DEFAULT_READER_PREFERENCES;
+        const first = !known;
+        known = true;
+        publish(first ? "ready" : status);
+      };
     },
     retry() {
       if (disposed || status !== "failed") return;

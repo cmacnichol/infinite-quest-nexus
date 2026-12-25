@@ -16,7 +16,7 @@ function setup(saved: Partial<ReaderPreferences> | null = {}) {
   const save = vi.fn(async (_preferences: ReaderPreferences): Promise<void> => undefined);
   const load = vi.fn(async (): Promise<void> => undefined);
   const settings = createReadingSettings({ display, load, save });
-  if (saved) settings.accept(preferences(saved));
+  if (saved) settings.request()(preferences(saved));
   return { display, save, load, settings, wait: () => vi.advanceTimersByTimeAsync(400) };
 }
 
@@ -80,12 +80,30 @@ it("sends a change that is made during a save after that save, so the last one c
   settings.change({ fontSizePx: 24 });
   await wait();
   expect(save).toHaveBeenCalledTimes(1);
-  settings.accept(preferences({ fontSizePx: 20 }));
+  settings.request()(preferences({ fontSizePx: 20 }));
   expect(settings.get().fontSizePx).toBe(24);
   finish();
   await wait();
   expect(save.mock.calls.map(([sent]) => sent.fontSizePx)).toEqual([20, 24]);
   expect(settings.status()).toBe("saved");
+});
+
+it("ignores an answer to a request that began before a save ended, and takes a later one", async () => {
+  const { settings, save, wait } = setup();
+  let finish = () => undefined as void;
+  save.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const before = settings.request();
+  settings.change({ fontSizePx: 24 });
+  await wait();
+  const during = settings.request();
+  finish();
+  await wait();
+  before(preferences({ fontSizePx: 18 }));
+  during(preferences({ fontSizePx: 18 }));
+  expect([settings.status(), settings.get().fontSizePx]).toEqual(["saved", 24]);
+
+  settings.request()(preferences({ fontSizePx: 16 }));
+  expect(settings.get().fontSizePx).toBe(16);
 });
 
 it("keeps a change that could not be saved, and saves it on Retry", async () => {
@@ -108,7 +126,7 @@ it("saves nothing before it knows what is saved, and can try again to read that"
   await wait();
   expect([settings.status(), settings.known(), save.mock.calls.length]).toEqual(["failed", false, 0]);
   settings.retry();
-  settings.accept(preferences({ fontSizePx: 16 }));
+  settings.request()(preferences({ fontSizePx: 16 }));
   expect([load.mock.calls.length, settings.status(), settings.get().fontSizePx]).toEqual([2, "ready", 16]);
 });
 
@@ -186,6 +204,6 @@ it("holds the controls until the profile is there, and offers to try again", asy
   await wait();
   expect([status(), retry.hidden]).toEqual(["Your settings could not be loaded.", false]);
   retry.click();
-  settings.accept(preferences({ fontSizePx: 24 }));
+  settings.request()(preferences({ fontSizePx: 24 }));
   expect([slider("text-size").disabled, slider("text-size").value, status(), retry.hidden]).toEqual([false, 24, "", true]);
 });

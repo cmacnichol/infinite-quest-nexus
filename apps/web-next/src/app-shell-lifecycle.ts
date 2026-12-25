@@ -46,7 +46,8 @@ export function mountAppShell(
   let currentOwner: string | null = null;
   let currentProfile: UserProfile | null = null;
   const profileListeners = new Set<(user: UserProfile) => void>();
-  const acceptProfile = (user: UserProfile): UserProfile => {
+  /** Takes an answer only while the session still belongs to its user. */
+  const checkUser = (user: UserProfile): void => {
     if (identity.signal.aborted) throw new DOMException("Profile session closed", "AbortError");
     if (currentOwner !== null && currentOwner !== user.id) {
       root.ownerDocument.defaultView?.dispatchEvent(new Event("app-identity-changed"));
@@ -58,14 +59,19 @@ export function mountAppShell(
       theme.reload?.();
       display.reload();
     }
+  };
+  const acceptProfile = async (request: () => Promise<UserProfile>): Promise<UserProfile> => {
+    const acceptReading = reading.request();
+    const user = await request();
+    checkUser(user);
     currentProfile = user;
-    reading.accept(user.settings.readerPreferences);
+    acceptReading(user.settings.readerPreferences);
     for (const listener of [...profileListeners]) listener(user);
     return user;
   };
   const profile: ProfilePort = {
-    load: signal => loadUserProfile(signal).then(acceptProfile),
-    save: (request, signal) => updateUserProfile(request, signal).then(acceptProfile)
+    load: signal => acceptProfile(() => loadUserProfile(signal)),
+    save: (request, signal) => acceptProfile(() => updateUserProfile(request, signal))
   };
   let otherUser = false;
   const reading = createReadingSettings({
@@ -74,7 +80,8 @@ export function mountAppShell(
     // The last change is still sent when the page is left, so the request has no signal. It must not reach the profile of someone else.
     save: async (readerPreferences) => {
       if (otherUser) throw new DOMException("Profile session changed", "AbortError");
-      await profile.save({ settings: { readerPreferences } });
+      // The profile dialog saves the other settings by itself, so they can be older in this answer.
+      checkUser(await updateUserProfile({ settings: { readerPreferences } }));
     }
   });
   let preferences: PreferencesDialog | null = null;

@@ -33,18 +33,34 @@ it.each([
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-/** A shell whose profile is loaded, with the reading settings that it sends. */
+/** A shell whose profile is loaded, with the reading settings that it sends. `hold` keeps back the answers to a method until its result is called. */
 async function openWithProfile() {
   const { document, window } = parseHTML("<body><div id=app></div></body>");
-  const user = { id: "123e4567-e89b-42d3-a456-426614174000", systemKey: "initial-owner", displayName: "Owner", settings: {} };
+  let user = { id: "123e4567-e89b-42d3-a456-426614174000", systemKey: "initial-owner", displayName: "Owner", settings: {} };
   const sent: unknown[] = [];
+  const held = new Map<string, Promise<void>>();
   vi.stubGlobal("fetch", vi.fn(async (_path: string, init?: RequestInit) => {
-    if (init?.method === "PATCH") sent.push(JSON.parse(String(init.body)));
-    return new Response(JSON.stringify({ user }));
+    const method = init?.method ?? "GET";
+    if (method === "PATCH") {
+      const { settings } = JSON.parse(String(init!.body));
+      sent.push({ settings });
+      user = { ...user, settings: { ...user.settings, ...settings } };
+    }
+    const answer = new Response(JSON.stringify({ user }));
+    await held.get(method);
+    return answer;
   }));
-  const shell = mountAppShell(document.querySelector<HTMLElement>("#app")!, "<main>Page body</main>", "settings", { displayPreferences: createDisplayPreferences(null) });
+  const root = document.querySelector<HTMLElement>("#app")!;
+  const shell = mountAppShell(root, "<main>Page body</main>", "settings", { displayPreferences: createDisplayPreferences(null) });
   await vi.waitFor(() => expect(shell.reading.known()).toBe(true));
-  return { shell, window, sent };
+  return {
+    shell, window, root, sent,
+    hold(method: string): () => void {
+      let release!: () => void;
+      held.set(method, new Promise<void>((resolve) => { release = resolve; }));
+      return () => { held.delete(method); release(); };
+    }
+  };
 }
 
 it("still sends the last reading setting when the page is left", async () => {
@@ -61,5 +77,45 @@ it("does not save a waiting reading setting in the profile of the next user", as
   shell.reading.flush();
   await vi.waitFor(() => expect(shell.reading.status()).toBe("failed"));
   expect(sent).toEqual([]);
+  shell.dispose();
+});
+
+it("keeps a saved reading setting when an older answer with the profile arrives after it", async () => {
+  const { shell, window, root, sent, hold } = await openWithProfile();
+  const answer = hold("GET");
+  // Opening the User Profile reads the profile again.
+  const prototype = Object.getPrototypeOf(root.ownerDocument.createElement("dialog")) as { showModal?: () => void; close?: () => void };
+  prototype.showModal ??= function showModal(this: HTMLElement): void { this.setAttribute("open", ""); };
+  prototype.close ??= function close(this: HTMLElement): void { this.removeAttribute("open"); };
+  const choice = new window.Event("wa-select", { bubbles: true });
+  Object.defineProperty(choice, "detail", { value: { item: { value: "preferences" } } });
+  root.querySelector("[data-shell-profile-menu] wa-dropdown")!.dispatchEvent(choice);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  shell.reading.change({ fontSizePx: 24 });
+  shell.reading.flush();
+  await vi.waitFor(() => expect(shell.reading.status()).toBe("saved"));
+  const profile = vi.fn();
+  shell.onProfile(profile);
+  profile.mockClear();
+  answer();
+  await vi.waitFor(() => expect(profile).toHaveBeenCalled());
+  expect(shell.reading.get().fontSizePx).toBe(24);
+
+  shell.reading.change({ lineHeight: 1.9 });
+  shell.reading.flush();
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]).toMatchObject({ settings: { readerPreferences: { fontSizePx: 24, lineHeight: 1.9 } } });
+  shell.dispose();
+});
+
+it("tells the page nothing about its other settings when a reading setting is saved, because they can be older", async () => {
+  const { shell } = await openWithProfile();
+  const profile = vi.fn();
+  shell.onProfile(profile);
+  profile.mockClear();
+  shell.reading.change({ fontSizePx: 24 });
+  shell.reading.flush();
+  await vi.waitFor(() => expect(shell.reading.status()).toBe("saved"));
+  expect(profile).not.toHaveBeenCalled();
   shell.dispose();
 });

@@ -949,6 +949,7 @@ export function mountStoryPlayerPage(
     ui.setMessage(null);
     try {
       const listing = composition.api.campaigns.list(signal);
+      const acceptReading = reading.request();
       if (route.campaignId === null) {
         const listed = await listing;
         if (stale()) return;
@@ -979,7 +980,7 @@ export function mountStoryPlayerPage(
       if (sync.generationRecovery?.status === "failed") restoreFailedPrompt();
       syncComposer();
       if (user) {
-        reading.accept(user.settings?.readerPreferences);
+        acceptReading(user.settings?.readerPreferences);
         applyProfile(user);
       }
       void pointOfView.open(failedPrompts.pointOfView(sync));

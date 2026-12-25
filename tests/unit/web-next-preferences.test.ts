@@ -221,7 +221,7 @@ it("saves the reading settings on their own, without what else is in the dialog"
   const display = createDisplayPreferences(null);
   const save = vi.fn(), saveReading = vi.fn().mockResolvedValue(undefined);
   const reading = readingSettings(display, saveReading);
-  reading.accept(undefined);
+  reading.request()(undefined);
   const theme = createThemeController({ root: document.documentElement, storage: null, mediaQuery: null });
   const panel = mountPreferencesDialog(document.body, {
     theme,
