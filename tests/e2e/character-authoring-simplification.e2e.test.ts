@@ -207,7 +207,7 @@ for (const width of [1440, 390]) test(`an imported character is readable in its 
   const { content } = convertInfiniteWorldsWorld(JSON.parse(readFileSync("tests/fixtures/infinite-worlds-export.json", "utf8")));
   const mira = content.playableCharacters.find(({ name }) => name === "Mira Vale")!;
   mira.defaultTriggers = [{ id: "debt", name: "Debt to the lock guild", value: "Forty crowns, due at the first frost", rules: "Lower it when Mira pays. Raise it when she asks the guild for another favour." }];
-  const id = "44444444-4444-4444-8444-444444444444", at = "2026-12-01T00:00:00.000Z", errors: string[] = [], requests: any[] = [];
+  const id = "44444444-4444-4444-8444-444444444444", at = "2026-12-01T00:00:00.000Z", errors: string[] = [], requests: any[] = [], saves: any[] = [];
   const photos = createPhotoServer({ provider: false });
   page.on("pageerror", error => errors.push(error.message));
   await page.setViewportSize({ width, height: 900 });
@@ -216,6 +216,10 @@ for (const width of [1440, 390]) test(`an imported character is readable in its 
     if (path.endsWith("/session")) return route.fulfill({ json: quietLeafApiPayloads().session });
     if (path.endsWith("/photos")) return route.fulfill({ json: photos.answer("GET", "photos", route.request()).json });
     if (path.endsWith("/cover-job")) return route.fulfill({ json: null });
+    if (path === `/api/v1/worlds/${id}/draft`) {
+      const body = route.request().postDataJSON(); saves.push(body);
+      return route.fulfill({ json: { worldId: id, title: body.content.world.title, revision: body.expectedRevision + 1, content: body.content, updatedAt: at } });
+    }
     if (path === `/api/v1/worlds/${id}`) return route.fulfill({ json: { id, title: content.world.title, status: "draft", imageUrl: "", forkedFromWorldId: null, forkedFromWorldVersionId: null,
       createdAt: at, updatedAt: at, draftRevision: 8, draftContent: content, draftBasedOnWorldVersionId: null, draftUpdatedAt: at, versions: [], campaigns: [] } });
     if (path.endsWith("/authoring/capabilities")) return route.fulfill({ json: { enabled: false, supportedKinds: ["character"], limits: { activeJobsPerOwner: 5, maximumInputBytes: 2097152, listPageSize: 20 } } });
@@ -258,7 +262,9 @@ for (const width of [1440, 390]) test(`an imported character is readable in its 
   await captureEvidence(page, { path: screenshots ? `${screenshots}/imported-review-${width}.png` : info.outputPath("imported-review.png"), fullPage: true });
   await page.getByRole("button", { name: "Update world draft", exact: true }).click();
   await expect(profile).toContainText("Buy back her mother's boat");
-  await expect(page.locator("[data-editor-state]")).toContainText("Unsaved changes");
+  await expect(page.locator("[data-save-announcement]")).toHaveText("Mira Vale was updated in the world draft and saved.");
+  expect(saves).toHaveLength(1);
+  expect(saves[0].content.playableCharacters.find((entry: { id: string }) => entry.id === mira.id).profile.story.goals).toBe("Buy back her mother's boat");
   expect(errors).toEqual([]);
 });
 

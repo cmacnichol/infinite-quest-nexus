@@ -5,6 +5,7 @@ import type {
   AuthoringRetry,
   AuthoringRevisionCommand
 } from "../../../packages/contracts/src/authoring.js";
+import { sameJson } from "./same-json.js";
 
 export interface AuthoringResumeState {
   jobId: string;
@@ -58,10 +59,6 @@ function candidateFor(job: AuthoringJobView): AuthoringResult | null {
   return job.reviewedContent ?? job.result ?? null;
 }
 
-function equal(value: unknown, next: unknown): boolean {
-  return JSON.stringify(value) === JSON.stringify(next);
-}
-
 export function createAuthoringJobSession(options: AuthoringJobSessionOptions): AuthoringJobSession {
   const later = options.setTimeout ?? globalThis.setTimeout;
   const cancelTimer = options.clearTimeout ?? globalThis.clearTimeout;
@@ -90,6 +87,8 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
   // validated stages for the first review only. Once a review exists, its
   // deliberate subset (including []) is authoritative until replaced.
   let savedSelection: string[] | null = job.reviewedStageIds === undefined ? null : [...job.reviewedStageIds];
+  // The generated result that the author's version started from. It is not new, so a poll must not offer it again.
+  let reviewedResult: AuthoringResult | null = job.reviewedContent ? job.result ?? null : null;
 
   function currentValidatedStages() {
     return job.stages.filter(stage => stage.status === "validated" &&
@@ -131,6 +130,16 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
     return { jobId: job.id, observedRevision: job.revision, localDirty, saveState, pendingGeneratedResult: remoteCandidate !== null, remoteCandidate, commandPending, unavailable, job };
   }
   function notify(): void { options.onChange?.(); }
+  /** A new character that the author began on the page is not the one that was generated, until its result is taken over. */
+  function isAnotherCharacter(): boolean {
+    const about = job.kind === "character" ? candidateFor(job) : null;
+    return about !== null && (about as { id?: unknown }).id !== (candidate as { id?: unknown } | null)?.id;
+  }
+  /** Whether the server would take a review now. It refuses one without a result, and one about another character. */
+  function takesReview(): boolean {
+    if (job.status === "cancel_requested" || isAnotherCharacter()) return false;
+    return !["queued", "running"].includes(job.status) || Boolean(job.reviewedContent) || selectedStageIds().length > 0;
+  }
   function save(): Promise<void> {
     if (saving) return saving;
     saving = persistReview().finally(() => { saving = null; });
@@ -138,7 +147,7 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
   }
   async function persistReview(): Promise<void> {
     clearSaveTimer();
-    if (disposed || unavailable || saveController || isTerminal(job.status) || !localDirty || !candidate || !options.saveReview || commandPending || conflictFrozen) return;
+    if (disposed || unavailable || saveController || isTerminal(job.status) || !localDirty || !candidate || !options.saveReview || commandPending || conflictFrozen || !takesReview()) return;
     const generation = ++saveGeneration;
     const savedEditGeneration = editGeneration;
     const expectedRevision = job.revision;
@@ -157,7 +166,8 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
       }
       // Content and selection belong to the same review. A response can only
       // acknowledge the edit generation it submitted, including selection-only adoption.
-      localDirty = editedWhileSaving || !equal(candidate, received.reviewedContent ?? received.result);
+      // The server may return that content in another form, for example without a trailing space.
+      localDirty = editedWhileSaving;
       saveState = localDirty ? "idle" : "saved";
       if (localDirty) scheduleSave();
       notify();
@@ -204,7 +214,7 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
   function receive(received: AuthoringJobView): void {
     if (disposed || unavailable || received.id !== job.id || received.revision < job.revision) return;
     if (conflictFrozen && !isTerminal(received.status)) return;
-    if (!isTerminal(received.status) && received.reviewedContent && !equal(received.reviewedContent, job.reviewedContent) && !equal(received.reviewedContent, candidate) && !equal(received.reviewedContent, savingCandidate)) {
+    if (!isTerminal(received.status) && received.reviewedContent && !sameJson(received.reviewedContent, job.reviewedContent) && !sameJson(received.reviewedContent, candidate) && !sameJson(received.reviewedContent, savingCandidate)) {
       conflictFrozen = true; saveState = "conflict"; remoteCandidate = received.reviewedContent; job = received;
       if (received.reviewedStageIds !== undefined) savedSelection = [...received.reviewedStageIds];
       saveGeneration += 1; saveController?.abort();
@@ -212,7 +222,7 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
     }
     const priorResult = job.result;
     const generated = received.result ?? candidateFor(received);
-    const newlyGenerated = received.result !== undefined && !equal(received.result, priorResult);
+    const newlyGenerated = received.result !== undefined && !sameJson(received.result, priorResult);
     job = received;
     if (!localDirty && received.reviewedStageIds !== undefined) savedSelection = [...received.reviewedStageIds];
     if (isTerminal(received.status)) {
@@ -223,7 +233,7 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
       notify();
       return;
     }
-    const sourceReviewRequired = job.kind === "story_source" && savedSelection !== null && !equal(savedSelection, sourceSelection());
+    const sourceReviewRequired = job.kind === "story_source" && savedSelection !== null && !sameJson(savedSelection, sourceSelection());
     if (sourceReviewRequired && candidate) {
       remoteCandidate = received.result ?? candidate;
       notify();
@@ -236,12 +246,13 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
       notify();
       return;
     }
-    if (received.reviewedContent && !localDirty && newlyGenerated && equal(candidate, received.reviewedContent)) {
+    if (received.reviewedContent && !localDirty && newlyGenerated && sameJson(candidate, received.reviewedContent)) {
       remoteCandidate = received.result ?? null;
       notify();
       return;
     }
-    if (generated && localDirty && (newlyGenerated || !equal(generated, candidate))) {
+    if (localDirty && !newlyGenerated && reviewedResult && sameJson(received.result, reviewedResult)) { notify(); return; }
+    if (generated && localDirty && (newlyGenerated || !sameJson(generated, candidate))) {
       remoteCandidate = generated;
       notify();
       return;
@@ -267,10 +278,11 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
     hasPendingGeneratedResult: () => remoteCandidate !== null,
     adoptPendingResult() {
       if (disposed || unavailable || conflictFrozen || isTerminal(job.status)) return null;
+      if (!remoteCandidate && isAnotherCharacter()) remoteCandidate = candidateFor(job);
       let selectionChanged = savedSelection === null && candidate !== null;
       if (job.kind === "story_source") {
         const selection = sourceSelection();
-        selectionChanged = !equal(savedSelection, selection);
+        selectionChanged = !sameJson(savedSelection, selection);
         savedSelection = selection;
       }
       // Explicit review reconciles stage identity even when replacement text
@@ -286,7 +298,7 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
         // ordinary saves/apply; no pending output or local edit is adopted.
         if ([...selectedKeys].some(key => !validated.some(stage => stage.key === key) && !isRemovedStageKey(key))) return null;
         const selection = validated.filter(stage => selectedKeys.has(stage.key)).map(stage => stage.id);
-        selectionChanged = !equal(savedSelection, selection);
+        selectionChanged = !sameJson(savedSelection, selection);
         savedSelection = selection;
       } else if (job.kind !== "story_source" && candidate) {
         savedSelection = currentValidatedStages().map(stage => stage.id);
@@ -295,6 +307,7 @@ export function createAuthoringJobSession(options: AuthoringJobSessionOptions): 
       if (remoteCandidate) {
         candidate = remoteCandidate; remoteCandidate = null; localDirty = true;
       }
+      reviewedResult = job.result ?? null;
       if (selectionChanged || localDirty) {
         localDirty = true;
         saveState = "idle"; scheduleSave(); notify();

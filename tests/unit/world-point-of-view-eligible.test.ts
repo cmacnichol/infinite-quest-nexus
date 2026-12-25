@@ -38,6 +38,20 @@ describe("world pointOfViewEligible", () => {
     expect(untouched.playableCharacters[1]).not.toHaveProperty("pointOfViewEligible");
   });
 
+  it("mergeCharacter takes the lists that the author reviewed, and keeps where the character came from", () => {
+    const content = worldContentSchema.parse({
+      schemaVersion: 1,
+      world: { title: "W", genre: "", tone: "", premise: "", backgroundStory: "", firstAction: "", rules: "" },
+      playableCharacters: [{ ...entry, campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, source: { type: "infinite-worlds-json" } }],
+      entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [],
+      defaults: { selectedCharacterId: null, initialLocation: "" }
+    });
+    const reviewed = playableCharacterSchema.parse({ ...entry, campaignUse: "both", startingCastDefault: false, alwaysInContext: true, source: { type: "other" } });
+    expect(mergeCharacter(content, reviewed, "nia").playableCharacters[0]).toMatchObject({
+      campaignUse: "both", startingCastDefault: false, alwaysInContext: true, source: { type: "infinite-worlds-json" }
+    });
+  });
+
   it("mergeCharacter stores a candidate-supplied flag on a new entry and leaves an absent one absent", () => {
     const content = worldContentSchema.parse({
       schemaVersion: 1,

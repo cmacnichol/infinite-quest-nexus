@@ -25,6 +25,8 @@ export interface CharacterWorkspaceSession {
   workflowId: string;
   parentRoute: string;
   expectedWorldRevision: number | null;
+  /** The parent draft had no unsaved changes, so the saved draft stands for it on the way back. */
+  parentSaved?: true;
   parentDraft: EditableWorldDraft;
   worldContext: EditableWorldDraft;
   rosterSummaries: readonly CharacterSummary[];
@@ -96,7 +98,8 @@ interface StoredResult {
 }
 
 const STORAGE_PREFIX = "iqn:character-workspace";
-const SESSION_LIFETIME_MS = 30 * 60 * 1000;
+/** Long enough for a working day. The browser drops a session with its tab, so nothing stays behind for longer. */
+const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const MAX_HANDOFF_BYTES = 512 * 1024;
 const MAX_KEY_ATTEMPTS = 10;
 const MAX_IDENTITY_LENGTH = 512;
@@ -109,6 +112,7 @@ const SESSION_FIELDS = new Set([
   "workflowId",
   "parentRoute",
   "expectedWorldRevision",
+  "parentSaved",
   "parentDraft",
   "worldContext",
   "rosterSummaries",
@@ -210,6 +214,7 @@ function parseSession(value: unknown, expectedKey: string, now: number): Charact
   const preset = parsePreset(value.preset);
   if (value.preset !== undefined && preset === null) return null;
   if (value.method !== undefined && value.method !== "manual" && value.method !== "ai") return null;
+  if (value.parentSaved !== undefined && value.parentSaved !== true) return null;
   return {
     version: 1,
     key: value.key,
@@ -218,6 +223,7 @@ function parseSession(value: unknown, expectedKey: string, now: number): Charact
     workflowId: value.workflowId,
     parentRoute: value.parentRoute,
     expectedWorldRevision: value.expectedWorldRevision,
+    ...(value.parentSaved ? { parentSaved: true } : {}),
     parentDraft,
     worldContext,
     rosterSummaries: summaries as CharacterSummary[],

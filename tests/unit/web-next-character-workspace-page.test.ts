@@ -643,7 +643,7 @@ describe("Character Workspace page", () => {
     expect(review?.textContent).toContain("Manual");
     expect(review?.textContent).toContain("provider-id");
     expect(review?.textContent).toContain("Glass Atlas");
-    expect(review?.textContent).toContain("unsaved world-draft content");
+    expect(review?.textContent).toContain("Update world draft also saves the draft.");
     expect(review?.textContent).toContain("Warnings");
     expect(review?.textContent).toContain("Aliases");
     expect(review?.textContent).toContain("Story fields");
@@ -779,7 +779,7 @@ describe("imported characters", () => {
     expect(document.querySelector<HTMLButtonElement>('[data-action="generate-character"]')!.disabled).toBe(false);
   });
 
-  it("says beside the button that a saved proposal is running, and then that it is ready", async () => {
+  it("says beside the button that a saved proposal is running, and then opens it", async () => {
     const view = (input: Record<string, unknown>, status: string) => ({
       id: "character-job", revision: status === "queued" ? 1 : 2, kind: "character", target: input.target, status, expiresAt: "2026-12-30T00:00:00.000Z", incomplete: false, canApply: false, request: input,
       stages: status === "queued" ? [] : [{ id: "character-stage", key: "character:provider-id", status: "validated", generation: 1, attemptCount: 1 }], ...(status === "queued" ? {} : { result: { ...generatedCharacter, id: imported.id } })
@@ -805,8 +805,10 @@ describe("imported characters", () => {
       await settle();
       expect(submit).toHaveBeenCalledOnce();
       ready = true;
-      await vi.waitFor(() => expect(note()).toBe("The character is ready. Choose Review available results above."), { timeout: 10_000 });
+      await vi.waitFor(() => expect(document.querySelector("[data-character-review]")).not.toBeNull(), { timeout: 10_000 });
       expect(document.querySelector('[data-action="review-character-job"]')).not.toBeNull();
+      click(document, '[data-character-stage="method"]');
+      expect(note()).toBe("");
       expect(button().disabled).toBe(false);
     } finally { mounted.dispose(); }
   }, 15_000);
@@ -928,9 +930,9 @@ describe("durable character recovery", () => {
   /** A saved character with a stopped step and a new result beside the player's own text, so that each of its commands is offered. */
   async function stoppedCharacterFixture() {
     vi.useFakeTimers();
-    const { root, document, window } = fixture(); const active = session();
+    const { root, document, window } = fixture(); const active = session(generatedCharacter);
     active.origin = "world-creation"; active.parentRoute = "/app/worlds/new"; active.expectedWorldRevision = null;
-    let server: ReturnType<typeof durableJob> = { ...durableJob(), status: "recoverable" as never, stages: [{ id: "hero-1", key: "character:hero", generation: 1, status: "recoverable", attemptCount: 1 }] as never };
+    let server: ReturnType<typeof durableJob> = { ...durableJob(), request: { ...durableJob().request, characterId: generatedCharacter.id } as never, status: "recoverable" as never, stages: [{ id: "hero-1", key: "character:hero", generation: 1, status: "recoverable", attemptCount: 1 }] as never };
     const load = vi.fn(async () => server), retry = vi.fn(async (_id: string, _input: object, _signal: AbortSignal) => server), cancel = vi.fn(async () => server);
     const save = vi.fn(async (_id: string, input: { content: PlayableCharacter }) => server = { ...server, revision: server.revision + 1, reviewedContent: input.content } as never);
     const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(active), navigate: vi.fn(), resumeJobId: "character-job", authoringJobsApi: {
@@ -1062,6 +1064,166 @@ it.each(["new", "existing"])("P2-F4 fresh durable character acceptance waits for
     saving.resolve({ ...initial, revision: 2, reviewedContent: input.content, reviewedStageIds: input.selectedStageIds });
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(target === "new" ? "/app/worlds/new?authoringCharacter=character-job" : "/app/worlds/world-1?tab=characters&authoringCharacter=character-job"));
   } finally { mounted.dispose(); }
+});
+
+describe("getting a finished character back to the world", () => {
+  const target = { kind: "world_draft" as const, worldId: "world-1", expectedRevision: 4 };
+  const job = (extra: Record<string, unknown> = {}) => ({ id: "character-job", revision: 1, kind: "character" as const, target, status: "awaiting_review" as const, expiresAt: "2026-09-13T00:00:00.000Z", incomplete: false, canApply: false,
+    request: { kind: "character" as const, idempotencyKey: "fresh", prompt: "A guide", target, content: draft() }, result: generatedCharacter,
+    stages: [{ id: "character-stage", key: "character:provider-id", status: "validated" as const, generation: 1, attemptCount: 1 }], ...extra });
+
+  function open(options: Readonly<{ saved?: Record<string, unknown>; active?: CharacterWorkspaceSession; api?: Record<string, unknown>; generate?: ReturnType<typeof vi.fn> }>) {
+    const page = fixture(), navigate = vi.fn(), sessionStore = store(options.active ?? session());
+    const saveReview = vi.fn(async (_id: string, input: { content: PlayableCharacter; selectedStageIds: string[] }) => ({ ...job(options.saved), revision: 2, reviewedContent: input.content, reviewedStageIds: input.selectedStageIds }));
+    const mounted = mountCharacterWorkspacePage(page.root, "opaque-key", { sessionStore, navigate, ...(options.saved ? { resumeJobId: "character-job" } : {}), ...(options.generate ? { generateCharacterPreview: options.generate as never, loadGenerationProgress: vi.fn(() => new Promise(() => {})) as never } : {}), authoringJobsApi: {
+      loadAuthoringCapabilities: async () => ({ enabled: true, supportedKinds: ["character"] }), loadAuthoringJob: async () => job(options.saved), saveAuthoringReview: saveReview, ...options.api
+    } as never });
+    return { ...page, navigate, sessionStore, saveReview, mounted };
+  }
+
+  it.each([
+    ["was cancelled", { status: "cancelled", result: undefined, stages: [] }],
+    ["failed", { status: "failed", result: undefined, stages: [] }],
+    ["expired", { status: "expired", result: undefined, stages: [] }],
+    ["is still being written", { status: "running", result: undefined, stages: [{ id: "character-stage", key: "character:provider-id", status: "running", generation: 1, attemptCount: 1 }] }]
+  ])("uses what the author wrote when the proposal %s", async (_case, saved) => {
+    const page = open({ saved });
+    try {
+      await vi.waitFor(() => expect(page.root.textContent).toContain("Proposal character-job"));
+      click(page.document, '[data-action="continue-character"]');
+      input(page.document, page.window as unknown as Window, '[name="candidate.name"]', "Written By Hand");
+      click(page.document, '[data-action="review-character"]');
+      for (let index = 0; index < 5 && !page.document.querySelector('[data-action="accept-character"]'); index += 1) click(page.document, '[data-action="continue-character"]');
+      click(page.document, '[data-action="accept-character"]');
+      await settle();
+      expect(page.sessionStore.complete).toHaveBeenCalledWith("opaque-key", "workflow-1", { status: "accepted", candidate: expect.objectContaining({ name: "Written By Hand" }) });
+      expect(page.navigate).toHaveBeenCalledWith("/app/worlds/world-1?tab=characters");
+      expect(page.saveReview).not.toHaveBeenCalled();
+    } finally { page.mounted.dispose(); }
+  });
+
+  it.each([["not_found", 404], ["conflict", 409], ["request_failed", 429]] as const)("generates here when the saved draft cannot take a proposal (%s)", async (kind, status) => {
+    const generate = vi.fn().mockResolvedValue({ character: generatedCharacter });
+    const page = open({ generate, api: { submitAuthoringJob: vi.fn().mockRejectedValue(new AuthoringJobsApiError(kind, status)) } });
+    try {
+      await settle();
+      input(page.document, page.window as unknown as Window, '[data-prompt="compact"]', "A guide");
+      click(page.document, '[data-action="generate-character"]');
+      await vi.waitFor(() => expect(page.document.querySelector('[data-action="accept-character"]')).not.toBeNull());
+      expect(generate).toHaveBeenCalledOnce();
+      click(page.document, '[data-action="accept-character"]');
+      expect(page.sessionStore.complete).toHaveBeenCalledWith("opaque-key", "workflow-1", { status: "accepted", candidate: expect.objectContaining({ name: "Ilyra Venn" }) });
+    } finally { page.mounted.dispose(); }
+  });
+
+  it("still offers the generated character after something was typed first, and saves nothing until the author chooses", async () => {
+    vi.useFakeTimers();
+    let server = job({ status: "running", result: undefined, stages: [] });
+    const page = open({ saved: {}, api: { loadAuthoringJob: async () => server } });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      click(page.document, '[data-action="continue-character"]');
+      input(page.document, page.window as unknown as Window, '[name="candidate.name"]', "Typed First");
+      server = job({ revision: 2 });
+      await vi.advanceTimersByTimeAsync(3_000);
+      vi.useRealTimers();
+      click(page.document, '[data-character-stage="method"]');
+      expect(page.document.querySelector("[data-character-generation-status]")!.textContent).toBe("The character is ready. Choose Review available results above.");
+      // The proposal is about another character until its result is taken over, so the server would refuse this one.
+      expect(page.saveReview).not.toHaveBeenCalled();
+      click(page.document, '[data-action="review-character-job"]');
+      expect(page.root.textContent).toContain("Ilyra Venn");
+      click(page.document, '[data-action="accept-character"]');
+      await vi.waitFor(() => expect(page.navigate).toHaveBeenCalledWith("/app/worlds/world-1?tab=characters&authoringCharacter=character-job"));
+      expect(page.saveReview.mock.calls.at(-1)?.[1].content).toMatchObject({ id: "provider-id", name: "Ilyra Venn" });
+    } finally { vi.useRealTimers(); page.mounted.dispose(); }
+  });
+
+  describe("a character that was only a name before it was generated", () => {
+    const thin = { ...generatedCharacter, id: "hero", name: "Ilyra Venn", characterText: "", profile: undefined, rpgStats: [], defaultTriggers: [] } as unknown as PlayableCharacter;
+    const edits = { ...target, characterId: "hero" }, running = { status: "running", result: undefined, stages: [] };
+    const heroJob = (extra: Record<string, unknown> = {}) => ({ ...job(), target: edits, request: { ...job().request, target: edits, characterId: "hero" }, result: { ...generatedCharacter, id: "hero" },
+      stages: [{ id: "character-stage", key: "character:hero", status: "validated", generation: 1, attemptCount: 1 }], ...extra });
+    /** Opens the character while it is generated; `finish` lets the next request find the result. */
+    async function generating() {
+      vi.useFakeTimers();
+      let server = heroJob(running);
+      const saveReview = vi.fn(async (_id: string, review: { content: PlayableCharacter; selectedStageIds: string[] }) => server = { ...server, revision: server.revision + 1, reviewedContent: review.content, reviewedStageIds: review.selectedStageIds } as never);
+      const page = open({ active: session(thin), saved: running, api: { loadAuthoringJob: async () => server, saveAuthoringReview: saveReview } });
+      await vi.advanceTimersByTimeAsync(0);
+      return { ...page, saveReview, finish: async () => { server = { ...heroJob(), revision: 2 }; await vi.advanceTimersByTimeAsync(1_500); } };
+    }
+    const review = (document: Document) => document.querySelector("[data-character-review]")?.textContent ?? "";
+    const waiting = (document: Document) => document.querySelector("[data-character-waiting]")?.textContent ?? "";
+
+    it("opens the finished character by itself, so that Update world draft saves that one", async () => {
+      const page = await generating();
+      try {
+        // The Review step is reachable while the proposal is written. It shows the old character, and says so.
+        click(page.document, '[data-character-stage="review"]');
+        expect(waiting(page.document)).toContain("still being generated");
+        await page.finish();
+        expect(review(page.document)).toContain(generatedCharacter.profile!.story.role);
+        expect(waiting(page.document)).toBe("");
+        click(page.document, '[data-action="accept-character"]');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(page.saveReview.mock.calls.at(-1)?.[1].content).toMatchObject({ id: "hero", profile: { story: { role: generatedCharacter.profile!.story.role } } });
+        expect(page.navigate).toHaveBeenCalledWith("/app/worlds/world-1?tab=characters&authoringCharacter=character-job");
+      } finally { vi.useRealTimers(); page.mounted.dispose(); }
+    });
+
+    it("keeps what was typed meanwhile, and says in the Review step that the finished character is not shown", async () => {
+      const page = await generating();
+      try {
+        click(page.document, '[data-character-stage="identity"]');
+        input(page.document, page.window as unknown as Window, '[name="candidate.name"]', "Typed Meanwhile");
+        // There is no result to review yet, only what was typed.
+        expect(page.document.querySelector('[data-action="review-character-job"]')).toBeNull();
+        await page.finish();
+        expect(page.document.querySelector<HTMLInputElement>('[name="candidate.name"]')!.value).toBe("Typed Meanwhile");
+        click(page.document, '[data-character-stage="review"]');
+        expect(review(page.document)).toContain("Typed Meanwhile");
+        expect(waiting(page.document)).toContain("is ready");
+        click(page.document, '[data-character-waiting] [data-action="review-character-job"]');
+        expect(review(page.document)).toContain(generatedCharacter.profile!.story.role);
+        expect(waiting(page.document)).toBe("");
+      } finally { vi.useRealTimers(); page.mounted.dispose(); }
+    });
+
+    it("opens the author's saved review after a reload, not the character from before", async () => {
+      vi.useFakeTimers();
+      const reviewed = { ...generatedCharacter, id: "hero", name: "Reviewed By Hand" };
+      const page = open({ active: session(thin), saved: running, api: { loadAuthoringJob: async () => heroJob({ reviewedContent: reviewed, reviewedStageIds: ["character-stage"] }) } });
+      try {
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(review(page.document)).toContain("Reviewed By Hand");
+        expect(page.saveReview).not.toHaveBeenCalled();
+      } finally { vi.useRealTimers(); page.mounted.dispose(); }
+    });
+  });
+
+  it("knows its own new-world draft when the server returns it in another form", async () => {
+    const reordered = <T,>(value: T): T => Array.isArray(value) ? value.map(reordered) as T
+      : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).reverse().map(([key, child]) => [key, reordered(child)])) as T : value;
+    const active = session(); active.origin = "world-creation"; active.parentRoute = "/app/worlds/new"; active.expectedWorldRevision = null;
+    const content = { ...draft(), playableCharacters: [{ ...generatedCharacter, id: "ally", name: "Ally" }] };
+    active.worldContext = { ...draft(), playableCharacters: [{ id: "ally", name: "Ally", characterText: generatedCharacter.characterText, profile: generatedCharacter.profile, rpgStats: generatedCharacter.rpgStats, defaultTriggers: generatedCharacter.defaultTriggers, source: generatedCharacter.source, preservedCharacterLore: { oath: "North" } }] };
+    const newWorld = { kind: "new_world" as const };
+    const page = open({ active, saved: { target: newWorld, request: { kind: "character", idempotencyKey: "fresh", prompt: "A guide", target: newWorld, content: reordered(content) } } });
+    try {
+      await vi.waitFor(() => expect(page.root.textContent).toContain("Review available results"));
+      expect(page.root.textContent).not.toContain("belongs to a different parent draft");
+    } finally { page.mounted.dispose(); }
+  });
+
+  it("leaves on Cancel when the session is gone", () => {
+    const { root, document } = fixture(), navigate = vi.fn(), sessionStore = store();
+    sessionStore.complete.mockReturnValue(false);
+    const mounted = mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate });
+    click(document, '[data-action="cancel-character"]');
+    expect(navigate).toHaveBeenCalledWith("/app/worlds/world-1?tab=characters");
+    mounted.dispose();
+  });
 });
 
 
