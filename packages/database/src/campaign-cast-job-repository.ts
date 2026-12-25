@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { CAST_DISCOVERY_PROTOCOL, castDiscoveryFrozenIdentitySchema, isCastDiscoveryTimeout, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchemaFor, CAST_RUNNABLE_FACT_POLICIES, castFactPolicyOutputSchemaVersion, castDiscoverySourceSchema, type CastFactPolicy, type CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
+import { CAST_DISCOVERY_PROTOCOL, castDiscoveryFrozenIdentitySchema, isCastDiscoveryTimeout, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchemaFor, CAST_RUNNABLE_FACT_POLICIES, castFactPolicyOutputSchemaVersion, castDiscoverySourceSchema, type CastFactCounts, type CastFactPolicy, type CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
 import { castScopeSchema, type CastScope } from "../../contracts/src/campaign-cast.js";
 import { resolveCharacterTracking, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { deriveTextExecutionPlan, readTextExecutionPlan, readTextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
@@ -19,7 +19,7 @@ import { castDiscoveryDismissResultSchema, retryCastDiscoverySchema, castDiscove
 import type { CastDiscoveryClaim, CastDiscoveryExecution, CastStoryFallback, CastTrackingExecution } from "../../application/src/campaign-cast/discovery.js";
 import { responseContractProviderTypeSchema } from "../../contracts/src/text-response-format.js";
 export type { CastDiscoveryClaim, CastDiscoveryExecution, CastStoryFallback, CastTrackingExecution } from "../../application/src/campaign-cast/discovery.js";
-type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[] } };
+type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[]; facts?: CastFactCounts } };
 const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "output_limit", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
 
 /**
@@ -449,7 +449,8 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
     },
     async publish(claim: CastDiscoveryClaim, apply: (client: DatabaseClient, current: CastDiscoveryClaim) => Promise<AppliedDiscovery> = (client, current) => applyValidatedCastDiscovery(client, current, presetsEnabled())) {
       if (!enabled()) return "disabled" as const;
-      return withTransaction(pool, async (client) => {
+      let facts: CastFactCounts | undefined;
+      const outcome = await withTransaction(pool, async (client) => {
         const live = await lockLiveClaim(client, claim);
         if (!live) return "lost_lease" as const;
         if (!enabled() || live.row.scan_id && !scansEnabled()) return "disabled" as const;
@@ -469,6 +470,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         if (current.output === null) throw new Error("Discovery output must be checkpointed before publication.");
         const receipt = await apply(client, current);
         z.array(z.uuid()).parse(receipt.characterIds); z.array(z.uuid()).parse(receipt.observationIds);
+        facts = receipt.validationSummary?.facts;
         await client.query(`INSERT INTO campaign_cast_discovery_receipts(job_id,campaign_id,owner_user_id,chunk_ordinal,output_hash,character_ids,observation_ids,validation_summary)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [current.id, current.scope.campaignId, current.scope.ownerUserId, current.chunkOrdinal,
           sha256(stableStringify(current.output)), receipt.characterIds, receipt.observationIds, JSON.stringify(receipt.validationSummary ?? {})]);
@@ -494,6 +496,9 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         }
         return complete ? "complete" as const : "next_chunk" as const;
       });
+      if (facts && Object.keys(facts).length) logger.info({ event: "cast_discovery_facts", jobId: claim.id, campaignId: claim.scope.campaignId,
+        turnNumber: claim.source.turnNumber, chunkOrdinal: claim.chunkOrdinal, facts });
+      return outcome;
     }
   };
 }
