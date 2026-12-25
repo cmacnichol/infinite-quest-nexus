@@ -1,5 +1,6 @@
 .preferences-browser,
-.preferences-profile {
+.preferences-profile,
+.preferences-reading {
   display: grid;
   gap: 16px;
   padding: 20px;
@@ -7,7 +8,8 @@
 }
 
 .preferences-browser h2,
-.preferences-profile h2 {
+.preferences-profile h2,
+.preferences-reading h2 {
   margin: 0;
   font-family: "Literata", Georgia, serif;
   font-size: 1.3rem;
@@ -37,10 +39,6 @@
 
 .preferences-profile [data-profile-status][data-state="error"] {
   color: var(--status-error);
-}
-
-.reader-profile-fields > :is(summary, wa-select) {
-  margin-block: 0.65rem;
 }
 
 dialog.device-profile-dialog {

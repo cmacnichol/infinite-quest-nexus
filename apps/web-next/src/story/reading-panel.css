@@ -1,0 +1,56 @@
+/*
+ * The panel lies along the bottom of the window. There it covers neither the ends of the lines nor the pictures, so the
+ * page keeps its real width while the settings change.
+ */
+.reading-panel {
+  position: fixed;
+  z-index: 5;
+  inset: auto 0 0;
+  display: grid;
+  gap: 0.5rem;
+  max-height: 50dvh;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 0.5rem var(--edge) 1rem;
+  border-top: 1px solid var(--rule-strong);
+  color: var(--text-primary);
+  background: var(--surface-entry-hover);
+  box-shadow: var(--dialog-shadow);
+}
+
+.reading-panel-head {
+  position: sticky;
+  z-index: 4;
+  inset-block-start: -0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: inherit;
+}
+
+.reading-panel-head > h2 {
+  margin: 0;
+  font: 600 1.15rem / 1.2 "Chakra Petch", sans-serif;
+}
+
+/* The end of the page can still be scrolled out from under the panel. */
+main[data-reading-panel-open] { padding-block-end: 50dvh; }
+
+/* Here the usual column with its pictures fits beside the panel. A wider page ends where the panel begins. */
+@media (min-width: 1900px) {
+  .reading-panel-slot { position: sticky; z-index: 5; inset-block-start: 0; height: 0; }
+
+  .reading-panel {
+    position: absolute;
+    inset: 3.4rem 0 auto auto;
+    align-content: start;
+    width: 22rem;
+    max-height: calc(100dvh - 8rem);
+    padding: 0.5rem 1.25rem 1.25rem;
+    border: 1px solid var(--rule-strong);
+  }
+
+  main[data-reading-panel-open] { padding-block-end: 0; }
+  main[data-reading-panel-open] .story-page { margin-inline: 0 23.5rem; }
+}

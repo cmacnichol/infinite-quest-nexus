@@ -3,11 +3,11 @@ import { DEFAULT_READER_PREFERENCES, normalizeReaderPreferences } from "../../pa
 
 describe("reader preference policy", () => {
   test("exports immutable defaults and returns fresh normalized preference objects", () => {
-    expect(DEFAULT_READER_PREFERENCES).toEqual({ widthCh: 72, fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard" });
+    expect(DEFAULT_READER_PREFERENCES).toEqual({ widthCh: 72, fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard", pictureWidthPercent: 32 });
     expect(Object.isFrozen(DEFAULT_READER_PREFERENCES)).toBe(true);
 
     const normalized = normalizeReaderPreferences({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia" });
-    expect(normalized).toEqual({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard" });
+    expect(normalized).toEqual({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard", pictureWidthPercent: 32 });
     expect(normalizeReaderPreferences({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia" })).not.toBe(normalized);
     normalized.widthCh = 60;
     expect(normalizeReaderPreferences({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia" }).widthCh).toBe(84);
@@ -21,7 +21,8 @@ describe("reader preference policy", () => {
       theme: "dark",
       fontFamily: "sans",
       paragraphSpacingEm: 1,
-      areaWidth: "standard"
+      areaWidth: "standard",
+      pictureWidthPercent: 32
     });
     expect(normalizeReaderPreferences({ theme: "light", ignored: true })).toEqual({
       widthCh: 72,
@@ -30,19 +31,25 @@ describe("reader preference policy", () => {
       theme: "light",
       fontFamily: "sans",
       paragraphSpacingEm: 1,
-      areaWidth: "standard"
+      areaWidth: "standard",
+      pictureWidthPercent: 32
     });
   });
 
   test.each([0.5, 1, 1.5])("preserves full width, serif font, and paragraph spacing %s", (paragraphSpacingEm) => {
     expect(normalizeReaderPreferences({ widthCh: "full", fontFamily: "serif", paragraphSpacingEm })).toEqual({
-      widthCh: "full", fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "serif", paragraphSpacingEm, areaWidth: "standard"
+      widthCh: "full", fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "serif", paragraphSpacingEm, areaWidth: "standard", pictureWidthPercent: 32
     });
+  });
+
+  test("keeps every value that a slider can save", () => {
+    const saved = { widthCh: 41, fontSizePx: 23, lineHeight: 2.1, theme: "black", fontFamily: "serif", paragraphSpacingEm: 0.25, areaWidth: "wide", pictureWidthPercent: 44 };
+    expect(normalizeReaderPreferences(saved)).toEqual(saved);
   });
 
   test("falls back invalid font and paragraph spacing independently", () => {
     expect(normalizeReaderPreferences({ widthCh: "full", fontFamily: "script", paragraphSpacingEm: 4 })).toEqual({
-      widthCh: "full", fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard"
+      widthCh: "full", fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard", pictureWidthPercent: 32
     });
   });
 

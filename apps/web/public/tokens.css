@@ -37,7 +37,7 @@ a { color: var(--accent2); }
   --reader-line-height: 1.7;
 }
 
-#storyContainer[data-reader-theme="dark"] {
+#storyContainer:is([data-reader-theme="dark"], [data-reader-theme="black"]) {
   --reader-surface: #10131b;
   --reader-text: #f4f2ed;
   --reader-muted: #c0c5cf;
@@ -51,6 +51,8 @@ a { color: var(--accent2); }
   --reader-disabled-surface: #272d37;
   --reader-disabled-text: #a8b0bc;
 }
+
+#storyContainer[data-reader-theme="black"] { --reader-surface: #000000; }
 
 #storyContainer[data-reader-theme="light"] {
   --reader-surface: #fffdf7;

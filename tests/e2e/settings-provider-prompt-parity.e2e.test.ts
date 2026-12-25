@@ -77,8 +77,8 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     const dialog = page.getByRole("dialog",{name:/User Profile/i});
     await expect(dialog.getByText("On this device",{exact:true})).toBeVisible();
     await captureEvidence(page, {path:`${folder}/user-profile-${label}.png`});
-    await dialog.getByText("Reading appearance",{exact:true}).click();
-    await expect(dialog.getByRole("combobox",{name:"Reader theme",exact:true})).toBeVisible();
+    await expect(dialog.getByRole("heading",{name:"Reading appearance",exact:true})).toBeVisible();
+    await expect(dialog.getByRole("slider",{name:"Text size",exact:true})).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button",{name:"New provider profile"}).click();
     await page.locator("#providerContextTokens").evaluate((input: HTMLInputElement) => { input.value = "8192"; });

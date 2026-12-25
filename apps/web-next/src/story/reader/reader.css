@@ -9,7 +9,8 @@
 }
 
 .story-reader[data-reader-theme="light"],
-.story-reader[data-reader-theme="sepia"] {
+.story-reader[data-reader-theme="sepia"],
+.story-reader[data-reader-theme="black"] {
   background: var(--surface-page);
 }
 
@@ -57,14 +58,15 @@
 .story-turn-navigation wa-button::part(button) { padding-inline: 0.75rem; }
 .turn-bar-arrow { display: none; }
 
+/* The page is as wide as its text, so the column width in the settings always counts until the window ends. */
 .story-page {
+  --story-page-padding: clamp(1rem, 2vw, 1.5rem);
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: min(100%, var(--story-text-width, 72ch));
-  justify-content: center;
-  max-width: var(--story-page-width, 1040px);
+  grid-template-columns: minmax(0, 1fr);
+  max-width: calc(var(--story-text-width, 72ch) + 2 * var(--story-page-padding));
   margin-inline: auto;
-  padding: 0.75rem clamp(1rem, 2vw, 1.5rem) clamp(2rem, 6vh, 4rem);
+  padding: 0.75rem var(--story-page-padding) clamp(2rem, 6vh, 4rem);
   font-family: var(--story-font-family, "Geologica", sans-serif);
   font-size: var(--story-font-size, 18px);
   line-height: 1.5;
@@ -215,8 +217,11 @@
 /* A window that shares the screen with something else still has room for both. Below this the lines would become too short. */
 @container story-reader (min-width: 720px) {
   .story-page[data-pictures="beside"] {
-    grid-template-columns: minmax(0, min(var(--story-text-width, 72ch), 68% - 2rem)) minmax(220px, 32%);
+    --story-text-and-gap: calc(var(--story-text-width, 72ch) + 2rem);
+    grid-template-columns: minmax(0, 1fr) minmax(220px, calc(var(--story-picture-share, 0.32) * 100%));
     column-gap: 2rem;
+    /* Room for the text and, beside it, the pictures with their share of the whole. */
+    max-width: calc(max(var(--story-text-and-gap) / (1 - var(--story-picture-share, 0.32)), var(--story-text-and-gap) + 220px) + 2 * var(--story-page-padding));
   }
 
   .story-page[data-pictures="beside"] > .story-scenes,
@@ -345,8 +350,11 @@
     background: var(--surface-page);
   }
 
-  .story-context { min-width: 0; flex: 1 1 auto; font-size: 0.9rem; }
-  .turn-bar-arrow { display: block; min-width: 1.5rem; font-size: 1.5rem; line-height: 1; text-align: center; }
+  /* All of it fits in a window of 360 pixels. There, and with high turn numbers, the turn takes two lines. */
+  .story-turn-navigation wa-button::part(button) { padding-inline: 0.4rem; }
+  .story-context { min-width: 0; flex: 1 1 0; font-size: 0.9rem; line-height: 1.2; white-space: normal; text-wrap: balance; }
+  .turn-bar-arrow { display: block; box-sizing: border-box; min-width: 1.9rem; font-size: 1.5rem; line-height: 1; text-align: center; }
+  [data-action="toggle-reading-panel"] > .turn-bar-arrow { font-size: 1.1rem; }
 
   .turn-bar-word {
     position: absolute;
