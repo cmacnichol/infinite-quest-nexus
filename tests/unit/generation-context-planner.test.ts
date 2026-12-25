@@ -1408,7 +1408,8 @@ describe("layered generation context planner", () => {
       expect(whole.layerDiagnostics).toMatchObject({ excerptsComplete: 1, excerptsPartial: 0 });
     });
     it("bounds independent excerpt measurements after the whole-record search exhausts its allowance", () => {
-      const records = Array.from({ length: 512 }, (_, i) => historyRecord(i + 1));
+      // The search halves the range until seven records fit. From 161 records on, that uses up its allowance of eight trials.
+      const records = Array.from({ length: 161 }, (_, i) => historyRecord(i + 1));
       let measurements = 0;
       const result = historyPlan(records, 2, () => { measurements++; return 100; });
       const diagnostics = result.layerDiagnostics.history!.candidates;
@@ -1416,9 +1417,9 @@ describe("layered generation context planner", () => {
       expect(measurements).toBeLessThan(40);
       expect(result.contextPlan.serializedRequest).toContain(clue);
       expect(result.promptContext.chronicle.find((entry) => entry.evidenceForm === "excerpt")?.id).toBe("memory-8");
-      expect(diagnostics).toMatchObject({ excerptTrialCount: 8, serializerGuardExcludedCount: 512 - 7 - 8,
+      expect(diagnostics).toMatchObject({ excerptTrialCount: 8, serializerGuardExcludedCount: 161 - 7 - 8,
         measuredOverflowCount: 7 + 8 - diagnostics.selectedCount });
-      expect(result.layerDiagnostics.omitted).toContainEqual({ id: "memory-512", reason: "serializer_guard" });
+      expect(result.layerDiagnostics.omitted).toContainEqual({ id: "memory-161", reason: "serializer_guard" });
     });
   });
   it("keeps selected fact deduplication during history-coverage early excerpt selection", () => {

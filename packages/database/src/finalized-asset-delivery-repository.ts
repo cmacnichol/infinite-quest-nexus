@@ -70,6 +70,9 @@ const IMAGE_MIME_TYPES = new Set<AssetLibraryItemView["mimeType"]>([
   "image/gif"
 ]);
 const MAX_CAPABILITY_LIFETIME_MILLISECONDS = 60_000;
+const SERIALIZATION_FAILURE = "40001";
+/** Each conflict means that one other writer has committed, so a few attempts are enough. */
+const MAX_DELIVERY_ATTEMPTS = 5;
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -127,19 +130,31 @@ function selectionMatches(
     && selection.mimeType === authority.mime_type;
 }
 
+function isSerializationFailure(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === SERIALIZATION_FAILURE;
+}
+
+/**
+ * Other work may update the asset row while this waits for its lock, as the metadata backfill does. PostgreSQL then
+ * refuses the older snapshot, so the work runs again and checks every condition against the new row.
+ */
 async function withRepeatableReadTransaction<T>(
   pool: DatabasePool,
   work: (client: DatabaseClient) => Promise<T>,
 ): Promise<T> {
   const client = await pool.connect();
   try {
-    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+        const result = await work(client);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        if (attempt === MAX_DELIVERY_ATTEMPTS || !isSerializationFailure(error)) throw error;
+      }
+    }
   } finally {
     client.release();
   }
