@@ -139,6 +139,35 @@ integration("discovery under the sentence fact rules", () => {
     expect(await f.review()).toEqual([]);
   });
 
+  it("follows an outfit through the parts of a long turn, and starts again when the turn is read again", async () => {
+    const off = "Tom hangs up his cloak.", on = "Tom puts on a red jacket.", rest = Array.from({ length: 4 }, () => "The rain falls on the empty road. ".repeat(100).trim());
+    const f = await story("Tom sits down.", [off, ...rest, on].join("\n\n"));
+    const outfits: (string | undefined)[] = [];
+    /** Reads each part of the turn, with an answer for the sentence that is in it. */
+    const read = async (parts: number) => { for (let part = 0; part < parts; part += 1) expect(await runCastDiscoveryOnce({ workerId: "parts", repository: f.jobs, extractor: { async extract(claim) {
+      outfits.push(claim.identities.outfits?.find(item => item.characterId === f.tom)?.clothing);
+      const [paragraph, text, clothes] = [[off, { tookOff: ["cloak"] }] as const, [on, { wears: ["red jacket"] }] as const]
+        .flatMap(([sentence, change]) => claim.source.paragraphs.filter(item => item.text.startsWith(sentence)).map(item => [item.id, sentence, change] as const))[0]!;
+      return JSON.parse(JSON.stringify(f.answer(text, 3, { Tom: [] }, { Tom: clothes as never })).replaceAll('"paragraphId":"p1"', `"paragraphId":"${paragraph}"`));
+    } } })).toMatch(/^(?:complete|next_chunk)$/u); };
+    await f.run(1, { Tom: [] });
+    await f.enqueue(2);
+    await read(2);
+    expect(outfits).toEqual(["a long grey cloak over a linen shirt", "linen shirt"]);
+    expect((await f.person(f.tom)).profile["state.clothing"]).toBe("red jacket, linen shirt");
+
+    // The corrected turn begins with the clothes from before it, and not with what its first reading left.
+    outfits.length = 0;
+    await withTransaction(pool, async client => {
+      await client.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
+        SELECT owner_user_id,campaign_id,turn_id,1,$2,source_hash,'user_edit',owner_user_id FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND turn_number=2`, [f.scope.campaignId, on]);
+      await applyCastBoundaryChange(client, f.scope, { turnNumber: 2, changeKey: "clothes-correction" });
+    });
+    await read(1);
+    expect(outfits).toEqual(["a long grey cloak over a linen shirt"]);
+    expect((await f.person(f.tom)).profile["state.clothing"]).toBe("red jacket, long grey cloak, linen shirt");
+  });
+
   it("tells a picture whether the recorded clothes can have changed since", async () => {
     const f = await story("Tom hangs up his cloak.", "Tom puts on a red jacket.", "Tom walks on.", "Tom takes off his gloves.", "Tom sits down.", "Tom looks up.");
     expect(await f.look(1, "Tom")).toContain("usually wears: a long grey cloak over a linen shirt");
