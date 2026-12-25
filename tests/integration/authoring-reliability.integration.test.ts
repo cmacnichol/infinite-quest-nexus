@@ -45,6 +45,8 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
   let requests: unknown[] = [];
   let apiLogs: unknown[] = [];
   let nativeAccountingFixture = false;
+  /** The HTTP status of the model list. */
+  let modelListStatus = 200;
   let nativeRequests: unknown[] = [];
   beforeAll(async () => {
     pool = createDatabasePool(databaseUrl!, 5);
@@ -52,8 +54,8 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
     transport = installIntegrationProviderTransport();
     server = createServer((request, response) => {
       if (request.method === "GET" && request.url?.includes("/models")) {
-        response.writeHead(200, { "Content-Type": "application/json" });
-        response.end(JSON.stringify({ data: [{ id: nativeAccountingFixture ? "native-model" : "synthetic-authoring", context_length: 16_384, supported_parameters: ["response_format", "structured_outputs"] }] }));
+        response.writeHead(modelListStatus, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(modelListStatus !== 200 ? { error: { message: `Synthetic failure ${fixture.sentinel}` } } : { data: [{ id: nativeAccountingFixture ? "native-model" : "synthetic-authoring", context_length: 16_384, supported_parameters: ["response_format", "structured_outputs"] }] }));
         return;
       }
       if (nativeAccountingFixture && request.method === "GET" && request.url?.includes("/presets/charged-terminal")) {
@@ -167,7 +169,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
     campaignId = campaign.json().id;
   });
   beforeEach(async () => {
-    replies = []; requests = []; apiLogs = []; nativeRequests = []; nativeAccountingFixture = false;
+    replies = []; requests = []; apiLogs = []; nativeRequests = []; nativeAccountingFixture = false; modelListStatus = 200;
     await pool.query("UPDATE provider_profiles SET enabled = true, is_default = true WHERE id = $1", [providerId]);
   });
   afterAll(async () => { await app?.close(); await transport?.close(); if (server) await new Promise<void>((done) => server.close(() => done())); await pool?.end(); });
@@ -328,6 +330,34 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
       // A story import plans its parts before it asks the model.
       expect(requests).toMatchObject(kind === "story_source" ? [] : [{ response_format: { type: "json_object" } }]);
       await api.cancel(scope, id, resumed.revision);
+    });
+
+    it.each([401, 500])("stops a queued job at once when the model list that it needs answers %i, and goes on when it can be read", async (status) => {
+      await profile("required"); modelListStatus = status;
+      const scope = { ownerUserId: await initialOwnerId(pool) };
+      const api = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+      const { id } = await api.submit(scope, { kind: "world_concept", idempotencyKey: crypto.randomUUID(), target: { kind: "new_world" }, prompt });
+      const read = async () => (await api.get(scope, id))!;
+      const worker = createRuntimeAuthoringWorkerApplication({ pool, providers: createWorkerProviderApplicationComposition(pool, options()).worldGeneration, nativePresetPlansEnabled: true, sha256 });
+      const run = () => worker.runNext({ workerId: "unread-list-test", leaseSeconds: 60 });
+
+      expect(await run()).toBe(false);
+      const stopped = await read();
+      expect(stopped).toMatchObject({ status: "recoverable", stages: [{ status: "recoverable", attemptCount: 1, failure: { code: "authoring_provider_unavailable", stage: "world", retryable: true, issues: [] } }] });
+      expect(stoppedJobText(stopped)).toContain("Check it in Settings");
+      expect(JSON.stringify(stopped)).not.toContain(fixture.sentinel);
+      expect(requests).toHaveLength(0);
+      // It waits for the player now, and does not come back when a lease ends.
+      expect(await run()).toBe(false);
+      expect(await read()).toEqual(stopped);
+
+      // With the list, the job gets as far as the reason that the player can act on.
+      modelListStatus = 200;
+      await api.retry(scope, id, stopped.stages[0]!.id, stopped.revision);
+      await run();
+      expect((await read()).stages.find((entry) => entry.generation === 2)).toMatchObject({ status: "recoverable", failure: { issues: [{ code: "model_unverified" }] } });
+      // An open job counts against the limit of its owner, and would refuse the jobs of later tests.
+      await pool.query("DELETE FROM authoring_jobs WHERE id = $1", [id]);
     });
 
     describe("a story import that does not fit the text model", () => {

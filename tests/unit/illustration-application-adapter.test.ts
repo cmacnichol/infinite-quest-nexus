@@ -7,7 +7,8 @@ import { ContextBudgetError } from "../../packages/story-engine/src/context-budg
 import {
   createIllustrationArtifactDownloadAdapter,
   createIllustrationImageProviderAdapter,
-  createIllustrationPromptRefinementAdapter
+  createIllustrationPromptRefinementAdapter,
+  UnusableIllustrationPromptError
 } from "../../services/runtime/src/illustration-platform-adapter.js";
 import { parseRefinedIllustration } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { prepareAuthoringResponseContractExecution } from "../../services/runtime/src/authoring-text-execution-preparation.js";
@@ -184,7 +185,8 @@ describe("illustration provider adapters", () => {
     expect(loadTextExecution).toHaveBeenCalledWith(ownerUserId, providerProfileId, "text-model");
     expect(callTextProvider).toHaveBeenCalledWith({
       systemPrompt: "Return only a fiction-only visual prompt.",
-      input: expect.stringContaining("Moonlight fills the observatory.")
+      input: expect.stringContaining("Moonlight fills the observatory."),
+      maxOutputTokens: 8192
     });
     const refinementCall = callTextProvider.mock.calls[0] as unknown as [{ input: string }];
     expect(refinementCall[0].input).toContain("A quiet night beneath a violet sky.");
@@ -271,7 +273,8 @@ describe("illustration provider adapters", () => {
       },
       request: {
         systemPrompt: "Preset instructions.\n\nReturn only a fiction-only visual prompt.",
-        input: expect.stringContaining("Moonlight fills the observatory.")
+        input: expect.stringContaining("Moonlight fills the observatory."),
+        maxOutputTokens: 8192
       }
     }));
 
@@ -307,7 +310,34 @@ describe("illustration provider adapters", () => {
     await expect(adapter.refinePrompt({ ...long, auxiliary: true })).rejects.toBeInstanceOf(ContextBudgetError);
     expect(execute).not.toHaveBeenCalled();
     await adapter.refinePrompt({ ...request, auxiliary: true }); await adapter.refinePrompt(request); await adapter.refinePrompt(long);
-    expect(execute.mock.calls.map(([sent]) => sent)).toEqual([request, request, long].map(({ systemPrompt, fictionText }) => ({ systemPrompt, input: fictionText })));
+    expect(execute.mock.calls.map(([sent]) => sent)).toEqual([request, request, long].map(({ systemPrompt, fictionText }) => ({ systemPrompt, input: fictionText, maxOutputTokens: 8192 })));
+  });
+
+  it("measures a passage for the Auxiliary model with the output that the request asks for, not with all that the profile allows", async () => {
+    const execute = vi.fn(async (_request: unknown) => ({ content: "A quiet observatory", responseId: "r", finishReason: "stop", usage: {}, reportedCost: null }));
+    const adapter = createIllustrationPromptRefinementAdapter({} as DatabasePool, {
+      loadTextExecution: (async () => ({ contextWindowTokens: 32_768, maxOutputTokens: 30_000, execute })) as never,
+      recordProviderHealth: vi.fn(async () => undefined) as never,
+      buildRefinementInput: (fictionText) => fictionText, parseRefinedIllustration: (content) => ({ prompt: content })
+    });
+    const request = { ownerUserId, campaignId, turnId: null, segmentId, providerProfileId, model: "text-model", systemPrompt: "Refine fiction only.", storyContext: "" };
+    await expect(adapter.refinePrompt({ ...request, fictionText: "Moonlight fills the observatory. ".repeat(600), auxiliary: true })).resolves.toMatchObject({ prompt: "A quiet observatory" });
+  });
+
+  it.each([
+    ["refuses plain text", "Moonlit observatory, silver lens, silver lens, silver lens", null],
+    ["refuses a cut envelope", '{"image_prompt":"Moonlit observatory, silver', null],
+    // Some models add blank output after the answer until the limit ends it.
+    ["keeps a finished envelope", '```json\n{"image_prompt":"Moonlit observatory"}', "Moonlit observatory"]
+  ])("%s that used its whole output limit", async (_case, content, prompt) => {
+    const adapter = createIllustrationPromptRefinementAdapter({} as DatabasePool, {
+      loadTextExecution: (async () => ({ contextWindowTokens: 32_768, maxOutputTokens: 25_000,
+        execute: async () => ({ content, responseId: "r", finishReason: "length", outputLimited: true, usage: {}, reportedCost: null }) })) as never,
+      recordProviderHealth: vi.fn(async () => undefined) as never, buildRefinementInput: (fictionText) => fictionText, parseRefinedIllustration
+    });
+    const answer = adapter.refinePrompt({ ownerUserId, campaignId, turnId: null, segmentId, providerProfileId, model: "text-model",
+      systemPrompt: "Refine fiction only.", fictionText: "Moonlight.", storyContext: "" });
+    if (prompt) await expect(answer).resolves.toMatchObject({ prompt }); else await expect(answer).rejects.toThrow(UnusableIllustrationPromptError);
   });
 
   it.each(["preset", "model", "openai"] as const)("dispatches the full frozen %s illustration contract with a typed one-field envelope and preserves local fiction validation", async (routeKind) => {

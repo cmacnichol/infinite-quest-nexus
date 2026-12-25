@@ -723,6 +723,23 @@ integration("illustration accuracy", () => {
         providerProfileId: work.auxiliary!.id, storyProviderProfileId: work.story!.id }]);
     });
 
+    it("names each failed try of the story model in the log, without its text", async () => {
+      const work = await queued({ auxiliary: false }, { maxAttempts: 3 }), { id: jobId } = await work.job();
+      const again = () => pool.query("UPDATE illustration_prompt_jobs SET next_attempt_at=now() WHERE id=$1", [jobId]);
+      await work.run(refused); await again();
+      await work.run(async () => { throw Object.assign(new Error("Private provider text"), { statusCode: 503 }); }); await again();
+      await work.run(async () => { throw Object.assign(new Error("Private provider text"), { code: "provider_request_timeout", statusCode: 504 }); });
+      await expect(work.job()).resolves.toMatchObject({ status: "fallback" });
+      const tries = warned.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry.event === "illustration_prompt_try_failed");
+      const same = { event: "illustration_prompt_try_failed", campaignId: work.campaignId, jobId, providerProfileId: work.story!.id, maxAttempts: 3 };
+      expect(tries).toEqual([
+        { ...same, attempt: 1, outcome: "tries_again", code: "unusable_answer", statusCode: null },
+        { ...same, attempt: 2, outcome: "tries_again", code: null, statusCode: 503 },
+        { ...same, attempt: 3, outcome: "uses_passage_text", code: "provider_request_timeout", statusCode: 504 }
+      ]);
+      expect(fallbacks()).toEqual([]);
+    });
+
     it("draws the passage from its own text when both models fail", async () => {
       const work = await queued({}, { maxAttempts: 5 });
       await work.run(refused); await work.run(refused);

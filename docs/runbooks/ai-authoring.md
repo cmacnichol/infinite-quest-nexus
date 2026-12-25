@@ -67,6 +67,14 @@ that answer instead, or splits the chunk after an output limit, and no such even
 written. A request that is too large for an Auxiliary model writes only
 `auxiliary_model_fallback` with the reason `too_large`.
 
+`authoring_preparation_failed` records a new job whose text model could not be prepared, so
+nothing was sent: the provider profile, and the `code` and `statusCode` of the error if it
+had them. Typical causes are a model list or an OpenRouter preset that cannot be read, a
+profile that was switched off, and a profile whose **Maximum output** leaves no room for
+input. The stage stores `authoring_provider_unavailable` and does not run again by itself.
+Check the profile in **Settings**, then choose **Retry**. A profile that needs a verified
+model stores the same code with the issue `model_unverified`, and writes no such event.
+
 `authoring_route_failed` records a stage whose request ended without a usable answer while
 the job uses native text plans: the stored failure `code`, the `routeCode` and `reason` of
 the route, the `physicalAttemptId`, and the HTTP status if there was one. The route has

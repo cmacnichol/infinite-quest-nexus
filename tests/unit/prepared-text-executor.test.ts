@@ -346,6 +346,60 @@ describe("frozen contracts in prepared dispatch", () => {
     } finally { await f.transport.close(); }
   });
 
+  describe("a request that sets its own output limit, on a preset that allows 48,000 tokens", () => {
+    const models = ["model-a", "model-b"];
+    /** The real executor on a preset with two models. The first model is busy, so both bodies are written. */
+    function presetFixture(content: string) {
+      const sent: { model: string; body: Record<string, unknown> }[] = [];
+      const execution = { ...authority(async () => { throw new Error("The profile itself must not send."); }), id: randomUUID(),
+        endpointIdentity: hash("endpoint"), executionRevision: "profile-v1", contextWindowTokens: 1_048_576, maxOutputTokens: 48_000,
+        textSelection: { kind: "openrouter_preset" as const, slug: "story" } };
+      const executor = createPreparedTextExecutor({ attempts: repository(vi.fn()), loadAuthority: async (_owner, _profile, model) => ({
+        ...execution, model, execute: async (request: ProviderRequest) => {
+          sent.push({ model, body: JSON.parse(request.preparedRequest!.body) });
+          if (model === "model-a") throw Object.assign(new Error("Busy"), { providerFailure: captureProviderFailure({
+            source: "http_error", httpStatus: 429, headers: null, body: {}, bodyStatus: "parsed", observedAt: new Date(),
+            knownProviderNames: [], successfulResponseStarted: false, emittedOutput: false }) });
+          return { ...result(), content, returnedModel: model };
+        } }) });
+      const ports = {
+        resolvePreset: async () => ({ slug: "story", name: "Story", versionId: "v1", version: 1, configHash: hash("preset"),
+          config: { models }, systemPrompt: "Preset instructions." }),
+        discoverModels: async () => models.map((id) => ({ id, contextWindowTokens: 1_048_576, maxOutputTokens: 48_000 }))
+      };
+      const limits = () => sent.map(({ model, body }) => [model, body.max_tokens ?? body.max_completion_tokens]);
+      return { execution, executor, ports, limits };
+    }
+
+    it("sends a picture prompt with the limit to each model", async () => {
+      const f = presetFixture('{"image_prompt":"An empty road at dusk"}');
+      const prepared = await prepareAuthoringResponseContractExecution({ ownerUserId, execution: f.execution, ports: f.ports,
+        operationPrompts: { illustrationPromptRefinement: "Refine." } });
+      const adapter = createIllustrationPromptRefinementAdapter({} as DatabasePool, {
+        preparedTextExecutor: f.executor, loadTextExecution: vi.fn(), recordProviderHealth: vi.fn(async () => undefined),
+        buildRefinementInput: fiction => fiction, parseRefinedIllustration: value => ({ prompt: value })
+      });
+      await expect(adapter.refinePrompt({ ownerUserId, campaignId: randomUUID(), turnId: null, segmentId: randomUUID(),
+        promptJobId: randomUUID(), claimAttempt: 1, leaseOwner: "worker", providerProfileId: f.execution.id,
+        model: "model-a", systemPrompt: "Ignored.", fictionText: "A traveler.", storyContext: "An empty road.",
+        textExecutionPlan: prepared.plans.illustrationPromptRefinement!, textExecutionContract: {
+          providerType: "openrouter", requestConfiguration: {}, routeBasis: prepared.routeBasis,
+          frozenResponseContracts: prepared.frozenResponseContracts, trustedOperationPrompt: "Refine."
+        } })).resolves.toMatchObject({ prompt: '{"image_prompt":"An empty road at dusk"}' });
+      expect(f.limits()).toEqual([["model-a", 8_192], ["model-b", 8_192]]);
+    });
+
+    it.each([[2_048, 2_048], [undefined, 48_000]])("sends direct authoring that asks for %s with %s to each model", async (maxOutputTokens, expected) => {
+      const f = presetFixture('{"seeds":[]}');
+      const authoring = await prepareDirectAuthoringTextExecution({ ownerUserId, execution: f.execution,
+        operationPrompts: { castSuggestion: "Suggest." }, options: { ports: f.ports, nativePresetPlansEnabled: true,
+          preparedExecutor: f.executor, loadAuthority: async () => f.execution } });
+      await expect(authoring!.execute({ operation: "castSuggestion", request: { systemPrompt: "Ignored.", input: "A traveler.",
+        ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }) } })).resolves.toMatchObject({ content: '{"seeds":[]}' });
+      expect(f.limits()).toEqual([["model-a", expected], ["model-b", expected]]);
+    });
+  });
+
   it.each(["openai", "openai_compatible"] as const)("retains %s refusal diagnostics without private output", async (providerType) => {
     const f = fixture("cast_suggestion", providerType === "openai" ? { type: "refusal", refusal: "PRIVATE" }
       : { content: "", reasoning_content: "PRIVATE", refusal: "PRIVATE" }, providerType);

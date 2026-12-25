@@ -79,6 +79,19 @@ export class UnusableIllustrationPromptError extends UnusableAnswerError {
   constructor(message: string) { super([message]); this.message = message; }
 }
 
+/**
+ * The most that a model may write for one picture prompt. A finished one takes a few hundred tokens, and the rest is for models
+ * that think first. Without it a model that does not stop writes until the limit of its profile, and all other pictures wait.
+ */
+const MAX_OUTPUT_TOKENS = 8192;
+
+/** JSON shows by itself whether it is complete. Plain text that the limit cut off does not. */
+function assertPromptNotCut(result: Readonly<{ content: string; outputLimited?: boolean }>): void {
+  if (result.outputLimited && !/^\s*(?:```(?:json)?\s*)?\{/iu.test(result.content)) {
+    throw new UnusableIllustrationPromptError("The answer of the text model was too long for a picture prompt.");
+  }
+}
+
 function assertIllustrationPromptEnvelope(content: string): void {
   let value: unknown;
   try { value = JSON.parse(content); } catch { throw new UnusableIllustrationPromptError("Prompt refinement did not return the required JSON envelope."); }
@@ -283,7 +296,8 @@ export function createIllustrationPromptRefinementAdapter(
             : undefined;
         const providerRequest = {
           systemPrompt: request.textExecutionPlan?.prompt ?? request.systemPrompt,
-          input: dependencies.buildRefinementInput(request.fictionText, request.storyContext, request.castList)
+          input: dependencies.buildRefinementInput(request.fictionText, request.storyContext, request.castList),
+          maxOutputTokens: MAX_OUTPUT_TOKENS
         };
         const result = request.textExecutionPlan
           ? await (() => {
@@ -345,7 +359,7 @@ export function createIllustrationPromptRefinementAdapter(
             request.model,
           ).then((provider) => {
             // Another model can write it, so a request that is too large for the Auxiliary model is not sent.
-            if (request.auxiliary && !fitsTextExecution(provider, { ...providerRequest, maxOutputTokens: provider.maxOutputTokens })) {
+            if (request.auxiliary && !fitsTextExecution(provider, providerRequest)) {
               throw new ContextBudgetError("context_budget_exceeded", 0, provider.contextWindowTokens);
             }
             return provider.execute(providerRequest);
@@ -357,6 +371,7 @@ export function createIllustrationPromptRefinementAdapter(
           true,
         );
         if (request.textExecutionContract) assertIllustrationPromptEnvelope(result.content);
+        assertPromptNotCut(result);
         return {
           providerRole: "text",
           providerProfileId: request.providerProfileId,
