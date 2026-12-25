@@ -90,10 +90,16 @@ function authoringOperationPrompts(prompts: ReturnType<typeof snapshotPrompts>, 
  * Stops the stage where the player can see and retry it. The reason is an issue and not a failure code of its own:
  * failed stages stay stored after a retry, and an older API or page refuses its whole list of jobs for one unknown code.
  */
-function retryableBeforeDispatch(input: AuthoringSubmit, error: Error, issues: AuthoringIssue[] = []): Error {
+function retryableBeforeDispatch(input: AuthoringSubmit, cause?: unknown, issues: AuthoringIssue[] = []): Error {
   const stage = input.kind === "world_concept" ? "world" : input.kind === "story_source" ? "source" : "character";
   const authoringFailure: AuthoringFailure = { code: "authoring_provider_unavailable", stage, retryable: true, issues };
-  return Object.assign(error, { authoringFailure });
+  return Object.assign(new Error("The text model of this job is not ready.", { cause }), { authoringFailure });
+}
+
+/** What the log may say about an error of a provider or a profile. Its message can hold private text. */
+function errorCodes(error: unknown): Readonly<{ code: string | null; statusCode: number | null }> {
+  const { code, diagnosticCode = code, statusCode } = (error ?? {}) as { code?: unknown; diagnosticCode?: unknown; statusCode?: unknown };
+  return { code: typeof diagnosticCode === "string" ? diagnosticCode : null, statusCode: typeof statusCode === "number" ? statusCode : null };
 }
 
 /** Runtime-only authoring graph. It owns default resolution, credentials and heartbeat state. */
@@ -150,22 +156,29 @@ export function createRuntimeAuthoringWorkerApplication(options: Readonly<{
           currentClaim,
           resolveSnapshot: async (input) => {
             const resolution = await options.providers.resolution.resolveDirect({ ownerUserId: claim.ownerUserId, providerRole: "text" });
-            if (resolution.status !== "resolved") throw retryableBeforeDispatch(input, new Error("authoring provider unavailable"));
-            const provider = input.kind === "story_source"
-              ? (await resolveSourceAuthoringTextExecution({
+            if (resolution.status !== "resolved") throw retryableBeforeDispatch(input);
+            const { providerProfileId } = resolution;
+            // Nothing was sent yet. A step without a stored reason would stay at "running", and start again each time its lease ends.
+            const notReady = (error: unknown): never => {
+              if (stale || Boolean(options.signal?.aborted)) throw error;
+              if (error instanceof UnverifiedAuthoringModelError) {
+                throw retryableBeforeDispatch(input, error, [{ path: "", code: "model_unverified", message: error.message }]);
+              }
+              logger.warn({ event: "authoring_preparation_failed", authoringJobId: claim.jobId, stageId: claim.stageId, providerProfileId, ...errorCodes(error) });
+              throw retryableBeforeDispatch(input, error);
+            };
+            const provider = await (input.kind === "story_source"
+              ? resolveSourceAuthoringTextExecution({
                 execution: options.providers.execution,
                 inventory: options.providers.inventory,
                 scope: { ownerUserId: claim.ownerUserId },
-                providerProfileId: resolution.providerProfileId,
+                providerProfileId,
                 model: resolution.model
-              })).execution
-              : await options.providers.execution.text({ ownerUserId: claim.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
+              }).then(({ execution }) => execution)
+              : options.providers.execution.text({ ownerUserId: claim.ownerUserId }, providerProfileId, "text", resolution.model)).catch(notReady);
             const prompt = await options.providers.prompts.loadWorldGenerationPromptSnapshot({ ownerUserId: claim.ownerUserId, worldId: claim.jobId });
             const prompts = snapshotPrompts(prompt.snapshot as Record<string, unknown>, options.providers.promptTools.content as never);
-            const story = await freeze(claim.ownerUserId, input, provider, prompts).catch((error: unknown) => {
-              throw error instanceof UnverifiedAuthoringModelError
-                ? retryableBeforeDispatch(input, error, [{ path: "", code: "model_unverified", message: error.message }]) : error;
-            });
+            const story = await freeze(claim.ownerUserId, input, provider, prompts).catch(notReady);
             // A character is the only work here that the Auxiliary model can do. Worlds and sources stay with the story model.
             const { auxiliary } = input.kind === "character" ? await options.providers.resolveAuxiliaryText({ ownerUserId: claim.ownerUserId }) : { auxiliary: null };
             if (!auxiliary) return story;

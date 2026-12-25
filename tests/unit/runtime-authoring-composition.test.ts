@@ -8,6 +8,7 @@ import { SourceExtractionSplitNeededError } from "../../services/runtime/src/sou
 import { SOURCE_EXTRACTION_PROMPT_PROTOCOL_VERSION } from "../../packages/domain/src/authoring-prompts.js";
 import { authoringExecutionSnapshotSchema, type AuthoringSubmit } from "../../packages/contracts/src/authoring.js";
 import { logger } from "../../packages/logger/src/index.js";
+import { OpenRouterPresetError } from "../../packages/story-engine/src/openrouter-presets.js";
 
 afterEach(() => vi.useRealTimers());
 
@@ -210,6 +211,57 @@ describe("runtime authoring worker composition", () => {
       const unprepared = await frozen(native, undefined, { discoverModels: (profileId) => { if (profileId === auxiliaryProfileId) throw new Error("private canary"); return discoverModels(profileId); } });
       expect(JSON.stringify(unprepared.snapshot)).toBe(JSON.stringify(alone.snapshot));
       expect(warn.mock.calls).toEqual([[{ event: "auxiliary_model_unavailable", source: "default_auxiliary", reason: "route_not_prepared", jobId: "job", providerProfileId: auxiliaryProfileId }]]); warn.mockRestore();
+    });
+  });
+
+  describe("when the text model cannot be prepared", () => {
+    const world = { kind: "world_concept", idempotencyKey: "key", target: { kind: "new_world" }, prompt: "A haunted coast." } as AuthoringSubmit;
+    const source = { kind: "story_source", idempotencyKey: "key", target: { kind: "new_world" }, name: "chapter.txt", text: "A chapter.", mode: "faithful", boundaryParagraphId: "paragraph:0", instructions: "" } as AuthoringSubmit;
+    const claim = { jobId: "job", stageId: "stage", ownerUserId: "owner", jobGeneration: 1, stageGeneration: 1, leaseToken: "token", leaseExpiresAt: "2026-09-06T00:00:30.000Z" };
+
+    /** One run of a new job. `list` answers the request for the model list, `load` the one for the profile. */
+    async function run(input: AuthoringSubmit | undefined, fail: { list?: () => never; load?: () => never; prompts?: () => never }, stopping?: AbortController) {
+      const runtime = authoringRuntimeFixture(vi.fn()), dispatch = vi.fn(), warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never);
+      Object.assign(runtime.provider, { providerType: "openrouter", executionRevision: "execution", authorityRevision: "authority", textSelection: { kind: "openrouter_preset", slug: "pinned-model" } });
+      const repository = { claim: vi.fn(async () => claim), loadClaim: vi.fn(async () => null), readClaimInput: vi.fn(async () => input ?? runtime.input), heartbeat: vi.fn(async () => true), checkpoint: vi.fn(),
+        fail: vi.fn(async (_claim: unknown, _failure: unknown) => true), initializeExecutionSnapshot: vi.fn(async () => null) };
+      const providers = { ...runtime.providers, inventory: { listModels: async () => ({ models: [] }) }, ...(fail.load ? { execution: { text: async () => fail.load!() } } : {}),
+        ...(fail.prompts ? { prompts: { loadWorldGenerationPromptSnapshot: async () => fail.prompts!() } } : {}),
+        authoringTextPlans: { nativePresetPlansEnabled: true, preparedExecutor: { execute: vi.fn() }, loadAuthority: vi.fn(), ports: { resolvePreset: async () => fail.list!(), discoverModels: async () => fail.list!() } } };
+      const outcome = await createRuntimeAuthoringWorkerApplication({ repository: repository as never, providers: providers as never, sha256: authoringHash, nativePresetPlansEnabled: true, dispatch, ...(stopping ? { signal: stopping.signal } : {}) })
+        .runNext({ workerId: "worker", leaseSeconds: 30 }).catch((error: unknown) => error);
+      const logged = warn.mock.calls.map(([entry]) => entry); warn.mockRestore();
+      expect(dispatch).not.toHaveBeenCalled(); expect(repository.initializeExecutionSnapshot).not.toHaveBeenCalled();
+      return { outcome, stored: repository.fail.mock.calls.map(([, failure]) => failure), logged, providerProfileId: runtime.provider.id };
+    }
+    const listFails = () => { throw Object.assign(new Error("private canary"), { statusCode: 502 }); };
+
+    it.each([["world", world], ["character", undefined], ["source", source]] as const)("stores a reason for a %s at once, and does not wait for its last lease", async (stage, input) => {
+      const { outcome, stored, logged, providerProfileId } = await run(input, { list: listFails });
+      expect(outcome).toBe(false);
+      // The code is an old one: a page or an API from before this change would refuse its whole list for a new one.
+      expect(stored).toEqual([{ code: "authoring_provider_unavailable", stage, retryable: true, issues: [] }]);
+      expect(logged).toEqual([{ event: "authoring_preparation_failed", authoringJobId: "job", stageId: "stage", providerProfileId, code: null, statusCode: 502 }]);
+    });
+
+    it.each([
+      ["a preset that the provider does not have", { list: () => { throw new OpenRouterPresetError("preset_missing"); } }, { code: "preset_missing", statusCode: null }],
+      ["a model without room for input", { list: () => { throw Object.assign(new Error("private canary"), { code: "context_window_too_small" }); } }, { code: "context_window_too_small", statusCode: null }],
+      ["a profile that was switched off after it was chosen", { load: () => { throw Object.assign(new Error("private canary"), { statusCode: 404 }); } }, { code: null, statusCode: 404 }]
+    ])("stores a reason for %s", async (_case, fail, cause) => {
+      const { stored, logged } = await run(world, fail);
+      expect(stored).toEqual([expect.objectContaining({ code: "authoring_provider_unavailable", retryable: true })]);
+      expect(logged).toEqual([expect.objectContaining({ event: "authoring_preparation_failed", ...cause })]);
+    });
+
+    it("leaves a step that says nothing about the provider to its lease", async () => {
+      const lost = new Error("The database connection ended."), { outcome, stored, logged } = await run(world, { prompts: () => { throw lost; } });
+      expect(outcome).toBe(lost); expect(stored).toEqual([]); expect(logged).toEqual([]);
+    });
+
+    it("stores nothing when the worker stops during the preparation", async () => {
+      const stopping = new AbortController(), { outcome, stored, logged } = await run(world, { list: () => { stopping.abort(); return listFails(); } }, stopping);
+      expect(outcome).toBe(false); expect(stored).toEqual([]); expect(logged).toEqual([]);
     });
   });
 
