@@ -249,11 +249,11 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const original = current.characters.find(person => person.id === item.candidate.existingCharacterId);
     const target = current.characters.find(person => person.id === (original?.mergedIntoCharacterId ?? original?.id));
     if (target?.removed) continue;
+    heldFacts.push({ localKey: item.candidate.localKey, facts: item.candidate.observations, reason: item.code });
     await client.query(`INSERT INTO campaign_cast_discovery_candidates(owner_user_id,campaign_id,job_id,chunk_ordinal,local_key,source,proposal,reason)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(job_id,chunk_ordinal,local_key) DO NOTHING`,
     [claim.scope.ownerUserId, claim.scope.campaignId, claim.id, claim.chunkOrdinal, item.candidate.localKey, JSON.stringify(claim.source), JSON.stringify(item.candidate), item.code]);
   }
-  heldFacts.push(...unresolved.map(item => ({ localKey: item.candidate.localKey, facts: item.candidate.observations, reason: item.code })));
   const recorded = observationIds.length ? (await client.query<{ field: CastTrackedField }>("SELECT field FROM campaign_cast_observations WHERE id=ANY($1::uuid[]) AND campaign_id=$2 AND owner_user_id=$3",
     [observationIds, claim.scope.campaignId, claim.scope.ownerUserId])).rows.map(item => item.field) : [];
   const facts = countCastFacts({ proposed: output.characters, dropped: droppedFacts, held: heldFacts, rejected, recorded });

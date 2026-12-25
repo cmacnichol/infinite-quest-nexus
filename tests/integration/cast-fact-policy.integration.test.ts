@@ -103,6 +103,19 @@ integration("discovery under the sentence fact rules", () => {
       all: { proposed: 3, recorded: 1, held: 1, dropped: 1 }, clothing: { proposed: 2, recorded: 1, held: 0, dropped: 1 } });
   });
 
+  it("does not count facts as held for review when nobody can review them", async () => {
+    const f = await story("Mara sat down. She puts on a grey cloak.", "Mara sat down. She puts on a red cloak.");
+    /** Only "she" stands for the person, so somebody has to say who it is. */
+    const output = (colour: string) => { const evidence = { paragraphId: "p1", quote: `She puts on a ${colour} cloak.` };
+      return { localKey: "she", name: "Mara", aliases: [], existingCharacterId: f.mara, identityEvidence: [evidence], observations: [{ ...evidence, field: "state.clothing", value: `${colour} cloak`, mode: "fact", speakerCharacterId: null }] }; };
+    const run = async (turn: number, colour: string) => { const { jobId } = await f.run(turn, {}, { output: { version: 2, characters: [output(colour)] } });
+      return (await pool.query("SELECT validation_summary->'facts'->'state.clothing' AS facts FROM campaign_cast_discovery_receipts WHERE job_id=$1", [jobId])).rows[0].facts; };
+    expect(await run(1, "grey")).toEqual({ proposed: 1, recorded: 0, held: { identity_not_supported: 1 }, dropped: {} });
+    const editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
+    await editor.changeRemoval!(f.scope, f.mara, "remove", { ...await f.fence(), expectedCharacterRevision: (await f.person(f.mara)).revision });
+    expect(await run(2, "red")).toEqual({ proposed: 1, recorded: 0, held: {}, dropped: { not_recorded: 1 } });
+  });
+
   it("updates the status of a world character without review, and a rewind removes it", async () => {
     const f = await story("Mara waits for Tom.", "Tom died at dawn. Mara wept.");
     await f.run(1, { Tom: [] });
