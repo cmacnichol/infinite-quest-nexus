@@ -63,6 +63,10 @@ describe("scene character suggestions and the Auxiliary model", () => {
     const execute = vi.fn().mockResolvedValue(answer(seeds("Auxiliary Person"))), view = tasks({ execute });
     expect(await view.names()).toEqual(["Auxiliary Person"]); expect(execute).toHaveBeenCalledTimes(1); expect(view.providers.resolution.resolveDirect).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
   });
+  it.each([["an empty entry", { seeds: [...seeds("Auxiliary Person").seeds, {}] }], ["an incomplete character", { seeds: [...seeds("Auxiliary Person").seeds, { name: "Oren", role: "Watcher" }] }], ["a field that nobody asked for", { ...seeds("Auxiliary Person"), count: 4 }]])("uses the answer of the Auxiliary model when it ends with %s", async (_name, output) => {
+    const execute = vi.fn().mockResolvedValue(answer(output)), view = tasks({ execute });
+    expect(await view.names()).toEqual(["Auxiliary Person"]); expect(execute).toHaveBeenCalledTimes(1); expect(view.execute).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
+  });
   it("sends the same request as before to the same model when no Auxiliary model is set, or it is disabled", async () => {
     const view = tasks(null, 2600); expect(await view.names()).toEqual(["Story Person"]);
     // The window of 2,600 tokens leaves 1,340 after the reserve, so the scene is cut exactly as it was.

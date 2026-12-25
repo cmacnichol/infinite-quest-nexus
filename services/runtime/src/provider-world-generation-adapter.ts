@@ -929,13 +929,22 @@ export function castNameSample(names: string[]): string[] {
   }
   return sample;
 }
-const suggestedSeedsSchema = z.object({
-  seeds: z.array(z.object({
-    name: z.string().trim().min(1).max(200),
-    role: z.string().trim().min(1).max(2000),
-    concept: z.string().trim().min(1).max(1000)
-  }).strict()).max(8)
-}).strict();
+const suggestedCharacterSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  role: z.string().trim().min(1).max(2000),
+  concept: z.string().trim().min(1).max(1000)
+});
+
+/**
+ * Reads the answer to a request for new characters. Each character is read by itself, so one that cannot be used costs only
+ * itself: a small model in the JSON mode of its server often ends a good list with `{}`, an incomplete character or a field
+ * that nobody asked for. A list without one usable character is refused, which asks the model again.
+ */
+export function parseSuggestedCharacters(content: string): { seeds: z.infer<typeof suggestedCharacterSchema>[] } {
+  const answer = z.object({ seeds: z.array(z.unknown()) }).parse(extractJsonObject(content));
+  const seeds = answer.seeds.flatMap((entry) => suggestedCharacterSchema.safeParse(entry).data ?? []);
+  return seeds.length ? { seeds } : z.object({ seeds: z.array(suggestedCharacterSchema) }).parse(answer);
+}
 
 function safeCastText(value: unknown, maximum: number): string {
   const projected = projectCastFictionText(value, maximum);
@@ -996,7 +1005,7 @@ async function suggestCast(ownerUserId: string, request: CastSuggestionPreviewRe
         ? prepared.execute({ operation: attempt.repair ? "castSuggestionRepair" : "castSuggestion", request: wire })
         : provider.execute(wire);
     },
-    parse: (text) => suggestedSeedsSchema.parse(extractJsonObject(text)),
+    parse: parseSuggestedCharacters,
     delay: async (ms) => { await new Promise<void>((resolve) => setTimeout(resolve, ms)); },
     transportRetryOwner: prepared ? "prepared_executor" : "outer"
   });
