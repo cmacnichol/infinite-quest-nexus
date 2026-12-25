@@ -77,7 +77,7 @@ Both pages show what is not saved:
 - In the workspace, each step that you or the AI changed is marked **Not saved**, and the bar at the bottom says so.
 - On the world page, each character that is not saved is marked **Not saved** in the lists. The bar at the bottom counts them, for example "Unsaved changes · 2 characters".
 
-Characters that are marked **Not saved** on the world page are only in this browser tab. The browser asks before you close the tab, on the world page and in the character workspace. Moving between the two keeps your changes.
+Characters that are marked **Not saved** on the world page are only in this browser tab. The browser asks before you close the tab, on the world page and in the character workspace. Moving between the two keeps your changes. JSON that you did not apply and values that are not valid cannot go along, so the world page asks you to apply, correct or discard them before it opens the workspace.
 
 - If you changed the same character on the world page after you opened the workspace, nothing is replaced. Select **Use the reviewed character** to replace your version.
 - A saved AI proposal stays available until you save the draft. If you lose the tab before that, open the workspace again and select **Show saved character proposals**.

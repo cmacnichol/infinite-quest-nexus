@@ -162,6 +162,7 @@ const SECTION_DESCRIPTIONS: Record<Exclude<EditorSection, "overview">, string> =
 
 const PROPOSAL_UNAVAILABLE = "The reviewed character proposal is unavailable or expired. The current draft was not changed.";
 const APPLY_JSON_FIRST = "Apply or discard JSON changes before saving.";
+const APPLY_BEFORE_WORKSPACE = "Apply, correct or discard this change first. It is not in the draft, so the character workspace would lose it.";
 
 const ROSTER_LISTS: readonly { list: WorldRosterList; label: string }[] = [
   { list: "canStartAs", label: "Can start as" },
@@ -1488,6 +1489,8 @@ export function mountWorldEditorPage(
       announcement.textContent = "Character editing is unavailable in this browser session. Your world draft is unchanged.";
       return;
     }
+    // Only the draft goes along. Text that it does not hold would be lost on the way.
+    if (focusPendingInput()) { announcement.textContent = APPLY_BEFORE_WORKSPACE; return; }
     try {
       const session = beginWorldEditorCharacterSession({
         store: characterSessionStore,

@@ -1896,6 +1896,41 @@ describe("a character that comes back from the workspace", () => {
     mounted.dispose();
   });
 
+  it.each([
+    { typed: "JSON", section: "canon", field: "[data-advanced-json]", raw: '{"name":"Eastern Dome"}', valid: "" },
+    { typed: "an invalid value", section: "mechanics", field: '[data-structured-field="value"]', raw: "four", valid: "4" }
+  ])("does not open the workspace while $typed on the page is not in the draft", async ({ section, field, raw, valid }) => {
+    const { document, window, root } = editorFixture(), handoff = handoffStore(), navigate = vi.fn();
+    const mounted = mountWorldEditorPage(root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue(serverWorld({ ...withDome(thinHero(), reviewedCharacter("bare", "Bare", { campaignUse: "playable", characterText: "" })), rpgStats: [{ name: "Resolve", value: 3 }] } as EditableWorldDraft)),
+      characterSessionStore: handoff.store, characterHandoffPointerStore: handoffPointerStore().store, navigate
+    });
+    await settle();
+    const show = (name: string) => document.querySelector<HTMLButtonElement>(`[data-section-target="${name}"]`)!.click();
+    const control = () => document.querySelector<HTMLInputElement>(field)!;
+    const type = (value: string) => { control().value = value; control().dispatchEvent(new window.Event("input", { bubbles: true })); };
+    show(section); type(raw);
+    for (const open of [
+      () => document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')!.click(),
+      () => document.querySelector<HTMLButtonElement>('[data-action="refine-character"]')!.click(),
+      () => addCharacter(document as unknown as Document)
+    ]) {
+      show("characters"); open();
+      // The author is led to the text, and the browser still asks before the tab closes.
+      expect(text(document, "[data-save-announcement]")).toContain("Apply, correct or discard this change first.");
+      expect([control().value, document.activeElement === control()]).toEqual([raw, true]);
+      const leaving = new window.Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(leaving);
+      expect(leaving.defaultPrevented).toBe(true);
+    }
+    expect(handoff.sessions.size).toBe(0); expect(navigate).not.toHaveBeenCalled();
+    if (valid) type(valid); else document.querySelector<HTMLButtonElement>('[data-editor-section="canon"] [data-action="discard-json"]')!.click();
+    show("characters");
+    document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')!.click();
+    expect(handoff.sessions.size).toBe(1); expect(navigate).toHaveBeenCalledOnce();
+    mounted.dispose();
+  });
+
   it("leaves a saved draft saved when a character comes back unchanged", async () => {
     const left = await leaveFor({ loaded: draftWith(thinHero()), characterId: "hero" });
     left.handoff.store.complete(left.session.key, left.session.workflowId, { status: "accepted", candidate: left.session.candidate as never });
@@ -2049,10 +2084,11 @@ describe("a character that comes back from the workspace", () => {
       characterSessionStore: handoff.store, characterHandoffPointerStore: handoffPointerStore().store, characterWorkflowIdFactory: () => "return-workflow"
     });
     await settle();
-    typeCanonJson(fixture, raw);
     fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
     fixture.document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')!.click();
     const session = [...handoff.sessions.values()][0]!;
+    // Back in the browser shows this page again, and the author types before the workspace is finished.
+    typeCanonJson(fixture, raw);
     handoff.store.complete(session.key, session.workflowId, { status: "accepted", candidate: fullHero() as never });
     fixture.window.dispatchEvent(new fixture.window.Event("pageshow"));
     expect(text(fixture.document, "[data-character-handoff-error]")).toContain("Hero is not in the draft yet.");
