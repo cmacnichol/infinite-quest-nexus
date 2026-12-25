@@ -1957,6 +1957,155 @@ describe("a character that comes back from the workspace", () => {
     page.mounted.dispose();
   });
 
+  /** Types into the JSON of the first entry in Canon and leaves it there, not applied. */
+  function typeCanonJson({ document, window }: Pick<ReturnType<typeof editorFixture>, "document" | "window">, raw: string) {
+    document.querySelector<HTMLButtonElement>('[data-section-target="canon"]')!.click();
+    const field = document.querySelector<HTMLTextAreaElement>("[data-advanced-json]")!;
+    field.value = raw; field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  }
+  const canonJson = (document: Document) => {
+    document.querySelector<HTMLButtonElement>('[data-section-target="canon"]')!.click();
+    return document.querySelector<HTMLTextAreaElement>("[data-advanced-json]")!.value;
+  };
+  const withDome = (...characters: unknown[]) => ({ ...draftWith(...characters), entities: [{ name: "Western Dome" }] }) as EditableWorldDraft;
+
+  it("waits with the character while JSON that was typed meanwhile is not applied", async () => {
+    const job = deferred<unknown>(), raw = '{"name":"Eastern Dome"}';
+    const page = returnTo({ loaded: serverWorld(withDome(thinHero())), job: job.promise });
+    await settle();
+    typeCanonJson(page, raw);
+    job.resolve(proposal(fullHero(), withDome(thinHero())));
+    await vi.waitFor(() => expect(page.button()?.textContent).toBe("Use the reviewed character"));
+    expect(page.said()).toContain("Hero is not in the draft yet.");
+    expect(page.apply).not.toHaveBeenCalled(); expect(page.save).not.toHaveBeenCalled(); expect(page.load).toHaveBeenCalledOnce();
+    expect(canonJson(page.document)).toBe(raw);
+    // The button leads to the text for as long as it is not applied.
+    page.document.querySelector<HTMLButtonElement>('[data-section-target="overview"]')!.click();
+    page.button()!.click();
+    expect(page.document.activeElement?.hasAttribute("data-advanced-json")).toBe(true);
+    expect(page.said()).toBe("Apply or discard JSON changes before saving.");
+    page.document.querySelector<HTMLButtonElement>('[data-action="apply-advanced-json"]')!.click();
+    page.button()!.click();
+    expect(page.said()).toBe("Hero is in the draft with your other unsaved changes. Press Save draft to keep them.");
+    page.saveDraft().click();
+    await vi.waitFor(() => expect(page.said()).toBe("Draft saved."));
+    expect(page.save.mock.calls[0]?.[2]).toMatchObject({ entities: [{ name: "Eastern Dome" }], playableCharacters: [{ id: "hero", profile: { story: { personality: "Patient" } } }] });
+    page.mounted.dispose();
+  });
+
+  it("waits with the character while a value that was typed meanwhile is not valid", async () => {
+    const job = deferred<unknown>(), content = { ...draftWith(thinHero()), rpgStats: [{ name: "Resolve", value: 3 }] } as EditableWorldDraft;
+    const page = returnTo({ loaded: serverWorld(content), job: job.promise });
+    await settle();
+    page.document.querySelector<HTMLButtonElement>('[data-section-target="mechanics"]')!.click();
+    const value = () => page.document.querySelector<HTMLInputElement>('[data-structured-field="value"]')!;
+    value().value = "four"; value().dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    job.resolve(proposal(fullHero(), content));
+    await vi.waitFor(() => expect(page.button()?.textContent).toBe("Use the reviewed character"));
+    page.button()!.click();
+    expect(page.said()).toBe("Enter a valid number.");
+    expect(value().value).toBe("four");
+    expect(page.apply).not.toHaveBeenCalled(); expect(page.save).not.toHaveBeenCalled(); expect(page.load).toHaveBeenCalledOnce();
+    page.mounted.dispose();
+  });
+
+  it("saves the character at once after the JSON was discarded", async () => {
+    const job = deferred<unknown>();
+    const load = vi.fn().mockResolvedValueOnce(serverWorld(withDome(thinHero()))).mockResolvedValue(serverWorld(withDome(fullHero()), 9));
+    const page = returnTo({ loaded: world, load, job: job.promise });
+    await settle();
+    typeCanonJson(page, "{");
+    job.resolve(proposal(fullHero(), withDome(thinHero())));
+    await vi.waitFor(() => expect(page.button()).not.toBeNull());
+    page.document.querySelector<HTMLButtonElement>('[data-editor-section="canon"] [data-action="discard-json"]')!.click();
+    page.button()!.click();
+    await vi.waitFor(() => expect(page.said()).toBe("Hero was updated in the world draft and saved."));
+    expect(page.apply).toHaveBeenCalledOnce();
+    page.mounted.dispose();
+  });
+
+  it("waits with a character from the workspace while JSON on the restored page is not applied", async () => {
+    const fixture = editorFixture(), handoff = handoffStore(), raw = '{"name":"Eastern Dome"}';
+    const save = vi.fn().mockImplementation(async (_id, revision, content) => savedResponse(content, revision + 1));
+    const mounted = mountWorldEditorPage(fixture.root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue(serverWorld(withDome(thinHero()))), saveWorldDraft: save, navigate: vi.fn(),
+      characterSessionStore: handoff.store, characterHandoffPointerStore: handoffPointerStore().store, characterWorkflowIdFactory: () => "return-workflow"
+    });
+    await settle();
+    typeCanonJson(fixture, raw);
+    fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
+    fixture.document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')!.click();
+    const session = [...handoff.sessions.values()][0]!;
+    handoff.store.complete(session.key, session.workflowId, { status: "accepted", candidate: fullHero() as never });
+    fixture.window.dispatchEvent(new fixture.window.Event("pageshow"));
+    expect(text(fixture.document, "[data-character-handoff-error]")).toContain("Hero is not in the draft yet.");
+    expect(handoff.store.consume).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled();
+    expect(canonJson(fixture.document)).toBe(raw);
+    fixture.document.querySelector<HTMLButtonElement>('[data-action="apply-advanced-json"]')!.click();
+    fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
+    fixture.document.querySelector<HTMLButtonElement>('[data-action="retry-character-result"]')!.click();
+    expect(text(fixture.document, "[data-save-announcement]")).toContain("Press Save draft to keep");
+    fixture.document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')!.click();
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0]?.[2]).toMatchObject({ entities: [{ name: "Eastern Dome" }], playableCharacters: [{ profile: { story: { personality: "Patient" } } }] });
+    mounted.dispose();
+  });
+
+  it("asks before it replaces the same character that was changed here after a lost answer", async () => {
+    const apply = vi.fn().mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce(receipt);
+    const load = vi.fn().mockResolvedValueOnce(serverWorld(draftWith(thinHero()))).mockResolvedValue(serverWorld(draftWith(fullHero()), 9));
+    const page = returnTo({ loaded: world, load, apply, job: proposal(fullHero(), draftWith(thinHero())) });
+    await vi.waitFor(() => expect(page.button()?.textContent).toBe("Try again"));
+    page.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
+    const field = page.document.querySelector<HTMLInputElement>('[data-structured-field="characterText"]')!;
+    field.value = "Typed here."; field.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.button()!.click();
+    await vi.waitFor(() => expect(page.button()?.textContent).toBe("Use the reviewed character"));
+    expect(page.said()).toContain("Hero is saved, but it also changed on this page.");
+    expect(page.document.querySelector<HTMLInputElement>('[data-structured-field="characterText"]')!.value).toBe("Typed here.");
+    expect(text(page.document, "[data-ledger-revision]")).toBe("Revision 9");
+    page.saveDraft().click();
+    await vi.waitFor(() => expect(page.said()).toBe("Draft saved."));
+    expect(page.save.mock.calls[0]?.slice(1, 3)).toEqual([9, expect.objectContaining({ playableCharacters: [expect.objectContaining({ characterText: "Typed here." })] })]);
+    page.mounted.dispose();
+  });
+
+  it("does not take edits while it loads the draft again after a refusal", async () => {
+    const again = deferred<WorldAggregate>();
+    const load = vi.fn().mockResolvedValueOnce(serverWorld(draftWith(thinHero()))).mockReturnValueOnce(again.promise);
+    const page = returnTo({ loaded: world, load, job: proposal(fullHero(), draftWith(thinHero())), apply: vi.fn().mockRejectedValue(new AuthoringJobsApiError("conflict", 409)) });
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(page.document.querySelector<HTMLInputElement>('[name="world.title"]')!.disabled).toBe(true);
+    again.resolve(serverWorld(draftWith(thinHero()), 9));
+    await vi.waitFor(() => expect(page.said()).toBe("Hero was updated in the world draft and saved."));
+    expect(page.document.querySelector<HTMLInputElement>('[name="world.title"]')!.disabled).toBe(false);
+    page.mounted.dispose();
+  });
+
+  it("keeps what was changed here when a stored result is tried again", async () => {
+    const left = await leaveFor({ loaded: draftWith(thinHero(), reviewedCharacter("twin", "Hero Prime")), characterId: "hero", before: ({ document, window }) => {
+      const title = document.querySelector<HTMLInputElement>('[name="world.title"]')!;
+      title.value = "Renamed before the workspace"; title.dispatchEvent(new window.Event("input", { bubbles: true }));
+    } });
+    left.handoff.store.complete(left.session.key, left.session.workflowId, { status: "accepted", candidate: fullHero({ name: "Hero Prime" }) as never });
+    const mounted = mountWorldEditorPage(left.root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue(serverWorld(draftWith(thinHero(), reviewedCharacter("twin", "Hero Prime")))), saveWorldDraft: vi.fn(),
+      characterSessionStore: left.handoff.store, characterHandoffPointerStore: left.pointer.store
+    });
+    await settle();
+    expect(text(left.document, "[data-character-handoff-error]")).toContain("already called");
+    const row = [...left.document.querySelectorAll("[data-collection-row]")].find((entry) => entry.textContent?.includes("Hero Prime"))!;
+    row.querySelector<HTMLElement>('[data-action="select-item"]')!.click();
+    const name = left.document.querySelector<HTMLInputElement>('[data-structured-field="name"]')!;
+    name.value = "Twin"; name.dispatchEvent(new left.window.Event("input", { bubbles: true }));
+    left.document.querySelector<HTMLButtonElement>('[data-action="retry-character-result"]')!.click();
+    const names = [...left.document.querySelectorAll("[data-collection-row]")].map((entry) => entry.textContent);
+    expect(names.some((entry) => entry?.includes("Twin"))).toBe(true);
+    expect(names.some((entry) => entry?.includes("Hero Prime"))).toBe(true);
+    expect(left.document.querySelector("[data-character-handoff-error]")).toBeNull();
+    mounted.dispose();
+  });
+
   it("offers another try when the name is taken, for after one of the two is renamed", async () => {
     const page = returnTo({ loaded: serverWorld(draftWith(thinHero(), reviewedCharacter("twin", "Hero Prime"))), job: proposal(fullHero({ name: "Hero Prime" }), draftWith(thinHero())) });
     await vi.waitFor(() => expect(page.button()?.textContent).toBe("Try again"));

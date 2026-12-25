@@ -732,7 +732,9 @@ export function mountWorldEditorPage(
     updatePublishing();
   }
 
-  const isSaved = (): boolean => state?.status === "saved" && pendingStructuredValidations.size === 0 && pendingJsonInputs.size === 0;
+  /** Text on this page that the draft does not hold: JSON that is not applied, or a value that is not valid. */
+  const hasPendingInput = (): boolean => pendingStructuredValidations.size > 0 || pendingJsonInputs.size > 0;
+  const isSaved = (): boolean => state?.status === "saved" && !hasPendingInput();
   const roster = (): PlayableCharacter[] => (state?.draft.playableCharacters ?? []).filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null);
 
   const publishing = mountWorldPublishing(document, { api: worldApi, refresh: refreshWorld, say: (message) => { announcement.textContent = message; }, go: navigate,
@@ -1199,9 +1201,10 @@ export function mountWorldEditorPage(
     if (!state) return;
     activeSection = "characters";
     activeCollection = "playableCharacters";
-    clearPendingStructuredValidations("playableCharacters");
-    clearPendingJsonInputs("playableCharacters");
-    resetItemIdentities(state.draft);
+    // A returned character takes the place of its entry or comes last, so the other entries keep their identities.
+    const identities = itemIdentities.get("playableCharacters") ?? [];
+    while (identities.length < state.draft.playableCharacters.length) identities.push(createItemIdentity());
+    itemIdentities.set("playableCharacters", identities);
     const index = state.draft.playableCharacters.findIndex((entry) => (entry as { id?: unknown } | null)?.id === characterId);
     selectedIndexes.set("playableCharacters", Math.max(index, 0));
     const shown = state.draft.playableCharacters[index] as PlayableCharacter | undefined;
@@ -1218,6 +1221,9 @@ export function mountWorldEditorPage(
     `${name} was ${added ? "added to" : "updated in"} the world draft and saved.`;
   const unsavedCharacterMessage = (name: string): string =>
     `${name} is in the draft with your other unsaved changes. Press Save draft to keep them.`;
+  /** Putting the character in draws the page again, so text that the draft does not hold comes first. */
+  const waitingCharacterMessage = (name: string): string =>
+    `${name} is not in the draft yet. First apply, correct or discard the changes on this page that the draft does not hold.`;
 
   /** The draft on this page with the character in it: in place of the entry with its ID, or as a new entry. */
   function draftWithCharacter(current: WorldEditorState, candidate: PlayableCharacter): EditableWorldDraft {
@@ -1253,7 +1259,11 @@ export function mountWorldEditorPage(
   function offerReviewedCharacter(message: string, label: string, accept: () => void): void {
     const reason = document.createElement("p"), action = button("apply-authoring-character", label, "primary");
     reason.textContent = message;
-    action.addEventListener("click", () => { authoringCharacterActions.replaceChildren(); accept(); }, { once: true });
+    action.addEventListener("click", () => {
+      if (hasPendingInput()) { focusPendingInput(); return; }
+      authoringCharacterActions.replaceChildren();
+      accept();
+    });
     authoringCharacterActions.replaceChildren(reason, action);
     announcement.textContent = message;
   }
@@ -1283,7 +1293,18 @@ export function mountWorldEditorPage(
     const reviewed = job.reviewedContent;
     if (!reviewed || ["cancelled", "expired", "failed"].includes(job.status)) { announcement.textContent = PROPOSAL_UNAVAILABLE; return; }
     if (isReadOnly()) { announcement.textContent = "This world is read-only. The reviewed character was not added."; return; }
-    if (!applyRefused && job.canApply && job.reviewedStageIds?.length && state.status === "saved" && state.revision === job.target.expectedRevision &&
+    await bringInReviewedCharacter(api, job, reviewed);
+  }
+
+  async function bringInReviewedCharacter(api: AuthoringJobsApi, job: AuthoringJobView, reviewed: PlayableCharacter): Promise<void> {
+    if (disposed || !state) return;
+    if (hasPendingInput()) {
+      offerReviewedCharacter(waitingCharacterMessage(reviewed.name), "Use the reviewed character", () => void bringInReviewedCharacter(api, job, reviewed));
+      return;
+    }
+    const request = authoringApply?.jobId === job.id ? authoringApply : null;
+    if (!applyRefused && job.canApply && job.reviewedStageIds?.length && state.status === "saved" &&
+        job.target.kind === "world_draft" && state.revision === job.target.expectedRevision &&
         !duplicateNameOf(roster(), reviewed.name, reviewed.id)) {
       await applyReviewedCharacter(api, job, reviewed, request ?? {
         jobId: job.id,
@@ -1306,8 +1327,10 @@ export function mountWorldEditorPage(
     } catch (error) {
       if (disposed) return;
       state = { ...state, status: before };
-      renderStatus();
       const kind = error instanceof AuthoringJobsApiError ? error.kind : "request_failed";
+      // The draft is loaded again then, so the fields stay off until it is here.
+      const reload = kind === "conflict" && isSaved();
+      if (!reload) renderStatus();
       if (kind === "not_found") announcement.textContent = PROPOSAL_UNAVAILABLE;
       else if (kind !== "conflict") {
         offerReviewedCharacter(`Nexus did not confirm that ${reviewed.name} was saved.`, "Try again", () => void applyReviewedCharacter(api, job, reviewed, request));
@@ -1315,7 +1338,7 @@ export function mountWorldEditorPage(
         // The draft or the proposal changed since the page loaded them.
         authoringApply = null;
         applyRefused = true;
-        if (isSaved()) await requestWorld();
+        if (reload) await requestWorld();
         else placeReviewedCharacter(job, reviewed);
       }
       return;
@@ -1336,6 +1359,13 @@ export function mountWorldEditorPage(
     const saved = world?.draftContent?.playableCharacters.find((entry) => (entry as { id?: unknown } | null)?.id === reviewed.id);
     try {
       if (!world || !saved || world.draftRevision !== receipt.draftRevision) throw new Error("The draft changed again.");
+      if (changedInDraft(job, reviewed)) {
+        state = { ...state, authoritativeWorld: world, revision: world.draftRevision, status: before };
+        renderStatus();
+        offerReviewedCharacter(`${reviewed.name} is saved, but it also changed on this page. Save draft keeps the version on this page. Use the version from the workspace instead?`,
+          "Use the reviewed character", () => placeReviewedCharacter(job, saved as PlayableCharacter, true));
+        return;
+      }
       state = { ...replaceWorldDraft(state, draftWithCharacter(state, saved as PlayableCharacter)), authoritativeWorld: world, revision: world.draftRevision };
       showReturnedCharacter(reviewed.id);
       announcement.textContent = `${reviewed.name} is saved. Your other changes are not; press Save draft to keep them.`;
@@ -1346,13 +1376,20 @@ export function mountWorldEditorPage(
     }
   }
 
+  /** Whether the draft on this page has another version of the character than the workspace opened and than it returned. */
+  function changedInDraft(job: AuthoringJobView, reviewed: PlayableCharacter): boolean {
+    const current = roster().find(({ id }) => id === reviewed.id);
+    const opened = job.request?.kind === "character" ? job.request.content.playableCharacters.find(({ id }) => id === reviewed.id) : undefined;
+    if (current && sameWorldCharacter(current, reviewed)) return false;
+    return opened ? !sameWorldCharacter(current, opened) : current !== undefined;
+  }
+
   /** Puts the character into the draft on this page, for a draft that holds other changes or has moved on. */
   function placeReviewedCharacter(job: AuthoringJobView, reviewed: PlayableCharacter, confirmed = false): void {
     if (disposed || !state || isReadOnly() || state.status === "saving") return;
     const current = roster().find(({ id }) => id === reviewed.id);
-    const opened = job.request?.kind === "character" ? job.request.content.playableCharacters.find(({ id }) => id === reviewed.id) : undefined;
     const same = current !== undefined && sameWorldCharacter(current, reviewed);
-    if (!same && !confirmed && (opened ? !sameWorldCharacter(current, opened) : current !== undefined)) {
+    if (!confirmed && changedInDraft(job, reviewed)) {
       offerReviewedCharacter(current
         ? `${current.name} changed in this draft after you opened the character workspace. Use the version from the workspace instead?`
         : `${reviewed.name} is no longer in this draft. Add the version from the workspace?`,
@@ -1371,7 +1408,8 @@ export function mountWorldEditorPage(
         return;
       }
     }
-    placedProposal = { jobId: job.id, expectedRevision: job.revision };
+    // A proposal that Nexus applied already has nothing left to complete.
+    if (returningJobId) placedProposal = { jobId: job.id, expectedRevision: job.revision };
     showReturnedCharacter(reviewed.id);
     if (!wasSaved) announcement.textContent = unsavedCharacterMessage(reviewed.name);
     else if (same) {
@@ -1426,6 +1464,34 @@ export function mountWorldEditorPage(
     announcement.textContent = pending.error ?? APPLY_JSON_FIRST;
   }
 
+  /** Leads to the first text that the draft does not hold. False when there is none. */
+  function focusPendingInput(): boolean {
+    const pendingJson = pendingJsonInputs.values().next().value as PendingJsonInput | undefined;
+    if (pendingJson) {
+      focusPendingJsonInput(pendingJson);
+      return true;
+    }
+    const pendingStructuredValidation = firstPendingStructuredValidation();
+    if (pendingStructuredValidation) {
+      const section = (Object.entries(SECTION_COLLECTIONS) as Array<[ListSection, DraftCollectionName[]]>).find(([, collections]) => collections.includes(pendingStructuredValidation.collection))?.[0];
+      if (section) {
+        activeSection = section;
+        renderSection();
+        activeCollection = pendingStructuredValidation.collection;
+        const pendingIndex = itemIdentities.get(activeCollection)?.indexOf(pendingStructuredValidation.itemId) ?? -1;
+        if (pendingIndex < 0) return true;
+        selectedIndexes.set(activeCollection, pendingIndex);
+        renderCollectionEditor();
+      }
+      sectionContent.querySelector<HTMLElement>(
+        `[data-structured-field="${pendingStructuredValidation.field}"]`
+      )?.focus();
+      announcement.textContent = pendingStructuredValidation.message;
+      return true;
+    }
+    return false;
+  }
+
   async function saveDraft(savedMessage = "Draft saved."): Promise<void> {
     if (!state || isReadOnly() || state.status === "saving") return;
     renderOverviewValidation();
@@ -1436,29 +1502,7 @@ export function mountWorldEditorPage(
       renderStatus();
       return;
     }
-    const pendingJson = pendingJsonInputs.values().next().value as PendingJsonInput | undefined;
-    if (pendingJson) {
-      focusPendingJsonInput(pendingJson);
-      return;
-    }
-    const pendingStructuredValidation = firstPendingStructuredValidation();
-    if (pendingStructuredValidation) {
-      const section = (Object.entries(SECTION_COLLECTIONS) as Array<[ListSection, DraftCollectionName[]]>).find(([, collections]) => collections.includes(pendingStructuredValidation.collection))?.[0];
-      if (section) {
-        activeSection = section;
-        renderSection();
-        activeCollection = pendingStructuredValidation.collection;
-        const pendingIndex = itemIdentities.get(activeCollection)?.indexOf(pendingStructuredValidation.itemId) ?? -1;
-        if (pendingIndex < 0) return;
-        selectedIndexes.set(activeCollection, pendingIndex);
-        renderCollectionEditor();
-      }
-      sectionContent.querySelector<HTMLElement>(
-        `[data-structured-field="${pendingStructuredValidation.field}"]`
-      )?.focus();
-      announcement.textContent = pendingStructuredValidation.message;
-      return;
-    }
+    if (focusPendingInput()) return;
     if (state.status === "saved") return;
     saveController?.abort(new DOMException("Draft save replaced", "AbortError"));
     const controller = new AbortController();
@@ -1636,8 +1680,16 @@ export function mountWorldEditorPage(
       return;
     }
 
+    if (pending.result.status === "accepted" && hasPendingInput()) {
+      characterHandoffResultInvalid = false;
+      characterHandoffError = waitingCharacterMessage(pending.result.candidate.name);
+      renderSection();
+      renderStatus();
+      return;
+    }
+    // The draft on this page already holds the unsaved changes of the session, and any that were made here since.
     const wasSaved = state.status === "saved";
-    let nextDraft = wasSaved ? state.draft : pending.session.parentDraft;
+    let nextDraft = state.draft;
     if (pending.result.status === "accepted") {
       try {
         nextDraft = applyWorldEditorCharacterResult({
@@ -1680,11 +1732,8 @@ export function mountWorldEditorPage(
       return;
     }
     const { candidate } = pending.result, opened = pending.session.candidate;
-    const changedHere = wasSaved && opened !== null && !sameWorldCharacter(roster().find(({ id }) => id === opened.id), opened);
-    state = {
-      ...replaceWorldDraft(state, nextDraft),
-      revision: wasSaved ? state.revision : pending.session.expectedWorldRevision
-    };
+    const changedHere = opened !== null && !sameWorldCharacter(roster().find(({ id }) => id === opened.id), opened);
+    state = replaceWorldDraft(state, nextDraft);
     showReturnedCharacter(candidate.id);
     if (wasSaved && !changedHere) void saveDraft(savedCharacterMessage(candidate.name, opened === null));
     else {
