@@ -6,6 +6,7 @@ import { observationDecisionRequestSchema, observationDecisionPreviewSchema, obs
 import { castPromoteSchema, castPromoteResultSchema, type CastPromotionPreview } from "../../contracts/src/campaign-cast-promotion.js";
 import { castMergeRequestSchema, castUnmergePreviewSchema, castUnmergeRequestSchema } from "../../contracts/src/campaign-cast-merge.js";
 import { castMergeAuthoredValue, castMergeNeedsUnavailableWriter, previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
+import { worldCharacterValue, type WorldCharacterValue } from "../../domain/src/campaign-cast-promotion.js";
 import { editAuthoredCastProfileSchema, castFromWorldPreviewQuerySchema, castFromWorldSchema, type EditAuthoredCastProfile, type CastFromWorld, type CastFromWorldPreviewQuery, type CastFromWorldPreview } from "../../contracts/src/campaign-cast-authored.js";
 import { isCastFeatureList, joinCastFeatures, type CastTrackedField, castMatchQuerySchema, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
 import { isBlockedByNonCharacterRule } from "../../domain/src/campaign-cast-name-matching.js";
@@ -1448,15 +1449,14 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
     if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_starting_character_fixed");
     if (person.removed || person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_removed");
     const content = worldContentSchema.parse(draft.content);
-    const candidates = new Map<string, { sourcePath: string; value: string | string[]; unselectableReason?: "mechanics_language" }[]>();
+    const candidates = new Map<string, ({ sourcePath: string } & WorldCharacterValue)[]>();
     const add = (destination: string, sourcePath: string, value: unknown) => {
       if (destination !== "name" && destination !== "identity.aliases" && destination !== "story.goals" && !castAuthoredPathSchema.safeParse(destination).success) return;
-      if (!(typeof value === "string" && value.trim()) && !(Array.isArray(value) && value.length && value.every(item => typeof item === "string"))) return;
-      let unselectable = false;
-      try { (Array.isArray(value) ? value : [value]).forEach(item => validateCastFiction(item)); } catch { unselectable = true; }
+      const offered = worldCharacterValue(destination, value);
+      if (!offered) return;
       const entries = candidates.get(destination) ?? [];
-      if (entries.some(entry => stableStringify(entry.value) === stableStringify(value))) return;
-      entries.push({ sourcePath, value: value as string | string[], ...(unselectable ? { unselectableReason: "mechanics_language" as const } : {}) }); candidates.set(destination, entries);
+      if (entries.some(entry => stableStringify(entry.value) === stableStringify(offered.value))) return;
+      entries.push({ sourcePath, ...offered }); candidates.set(destination, entries);
     };
     add("name", "name", person.name); add("identity.aliases", "identity.aliases", person.aliases);
     if (person.campaignProfile) for (const [section, value] of Object.entries(person.campaignProfile)) {
@@ -1572,10 +1572,10 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         for (const selection of request.selections) {
           const field = context.preview.destinations.find(item => item.path === selection.destinationPath);
           const choice = field?.candidates.find(item => item.sourcePath === selection.sourcePath);
-          if (!choice || choice.unselectableReason) throw new CampaignCastError("cast_invalid_request");
+          if (!choice || choice.unselectableReason) throw new CampaignCastError("cast_invalid_request", [{ path: selection.destinationPath, code: choice?.unselectableReason ?? "unavailable" }]);
           if (selection.destinationPath === "name") character.name = String(choice.value);
           else if (selection.destinationPath === "unclassifiedNotes") profile.unclassifiedNotes = choice.value;
-          else { const [section, key] = selection.destinationPath.split("."); if (!section || !key || !profile[section] || !(key in profile[section])) throw new CampaignCastError("cast_invalid_request"); profile[section][key] = choice.value; }
+          else { const [section, key] = selection.destinationPath.split("."); if (!section || !key || !profile[section] || !(key in profile[section])) throw new CampaignCastError("cast_invalid_request", [{ path: selection.destinationPath, code: "unavailable" }]); profile[section][key] = choice.value; }
         }
         character.profile = characterProfileSchema.parse(profile);
         if (!target) character.source = { type: "campaign-promotion" };

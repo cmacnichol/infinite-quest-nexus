@@ -21,12 +21,13 @@ describe("blank override rule", () => {
 });
 
 describe("promotion candidates", () => {
-  it("accepts the mechanics reason and nothing else", () => {
+  it("accepts the known reasons and nothing else", () => {
     const base = { worldId: "00000000-0000-4000-8000-000000000001", draftRevision: 1, characterRevision: 1, castRevision: 1,
       boundary: { turnNumber: 0, timelineRevision: 0 }, matches: [] };
     const preview = (unselectableReason: string) => ({ ...base, destinations: [{ path: "story.role", tickedByDefault: false, requiredOnAdd: false,
       candidates: [{ sourcePath: "authored.story.role", value: "Rolls 2d6", unselectableReason }] }] });
     expect(castPromotionPreviewSchema.safeParse(preview("mechanics_language")).success).toBe(true);
+    expect(castPromotionPreviewSchema.safeParse(preview("world_limit")).success).toBe(true);
     expect(castPromotionPreviewSchema.safeParse(preview("other")).success).toBe(false);
   });
 });

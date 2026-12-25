@@ -3,6 +3,7 @@ import { campaignId, fixture } from "./helpers/web-next-sheet-fixture.js";
 import { captureEvidence } from "./helpers/evidence.js";
 import { webNextStory } from "./helpers/web-next-story.js";
 import { chooseOption } from "./helpers/controls.js";
+import { routeWorldDraftPromotion, saveWithDefaultChoices } from "./helpers/world-draft-promotion.js";
 
 /** Web-next's story view hosts the shared Characters panel: lifecycle actions live in the page's More actions menu. */
 for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo merge, Remove and Restore at ${width}px`, async ({ page }, info) => {
@@ -73,4 +74,21 @@ for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo m
   await expect(workspace.locator(".character-page-badges")).not.toContainText("Removed");
   expect(writes.map(write => write.tail.split("/").at(-1))).toEqual(["merge", "unmerge", "remove", "restore"]);
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+});
+
+test("Web-Next Add to world draft shows what cannot be copied, and names the field when the save is refused", async ({ page }, info) => {
+  const id = "88888888-8888-4888-8888-888888888888";
+  await fixture(page, false, true);
+  const requests = await routeWorldDraftPromotion(page, id);
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
+  await expect(page.locator(webNextStory.characters)).toBeEnabled();
+  await page.locator(webNextStory.characters).click();
+  const workspace = page.locator("dialog.cast-dialog").first();
+  await workspace.locator(`.cast-roster-card[data-character-id="${id}"]`).getByRole("button", { name: "Mara", exact: true }).click();
+  await workspace.getByRole("button", { name: "More actions", exact: true }).click();
+  await workspace.getByRole("menuitem", { name: "Add to world draft", exact: true }).click();
+  const dialog = page.locator("dialog.cast-lifecycle");
+  await saveWithDefaultChoices(dialog, requests);
+  await expect(workspace).toContainText("Saved to the world draft.");
+  await captureEvidence(page, { path: info.outputPath("add-to-world-draft.png") });
 });
