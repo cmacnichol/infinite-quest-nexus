@@ -231,6 +231,8 @@ describe("one reported garment", () => {
     ["Dressed in a green gown, Ada greets Tom.", "green gown", "ada"],
     ["You take the coat from its hook and put it on.", "coat", "you"],
     ["You take off your grey cloak and lay it around Tom's shoulders.", "grey cloak", "tom"],
+    ["You find an old army coat in the cupboard and help Tom into it.", "army coat", "tom"],
+    ["The felt hat slides down over Tom's ears.", "felt hat", "tom"],
     ["Ada unpins her shawl and wraps it around Tom.", "shawl", "tom"],
     ["Tom takes a coat from the hook and drapes it over your shoulders.", "coat", "you"]
   ] as const)("belongs to one person: %s", (paragraph, item, who) => {
@@ -241,7 +243,7 @@ describe("one reported garment", () => {
   });
   it.each(["\"Put on the red coat,\" says Tom.", "Tomorrow you will wear the red coat.", "If you wear the red coat, they will know you.", "Do you put on the red coat?", "You do not put on the red coat.", "You remember the red coat you wore years ago.",
     "You fold the red coat.", "You mend the red coat.", "The portrait shows you in the red coat.", "You want to put on the red coat.", "You hand Tom the red coat.",
-    "You lay the red coat on Tom's chair.", "You pick up the red coat and throw it over Tom's bed.", "You pick up the red coat, but you do not lay it around Tom's shoulders."])("is not worn: %s", (paragraph) => {
+    "You lay the red coat on Tom's chair.", "You pick up the red coat and throw it over Tom's bed.", "You pick up the red coat, but you do not lay it around Tom's shoulders.", "You find the red coat, but you do not help Tom into it."])("is not worn: %s", (paragraph) => {
     for (const person of Object.keys(people) as (keyof typeof people)[]) expect(says(paragraph, "red coat", person), person).toBe(false);
   });
   it("does not take a part of a garment for clothes", () => {

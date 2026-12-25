@@ -569,13 +569,15 @@ export function decideGarmentV3(input: { paragraph: string; quote: string; item:
     const isDressed = (mention: Mention) => !mention.possessive || onBody.test(located.masked.slice(mention.end));
     const receivers = people.filter((mention) => !actors?.people.includes(mention) && mention !== owner && (mention.end <= at.start
       ? mention === nearest && (!mention.possessive || /^\s+(?:into|in)\b/iu.test(located.masked.slice(mention.end))) && /\b(?:into|in|on|with)\b/iu.test(located.masked.slice(mention.end, at.start))
-      : isDressed(mention) && /^\s*(?:over|around|about|on|onto|upon)\s+$/iu.test(located.masked.slice(at.end, mention.start))));
-    /** "You take off the cloak and lay it around Tom's shoulders": a later clause says who gets it. */
+      : isDressed(mention) && (/^\s*(?:over|around|about|on|onto|upon)\s+$/iu.test(located.masked.slice(at.end, mention.start))
+        // "The hat slides down over your ears"
+        || mention.possessive && /^(?:\s+[\p{L}-]+){1,3}\s+(?:over|around|about|onto|upon)\s+$/iu.test(located.masked.slice(at.end, mention.start)))));
+    /** "You take off the cloak and lay it around Tom's shoulders", "Tom finds a coat and helps you into it": a later clause says who gets it. */
     const passedOn = located.mentions.filter((mention) => {
       const later = clauses.find((item) => item.start <= mention.start && item.end >= mention.end);
       if (!later || mention.start < clause.end || later.governor || !isDressed(mention)) return false;
       const said = located.masked.slice(later.start, mention.start);
-      return /\b(?:it|them)\s+(?:over|around|about|on|onto|upon)\s+$/iu.test(said) && !notSo.test(said) && !notYet.test(said);
+      return (/\b(?:it|them)\s+(?:over|around|about|on|onto|upon)\s+$/iu.test(said) || /\bhelp(?:s|ed)?\s+$/iu.test(said) && /^\s+(?:into|in)\s+(?:it|them)(?![\p{L}])/iu.test(located.masked.slice(mention.end))) && !notSo.test(said) && !notYet.test(said);
     });
     if (input.worn) {
       if (likeness.test(before)) return "not_present";

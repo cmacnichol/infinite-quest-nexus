@@ -27,8 +27,9 @@ Pictures had two more problems. A recorded outfit was shown as current even when
 
 - A sentence that puts a garment on somebody gives it to them, also when the answer gave it to somebody else.
 - The last sentence about a garment decides. A recorded garment comes off when a sentence says so with a common verb ("takes off", "hangs up", "leaves"), or when the answer leaves it out and a sentence is about it.
-- When a sentence says that somebody changes into other clothes, nothing of the old outfit stays.
+- When a sentence says that somebody changes into other clothes, nothing of the old outfit stays. A new gown, suit or uniform replaces what the answer leaves out.
 - A garment without a sentence needs the record of this person. Somebody without a record may get plain clothes that fit the setting, but not those of another person.
+- Sometimes Nexus cannot tell whom a sentence means. Then the answer stands when it gives the garment to one person only, and neither a record nor a sentence speaks for somebody else. A larger model is usually right by itself, and the check must not make its answer worse.
 
 Nexus then writes the clothes behind the look.
 

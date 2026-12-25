@@ -24,7 +24,8 @@ describe("clothes in a picture", () => {
     ["You change into a green gown while Jon waits at the door.", "a green gown", "a black waistcoat"],
     ["You change out of your wet clothes into a green gown.", "a green gown", "a black waistcoat"],
     ["Dressed in a green gown, you greet Jon.", "a green gown", "a black waistcoat"],
-    ["You put on a green gown.", "green gown, long grey cloak", "a black waistcoat"],
+    ["You put on a green gown.", "a green gown", "a black waistcoat"],
+    ["You come down the stairs in a green gown.", "a green gown", "a black waistcoat"],
     ["Jon changes into a green gown.", "a long grey cloak", "green gown"],
     ["\"Change into a green gown,\" says Jon.", "a long grey cloak", "a black waistcoat"],
     ["Tomorrow you will change into a green gown.", "a long grey cloak", "a black waistcoat"]
@@ -80,6 +81,18 @@ describe("clothes in a picture", () => {
   it("lets the answer choose plain clothes for somebody without a record, but not those of another person", () => {
     expect(outfits([marian(), jon("")], { earlier: "You button your blue jacket." }, { C2: "a wool sweater and a blue jacket" })).toEqual({ C2: "wool sweater" });
     expect(outfits([marian(), jon("")], {}, { C2: "" })).toEqual({ C2: "" });
+  });
+
+  it("adds one garment to the rest, also when the answer forgets the rest", () => {
+    expect(outfits([marian()], { earlier: "You put on a wide straw hat against the sun." }, { C1: "a wide straw hat" })).toEqual({ C1: "wide straw hat, long grey cloak" });
+  });
+
+  it("believes the answer when it cannot tell whom a sentence means, and nothing speaks for another person", () => {
+    const earlier = "The fur hat is still wet from the snow.";
+    expect(outfits([marian(), jon()], { earlier }, { C1: "a fur hat and a long grey cloak", C2: "a black waistcoat" })).toEqual({ C1: "a fur hat and a long grey cloak", C2: "a black waistcoat" });
+    expect(outfits([marian(), jon()], { earlier }, { C1: "a fur hat and a long grey cloak", C2: "a fur hat and a black waistcoat" })).toEqual({ C1: "a long grey cloak", C2: "a black waistcoat" });
+    expect(outfits([marian(), jon("usually wears: a fur hat")], { earlier }, { C1: "a fur hat and a long grey cloak" })).toEqual({ C1: "a long grey cloak" });
+    expect(outfits([marian(), jon()], { earlier: "You fold Jon's green scarf and put it on the shelf." }, { C1: "a green scarf", C2: "a black waistcoat" })).toEqual({ C1: "a long grey cloak", C2: "a black waistcoat" });
   });
 
   it("ignores people who are not in the cast list", () => {
