@@ -10,6 +10,7 @@ import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 import { phoneNightly } from "../helpers/test-scope.js";
 import { webNextStory } from "./helpers/web-next-story.js";
 import { chooseOption, chosenValue, optionsOf } from "./helpers/controls.js";
+import { routeWorldDraftPromotion, saveWithDefaultChoices } from "./helpers/world-draft-promotion.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const worldId = "33333333-3333-4333-8333-333333333333";
@@ -1779,6 +1780,18 @@ test("Nexus refreshes after promotion without asking to discard the same section
   await expect(lifecycle).toHaveCount(0);
   await expect(sheet).toContainText("Saved to the world draft.");
   await expect(sheet.getByRole("alertdialog")).toHaveCount(0);
+});
+
+test("Nexus Add to world draft shows what cannot be copied, and names the field when the save is refused", async ({ page }) => {
+  await fixture(page, false, true);
+  const requests = await routeWorldDraftPromotion(page, candidateId);
+  await openNexusCampaignCharacters(page);
+  const sheet = page.locator("#campaignCastDialog");
+  await sheet.getByRole("button", { name: "Mara", exact: true }).click();
+  await sheet.getByRole("button", { name: "More actions", exact: true }).click();
+  await sheet.getByRole("menuitem", { name: "Add to world draft", exact: true }).click();
+  await saveWithDefaultChoices(page.locator("dialog.cast-lifecycle"), requests);
+  await expect(sheet).toContainText("Saved to the world draft.");
 });
 
 test("Nexus blocks transitions while a section write is pending", async ({ page }) => {

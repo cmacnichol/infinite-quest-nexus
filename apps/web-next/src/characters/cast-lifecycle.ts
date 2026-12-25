@@ -1,7 +1,7 @@
 import type { CampaignCastApi } from "@infinite-quest/client-web";
 import type { CastDetail, CastMergePreview, CastPromotionPreview, CastMergeRequest, CastPromote } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
-import { castComparisonFieldLabel } from "@infinite-quest/client-core";
+import { castComparisonFieldLabel, PROMOTION_REFUSALS, promotionRefusalText } from "@infinite-quest/client-core";
 import { createButton, createCheckbox, createField, createSelect, hideLabel, holdControls, type ButtonKind, type CheckControl } from "../ui/controls.js";
 
 type Action = "remove" | "restore" | "merge" | "unmerge" | "promote";
@@ -36,7 +36,7 @@ export function showLifecycle(action: Action, options: {
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
   dialog.onclose = () => { epoch++; dialog.remove(); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
   function screen(title: string) { heading.textContent = title; body.replaceChildren(); footer.replaceChildren(cancel); status.textContent = ""; }
-  function fail(error: unknown) { status.textContent = error instanceof Error ? error.message.replaceAll("_", " ") : "Request failed. Please try again."; }
+  function fail(error: unknown) { status.textContent = (action === "promote" ? promotionRefusalText(error) : null) ?? (error instanceof Error ? error.message.replaceAll("_", " ") : "Request failed. Please try again."); }
   async function write(run: () => Promise<{id: string; message: string}>, refresh: () => void) {
     if (saving) return;
     saving = true; const release = holdControls(dialog);
@@ -225,15 +225,16 @@ export function showLifecycle(action: Action, options: {
     const rows = p.destinations.map(d => {
       const group = el("fieldset"), check = createCheckbox(document, fieldName(d.path)), selectable = d.candidates.filter(c => !c.unselectableReason);
       const select = createSelect(document, "Source for " + fieldName(d.path), [...(selectable.length > 1 ? [{ value: "", label: "Choose one source" }] : []),
-        ...d.candidates.map(c => ({ value: c.sourcePath, label: promotionSource(c.sourcePath) + " · " + display(c.value) + (c.unselectableReason ? " (contains game mechanics, cannot be copied)" : ""), disabled: Boolean(c.unselectableReason) }))],
+        ...d.candidates.map(c => ({ value: c.sourcePath, label: promotionSource(c.sourcePath) + " · " + display(c.value) + (c.unselectableReason ? ` (${PROMOTION_REFUSALS[c.unselectableReason].source})` : ""), disabled: Boolean(c.unselectableReason) }))],
         selectable.length > 1 ? "" : selectable[0]?.sourcePath ?? d.candidates[0]?.sourcePath ?? "");
       group.append(check, hideLabel(select)); body.append(group);
-      if (!selectable.length) { check.disabled = true; select.disabled = true; group.append(el("small","This text contains game mechanics, so it cannot be copied to the world.")); }
+      if (!selectable.length) { check.disabled = true; select.disabled = true; group.append(el("small",PROMOTION_REFUSALS[d.candidates[0]?.unselectableReason ?? "mechanics_language"].field)); }
       return { d, check, select, blocked: !selectable.length };
     });
     function defaults() { for (const row of rows) { const required = !mode.value && row.d.requiredOnAdd; row.check.checked = !row.blocked && (required || row.d.tickedByDefault && !(mode.value && row.d.path === "name")); row.check.disabled = required || row.blocked; } }
     mode.addEventListener("change", defaults); defaults();
     footer.prepend(button("Confirm draft change", () => {
+      if (!mode.value && rows.some(row => row.blocked && row.d.requiredOnAdd)) { status.textContent = "A new world character needs a name, and this name cannot be copied. Rename the character first."; return; }
       const selections = [];
       for (const row of rows.filter(row => row.check.checked)) {
         if (!row.select.value) { status.textContent = "Choose one source for " + fieldName(row.d.path) + "."; row.select.focus(); return; }

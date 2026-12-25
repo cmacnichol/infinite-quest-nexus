@@ -1,7 +1,7 @@
 import type { CampaignCastApi } from "@infinite-quest/client-web";
 import type { CastDetail, CastMergePreview, CastPromotionPreview, CastMergeRequest, CastPromote } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
-import { castComparisonFieldLabel } from "@infinite-quest/client-core";
+import { castComparisonFieldLabel, PROMOTION_REFUSALS, promotionRefusalText } from "@infinite-quest/client-core";
 
 type Action = "remove" | "restore" | "merge" | "unmerge" | "promote";
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -35,7 +35,7 @@ export function showLifecycle(action: Action, options: {
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
   dialog.onclose = () => { epoch++; dialog.remove(); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
   function screen(title: string) { heading.textContent = title; body.replaceChildren(); footer.replaceChildren(cancel); status.textContent = ""; }
-  function fail(error: unknown) { status.textContent = error instanceof Error ? error.message.replaceAll("_", " ") : "Request failed. Please try again."; }
+  function fail(error: unknown) { status.textContent = (action === "promote" ? promotionRefusalText(error) : null) ?? (error instanceof Error ? error.message.replaceAll("_", " ") : "Request failed. Please try again."); }
   async function write(run: () => Promise<{id: string; message: string}>, refresh: () => void) {
     if (saving) return;
     saving = true; const disabled = [...dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button,input,select")].filter(control => !control.disabled);
@@ -241,15 +241,16 @@ export function showLifecycle(action: Action, options: {
       const selectable = d.candidates.filter(c => !c.unselectableReason);
       if (selectable.length > 1) select.append(new Option("Choose one source",""));
       for (const c of d.candidates) {
-        const option = new Option(promotionSource(c.sourcePath) + " · " + display(c.value) + (c.unselectableReason ? " (contains game mechanics, cannot be copied)" : ""),c.sourcePath);
+        const option = new Option(promotionSource(c.sourcePath) + " · " + display(c.value) + (c.unselectableReason ? ` (${PROMOTION_REFUSALS[c.unselectableReason].source})` : ""),c.sourcePath);
         option.disabled = Boolean(c.unselectableReason); select.append(option);
       }
-      if (!selectable.length) { check.disabled = true; select.disabled = true; group.append(el("small","This text contains game mechanics, so it cannot be copied to the world.")); }
+      if (!selectable.length) { check.disabled = true; select.disabled = true; group.append(el("small",PROMOTION_REFUSALS[d.candidates[0]?.unselectableReason ?? "mechanics_language"].field)); }
       return { d, check, select, blocked: !selectable.length };
     });
     function defaults() { for (const row of rows) { const required = !mode.value && row.d.requiredOnAdd; row.check.checked = !row.blocked && (required || row.d.tickedByDefault && !(mode.value && row.d.path === "name")); row.check.disabled = required || row.blocked; } }
     mode.onchange = defaults; defaults();
     footer.prepend(button("Confirm draft change", () => {
+      if (!mode.value && rows.some(row => row.blocked && row.d.requiredOnAdd)) { status.textContent = "A new world character needs a name, and this name cannot be copied. Rename the character first."; return; }
       const selections = [];
       for (const row of rows.filter(row => row.check.checked)) {
         if (!row.select.value) { status.textContent = "Choose one source for " + fieldName(row.d.path) + "."; row.select.focus(); return; }
