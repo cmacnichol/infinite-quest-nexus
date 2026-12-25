@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on 23 December 2026. Extended on 24 December 2026 with the rules for gender, lasting features and "you".
+Accepted on 23 December 2026. Extended on 24 December 2026 with the rules for gender, lasting features and "you", and on 25 December 2026 with the order of the texts about clothing.
 
 ## Context
 
@@ -27,6 +27,8 @@ A story often calls people by one part of their name. "Marian" counts for Marian
 - **"You" and "I" are the leader.** A story calls the character who leads the turn "you" or "I" and hardly ever by name. The cast list says so. When the answer still has "you", "I" or "my" outside of speech, Nexus writes the leader's look there.
 - An answer without a list and without ids gets the leader and the people that it names.
 
+**The latest text about clothing decides.** The order is the passage, the passage before it, the scene of the previous turn, the recorded current clothing and condition, and the usual clothing last. Before, only the passage itself could replace a recorded garment, so a coat that somebody had just hung up came back. The text model does not always keep two people apart: when a second person changes clothes, the character who leads the turn can get the same garment. A sentence in the instruction did not solve that. It needs clothing that is tracked for each person.
+
 **The answer has its own format.** `illustration-prompt-refinement-v2` adds `characters` to `image_prompt`. Version 1 stays the default for every other reader. A job names version 2 only when its instruction asks for `"characters"`, so an instruction that a user wrote earlier keeps version 1. A direct model that has verified only version 1 also keeps it. A preset is trusted for both.
 
 **Without a text model** the passage is sent, shortened to about 1,500 characters. One line follows for the leader and for each person whom that part names.
@@ -39,6 +41,7 @@ This decision replaces the paragraph about campaign illustration sets in [ADR 00
 
 ## Consequences
 
+- No check of age and clothing covers the pictures of a passage yet. On 25 December 2026 we decided to build it last, because it would complicate the tests of the other work on clothing. It has to be there before the order of the texts about clothing is released or goes to production ([issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477)).
 - The stored ids and the list of visible people show whose portrait can go with a request. [ADR 0058](./0058-illustration-reference-photos.md) uses them for that.
 - A branch copies the finished prompt with an empty list, because character ids belong to the source campaign. Archives leave the list out. A picture made again after an import gets the leader's reference added to its prompt.
 - A player can have the description of one picture written again (`POST /api/v1/illustration-segments/:segmentId/description`). It reads the people, the instructions and the art style of that moment, not the stored ones. The answer goes back to the player as text and nothing is stored: the segment keeps its cast list, and no prompt job is created. The picture request that follows then says `describesPeople`, so that no saved leader's reference is added to a text that already has the looks. It also says `describedPeople`: the character ids of those the text shows, with its words for each. Their portraits are chosen from this list, because the cast list of the segment still has the people and words of the first description. Names come from the campaign, and an id that is not one of its characters is ignored. The image job keeps both in its request metadata, and they are sent again when the player changes the same picture another time.

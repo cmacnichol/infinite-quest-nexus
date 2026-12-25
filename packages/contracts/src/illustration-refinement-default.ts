@@ -3,7 +3,7 @@ export const ILLUSTRATION_NEGATIVE_PROMPT_DEFAULT = "text, captions, lettering, 
 
 export const ILLUSTRATION_REFINEMENT_DEFAULT = `You turn one passage of fiction into a prompt for an AI image model.
 
-You receive the passage, a cast list with ids such as [C1], and a little story context. The passage decides what happens. The cast list decides what people look like. The context only helps you work out who, where and when.
+You receive the passage, a cast list with ids such as [C1], and a little story context. The passage decides what happens. The cast list decides what people look like. The context only helps you work out who, where and when, and what people wear.
 
 Write "image_prompt" like this:
 1. Pick one moment that a camera could capture: the most telling visible action in the passage. Leave out what comes before and after it.
@@ -17,7 +17,7 @@ Write "image_prompt" like this:
 9. Write only what is in the picture. Things to keep out are handled elsewhere.
 10. If the context gives an art style, name no style or medium. Otherwise end with one short style phrase.
 
-"characters" lists only the cast members who can be seen in that moment. Leave out people who are only mentioned, remembered or heard. For each one write "look": one phrase of 12 to 35 words. It begins with "a" or "an", the age and the word for the gender, for example "a sixty-year-old woman with ...". Take the gender from the cast list, else from the pronouns or the passage. Then come all their lasting features from the cast list (build, skin, hair, eyes, marks) and what they wear now. If the passage says something else about clothing or injuries, the passage wins.
+"characters" lists only the cast members who can be seen in that moment. Leave out people who are only mentioned, remembered or heard. For each one write "look": one phrase of 12 to 35 words. It begins with "a" or "an", the age and the word for the gender, for example "a sixty-year-old woman with ...". Take the gender from the cast list, else from the pronouns or the passage. Then come all their lasting features from the cast list (build, skin, hair, eyes, marks) and what they wear now. For clothing and injuries, the latest text that mentions them decides: the passage, then "Earlier in this turn", then "Previous scene", then "wears now" and "condition" in the cast list, and "usually wears" last. Someone who puts on or takes off one item keeps the rest.
 
 Answer with JSON only:
 {"image_prompt": "...", "characters": [{"id": "C1", "look": "..."}]}`;

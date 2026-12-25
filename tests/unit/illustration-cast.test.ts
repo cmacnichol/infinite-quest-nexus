@@ -15,6 +15,7 @@ import {
   resolveIllustrationScene,
   selectIllustrationCast
 } from "../../packages/domain/src/illustration-cast.js";
+import { buildBriefIllustrationStoryContext } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 
 const profile = (value: Record<string, unknown>) => characterProfileSchema.parse(value);
 
@@ -324,6 +325,18 @@ describe("a stored cast", () => {
     const cast: IllustrationCast = selectIllustrationCast(people, passage, "");
     expect(readIllustrationCast(JSON.parse(JSON.stringify(cast)))).toEqual(cast);
     for (const value of [null, undefined, {}, { ...cast, version: 2 }, { version: 1, members: [{ id: "C9" }], visible: null }]) expect(readIllustrationCast(value)).toBeNull();
+  });
+
+  it("orders the texts about clothing by the headings that the text model reads", () => {
+    const instruction = PROMPT_TEMPLATE_CATALOG.illustration_refinement.defaultContent;
+    const context = buildBriefIllustrationStoryContext({ campaignTitle: "", worldContent: {}, characterSnapshot: null, previousNarration: "You hang up the coat.", precedingExcerpt: "You put on a hat." });
+    const now = illustrationCastPerson(character("Ilse", { profile: { "state.clothing": "an apron", "state.condition": "a cut hand" } }), null, false).look;
+    const usual = illustrationStartingPerson(maraProfile, null, null, null, true).look;
+    const sources = [[context, "Earlier in this turn"], [context, "Previous scene"], [now, "wears now"], [now, "condition"], [usual, "usually wears"]] as const;
+    for (const [text, heading] of sources) expect(text).toContain(`${heading}: `);
+    const positions = sources.map(([, heading]) => instruction.indexOf(`"${heading}"`));
+    expect(positions.every((position) => position > 0)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 
   it("asks for visible people only with an instruction that names the list", () => {
