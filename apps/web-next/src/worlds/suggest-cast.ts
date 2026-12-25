@@ -52,7 +52,8 @@ export function openCastSuggestions(document: Document, ports: CastSuggestionPor
 
   function drawCost(): void {
     const characters = rows.length ? rows.filter((row) => row.selected && !row.character).length : amountIsRight() ? amount() : 8;
-    cost.textContent = `One request for the ideas and one for each character: ${characters + (rows.length ? 0 : 1)} now, and up to four times as many if answers need repair.`;
+    const requests = rows.length ? `One request for each selected character: ${characters} in total.` : `One request for the ideas, then one for each character: ${characters + 1} in total.`;
+    cost.textContent = characters ? `${requests} Repairs and retries can raise that to four for each, or eight when the story model takes over from the Auxiliary model.` : "";
   }
 
   function drawFooter(): void {

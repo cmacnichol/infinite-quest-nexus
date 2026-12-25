@@ -3344,10 +3344,10 @@ function openWorldCastSuggestions() {
   openCastSuggestions({
     content: worldContentFromForm,
     provider: () => Boolean(configuredDefaultTextProvider()),
-    suggest: (content, count, direction) => characterApi.worlds.suggestCastPreview({ content, count, ...(direction ? { direction } : {}) }),
-    expand: (content, { name, role, concept }) => characterApi.worlds.generateCharacterPreview({
+    suggest: (content, count, direction, signal) => characterApi.worlds.suggestCastPreview({ content, count, ...(direction ? { direction } : {}) }, signal),
+    expand: (content, { name, role, concept }, signal) => characterApi.worlds.generateCharacterPreview({
       content, prompt: concept, seed: { name, role, concept }, campaignUse: "supporting"
-    }),
+    }, signal),
     edit: (character, apply) => openWorldCharacterEditor(null, { suggestion: character, apply }),
     add: characters => {
       updateWorldAuthorCharacters([...playableCharactersFromContent(worldAuthorWorkingContent), ...characters]);

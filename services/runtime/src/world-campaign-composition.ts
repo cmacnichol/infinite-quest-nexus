@@ -108,13 +108,14 @@ export function createProviderWorldGenerationCollaborator(
       providers,
       providerDependencies
     ),
-    suggestCastPreview: (scope, request) => suggestCastPreviewForOwner(scope.ownerUserId, request, providers),
-    generatePlayableCharacterPreview: (scope, request) => generatePlayableCharacterPreviewForOwner(
+    suggestCastPreview: (scope, request, signal?: AbortSignal) => suggestCastPreviewForOwner(scope.ownerUserId, request, providers, signal),
+    generatePlayableCharacterPreview: (scope, request, signal?: AbortSignal) => generatePlayableCharacterPreviewForOwner(
       pool,
       scope.ownerUserId,
       request,
       providers,
       providerDependencies,
+      signal,
     ),
     generatePlayableCharacter: (scope, request) => generatePlayableCharacterForOwner(
       pool,

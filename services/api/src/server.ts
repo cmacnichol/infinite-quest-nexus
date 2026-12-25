@@ -1361,20 +1361,28 @@ export async function buildServer({
     return progress || { status: "unknown", phase: "unknown", progressPercent: 0, message: "" };
   });
 
-  app.post("/api/v1/worlds/playable-characters/suggest-cast-preview", async (request) => {
-    const ownerScope = await resolveWorldCampaignOwnerScope();
-    return parseResponseProjection(castSuggestionPreviewResponseSchema, await worldCampaignAdapter.run(() => worldCampaignAdapter.application.suggestCastPreview(ownerScope, castSuggestionPreviewRequestSchema.parse(request.body))));
+  // Only the answer to the request carries a preview, so the model stops when the page no longer waits for it.
+  app.post("/api/v1/worlds/playable-characters/suggest-cast-preview", async (request, reply) => {
+    const cancellation = providerRequestSignal(request, reply);
+    try {
+      const ownerScope = await resolveWorldCampaignOwnerScope();
+      return parseResponseProjection(castSuggestionPreviewResponseSchema, await worldCampaignAdapter.run(() => worldCampaignAdapter.application.suggestCastPreview(ownerScope, castSuggestionPreviewRequestSchema.parse(request.body), cancellation.signal)));
+    } finally { cancellation.dispose(); }
   });
 
-  app.post("/api/v1/worlds/playable-characters/generate-preview", async (request) => {
-    const ownerScope = await resolveWorldCampaignOwnerScope();
-    return parseResponseProjection(
-      playableCharacterGenerationPreviewResponseSchema,
-      await worldCampaignAdapter.run(() => worldCampaignAdapter.application.generatePlayableCharacterPreview(
-        ownerScope,
-        playableCharacterGenerationPreviewRequestSchema.parse(request.body)
-      ))
-    );
+  app.post("/api/v1/worlds/playable-characters/generate-preview", async (request, reply) => {
+    const cancellation = providerRequestSignal(request, reply);
+    try {
+      const ownerScope = await resolveWorldCampaignOwnerScope();
+      return parseResponseProjection(
+        playableCharacterGenerationPreviewResponseSchema,
+        await worldCampaignAdapter.run(() => worldCampaignAdapter.application.generatePlayableCharacterPreview(
+          ownerScope,
+          playableCharacterGenerationPreviewRequestSchema.parse(request.body),
+          cancellation.signal
+        ))
+      );
+    } finally { cancellation.dispose(); }
   });
 
   app.get<{ Params: { worldId: string } }>("/api/v1/worlds/:worldId", async (request) => (

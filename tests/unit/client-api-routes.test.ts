@@ -1657,6 +1657,36 @@ describe("client API route contracts without PostgreSQL", () => {
     } finally { await app.close(); }
   });
 
+  it.each([
+    ["suggestCastPreview", "suggest-cast-preview", { count: 3 }],
+    ["generatePlayableCharacterPreview", "generate-preview", { prompt: "Expand" }]
+  ] as const)("cancels %s when the page stops waiting, and not when it gets its answer", async (method, path, fields) => {
+    const signals: AbortSignal[] = [];
+    let answer: (value: never) => void = () => {};
+    const app = await buildServer(serverOptions({ config: config(storageRoot), pool: mockPool(), worldCampaign: testWorldCampaignApplication({
+      [method]: (_scope: unknown, _request: unknown, signal: AbortSignal) => { signals.push(signal); return new Promise((resolve) => { answer = resolve; }); }
+    }) }));
+    try {
+      const address = await app.listen({ host: "127.0.0.1", port: 0 }), page = new AbortController();
+      const ask = (signal?: AbortSignal) => fetch(`${address}/api/v1/worlds/playable-characters/${path}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: WORLD_CONTENT, ...fields }), ...(signal ? { signal } : {})
+      });
+      const closed = ask(page.signal).catch(() => "closed");
+      await vi.waitFor(() => expect(signals).toHaveLength(1));
+      expect(signals[0]!.aborted).toBe(false);
+      page.abort();
+      expect(await closed).toBe("closed");
+      await vi.waitFor(() => expect(signals[0]!.aborted).toBe(true));
+      answer({} as never);
+
+      const answered = ask();
+      await vi.waitFor(() => expect(signals).toHaveLength(2));
+      answer((method === "suggestCastPreview" ? { seeds: [] } : { character: { id: "one", name: "Mara", characterText: "", rpgStats: [], defaultTriggers: [], source: {} } }) as never);
+      expect((await answered).status).toBe(200);
+      expect(signals[1]!.aborted).toBe(false);
+    } finally { await app.close(); }
+  });
+
   it("binds character preview generation to the server owner and forwards only the parsed progress key", async () => {
     const calls: Array<{ scope: Record<string, string>; request: Record<string, unknown> }> = [];
     const app = await buildServer(serverOptions({
