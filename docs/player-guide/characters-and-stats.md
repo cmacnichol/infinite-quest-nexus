@@ -169,7 +169,7 @@ Each character can have a photo. It helps you recognize them on their card, on t
 
 - **Upload photo** takes a PNG, JPEG or WebP picture of up to 10 MB. Hidden information in the file, such as where it was taken, is removed.
 - **Choose from library** uses a picture that is already in your image library.
-- **Generate** asks your image provider for a portrait from the character's appearance. Without an appearance, the picture is a guess, and the game asks you first. You can go on playing while it is made.
+- **Generate** asks your image provider for a portrait from the character's appearance. If no clothes are recorded, it asks for a plain shirt that fits the world, except for animals and machines. For an adult whose description or current clothing mentions swimwear or no shirt, it asks for swimwear instead. Without an appearance, the picture is a guess, and the game asks you first. You can go on playing while it is made.
 - **Remove photo** shows the initials again.
 
 **Earlier photos** keeps the ones you replaced or removed. Choose one to bring it back. Going back to an earlier turn does not change a photo.
