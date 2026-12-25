@@ -142,8 +142,9 @@ export function splitCastDiscoveryChunk(chunk: CastDiscoverySource, usedParagrap
 }
 
 type CastPersistedObservation = CastPersistedCandidate["observations"][number];
-/** `review` holds facts only a person can decide. Under `sentence_v2` every other unproven fact is dropped, and the rest of the candidate stands. */
-type ValidatedCandidate = CastPersistedCandidate & { resolvedOrigin: CastOrigin; identityBasis: CastIdentityBasis; review: { observation: CastPersistedObservation; reason: string }[] };
+/** `review` holds facts only a person can decide. Under `sentence_v2` every other unproven fact is in `dropped`, and the rest of the candidate stands. */
+type JudgedFact = { observation: CastPersistedObservation; reason: string };
+type ValidatedCandidate = CastPersistedCandidate & { resolvedOrigin: CastOrigin; identityBasis: CastIdentityBasis; review: JudgedFact[]; dropped: JudgedFact[] };
 export type CastDiscoveryValidation = {
   accepted: ValidatedCandidate[];
   rejected: { localKey: string; code: string }[];
@@ -528,7 +529,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       return invalid;
     };
     let observations = candidate.observations;
-    const review: ValidatedCandidate["review"] = [];
+    const review: JudgedFact[] = [], dropped: JudgedFact[] = [];
     if (sentenceFacts) {
       const person = known.get(candidate.existingCharacterId ?? "");
       const subject: FactSubject = { characterId: person?.id ?? "", pronouns: castFactPronouns(person?.profile["identity.pronouns"]),
@@ -545,11 +546,16 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       let status = input.currentStatuses?.get(subject.characterId) as CastStatus | undefined;
       observations = candidate.observations.filter((observation) => {
         // A speaker's claim about an ordinary field keeps the old attribution rules. It never counts as a fact.
-        if (observation.mode === "claim" && observation.field !== "state.status") return strictProblem(observation) === null;
+        if (observation.mode === "claim" && observation.field !== "state.status") {
+          const problem = strictProblem(observation);
+          if (problem) dropped.push({ observation, reason: problem });
+          return problem === null;
+        }
         const decision = decideFactV2({ paragraph: paragraphs.get(observation.paragraphId)!, quote: observation.quote, field: observation.field, value: observation.value,
           mode: observation.speakerCharacterId ? "claim" : observation.mode, subject, others, pointOfViewCharacterId: input.pointOfViewCharacterId ?? null,
           currentStatus: status });
         if (decision.kind === "review") review.push({ observation, reason: decision.reason });
+        else if (decision.kind === "drop") dropped.push({ observation, reason: decision.reason });
         // A death in this output binds the facts after it, exactly as a recorded one does.
         if (decision.kind === "publish" && observation.field === "state.status" && observation.value === "dead") status = "dead";
         return decision.kind === "publish";
@@ -564,7 +570,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const identityBasis: CastIdentityBasis = explicitIdentity ? "user_confirmed" : candidate.existingCharacterId
       ? secondPersonIdentity || campaignCorroborated && !confident ? "corroborated" : "unique_name"
       : world && input.worldVersionId ? worldCorroborated && !confident ? "corroborated" : "unique_world_name" : "new_identity";
-    result.accepted.push({ ...candidate, observations, review, identityBasis, resolvedOrigin: candidate.existingCharacterId ? known.get(candidate.existingCharacterId)!.origin
+    result.accepted.push({ ...candidate, observations, review, dropped, identityBasis, resolvedOrigin: candidate.existingCharacterId ? known.get(candidate.existingCharacterId)!.origin
       : world && input.worldVersionId ? { kind: "world", worldVersionId: input.worldVersionId, entityId: world.entityId } : { kind: "discovered" } });
   }
   return result;

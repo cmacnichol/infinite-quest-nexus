@@ -61,6 +61,8 @@ You can change these settings while a story turn is being written, because they 
 
 Tracking progress and review progress are separate. When some turns are not tracked, the top of the Characters list says which ones. Choose **Retry character tracking** or **Open tracking recovery** if the list offers it. Open **Tracking and tools** for the reason. Opening it or reviewing a character does not call the text provider.
 
+The same place shows how many facts tracking found in the latest 20 turns, how many it recorded, how many wait for your review and how many it did not use. Changes of clothes have their own line. A fact is not used when the story does not state it clearly enough.
+
 ### Earlier story
 
 If a campaign has turns that were never read for characters, such as an imported story, the game reads them by itself while you play. This happens in campaigns that you opened or played in the last week and that track characters. In the new web app, the top of the Characters list says how far it is, and **Tracking and tools** says it too:

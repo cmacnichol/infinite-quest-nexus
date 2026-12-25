@@ -90,6 +90,19 @@ integration("discovery under the sentence fact rules", () => {
     expect(await next.review()).toEqual([]);
   });
 
+  it("counts what became of each proposed fact, and shows the latest turns in the status", async () => {
+    const f = await story("Mara puts on a grey cloak. Mara might leave.", "Mara changes into a raincoat. \"Mara is dead,\" said Tom.");
+    expect((await f.repo.discoveryStatus!(f.scope)).recentFacts).toBeUndefined();
+    const facts = async (jobId: string) => (await pool.query("SELECT validation_summary->'facts' AS facts FROM campaign_cast_discovery_receipts WHERE job_id=$1", [jobId])).rows[0].facts;
+    const first = await f.run(1, { Mara: [["state.clothing", "grey cloak"]] });
+    expect(await facts(first.jobId)).toEqual({ "state.clothing": { proposed: 1, recorded: 1, held: {}, dropped: {} } });
+    const second = await f.run(2, { Mara: [["state.clothing", "raincoat"], ["state.status", "dead", "\"Mara is dead,\" said Tom.", "claim"]] });
+    expect(await facts(second.jobId)).toEqual({ "state.clothing": { proposed: 1, recorded: 0, held: {}, dropped: { unsupported_field: 1 } },
+      "state.status": { proposed: 1, recorded: 0, held: { status_claim: 1 }, dropped: {} } });
+    expect((await f.repo.discoveryStatus!(f.scope)).recentFacts).toEqual({ fromTurn: 1, throughTurn: 2,
+      all: { proposed: 3, recorded: 1, held: 1, dropped: 1 }, clothing: { proposed: 2, recorded: 1, held: 0, dropped: 1 } });
+  });
+
   it("updates the status of a world character without review, and a rewind removes it", async () => {
     const f = await story("Mara waits for Tom.", "Tom died at dawn. Mara wept.");
     await f.run(1, { Tom: [] });
