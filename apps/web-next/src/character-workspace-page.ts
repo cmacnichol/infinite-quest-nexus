@@ -25,6 +25,7 @@ import { authoringFailureText, stoppedJobText, stoppedStages } from "./authoring
 import { keepFocus } from "./characters/keep-focus.js";
 import {
   applyGeneratedCharacter,
+  changedCharacterStages,
   characterHandoffCandidate,
   characterReview,
   createCharacterWorkspaceState,
@@ -184,15 +185,18 @@ export function mountCharacterWorkspacePage(
     if (activeSession.mode === "edit" && parsed.data.id === activeSession.candidate?.id) return [];
     return [parsed.data];
   });
+  const imported = activeSession.candidate !== null && isImportedWorldCharacter(activeSession.candidate);
+  const openedMethod = candidateMethod(activeSession);
   let state = createCharacterWorkspaceState({
     roster,
     candidate: activeSession.candidate ?? undefined,
     mode: activeSession.mode,
-    method: candidateMethod(activeSession) ?? activeSession.method ?? "ai",
+    method: openedMethod === "import" ? openedMethod : activeSession.method ?? openedMethod ?? "ai",
     ...(activeSession.preset ? { preset: activeSession.preset } : {})
   });
-  const imported = activeSession.candidate !== null && isImportedWorldCharacter(activeSession.candidate);
-  const openedCandidate = JSON.stringify(state.candidate);
+  const opened = state.candidate;
+  const keepLabel = activeSession.mode === "edit" ? "Keep changes" : "Add to world draft";
+  const forNewWorld = activeSession.origin === "world-creation";
   let prompt = "", generationNote = "", generating = false;
   // A second request while a saved proposal is running would pay for another character.
   const canGenerate = () => !generating && (state.method === "import" || Boolean(prompt.trim()));
@@ -317,7 +321,7 @@ export function mountCharacterWorkspacePage(
     renderGenerationNote();
     const snapshot = durableSession.state(), reason = stoppedJobText(snapshot.job);
     failedCommand = stillFailed(failedCommand, snapshot);
-    durableStatus(failedCommand ? failedCommand.message : snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")} · ${snapshot.saveState}${reason ? `. ${reason}` : ""}`);
+    durableStatus(failedCommand ? failedCommand.message : snapshot.unavailable ? "This proposal is unavailable or expired. Your local character is preserved." : snapshot.saveState === "conflict" ? "This proposal changed in another tab. Compare or reload server review." : `Proposal ${snapshot.jobId}: ${snapshot.job.status.replaceAll("_", " ")}${snapshot.saveState === "error" ? " · your last changes could not be stored with it" : ""}.${reason ? ` ${reason}` : ""}${snapshot.job.status === "awaiting_review" ? " Its character is not in the world draft yet." : ""}`);
     const commands: AuthoringCommand[] = [];
     function command(action: string, label: string, stageId?: string): void {
       commands.push({ action, label, disabled: snapshot.commandPending, ...(stageId ? { stageId } : {}) });
@@ -334,7 +338,7 @@ export function mountCharacterWorkspacePage(
     showAuthoringCommands(required<HTMLElement>(resumePanel, "[data-character-job-controls]"), commands);
     restoreFocus();
     // Nothing the author wrote is lost, so the finished character opens by itself. Otherwise the Review step would
-    // go on to show, and Update world draft would save, the character from before.
+    // go on to show, and the world draft would get, the character from before.
     if (!candidateEdited && !snapshot.pendingGeneratedResult && snapshot.saveState !== "conflict" && waitingCharacter() === "ready") reviewDurable();
     renderWaitingNote();
   }
@@ -404,6 +408,8 @@ export function mountCharacterWorkspacePage(
     dirty = false;
     pageView.removeEventListener("beforeunload", beforeUnload);
   }
+  /** The parent's unsaved changes go back with the author, so a link to the parent asks only about changes made here. */
+  function returnUnchanged(): void { if (!dirty) clearDirty(); }
 
   function stopGeneration(): void {
     generationSequence += 1;
@@ -419,8 +425,37 @@ export function mountCharacterWorkspacePage(
     for (const [index, stage] of STAGES.entries()) {
       const item = stageButtons[index]!;
       item.hidden = stage === "mechanics" && state.candidate.campaignUse === "supporting";
-      showStageState(item, stage === state.stage ? "current" : index < state.furthestStageIndex ? "completed" : index > state.furthestStageIndex ? "upcoming" : "revisitable");
+      // No step is shown as completed: a tick reads as "saved", and nothing is saved here.
+      showStageState(item, stage === state.stage ? "current" : index > state.furthestStageIndex ? "upcoming" : "revisitable");
     }
+    renderSaveState();
+  }
+
+  function hasChanges(): boolean { return !sameJson(state.candidate, opened); }
+
+  /** Marks the steps with changes and says in every step how the changes are saved. The controls stay, and so does the focus. */
+  function renderSaveState(): void {
+    const changed = changedCharacterStages(opened, state.candidate);
+    for (const [index, stage] of STAGES.entries()) {
+      const item = stageButtons[index]!, mark = item.querySelector("[data-stage-unsaved]");
+      if (!changed.includes(stage)) { mark?.remove(); continue; }
+      if (mark) continue;
+      const added = document.createElement("span");
+      added.className = "character-stage-unsaved";
+      added.dataset.stageUnsaved = "";
+      added.setAttribute("slot", "end");
+      added.textContent = "Not saved";
+      item.append(added);
+    }
+    const unsaved = hasChanges(), line = canvas.querySelector<HTMLElement>("[data-character-save-state]"), text = unsaved ? unsavedText() : "No changes yet";
+    // The same text is not written again: it would be read aloud at every key.
+    if (line && line.textContent !== text) { line.textContent = text; line.classList.toggle("character-unsaved-text", unsaved); }
+    const keep = canvas.querySelector<HTMLElement>('.stage-actions [data-action="accept-character"]');
+    if (keep) keep.hidden = !unsaved && state.stage !== "review";
+  }
+
+  function unsavedText(): string {
+    return `Not saved yet. ${activeSession.mode === "edit" ? "Keep changes" : "Add it to the world draft"}, then ${forNewWorld ? "create the world" : "save the world draft"}.`;
   }
 
   function fieldChanged(path: string[], value: unknown): void {
@@ -431,6 +466,7 @@ export function mountCharacterWorkspacePage(
     durableSession?.edit(state.candidate);
     candidateDirty = true;
     markDirty();
+    renderSaveState();
   }
 
   function bindCandidateInputs(): void {
@@ -446,25 +482,36 @@ export function mountCharacterWorkspacePage(
     const progress = document.createElement("p");
     const visibleStages = state.candidate.campaignUse === "supporting" ? STAGES.filter((stage) => stage !== "mechanics") : STAGES;
     progress.textContent = `${visibleStages.indexOf(state.stage) + 1} of ${visibleStages.length} · ${STAGE_LABELS[state.stage]}`;
-    ledger.append(progress);
-    const next = button(final ? "accept-character" : "continue-character", final ? (activeSession.mode === "edit" ? "Update world draft" : "Add to world draft") : "Continue", "primary");
+    const saveState = document.createElement("p");
+    saveState.dataset.characterSaveState = "";
+    saveState.setAttribute("role", "status");
+    const refusal = document.createElement("p");
+    refusal.className = "character-field-error";
+    refusal.dataset.characterAcceptanceStatus = "";
+    refusal.setAttribute("aria-live", "polite");
+    const where = document.createElement("div");
+    where.className = "character-stage-place";
+    where.append(progress, saveState, refusal);
+    ledger.append(where);
+    const keep = button("accept-character", keepLabel, final ? "primary" : "secondary");
     if (!final && state.stage !== "method" && state.stage !== "identity") {
       ledger.append(button("review-character", state.stage === "mechanics" && !state.candidate.rpgStats.length && !state.candidate.defaultTriggers.length ? "Skip mechanics and review" : "Review character"));
     }
-    ledger.append(button("back-character", "Back"), next);
+    if (state.stage !== "method") ledger.append(button("back-character", "Back"));
+    ledger.append(keep, ...(final ? [] : [button("continue-character", "Continue", "primary")]));
     return ledger;
   }
 
   function renderMethod(): void {
     const [title, introduction] = imported
-      ? ["Complete this imported character", "Generate every section from the imported data, describe your own changes, or return to Review."]
+      ? ["Complete this imported character", "Generate every section from the imported data, describe your own changes, or open any section to edit it yourself."]
       : activeSession.mode === "edit"
-        ? ["Regenerate with AI", "Describe changes and generate a replacement draft for review, or return to Review."]
+        ? ["Choose how to edit this character", "Describe changes and generate a replacement draft for review, or open any section to edit it yourself."]
         : ["Start with a character idea", "Describe your character and generate an editable draft, or choose Manual to write it yourself."];
     canvas.innerHTML = `<div class="character-stage character-method-stage"><header><h2>${title}</h2><p>${introduction}</p></header>
       <div data-method-choice></div>
       <section class="character-prompt-authoring" data-character-ai-prompt hidden><p data-character-import hidden>The imported text, statistics, and trackers are sent with this world's details. Imported facts, statistics, and trackers are kept, and the empty identity, story, and appearance fields are filled in. You review the result before it changes the world draft.</p><div data-character-generation-status role="status" aria-live="polite"></div><div class="character-generation-actions"></div></section>
-      <div data-character-manual hidden><p>Start with a name and one story detail. Appearance and mechanics are optional.</p></div></div>`;
+      <div data-character-manual hidden><p>${activeSession.mode === "edit" ? "Open the section that you want to change. Changed sections are marked until you keep them." : "Start with a name and one story detail. Appearance and mechanics are optional."}</p></div></div>`;
     const aiSection = required<HTMLElement>(canvas, "[data-character-ai-prompt]");
     const manual = required<HTMLElement>(canvas, "[data-character-manual]");
     const importNote = required<HTMLElement>(canvas, "[data-character-import]");
@@ -498,7 +545,7 @@ export function mountCharacterWorkspacePage(
       state = { ...state, method: chosen };
       markDirty();
       showMethod();
-      if (!canvas.querySelector(".stage-actions")) canvas.append(actions());
+      if (!canvas.querySelector(".stage-actions")) { canvas.append(actions()); renderSaveState(); }
     });
     required<HTMLElement>(canvas, "[data-method-choice]").append(method);
     showMethod();
@@ -667,7 +714,7 @@ export function mountCharacterWorkspacePage(
     const stage = document.createElement("div");
     stage.className = "character-stage character-review";
     stage.dataset.characterReview = "";
-    stage.innerHTML = "<header><h2>Review character</h2><p>Confirm the facts that will return to the world draft.</p></header>";
+    stage.innerHTML = "<header><h2>Review character</h2></header>";
     const facts = document.createElement("dl"); facts.dataset.characterReviewFacts = "";
     const values: Array<[label: string, value: string]> = [
       ["Name", state.candidate.name || "Not provided"],
@@ -692,9 +739,6 @@ export function mountCharacterWorkspacePage(
       row.textContent = `${STAGE_LABELS[item.stage]}: ${item.ready ? "ready" : `needs attention · ${item.issueCount} issue${item.issueCount === 1 ? "" : "s"}`}`;
       readiness.append(row);
     }
-    const unsaved = document.createElement("p");
-    unsaved.textContent = activeSession.origin === "world-creation" ? "This character is saved when you create the world."
-      : `${activeSession.mode === "edit" ? "Update" : "Add to"} world draft also saves the draft. If the draft has other unsaved changes, save them all on the world page.`;
     const errors = validateCharacterStage(state, "review").issues.filter(({ severity }) => severity === "error");
     let errorSummary: HTMLElement | null = null;
     if (errors.length > 0) {
@@ -716,15 +760,14 @@ export function mountCharacterWorkspacePage(
     const returnLink = document.createElement("a");
     returnLink.href = activeSession.parentRoute;
     returnLink.textContent = "Return without using this character";
-    const status = document.createElement("p");
-    status.dataset.characterAcceptanceStatus = "";
-    status.setAttribute("aria-live", "polite");
+    returnLink.addEventListener("click", returnUnchanged);
     const technical = document.createElement("details");
     const technicalLabel = document.createElement("summary"); technicalLabel.textContent = "Technical details";
     const identifier = document.createElement("p"); identifier.textContent = `Character ID: ${state.candidate.id}`;
     technical.append(technicalLabel, identifier, facts, readiness);
     const destination = document.createElement("p"); destination.className = "character-review-destination";
-    destination.textContent = `${provenance} draft for ${activeSession.worldContext.world.title || "Untitled world"}. Review the details below, then add it to your world draft.`;
+    destination.textContent = `${provenance} draft for ${activeSession.worldContext.world.title || "Untitled world"}. ${!hasChanges() ? "You have not changed this character yet."
+      : `This character is not saved yet. Check the details below, then press ${keepLabel}. ${forNewWorld ? "It is saved when you create the world." : "It then waits on the world page, where Save draft saves all your changes as one revision."}`}`;
     const waitingNote = document.createElement("div");
     waitingNote.className = "character-review-waiting";
     waitingNote.dataset.characterWaiting = "";
@@ -759,7 +802,7 @@ export function mountCharacterWorkspacePage(
       const source = document.createElement("details"); const label = document.createElement("summary"); label.textContent = "Retained guidance (source only)";
       const text = document.createElement("p"); text.textContent = state.candidate.characterText; source.append(label, text); stage.append(source);
     }
-    stage.append(technical, unsaved);
+    stage.append(technical);
     if (errorSummary) stage.append(errorSummary);
     if (review.warnings.length) {
       const warningList = document.createElement("ul");
@@ -771,7 +814,7 @@ export function mountCharacterWorkspacePage(
       }
       stage.append(warningList);
     }
-    stage.append(returnLink, status);
+    stage.append(returnLink);
     canvas.replaceChildren(stage, actions(true));
     renderWaitingNote();
   }
@@ -933,7 +976,7 @@ export function mountCharacterWorkspacePage(
         if (completionTimer !== null) clearTimeout(completionTimer);
         pollTimer = completionTimer = null;
         // Completing an import keeps its facts, so only what changed in this workspace needs the question.
-        if ((completeImport.completeImport ? JSON.stringify(state.candidate) !== openedCandidate : candidateDirty) && !await confirmReplacement()) {
+        if ((completeImport.completeImport ? hasChanges() : candidateDirty) && !await confirmReplacement()) {
           const status = canvas.querySelector<HTMLElement>("[data-character-generation-status]");
           if (status) status.textContent = "The generated character was not used. What you entered is unchanged.";
           return;
@@ -1023,6 +1066,8 @@ export function mountCharacterWorkspacePage(
     if (action === "generate-character") startGeneration();
     if (action === "cancel-character-generation") { stopGeneration(); render(); }
     if (action === "accept-character" && !completed) {
+      // Review says that this is not the generated character, so nobody keeps the older one by mistake.
+      if (state.stage !== "review" && waitingCharacter()) { state = { ...state, stage: "review", furthestStageIndex: STAGES.length - 1 }; render(); return; }
       const candidate = characterHandoffCandidate(state);
       const status = canvas.querySelector<HTMLElement>("[data-character-acceptance-status]");
       if (!candidate) {
@@ -1064,6 +1109,11 @@ export function mountCharacterWorkspacePage(
   }
 
   root.addEventListener("click", onRootClick);
+  // The parent's unsaved changes are only in this tab. The browser asks before it closes, also when nothing changed here.
+  if (!activeSession.parentSaved && !dependencies.recoveredSession) {
+    pageView.addEventListener("beforeunload", beforeUnload);
+    required<HTMLElement>(root, "[data-character-return]").addEventListener("click", returnUnchanged);
+  }
 
   render();
   if (dependencies.recoveredJob) beginDurable(dependencies.recoveredJob);

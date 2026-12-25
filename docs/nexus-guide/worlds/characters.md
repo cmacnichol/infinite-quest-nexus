@@ -47,10 +47,11 @@ Generation never persists the candidate automatically. Unsaved premise and canon
 An import keeps every fact from its file, but often puts them all in one or two fields. The character workspace in the web interface at `/app/` can build the complete character from them. You do not copy anything.
 
 1. Open the world, then **Characters**, and select the character.
-2. Select **Edit in character workspace**, then the **Method** step.
+2. Select **Edit in character workspace**. It opens on the **Method** step.
 3. Leave **Use imported data** selected and select **Generate complete character**.
-4. Wait. The finished character opens in the **Review** step by itself.
-5. Review the result and select **Update world draft**. This also saves the world draft.
+4. Wait. The finished character opens in the **Review** step by itself. Nothing is saved yet.
+5. Review the result and select **Keep changes**.
+6. Complete or edit more characters if you like. Then select **Save draft** on the world page.
 
 - Only characters that came from an import have this option.
 - The request uses the character as it was when you opened the workspace, together with the world's details.
@@ -66,14 +67,22 @@ If you typed something in the workspace while the character was written, your te
 
 ## Save a character in the web interface
 
-In the web interface at `/app/`, **Add to world draft** and **Update world draft** put the character into the world and save the draft. The world page then says so, for example "was updated in the world draft and saved", and the advice "Only a name so far" or "Needs expansion" goes away. There is no second step.
+In the web interface at `/app/`, a character is saved in two steps. You can edit several characters and save them together, so the draft goes up by one revision and not by one for each character.
 
-- If the draft had other unsaved changes, the character joins them. The page says so. Select **Save draft** to keep all of them.
+1. In the character workspace, select **Keep changes**, or **Add to world draft** for a new character. You can do this in any step. You do not have to go through all of them.
+2. On the world page, edit more characters, or select **Save draft** to save everything.
+
+Both pages show what is not saved:
+
+- In the workspace, each step that you or the AI changed is marked **Not saved**, and the bar at the bottom says so.
+- On the world page, each character that is not saved is marked **Not saved** in the lists. The bar at the bottom counts them, for example "Unsaved changes · 2 characters".
+
+Characters that are marked **Not saved** on the world page are only in this browser tab. The browser asks before you close the tab, on the world page and in the character workspace. Moving between the two keeps your changes.
+
 - If you changed the same character on the world page after you opened the workspace, nothing is replaced. Select **Use the reviewed character** to replace your version.
-- If the save cannot be confirmed, the page offers **Try again**.
+- A saved AI proposal stays available until you save the draft. If you lose the tab before that, open the workspace again and select **Show saved character proposals**.
+- A reference photo is saved by itself, and raises the revision.
 - In a new world, the character is saved when you create the world.
-
-In the world's **Characters** section, the profile is shown as text and the statistics and trackers as tables. A tracker has a **Starting value** and **When it changes**, the rule the story follows to update it. Everything else about a character is under **Advanced JSON**.
 
 ## World characters and campaign Characters
 

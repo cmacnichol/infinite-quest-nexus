@@ -1,5 +1,6 @@
 import { duplicateNameMessage, isThinWorldCharacter } from "@infinite-quest/client-core";
 import type { CharacterWorkspacePreset } from "./character-workspace-session.js";
+import { sameJson } from "./same-json.js";
 import {
   MAX_CHARACTER_MECHANICS_ITEMS,
   characterProfileSchema,
@@ -206,12 +207,29 @@ export function createCharacterWorkspaceState(options: CreateCharacterWorkspaceO
     : { ...emptyCandidate(createTrustedId(roster, options.idFactory ?? (() => crypto.randomUUID()))), ...(options.preset ?? {}) };
   if (candidate.profile === undefined) candidate.profile = characterProfileSchema.parse({});
   return {
-    stage: options.mode === "edit" ? "review" : "method",
+    stage: "method",
     furthestStageIndex: options.mode === "edit" ? CHARACTER_STAGES.length - 1 : 0,
     method: options.method ?? null,
     candidate,
     roster
   };
+}
+
+/** What the author fills in on each step. */
+function stageContent(candidate: PlayableCharacter): ReadonlyArray<readonly [stage: CharacterStage, content: unknown]> {
+  const { profile } = candidate;
+  return [
+    ["identity", [candidate.name, profile?.identity, candidate.campaignUse, candidate.startingCastDefault, candidate.alwaysInContext, candidate.pointOfViewEligible]],
+    ["story", [profile?.story, profile?.unclassifiedNotes, candidate.characterText]],
+    ["appearance", profile?.appearance],
+    ["mechanics", [candidate.rpgStats, candidate.defaultTriggers]]
+  ];
+}
+
+/** The steps whose content differs from the character that the workspace opened. */
+export function changedCharacterStages(opened: PlayableCharacter, candidate: PlayableCharacter): CharacterStage[] {
+  const before = new Map(stageContent(opened));
+  return stageContent(candidate).filter(([stage, content]) => !sameJson(before.get(stage) ?? null, content ?? null)).map(([stage]) => stage);
 }
 
 export function editCharacterCandidate(

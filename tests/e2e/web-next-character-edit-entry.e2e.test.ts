@@ -5,7 +5,7 @@ import { phoneNightly } from "../helpers/test-scope.js";
 import { tick } from "./helpers/controls.js";
 
 test.beforeEach(mockAuthoringSession);
-for (const width of [1280, 390]) test(`existing world character opens Review at ${width}px`, async ({ page }, info) => {
+for (const width of [1280, 390]) test(`existing world character opens Method and says in each section what is not saved at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -13,7 +13,12 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   const candidate = { id: "hero", name: "Ilyra", characterText: "", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} };
   await page.addInitScript((session) => sessionStorage.setItem("iqn:character-workspace:session:local", JSON.stringify(session)), { version: 1, key: "local", origin: "world-editor", mode: "edit", workflowId: "workflow-1", parentRoute: "/app/worlds/world-1?tab=characters", expectedWorldRevision: 4, parentDraft: draft, worldContext: draft, rosterSummaries: [], candidate, expiresAt: Date.now() + 60_000 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/characters/local`);
-  await expect(page.locator("[data-character-review]")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose how to edit this character" })).toBeVisible();
+  await expect(page.getByText("Describe changes and generate a replacement draft for review, or open any section to edit it yourself.")).toBeVisible();
+  const saveState = page.locator("[data-character-save-state]"), keep = page.getByRole("button", { name: "Keep changes", exact: true });
+  await expect(saveState).toHaveText("No changes yet");
+  await expect(keep).toBeHidden();
+  await page.locator('[data-character-stage="review"]').click();
   await expect(page.locator("[data-character-review]")).toContainText("story");
   await expect(page.locator("[data-character-stage][disabled]")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -43,7 +48,14 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   await expect(role).toHaveAttribute("placeholder", "e.g., Expedition leader and reluctant guide");
   await expect(page.getByText("Their current story function")).toBeVisible();
   await captureEvidence(page, { path: info.outputPath(`guidance-${width}.png`), fullPage: true });
+  await expect(keep).toBeHidden();
   await role.fill("Guide");
+  // The focus stays in the field while the section gets its mark and the bar its button.
+  await expect(role).toBeFocused();
+  await expect(keep).toBeVisible();
+  await expect(saveState).toHaveText("Not saved yet. Keep changes, then save the world draft.");
+  await expect(page.locator('[data-character-stage="story"]')).toContainText("Not saved");
+  await expect(page.locator("[data-stage-unsaved]")).toHaveCount(1);
   await page.locator('[data-character-stage="mechanics"]').click();
   await page.getByRole("button", { name: "Add statistic" }).focus();
   await page.keyboard.press("Enter");
@@ -74,9 +86,8 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureEvidence(page, { path: info.outputPath(`identity-${width}.png`) });
   await page.locator('[data-character-stage="method"]').click();
-  await expect(page.getByRole("heading", { name: "Regenerate with AI" })).toBeVisible();
   await expect(page.locator('[data-character-placement]')).toHaveCount(0);
-  await expect(page.getByText("Describe changes and generate a replacement draft for review, or return to Review.")).toBeVisible();
+  await expect(keep).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -86,6 +97,7 @@ for (const width of [1280, 390]) test(`a name-only character is accepted at ${wi
   const candidate = { id: "hero", name: "Ilyra", characterText: "", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} };
   await page.addInitScript((session) => sessionStorage.setItem("iqn:character-workspace:session:local", JSON.stringify(session)), { version: 1, key: "local", origin: "world-editor", mode: "edit", workflowId: "workflow-1", parentRoute: "/app/worlds/world-1?tab=characters", expectedWorldRevision: 4, parentDraft: draft, worldContext: draft, rosterSummaries: [], candidate, expiresAt: Date.now() + 60_000 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/characters/local`);
+  await page.locator('[data-character-stage="review"]').click();
   await expect(page.locator("[data-character-review]")).toContainText("Only a name so far");
   await page.locator('[data-action="accept-character"]').click();
   await expect(page).toHaveURL(/\/app\/worlds\/world-1/);

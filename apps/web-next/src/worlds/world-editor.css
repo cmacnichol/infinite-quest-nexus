@@ -52,7 +52,11 @@
 .collection-master summary[data-roster-heading] { min-height: var(--control-min-height); cursor: pointer; }
 .collection-master .roster-add { padding: 0 1rem 0.75rem; }
 .collection-master .roster-empty { padding: 0.75rem 1rem; color: var(--text-secondary); }
-:is(.world-roster-badge, .world-roster-flag) { padding: 0 0.4rem; border: 1px solid var(--rule-strong); color: var(--text-secondary); font-size: 0.8rem; }
+:is(.world-roster-badge, .world-roster-flag, .world-roster-unsaved, .character-stage-unsaved) { padding: 0 0.4rem; border: 1px solid var(--rule-strong); color: var(--text-secondary); font-size: 0.8rem; }
+/* What is on the page only, until it is saved. */
+:is(.world-roster-unsaved, .character-stage-unsaved) { border-color: var(--accent); color: var(--accent); }
+.character-stage-unsaved { white-space: nowrap; }
+.editor-section-index > wa-button::part(end) { margin-left: auto; padding-left: 0.6rem; }
 .world-roster-note { display: block; padding: 0 1rem 0.6rem; color: var(--text-secondary); font-size: 0.85rem; }
 
 .collection-detail-host { display: grid; align-content: start; gap: 1.25rem; min-width: 0; padding: clamp(1rem, 2vw, 1.75rem); }

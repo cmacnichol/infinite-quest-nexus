@@ -34,7 +34,7 @@ When an enabled default text model is available, **Generate with default text mo
 
 If **Premise** or **Background and canon** is empty, Nexus warns that world context is incomplete. Return to add that context or explicitly choose **Generate anyway**.
 
-The character workspace groups identity, story, appearance, current situation, and mechanics. When editing an existing character, review the fields and navigate directly to a section. **Refine with AI** proposes changes to one section; inspect the comparison and choose **Apply** to keep them. In the web interface at `/app/`, **Add to world draft** and **Update world draft** also save the world draft. In Nexus, save the world draft yourself.
+The character workspace groups identity, story, appearance, current situation, and mechanics. When editing an existing character, review the fields and navigate directly to a section. **Refine with AI** proposes changes to one section; inspect the comparison and choose **Apply** to keep them. Then save the world draft yourself. In the web interface at `/app/`, **Add to world draft** and **Keep changes** put the character into the draft, and you can edit several characters before you select **Save draft**.
 
 A draft can be saved while incomplete, but campaign creation requires a published version with at least one complete playable character.
 

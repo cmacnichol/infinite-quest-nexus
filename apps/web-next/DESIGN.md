@@ -273,18 +273,21 @@ Components are precise, tactile through state rather than simulated material, an
 - The drawer remains structurally in document flow while sticking to the viewport edge during editing. Mobile uses a two-column summary, keeps Save draft in the far-right bottom cell, and expands details into a one-column full-width sheet. Drawer transitions are removed under reduced motion.
 
 ### Character Workspace Stage Index
-- Character authoring is an Operate-mode six-stage workspace: Method, Identity, Story, Appearance, Mechanics, and Review. Keep the persistent rail compact; current state combines semantic soft-accent fill with a three-pixel orientation rule, completed state adds an authored CSS check mark and hidden completion copy, and upcoming stages remain explicitly unavailable.
+- Character authoring is an Operate-mode six-stage workspace: Method, Identity, Story, Appearance, Mechanics, and Review. Keep the persistent rail compact; current state combines semantic soft-accent fill with a three-pixel orientation rule, and upcoming stages remain explicitly unavailable. It opens on Method, also for an existing character.
+- No stage shows a check mark, because authors read one as "saved". A stage whose content differs from the character that was opened carries an accent-outlined **Not saved** label at its trailing edge, until the change is taken back or kept.
 - At `720px` and below, preserve stage order and state in one horizontally scrollable switcher with complete 52px cells and a bottom active rule. Long Identity, Story, and Appearance fields stack as complete cells without horizontal page overflow.
 
 ### Character Workspace Handoff
-- Each world character list (Can start as, Starts in the story, Available to the story) has its own **Add** menu with **Blank character** and **From a concept**; the list's placement travels with the new character. **Edit in character workspace** and those Add options snapshot the complete sanitized local world draft into one opaque same-origin session. The workspace returns one reviewed candidate; the World Editor puts it into the draft and saves the draft.
-- **Update world draft** and **Add to world draft** are the only step the author takes. World Editor saves the draft at once and says so in the Draft Ledger. It leaves the character unsaved only when the draft holds other unsaved changes, and asks first only when the same character was changed there meanwhile. New World keeps the character until **Create world**.
+- Each world character list (Can start as, Starts in the story, Available to the story) has its own **Add** menu with **Blank character** and **From a concept**; the list's placement travels with the new character. **Edit in character workspace** and those Add options snapshot the complete sanitized local world draft into one opaque same-origin session. The workspace returns one reviewed candidate; the World Editor puts it into the draft on the page.
+- **Keep changes** and **Add to world draft** never save the draft, so that several characters become one revision. World Editor marks each character that differs from the saved draft with **Not saved**, counts them in the Draft Ledger, and leaves the save to **Save draft**. It asks first only when the same character was changed there meanwhile. New World keeps the character until **Create world**.
+- The unsaved draft and the open AI proposals of its characters travel in the session. Opening the workspace therefore does not ask about unsaved changes, and the save completes all those proposals.
 - A finished AI character opens in Review by itself when the author typed nothing meanwhile. Otherwise Review says that its details are not the generated ones and offers **Show the generated character**.
 - Cancellation, expiry, disposal, origin or workflow mismatch, malformed result, and duplicate consumption leave the parent unchanged.
 - Malformed stored results use the shared inspect/reset recovery: show an in-page alert, preserve the session and return tombstone, reset only the invalid result before returning, and fail closed if reset cannot be verified.
 
 ### Character Progress Ledger
-- Keep factual stage position and validation status in an in-flow sticky bottom rule beside compact **Back** and **Continue** actions. Review changes the final action to **Add to world draft** or **Update world draft**.
+- Keep factual stage position and validation status in an in-flow sticky bottom rule beside compact **Back** and **Continue** actions. Below the position it says in every stage "No changes yet", or that the character is not saved and what saves it.
+- Once something changed, every stage offers **Keep changes** or **Add to world draft** beside **Continue**. In Review it is the accent action.
 - Desktop reserves the leading cell for progress and right-aligns compact actions. At `720px` and below, progress spans above two equal action cells. Preserve visible keyboard focus, exact validation recovery, and live generation status without covering focused content.
 
 ### Creation Stage Index

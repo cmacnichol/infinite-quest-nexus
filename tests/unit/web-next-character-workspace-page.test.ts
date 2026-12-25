@@ -230,14 +230,58 @@ describe("Character Workspace page", () => {
     expect(sessionStore.complete.mock.calls[0]?.[2].candidate).not.toHaveProperty("pointOfViewEligible");
   });
 
-  it("opens an existing character on Review with unlocked stages and edit-specific Method copy", () => {
+  it("opens an existing character on Method with unlocked stages and edit-specific copy", () => {
     const { document, root } = fixture();
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session(generatedCharacter)) });
-    expect(document.querySelector("[data-character-review]")).not.toBeNull();
+    expect(document.querySelector('[data-character-stage="method"]')?.getAttribute("aria-current")).toBe("step");
+    expect(document.querySelector("[data-character-review]")).toBeNull();
     expect([...document.querySelectorAll<HTMLButtonElement>("[data-character-stage]")].every((button) => !button.disabled)).toBe(true);
+    expect(root.textContent).toContain("Choose how to edit this character");
+    expect(root.textContent).toContain("Describe changes and generate a replacement draft for review, or open any section to edit it yourself.");
+    expect(document.querySelector('[data-action="back-character"]')).toBeNull();
+  });
+
+  it("starts with the method that the world page asked for, except for an imported character", () => {
+    const method = (candidate: PlayableCharacter, chosen?: "ai") => {
+      const { document, root } = fixture();
+      mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store({ ...session(candidate), ...(chosen ? { method: chosen } : {}) }) });
+      return document.querySelector<HTMLInputElement>('[name="characterMethod"]')?.value;
+    };
+    const written = { ...generatedCharacter, source: {} }, imported = { ...generatedCharacter, source: { type: "infinite-worlds-json" } };
+    expect(method(written)).toBe("manual");
+    expect(method(written, "ai")).toBe("ai");
+    expect(method(imported, "ai")).toBe("import");
+  });
+
+  it("marks each changed section as not saved and keeps the changes from any section", () => {
+    const { document, window, root } = fixture();
+    const sessionStore = store(session(generatedCharacter)), navigate = vi.fn();
+    mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate });
+    const marked = () => [...document.querySelectorAll("[data-stage-unsaved]")].map((mark) => mark.closest<HTMLElement>("[data-character-stage]")!.dataset.characterStage);
+    const says = () => document.querySelector("[data-character-save-state]")!.textContent;
+    const keep = () => document.querySelector<HTMLElement>('[data-action="accept-character"]')!;
+    for (const stage of ["method", "identity", "story", "appearance", "mechanics"]) {
+      click(document, `[data-character-stage="${stage}"]`);
+      expect([says(), keep().hidden, marked()], stage).toEqual(["No changes yet", true, []]);
+    }
+    click(document, '[data-character-stage="identity"]');
+    const name = document.querySelector<HTMLInputElement>('[name="candidate.name"]')!, button = keep();
+    input(document, window, '[name="candidate.name"]', "Edited name");
+    expect(marked()).toEqual(["identity"]);
+    expect(says()).toBe("Not saved yet. Keep changes, then save the world draft.");
+    // Nothing is drawn again while the author types.
+    expect([keep() === button, button.hidden, document.querySelector('[name="candidate.name"]') === name]).toEqual([true, false, true]);
+    input(document, window, '[name="candidate.name"]', generatedCharacter.name);
+    expect([says(), button.hidden, marked()]).toEqual(["No changes yet", true, []]);
+    input(document, window, '[name="candidate.name"]', "Edited name");
+    click(document, '[data-character-stage="appearance"]');
+    input(document, window, '[name="candidate.profile.appearance.eyes"]', "Grey");
+    expect(marked()).toEqual(["identity", "appearance"]);
     click(document, '[data-character-stage="method"]');
-    expect(root.textContent).toContain("Regenerate with AI");
-    expect(root.textContent).toContain("Describe changes and generate a replacement draft for review, or return to Review.");
+    expect(document.querySelector("[data-stage-completion]")).toBeNull();
+    keep().click();
+    expect(sessionStore.complete.mock.calls[0]?.[2].candidate).toMatchObject({ name: "Edited name", profile: { appearance: { eyes: "Grey" } } });
+    expect(navigate).toHaveBeenCalledWith("/app/worlds/world-1?tab=characters");
   });
 
   it("focuses the missing name field when accepting an incomplete existing character", () => {
@@ -333,7 +377,7 @@ describe("Character Workspace page", () => {
     expect(root.textContent).toContain("No world data was changed");
   });
 
-  it("renders six semantic stages, completed stage text, and two method choices", () => {
+  it("renders six semantic stages without a tick for the ones that were visited, and two method choices", () => {
     const { document, window, root } = fixture();
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store() });
     expect([...document.querySelectorAll("[data-character-stage]")].map((item) => item.getAttribute("data-character-stage")))
@@ -342,7 +386,8 @@ describe("Character Workspace page", () => {
     expect(document.querySelector('[data-character-stage="method"]')?.getAttribute("aria-current")).toBe("step");
     chooseMethod(document, window as unknown as Window, "manual");
     click(document, '[data-action="continue-character"]');
-    expect(document.querySelector('[data-character-stage="method"] [data-stage-completion]')?.textContent).toBe("Completed: ");
+    expect(document.querySelector<HTMLElement>('[data-character-stage="method"]')?.dataset.stageState).toBe("revisitable");
+    expect(document.querySelector("[data-stage-completion]")).toBeNull();
   });
 
   it("synchronizes prompt editors, makes typing local, and generates only explicitly", async () => {
@@ -643,16 +688,17 @@ describe("Character Workspace page", () => {
     expect(review?.textContent).toContain("Manual");
     expect(review?.textContent).toContain("provider-id");
     expect(review?.textContent).toContain("Glass Atlas");
-    expect(review?.textContent).toContain("Update world draft also saves the draft.");
+    expect(review?.textContent).toContain("You have not changed this character yet.");
     expect(review?.textContent).toContain("Warnings");
     expect(review?.textContent).toContain("Aliases");
     expect(review?.textContent).toContain("Story fields");
     expect(document.querySelectorAll("[data-character-review-readiness] li")).toHaveLength(6);
-    expect(document.querySelector<HTMLButtonElement>('[data-action="accept-character"]')?.textContent).toBe("Update world draft");
+    expect(document.querySelector<HTMLButtonElement>('[data-action="accept-character"]')?.textContent).toBe("Keep changes");
 
     click(document, '[data-character-stage="identity"]');
     input(document, window, '[name="candidate.name"]', "");
     click(document, '[data-character-stage="review"]');
+    expect(document.querySelector(".character-review-destination")?.textContent).toContain("This character is not saved yet. Check the details below, then press Keep changes. It then waits on the world page, where Save draft saves all your changes as one revision.");
     const errorLink = document.querySelector<HTMLAnchorElement>('[data-character-review-error-path="candidate.name"]');
     expect(errorLink?.textContent).toContain("Character name is required");
     errorLink?.click();
@@ -699,6 +745,33 @@ describe("Character Workspace page", () => {
     const afterDispose = new window.Event("beforeunload", { cancelable: true });
     window.dispatchEvent(afterDispose);
     expect(afterDispose.defaultPrevented).toBe(false);
+  });
+
+  it("asks before the tab closes while the world has unsaved changes, but not on the way back to it", () => {
+    const asks = (window: Window): boolean => {
+      const event = new (window as unknown as { Event: typeof Event }).Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const open = (loaded: CharacterWorkspaceSession) => {
+      const { document, window, root } = fixture();
+      mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(loaded) });
+      return { document, view: window as unknown as Window };
+    };
+    // Nothing is lost with a world that is saved and a character that is unchanged.
+    expect(asks(open({ ...session(generatedCharacter), parentSaved: true }).view)).toBe(false);
+    for (const link of ["[data-character-return]", "[data-character-review] ~ a, [data-character-review] a"]) {
+      const unsaved = open(session(generatedCharacter));
+      expect(asks(unsaved.view)).toBe(true);
+      click(unsaved.document, '[data-character-stage="review"]');
+      click(unsaved.document, link);
+      expect(asks(unsaved.view)).toBe(false);
+    }
+    const edited = open(session(generatedCharacter));
+    click(edited.document, '[data-character-stage="identity"]');
+    input(edited.document, edited.view as never, '[name="candidate.name"]', "Changed");
+    click(edited.document, "[data-character-return]");
+    expect(asks(edited.view)).toBe(true);
   });
 
   it("fails closed on duplicate-proof completion and records explicit cancellation", () => {
@@ -863,9 +936,9 @@ describe("durable character recovery", () => {
   });
 
   it.each([
-    ["a model that is not verified", "recoverable", { code: "authoring_provider_unavailable", issues: [{ path: "generatedCharacter", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }] }, /^Proposal character-job: recoverable .*not verified.*Structured output/u],
-    ["an answer that could not be used", "recoverable", { code: "invalid_authoring_output", issues: [{ path: "generatedCharacter", code: "invalid_json", message: authoringIssueMessage("", "invalid_json") }] }, /^Proposal character-job: recoverable .*\. The answer of the text model could not be used\. .*malformed\. Choose Retry to try again\.$/u],
-    ["a proposal that ended", "failed", { code: "authoring_provider_rejected", retryable: false }, /^Proposal character-job: failed .*\. The text provider refused the request\. .*start a new proposal\.$/u]
+    ["a model that is not verified", "recoverable", { code: "authoring_provider_unavailable", issues: [{ path: "generatedCharacter", code: "model_unverified", message: authoringIssueMessage("", "model_unverified") }] }, /^Proposal character-job: recoverable\. .*not verified.*Structured output/u],
+    ["an answer that could not be used", "recoverable", { code: "invalid_authoring_output", issues: [{ path: "generatedCharacter", code: "invalid_json", message: authoringIssueMessage("", "invalid_json") }] }, /^Proposal character-job: recoverable\. The answer of the text model could not be used\. .*malformed\. Choose Retry to try again\.$/u],
+    ["a proposal that ended", "failed", { code: "authoring_provider_rejected", retryable: false }, /^Proposal character-job: failed\. The text provider refused the request\. .*start a new proposal\.$/u]
   ])("tells why a saved character stopped, beside its Retry button: %s", async (_name, status, failure, expected) => {
     const { root, document } = fixture(); const active = session();
     active.origin = "world-creation"; active.parentRoute = "/app/worlds/new"; active.expectedWorldRevision = null;
@@ -1093,7 +1166,7 @@ describe("getting a finished character back to the world", () => {
       click(page.document, '[data-action="continue-character"]');
       input(page.document, page.window as unknown as Window, '[name="candidate.name"]', "Written By Hand");
       click(page.document, '[data-action="review-character"]');
-      for (let index = 0; index < 5 && !page.document.querySelector('[data-action="accept-character"]'); index += 1) click(page.document, '[data-action="continue-character"]');
+      for (let index = 0; index < 5 && !page.document.querySelector("[data-character-review]"); index += 1) click(page.document, '[data-action="continue-character"]');
       click(page.document, '[data-action="accept-character"]');
       await settle();
       expect(page.sessionStore.complete).toHaveBeenCalledWith("opaque-key", "workflow-1", { status: "accepted", candidate: expect.objectContaining({ name: "Written By Hand" }) });
@@ -1109,7 +1182,7 @@ describe("getting a finished character back to the world", () => {
       await settle();
       input(page.document, page.window as unknown as Window, '[data-prompt="compact"]', "A guide");
       click(page.document, '[data-action="generate-character"]');
-      await vi.waitFor(() => expect(page.document.querySelector('[data-action="accept-character"]')).not.toBeNull());
+      await vi.waitFor(() => expect(page.document.querySelector("[data-character-review]")).not.toBeNull());
       expect(generate).toHaveBeenCalledOnce();
       click(page.document, '[data-action="accept-character"]');
       expect(page.sessionStore.complete).toHaveBeenCalledWith("opaque-key", "workflow-1", { status: "accepted", candidate: expect.objectContaining({ name: "Ilyra Venn" }) });
@@ -1156,7 +1229,7 @@ describe("getting a finished character back to the world", () => {
     const review = (document: Document) => document.querySelector("[data-character-review]")?.textContent ?? "";
     const waiting = (document: Document) => document.querySelector("[data-character-waiting]")?.textContent ?? "";
 
-    it("opens the finished character by itself, so that Update world draft saves that one", async () => {
+    it("opens the finished character by itself, so that Keep changes takes that one", async () => {
       const page = await generating();
       try {
         // The Review step is reachable while the proposal is written. It shows the old character, and says so.
@@ -1181,7 +1254,9 @@ describe("getting a finished character back to the world", () => {
         expect(page.document.querySelector('[data-action="review-character-job"]')).toBeNull();
         await page.finish();
         expect(page.document.querySelector<HTMLInputElement>('[name="candidate.name"]')!.value).toBe("Typed Meanwhile");
-        click(page.document, '[data-character-stage="review"]');
+        // Keeping it from here leads to the note first.
+        click(page.document, '[data-action="accept-character"]');
+        expect(page.navigate).not.toHaveBeenCalled();
         expect(review(page.document)).toContain("Typed Meanwhile");
         expect(waiting(page.document)).toContain("is ready");
         click(page.document, '[data-character-waiting] [data-action="review-character-job"]');
