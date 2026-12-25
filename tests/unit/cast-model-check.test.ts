@@ -29,7 +29,7 @@ function execution(providerType: string, reply: (request: Request, count: number
   } as unknown as RuntimeTextExecution;
   return { value, requests, options };
 }
-const formOf = (request: Request): 1 | 2 => request.input.includes('"version":2') ? 2 : 1;
+const formOf = (request: Request) => Number(/"version":(\d)/u.exec(request.input)![1]) as 1 | 2 | 3;
 const right = (request: Request): Reply => ({ content: castCheckResponse(formOf(request)) });
 const wrong: Reply = { content: { version: 2, characters: [] } };
 const check = (fake: ReturnType<typeof execution>) => checkCastModel(fake.value, () => new Date(NOW));
@@ -42,23 +42,23 @@ describe("the test request that shows whether a model can track characters", () 
     expect(result.records).toEqual([expect.objectContaining({ version: 2, providerType, model: "tracker", operation: "cast_discovery", streaming: false,
       schemaHash: fake.requests[0]!.responseContract.schemaHash, verifiedAt: "2026-12-23T12:00:00.000Z", expiresAt: "2027-01-22T12:00:00.000Z", visibleAnswer: true, castEvidence: true })]);
     expect(fake.requests).toHaveLength(1);
-    expect(formOf(fake.requests[0]!)).toBe(2);
+    expect(formOf(fake.requests[0]!)).toBe(3);
     // A server may load the model first, so the profile's own short limit does not apply.
     expect(fake.options[0]).toEqual({ temperature: 0, requestTimeoutMs: 300_000 });
   });
-  it("asks once more after a wrong answer, then for the older form", async () => {
+  it("asks once more after a wrong answer, then for the older forms", async () => {
     const second = execution("openai_compatible", (request, count) => count === 1 ? wrong : right(request));
     expect(await check(second)).toMatchObject({ problem: null });
-    expect(second.requests.map(formOf)).toEqual([2, 2]);
-    const older = execution("openai_compatible", request => formOf(request) === 2 ? wrong : right(request));
+    expect(second.requests.map(formOf)).toEqual([3, 3]);
+    const older = execution("openai_compatible", request => formOf(request) !== 1 ? wrong : right(request));
     expect(await check(older)).toMatchObject({ problem: null });
-    expect(older.requests.map(formOf)).toEqual([2, 2, 1]);
+    expect(older.requests.map(formOf)).toEqual([3, 3, 2, 2, 1]);
     const never = execution("openai_compatible", () => wrong);
     expect(await check(never)).toEqual({ records: [], problem: "invalid_answer" });
-    expect(never.requests).toHaveLength(4);
+    expect(never.requests).toHaveLength(6);
   });
   it("tries another form of the schema only when the server refuses the first", async () => {
-    const versions = compatibleOutputSchemaVersions("cast_discovery", "cast-discovery-v2").map(schema => schema.version);
+    const versions = compatibleOutputSchemaVersions("cast_discovery", "cast-discovery-v3").map(schema => schema.version);
     expect(versions.length).toBeGreaterThan(1);
     const fake = execution("openai_compatible", (request, count) => count === 1 ? http(400, true) : right(request));
     expect(await check(fake)).toMatchObject({ problem: null });
@@ -68,7 +68,7 @@ describe("the test request that shows whether a model can track characters", () 
   it("gives no evidence for an answer the server did not hold to the form, and tries the next form", async () => {
     const unenforced = new PreparedResponseContractError(Object.assign(new Error("x"), { code: SCHEMA_NOT_ENFORCED_CODE }), { body: "{}", payloadHash: "0" });
     for (const first of [() => unenforced, (request: Request) => ({ ...right(request), schemaNotEnforced: true })]) {
-      const versions = compatibleOutputSchemaVersions("cast_discovery", "cast-discovery-v2").map(schema => schema.version);
+      const versions = compatibleOutputSchemaVersions("cast_discovery", "cast-discovery-v3").map(schema => schema.version);
       const fake = execution("openai_compatible", (request, count) => count === 1 ? first(request) : right(request));
       expect((await check(fake)).records).toEqual([expect.objectContaining({ schemaHash: fake.requests[1]!.responseContract.schemaHash })]);
       expect(fake.requests.map(request => request.responseContract.schemaVersion)).toEqual(versions.slice(0, 2));
@@ -102,8 +102,9 @@ describe("the test request that shows whether a model can track characters", () 
     expect([...routed.requests, ...other.requests]).toHaveLength(0);
   });
   it("accepts only the exact answer", () => {
-    expect(isCastCheckAnswer(castCheckResponse(1))).toBe(true);
-    expect(isCastCheckAnswer(castCheckResponse(2))).toBe(true);
+    for (const version of [1, 2, 3] as const) expect(isCastCheckAnswer(castCheckResponse(version))).toBe(true);
+    const undressed = castCheckResponse(3); undressed.characters[0]!.clothing!.wears = [];
+    expect(isCastCheckAnswer(undressed)).toBe(false);
     const changed = castCheckResponse(2); changed.characters[0]!.identityEvidence = [{ paragraphId: "p1", quote: "Mira is missing" }];
     for (const value of [changed, { ...castCheckResponse(2), characters: [] }, null, "text"]) expect(isCastCheckAnswer(value)).toBe(false);
     expect(castCheckInput()).toContain("Mira is missing.");

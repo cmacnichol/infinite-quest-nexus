@@ -18,7 +18,7 @@ import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool 
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { logger } from "../../packages/logger/src/index.js";
 
-const SECRET = "synthetic-automatic-scan", MODEL = "tracking-model", AUXILIARY = "small-model", NAMED = "named-model", CHECK_TEXT = "Mira is missing.";
+const SECRET = "synthetic-automatic-scan", MODEL = "tracking-model", AUXILIARY = "small-model", NAMED = "named-model", CHECK_TEXT = "Synthetic narration in paragraph p1";
 const flags = { castEditingEnabled: true, castDiscoveryEnabled: true, castBackfillEnabled: true, nativeTextExecutionPlanAdmission: true };
 
 describe("earlier turns are read without the player", () => {
@@ -43,12 +43,12 @@ describe("earlier turns are read without the player", () => {
       requests.push({ check, body, model });
       if (behaviour === "down" || fault === "down") { response.statusCode = 503; response.end("{}"); return; }
       if (behaviour === "refuses_key") { response.statusCode = 401; response.end(JSON.stringify({ error: { message: "bad key" } })); return; }
-      const v2 = body.includes("cast_discovery_v2");
+      const version = Number(/cast_discovery_v(\d)/u.exec(body)?.[1] ?? 1) as 1 | 2 | 3;
       const name = /Person\d+/u.exec(body)?.[0] ?? "Nobody", quote = `${name} is missing.`;
-      const answer = check ? castCheckResponse(v2 ? 2 : 1) : { version: v2 ? 2 : 1, characters: name === "Nobody" ? [] : [{ localKey: name, name, aliases: [], existingCharacterId: null,
-        identityEvidence: [{ paragraphId: "p1", quote }], observations: [] }] };
+      const answer = check ? castCheckResponse(version) : { version, characters: name === "Nobody" ? [] : [{ localKey: name, name, aliases: [], existingCharacterId: null,
+        identityEvidence: [{ paragraphId: "p1", quote }], ...(version === 3 ? { clothing: null } : {}), observations: [] }] };
       // An answer without anybody is a good one, because many turns name nobody. One without the list is not.
-      const content = fault === "wrong_answer" ? JSON.stringify({ version: v2 ? 2 : 1 }) : behaviour === "wrong_answer" || check && failsCheck.includes(model) ? JSON.stringify({ version: 2, characters: [] }) : JSON.stringify(answer);
+      const content = fault === "wrong_answer" ? JSON.stringify({ version }) : behaviour === "wrong_answer" || check && failsCheck.includes(model) ? JSON.stringify({ version, characters: [] }) : JSON.stringify(answer);
       response.end(JSON.stringify({ id: randomUUID(), usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.01 }, model: behaviour === "other_model" ? "another-model" : model, choices: [{ message: { content }, finish_reason: fault === "cut_off" ? "length" : "stop" }] }));
     });
     await new Promise<void>(ready => server.listen(0, "127.0.0.1", ready));
@@ -413,7 +413,7 @@ describe("earlier turns are read without the player", () => {
     });
 
     it("sends a turn that is too large for the Auxiliary model to the story model only", async () => {
-      await provider("auxiliary", AUXILIARY, {}, 6144);
+      await provider("auxiliary", AUXILIARY, {}, 6656);
       const { scope, profileId } = await campaign(0), warn = vi.spyOn(logger, "warn");
       await acceptTurn(scope, profileId, `\n\n${"The road went on and on. ".repeat(450)}`); await acceptTurn(scope, profileId);
       requests = [];

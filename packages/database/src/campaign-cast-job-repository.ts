@@ -382,7 +382,8 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         if (fallback) await fallBackToStory(client, job, fallback);
         const token = randomUUID();
         const leaseMs = (fallback?.execution ?? readExecution(job.execution_snapshot)).plan.requestTimeoutMs! + 60000;
-        const identities = job.identity_snapshot ?? await captureCastDiscoveryIdentities(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
+        const identities = job.identity_snapshot ?? await captureCastDiscoveryIdentities(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id }, undefined,
+          (fallback?.execution ?? readExecution(job.execution_snapshot)).admission?.factPolicy === "outfit_v3" ? { turnId: job.turn_id, turnNumber: job.turn_number, chunkOrdinal: job.chunk_ordinal } : undefined);
         const result = await client.query(`UPDATE campaign_cast_discovery_jobs SET status='running',lease_token=$2,lease_owner=$3,
           lease_expires_at=clock_timestamp()+($5::integer * interval '1 millisecond'),attempt=attempt+CASE WHEN checkpoint IS NULL THEN 1 ELSE 0 END,
           identity_snapshot=$4,updated_at=clock_timestamp() WHERE id=$1 RETURNING *`, [job.id, token, worker, JSON.stringify(identities), leaseMs]);

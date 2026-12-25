@@ -70,7 +70,7 @@ integration("Automatic photo", () => {
       }
       expect(await runCastDiscoveryOnce({ workerId: "discovery", repository: createCastDiscoveryJobRepository(pool, () => true, () => true), extractor: { async extract(claim) {
         const at = { paragraphId: claim.source.paragraphs[0]!.id, quote: "Mara has blue eyes." };
-        return { version: 2, characters: [{ localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, identityEvidence: [at],
+        return { version: 3, characters: [{ localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, clothing: null, identityEvidence: [at],
           observations: [{ field, value: "blue eyes", mode: "fact", speakerCharacterId: null, ...at }] }] };
       } } })).toBe("complete");
       return (await f.people()).find(person => person.name === "Mara")!.id;

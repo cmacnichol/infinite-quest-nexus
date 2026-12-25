@@ -7,7 +7,7 @@ const [, , model, route, markerModel, automaticModel, ...extra] = process.argv;
 const apiKey = process.env.OPENROUTER_API_KEY;
 const policy = castFactPolicySchema.safeParse(process.env.OPENROUTER_CAST_POLICY ?? "strict");
 if (!apiKey || !model || !route || !markerModel || !automaticModel || extra.length || !policy.success) {
-  process.stderr.write("Set OPENROUTER_API_KEY and optionally OPENROUTER_CAST_POLICY (strict or sentence_v2).\n"
+  process.stderr.write("Set OPENROUTER_API_KEY and optionally OPENROUTER_CAST_POLICY (strict, sentence_v2 or outfit_v3).\n"
     + "Usage: tsx scripts/smoke-openrouter.ts MODEL ROUTE MARKER_MODEL AUTOMATIC_MODEL\n");
   process.exitCode = 1;
 } else {

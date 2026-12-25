@@ -2,6 +2,7 @@ import { Ajv } from "ajv";
 import {
   getProviderOutputSchemaV2,
   ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION,
+  ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION,
   isAnthropicWireSchemaVersion,
   isOpenAiWireSchemaVersion,
   isOpenAiTrackerSchemaVersion,
@@ -14,7 +15,7 @@ import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-res
 import { authoringStageOutputSchema, authoringWorldOutlineSchema } from "../../packages/contracts/src/authoring.js";
 import { castSuggestionSeedSchema, characterProfileOrganizationResultSchema, playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
 import { sourceFactSchema } from "../../packages/contracts/src/source-authoring.js";
-import { castDiscoveryOutputSchema, castDiscoveryOutputV2Schema, castFactPolicyOutputSchemaVersion, type CastFactPolicy } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryOutputSchemaFor, castFactPolicyOfAnswer, castFactPolicyOutputSchemaVersion, castFactPolicyOutputVersion, type CastFactPolicy } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { stableStringify } from "../../packages/domain/src/text.js";
 import { buildContinuityReviewInput, validateContinuityReview } from "../../packages/story-engine/src/continuity-review.js";
 import { activatedEventsFromResponse, parseRpgAssessment } from "../../packages/story-engine/src/mechanics.js";
@@ -141,7 +142,7 @@ function storyWireResponse(schemaVersion: string = getProviderOutputSchemaV2("st
 /** Versions that a job names itself, so a model must qualify for each. Other operations are tested with their preferred version. */
 export const NAMED_SCHEMA_VERSIONS: Readonly<Partial<Record<ProbeOperation, readonly string[]>>> = {
   cast_discovery: Object.values(castFactPolicyOutputSchemaVersion),
-  illustration_prompt_refinement: ["illustration-prompt-refinement-v1", ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION]
+  illustration_prompt_refinement: ["illustration-prompt-refinement-v1", ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION, ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION]
 };
 
 export function testedSchemaVersions(operation: ProbeOperation, versions: readonly ProviderOutputSchemaV2[]): readonly ProviderOutputSchemaV2[] {
@@ -184,6 +185,9 @@ export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?:
   const response = operation === "story" ? storyWireResponse(schemaVersion)
     // The Anthropic and OpenAI wire form of the reasons map is a list of key and value pairs.
     : pairs && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
+    : operation === "illustration_prompt_refinement" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION
+      ? { clothing: [{ id: "C1", puts_on: ["a grey coat"], takes_off: [], change: "some", quote: "You put on a grey coat." }],
+        image_prompt: "[C1] stands under neutral light.", characters: [{ id: "C1", look: "a synthetic figure", wears: "a grey coat" }] }
     : operation === "illustration_prompt_refinement" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION
       ? { image_prompt: "[C1] stands under neutral light.", characters: [{ id: "C1", look: "a synthetic figure in grey" }] }
       : responseFor(operation);
@@ -239,7 +243,7 @@ export function validateResponse(
         mappings: result.fields.map((field: Record<string, unknown>) => ({ target: "world", path: field.path, value: field.value, supportingFactIds: field.supportingFactIds })), expansionCandidates: [] });
     } else if (operation === "illustration_prompt_refinement") parseRefinedPrompt(JSON.stringify(value));
     else if (operation === "cast_discovery") {
-      const answer = ((value as { version?: unknown }).version === 2 ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema).parse(value);
+      const answer = castDiscoveryOutputSchemaFor(castFactPolicyOfAnswer(value)).parse(value);
       if (!isCastCheckAnswer(answer)) return { ok: false, reason: "cast_evidence" };
     }
     else if (operation === "cast_suggestion") (value as { seeds: unknown[] }).seeds.forEach(seed => castSuggestionSeedSchema.parse(seed));
@@ -295,7 +299,7 @@ export function prepareStructuredOutputProbe(input: ProbeInput): StructuredOutpu
     return Object.freeze({ scenario: "A", operation, streaming, model: input.model, route: input.route, body: prepared.body,
       payloadHash: prepared.payloadHash, bodyByteCount: Buffer.byteLength(prepared.body, "utf8"),
       schemaVersion: schema.version, schemaHash: schema.schemaHash,
-      syntheticResponse: operation === "cast_discovery" && input.castPolicy === "sentence_v2" ? castCheckResponse(2) : responseFor(operation),
+      syntheticResponse: operation === "cast_discovery" ? castCheckResponse(castFactPolicyOutputVersion[input.castPolicy ?? "strict"]) : responseFor(operation),
       validate: (value: unknown) => validateResponse(operation, value, schema.schema) });
   });
   const largestBodyByteCount = Math.max(...requests.map((request) => request.bodyByteCount));

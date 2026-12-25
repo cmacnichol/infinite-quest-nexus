@@ -169,7 +169,9 @@ export function renderCastScan(container: HTMLElement, options: {
         preview.replaceChildren(node("h3", "Ready to scan"), node("p", `${result.turnCount} turn${result.turnCount === 1 ? "" : "s"}; ${result.estimatedChunkRequests} estimated request${result.estimatedChunkRequests === 1 ? "" : "s"}; ${result.completedTurns} turns already scanned.`),
           node("p", result.selection.kind === "model" ? `Text model: ${result.selection.modelId}.` : `Text preset: ${result.selection.slug}.`),
           node("p", "Provider usage may incur costs. This estimate excludes retries and is not a price quote."));
-        if (result.factPolicy) preview.append(node("p", result.factPolicy === "sentence_v2"
+        if (result.factPolicy) preview.append(node("p", result.factPolicy === "outfit_v3"
+          ? "Character tracking uses V3 and can include status observations and changes of clothes."
+          : result.factPolicy === "sentence_v2"
           ? "Character tracking uses V2 and can include status observations."
           : "Character tracking uses strict V1. Status observations are unavailable."));
         const deadline = castScanDeadlineText(result.requestTimeoutMs);

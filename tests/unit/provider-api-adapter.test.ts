@@ -67,7 +67,7 @@ describe("provider API configuration boundary", () => {
 
   it.each(["openai", "openai_compatible", "openrouter"] as const)("reports independent %s tracking coverage without extending Story requirements", async providerType => {
     const schemas = providerType === "openai" ? openAiOutputSchemaVersions("cast_discovery")
-      : [getProviderOutputSchemaV2("cast_discovery"), getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v2")];
+      : ["cast-discovery-v1", "cast-discovery-v2", "cast-discovery-v3"].map(version => getProviderOutputSchemaV2("cast_discovery", version));
     const records = schemas.map(schema => ({
       version: 2 as const, providerType, endpointIdentity: providerEndpointIdentity(input.baseUrl), model: input.defaultModel,
       routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2" as const, operation: "cast_discovery" as const,
@@ -79,7 +79,7 @@ describe("provider API configuration boundary", () => {
     value.application.listProfiles.mockResolvedValue([profile, { ...profile, defaultModel: "different" }]);
     const [saved, changed] = await value.adapter.list(owner);
     const expected = providerType === "openrouter" ? { status: "unknown", reason: "missing_metadata" }
-      : { status: "verified", schemaVersion: schemas[1]!.version };
+      : { status: "verified", schemaVersion: schemas.at(-1)!.version };
     expect(saved?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({ operation: "cast_discovery", streaming: false, ...expected }));
     expect(changed?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({ operation: "cast_discovery", status: "unknown" }));
     expect(saved?.responseFormatCapability?.requirements?.game).not.toContain("cast_discovery:nonstream");

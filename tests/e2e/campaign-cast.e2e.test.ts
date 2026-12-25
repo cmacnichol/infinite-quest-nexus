@@ -56,7 +56,7 @@ for (const width of [1280, 390]) test(`legacy previews and controls an explicit 
   await page.route("**/cast/scans**", async route => {
     const path = new URL(route.request().url()).pathname;
     const send = (value: unknown) => route.fulfill({ contentType: "application/json", body: JSON.stringify(value) });
-    if (path.endsWith("/preview")) return send({ fromTurn: 1, throughTurn: 1, boundary, turnCount: 1, factPolicy: "sentence_v2", estimatedChunkRequests: 1,
+    if (path.endsWith("/preview")) return send({ fromTurn: 1, throughTurn: 1, boundary, turnCount: 1, factPolicy: "outfit_v3", estimatedChunkRequests: 1,
       completedChunkReceipts: 0, completedTurns: 0, manualScanTurns: [], providerProfileId: versionId, selection: { kind: "model", modelId: "fixture-model" } });
     if (route.request().method() === "GET") return send({ scan, capabilities: { castBackfill: true } });
     if (path.endsWith("/scans")) {
@@ -75,7 +75,7 @@ for (const width of [1280, 390]) test(`legacy previews and controls an explicit 
   await dialog.getByRole("button", { name: "Preview scan", exact: true }).click();
   await expect(dialog).toContainText("fixture-model");
   await expect(dialog).toContainText("1 estimated request");
-  await expect(dialog).toContainText("Character tracking uses V2 and can include status observations.");
+  await expect(dialog).toContainText("Character tracking uses V3 and can include status observations and changes of clothes.");
   expect(starts).toEqual([]);
   if (screenshotRoot) await captureEvidence(page, { path: `${screenshotRoot}/scan-preview-${width}.png`, fullPage: true });
   await dialog.getByRole("button", { name: "Start scan", exact: true }).click();

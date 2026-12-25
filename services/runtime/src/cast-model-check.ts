@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { CastTrackingProblem } from "../../../packages/contracts/src/campaign-cast-automatic.js";
-import { castDiscoveryOutputSchema, castDiscoveryOutputV2Schema, castFactPolicyOutputSchemaVersion } from "../../../packages/contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryOutputSchemaFor, castFactPolicyOfAnswer, castFactPolicyOutputSchemaVersion, castFactPolicyOutputVersion, type CastFactPolicy } from "../../../packages/contracts/src/campaign-cast-discovery.js";
 import { getProviderOutputSchemaV2, lmStudioSchemaFormOf, openAiOutputSchemaVersions, openAiSchemaIssues, originalProviderSchemaVersion,
   type ProviderOutputSchemaOperationV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../../packages/contracts/src/text-provider-capabilities.js";
@@ -14,28 +14,35 @@ import type { RuntimeTextExecution } from "./provider-credential-transport-adapt
 
 /** The only text a check sends. It is made up here, so a check never sends a story to a provider. */
 const PARAGRAPH = { paragraphId: "p1", quote: "Mira is missing." };
+const CLOTHES_PARAGRAPH = { paragraphId: "p1", quote: "Mira, last seen in a blue coat, is missing." };
+/** The current policy first. An older form still lets a server track characters that cannot give the current one. */
+const CHECKED_POLICIES: readonly CastFactPolicy[] = ["outfit_v3", "sentence_v2", "strict"];
 export const CAST_CHECK_SYSTEM_PROMPT = "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.";
 const THIRTY_DAYS_MS = 30 * 86_400_000;
 /** One request may run this long: a server that loads the model first needs minutes, a story turn's own limit may be longer. */
 const CHECK_TIMEOUT_MS = 300_000;
 
-/** The answer a check expects, in the older (1) or the current (2) response form. */
-export function castCheckResponse(version: 1 | 2) {
+/** The answer a check expects, in the response form of a fact policy: 1 and 2 are older, 3 is the current one. */
+export function castCheckResponse(version: 1 | 2 | 3) {
+  const paragraph = version === 3 ? CLOTHES_PARAGRAPH : PARAGRAPH;
   return { version, characters: [{ localKey: "mira", name: "Mira", aliases: [], existingCharacterId: null,
-    identityEvidence: [PARAGRAPH], observations: version === 1 ? [] : [
-      { ...PARAGRAPH, field: "state.status", value: "missing", mode: "fact", speakerCharacterId: null }
+    identityEvidence: [paragraph],
+    ...(version === 3 ? { clothing: { wears: [{ item: "blue coat", ...paragraph }], tookOff: [], change: "some" } } : {}),
+    observations: version === 1 ? [] : [
+      { ...paragraph, field: "state.status", value: "missing", mode: "fact", speakerCharacterId: null }
     ] }] };
 }
+const policyOfSchema = (schemaVersion: string | undefined): CastFactPolicy => CHECKED_POLICIES.find((policy) =>
+  !!schemaVersion && castFactPolicyOutputSchemaVersion[policy] === originalProviderSchemaVersion(schemaVersion)) ?? "strict";
 
 export function castCheckInput(schemaVersion?: string): string {
-  const response = castCheckResponse(schemaVersion && originalProviderSchemaVersion(schemaVersion) === castFactPolicyOutputSchemaVersion.sentence_v2 ? 2 : 1);
-  return `Synthetic narration in paragraph p1 — ${PARAGRAPH.quote} Reproduce the identity and every observation exactly, including punctuation. Return only this JSON: ${JSON.stringify(response)}`;
+  const response = castCheckResponse(castFactPolicyOutputVersion[policyOfSchema(schemaVersion)]);
+  return `Synthetic narration in paragraph p1 — ${response.characters[0]!.identityEvidence[0]!.quote} Reproduce the identity and every observation exactly, including punctuation. Return only this JSON: ${JSON.stringify(response)}`;
 }
 
 /** Tracking quotes the story word for word, so an answer that changes one character of the test text does not pass. */
 export function isCastCheckAnswer(value: unknown): boolean {
-  const schema = (value as { version?: unknown } | null)?.version === 2 ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema;
-  const answer = schema.safeParse(value);
+  const answer = castDiscoveryOutputSchemaFor(castFactPolicyOfAnswer(value)).safeParse(value);
   return answer.success && isDeepStrictEqual(answer.data, castCheckResponse(answer.data.version));
 }
 
@@ -76,7 +83,7 @@ function requestProblem(error: unknown): "form_refused" | "form_not_enforced" | 
 
 /**
  * Sends one short made-up request in the form character tracking uses, and gives evidence when the model answers it
- * exactly. Asks for the current response form first and for the older one when the server or the model cannot give it.
+ * exactly. Asks for the current response form first and for the older ones when the server or the model cannot give it.
  * A wrong answer is asked for once more. Never call it inside a database transaction: a server may take minutes.
  */
 export async function checkCastModel(execution: RuntimeTextExecution, now: () => Date = () => new Date()): Promise<CastModelCheckResult> {
@@ -86,7 +93,7 @@ export async function checkCastModel(execution: RuntimeTextExecution, now: () =>
   const endpointIdentity = execution.endpointIdentity ?? "";
   const routeConfigHash = capabilityRouteConfigHash(execution.configuration);
   let problem: CastTrackingProblem = "schema_rejected";
-  for (const version of [castFactPolicyOutputSchemaVersion.sentence_v2, castFactPolicyOutputSchemaVersion.strict]) {
+  for (const version of CHECKED_POLICIES.map((policy) => castFactPolicyOutputSchemaVersion[policy])) {
     const forms = providerType === "openai"
       ? openAiOutputSchemaVersions("cast_discovery").filter(schema => originalProviderSchemaVersion(schema.version) === version && !openAiSchemaIssues(schema.schema, { model }).length)
       : compatibleOutputSchemaVersions("cast_discovery", version);

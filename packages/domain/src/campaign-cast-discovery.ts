@@ -1,8 +1,9 @@
 import { castPersistedCandidateSchema } from "../../contracts/src/campaign-cast-discovery.js";
 import { castEffectiveAliases, castFieldSchema } from "../../contracts/src/campaign-cast.js";
-import { CAST_DISCOVERY_PROTOCOL, castDiscoveryOutputSchemaFor, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastPersistedCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastFactPolicy, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
+import { CAST_DISCOVERY_PROTOCOL, castFactPolicyOutputVersion, usesSentenceFacts, castDiscoveryOutputSchemaFor, type CastClothingChange, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastPersistedCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastFactPolicy, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CastCharacter, CastField, CastOrigin } from "../../contracts/src/campaign-cast.js";
-import { decideFactV2, namesActualPersonV2, statesValueV2, type CastStatus, type FactSubject } from "./cast-fact-policy.js";
+import { decideFactV2, namesActualPersonV2, sentenceNamingPronoun, sentenceOfQuote, statesValueV2, type CastStatus, type FactSubject } from "./cast-fact-policy.js";
+import { decideClothing } from "./cast-outfit.js";
 import { estimateTokens, sha256, stableStringify } from "./text.js";
 import { projectCastFictionText } from "./character-fiction-authority.js";
 import { validateCastFiction } from "./campaign-cast.js";
@@ -22,11 +23,13 @@ export function buildCastDiscoveryInput(input: {
   identityHints?: CastDiscoveryIdentitySnapshot["identityHints"];
   historicalNames?: CastDiscoveryIdentitySnapshot["historicalNames"];
   seedActivations?: CastDiscoveryIdentitySnapshot["seedActivations"];
-  worldVersionId?: string; identityPolicy?: CastIdentityPolicy;
+  worldVersionId?: string; identityPolicy?: CastIdentityPolicy; factPolicy?: CastFactPolicy | undefined;
+  pointOfViewCharacterId?: CastDiscoveryIdentitySnapshot["pointOfViewCharacterId"]; outfits?: CastDiscoveryIdentitySnapshot["outfits"];
 }): string {
   const source = castDiscoverySourceSchema.parse(input.source);
   const narration = source.paragraphs.map((paragraph) => paragraph.text).join("\n");
-  const knownCharacters: { id: string; name: string; aliases: string[]; profile: CastCharacter["profile"]; protagonist: boolean; identityHints?: string[] }[] = [];
+  const knownCharacters: { id: string; name: string; aliases: string[]; profile: CastCharacter["profile"]; protagonist: boolean; identityHints?: string[]; currentClothing?: string | null }[] = [];
+  const you = input.factPolicy === "outfit_v3" ? input.pointOfViewCharacterId : undefined;
   const worldCharacters: CastDiscoveryWorldIdentity[] = [];
   const fits = () => knownCharacters.length + worldCharacters.length <= 24
     && estimateTokens(stableStringify({ knownCharacters, worldCharacters })) <= 2000;
@@ -39,13 +42,18 @@ export function buildCastDiscoveryInput(input: {
     .sort((a, b) => Number(isNarrated(b)) - Number(isNarrated(a))) })) : input.knownCharacters;
   const namedByPart = (person: { name: string }) => confident && nameParts(person.name).some((part) => contains(narration, part));
   // A full name or alias outranks a name part, so parts never push a named person past the limits.
-  const candidates = people.map((person) => ({ person, rank: person.origin.kind === "protagonist" ? 0 : relevant(person) ? 1 : namedByPart(person) ? 2 : 3 }))
+  const candidates = people.map((person) => ({ person, rank: person.origin.kind === "protagonist" || person.id === you ? 0 : relevant(person) ? 1 : namedByPart(person) ? 2 : 3 }))
     .filter((item) => item.rank < 3).sort((a, b) => a.rank - b.rank || a.person.id.localeCompare(b.person.id)).map((item) => item.person);
   for (const person of candidates) {
     const profile = Object.fromEntries(Object.entries(person.profile).filter(([field]) => ["story.role", "identity.pronouns", "appearance.description"].includes(field))
       .map(([field, value]) => [field, safeHint(value, 256)]).filter(([, value]) => value).slice(0, 4));
     const frozen = input.identityHints?.find((item) => item.characterId === person.id)?.hints.map((hint) => safeHint(hint, 256)).filter(Boolean).slice(0, 4);
     knownCharacters.push({ id: person.id, name: projectCastFictionText(person.name, 200) || "Unnamed character", aliases: person.aliases.map(alias => projectCastFictionText(alias, 200)).filter(Boolean).slice(0, 4), profile, protagonist: person.origin.kind === "protagonist", ...(frozen?.length ? { identityHints: frozen } : {}) });
+    if (input.factPolicy === "outfit_v3") {
+      knownCharacters.at(-1)!.currentClothing = safeHint(input.outfits?.find((item) => item.characterId === person.id)?.clothing, 400) || null;
+      // What somebody wears helps, but knowing the person matters more.
+      if (!fits()) knownCharacters.at(-1)!.currentClothing = null;
+    }
     if (!fits()) knownCharacters.pop();
   }
   for (const person of (input.worldCharacters ?? []).filter(relevant).sort((a, b) => a.entityId.localeCompare(b.entityId))) {
@@ -59,7 +67,7 @@ export function buildCastDiscoveryInput(input: {
   }
   return stableStringify({ protocol: CAST_DISCOVERY_PROTOCOL,
     source: { turnNumber: source.turnNumber, paragraphs: source.paragraphs },
-    knownCharacters, worldCharacters });
+    knownCharacters, worldCharacters, ...(you ? { you } : {}) });
 }
 
 export function buildCastDiscoverySource(input: Omit<CastDiscoverySource, "sourceHash" | "paragraphs"> & { narration: string }): CastDiscoverySource {
@@ -144,7 +152,13 @@ export function splitCastDiscoveryChunk(chunk: CastDiscoverySource, usedParagrap
 type CastPersistedObservation = CastPersistedCandidate["observations"][number];
 /** `review` holds facts only a person can decide. Under `sentence_v2` every other unproven fact is in `dropped`, and the rest of the candidate stands. */
 type JudgedFact = { observation: CastPersistedObservation; reason: string };
-type ValidatedCandidate = CastPersistedCandidate & { resolvedOrigin: CastOrigin; identityBasis: CastIdentityBasis; review: JudgedFact[]; dropped: JudgedFact[] };
+type ValidatedCandidate = CastPersistedCandidate & { resolvedOrigin: CastOrigin; identityBasis: CastIdentityBasis; review: JudgedFact[]; dropped: JudgedFact[];
+  /** `outfit_v3` only. `unclear`: something about the clothes changed that no recorded outfit shows. */
+  outfit?: { change: CastClothingChange; unchanged: boolean; unclear: boolean } };
+/** The clothes changed, but not into an outfit that the story and the last known one together make known. */
+export const OUTFIT_UNCLEAR_REASON = "outfit_unclear";
+const outfitObservation = ({ value, paragraphId, quote }: { value: string; paragraphId: string; quote: string }): CastPersistedObservation =>
+  ({ field: "state.clothing", value, paragraphId, quote, mode: "fact", speakerCharacterId: null });
 export type CastDiscoveryValidation = {
   accepted: ValidatedCandidate[];
   rejected: { localKey: string; code: string }[];
@@ -177,7 +191,7 @@ export function canAcceptReviewedCastObservation(source: CastDiscoverySource, na
   const paragraph = source.paragraphs.find(item => item.id === observation.paragraphId)?.text;
   if (!paragraph || !narration.includes(paragraph) || !paragraph.includes(observation.quote)
     || !contains(observation.quote, observation.value) || instructions.test(paragraph)
-    || (factPolicy === "sentence_v2" ? !statesValueV2(paragraph, observation.quote, observation.value)
+    || (usesSentenceFacts(factPolicy) ? !statesValueV2(paragraph, observation.quote, observation.value)
       : prospective.test(paragraph) || speech.test(paragraph) || negation.test(paragraph))) return false;
   try { validateCastFiction(observation.value); return true; } catch { return false; }
 }
@@ -304,8 +318,10 @@ type DiscoveryValidationInput = {
   nonCharacterRules?: readonly string[];
   /** Chooses the output parser and the fact rules. */
   factPolicy?: CastFactPolicy | undefined;
-  /** `sentence_v2` only: each character's status just before this source's facts. */
+  /** For the sentence rules: each character's status just before this source's facts. */
   currentStatuses?: ReadonlyMap<string, string> | undefined;
+  /** `outfit_v3` only: what each character wore just before this source. */
+  currentOutfits?: ReadonlyMap<string, string> | undefined;
   /** Which `worldCharacters` a Cast member already represents; the others are world-only. */
   worldIdentityOwners?: readonly { entityId: string; characterId: string }[];
 };
@@ -317,12 +333,14 @@ type ResolvedDiscoveryInput = {
   source: CastDiscoverySource; candidate: unknown; knownCharacters: CastCharacter[]; characterId: string | null;
   factPolicy?: CastFactPolicy; pointOfViewCharacterId?: string | undefined; currentStatuses?: ReadonlyMap<string, string> | undefined;
 };
+const isBuiltOutfit = (factPolicy: CastFactPolicy | undefined, observation: { field: string }) => factPolicy === "outfit_v3" && observation.field === "state.clothing";
 export function validateResolvedCastDiscovery(input: ResolvedDiscoveryInput): CastDiscoveryValidation {
-  const { factPolicy = "strict" } = input, version = factPolicy === "sentence_v2" ? 2 : 1;
-  const candidate = castDiscoveryOutputSchemaFor(factPolicy).parse({ version, characters: [input.candidate] }).characters[0]!;
+  const { factPolicy = "strict" } = input, version = castFactPolicyOutputVersion[factPolicy];
+  const withClothing = (candidate: object) => factPolicy === "outfit_v3" ? { ...candidate, clothing: null } : candidate;
+  const candidate = castDiscoveryOutputSchemaFor(factPolicy).parse({ version, characters: [withClothing(input.candidate as object)] }).characters[0]!;
   const aliases = candidate.aliases.filter(alias => normalizeEntityTerm(alias) !== normalizeEntityTerm(candidate.name));
   return validateDiscovery({ source: input.source, knownCharacters: input.knownCharacters, factPolicy, currentStatuses: input.currentStatuses,
-    ...(factPolicy === "sentence_v2" && input.pointOfViewCharacterId ? { pointOfViewCharacterId: input.pointOfViewCharacterId } : {}),
+    ...(usesSentenceFacts(factPolicy) && input.pointOfViewCharacterId ? { pointOfViewCharacterId: input.pointOfViewCharacterId } : {}),
     output: { version, characters: [{ ...candidate, aliases, existingCharacterId: input.characterId }] } }, true);
 }
 
@@ -334,8 +352,15 @@ export function resolveCastDiscoveryEvidence(input: ResolvedDiscoveryInput) {
   if (!identity) return { candidate: null, pendingObservations, observationIndexes };
   const observations: CastPersistedCandidate["observations"] = [];
   const keep = (observation: CastPersistedObservation, index: number) => { observations.push(observation); observationIndexes.push(index); };
+  const paragraphs = new Map(input.source.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]));
   proposal.observations.forEach((observation, index) => {
-    if (input.factPolicy === "sentence_v2") {
+    if (isBuiltOutfit(input.factPolicy, observation)) {
+      // The application built this outfit when it held the person, so its words need not stand in the quote.
+      if (paragraphs.get(observation.paragraphId)?.includes(observation.quote)) keep(observation, index);
+      else pendingObservations.push({ index, reason: "quote_not_in_source" });
+      return;
+    }
+    if (usesSentenceFacts(input.factPolicy)) {
       const checked = validateResolvedCastDiscovery({ ...input, candidate: { ...proposal, observations: [observation] } }).accepted[0];
       if (checked?.observations.length) keep(observation, index);
       else if (checked?.review.length) pendingObservations.push({ index, reason: checked.review[0]!.reason });
@@ -395,7 +420,39 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const [part, ...more] = nameParts(person.name).filter((name) => contains(text, name));
     return part && !more.length ? { ...written, name: part, aliases: written.aliases.filter((alias) => normalizeEntityTerm(alias) !== normalizeEntityTerm(part)) } : written;
   };
-  for (const written of output.characters) {
+  const factNames = (person: { name: string; aliases: string[]; id: string }) => [person.name, ...castEffectiveAliases(person as CastCharacter), ...historicalNamesOf(person.id)];
+  const asFactSubject = (person: CastCharacter): FactSubject => ({ characterId: person.id, pronouns: castFactPronouns(person.profile["identity.pronouns"]), names: factNames(person) });
+  /**
+   * outfit_v3: models often quote only "your oilskin" or "She takes off her coat" for a person. The sentence around such a quote, or the
+   * one that names who "she" is, is then added as evidence. Every identity rule below still has to accept it.
+   */
+  const withStatedIdentity = (written: CastPersistedCandidate, clothing: CastClothingChange | null): CastPersistedCandidate => {
+    const youId = input.pointOfViewCharacterId, terms = [written.name, ...written.aliases].map(normalizeEntityTerm);
+    const calledYou = !!youId && known.has(youId) && terms.every((term) => term === "you" || term === "your") && (!written.existingCharacterId || written.existingCharacterId === youId);
+    const candidate = calledYou ? { ...written, name: known.get(youId)!.name, aliases: [], existingCharacterId: youId } : written;
+    const person = known.get(candidate.existingCharacterId ?? "");
+    const stated = candidate.identityEvidence.filter((evidence) => paragraphs.get(evidence.paragraphId)?.includes(evidence.quote));
+    if (!person) return candidate;
+    const isYou = person.id === youId, names = factNames(person);
+    if (stated.length && (names.some((name) => contains(stated.map((evidence) => evidence.quote).join("\n"), name))
+      || isYou && stated.some((evidence) => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote)))) return { ...candidate, identityEvidence: stated };
+    const others = knownCharacters.filter((other) => other.id !== person.id).map(asFactSubject);
+    const found = [...stated, ...clothing?.wears ?? [], ...clothing?.tookOff ?? [], ...candidate.observations].flatMap(({ paragraphId, quote }) => {
+      const paragraph = paragraphs.get(paragraphId);
+      if (!paragraph) return [];
+      const sentence = isYou ? sentenceOfQuote(paragraph, quote) : sentenceNamingPronoun(paragraph, quote, asFactSubject(person), others);
+      return sentence && sentence.length <= 1000 && (!isYou || secondPersonNarration(paragraph, sentence)) ? [{ paragraphId, quote: sentence }] : [];
+    });
+    const identityEvidence = [...new Map([...found, ...stated].map((evidence) => [stableStringify(evidence), evidence])).values()].slice(0, 8);
+    return found.length ? { ...candidate, identityEvidence } : candidate;
+  };
+  for (const { clothing = null, ...person } of output.characters as readonly (CastPersistedCandidate & { clothing?: CastClothingChange | null })[]) {
+    const outfits = input.factPolicy === "outfit_v3";
+    const isQuoted = (evidence: { paragraphId: string; quote: string }) => !!paragraphs.get(evidence.paragraphId)?.includes(evidence.quote);
+    // outfit_v3: one fact that is copied wrongly is lost by itself. It says nothing about the person or the other facts.
+    const misquoted = outfits && !explicitIdentity ? person.observations.filter((observation) => !isQuoted(observation)) : [];
+    const cited = misquoted.length ? { ...person, observations: person.observations.filter(isQuoted) } : person;
+    const written = outfits && !explicitIdentity ? withStatedIdentity(cited, clothing) : cited;
     const candidate = asNarrated(written);
     /** True when all matches are one person and nobody else has a name with the candidate's words in it. */
     const isOnlyPerson = ({ matches, worldMatches }: { matches: readonly { id: string }[]; worldMatches: readonly { entityId: string }[] }) => {
@@ -407,10 +464,22 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
         && identity.names.some((name) => words.some((word) => contains(name, word))));
     };
     const reject = (code: string) => result.rejected.push({ localKey: candidate.localKey, code });
-    const hold = (code: string) => result.unresolved.push({ candidate: written, code });
+    /** A person who decides later gets the outfit only when it is a whole one: what somebody else wore before is not known. */
+    const heldOutfit = () => {
+      if (!clothing || clothing.change !== "all") return [];
+      const decision = decideClothing({ change: clothing, paragraphs, current: null, others: knownCharacters.filter((other) => other.id !== written.existingCharacterId).map(asFactSubject),
+        subject: { characterId: written.existingCharacterId ?? "", names: [written.name, ...written.aliases], pronouns: null }, pointOfViewCharacterId: input.pointOfViewCharacterId ?? null });
+      return decision.kind === "changed" ? [outfitObservation(decision)] : [];
+    };
+    const hold = (code: string) => {
+      // A known person about whom the answer says nothing is no question for anybody.
+      if (outfits && code === "identity_not_supported" && written.existingCharacterId && !written.observations.length && !clothing) { reject(code); return; }
+      const observations = outfits ? [...written.observations.filter((observation) => observation.field !== "state.clothing").slice(0, 19), ...heldOutfit()] : written.observations;
+      result.unresolved.push({ candidate: { ...written, observations }, code });
+    };
     if (candidate.existingCharacterId && !known.has(candidate.existingCharacterId)) { reject("unknown_character_id"); continue; }
     const citations = [...candidate.identityEvidence, ...candidate.observations];
-    if (citations.some((evidence) => !paragraphs.get(evidence.paragraphId)?.includes(evidence.quote))) { reject("quote_not_in_source"); continue; }
+    if (!citations.every(isQuoted)) { reject("quote_not_in_source"); continue; }
     const identityText = candidate.identityEvidence.map((evidence) => evidence.quote).join("\n");
     const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
     const matchBy = (key: typeof normalizeEntityTerm) => ({ key,
@@ -428,7 +497,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     if (output.characters.filter((person) => normalizeEntityTerm(person.name) === normalizeEntityTerm(candidate.name)).length > 1) {
       hold("identity_needs_review"); continue;
     }
-    if (citations.some((evidence) => instructions.test(paragraphs.get(evidence.paragraphId)!))) { hold("source_instruction"); continue; }
+    if ([...citations, ...clothing?.wears ?? [], ...clothing?.tookOff ?? []].some((evidence) => instructions.test(paragraphs.get(evidence.paragraphId) ?? ""))) { hold("source_instruction"); continue; }
     try { validateCastFiction(candidate.name); candidate.aliases.forEach(validateCastFiction); candidate.observations.forEach((observation) => validateCastFiction(observation.value)); }
     catch { reject("non_fiction_value"); continue; }
     // A user can resolve a pronoun to either an existing or a separate identity.
@@ -449,7 +518,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     if ((!confirmedIdentity && !secondPersonIdentity && !contains(identityText, candidate.name))
       || (!confirmedAttachment && candidate.aliases.some((alias) => !contains(identityText, alias)))) { hold("identity_not_supported"); continue; }
     if (!confirmedAttachment && candidate.aliases.some((alias) => !explicitlyLinksAlias(identityText, candidate.name, alias))) { hold("alias_not_supported"); continue; }
-    const sentenceFacts = input.factPolicy === "sentence_v2";
+    const sentenceFacts = usesSentenceFacts(input.factPolicy);
     if (sentenceFacts ? !confirmedIdentity && !candidate.identityEvidence.some((evidence) => namesActualPersonV2(paragraphs.get(evidence.paragraphId)!, evidence.quote, [candidate.name, ...candidate.aliases]))
       : candidate.identityEvidence.some((evidence) => prospective.test(paragraphs.get(evidence.paragraphId)!))) { hold("non_actual_identity"); continue; }
     // confident_v3: with no exact match, a single word can be the first or last name of exactly one person.
@@ -529,7 +598,8 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       return invalid;
     };
     let observations = candidate.observations;
-    const review: JudgedFact[] = [], dropped: JudgedFact[] = [];
+    const review: JudgedFact[] = [], dropped: JudgedFact[] = misquoted.map((observation) => ({ observation, reason: "quote_not_in_source" }));
+    let outfit: ValidatedCandidate["outfit"];
     if (sentenceFacts) {
       const person = known.get(candidate.existingCharacterId ?? "");
       const subject: FactSubject = { characterId: person?.id ?? "", pronouns: castFactPronouns(person?.profile["identity.pronouns"]),
@@ -545,6 +615,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       ];
       let status = input.currentStatuses?.get(subject.characterId) as CastStatus | undefined;
       observations = candidate.observations.filter((observation) => {
+        if (isBuiltOutfit(input.factPolicy, observation)) { dropped.push({ observation, reason: "unsupported_field" }); return false; }
         // A speaker's claim about an ordinary field keeps the old attribution rules. It never counts as a fact.
         if (observation.mode === "claim" && observation.field !== "state.status") {
           const problem = strictProblem(observation);
@@ -560,6 +631,18 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
         if (decision.kind === "publish" && observation.field === "state.status" && observation.value === "dead") status = "dead";
         return decision.kind === "publish";
       });
+      if (clothing && (clothing.wears.length || clothing.tookOff.length)) {
+        const decision = decideClothing({ change: clothing, paragraphs, current: input.currentOutfits?.get(subject.characterId) ?? null, subject, others, pointOfViewCharacterId: input.pointOfViewCharacterId ?? null });
+        const problem = decision.kind === "refused" ? decision.reason : decision.kind === "unclear" ? OUTFIT_UNCLEAR_REASON : null;
+        if (decision.kind === "changed") {
+          try { validateCastFiction(decision.value); observations = [...observations.slice(0, 19), outfitObservation(decision)]; }
+          catch { reject("non_fiction_value"); continue; }
+        } else if (problem) {
+          const [first] = [...clothing.wears, ...clothing.tookOff];
+          dropped.push({ observation: outfitObservation({ value: first!.item, paragraphId: first!.paragraphId, quote: first!.quote }), reason: problem });
+        }
+        outfit = { change: clothing, unchanged: decision.kind === "unchanged", unclear: decision.kind === "unclear" || decision.kind === "changed" && decision.unclear };
+      }
     } else {
       // The last problem names the candidate.
       const invalid = candidate.observations.map(strictProblem).filter((problem) => problem !== null).at(-1);
@@ -570,7 +653,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const identityBasis: CastIdentityBasis = explicitIdentity ? "user_confirmed" : candidate.existingCharacterId
       ? secondPersonIdentity || campaignCorroborated && !confident ? "corroborated" : "unique_name"
       : world && input.worldVersionId ? worldCorroborated && !confident ? "corroborated" : "unique_world_name" : "new_identity";
-    result.accepted.push({ ...candidate, observations, review, dropped, identityBasis, resolvedOrigin: candidate.existingCharacterId ? known.get(candidate.existingCharacterId)!.origin
+    result.accepted.push({ ...candidate, observations, review, dropped, ...(outfit ? { outfit } : {}), identityBasis, resolvedOrigin: candidate.existingCharacterId ? known.get(candidate.existingCharacterId)!.origin
       : world && input.worldVersionId ? { kind: "world", worldVersionId: input.worldVersionId, entityId: world.entityId } : { kind: "discovered" } });
   }
   return result;

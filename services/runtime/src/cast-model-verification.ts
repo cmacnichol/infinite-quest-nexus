@@ -1,6 +1,7 @@
 import { CampaignCastError } from "../../../packages/application/src/campaign-cast/ports.js";
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
 import { CAST_TRACKING_PROBLEM_COPY, castTrackingProblemSchema, type CastTrackingProblem } from "../../../packages/contracts/src/campaign-cast-automatic.js";
+import { castFactPolicyOutputSchemaVersion } from "../../../packages/contracts/src/campaign-cast-discovery.js";
 import { TRACKING_PROVIDER_TYPES } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { isTextExecutionRole } from "../../../packages/contracts/src/provider-roles.js";
 import { openAiOutputSchemaVersions, providerOutputSchemaVersionsV2 } from "../../../packages/contracts/src/provider-output-schema.js";
@@ -98,7 +99,7 @@ export function createCastModelVerification(input: {
     if (!canCheckCastModel(execution.providerType)) return false;
     const providerType = execution.providerType;
     const forms = providerType === "openai" ? openAiOutputSchemaVersions("cast_discovery")
-      : ["cast-discovery-v2", "cast-discovery-v1"].flatMap(version => compatibleOutputSchemaVersions("cast_discovery", version));
+      : [castFactPolicyOutputSchemaVersion.outfit_v3, castFactPolicyOutputSchemaVersion.sentence_v2, castFactPolicyOutputSchemaVersion.strict].flatMap(version => compatibleOutputSchemaVersions("cast_discovery", version));
     return forms.some(schema => capabilities.eligibilityV2({ advertisement: null, providerType, endpointIdentity: execution.endpointIdentity ?? "",
       apiRootIdentity: execution.apiRootIdentity, model: modelOf(execution), routeConfigHash: capabilityRouteConfigHash(execution.configuration),
       adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", schemaHash: schema.schemaHash, streaming: false, now: capabilities.now() }).status === "verified");

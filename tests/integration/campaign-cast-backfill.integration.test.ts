@@ -137,7 +137,7 @@ describe("accepted-history scan preview", () => {
         expect((await pool.query("SELECT 1 FROM campaign_cast_scans WHERE campaign_id=$1", [f.scope.campaignId])).rowCount).toBe(0);
         // A model nobody checked with these settings is asked to copy a made-up text. The story is not sent.
         expect(calls.length > 0).toBe(providerType !== "openrouter");
-        expect(calls.every(call => call.body.includes("Mira is missing.") && !call.body.includes(quote))).toBe(true);
+        expect(calls.every(call => call.body.includes("Synthetic narration in paragraph p1") && !call.body.includes(quote))).toBe(true);
         calls.length = 0;
         await pool.query("UPDATE provider_profiles SET configuration=configuration-'streaming' WHERE id=$1", [profile.id]);
         const scan = await api.start(f.scope, f.request);

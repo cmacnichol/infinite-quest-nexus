@@ -29,7 +29,7 @@ function providerFailureLogFields(error: unknown) {
 export async function prepareCastDiscoveryExecution(input: {
   ownerUserId: string; execution: RuntimeTextExecution; ports: TextExecutionPlanDiscoveryPorts;
   responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]; identityPolicy?: CastIdentityPolicy;
-  /** Absent: `sentence_v2`, or `strict` for a direct model whose route has verified only the older response schema. */
+  /** Absent: `outfit_v3`, or an older one for a direct model whose route has verified only an older response schema. */
   factPolicy?: CastFactPolicy; castPresetsEnabled?: boolean;
 }): Promise<CastDiscoveryExecution> {
   if (!isTextExecutionRole(input.execution.providerRole) || !TRACKING_PROVIDER_TYPES.includes(input.execution.providerType)) {
@@ -40,7 +40,7 @@ export async function prepareCastDiscoveryExecution(input: {
   const identityPolicy = input.identityPolicy ?? "strict";
   const promptIdentifier = castDiscoveryPolicyPrompt[identityPolicy];
   const promptFor = (factPolicy: CastFactPolicy) => castDiscoveryTrustedPrompt(promptIdentifier, factPolicy);
-  let factPolicy = input.factPolicy ?? "sentence_v2";
+  let factPolicy = input.factPolicy ?? "outfit_v3";
   const prepared = await prepareAuthoringTextExecution({ ownerUserId: input.ownerUserId, execution, ports: input.ports,
     protocolVersion: CAST_DISCOVERY_PROTOCOL, operationPrompts: { cast_discovery: promptFor(factPolicy) } });
   const admission = prepareTextResponseContractAdmission({ execution, selection: prepared.routeBasis.selection,
@@ -95,7 +95,8 @@ export function createCastDiscoveryExtractor(input: {
     }
     const request = { systemPrompt: plan.prompt, input: buildCastDiscoveryInput({ source: claim.source,
       knownCharacters: claim.identities.characters, worldCharacters: claim.identities.worldCharacters, identityHints: claim.identities.identityHints, seedActivations: claim.identities.seedActivations, worldVersionId: claim.identities.worldVersionId,
-      identityPolicy: identity.data.identityPolicy }) };
+      identityPolicy: identity.data.identityPolicy, ...(identity.data.factPolicy === "outfit_v3" ? { factPolicy: identity.data.factPolicy,
+        pointOfViewCharacterId: claim.identities.pointOfViewCharacterId, outfits: claim.identities.outfits } : {}) }) };
     const candidate = plan.candidates[0]!;
     const profile = { providerType: admission.providerType, baseUrl: "", model: candidate.modelId,
       contextWindowTokens: candidate.contextWindowTokens, maxOutputTokens: candidate.maxOutputTokens,

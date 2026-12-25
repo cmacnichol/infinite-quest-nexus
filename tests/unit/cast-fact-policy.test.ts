@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { decideFactV2, factSentences, namesActualPersonV2, statesValueV2, type CastStatus, type FactSubject } from "../../packages/domain/src/cast-fact-policy.js";
+import { decideFactV2, factSentences, namesActualPersonV2, statesValueV2, type CastStatus, type FactSubject, decideGarmentV3 } from "../../packages/domain/src/cast-fact-policy.js";
+import { applyOutfitChange, decideClothing, garmentWord, outfitItems } from "../../packages/domain/src/cast-outfit.js";
 import type { CastTrackedField } from "../../packages/contracts/src/campaign-cast.js";
 
 const person = (name: string, pronouns: FactSubject["pronouns"]): FactSubject => ({ characterId: name.toLowerCase(), names: [name], pronouns });
@@ -206,5 +207,89 @@ describe("sentence_v2 fact rules", () => {
     expect(statesValueV2(comparison, comparison, "wounded")).toBe(true);
     expect(statesValueV2("If Mara is wounded, we stop.", "If Mara is wounded, we stop.", "wounded")).toBe(false);
     expect(statesValueV2("Mara is not wounded.", "Mara is not wounded.", "wounded")).toBe(false);
+  });
+});
+
+describe("one reported garment", () => {
+  const you = { characterId: "you", names: ["Marian"], pronouns: "she" as const }, tom = { characterId: "tom", names: ["Tom", "Tom Reed"], pronouns: "he" as const }, ada = { characterId: "ada", names: ["Ada"], pronouns: "she" as const };
+  const people = { you, tom, ada };
+  const says = (paragraph: string, item: string, who: keyof typeof people, worn = true, alsoCalled?: string) => decideGarmentV3({ paragraph, quote: paragraph, item, worn, subject: people[who],
+    others: Object.values(people).filter((person) => person !== people[who]), pointOfViewCharacterId: "you", ...(alsoCalled ? { alsoCalled } : {}) }).kind === "publish";
+  /** Each sentence with the one person who wears the garment afterwards, or who took it off. */
+  it.each([
+    ["You button your long grey cloak.", "long grey cloak", "you"],
+    ["Tom shrugs into a sheepskin coat.", "sheepskin coat", "tom"],
+    ["Tom helps you into a dark coat.", "dark coat", "you"],
+    ["You help Tom into a dark coat.", "dark coat", "tom"],
+    ["Ada drapes a shawl over Tom's shoulders.", "shawl", "tom"],
+    ["Back in your room you swap the gown for a dark riding coat.", "dark riding coat", "you"],
+    ["In your room Tom puts on a dark coat.", "dark coat", "tom"],
+    ["In the small room Tom puts on his coat while you wait.", "coat", "tom"],
+    ["After the walk with Tom you put on a hat.", "hat", "you"],
+    ["Behind Tom you put on a hat.", "hat", "you"],
+    ["Tom packs while you wait, and puts on a coat.", "coat", "tom"],
+    ["Dressed in a green gown, Ada greets Tom.", "green gown", "ada"],
+    ["You take the coat from its hook and put it on.", "coat", "you"]
+  ] as const)("belongs to one person: %s", (paragraph, item, who) => {
+    expect((Object.keys(people) as (keyof typeof people)[]).filter((person) => says(paragraph, item, person))).toEqual([who]);
+  });
+  it.each(["You hang your brown coat on the hook.", "Your brown coat goes back on its hook.", "You let the brown coat fall to the floor."])("comes off: %s", (paragraph) => {
+    expect((Object.keys(people) as (keyof typeof people)[]).filter((person) => says(paragraph, "brown coat", person, false))).toEqual(["you"]);
+  });
+  it.each(["\"Put on the red coat,\" says Tom.", "Tomorrow you will wear the red coat.", "If you wear the red coat, they will know you.", "Do you put on the red coat?", "You do not put on the red coat.", "You remember the red coat you wore years ago.",
+    "You fold the red coat.", "You mend the red coat.", "The portrait shows you in the red coat.", "You want to put on the red coat.", "You hand Tom the red coat."])("is not worn: %s", (paragraph) => {
+    for (const person of Object.keys(people) as (keyof typeof people)[]) expect(says(paragraph, "red coat", person), person).toBe(false);
+  });
+  it("lets only something that comes off have another name", () => {
+    expect(says("You hang up the mantle.", "cloak", "you", false, "cloak")).toBe(true);
+    expect(says("You put on the mantle.", "cloak", "you", true, "cloak")).toBe(false);
+  });
+});
+
+describe("an outfit", () => {
+  const change = (current: string | null, tookOff: string[], wears: string[], all = false) => {
+    const result = applyOutfitChange(current, { all, tookOff, wears });
+    return result.kind === "changed" ? `${result.value}${result.unclear ? " (unclear)" : ""}` : result.kind;
+  };
+  it.each([
+    ["a long grey cloak over a linen shirt", ["long grey cloak", "linen shirt"]],
+    ["A black and white shirt, and a pair of old boots.", ["black and white shirt", "old boots"]],
+    ["blue jacket; the grey trousers\nhis hat", ["blue jacket", "grey trousers", "hat"]],
+    ["", []]
+  ])("is a list of items: %s", (outfit, items) => { expect(outfitItems(outfit)).toEqual(items); });
+  it("knows the garment by its last word before a description", () => {
+    expect(["a long coat with brass buttons", "the gown from Paris", "her riding boots"].map(garmentWord)).toEqual(["coat", "gown", "boots"]);
+  });
+  it.each([
+    ["one comes off", "grey cloak, linen shirt", ["the cloak"], [], "linen shirt"],
+    ["one comes on", "linen shirt", [], ["a red jacket"], "red jacket, linen shirt"],
+    ["one for another", "grey cloak, linen shirt", ["cloak"], ["a red jacket"], "red jacket, linen shirt"],
+    ["a second coat replaces the first", "brown coat, hat", [], ["a red coat"], "red coat, hat"],
+    ["a better description of the same one", "coat, hat", [], ["a brown coat"], "brown coat, hat"],
+    ["the same one again", "brown coat, hat", [], ["the coat"], "unchanged"],
+    ["the wet one is the one that is worn", "long grey cloak, shirt", ["the wet cloak"], ["a leather coat"], "leather coat, shirt"],
+    ["another colour is another one", "brown coat, shirt", ["the red coat"], ["a hat"], "hat, brown coat, shirt (unclear)"],
+    ["nobody knew of it", "shirt", ["gloves"], [], "unclear"],
+    ["everything is new", "grey cloak, linen shirt", ["cloak"], ["a green gown"], "green gown", true],
+    ["out of all clothes, and into new ones", "grey cloak, linen shirt", ["the wet clothes"], ["a dry shirt", "brown trousers"], "dry shirt, brown trousers"],
+    ["out of all clothes, and nobody says into what", "grey cloak, linen shirt", ["everything"], [], "unclear"],
+    ["the last one comes off", "gown", ["gown"], [], "unclear"],
+    ["nothing was known before", null, [], ["a red jacket"], "red jacket"]
+  ] as const)("changes: %s", (_name, current, tookOff, wears, expected, all: boolean = false) => { expect(change(current, [...tookOff], [...wears], all)).toBe(expected); });
+
+  it("takes only what the story says, and tells when a part of the change is missing", () => {
+    const tom = { characterId: "tom", names: ["Tom"], pronouns: "he" as const }, ada = { characterId: "ada", names: ["Ada"], pronouns: "she" as const };
+    const says = (paragraph: string, wears: string[], tookOff: string[] = []) => {
+      const cited = (items: string[]) => items.map((item) => ({ item, paragraphId: "p1", quote: paragraph }));
+      return decideClothing({ change: { wears: cited(wears), tookOff: cited(tookOff), change: "some" }, paragraphs: new Map([["p1", paragraph]]), current: "grey cloak, shirt", subject: tom, others: [ada], pointOfViewCharacterId: null });
+    };
+    expect(says("Tom puts on a red jacket.", ["red jacket"])).toMatchObject({ kind: "changed", value: "red jacket, grey cloak, shirt", unclear: false, quote: "Tom puts on a red jacket." });
+    // The answer claims a hat that is not in the text, so the new outfit may lack something.
+    expect(says("Tom puts on a red jacket.", ["red jacket", "hat"])).toMatchObject({ kind: "changed", value: "red jacket, grey cloak, shirt", unclear: true });
+    // An answer may write "a" where the story writes "his".
+    expect(says("Tom hangs up his wet cloak.", [], ["a wet cloak"])).toMatchObject({ kind: "changed", value: "shirt", unclear: false });
+    // What he already wears needs no proof.
+    expect(says("Tom puts on a red jacket.", ["red jacket", "shirt"])).toMatchObject({ kind: "changed", unclear: false });
+    expect(says("Ada puts on a red jacket.", ["red jacket"])).toMatchObject({ kind: "refused" });
   });
 });

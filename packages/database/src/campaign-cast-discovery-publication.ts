@@ -17,7 +17,7 @@ import { characterProfileSchema, playableCharacterSchema } from "../../contracts
 import { readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { readCampaignMatchingSettings } from "./campaign-cast-matching-repository.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
-import { applyCastBatchWithClient, readCastStatusesAtWithClient, initializeCastWithClient, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
+import { applyCastBatchWithClient, readCastOutfitsAtWithClient, readCastStatusesAtWithClient, initializeCastWithClient, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
 import type { CastDiscoveryClaim } from "./campaign-cast-job-repository.js";
 import type { DatabaseClient } from "./pool.js";
@@ -37,7 +37,7 @@ export function compactCastDiscoveryCharacters(cast: CastCharacter[]) {
 }
 
 /** Capture once per chunk, before the first physical extraction attempt. A caller that already has the cast passes it, and nothing is written. */
-export async function captureCastDiscoveryIdentities(client: DatabaseClient, scope: CastScope, snapshot?: CastSnapshot): Promise<CastDiscoveryIdentitySnapshot> {
+export async function captureCastDiscoveryIdentities(client: DatabaseClient, scope: CastScope, snapshot?: CastSnapshot, outfitsOf?: OutfitSource): Promise<CastDiscoveryIdentitySnapshot> {
   const cast = snapshot ?? await initializeCastWithClient(client, scope);
   const world = (await client.query(`SELECT c.world_version_id,c.selected_character_id,c.selected_character_world_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id
     WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
@@ -57,7 +57,30 @@ export async function captureCastDiscoveryIdentities(client: DatabaseClient, sco
   const worldCharacters = allWorldCharacters.filter(person => !represented.some(origin => [person.entityId, ...person.equivalentEntityIds ?? []].includes(origin.entityId)));
   const representedWorldCharacters = allWorldCharacters.flatMap(person => [...new Set(represented.filter(origin => [person.entityId, ...person.equivalentEntityIds ?? []].includes(origin.entityId)).map(origin => cast.characters.find(person => person.id === origin.characterId)?.mergedIntoCharacterId ?? origin.characterId))]
     .map(characterId => ({ ...person, characterId })));
-  return castDiscoveryIdentitySnapshotSchema.parse({ revision: cast.revision, ...compactCastDiscoveryCharacters(cast.characters), worldVersionId: world.world_version_id, worldCharacters, representedWorldCharacters });
+  return castDiscoveryIdentitySnapshotSchema.parse({ revision: cast.revision, ...compactCastDiscoveryCharacters(cast.characters), worldVersionId: world.world_version_id, worldCharacters, representedWorldCharacters,
+    ...(outfitsOf ? await captureOutfits(client, scope, cast.characters, outfitsOf) : {}) });
+}
+
+type OutfitSource = { turnId: string; turnNumber: number; chunkOrdinal: number };
+/** The first part of a turn changes what people wore after the turn before, so a second reading of it finds the same. Later parts build on the earlier ones. */
+const outfitTurn = (source: Omit<OutfitSource, "turnId">) => source.chunkOrdinal ? source.turnNumber : source.turnNumber - 1;
+
+/** `outfit_v3`: whom the turn calls "you", and what everybody wore before it. */
+async function captureOutfits(client: DatabaseClient, scope: CastScope, characters: readonly CastCharacter[], turn: OutfitSource) {
+  const leader = await readSourcePointOfView(client, scope, turn.turnId, characters), person = characters.find((item) => item.id === leader);
+  const outfits = await readCastOutfitsAtWithClient(client, scope, outfitTurn(turn));
+  return { ...(leader ? { pointOfViewCharacterId: person?.mergedIntoCharacterId ?? leader } : {}),
+    outfits: characters.filter((item) => !item.mergedIntoCharacterId).flatMap((item) => outfits.has(item.id) ? [{ characterId: item.id, clothing: outfits.get(item.id)! }] : []) };
+}
+
+/**
+ * "You" in narration names the source turn's Point-of-View Character (D41). A turn from before R1b has none recorded: that was the Starting Character.
+ * Without the source turn row there is no Point-of-View Character at all.
+ */
+async function readSourcePointOfView(client: DatabaseClient, scope: CastScope, turnId: string, characters: readonly Pick<CastCharacter, "id" | "origin">[]): Promise<string | undefined> {
+  const turn = (await client.query<{ pov_character_id: string | null }>("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3",
+    [turnId, scope.campaignId, scope.ownerUserId])).rows[0];
+  return turn ? turn.pov_character_id ?? characters.find((person) => person.origin.kind === "protagonist")?.id : undefined;
 }
 
 export async function applyValidatedCastDiscovery(client: DatabaseClient, claim: CastDiscoveryClaim, livePresetsEnabled = false) {
@@ -83,15 +106,13 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const ids = [...new Set([...historical, ...matches])];
     return historical.length && ids.length === 1 ? { ...candidate, existingCharacterId: ids[0]! } : candidate;
   }) };
-  // "You" in narration names the source turn's Point-of-View Character (D41). A turn from before R1b has none recorded: that was the Starting Character.
-  // Without the source turn row there is no Point-of-View Character at all.
-  const sourceTurn = (await client.query<{ pov_character_id: string | null }>("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3",
-    [claim.source.turnId, claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
-  const capturedPointOfView = sourceTurn ? sourceTurn.pov_character_id ?? captured.characters.find(person => person.origin.kind === "protagonist")?.id : undefined;
+  const capturedPointOfView = await readSourcePointOfView(client, claim.scope, claim.source.turnId, captured.characters);
   // The sources of a scan are older than the current cast, so a death counts only from its own turn on.
   const currentStatuses = output.characters.some(candidate => candidate.observations.some(observation => observation.field === "state.status"))
     ? await readCastStatusesAtWithClient(client, claim.scope, claim.source.turnNumber) : undefined;
-  const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, factPolicy, currentStatuses, knownCharacters: captured.characters,
+  // Read now and not taken from the captured identities: an earlier part of this turn may have changed somebody's clothes since.
+  const currentOutfits = factPolicy === "outfit_v3" ? await readCastOutfitsAtWithClient(client, claim.scope, outfitTurn({ turnNumber: claim.source.turnNumber, chunkOrdinal: claim.chunkOrdinal })) : undefined;
+  const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, factPolicy, currentStatuses, currentOutfits, knownCharacters: captured.characters,
     worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
     nonCharacterRules, worldIdentityOwners, ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });
   const pinned = (await client.query(`SELECT c.world_version_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
@@ -103,6 +124,8 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const characterIds: string[] = [], observationIds: string[] = [];
   type JudgedFacts = Parameters<typeof countCastFacts>[0]["dropped"][number];
   const droppedFacts: JudgedFacts[] = [], heldFacts: JudgedFacts[] = [];
+  /** People whose clothes changed in a way that no recorded outfit shows. Pictures then trust the story over the record. */
+  const unclearOutfits = new Set<string>();
   let accepted = 0;
   /** Situation fields and unauthored characters record Observations; lasting changes to an authored profile become proposals. */
   const splitAuthored = createAuthoredObservationSplitter(client, claim.scope);
@@ -114,7 +137,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const evidence = (citation: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn", turnId: claim.source.turnId,
     turnNumber: claim.source.turnNumber, narrationRevision: claim.source.narrationRevision, sourceHash: claim.source.sourceHash,
     paragraphId: castSourceParagraphId(citation.paragraphId), quote: citation.quote });
-  const holdDetails = async (id: string, candidate: typeof first.accepted[number], held: HeldCastDetail[], proposal: Omit<typeof first.accepted[number], "resolvedOrigin" | "identityBasis" | "review" | "dropped">) => {
+  const holdDetails = async (id: string, candidate: typeof first.accepted[number], held: HeldCastDetail[], proposal: Omit<typeof first.accepted[number], "resolvedOrigin" | "identityBasis" | "review" | "dropped" | "outfit">) => {
     if (!held.length) return;
     const person = current.characters.find(item => item.id === id);
     const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
@@ -124,11 +147,11 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
       source: claim.source, proposal, character: target, revision: current.revision, boundary: current.boundary, held });
   };
   for (const candidate of first.accepted) {
-    const { resolvedOrigin, identityBasis, review, dropped, ...supported } = candidate;
+    const { resolvedOrigin, identityBasis, review, dropped, outfit, ...supported } = candidate;
     droppedFacts.push(...dropped.map(item => ({ localKey: candidate.localKey, facts: [item.observation], reason: item.reason })));
     // An identity that is held after all keeps every fact a person may still decide.
     const proposal = { ...supported, observations: [...supported.observations, ...review.map(item => item.observation)] };
-    const originalProposal = output.characters.find(item => item.localKey === candidate.localKey)!;
+    const { clothing: _clothing, ...originalProposal } = { clothing: null, ...output.characters.find(item => item.localKey === candidate.localKey)! };
     if (isReviewDismissed(activeDismissals, claim.source, { kind: "identity", proposal: originalProposal })) continue;
     const notDismissed = (observation: typeof supported.observations[number]) =>
       !isReviewDismissed(activeDismissals, claim.source, { kind: "detail", proposal: originalProposal, observation });
@@ -164,7 +187,10 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const effectiveNow = now?.mergedIntoCharacterId ?? now?.id;
     const pointOfViewNow = current.characters.find(person => person.id === capturedPointOfView);
     const currentPointOfView = pointOfViewNow?.mergedIntoCharacterId ?? pointOfViewNow?.id ?? capturedPointOfView;
-    const checked = validateCastDiscovery({ source: claim.source, factPolicy, currentStatuses, output: { version: output.version, characters: [{ ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId }] }, knownCharacters: reconciled,
+    // The outfit is built again from the reported change, so that it is judged against today's cast like every other fact.
+    const again = { ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId, ...(factPolicy === "outfit_v3"
+      ? { observations: proposal.observations.filter(item => item.field !== "state.clothing"), clothing: outfit?.change ?? null } : {}) };
+    const checked = validateCastDiscovery({ source: claim.source, factPolicy, currentStatuses, currentOutfits, output: { version: output.version, characters: [again] }, knownCharacters: reconciled,
       worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
       nonCharacterRules, worldIdentityOwners, ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
     const recheck = checked.accepted[0];
@@ -175,6 +201,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const eligibleObservations = supported.observations.filter(observation => notDismissed(observation) && recheck.observations.some(item => same(item, observation)));
     const reviewed: HeldCastDetail[] = recheck.review.filter(item => notDismissed(item.observation));
     let characterId = candidate.existingCharacterId;
+    if (outfit?.unclear && effectiveNow) unclearOutfits.add(effectiveNow);
     if (!characterId && resolvedOrigin.kind === "world") {
       characterId = current.characters.find((person) => person.id === representedId || (person.origin.kind === "world"
         && person.origin.worldVersionId === resolvedOrigin.worldVersionId && person.origin.entityId === resolvedOrigin.entityId))?.id ?? null;
@@ -256,8 +283,12 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   heldFacts.push(...unresolved.map(item => ({ localKey: item.candidate.localKey, facts: item.candidate.observations, reason: item.code })));
   const recorded = observationIds.length ? (await client.query<{ field: CastTrackedField }>("SELECT field FROM campaign_cast_observations WHERE id=ANY($1::uuid[]) AND campaign_id=$2 AND owner_user_id=$3",
     [observationIds, claim.scope.campaignId, claim.scope.ownerUserId])).rows.map(item => item.field) : [];
-  const facts = countCastFacts({ proposed: output.characters, dropped: droppedFacts, held: heldFacts, rejected, recorded });
-  return { characterIds, observationIds, validationSummary: { accepted, unresolved: unresolved.length, rejected, facts,
+  // A change of clothes counts as one fact. One that people already wore adds nothing, so it is no lost fact either.
+  const unchanged = new Set(first.accepted.filter(person => person.outfit?.unchanged).map(person => person.localKey));
+  const proposed = output.characters.map(person => "clothing" in person && person.clothing && (person.clothing.wears.length || person.clothing.tookOff.length) && !unchanged.has(person.localKey)
+    ? { localKey: person.localKey, observations: [...person.observations, { field: "state.clothing" as const }] } : person);
+  const facts = countCastFacts({ proposed, dropped: droppedFacts, held: heldFacts, rejected, recorded });
+  return { characterIds, observationIds, validationSummary: { accepted, unresolved: unresolved.length, rejected, facts, ...(unclearOutfits.size ? { unclearOutfits: [...unclearOutfits] } : {}),
     worldIdentitySnapshot: { worldVersionId: captured.worldVersionId, identities: validationWorldCharacters.map(person => ({ entityId: person.entityId,
       name: person.name, aliases: person.aliases, ...(person.identityHints ? { identityHints: person.identityHints } : {}) })) } } };
 }

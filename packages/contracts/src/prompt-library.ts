@@ -79,10 +79,23 @@ Copy every value word for word from its quote, as the shortest phrase that state
 Report the situation the narration leaves a person in: state.location, state.condition, state.clothing and story.goals. Ignore what is only planned, feared, dreamed, remembered, compared or conditional.
 Report state.status only when it changes, with the value dead, missing, departed or alive. These four words need not appear in the quote. Use dead for a completed death, missing when nobody knows where the person is, departed when the person leaves for good, and alive when a missing or departed person is back. Dying, sleeping, leaving a room or being tired is not a status. A status that a speaker only asserts has mode claim.
 Report lasting looks in the matching appearance field, such as appearance.hair, appearance.eyes, appearance.build or appearance.distinguishingFeatures, and only when one sentence names the person and states the detail. Use appearance.description only when no other appearance field fits.`;
+/** `outfit_v3`: the sentence rules, with clothes as what came and went. */
+export const CAST_DISCOVERY_OUTFIT_FACTS_BLOCK = `For this job the response format is cast-discovery-v3, with version 3. The facts below follow these rules.
+Copy every value word for word from its quote, as the shortest phrase that states it. Keep a quote to the sentence that states the value, with the sentence that names the person when a pronoun stands for them.
+Report the situation the narration leaves a person in: state.location, state.condition and story.goals. Ignore what is only planned, feared, dreamed, remembered, compared or conditional.
+Report state.status only when it changes, with the value dead, missing, departed or alive. These four words need not appear in the quote. Use dead for a completed death, missing when nobody knows where the person is, departed when the person leaves for good, and alive when a missing or departed person is back. Dying, sleeping, leaving a room or being tired is not a status. A status that a speaker only asserts has mode claim.
+Report lasting looks in the matching appearance field, such as appearance.hair, appearance.eyes, appearance.build or appearance.distinguishingFeatures, and only when one sentence names the person and states the detail. Use appearance.description only when no other appearance field fits.
+"you" in the input is the ID of the person whom the narration calls "you". Report what the narration says about "you" and "your" under that ID and that person's name, with a sentence that says "you" or "your" as the identity evidence.
+Clothes are never an observation. Every person has the entry clothing for them. It is null when the narration does not say what this person wears, puts on or takes off. Report a person for a change of clothes alone, too, but leave out a supplied person whom the narration does not mention.
+- wears: each garment the narration shows on this person's body, also one that it only mentions, such as "your boots". One entry for each garment, with the colour or material that the narration gives.
+- tookOff: each garment that leaves this person's body: taken off, hung up, dropped, given away or swapped. currentClothing is what the person wore before this narration. When it lists the garment, write its words from there.
+- change: "all" only when the person changes into other clothes or gets dressed, or when the narration describes what they are dressed in as a whole, such as a dress or a suit. "some" in every other case, because the rest stays on: a coat, a hat or shoes put on or taken off, or one garment swapped for another.
+Give a garment only to the person who wears it. When Tom puts on a raincoat while you wait, only Tom has a change. Leave out clothes that somebody only holds, folds, buys, mends, hands over, talks about, plans, imagines or remembers, and clothes in a question or a picture.`;
 
 export function castDiscoveryTrustedPrompt(identifier: CastDiscoveryPromptIdentifier, factPolicy: CastFactPolicy = "strict"): string {
   const prompt = identityPrompt(identifier);
-  return factPolicy === "sentence_v2" ? `${prompt}\n${CAST_DISCOVERY_SENTENCE_FACTS_BLOCK}` : prompt;
+  return factPolicy === "outfit_v3" ? `${prompt}\n${CAST_DISCOVERY_OUTFIT_FACTS_BLOCK}`
+    : factPolicy === "sentence_v2" ? `${prompt}\n${CAST_DISCOVERY_SENTENCE_FACTS_BLOCK}` : prompt;
 }
 function identityPrompt(identifier: CastDiscoveryPromptIdentifier): string {
   switch (identifier) {
