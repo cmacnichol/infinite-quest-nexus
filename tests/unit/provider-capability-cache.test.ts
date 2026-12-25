@@ -50,6 +50,22 @@ describe("provider capability cache", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("asks the caller at every use how old a stored value may be, and never keeps one longer than a day", async () => {
+    let now = 0;
+    const cache = new ProviderCapabilityCache<{ loaded: boolean }>({ now: () => now });
+    const load = vi.fn(async () => ({ loaded: true }));
+    const read = (maxAgeMs?: (value: { loaded: boolean }) => number) => cache.load(key, load, false, maxAgeMs);
+    await read();
+    now = 60_000;
+    await read(value => value.loaded ? 60_001 : 0);
+    expect(load).toHaveBeenCalledTimes(1);
+    await read(value => value.loaded ? 60_000 : 0);
+    expect(load).toHaveBeenCalledTimes(2);
+    now += 86_400_000;
+    await read(() => Number.POSITIVE_INFINITY);
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
   it("detaches an invalidated in-flight load so a fresh discovery cannot be overwritten", async () => {
     let resolveFirst: ((value: { supportedParameters: readonly string[]; discoveredAt: string }) => void) | undefined;
     const cache = new ProviderCapabilityCache<{ supportedParameters: readonly string[]; discoveredAt: string }>({ now: () => 0 });

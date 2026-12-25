@@ -8,10 +8,11 @@ export class ProviderCapabilityCache<T> {
   private readonly inFlight = new Map<string, InFlightEntry<T>>();
   private readonly now: () => number;
   constructor(options: Readonly<{ now?: () => number }> = {}) { this.now = options.now ?? Date.now; }
-  async load(key: ProviderCapabilityCacheKey, loader: () => Promise<T>, refresh = false): Promise<T> {
+  /** `maxAgeMs` is asked for the stored value, so a caller that needs newer evidence also refuses an older entry. */
+  async load(key: ProviderCapabilityCacheKey, loader: () => Promise<T>, refresh = false, maxAgeMs: (value: T) => number = () => DAY_MS): Promise<T> {
     const identity = JSON.stringify([key.ownerUserId, key.providerProfileId, key.providerType, key.endpointIdentity, key.model, key.routeConfigHash, key.adapterProtocol]);
     const existing = this.entries.get(identity);
-    if (!refresh && existing && this.now() - existing.loadedAt < DAY_MS) { this.entries.delete(identity); this.entries.set(identity, existing); return existing.value; }
+    if (!refresh && existing && this.now() - existing.loadedAt < Math.min(DAY_MS, maxAgeMs(existing.value))) { this.entries.delete(identity); this.entries.set(identity, existing); return existing.value; }
     if (refresh) this.entries.delete(identity);
     const pending = this.inFlight.get(identity);
     // An explicit refresh supersedes an ordinary observation, while concurrent

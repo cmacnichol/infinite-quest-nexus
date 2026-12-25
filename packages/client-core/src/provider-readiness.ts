@@ -1,4 +1,4 @@
-import type { SafeProviderProfileView } from "@infinite-quest/contracts";
+import type { ModelContextLimits, SafeProviderProfileView } from "@infinite-quest/contracts";
 import { LEGACY_RESPONSE_FORMAT_IDENTITIES, providerStreamingEnabled, findProviderOutputSchemaV2, responseFormatCapabilitySchema } from "@infinite-quest/contracts";
 
 export type ProviderTimestampParser = (value: string) => number;
@@ -18,6 +18,8 @@ export interface ProviderInventoryObservation {
   readonly modelIds: readonly string[];
   readonly checkedAt: string | null;
   readonly responseFormatCapability?: SafeProviderProfileView["responseFormatCapability"];
+  /** What the list said about the context of `modelId`. */
+  readonly contextLimits?: ModelContextLimits;
 }
 
 export type ProviderReadinessState = "not-configured" | "checking" | "ready" | "unavailable";

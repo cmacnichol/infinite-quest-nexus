@@ -77,6 +77,7 @@ import {
   worldVersionDeleteSchema,
   worldStatusUpdateSchema
 } from "../../../packages/contracts/src/world-library.js";
+import { compatibleServerChoiceSchema } from "../../../packages/contracts/src/compatible-server.js";
 import { apiErrorEnvelopeSchema } from "../../../packages/contracts/src/http.js";
 import { physicalTextAccountingSchema } from "../../../packages/contracts/src/physical-text-accounting.js";
 import { authoringFailureSchema } from "../../../packages/contracts/src/authoring.js";
@@ -1188,17 +1189,19 @@ export async function buildServer({
 
   app.get<{
     Params: { providerId: string };
-    Querystring: { providerRole?: string; refresh?: string };
+    Querystring: { providerRole?: string; refresh?: string; compatibleServer?: string };
   }>("/api/v1/providers/:providerId/models", async (request) => {
     const query = z.object({
       providerRole: z.literal("embedding").optional(),
-      refresh: z.enum(["true", "false"]).optional()
+      refresh: z.enum(["true", "false"]).optional(),
+      compatibleServer: compatibleServerChoiceSchema.optional()
     }).parse(request.query);
     return { models: await providers.models(
       await initialOwnerId(pool),
       uuidSchema.parse(request.params.providerId),
       query.providerRole,
-      query.refresh === "true"
+      query.refresh === "true",
+      query.compatibleServer
     )
     };
   });

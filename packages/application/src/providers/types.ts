@@ -238,6 +238,8 @@ export type ProviderModelInventoryRequest = OwnerScope & Readonly<{
   providerRole: ProviderRole;
   /** Explicit operator/API discovery may replace cached metadata. */
   refresh?: boolean;
+  /** An operator's choice of server software that is not saved yet. The list is read for it once and not kept. */
+  compatibleServer?: import("@infinite-quest/contracts").CompatibleServerChoice;
   /** Internal execution only. A direct model can use the profile budget when the model list is restricted. */
   directModel?: string;
 }>;

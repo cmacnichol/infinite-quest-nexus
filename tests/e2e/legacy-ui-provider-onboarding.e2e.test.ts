@@ -668,8 +668,8 @@ test("explicit model inventory retry preserves the unsaved provider draft", asyn
   await expect(page.locator("#providerOutputTokens input")).toHaveValue("70000");
   await page.getByRole("button", { name: /Synthetic story model/ }).click();
   await expect(page.locator("#providerDefaultModel input")).toHaveValue("vendor/discovered-story");
-  // The model's 65,536-token window has to leave room for the prompt.
-  await expect(page.locator("#providerOutputTokens input")).toHaveValue("65023");
+  // 70,000 does not fit the model's 65,536-token window. Half of the window stays for the prompt.
+  await expect(page.locator("#providerOutputTokens input")).toHaveValue("32768");
   expect(api.getInventoryCalls()).toBe(2);
   expect(requiredItem(api.discoveries, 1)).toMatchObject({ providerRole: "text", baseUrl: "https://draft.example.test/v1", apiKey: "synthetic-retry-secret" });
   expect(api.writes).toHaveLength(0);

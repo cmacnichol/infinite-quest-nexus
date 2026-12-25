@@ -1,6 +1,6 @@
 import {
   providerListResponseSchema, providerProfileInputSchema, providerProfileUpdateSchema,
-  safeProviderProfileViewSchema, promptTemplateOverrideSchema, type PromptCatalogKey
+  safeProviderProfileViewSchema, promptTemplateOverrideSchema, type CompatibleServerChoice, type PromptCatalogKey
 } from "@infinite-quest/contracts";
 import { createNexusHttpClient, createNoopSessionPort, createProviderPresetsApi } from "@infinite-quest/client-web";
 import { z } from "zod";
@@ -47,7 +47,9 @@ export function createOwnerSettingsApis(fetchImpl: typeof fetch = fetch) {
         method: "GET", path: providerPath(id) + "/models" + (role === "embedding" ? "?providerRole=embedding" : ""),
         responseSchema: inventory, signal
       }),
-      models: (id: string, signal: AbortSignal) => http.request({method: "GET", path: providerPath(id) + "/models?refresh=true", responseSchema: inventory, signal}),
+      /** `compatibleServer` is a choice in the form that is not saved yet. */
+      models: (id: string, signal: AbortSignal, compatibleServer?: CompatibleServerChoice) => http.request({method: "GET",
+        path: providerPath(id) + "/models?refresh=true" + (compatibleServer === undefined ? "" : `&compatibleServer=${compatibleServer}`), responseSchema: inventory, signal}),
       discover: (candidate: unknown, signal: AbortSignal) => http.request({method: "POST", path: "/providers/discover-models",
         body: json(providerProfileInputSchema.parse(candidate)), responseSchema: inventory, signal})
     },

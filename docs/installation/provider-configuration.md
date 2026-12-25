@@ -69,7 +69,7 @@ For **OpenAI-compatible → Story text**, new profiles start with **Modern** and
 
 A new profile gets these settings as soon as you choose a server. On an existing profile, choosing a server changes nothing else until you press the button. The server name and model name alone cannot establish support. Check each deployment and model before requiring schemas. These settings never turn on Story streaming by themselves.
 
-If the model list says that the server is oMLX, the editor suggests it. Nexus never sets it by itself, because a gateway can pass on the list of another server. In the API the setting is `configuration.compatibleServer` with the value `omlx` or `lmstudio`. Naming LM Studio changes no request, and existing schema records stay valid. For a profile that names oMLX:
+If the model list says that the server is oMLX, the editor suggests it. Nexus never sets it by itself, because a gateway can pass on the list of another server. In the API the setting is `configuration.compatibleServer` with the value `omlx` or `lmstudio`. Naming LM Studio changes no request for text, and existing schema records stay valid. Nexus then also reads the [context sizes](#context-limits) from LM Studio's own model list. For a profile that names oMLX:
 
 - **A story turn with Use schema when verified asks for plain JSON.** oMLX cannot write quotation marks or line breaks in a text with a maximum length, and the older (v1) schemas limit all their texts. Nexus neither sends them to oMLX nor accepts records for them.
 - **The other (v2) schemas still have that limit.** With **Require verified schema**, dialogue can lose its quotation marks, and Nexus has to guess the paragraphs. For stories, choose **Use schema when verified** or **Legacy JSON**.
@@ -86,6 +86,22 @@ Before you go back to an older version of Nexus, set **Server software** to **Ot
 Request overrides are saved through the API only, as `configuration.textExecutionOverrides` on a text profile: `parameters`, such as `temperature`, `max_tokens` and `top_p`, and `conservativeContextWindowTokens`. They count while native text execution is on. A prepared route uses all of them. Plain JSON uses the output limit, the temperature and the context window, in turns and in the work outside turns, but not yet for picture prompts; it does not send the other sampling parameters. An override never raises a limit of the profile, and the **Modern** preset sends a temperature only with `sampling` on.
 
 Apply migration `0163_compatible_chat_settings` before enabling these profiles. Drain revision 5 jobs before rolling back the worker. Retain the migration while saved plans contain Chat settings.
+
+## Context limits
+
+When a profile allows more context than its model holds, a request can fail or the model can miss part of the prompt. Nexus compares three sizes:
+
+| Size | Where it comes from |
+| --- | --- |
+| Configured | **Context window** in the profile |
+| Maximum | What the model supports, from the model list |
+| Loaded | What the running instance was loaded with, from the model list. It can be lower than the maximum |
+
+The lower of the last two is the limit. After **Check model inventory** on the Story text card, or **Refresh models** in the editor, a warning names a context window that is too large, or a maximum output that leaves no room for the prompt. The button in the warning fills in values that fit. Nothing is stored until you save the profile.
+
+For LM Studio through an **OpenAI-compatible** profile, choose **LM Studio (compatible)** under **Server software** and refresh the models. Its compatible model list has no sizes, so Nexus also reads `/api/v1/models` on the same server with the same key. Nexus does not ask other servers for that list.
+
+If a server reports no size, Nexus claims nothing. Enter **Context window** yourself. When you load a model with another size in LM Studio, Nexus uses the new one after a minute at most, and at once after a refresh. See [ADR 0062](../architecture/0062-reported-context-limits.md).
 
 ## Structured output policy for Story text
 

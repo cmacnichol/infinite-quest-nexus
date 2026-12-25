@@ -13,6 +13,7 @@
         <div><dt>Structured output</dt><dd data-readiness-capability>Not verified</dd></div>
       </dl>
       <p class="provider-readiness-gaps" data-readiness-gaps></p>
+      <p class="provider-context-warning" data-readiness-context></p>
       <wa-button id="checkTextProviderInventory" variant="neutral" appearance="outlined" data-readiness-check="text">Check model inventory</wa-button>
     </section>
     <section class="provider-readiness" data-provider-readiness="image" aria-labelledby="imageProviderReadinessTitle">
@@ -84,6 +85,10 @@
           <wa-input id="providerDefaultModel" label="Default model" readonly placeholder="Click to choose a model" title="The model Nexus uses when a campaign does not request a model override."></wa-input>
           <wa-button id="chooseProviderDefaultModel" variant="neutral" appearance="outlined">Choose model</wa-button>
           <wa-button id="refreshProviderModels" variant="neutral" appearance="outlined" aria-label="Refresh models from endpoint" title="Refresh active and inactive models from this endpoint">Refresh models</wa-button>
+        </div>
+        <div id="providerContextNotice" class="provider-context-notice" tabindex="-1" hidden>
+          <p id="providerContextNoticeText" class="provider-context-warning" role="status" aria-live="polite"></p>
+          <wa-button id="applyProviderContextCorrection" variant="neutral" appearance="outlined" hidden>Use the reported limits</wa-button>
         </div>
         <div id="providerPresetSelectionPanel" class="provider-choice text-model-setting" hidden>
           <wa-select id="providerPresetSelect" label="Preset">

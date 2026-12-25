@@ -21,7 +21,7 @@ We compared three ways to handle this: a tuned preset that is forgotten again, a
 
 **One control names the server and one button fills in its settings.** **Server software** replaces the old list, because two lists side by side both offered oMLX and one changed the other. **Apply recommended settings** fills in the Chat fields and the structured output policy for the chosen server. A new profile gets them as soon as a server is chosen. On an existing profile the choice changes nothing but the name, because somebody may have set the other fields on purpose.
 
-**LM Studio is a name without special treatment.** It is saved so that the editor can show what was chosen and recommend the right settings. Requests, schemas and records are the same as for an unnamed server.
+**LM Studio is a name without special treatment in requests.** It is saved so that the editor can show what was chosen and recommend the right settings. Requests for text, schemas and records are the same as for an unnamed server. Since [ADR 0062](./0062-reported-context-limits.md), the name also tells Nexus to read the context sizes from LM Studio's own model list.
 
 **A person names the server.** oMLX writes its name into the `owned_by` field of its model list. The editor uses that for a suggestion and saves nothing. A gateway can pass such a list on, and the wrong name would change how stories are written.
 

@@ -8,7 +8,7 @@ export type ProviderResponseFormatCapabilities = Readonly<{
   registryDigest: string;
   now(): string;
   discover(key: ProviderCapabilityCacheKey, load: () => Promise<ModelParameterAdvertisement | null>, refresh?: boolean): Promise<ModelParameterAdvertisement | null>;
-  discoverInventory(key: ProviderCapabilityCacheKey, load: () => Promise<ProviderModelInventory>, refresh?: boolean): Promise<ProviderModelInventory>;
+  discoverInventory(key: ProviderCapabilityCacheKey, load: () => Promise<ProviderModelInventory>, refresh?: boolean, maxAgeMs?: (inventory: ProviderModelInventory) => number): Promise<ProviderModelInventory>;
   eligibility(input: Omit<ResponseFormatEligibilityInput, "verifications"> & Readonly<{ expectedRegistryDigest?: string }>): ReturnType<typeof resolveResponseFormatEligibility>;
   eligibilityV2(input: Omit<ResponseFormatEligibilityV2Input, "verifications"> & Readonly<{ expectedRegistryDigest?: string }>): ReturnType<typeof resolveResponseFormatEligibilityV2>;
   invalidate(providerProfileId: string): void;
@@ -28,7 +28,7 @@ export function createProviderResponseFormatCapabilities(options: Readonly<{ rec
   const now = () => new Date((options.now ?? Date.now)()).toISOString();
   return Object.freeze({ registryDigest, now, discover: async (key, load, refresh) => {
     try { return await cache.load(key, load, refresh); } catch { return null; }
-  }, discoverInventory: (key, load, refresh) => inventoryCache.load(key, load, refresh), invalidate: (id) => { cache.invalidate(id); inventoryCache.invalidate(id); }, transactionLocal: () => createProviderResponseFormatCapabilities({
+  }, discoverInventory: (key, load, refresh, maxAgeMs) => inventoryCache.load(key, load, refresh, maxAgeMs), invalidate: (id) => { cache.invalidate(id); inventoryCache.invalidate(id); }, transactionLocal: () => createProviderResponseFormatCapabilities({
     records,
     registryDigest,
     ...(options.now ? { now: options.now } : {})
