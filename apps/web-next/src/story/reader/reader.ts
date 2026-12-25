@@ -43,7 +43,7 @@ export interface StoryReader {
   scenes(): readonly HTMLElement[];
   /** Everything that is being read: the scenes, and the turn that is being written. */
   texts(): readonly HTMLElement[];
-  /** Where a turn is on the page. While it is written again, that is its new text. */
+  /** Where a turn is on the page. While it is being written, that is its text so far. */
   scene(turnNumber: number): HTMLElement | null;
   inset(): number;
   flush(): void;
@@ -100,6 +100,7 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
 
   const shown = new Map<string, Scene>();
   let order: readonly string[] = [];
+  let writtenTurnNumber = 0;
   let openingSignature = "", noticeSignature = "";
 
   // These parts are drawn anew when they change. A button that is replaced between press and release never gets its click.
@@ -188,6 +189,7 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
       newer.update(state.group);
       preview.update(state.preview);
       preview.element.hidden = !showsPreview(state.preview.generation);
+      writtenTurnNumber = state.preview.turnNumber;
       if (state.earlierThan !== null) setText(earlierText, `You are reading an earlier turn. The story continues after Turn ${state.earlierThan}.`);
       earlier.hidden = state.earlierThan === null;
       composerRoot.hidden = !state.composerVisible;
@@ -196,7 +198,8 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
     texts: () => preview.element.hidden ? visibleScenes() : [...visibleScenes(), preview.element],
     scene(turnNumber) {
       const found = [...shown.values()].find(({ element }) => element.dataset.turnNumber === String(turnNumber))?.element;
-      return found?.hidden ? preview.element : found ?? null;
+      if (found && !found.hidden) return found;
+      return found || (turnNumber === writtenTurnNumber && !preview.element.hidden) ? preview.element : null;
     },
     inset: () => bar.element.parentElement ? bar.inset() : 0,
     flush: preview.flush,

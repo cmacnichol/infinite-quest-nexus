@@ -27,13 +27,25 @@ async function openTurn(page: Page, turnNumber: number) {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 }
+/** Turns continuous reading on or off in the profile. The menu for that is at the top of the page. */
+async function changeContinuousReading(page: Page) {
+  await page.getByRole("button", { name: "Profile", exact: true }).click();
+  await page.getByRole("menuitem", { name: "User Profile", exact: true }).click();
+  const profile = page.getByRole("dialog", { name: "User Profile", exact: true });
+  const saved = page.waitForResponse((response) => response.url().endsWith("/users/me/profile") && response.request().method() === "PATCH");
+  await profile.locator("[data-profile='continuous-reading']").click();
+  await saved;
+  await page.keyboard.press("Escape");
+  await expect(profile).toBeHidden();
+}
 async function open(page: Page, options: StoryReaderOptions & { size?: typeof desktop; turn?: number } = {}) {
   await page.setViewportSize(options.size ?? desktop);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const story = await installStoryReader(page, options);
   await page.goto(story.url(options.turn));
-  await expect(page.locator(".story-narration").first()).toBeVisible();
+  // A turn that is being written has a page of its own, which begins without any text.
+  await expect(options.writing ? preview(page) : page.locator(".story-narration").first()).toBeVisible();
   await expect(page.locator("[data-page=story-player]")).toHaveAttribute("aria-busy", "false");
   return { ...story, errors };
 }
@@ -41,7 +53,7 @@ async function open(page: Page, options: StoryReaderOptions & { size?: typeof de
 /** The paragraph below the bar and how far it is from it. */
 const readingPlace = (page: Page) => page.evaluate(() => {
   const line = document.querySelector("[data-story-reader-toolbar]")!.getBoundingClientRect().bottom;
-  const paragraphs = [...document.querySelectorAll<HTMLElement>("[data-story-leaf] .story-narration")];
+  const paragraphs = [...document.querySelectorAll<HTMLElement>(":is([data-story-leaf], [data-story-generation-preview]) .story-narration")];
   const index = paragraphs.findIndex((paragraph) => paragraph.getBoundingClientRect().bottom > line);
   return { text: paragraphs[index]?.textContent, from: Math.round(paragraphs[index]!.getBoundingClientRect().top - line) };
 });
@@ -303,12 +315,7 @@ test.describe("continuous reading", () => {
     // The menu is at the top of the page, so the first scene is the one being read there.
     await page.evaluate(() => scrollTo(0, 0));
     await expect(context(page)).toHaveText("Turn 21 of 120");
-    await page.getByRole("button", { name: "Profile", exact: true }).click();
-    await page.getByRole("menuitem", { name: "User Profile", exact: true }).click();
-    const profile = page.getByRole("dialog", { name: "User Profile", exact: true });
-    const saved = page.waitForResponse((response) => response.url().endsWith("/users/me/profile") && response.request().method() === "PATCH");
-    await profile.locator("[data-profile='continuous-reading']").click();
-    await saved;
+    await changeContinuousReading(page);
     await expect(page.locator("[data-story-leaf]")).toHaveCount(1);
     await expect(context(page)).toHaveText("Turn 21 of 120");
     await expect(scene(page, 21)).toContainText("scene 21 burn low");
@@ -482,10 +489,177 @@ test.describe("a turn that is written", () => {
     await story.write(sceneText(13));
     await story.accept();
     await expect(notice(page)).toContainText("Turn 13 is ready.");
-    await expect(context(page)).toHaveText("Turn 11 of 13");
+    await expect(context(page)).toHaveText("Turn 12 of 13");
     await notice(page).getByRole("button", { name: "Read Turn 13", exact: true }).click();
     await expect(scene(page, 13)).toBeVisible();
     await expect(notice(page)).toBeHidden();
+  });
+
+  for (const [device, size] of [["desktop", desktop], ["phone", phone]] as const) {
+    test(`has a page of its own on a ${device}, and its words stay where they are when it is done`, async ({ page }, info) => {
+      const story = await open(page, { size });
+      await draft(page).fill("Row toward the third cross.");
+      await page.evaluate(() => {
+        const old = document.querySelector('[data-story-leaf][data-turn-number="12"]')!.textContent!.trim().slice(0, 60);
+        const seen = { together: 0, back: 0, places: [] as number[] };
+        let began = false;
+        const look = () => {
+          const written = document.querySelector<HTMLElement>("[data-story-generation-preview]")!;
+          const shows = document.querySelector<HTMLElement>("[data-story-leaf][data-turn-number='12']")?.offsetParent != null || document.querySelector("main")!.innerText.includes(old);
+          began ||= !written.hidden;
+          if (shows && !written.hidden) seen.together += 1;
+          if (shows && began) seen.back += 1;
+          const words = [...document.querySelectorAll<HTMLElement>(".story-narration")].find((item) => item.offsetParent && item.textContent!.includes("scene 13"));
+          const place = words && Math.round(words.getBoundingClientRect().top);
+          if (place !== undefined && place !== seen.places.at(-1)) seen.places.push(place);
+          requestAnimationFrame(look);
+        };
+        Object.assign(window, { seen });
+        look();
+      });
+      await draft(page).press("Enter");
+      await expect(preview(page)).toBeVisible();
+      await expect(scene(page, 12)).toHaveCount(0);
+      await expect(context(page)).toHaveText("Turn 13 of 13");
+      await expect(notice(page)).toBeHidden();
+      await expect(bar(page).getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+      const beginning = await top(preview(page));
+      expect(beginning).toBeGreaterThan(await bar(page).evaluate((element) => element.getBoundingClientRect().bottom) - 1);
+      expect(beginning).toBeLessThan(size.height / 4);
+      await story.write(sceneText(13).slice(0, 420));
+      await expect(preview(page)).toContainText("You set the lantern down");
+      expect(await top(preview(page))).toBe(beginning);
+      await captureEvidence(page, { path: info.outputPath(`reader-new-turn-${device}.png`) });
+
+      await story.accept();
+      await expect(scene(page, 13)).toBeVisible();
+      await expect(preview(page)).toBeHidden();
+      await expect(page.locator("[data-story-leaf]")).toHaveCount(1);
+      await expect(page.locator("[data-composer-root]")).toBeVisible();
+      await captureEvidence(page, { path: info.outputPath(`reader-new-turn-done-${device}.png`) });
+      const { together, back, places } = await page.evaluate(() => (window as unknown as { seen: { together: number; back: number; places: number[] } }).seen);
+      expect([together, back]).toEqual([0, 0]);
+      expect(Math.max(...places) - Math.min(...places)).toBeLessThanOrEqual(1);
+      expect(story.errors).toEqual([]);
+    });
+  }
+
+  test("can be left for the turn before it, and opened again, while it is written", async ({ page }) => {
+    const story = await open(page, { writing: true });
+    const text = `${sceneText(13)}\n\n${sceneText(14)}`;
+    await story.write(text);
+    await expect(context(page)).toHaveText("Turn 13 of 13");
+    await go(page, "Previous");
+    await expect(scene(page, 12).locator(".story-narration").first()).toBeInViewport();
+    await expect(context(page)).toHaveText("Turn 12 of 13");
+    await expect(preview(page)).toBeHidden();
+    await expect(page.locator("[data-composer-root]")).toBeHidden();
+    const place = await readingPlace(page);
+    await story.write(`${text}\n\n${sceneText(15)}`);
+    await expect(notice(page)).toContainText("Turn 13 is being written.");
+    expect(await readingPlace(page)).toEqual(place);
+
+    // It was followed when it was left, so it opens at its end.
+    await go(page, "Next");
+    await expect(preview(page).locator(".story-narration").last()).toBeInViewport();
+    await expect(scene(page, 12)).toHaveCount(0);
+    await go(page, "Previous");
+    await go(page, "Latest");
+    await expect(preview(page)).toContainText("scene 15");
+    await expect(context(page)).toHaveText("Turn 13 of 13");
+  });
+
+  test("gives the page back to the last turn when it is cancelled", async ({ page }) => {
+    const story = await open(page);
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Enter");
+    await story.write(sceneText(13));
+    await preview(page).getByRole("button", { name: "Cancel generation", exact: true }).click();
+    await expect(preview(page)).toBeHidden();
+    await expect(scene(page, 12)).toBeVisible();
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+    await expect(draft(page)).toHaveValue("Row toward the third cross.");
+    await expect(draft(page)).toBeInViewport();
+    expect(story.errors).toEqual([]);
+  });
+
+  test("gives the page back to the last turn when it fails, and takes it again when it is retried after a reload", async ({ page }, info) => {
+    const story = await open(page);
+    const recovery = page.locator("[data-story-recovery]");
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Enter");
+    await story.write(sceneText(13));
+    await page.reload();
+    await expect(context(page)).toHaveText("Turn 13 of 13");
+    await expect(scene(page, 12)).toHaveCount(0);
+    await story.write(`${sceneText(13)}\n\n${sceneText(14)}`);
+    await expect(preview(page)).toContainText("scene 14");
+
+    await story.fail();
+    await expect(recovery).toBeInViewport();
+    await expect(preview(page)).toContainText("Turn 13 was not finished");
+    await expect(scene(page, 12)).toBeVisible();
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+    await expect(draft(page)).toBeVisible();
+    await captureEvidence(page, { path: info.outputPath("reader-new-turn-failed.png") });
+
+    await page.reload();
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+    // Whoever connects to the stream is told the state of the job first.
+    await story.fail();
+    await recovery.getByRole("button", { name: "Retry generation", exact: true }).click();
+    await story.write(sceneText(13));
+    await expect(preview(page)).toContainText("Writing Turn 13…");
+    await expect(preview(page)).toContainText("scene 13");
+    await expect(scene(page, 12)).toHaveCount(0);
+    await expect(recovery).toBeHidden();
+    await expect(context(page)).toHaveText("Turn 13 of 13");
+    await story.accept();
+    await expect(scene(page, 13)).toBeVisible();
+    await expect(page.locator("[data-story-leaf]")).toHaveCount(1);
+    expect(story.errors).toEqual([]);
+  });
+
+  test("gets a page of its own, or a place below the others, when continuous reading changes", async ({ page }) => {
+    const story = await open(page, { settings: { continuousReading: true } });
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Enter");
+    await story.write(sceneText(13));
+    await expect(preview(page)).toContainText("scene 13");
+    await expect(scene(page, 12)).toBeAttached();
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+
+    // The first of the ten scenes is the one being read at the top of the page.
+    await changeContinuousReading(page);
+    await expect(preview(page)).toBeHidden();
+    await expect(context(page)).toHaveText("Turn 3 of 13");
+    await notice(page).getByRole("button", { name: "Go to the latest turn", exact: true }).click();
+    await expect(page.locator("[data-story-leaf]")).toHaveCount(0);
+    await expect(preview(page)).toContainText("scene 13");
+    await expect(context(page)).toHaveText("Turn 13 of 13");
+    await changeContinuousReading(page);
+    await expect(scene(page, 12)).toBeAttached();
+    await expect(preview(page)).toBeVisible();
+    await expect(context(page)).toHaveText("Turn 12 of 12");
+    await story.accept();
+    await expect(scene(page, 13)).toBeVisible();
+    await expect(scene(page, 12)).toBeAttached();
+    expect(story.errors).toEqual([]);
+  });
+
+  test("goes to its own page with a reader who follows it when continuous reading is turned off", async ({ page }) => {
+    // Everything fits into the window, so nobody has to leave the new turn to get to the menu.
+    const story = await open(page, { size: { width: 1440, height: 1800 }, turnCount: 1, settings: { continuousReading: true } });
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Enter");
+    await story.write("The boat turns.");
+    await expect(preview(page)).toContainText("The boat turns.");
+    await expect(scene(page, 1)).toBeVisible();
+    await changeContinuousReading(page);
+    await expect(scene(page, 1)).toHaveCount(0);
+    await expect(preview(page)).toBeVisible();
+    await expect(context(page)).toHaveText("Turn 2 of 2");
+    expect(story.errors).toEqual([]);
   });
 
   test("gives the text back when it fails for good", async ({ page }) => {

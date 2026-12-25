@@ -243,8 +243,20 @@
 
 /* The turn that is being written, and what needs a decision */
 .story-generation-preview { margin-block-start: 1.5rem; padding-block-start: 0.5rem; border-top: 1px solid var(--accent); }
-/* It stands alone while the only turn on the page is written again, so there is nothing to divide it from. */
-.story-scenes:has(> [hidden]:only-child) ~ .story-generation-preview { margin-block-start: 0; border-top: 0; }
+/* It stands alone while the only turn on the page is written again or a new turn has its own page, so there is nothing to divide it from. */
+.story-opening[hidden] ~ .story-scenes[hidden] ~ .story-generation-preview,
+.story-scenes:has(> [hidden]:only-child) ~ .story-generation-preview {
+  margin-block-start: 0;
+  /* As far down as the text of a finished turn, so the words stay in their place when it is accepted. */
+  padding-block-start: 0.35rem;
+  border-top: 0;
+}
+
+/* The page of a new turn fills the window from the beginning, so the footer does not move down with each line. */
+.story-page:has(> .story-opening[hidden] ~ .story-scenes[hidden] ~ .story-generation-preview:not([hidden])) {
+  align-content: start;
+  min-block-size: calc(100vh - 7.5rem);
+}
 
 .story-generation-head {
   display: flex;

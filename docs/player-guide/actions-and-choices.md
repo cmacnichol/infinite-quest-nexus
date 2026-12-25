@@ -82,6 +82,12 @@ if that happens while a turn is being written.
 
 ## While generation is busy
 
+In web-next, the new turn has a page of its own from its first
+word on, unless **Continuous reading** is on; then it is written below the
+earlier turns. **Previous** goes back to the turn before it, and **Next** or
+**Latest** returns to the turn being written. If it is cancelled or fails, the
+last accepted turn comes back together with the text you sent.
+
 The player disables competing turn submission while the durable job is active.
 Refresh is safe: it reconnects to the same job instead of creating another.
 Settings changes that would alter the campaign's turn-control style are

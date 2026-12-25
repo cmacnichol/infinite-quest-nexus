@@ -6,15 +6,23 @@ import { mountScenePictures, type ScenePicturesState } from "./scene-pictures.js
 
 type Generation = NonNullable<CampaignProjection["generation"]>;
 
+/** The page was opened on a turn that had not been finished. Once its job goes on, it is a turn like any other. */
+export const isLeftOver = ({ origin, snapshot }: Generation): boolean =>
+  origin === "hydrated_recovery" && (snapshot === null || ["recoverable", "failed", "cancelled", "discarded"].includes(snapshot.status));
+
 /** Nothing is wrong and nothing is asked: the turn is simply being written. */
 export function isWriting(generation: Generation): boolean {
-  return generation.result.state === "pending" && generation.origin !== "hydrated_recovery" && generation.monitoring !== "detached"
+  return generation.result.state === "pending" && !isLeftOver(generation) && generation.monitoring !== "detached"
     && generation.review === null && generation.unsupportedReviewVersion === null;
 }
 
 /** The latest turn is being written again. Its new text stands where the old one was. */
 export const isRewriting = (generation: Generation | null): boolean =>
   generation !== null && generation.operation.operationKind === "replace_latest" && isWriting(generation);
+
+/** A new turn that can become part of the story as it is: it is being written, or the player decides whether to keep it. */
+export const isNewTurn = (generation: Generation | null): boolean => generation !== null && generation.operation.operationKind === "append"
+  && (generation.review?.summary.state === "pending" ? generation.review.summary.canKeep : generation.result.state !== "failed" && !isLeftOver(generation));
 
 /** A saved turn whose structure was refused has its own preview in the review. */
 export const showsPreview = (generation: Generation | null): generation is Generation => generation !== null
@@ -23,7 +31,7 @@ export const showsPreview = (generation: Generation | null): generation is Gener
 
 function previewStatus(generation: Generation, turnNumber: number): string {
   if (generationReviewTechnicalDiagnosticMessage(generation.snapshot?.continuityReviewDiagnostic) === "Retrying continuity review") return "Retrying continuity review";
-  if (generation.origin === "hydrated_recovery" || generation.result.state === "failed") return `Turn ${turnNumber} was not finished`;
+  if (isLeftOver(generation) || generation.result.state === "failed") return `Turn ${turnNumber} was not finished`;
   if (!isWriting(generation)) return `Turn ${turnNumber} is not part of the story yet`;
   return `Writing Turn ${turnNumber}…`;
 }

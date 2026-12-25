@@ -52,8 +52,8 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
   const latest = () => turns.at(-1)?.turnNumber ?? 0;
   const { writes, requests } = await installLegacyUiFixture(page, fixture);
 
-  let job: { action: string; expectedTurnNumber: number; replaces: string | null; status: string; text: string } | null =
-    options.writing ? { action: "Row toward the third cross.", expectedTurnNumber: latest() + 1, replaces: null, status: "generating", text: "" } : null;
+  let job: { action: string; expectedTurnNumber: number; replaces: string | null; status: string; text: string; attempts: number } | null =
+    options.writing ? { action: "Row toward the third cross.", expectedTurnNumber: latest() + 1, replaces: null, status: "generating", text: "", attempts: 1 } : null;
   const operation = () => ({ operationKind: job!.replaces ? "replace_latest" : "append", replacementTurnId: job!.replaces });
   const mode = { requestedInputMode: "action", resolvedInputMode: "action", inputModeSource: "explicit" };
   const passage = (turnId: string | null, turnNumber: number, ordinal: number, text: string, startOffset: number, pictures: number) => {
@@ -87,10 +87,11 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
     syncToken: `sync-${latest()}-${turns.at(-1)?.id}`,
     pendingGeneration: job && ["queued", "generating"].includes(job.status)
       ? { id: jobId, status: job.status, action: job.action, expectedTurnNumber: job.expectedTurnNumber, createdAt: timestamp, updatedAt: timestamp, ...operation() } : null,
-    generationRecovery: null
+    generationRecovery: job?.status === "failed"
+      ? { id: jobId, status: job.status, expectedTurnNumber: job.expectedTurnNumber, attempts: job.attempts, errorCode: "generation_failed", errorMessage: "Generation could not be completed.", resultTurnId: null, ...operation() } : null
   });
   const jobSnapshot = () => ({
-    id: jobId, campaignId, expectedTurnNumber: job!.expectedTurnNumber, action: job!.action, attempts: 1, status: job!.status, ...operation(),
+    id: jobId, campaignId, expectedTurnNumber: job!.expectedTurnNumber, action: job!.action, attempts: job!.attempts, status: job!.status, ...operation(),
     resultTurnId: null, partialNarration: job!.text, errorCode: job!.status === "failed" ? "generation_failed" : null,
     errorMessage: job!.status === "failed" ? "Generation could not be completed." : null
   });
@@ -174,12 +175,24 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
       const body = request.postDataJSON();
       writes.push({ method: "POST", path, body });
       const replaces = path.endsWith("/retry-latest") ? turns.at(-1)!.id : null;
-      job = { action: body.action, expectedTurnNumber: replaces ? latest() : latest() + 1, replaces, status: "generating", text: "" };
+      job = { action: body.action, expectedTurnNumber: replaces ? latest() : latest() + 1, replaces, status: "generating", text: "", attempts: 1 };
       return reply(generationEnqueueResponseSchema.parse({ id: jobId, status: "queued", duplicate: false, ...operation() }), 202);
     }
     if (path === `/api/v1/generation-jobs/${jobId}/illustration-segments`) return reply(generationIllustrationSegmentsResponseSchema.parse({ segments: written }));
     if (path === `/api/v1/generation-jobs/${jobId}` && job) return reply(generationJobSnapshotSchema.parse({ ...jobSnapshot(), ...mode, createdAt: timestamp, updatedAt: timestamp }));
     if (path === `/api/v1/generation-jobs/${jobId}/discard`) { writes.push({ method: "POST", path, body: null }); const discarded = operation(); job = null; return reply(generationActionResponseSchema.parse({ id: jobId, status: "discarded", ...discarded })); }
+    if (path === `/api/v1/generation-jobs/${jobId}/cancel` && job) {
+      writes.push({ method: "POST", path, body: null });
+      job.status = "cancelled";
+      await reply(generationActionResponseSchema.parse({ id: jobId, status: "cancelled", ...operation() }));
+      // The page hears from the stream that the turn has ended.
+      return send("cancelled");
+    }
+    if (path === `/api/v1/generation-jobs/${jobId}/retry` && job) {
+      writes.push({ method: "POST", path, body: null });
+      job = { ...job, status: "generating", text: "", attempts: job.attempts + 1 };
+      return reply(generationActionResponseSchema.parse({ id: jobId, status: "queued", ...operation() }));
+    }
     if (path === `/api/v1/generation-jobs/${jobId}/result` && job) {
       // A real server needs a moment for this. The page must stand still in the meantime.
       await new Promise((resolve) => setTimeout(resolve, 150));
