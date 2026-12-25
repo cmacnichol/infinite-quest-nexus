@@ -793,7 +793,7 @@ To remove the migrations as well, run the down migrations. `0172` refuses while 
 
 ## Picture prompts and Structured output rollout
 
-With `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true`, picture prompts now follow the **Structured output** setting of the provider profile, as other work outside turns does. This holds for all passages of a turn, for pictures that you make again, and for the Auxiliary model. With `false` nothing changes.
+With `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true`, picture prompts now follow the **Structured output** setting of the provider profile, as other work outside turns does. This holds for all passages of a turn, for pictures that you make again, and for the Auxiliary model. With `false`, only the last two points of the list are new: the limit of a picture prompt and the log event for a failed try.
 
 Apply migration `0175_picture_prompt_keeps_its_route` before you upgrade the API and workers. It changes one check in the database and no data.
 
