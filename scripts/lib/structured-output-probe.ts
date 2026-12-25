@@ -186,8 +186,7 @@ export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?:
     // The Anthropic and OpenAI wire form of the reasons map is a list of key and value pairs.
     : pairs && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
     : operation === "illustration_prompt_refinement" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION
-      ? { clothing: [{ id: "C1", puts_on: ["a grey coat"], takes_off: [], change: "some", quote: "You put on a grey coat." }],
-        image_prompt: "[C1] stands under neutral light.", characters: [{ id: "C1", look: "a synthetic figure", wears: "a grey coat" }] }
+      ? { image_prompt: "[C1] stands under neutral light.", characters: [{ id: "C1", look: "a synthetic figure", wears: "a grey coat" }] }
     : operation === "illustration_prompt_refinement" && schemaVersion && originalProviderSchemaVersion(schemaVersion) === ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION
       ? { image_prompt: "[C1] stands under neutral light.", characters: [{ id: "C1", look: "a synthetic figure in grey" }] }
       : responseFor(operation);

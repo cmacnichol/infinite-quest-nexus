@@ -7,7 +7,7 @@ import { garmentWord, outfitItems } from "./cast-outfit.js";
 import { projectCastName } from "./character-fiction-authority.js";
 import { normalizeEntityTerm } from "./entity-references.js";
 import { directIllustrationPassage, PEOPLE_HEADING } from "./illustrations.js";
-import { sceneOutfits, type SceneClothingChange, type SceneTexts } from "./illustration-clothes.js";
+import { sceneOutfits, type SceneTexts } from "./illustration-clothes.js";
 import { CLOTHES_LABELS, completeLook, genderWord, personNoun } from "./illustration-looks.js";
 import { castCharacterAuthority } from "./point-of-view-authority.js";
 import { truncateAtBoundary } from "./text.js";
@@ -210,8 +210,6 @@ export type IllustrationSceneAnswer = Readonly<{
   prompt: string;
   /** Absent when the answer has no list, for example with a prompt the user wrote before cast lists. */
   characters?: ReadonlyArray<Readonly<{ id: string; look: string; wears?: string }>>;
-  /** Who put on or took off what, up to this moment. */
-  clothing?: readonly SceneClothingChange[];
 }>;
 
 const bareId = (id: string) => id.replace(/[[\]\s]/gu, "").toUpperCase();
@@ -278,9 +276,9 @@ export function resolveIllustrationScene(cast: IllustrationCast, answer: Illustr
   const members = new Map(cast.members.map((member) => [member.id, member]));
   const visible = new Map<string, string>();
   const nounOf = (member: IllustrationCastMember) => personNoun(member, visible.get(member.id));
-  const written = (answer.characters ?? []).map((entry) => ({ ...entry, id: bareId(entry.id) }));
-  const outfits = texts && sceneOutfits(cast.members, texts, (answer.clothing ?? []).map((change) => ({ ...change, id: bareId(change.id) })),
-    new Map(written.map((entry) => [entry.id, plain(entry.wears, PROMPT_CLOTHES_CHARACTERS)])));
+  // A model can list somebody twice. The first entry counts.
+  const written = [...new Map((answer.characters ?? []).map((entry) => ({ ...entry, id: bareId(entry.id) })).reverse().map((entry) => [entry.id, entry])).values()].reverse();
+  const outfits = texts && sceneOutfits(cast.members, texts, new Map(written.map((entry) => [entry.id, plain(entry.wears, PROMPT_CLOTHES_CHARACTERS)])));
   for (const { id, look } of written) {
     const member = members.get(id);
     if (!member || visible.has(id)) continue;

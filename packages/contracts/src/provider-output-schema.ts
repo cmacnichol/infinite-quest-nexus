@@ -196,11 +196,7 @@ const illustrationCastId: JsonSchema = { type: "string", enum: Array.from({ leng
 const illustrationPromptWithCast = closed({ image_prompt: text(20_000), characters: { type: "array", maxItems: MAX_ILLUSTRATION_CAST_MEMBERS,
   items: closed({ id: illustrationCastId, look: text(1_000) }) } });
 
-/** `clothing` stands first, so that a model settles who changed what before it describes anybody. */
-const illustrationGarments: JsonSchema = { type: "array", maxItems: 8, items: text(200) };
 const illustrationPromptWithClothes = closed({
-  clothing: { type: "array", maxItems: MAX_ILLUSTRATION_CAST_MEMBERS * 2, items: closed({ id: illustrationCastId, puts_on: illustrationGarments, takes_off: illustrationGarments,
-    change: { enum: ["all", "some"] }, quote: text(1_000) }) },
   image_prompt: text(20_000),
   characters: { type: "array", maxItems: MAX_ILLUSTRATION_CAST_MEMBERS, items: closed({ id: illustrationCastId, look: text(1_000), wears: text(400) }) }
 });
@@ -262,7 +258,7 @@ const preferredRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, Provid
 
 /** The answer that also lists who is in the picture. */
 export const ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION = "illustration-prompt-refinement-v2";
-/** The answer that also says who changed clothes, and what everyone wears. */
+/** The answer that keeps what everyone wears apart from the look. */
 export const ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION = "illustration-prompt-refinement-v3";
 
 /** Every addressable wire version per operation, preferred first. Never remove

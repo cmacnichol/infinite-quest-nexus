@@ -97,7 +97,7 @@ function assertIllustrationPromptEnvelope(content: string): void {
   try { value = JSON.parse(content); } catch { throw new UnusableIllustrationPromptError("Prompt refinement did not return the required JSON envelope."); }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new UnusableIllustrationPromptError("Prompt refinement did not return the required JSON envelope.");
   const record = value as Record<string, unknown>;
-  if (typeof record.image_prompt !== "string" || Object.keys(record).some((key) => !["image_prompt", "characters", "clothing"].includes(key))) {
+  if (typeof record.image_prompt !== "string" || Object.keys(record).some((key) => !["image_prompt", "characters"].includes(key))) {
     throw new UnusableIllustrationPromptError("Prompt refinement did not return the required image_prompt envelope.");
   }
 }

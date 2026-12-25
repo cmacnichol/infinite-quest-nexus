@@ -293,7 +293,7 @@ integration("independent illustration pipeline", () => {
         if (/^infinite_quest_illustration_prompt_refinement_v[123]$/u.test(parsed.response_format?.json_schema?.name ?? "")) {
           const answer = { image_prompt: "Mira raises a lantern on a fogbound road, cinematic fantasy illustration",
             ...(parsed.response_format.json_schema.name.endsWith("_v2") ? { characters: [{ id: "C1", look: "a traveler with a lantern" }] } : {}),
-            ...(parsed.response_format.json_schema.name.endsWith("_v3") ? { clothing: [], characters: [{ id: "C1", look: "a traveler with a lantern", wears: "" }] } : {}) };
+            ...(parsed.response_format.json_schema.name.endsWith("_v3") ? { characters: [{ id: "C1", look: "a traveler with a lantern", wears: "" }] } : {}) };
           nativeRefinementRequestBodies.push(body);
           response.writeHead(200, { "content-type": "application/json" });
           response.end(JSON.stringify({

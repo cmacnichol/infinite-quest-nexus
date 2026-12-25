@@ -480,6 +480,10 @@ const handles = /\b(?:picks?|picked|holds?|held|carr(?:y|ies|ied)|folds?|folded|
 const dresses = /\b(?:wear(?:s|ing)?|wore|dress(?:es|ed)?|clad|dons?|donned|(?:puts?|pulls?|pulled|slips?|slipped|shrugs?|shrugged|throws?|threw|tugs?|tugged|has|had|with) (?:\S+ ){0,2}on|(?:into|in))\b/iu;
 /** "You take the coat from its hook and put it on." */
 const putsItOn = /\b(?:(?:puts?|pulls?|pulled|slips?|slipped|shrugs?|shrugged|throws?|threw|tugs?|tugged) (?:it|them) (?:back )?on|(?:puts?|pulls?|pulled|slips?|slipped|shrugs?|shrugged|throws?|threw) on|(?:shrugs?|shrugged|slips?|slipped|gets?|got|climbs?|climbed) into (?:it|them)|(?:wears?|wore|dons?|donned|buttons?|buttoned|zips?|zipped|laces?|laced|ties?|tied) (?:it|them))\b/iu;
+/** Somebody who rolls up the sleeves puts nothing on. */
+const garmentPart = /^(?:(?!with\s|of\s)[\p{L}-]+\s+){0,3}(?:sleeves?|collars?|cuffs?|hems?|buttons?|buckles?|laces|pockets?|lapels?)$/iu;
+/** "Around Tom's shoulders" is on Tom. "On Tom's chair" and "over Tom's arm" are not. */
+const onBody = /^(?:'s?)?\s+(?:[\p{L}-]+\s+){0,2}(?:shoulders?|neck|head|hair|ears?|face|back|chest|waist|hips?|body|hands?|fingers?|wrists?|feet|foot)(?![\p{L}])/iu;
 const notYet = /\b(?:will|would|shall|should|could|can|may|might|must|ought|needs?|going to|about to|(?:want|plan|intend|hope|mean|decide|wish|long|refuse|forget|try|tries|offer|promise|agree|threaten)\p{L}* to)\b|'ll\b|'d\b/iu;
 const notSo = /\b(?:not|never|no longer|without|neither|nor|cannot)\b|n't\b/iu;
 /** A person in a picture is not there. */
@@ -528,6 +532,7 @@ export function decideGarmentV3(input: { paragraph: string; quote: string; item:
   pointOfViewCharacterId: string | null; /** What the garment may be called instead, when the outfit has it under another name. */ alsoCalled?: string }): FactDecision {
   const ranges = quoteRanges(input.paragraph, input.quote);
   if (!ranges.length) return drop("quote_not_in_source");
+  if (garmentPart.test(input.item.trim())) return drop("not_a_garment");
   const { subject, others } = input, pointOfView = subject.characterId === input.pointOfViewCharacterId;
   const read = locate(input.paragraph, subject, others);
   // "Dressed" and "Back" at the start of a sentence are no names.
@@ -561,11 +566,20 @@ export function decideGarmentV3(input: { paragraph: string; quote: string; item:
     const actors = actorsOf(located, sentenceIndex, clauseIndex);
     /** "Tom helps you into a coat", "she drapes a shawl over Mara's shoulders". */
     const between = people.filter((mention) => mention.end <= at.start && mention.start >= (actors?.end ?? 0) && !actors?.people.includes(mention) && mention !== owner), nearest = between.at(-1);
+    const isDressed = (mention: Mention) => !mention.possessive || onBody.test(located.masked.slice(mention.end));
     const receivers = people.filter((mention) => !actors?.people.includes(mention) && mention !== owner && (mention.end <= at.start
       ? mention === nearest && (!mention.possessive || /^\s+(?:into|in)\b/iu.test(located.masked.slice(mention.end))) && /\b(?:into|in|on|with)\b/iu.test(located.masked.slice(mention.end, at.start))
-      : /^\s*(?:over|around|about|on|onto|upon)\s+$/iu.test(located.masked.slice(at.end, mention.start))));
+      : isDressed(mention) && /^\s*(?:over|around|about|on|onto|upon)\s+$/iu.test(located.masked.slice(at.end, mention.start))));
+    /** "You take off the cloak and lay it around Tom's shoulders": a later clause says who gets it. */
+    const passedOn = located.mentions.filter((mention) => {
+      const later = clauses.find((item) => item.start <= mention.start && item.end >= mention.end);
+      if (!later || mention.start < clause.end || later.governor || !isDressed(mention)) return false;
+      const said = located.masked.slice(later.start, mention.start);
+      return /\b(?:it|them)\s+(?:over|around|about|on|onto|upon)\s+$/iu.test(said) && !notSo.test(said) && !notYet.test(said);
+    });
     if (input.worn) {
       if (likeness.test(before)) return "not_present";
+      if (passedOn.length) return passedOn.some(means) ? null : "unsupported_subject";
       if (handles.test(before) && !dresses.test(before) && !receivers.length && !putsItOn.test(located.masked.slice(at.end, located.sentences[sentenceIndex + 1]?.end ?? sentence.end))) return "only_handled";
       if (receivers.length) return receivers.some(means) ? null : "unsupported_subject";
       const toSomebody = between.some((mention) => !mention.possessive && !means(mention));

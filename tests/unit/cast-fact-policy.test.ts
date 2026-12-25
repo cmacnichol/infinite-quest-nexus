@@ -229,7 +229,10 @@ describe("one reported garment", () => {
     ["Behind Tom you put on a hat.", "hat", "you"],
     ["Tom packs while you wait, and puts on a coat.", "coat", "tom"],
     ["Dressed in a green gown, Ada greets Tom.", "green gown", "ada"],
-    ["You take the coat from its hook and put it on.", "coat", "you"]
+    ["You take the coat from its hook and put it on.", "coat", "you"],
+    ["You take off your grey cloak and lay it around Tom's shoulders.", "grey cloak", "tom"],
+    ["Ada unpins her shawl and wraps it around Tom.", "shawl", "tom"],
+    ["Tom takes a coat from the hook and drapes it over your shoulders.", "coat", "you"]
   ] as const)("belongs to one person: %s", (paragraph, item, who) => {
     expect((Object.keys(people) as (keyof typeof people)[]).filter((person) => says(paragraph, item, person))).toEqual([who]);
   });
@@ -237,8 +240,13 @@ describe("one reported garment", () => {
     expect((Object.keys(people) as (keyof typeof people)[]).filter((person) => says(paragraph, "brown coat", person, false))).toEqual(["you"]);
   });
   it.each(["\"Put on the red coat,\" says Tom.", "Tomorrow you will wear the red coat.", "If you wear the red coat, they will know you.", "Do you put on the red coat?", "You do not put on the red coat.", "You remember the red coat you wore years ago.",
-    "You fold the red coat.", "You mend the red coat.", "The portrait shows you in the red coat.", "You want to put on the red coat.", "You hand Tom the red coat."])("is not worn: %s", (paragraph) => {
+    "You fold the red coat.", "You mend the red coat.", "The portrait shows you in the red coat.", "You want to put on the red coat.", "You hand Tom the red coat.",
+    "You lay the red coat on Tom's chair.", "You pick up the red coat and throw it over Tom's bed.", "You pick up the red coat, but you do not lay it around Tom's shoulders."])("is not worn: %s", (paragraph) => {
     for (const person of Object.keys(people) as (keyof typeof people)[]) expect(says(paragraph, "red coat", person), person).toBe(false);
+  });
+  it("does not take a part of a garment for clothes", () => {
+    for (const worn of [true, false]) expect(says("Tom rolls up the sleeves of his shirt.", "sleeves", "tom", worn)).toBe(false);
+    expect(says("Tom puts on a shirt with long sleeves.", "shirt with long sleeves", "tom")).toBe(true);
   });
   it("lets only something that comes off have another name", () => {
     expect(says("You hang up the mantle.", "cloak", "you", false, "cloak")).toBe(true);

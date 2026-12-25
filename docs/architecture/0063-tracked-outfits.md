@@ -23,7 +23,16 @@ Pictures had two more problems. A recorded outfit was shown as current even when
 
 **The cast list says how reliable the clothes are.** `wears now` means that tracking has read every turn since under these rules and none left the outfit unclear, or that the player wrote it. `wore last` can be out of date, and `usually wears` is from the profile. A picture of a turn starts from what people wore before that turn, and the text of the turn says what changes in it.
 
-**The answer for a picture lists changes with quotes.** `illustration-prompt-refinement-v3` has `clothing` (who put on and took off what, with the sentence), `image_prompt`, and `characters` with a look without clothes and `wears`. Nexus applies the changes per person in the order of the story, with the same check as tracking. A change under the wrong name goes to the person whom the sentence is about. Without a confirmed change, a garment in `wears` needs the record of that person or a sentence about them. Nexus then writes the clothes behind the look.
+**Nexus decides per person what a picture shows.** In `illustration-prompt-refinement-v3` each visible person has a `look` without clothes, and `wears`: everything that they wear in that moment. A model finds the garments well, but often gives them to the wrong person or keeps one that came off. So Nexus compares every garment in the answer with the sentences about each person, by the rules of tracking:
+
+- A sentence that puts a garment on somebody gives it to them, also when the answer gave it to somebody else.
+- The last sentence about a garment decides. A recorded garment comes off when a sentence says so with a common verb ("takes off", "hangs up", "leaves"), or when the answer leaves it out and a sentence is about it.
+- When a sentence says that somebody changes into other clothes, nothing of the old outfit stays.
+- A garment without a sentence needs the record of this person. Somebody without a record may get plain clothes that fit the setting, but not those of another person.
+
+Nexus then writes the clothes behind the look.
+
+**The answer does not list the changes.** We tried a list of who put on and took off what, each with its sentence, and a short note for each person. Neither made the result better than the check alone, and both made answers longer.
 
 **All earlier passages of the turn go with the request**, up to 2,400 characters. Before, only the passage just before was sent, so a change at the start of a long turn was lost.
 
@@ -34,6 +43,7 @@ Pictures had two more problems. A recorded outfit was shown as current even when
 - An instruction for pictures that a user edited has no `"wears"`. It keeps the older format and the older behaviour, and it still gets the labels of the cast list.
 - A character from the world who appears for the first time has no outfit to start from. The first turn records only what it says.
 - Turns that tracking has already read are not read again. An existing campaign gets `wears now` only after its next recorded change, or after the player writes the clothing.
+- **A small model can repeat the entries of a list without end.** We saw it with two models of the Gemma 4 family, on a route without an enforced format, in a list of changes and in the list of people. The output limit of a picture prompt ends such an answer. When somebody is listed twice, the first entry counts.
 - The rules know English only, like the other fact rules.
 - The check has no opinion about age. That stays with issue 477.
 

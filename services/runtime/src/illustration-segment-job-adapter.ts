@@ -1749,32 +1749,23 @@ function refinedCharacters(value: unknown): IllustrationSceneAnswer["characters"
   });
 }
 
-/** The changes of clothes that the text model found. Nexus checks each of them, so an entry that is not usable is only left out. */
-function refinedClothing(value: unknown): IllustrationSceneAnswer["clothing"] {
-  const texts = (items: unknown) => (Array.isArray(items) ? items : [items]).filter((item): item is string => typeof item === "string" && item.trim() !== "");
-  return !Array.isArray(value) ? undefined : value.flatMap((entry: unknown) => {
-    const { id, puts_on, takes_off, change, quote } = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
-    return typeof id === "string" && typeof quote === "string" ? [{ id, putsOn: texts(puts_on), takesOff: texts(takes_off), all: change === "all", quote }] : [];
-  });
-}
-
 export function parseRefinedIllustration(content: string): IllustrationSceneAnswer {
   const normalized = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-  let prompt = normalized, characters: IllustrationSceneAnswer["characters"], clothing: IllustrationSceneAnswer["clothing"];
-  if (normalized.startsWith("{")) {
+  let prompt = normalized, characters: IllustrationSceneAnswer["characters"];
+  // Without an enforced format, some models put the object into a list: [{ ... }]. A prompt may start with a cast id: [C1].
+  if (/^(?:\[\s*)?\{/u.test(normalized)) {
     let parsed: Record<string, unknown>;
-    try { parsed = JSON.parse(normalized) as Record<string, unknown>; }
+    try { const answer = JSON.parse(normalized) as Record<string, unknown> | Record<string, unknown>[]; parsed = Array.isArray(answer) ? answer[0]! : answer; }
     catch (error) { throw new UnusableIllustrationPromptError((error as Error).message); }
     const extracted = parsed.image_prompt ?? parsed.prompt ?? parsed.imagePrompt;
     if (typeof extracted !== "string") throw new UnusableIllustrationPromptError("Prompt refinement did not return image_prompt.");
     prompt = extracted.trim();
     characters = refinedCharacters(parsed.characters);
-    clothing = refinedClothing(parsed.clothing);
   }
   if (!prompt || prompt.length > 20_000 || containsMechanicsLanguage(prompt)) {
     throw new UnusableIllustrationPromptError("Refined prompt failed the fiction-only boundary.");
   }
-  return { prompt, ...(characters ? { characters } : {}), ...(characters && clothing ? { clothing } : {}) };
+  return { prompt, ...(characters ? { characters } : {}) };
 }
 
 export const parseRefinedPrompt = (content: string): string => parseRefinedIllustration(content).prompt;
@@ -1944,8 +1935,7 @@ function refinementTextExecution(frozen: IllustrationTextExecutionSnapshot | nul
 /** An instruction that does not ask who is in the picture, or what they wear, gets no meaning from such a list. */
 function refinedScene(cast: IllustrationCast | null, answer: IllustrationSceneAnswer, instruction: string, texts: SceneTexts) {
   if (!cast || !answer.characters || !asksForIllustrationCast(instruction)) return cast && resolveIllustrationScene(cast, { prompt: answer.prompt });
-  const { prompt, characters, clothing = [] } = answer;
-  return asksForIllustrationClothes(instruction) ? resolveIllustrationScene(cast, { prompt, characters, clothing }, texts) : resolveIllustrationScene(cast, { prompt, characters });
+  return asksForIllustrationClothes(instruction) ? resolveIllustrationScene(cast, answer, texts) : resolveIllustrationScene(cast, { prompt: answer.prompt, characters: answer.characters });
 }
 
 /** A prepared request records its own cost with its physical attempt. */

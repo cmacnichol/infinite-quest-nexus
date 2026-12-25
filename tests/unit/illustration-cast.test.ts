@@ -333,7 +333,7 @@ describe("a stored cast", () => {
     const working = character("Ilse", { profile: { "state.clothing": "an apron", "state.condition": "a cut hand" } });
     const now = illustrationCastPerson(working, null, false).look, older = illustrationCastPerson(working, null, false, { text: "an apron", current: false }).look;
     const usual = illustrationStartingPerson(maraProfile, null, null, null, true).look;
-    const sources = [[context, "Previous scene"], [context, "Earlier in this turn"], [now, "condition"], [now, "wears now"], [older, "wore last"], [usual, "usually wears"]] as const;
+    const sources = [[now, "condition"], [context, "Previous scene"], [context, "Earlier in this turn"], [now, "wears now"], [older, "wore last"], [usual, "usually wears"]] as const;
     for (const [text, heading] of sources) expect(text).toContain(`${heading}: `);
     const positions = sources.map(([, heading]) => instruction.indexOf(`"${heading}"`));
     expect(positions.every((position) => position > 0)).toBe(true);
@@ -351,19 +351,26 @@ describe("a stored cast", () => {
 describe("clothes apart from the look", () => {
   const leader = illustrationStartingPerson(maraProfile, null, mara, mara, true), bystander = illustrationCastPerson(tomas, tomas, false);
   const earlier = "Old Tomas pulls on a yellow oilskin.", cast = selectIllustrationCast([leader, bystander], passage, earlier), texts = { previous: "", earlier, passage };
-  const looks = (characters: { id: string; look: string; wears?: string }[], clothing: Parameters<typeof resolveIllustrationScene>[1]["clothing"] = []) =>
-    Object.fromEntries(resolveIllustrationScene(cast, { prompt: "[C1] lifts a lantern beside [C2].", characters, clothing }, texts).cast.visible!.map((entry) => [entry.id, entry.look]));
+  const looks = (characters: { id: string; look: string; wears?: string }[]) =>
+    Object.fromEntries(resolveIllustrationScene(cast, { prompt: "[C1] lifts a lantern beside [C2].", characters }, texts).cast.visible!.map((entry) => [entry.id, entry.look]));
 
   it("puts what each person wears behind their look", () => {
     const { scene } = resolveIllustrationScene(cast, { prompt: "[C1] lifts a lantern beside [C2].", characters: [{ id: "C1", look: "a tall woman of thirty with a black braid", wears: "a borrowed grey cloak" },
-      { id: "C2", look: "a man of seventy with a white beard", wears: "a yellow oilskin" }], clothing: [{ id: "[C2]", putsOn: ["yellow oilskin"], takesOff: [], all: false, quote: earlier }] }, texts);
+      { id: "C2", look: "a man of seventy with a white beard", wears: "a yellow oilskin" }] }, texts);
     expect(scene).toContain("wearing a borrowed grey cloak, lifts a lantern beside a man of seventy with a white beard");
     expect(scene).toMatch(/white beard.*, wearing a yellow oilskin/u);
   });
   it("does not let an answer mix up two people", () => {
-    const mixed = looks([{ id: "C1", look: "a tall woman", wears: "a yellow oilskin" }, { id: "C2", look: "an old man", wears: "a yellow oilskin" }], [{ id: "C1", putsOn: ["yellow oilskin"], takesOff: [], all: true, quote: earlier }]);
+    const mixed = looks([{ id: "C1", look: "a tall woman", wears: "a yellow oilskin" }, { id: "C2", look: "an old man", wears: "a yellow oilskin" }]);
     expect(mixed.C1).toMatch(/, wearing a borrowed grey cloak$/u);
     expect(mixed.C2).toMatch(/, wearing a yellow oilskin$/u);
+  });
+  it("takes the first entry when a model repeats somebody", () => {
+    const entries = Array.from({ length: 40 }, (_, index) => ({ id: index % 2 ? "C2" : "C1", look: index % 2 ? "an old man" : "a tall woman", wears: index < 2 ? (index ? "a yellow oilskin" : "a borrowed grey cloak") : "a red sash" }));
+    const twice = looks(entries);
+    expect(Object.keys(twice)).toEqual(["C1", "C2"]);
+    expect(twice.C1).toMatch(/, wearing a borrowed grey cloak$/u);
+    expect(twice.C2).toMatch(/, wearing a yellow oilskin$/u);
   });
   it("uses the record when a model that knows only the older format leaves the clothes out", () => {
     expect(looks([{ id: "C1", look: "a tall woman" }]).C1).toMatch(/^a tall woman.*, wearing a borrowed grey cloak$/u);
