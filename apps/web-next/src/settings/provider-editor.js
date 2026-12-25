@@ -1492,7 +1492,8 @@ export function mountProviderEditor(root, ports) {
       const useStoredProfile = useSavedProviderPresetApi();
       const existingConfig = editingProviderId ? (providers.find((item) => item.id === editingProviderId)?.configuration || {}) : {};
       const result = useStoredProfile
-        ? await ports.models(editingProviderId, request.signal)
+        // The saved key is only on the server, so the list is read with it, but for the server software chosen here.
+        ? await ports.models(editingProviderId, request.signal, compatibleChat() && chatServer() !== (existingConfig.compatibleServer ?? "") ? chatServer() : undefined)
         : await ports.discover({
             name: elements.providerName.value || "Unsaved provider",
             providerType: elements.providerType.value,

@@ -571,6 +571,45 @@ for (const width of [1440, 390]) {
   });
 }
 
+test("a saved profile reports sizes for a server that is chosen but not saved", async ({ page }) => {
+  const api = await installProviderApi(page);
+  Object.assign(requiredAt(api.providers, 0, "compatible provider"), { providerType: "openai_compatible", baseUrl: "https://studio.invalid/v1", contextWindowTokens: 100000, maxOutputTokens: 25000,
+    configuration: { textResponseFormatPolicy: "legacy" } });
+  const asked: (string | null)[] = [];
+  await page.route("**/api/v1/providers/*/models?*", route => {
+    // As on the server: the saved profile has no name, so only the choice in the form brings the sizes.
+    const choice = new URL(route.request().url()).searchParams.get("compatibleServer");
+    asked.push(choice);
+    return route.fulfill({ json: { models: [choice === "lmstudio" ? studioModel("safe-model", studioLimits(8192, 8192)) : studioModel("safe-model")] } });
+  });
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  await openTextAProviderEditor(page);
+  const notice = page.locator("#providerContextNotice"), note = page.locator("#providerChatServerNote"), source = page.locator("#providerContextSource");
+  const refresh = async () => {
+    await page.locator("#refreshProviderModels").click();
+    await expect(page.locator("#providerModelPickerStatus")).toHaveClass(/success/u);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#providerModelDialog")).toBeHidden();
+  };
+  await refresh();
+  await expect(source).toContainText("If the server is LM Studio, choose it under Server software and refresh the models.");
+  await page.locator("#providerChatServer").scrollIntoViewIfNeeded();
+  await chooseOption(page.locator("#providerChatServer"), "lmstudio");
+  await expect(note).toContainText("Refresh the models");
+  await refresh();
+  await expect(notice).toContainText("larger than the model holds: safe-model is loaded with 8,192 tokens.");
+  await expect(note).not.toContainText("Refresh the models");
+  // The check on the card speaks for the saved profile, which still has no name.
+  await expect(page.locator("[data-readiness-context]")).toBeEmpty();
+  // Taking the choice back is a choice as well.
+  await chooseOption(page.locator("#providerChatServer"), "");
+  await refresh();
+  await expect(notice).toBeHidden();
+  expect(asked).toEqual([null, "lmstudio", null]);
+  expect(api.writes).toHaveLength(0);
+  expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
+});
+
 test("a new profile follows the chosen model, and a size never moves to another model or endpoint", async ({ page }) => {
   const api = await installProviderApi(page);
   const discoveries: Record<string, unknown>[] = [];

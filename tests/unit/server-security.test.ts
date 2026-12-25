@@ -542,6 +542,28 @@ describe("API server security and CORS headers", () => {
     await app.close();
   });
 
+  it("reads a model list for a server choice that is not saved, and refuses one that the profile cannot have", async () => {
+    const providerProfileId = "66666666-6666-4666-8666-666666666666";
+    const profile = { id: providerProfileId, providerRole: "text", providerType: "openai_compatible", baseUrl: "https://studio.invalid/v1", configuration: {} };
+    const listModels = vi.fn().mockResolvedValue({ providerProfileId, providerRole: "text", models: [] });
+    const listProfiles = vi.fn().mockResolvedValue([profile]);
+    const providers = createProviderApplicationAdapter({ application: { listProfiles, listModels }, runtime: {}, transaction: vi.fn() } as never);
+    const app = await buildServer(serverOptions({ config: makeConfig(), pool: mockPool, providers }));
+    const status = async (query: string) => (await app.inject({ method: "GET", url: `/api/v1/providers/${providerProfileId}/models?refresh=true${query}` })).statusCode;
+
+    expect(await status("")).toBe(200);
+    expect(listModels.mock.lastCall?.[0]).not.toHaveProperty("compatibleServer");
+    expect(await status("&compatibleServer=lmstudio")).toBe(200);
+    expect(listModels.mock.lastCall?.[0]).toMatchObject({ providerProfileId, refresh: true, compatibleServer: "lmstudio" });
+    expect(await status("&compatibleServer=")).toBe(200);
+    expect(listModels.mock.lastCall?.[0]).toMatchObject({ compatibleServer: "" });
+    expect(await status("&compatibleServer=unknown")).toBe(400);
+    listProfiles.mockResolvedValue([{ ...profile, providerType: "openai" }]);
+    expect(await status("&compatibleServer=lmstudio")).toBe(400);
+    expect(listModels).toHaveBeenCalledTimes(3);
+    await app.close();
+  });
+
   it("echoes a correlation ID on adopted API routes", async () => {
     const ownerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const pool = {

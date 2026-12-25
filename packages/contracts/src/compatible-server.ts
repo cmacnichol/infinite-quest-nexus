@@ -45,6 +45,18 @@ export function acceptsSchemasV1(configuration?: Readonly<Record<string, unknown
   return !server || COMPATIBLE_SERVERS[server].escapesInLimitedText;
 }
 
+/** A choice in the editor that is not saved yet. Empty means other or unknown software. */
+export const compatibleServerChoiceSchema = compatibleServerSchema.or(z.literal(""));
+export type CompatibleServerChoice = z.infer<typeof compatibleServerChoiceSchema>;
+
+/** The configuration as it would be with this choice. */
+export function withCompatibleServer<T extends Readonly<Record<string, unknown>>>(
+  configuration: T, choice: CompatibleServerChoice
+): Omit<T, "compatibleServer"> & { compatibleServer?: CompatibleServer } {
+  const { compatibleServer: _saved, ...rest } = configuration;
+  return { ...rest, ...(choice ? { compatibleServer: choice } : {}) };
+}
+
 /** Where to read the context limits of this profile's models. */
 export function contextLimitSource(configuration?: Readonly<Record<string, unknown>>): ContextLimitSource {
   const server = compatibleServer(configuration);

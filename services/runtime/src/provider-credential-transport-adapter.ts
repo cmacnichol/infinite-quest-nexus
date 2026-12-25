@@ -13,7 +13,7 @@ import type {
   ProviderRuntimeLeasePort
 } from "../../../packages/application/src/providers/index.js";
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
-import { contextLimitSource, modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type ProviderListingProblem, type TextModelSelection } from "@infinite-quest/contracts";
+import { contextLimitSource, modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type ProviderListingProblem, type TextModelSelection, withCompatibleServer } from "@infinite-quest/contracts";
 import { isTextExecutionRole, isTextProviderRole } from "../../../packages/contracts/src/provider-roles.js";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
@@ -314,13 +314,16 @@ export function createRuntimeProviderAdapter(options: Readonly<{
 
   const inventory: ProviderModelInventoryPort = {
     async listModels(request) {
-      const row = await load(request.ownerUserId, request.providerProfileId);
+      const saved = await load(request.ownerUserId, request.providerProfileId);
+      const row = request.compatibleServer === undefined ? saved
+        : { ...saved, configuration: withCompatibleServer(saved.configuration, request.compatibleServer) };
       if (row.providerRole !== request.providerRole) {
         throw Object.assign(new Error(`Enabled ${request.providerRole} provider profile not found.`), { statusCode: 404 });
       }
       try {
         const profile = transportProfile(row);
-        const models = isTextExecutionRole(request.providerRole) && options.responseFormatCapabilities
+        // Jobs read the kept list, and they run with the saved choice. A list for another choice is not put there.
+        const models = isTextExecutionRole(request.providerRole) && options.responseFormatCapabilities && request.compatibleServer === undefined
           ? (await options.responseFormatCapabilities.discoverInventory(
             capabilityKey(row, request.ownerUserId),
             async () => ({

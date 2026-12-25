@@ -23,6 +23,7 @@ import { TRACKING_PROVIDER_TYPES } from "../../../packages/contracts/src/campaig
 import { normalizeTextSelection, selectionCompatibilityId } from "../../../packages/contracts/src/provider-selection.js";
 import { isTextExecutionRole, isTextProviderRole } from "../../../packages/contracts/src/provider-roles.js";
 import { modelAdvisories } from "../../../packages/contracts/src/provider-profile-view.js";
+import { withCompatibleServer, type CompatibleServerChoice } from "../../../packages/contracts/src/compatible-server.js";
 import { openAiProbeIdentity, providerBaseUrlSchema } from "../../../packages/contracts/src/provider-endpoint.js";
 import type { ProviderRequest, ProviderResult } from "../../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
@@ -419,19 +420,24 @@ export function createProviderApplicationAdapter(composition: ProviderApiComposi
       }), undefined, composition.responseFormatCapabilities);
     },
 
-    async models(ownerUserId: string, providerProfileId: string, requestedRole?: ProviderRole, refresh = false) {
-      const profile = (await composition.application.listProfiles({ ownerUserId }))
+    /** `compatibleServer` is a choice that is not saved yet. The address and the credential stay those of the saved profile. */
+    async models(ownerUserId: string, providerProfileId: string, requestedRole?: ProviderRole, refresh = false, compatibleServer?: CompatibleServerChoice) {
+      const saved = (await composition.application.listProfiles({ ownerUserId }))
         .find((candidate) => candidate.id === providerProfileId);
+      const profile = saved && compatibleServer !== undefined
+        ? { ...saved, configuration: withCompatibleServer(saved.configuration, compatibleServer) } : saved;
       if (!profile) throw Object.assign(new Error("Provider profile not found."), { statusCode: 404 });
       const providerRole = requestedRole ?? profile.providerRole;
       if (profile.providerRole !== providerRole) {
         throw Object.assign(new Error("Provider profile role does not support the requested model inventory."), { statusCode: 400 });
       }
+      if (compatibleServer) assertProviderConfiguration({ compatibleServer }, providerRole, profile.providerType);
       const inventory = await composition.application.listModels({
         ownerUserId,
         providerProfileId,
         providerRole,
-        refresh
+        refresh,
+        ...(compatibleServer === undefined ? {} : { compatibleServer })
       });
       const exposeTextResponseFormatMetadata = isTextExecutionRole(providerRole);
       return inventory.models.map((model) => ({

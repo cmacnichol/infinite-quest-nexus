@@ -5,6 +5,7 @@ import { createQueuedResponsePolicyResolver } from "../../services/runtime/src/g
 import { resolveGenerationResponseContracts } from "../../services/runtime/src/generation-response-contract.js";
 import { readFrozenResponseContracts, readQueuedResponsePolicy } from "../../packages/contracts/src/generation-response-contract.js";
 import { createHash } from "node:crypto";
+import { encryptCredential } from "../../packages/story-engine/src/credentials.js";
 import { createRuntimeProviderAdapter } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import { createSharedTextProviderCapacity } from "../../services/runtime/src/text-provider-capacity.js";
 
@@ -290,6 +291,33 @@ describe("provider application composition capability cache transactions", () =>
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("reads the sizes once for a server choice that is not saved, and keeps the list of the saved profile", async () => {
+    const key = encryptCredential("stored-key", "test-secret");
+    const stored = { encrypted_api_key: key.ciphertext, credential_nonce: key.nonce, credential_auth_tag: key.authTag, credential_key_version: key.keyVersion };
+    let configuration: Record<string, unknown> = {};
+    const query = vi.fn(async (sql: string) => sql.includes("FROM provider_profiles")
+      ? { rows: [{ ...profile("story"), ...stored, configuration }], rowCount: 1 } : { rows: [], rowCount: 1 });
+    const fetch = vi.fn(async (_profile: Readonly<{ apiKey?: string }>, _operation: string, url: string) => Response.json(url.endsWith("/api/v1/models")
+      ? { models: [{ key: "story", max_context_length: 131_072, loaded_instances: [{ id: "story", config: { context_length: 8_192 } }] }] }
+      : { data: [{ id: "story" }] }));
+    const worker = createWorkerProviderApplicationComposition({ query } as never, {
+      credentialSecret: "test-secret", transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() } });
+    const story = async (choice: object = {}) => (await worker.generation.responseFormatInventory
+      .listModels({ ownerUserId, providerProfileId, providerRole: "text", ...choice })).models[0];
+
+    expect(await story()).not.toHaveProperty("contextLimits");
+    expect(await story({ refresh: true, compatibleServer: "lmstudio" })).toMatchObject({ contextWindowTokens: 8_192, contextLimits: { source: "lmstudio_model_list" } });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls.map(([sent]) => sent.apiKey)).toEqual(["stored-key", "stored-key", "stored-key"]);
+    // A job of the saved profile does not see that list, and does not ask again.
+    expect(await story()).not.toHaveProperty("contextLimits");
+    expect(fetch).toHaveBeenCalledTimes(3);
+    // Taking a saved name back is a choice as well.
+    configuration = { compatibleServer: "lmstudio" };
+    expect(await story({ refresh: true, compatibleServer: "" })).not.toHaveProperty("contextLimits");
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 
   it("keeps an exported application update's global inventory stale until commit then rediscovers", async () => {
