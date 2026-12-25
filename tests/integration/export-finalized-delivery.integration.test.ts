@@ -858,6 +858,52 @@ integration("PostgreSQL finalized delivery repository", () => {
     }
   });
 
+  it("still delivers an original while other work updates the metadata of its asset", async () => {
+    const repository = createPostgresFinalizedAssetDeliveryRepository(pool);
+    const request = { kind: "original" } as const;
+    // The metadata backfill does this while a System Export reads the same originals.
+    const duringMetadataUpdate = async <T>(assetId: string, read: () => Promise<T>): Promise<T> => {
+      const writer = await pool.connect();
+      let transactionOpen = false;
+      try {
+        await writer.query("BEGIN");
+        transactionOpen = true;
+        const backend = await writer.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+        await writer.query("UPDATE assets SET pixel_width=COALESCE(pixel_width,0)+1,pixel_height=1 WHERE id=$1", [assetId]);
+        const outcome = read().then((value) => ({ value }), (error: unknown) => ({ error }));
+        await waitForWaiterBlockedBy(backend.rows[0]!.pid);
+        await writer.query("COMMIT");
+        transactionOpen = false;
+        const settled = await outcome;
+        if ("error" in settled) throw settled.error;
+        return settled.value;
+      } finally {
+        if (transactionOpen) await writer.query("ROLLBACK");
+        writer.release();
+      }
+    };
+
+    const durable = await finalize(await createOriginal());
+    const durableScope = { ownerUserId, assetId: durable.assetId };
+    const granted = await duringMetadataUpdate(durable.assetId, () =>
+      repository.resolveFinalizedAssetDelivery(durableScope, request));
+    if (granted?.kind !== "durable_finalized") throw new Error("finalized grant expected");
+    await expect(duringMetadataUpdate(durable.assetId, () =>
+      repository.redeemFinalizedDeliveryGrant(durableScope, request, granted.grant),
+    )).resolves.toMatchObject({ relativePath: durable.relativePath, contentHash: durable.contentHash });
+    await expect(repository.redeemFinalizedDeliveryGrant(durableScope, request, granted.grant)).resolves.toBeNull();
+
+    const legacy = await createOriginal();
+    const legacyScope = { ownerUserId, assetId: legacy.assetId };
+    const anchored = await duringMetadataUpdate(legacy.assetId, () =>
+      repository.resolveFinalizedAssetDelivery(legacyScope, request));
+    if (anchored?.kind !== "legacy_retained") throw new Error("legacy capability expected");
+    await expect(duringMetadataUpdate(legacy.assetId, () =>
+      repository.redeemLegacyAnchoredRead(legacyScope, request, anchored.anchoredRead),
+    )).resolves.toMatchObject({ relativePath: legacy.relativePath, contentHash: legacy.contentHash });
+    await expect(repository.redeemLegacyAnchoredRead(legacyScope, request, anchored.anchoredRead)).resolves.toBeNull();
+  });
+
   it("keeps equal physical content owner-scoped for durable and legacy delivery", async () => {
     const foreignOwner = await createOwner("b3-shared-owner");
     const sharedHash = hash(`shared-${crypto.randomUUID()}`);
