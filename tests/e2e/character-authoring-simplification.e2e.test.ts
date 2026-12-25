@@ -203,11 +203,12 @@ for (const width of [1440, 390]) test(`AI character creation goes from concept t
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-for (const width of [1440, 390]) test(`an imported character is readable in its world and completed from its import at ${width}px`, async ({ page }, info) => {
+for (const width of [1440, 390]) test(`imported characters are readable in their world, completed from the import and saved together at ${width}px`, async ({ page }, info) => {
   const { content } = convertInfiniteWorldsWorld(JSON.parse(readFileSync("tests/fixtures/infinite-worlds-export.json", "utf8")));
   const mira = content.playableCharacters.find(({ name }) => name === "Mira Vale")!;
   mira.defaultTriggers = [{ id: "debt", name: "Debt to the lock guild", value: "Forty crowns, due at the first frost", rules: "Lower it when Mira pays. Raise it when she asks the guild for another favour." }];
-  const id = "44444444-4444-4444-8444-444444444444", at = "2026-12-01T00:00:00.000Z", errors: string[] = [], requests: any[] = [], saves: any[] = [];
+  const id = "44444444-4444-4444-8444-444444444444", at = "2026-12-01T00:00:00.000Z", errors: string[] = [], requests: any[] = [], saves: any[] = [], questions: string[] = [];
+  page.on("dialog", (question) => { questions.push(question.type()); void question.accept(); });
   const photos = createPhotoServer({ provider: false });
   page.on("pageerror", error => errors.push(error.message));
   await page.setViewportSize({ width, height: 900 });
@@ -244,9 +245,7 @@ for (const width of [1440, 390]) test(`an imported character is readable in its 
   await captureEvidence(page, { path: screenshots ? `${screenshots}/imported-world-character-${width}.png` : info.outputPath("imported-world-character.png"), fullPage: true });
 
   await page.getByRole("button", { name: "Edit in character workspace", exact: true }).click();
-  await expect(page.locator("[data-character-review]")).toContainText("Imported draft for The Lantern Canal");
-  await expect(page.getByRole("button", { name: "Generate complete character", exact: true })).toHaveCount(0);
-  await page.locator('[data-character-stage="method"]').click();
+  // The workspace opens on the method, so completing the import is the first thing it offers.
   const generate = page.getByRole("button", { name: "Generate complete character", exact: true });
   await expect(page.locator('wa-radio-group[name="characterMethod"] wa-radio[value="import"]')).toBeChecked();
   await expect(generate).toBeEnabled();
@@ -258,12 +257,41 @@ for (const width of [1440, 390]) test(`an imported character is readable in its 
   await page.getByRole("radio", { name: "Use imported data" }).click();
   await generate.click();
   await expect(page.locator("[data-character-review]")).toContainText("Buy back her mother's boat");
+  await expect(page.locator("[data-character-review]")).toContainText("Imported draft for The Lantern Canal. This character is not saved yet.");
+  // No section looks finished. The one with the generated text says that it is not saved.
+  await expect(page.locator("[data-stage-completion]")).toHaveCount(0);
+  await expect(page.locator('[data-character-stage="story"]')).toContainText("Not saved");
+  await expect(page.locator('[data-character-stage="mechanics"]')).not.toContainText("Not saved");
   expect(requests).toEqual([expect.objectContaining({ characterId: mira.id, completeImport: true })]);
   await captureEvidence(page, { path: screenshots ? `${screenshots}/imported-review-${width}.png` : info.outputPath("imported-review.png"), fullPage: true });
-  await page.getByRole("button", { name: "Update world draft", exact: true }).click();
+  // The changes can be kept from any section, without going through the rest.
+  await page.locator('[data-character-stage="appearance"]').click();
+  await page.getByRole("button", { name: "Keep changes", exact: true }).click();
   await expect(profile).toContainText("Buy back her mother's boat");
-  await expect(page.locator("[data-save-announcement]")).toHaveText("Mira Vale was updated in the world draft and saved.");
+  const said = page.locator("[data-save-announcement]"), draftState = page.locator("[data-editor-state]");
+  await expect(said).toContainText("Mira Vale is in the draft but not saved yet.");
+  await expect(draftState).toHaveText("Unsaved changes · 1 character");
+  await expect(page.locator(".world-roster-unsaved")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // A second character joins it, and both are saved as one revision.
+  await page.getByRole("button", { name: "Tobin Reed (Ferryman)" }).click();
+  await page.getByRole("button", { name: "Edit in character workspace", exact: true }).click();
+  await page.locator('[data-character-stage="story"]').click();
+  await page.getByRole("textbox", { name: "Role" }).fill("Night ferryman");
+  await page.getByRole("button", { name: "Keep changes", exact: true }).click();
+  await expect(said).toContainText("Tobin Reed (Ferryman) is in the draft but not saved yet.");
+  await expect(draftState).toHaveText("Unsaved changes · 2 characters");
+  await expect(page.locator(".world-roster-unsaved")).toHaveCount(2);
+  await captureEvidence(page, { path: screenshots ? `${screenshots}/two-unsaved-characters-${width}.png` : info.outputPath("two-unsaved-characters.png"), fullPage: true });
+  expect(saves).toHaveLength(0);
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(said).toHaveText("Draft saved with 2 characters as one revision.");
+  await expect(page.locator(".world-roster-unsaved")).toHaveCount(0);
   expect(saves).toHaveLength(1);
+  expect(saves[0].expectedRevision).toBe(8);
+  expect(saves[0].content.playableCharacters.find((entry: { name: string }) => entry.name === "Tobin Reed (Ferryman)").profile.story.role).toBe("Night ferryman");
+  expect(questions).toEqual([]);
   expect(saves[0].content.playableCharacters.find((entry: { id: string }) => entry.id === mira.id).profile.story.goals).toBe("Buy back her mother's boat");
   expect(errors).toEqual([]);
 });
@@ -378,7 +406,7 @@ for (const existing of [false, true]) test(`Web-Next Supporting preview preserve
   await expect(page.locator('[data-character-stage="mechanics"]')).toBeHidden();
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({ path: "/api/v1/worlds/playable-characters/generate-preview", body: { campaignUse: "supporting" } });
-  await page.getByRole("button", { name: existing ? "Update world draft" : "Add to world draft", exact: true }).click();
+  await page.getByRole("button", { name: existing ? "Keep changes" : "Add to world draft", exact: true }).click();
   const result = await page.evaluate(() => JSON.parse(sessionStorage.getItem("iqn:character-workspace:result:supporting-proof") || "null"));
   expect(result.result.candidate).toMatchObject({ campaignUse: "supporting", rpgStats: existing ? original.rpgStats : [], defaultTriggers: existing ? original.defaultTriggers : [] });
 });

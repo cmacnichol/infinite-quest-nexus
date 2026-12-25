@@ -15,6 +15,17 @@
 .character-prompt-authoring[hidden], .character-prompt-authoring :is(div, p):empty { display: none; }
 .character-generation-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 
+/* Where the author is and whether it is saved, beside the buttons of the step. */
+.character-stage-place { display: grid; gap: 0.15rem; min-width: 0; margin-right: auto; color: var(--text-secondary); }
+.character-stage-place p { margin: 0; }
+.character-stage-place .character-unsaved-text { color: var(--text-primary); }
+.character-stage-place ~ wa-button { flex-shrink: 0; }
+@media (max-width: 720px) {
+  .character-stage-place { flex-basis: 100%; }
+  /* The bar has two rows of buttons there. */
+  html:has(.character-stage-place) { scroll-padding-bottom: 12rem; }
+}
+
 .character-fields { display: grid; gap: 1.25rem; max-width: 46rem; }
 .character-fields > details[open] { display: grid; gap: 1.25rem; }
 .character-fields summary { min-height: var(--control-min-height); align-content: center; cursor: pointer; }

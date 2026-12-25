@@ -12,7 +12,6 @@ import {
   WorldEditorApiError,
   type WorldDraftSaveResponse
 } from "../../apps/web-next/src/world-editor-api.js";
-import { AuthoringJobsApiError } from "../../apps/web-next/src/authoring-jobs-api.js";
 import { applyWorldEditorCharacterResult } from "../../apps/web-next/src/world-editor-character-workspace.js";
 import { mountWorldEditorPage } from "../../apps/web-next/src/world-editor-page.js";
 import { fieldError } from "../../apps/web-next/src/ui/controls.js";
@@ -1183,7 +1182,7 @@ describe("World Editor Overview page", () => {
     expect(document.querySelector(".suggest-cast")).toBeNull();
     expect(document.querySelector('[data-roster-list="startsInStory"]')!.textContent).toContain("Ines");
     expect(document.querySelector("[data-save-announcement]")!.textContent).toBe("1 character added to the draft. Save the draft to keep them.");
-    expect(document.querySelector("[data-editor-state]")!.textContent).toBe("Unsaved changes");
+    expect(document.querySelector("[data-editor-state]")!.textContent).toBe("Unsaved changes · 1 character");
     expect(saveWorldDraft).not.toHaveBeenCalled();
     await settle();
     expect((document.activeElement as HTMLElement).dataset.itemIndex).toBe(String(draft.playableCharacters.length));
@@ -1622,7 +1621,7 @@ describe("World Editor Overview page", () => {
     expect(handoff.store.consume).not.toHaveBeenCalled();
   });
 
-  it("opens Edit with a local candidate, replaces only that character and saves it", async () => {
+  it("opens Edit with a local candidate and replaces only that character", async () => {
     const { document, root, window } = editorFixture();
     const handoff = handoffStore();
     const saveWorldDraft = vi.fn().mockImplementation(async (_id, _revision, content) => savedResponse(content));
@@ -1661,6 +1660,7 @@ describe("World Editor Overview page", () => {
     expect(document.querySelector('[data-collection-list]')?.textContent).toContain("Keeper Prime");
     expect(document.querySelector('[data-collection-list]')?.textContent).toContain("Scout");
     expect(document.querySelectorAll("[data-collection-row]")).toHaveLength(2);
+    document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')?.click();
     await vi.waitFor(() => expect(saveWorldDraft).toHaveBeenCalledOnce());
     expect(saveWorldDraft.mock.calls[0]?.[2].playableCharacters).toEqual([
       expect.objectContaining({ id: "keeper", name: "Keeper Prime", importedExtension: { keep: true } }), expect.objectContaining({ id: "scout" })
@@ -1783,7 +1783,6 @@ describe("a character that comes back from the workspace", () => {
     request: { kind: "character", idempotencyKey: "request", prompt: "Guide", target: { kind: "world_draft", worldId, expectedRevision: 8, characterId: "hero" }, content: requested, characterId: "hero" },
     result: reviewed, reviewedContent: reviewed, ...extra
   });
-  const receipt = { jobId: "character-job", worldId, draftRevision: 9, characterId: "hero" };
   const text = (document: Document, selector: string) => document.querySelector(selector)?.textContent ?? "";
   /** The advice next to the character's name in the list. */
   function heroNote(document: Document): string | undefined {
@@ -1791,6 +1790,10 @@ describe("a character that comes back from the workspace", () => {
     if (!row) throw new Error("The character is not in the list.");
     return row.querySelector(".world-roster-note")?.textContent ?? undefined;
   }
+
+  const waits = (name: string) => `${name} is in the draft but not saved yet. You can edit more characters first. Save draft saves them all as one revision.`;
+  /** The names that the lists mark as not saved. */
+  const unsaved = (document: Document) => [...document.querySelectorAll(".world-roster-unsaved")].map((mark) => mark.closest("wa-button")!.firstChild!.textContent);
 
   /** Opens the workspace from the editor and leaves the page, as a browser does. */
   async function leaveFor(options: Readonly<{ loaded: EditableWorldDraft; characterId?: string; before?: (fixture: ReturnType<typeof editorFixture>) => Promise<void> | void; saveWorldDraft?: ReturnType<typeof vi.fn> }>) {
@@ -1810,27 +1813,7 @@ describe("a character that comes back from the workspace", () => {
     return { ...fixture, handoff, pointer, session };
   }
 
-  it("puts the reviewed character into the saved draft without another button, and its advice goes", async () => {
-    const left = await leaveFor({ loaded: draftWith(thinHero()), characterId: "hero" });
-    const apply = vi.fn().mockResolvedValue(receipt);
-    const load = vi.fn().mockResolvedValueOnce(serverWorld(reordered(draftWith(thinHero())))).mockResolvedValue(serverWorld(reordered(draftWith(fullHero())), 9));
-    const save = vi.fn();
-    const mounted = mountWorldEditorPage(left.root, worldId, {
-      loadWorld: load, saveWorldDraft: save, characterSessionStore: left.handoff.store, characterHandoffPointerStore: left.pointer.store,
-      creationStatusSearch: "?authoringCharacter=character-job",
-      authoringJobsApi: { loadAuthoringJob: vi.fn().mockResolvedValue(proposal(fullHero(), draftWith(thinHero()))), applyAuthoringJob: apply } as never
-    });
-    await vi.waitFor(() => expect(text(left.document, "[data-save-announcement]")).toBe("Hero was updated in the world draft and saved."));
-    expect(apply).toHaveBeenCalledOnce();
-    expect(apply.mock.calls[0]?.[1]).toMatchObject({ expectedRevision: 3, selectedStageIds: ["stage"], content: { id: "hero" } });
-    expect(heroNote(left.document)).toBeUndefined();
-    expect(text(left.document, "[data-editor-state]")).toBe("Draft saved");
-    expect(text(left.document, "[data-ledger-revision]")).toBe("Revision 9");
-    expect(save).not.toHaveBeenCalled();
-    mounted.dispose();
-  });
-
-  it("saves a character that was written by hand without another button", async () => {
+  it("puts a character that was written by hand into the draft, marks it, and leaves the save to the author", async () => {
     const left = await leaveFor({ loaded: draftWith(thinHero()), characterId: "hero" });
     left.handoff.store.complete(left.session.key, left.session.workflowId, { status: "accepted", candidate: fullHero() as never });
     const save = vi.fn().mockImplementation(async (_id, _revision, content) => savedResponse(content));
@@ -1838,41 +1821,152 @@ describe("a character that comes back from the workspace", () => {
       loadWorld: vi.fn().mockResolvedValue(serverWorld(reordered(draftWith(thinHero())))), saveWorldDraft: save,
       characterSessionStore: left.handoff.store, characterHandoffPointerStore: left.pointer.store
     });
-    await vi.waitFor(() => expect(text(left.document, "[data-save-announcement]")).toBe("Hero was updated in the world draft and saved."));
+    await vi.waitFor(() => expect(text(left.document, "[data-save-announcement]")).toBe(waits("Hero")));
+    expect(heroNote(left.document)).toBeUndefined();
+    expect(unsaved(left.document)).toEqual(["Hero"]);
+    expect(text(left.document, "[data-editor-state]")).toBe("Unsaved changes · 1 character");
+    expect(text(left.document, "[data-ledger-revision]")).toBe("Revision 8");
+    expect(save).not.toHaveBeenCalled();
+    left.document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')!.click();
+    await vi.waitFor(() => expect(text(left.document, "[data-save-announcement]")).toBe("Draft saved."));
     expect(save).toHaveBeenCalledOnce();
     expect(save.mock.calls[0]?.[1]).toBe(8);
-    expect(heroNote(left.document)).toBeUndefined();
+    expect(unsaved(left.document)).toEqual([]);
     expect(text(left.document, "[data-editor-state]")).toBe("Draft saved");
     mounted.dispose();
   });
 
+  it("collects characters on the way through the workspace and saves them as one revision", async () => {
+    const start = { ...draftWith(thinHero(), reviewedCharacter("ally", "Ally")), entities: [{ id: "dome", name: "Western Dome", secret: "The keeper sold it." }] } as unknown as EditableWorldDraft;
+    const fixture = editorFixture(), handoff = handoffStore(), pointer = handoffPointerStore();
+    const save = vi.fn().mockImplementation(async (_id, revision, content) => savedResponse(content, revision + 1)), discard = vi.fn().mockResolvedValue(undefined);
+    let workflow = 0;
+    // Leaving for the workspace must not ask about the unsaved changes: they go along.
+    const asked: boolean[] = [];
+    /** The page as the browser opens it when the author comes back. */
+    const open = (search = "") => mountWorldEditorPage(fixture.root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue(serverWorld(start)), saveWorldDraft: save, creationStatusSearch: search, characterSessionStore: handoff.store, characterHandoffPointerStore: pointer.store,
+      characterWorkflowIdFactory: () => `workflow-${workflow += 1}`,
+      navigate: () => { const leaving = new fixture.window.Event("beforeunload", { cancelable: true }); fixture.window.dispatchEvent(leaving); asked.push(leaving.defaultPrevented); },
+      authoringJobsApi: { loadAuthoringJob: vi.fn().mockResolvedValue(proposal(fullHero(), start)), discardAuthoringJob: discard } as never
+    });
+    const edit = (index: number) => {
+      fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
+      fixture.document.querySelector<HTMLButtonElement>(`[data-action="select-item"][data-item-index="${index}"]`)!.click();
+      fixture.document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')!.click();
+      return [...handoff.sessions.values()].at(-1)!;
+    };
+    let mounted = open();
+    await settle();
+    const title = fixture.document.querySelector<HTMLInputElement>('[name="world.title"]')!;
+    title.value = "Renamed first"; title.dispatchEvent(new fixture.window.Event("input", { bubbles: true }));
+    edit(0);
+    mounted.dispose();
+
+    // The first one comes back as an AI proposal.
+    mounted = open("?authoringCharacter=character-job");
+    await vi.waitFor(() => expect(text(fixture.document, "[data-save-announcement]")).toBe(waits("Hero")));
+    expect(unsaved(fixture.document)).toEqual(["Hero"]);
+    const second = edit(1);
+    expect(second.keptProposals).toEqual([{ jobId: "character-job", expectedRevision: 3 }]);
+    expect(JSON.stringify(second)).not.toContain("The keeper sold it.");
+    // The new session holds all unsaved changes, so the earlier one is gone.
+    expect([...handoff.sessions.keys()]).toEqual([second.key]);
+    mounted.dispose();
+
+    // The second one was written by hand.
+    handoff.store.complete(second.key, second.workflowId, { status: "accepted", candidate: reviewedCharacter("ally", "Ally", { characterText: "Knows the tunnels." }) as never });
+    mounted = open();
+    await vi.waitFor(() => expect(text(fixture.document, "[data-save-announcement]")).toBe(waits("Ally")));
+    expect(unsaved(fixture.document)).toEqual(["Hero", "Ally"]);
+    expect(text(fixture.document, "[data-editor-state]")).toBe("Unsaved changes · 2 characters");
+    expect(save).not.toHaveBeenCalled(); expect(discard).not.toHaveBeenCalled();
+    fixture.document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')!.click();
+    await vi.waitFor(() => expect(text(fixture.document, "[data-save-announcement]")).toBe("Draft saved with 2 characters as one revision."));
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0]?.slice(1, 3)).toEqual([8, expect.objectContaining({
+      world: expect.objectContaining({ title: "Renamed first" }),
+      playableCharacters: [expect.objectContaining({ id: "hero", profile: expect.objectContaining({ story: expect.objectContaining({ personality: "Patient" }) }) }), expect.objectContaining({ id: "ally", characterText: "Knows the tunnels." })],
+      // What may not go through the browser's storage is still there.
+      entities: [{ id: "dome", name: "Western Dome", secret: "The keeper sold it." }]
+    })]);
+    expect(discard).toHaveBeenCalledExactlyOnceWith("character-job", { expectedRevision: 3 });
+    expect(unsaved(fixture.document)).toEqual([]);
+    expect([handoff.sessions.size, pointer.pointers.size, asked]).toEqual([0, 0, [false, false]]);
+    mounted.dispose();
+  });
+
+  it.each([
+    { typed: "JSON", section: "canon", field: "[data-advanced-json]", raw: '{"name":"Eastern Dome"}', valid: "" },
+    { typed: "an invalid value", section: "mechanics", field: '[data-structured-field="value"]', raw: "four", valid: "4" }
+  ])("does not open the workspace while $typed on the page is not in the draft", async ({ section, field, raw, valid }) => {
+    const { document, window, root } = editorFixture(), handoff = handoffStore(), navigate = vi.fn();
+    const mounted = mountWorldEditorPage(root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue(serverWorld({ ...withDome(thinHero(), reviewedCharacter("bare", "Bare", { campaignUse: "playable", characterText: "" })), rpgStats: [{ name: "Resolve", value: 3 }] } as EditableWorldDraft)),
+      characterSessionStore: handoff.store, characterHandoffPointerStore: handoffPointerStore().store, navigate
+    });
+    await settle();
+    const show = (name: string) => document.querySelector<HTMLButtonElement>(`[data-section-target="${name}"]`)!.click();
+    const control = () => document.querySelector<HTMLInputElement>(field)!;
+    const type = (value: string) => { control().value = value; control().dispatchEvent(new window.Event("input", { bubbles: true })); };
+    show(section); type(raw);
+    for (const open of [
+      () => document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')!.click(),
+      () => document.querySelector<HTMLButtonElement>('[data-action="refine-character"]')!.click(),
+      () => addCharacter(document as unknown as Document)
+    ]) {
+      show("characters"); open();
+      // The author is led to the text, and the browser still asks before the tab closes.
+      expect(text(document, "[data-save-announcement]")).toContain("Apply, correct or discard this change first.");
+      expect([control().value, document.activeElement === control()]).toEqual([raw, true]);
+      const leaving = new window.Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(leaving);
+      expect(leaving.defaultPrevented).toBe(true);
+    }
+    expect(handoff.sessions.size).toBe(0); expect(navigate).not.toHaveBeenCalled();
+    if (valid) type(valid); else document.querySelector<HTMLButtonElement>('[data-editor-section="canon"] [data-action="discard-json"]')!.click();
+    show("characters");
+    document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')!.click();
+    expect(handoff.sessions.size).toBe(1); expect(navigate).toHaveBeenCalledOnce();
+    mounted.dispose();
+  });
+
+  it("leaves a saved draft saved when a character comes back unchanged", async () => {
+    const left = await leaveFor({ loaded: draftWith(thinHero()), characterId: "hero" });
+    left.handoff.store.complete(left.session.key, left.session.workflowId, { status: "accepted", candidate: left.session.candidate as never });
+    const mounted = mountWorldEditorPage(left.root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue(serverWorld(reordered(draftWith(thinHero())))), characterSessionStore: left.handoff.store, characterHandoffPointerStore: left.pointer.store
+    });
+    await vi.waitFor(() => expect(text(left.document, "[data-save-announcement]")).toBe("Hero is saved in the world draft."));
+    expect(text(left.document, "[data-editor-state]")).toBe("Draft saved");
+    expect(unsaved(left.document)).toEqual([]);
+    mounted.dispose();
+  });
+
   /** Opens the editor on the address that the workspace returns to, without anything kept in the browser. */
-  function returnTo(options: Readonly<{ loaded: WorldAggregate; job: unknown; apply?: ReturnType<typeof vi.fn>; load?: ReturnType<typeof vi.fn>; save?: ReturnType<typeof vi.fn>; fixture?: ReturnType<typeof editorFixture>; handoff?: ReturnType<typeof handoffStore>; pointer?: ReturnType<typeof handoffPointerStore> }>) {
+  function returnTo(options: Readonly<{ loaded: WorldAggregate; job: unknown; load?: ReturnType<typeof vi.fn>; save?: ReturnType<typeof vi.fn>; fixture?: ReturnType<typeof editorFixture>; handoff?: ReturnType<typeof handoffStore>; pointer?: ReturnType<typeof handoffPointerStore> }>) {
     const fixture = options.fixture ?? editorFixture();
-    const apply = options.apply ?? vi.fn().mockResolvedValue(receipt);
     const save = options.save ?? vi.fn().mockImplementation(async (_id, revision, content) => savedResponse(content, revision + 1));
     const discard = vi.fn().mockResolvedValue(undefined);
     const load = options.load ?? vi.fn().mockResolvedValue(options.loaded);
     const mounted = mountWorldEditorPage(fixture.root, worldId, {
       loadWorld: load, saveWorldDraft: save, creationStatusSearch: "?authoringCharacter=character-job",
       characterSessionStore: (options.handoff ?? handoffStore()).store, characterHandoffPointerStore: (options.pointer ?? handoffPointerStore()).store,
-      authoringJobsApi: { loadAuthoringJob: vi.fn().mockResolvedValue(options.job), applyAuthoringJob: apply, discardAuthoringJob: discard } as never
+      authoringJobsApi: { loadAuthoringJob: vi.fn().mockResolvedValue(options.job), discardAuthoringJob: discard } as never
     });
     const said = () => text(fixture.document, "[data-save-announcement]");
     const button = () => fixture.document.querySelector<HTMLButtonElement>('[data-action="apply-authoring-character"]');
     const saveDraft = () => fixture.document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')!;
-    const setTitle = (value: string) => {
-      const title = fixture.document.querySelector<HTMLInputElement>('[name="world.title"]')!;
-      title.value = value; title.dispatchEvent(new fixture.window.Event("input", { bubbles: true }));
-    };
-    return { ...fixture, apply, save, discard, load, mounted, said, button, saveDraft, setTitle };
+    return { ...fixture, save, discard, load, mounted, said, button, saveDraft };
   }
 
-  it("saves the character when the draft has moved on since, and closes its proposal", async () => {
+  it("puts the character on top of a draft that has moved on since, and closes its proposal with the save", async () => {
     // Another character was added and this one got a photo while the workspace was open.
     const page = returnTo({ loaded: serverWorld(draftWith({ ...thinHero(), photoAssetId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }, reviewedCharacter("ally", "Ally")), 11), job: proposal(fullHero(), draftWith(thinHero())) });
-    await vi.waitFor(() => expect(page.said()).toBe("Hero was updated in the world draft and saved."));
-    expect(page.apply).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(page.said()).toBe(waits("Hero")));
+    expect(page.discard).not.toHaveBeenCalled();
+    page.saveDraft().click();
+    await vi.waitFor(() => expect(page.said()).toBe("Draft saved."));
     expect(page.save).toHaveBeenCalledOnce();
     expect(page.save.mock.calls[0]?.slice(1, 3)).toEqual([11, expect.objectContaining({ playableCharacters: [
       expect.objectContaining({ id: "hero", photoAssetId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", profile: expect.objectContaining({ story: expect.objectContaining({ personality: "Patient" }) }) }),
@@ -1888,9 +1982,10 @@ describe("a character that comes back from the workspace", () => {
     const page = returnTo({ loaded: serverWorld(draftWith(changed), 11), job: proposal(fullHero(), draftWith(thinHero())) });
     await vi.waitFor(() => expect(page.button()?.textContent).toBe("Use the reviewed character"));
     expect(page.said()).toContain("Hero changed in this draft after you opened the character workspace.");
-    expect(page.save).not.toHaveBeenCalled(); expect(page.apply).not.toHaveBeenCalled();
     page.button()!.click();
-    await vi.waitFor(() => expect(page.said()).toBe("Hero was updated in the world draft and saved."));
+    expect(page.said()).toBe(waits("Hero"));
+    page.saveDraft().click();
+    await vi.waitFor(() => expect(page.said()).toBe("Draft saved."));
     expect(page.save.mock.calls[0]?.[2].playableCharacters[0]).toMatchObject({ characterText: "", profile: { story: { personality: "Patient" } } });
     expect(page.button()).toBeNull();
     page.mounted.dispose();
@@ -1902,10 +1997,10 @@ describe("a character that comes back from the workspace", () => {
       title.value = "Renamed before the workspace"; title.dispatchEvent(new window.Event("input", { bubbles: true }));
     } });
     const page = returnTo({ loaded: serverWorld(reordered(draftWith(thinHero()))), job: proposal(fullHero(), left.session.worldContext), fixture: left, handoff: left.handoff, pointer: left.pointer });
-    await vi.waitFor(() => expect(page.said()).toBe("Hero is in the draft with your other unsaved changes. Press Save draft to keep them."));
-    expect(text(page.document, "[data-editor-state]")).toBe("Unsaved changes");
+    await vi.waitFor(() => expect(page.said()).toBe(waits("Hero")));
+    expect(text(page.document, "[data-editor-state]")).toBe("Unsaved changes · 1 character");
     expect(heroNote(page.document)).toBeUndefined();
-    expect(page.save).not.toHaveBeenCalled(); expect(page.apply).not.toHaveBeenCalled(); expect(page.discard).not.toHaveBeenCalled();
+    expect(page.save).not.toHaveBeenCalled(); expect(page.discard).not.toHaveBeenCalled();
     expect(left.pointer.pointers.has(worldId)).toBe(true);
     page.saveDraft().click();
     await vi.waitFor(() => expect(page.said()).toBe("Draft saved."));
@@ -1913,47 +2008,6 @@ describe("a character that comes back from the workspace", () => {
     expect(page.discard).toHaveBeenCalledOnce();
     expect(left.pointer.pointers.has(worldId)).toBe(false);
     expect(left.handoff.sessions.size).toBe(0);
-    page.mounted.dispose();
-  });
-
-  it("sends the same request again after a lost answer and keeps what was typed meanwhile", async () => {
-    const apply = vi.fn().mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce(receipt);
-    const load = vi.fn().mockResolvedValueOnce(serverWorld(draftWith(thinHero()))).mockResolvedValue(serverWorld(draftWith(fullHero()), 9));
-    const job = proposal(fullHero(), draftWith(thinHero()), { stages: [
-      { id: "older", key: "character:hero", generation: 1, status: "validated", attemptCount: 1 },
-      { id: "stage", key: "character:hero", generation: 2, status: "validated", attemptCount: 1 }
-    ] });
-    const page = returnTo({ loaded: world, load, apply, job });
-    await vi.waitFor(() => expect(page.button()?.textContent).toBe("Try again"));
-    expect(page.said()).toBe("Nexus did not confirm that Hero was saved.");
-    page.setTitle("Typed after the lost answer");
-    page.button()!.click();
-    await vi.waitFor(() => expect(page.said()).toBe("Hero is saved. Your other changes are not; press Save draft to keep them."));
-    expect(apply.mock.calls[0]?.[1]).toMatchObject({ expectedRevision: 3, selectedStageIds: ["stage"] });
-    expect(apply.mock.calls[1]?.slice(0, 2)).toEqual(apply.mock.calls[0]?.slice(0, 2));
-    expect(page.save).not.toHaveBeenCalled();
-    page.saveDraft().click();
-    await vi.waitFor(() => expect(page.said()).toBe("Draft saved."));
-    expect(page.save.mock.calls[0]?.slice(1, 3)).toEqual([9, expect.objectContaining({ world: expect.objectContaining({ title: "Typed after the lost answer" }), playableCharacters: [expect.objectContaining({ profile: expect.objectContaining({ story: expect.objectContaining({ personality: "Patient" }) }) })] })]);
-    page.mounted.dispose();
-  });
-
-  it("saves the character itself when Nexus refuses the proposal, and asks Nexus only once", async () => {
-    const page = returnTo({ loaded: serverWorld(draftWith(thinHero())), job: proposal(fullHero(), draftWith(thinHero())), apply: vi.fn().mockRejectedValue(new AuthoringJobsApiError("conflict", 409)) });
-    await vi.waitFor(() => expect(page.said()).toBe("Hero was updated in the world draft and saved."));
-    expect(page.apply).toHaveBeenCalledOnce();
-    expect(page.save).toHaveBeenCalledOnce();
-    page.mounted.dispose();
-  });
-
-  it("does not take edits while it saves the character", async () => {
-    const pending = deferred<typeof receipt>();
-    const page = returnTo({ loaded: serverWorld(draftWith(thinHero())), job: proposal(fullHero(), draftWith(thinHero())), apply: vi.fn().mockReturnValue(pending.promise) });
-    await vi.waitFor(() => expect(page.apply).toHaveBeenCalledOnce());
-    expect(page.document.querySelector<HTMLInputElement>('[name="world.title"]')!.disabled).toBe(true);
-    expect(page.saveDraft().disabled).toBe(true);
-    pending.resolve(receipt);
-    await settle();
     page.mounted.dispose();
   });
 
@@ -1977,7 +2031,7 @@ describe("a character that comes back from the workspace", () => {
     job.resolve(proposal(fullHero(), withDome(thinHero())));
     await vi.waitFor(() => expect(page.button()?.textContent).toBe("Use the reviewed character"));
     expect(page.said()).toContain("Hero is not in the draft yet.");
-    expect(page.apply).not.toHaveBeenCalled(); expect(page.save).not.toHaveBeenCalled(); expect(page.load).toHaveBeenCalledOnce();
+    expect(page.save).not.toHaveBeenCalled(); expect(page.load).toHaveBeenCalledOnce();
     expect(canonJson(page.document)).toBe(raw);
     // The button leads to the text for as long as it is not applied.
     page.document.querySelector<HTMLButtonElement>('[data-section-target="overview"]')!.click();
@@ -1986,7 +2040,7 @@ describe("a character that comes back from the workspace", () => {
     expect(page.said()).toBe("Apply or discard JSON changes before saving.");
     page.document.querySelector<HTMLButtonElement>('[data-action="apply-advanced-json"]')!.click();
     page.button()!.click();
-    expect(page.said()).toBe("Hero is in the draft with your other unsaved changes. Press Save draft to keep them.");
+    expect(page.said()).toBe(waits("Hero"));
     page.saveDraft().click();
     await vi.waitFor(() => expect(page.said()).toBe("Draft saved."));
     expect(page.save.mock.calls[0]?.[2]).toMatchObject({ entities: [{ name: "Eastern Dome" }], playableCharacters: [{ id: "hero", profile: { story: { personality: "Patient" } } }] });
@@ -2005,22 +2059,20 @@ describe("a character that comes back from the workspace", () => {
     page.button()!.click();
     expect(page.said()).toBe("Enter a valid number.");
     expect(value().value).toBe("four");
-    expect(page.apply).not.toHaveBeenCalled(); expect(page.save).not.toHaveBeenCalled(); expect(page.load).toHaveBeenCalledOnce();
+    expect(page.save).not.toHaveBeenCalled(); expect(page.load).toHaveBeenCalledOnce();
     page.mounted.dispose();
   });
 
-  it("saves the character at once after the JSON was discarded", async () => {
+  it("puts the character in after the JSON was discarded", async () => {
     const job = deferred<unknown>();
-    const load = vi.fn().mockResolvedValueOnce(serverWorld(withDome(thinHero()))).mockResolvedValue(serverWorld(withDome(fullHero()), 9));
-    const page = returnTo({ loaded: world, load, job: job.promise });
+    const page = returnTo({ loaded: serverWorld(withDome(thinHero())), job: job.promise });
     await settle();
     typeCanonJson(page, "{");
     job.resolve(proposal(fullHero(), withDome(thinHero())));
     await vi.waitFor(() => expect(page.button()).not.toBeNull());
     page.document.querySelector<HTMLButtonElement>('[data-editor-section="canon"] [data-action="discard-json"]')!.click();
     page.button()!.click();
-    await vi.waitFor(() => expect(page.said()).toBe("Hero was updated in the world draft and saved."));
-    expect(page.apply).toHaveBeenCalledOnce();
+    expect(page.said()).toBe(waits("Hero"));
     page.mounted.dispose();
   });
 
@@ -2032,10 +2084,11 @@ describe("a character that comes back from the workspace", () => {
       characterSessionStore: handoff.store, characterHandoffPointerStore: handoffPointerStore().store, characterWorkflowIdFactory: () => "return-workflow"
     });
     await settle();
-    typeCanonJson(fixture, raw);
     fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
     fixture.document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')!.click();
     const session = [...handoff.sessions.values()][0]!;
+    // Back in the browser shows this page again, and the author types before the workspace is finished.
+    typeCanonJson(fixture, raw);
     handoff.store.complete(session.key, session.workflowId, { status: "accepted", candidate: fullHero() as never });
     fixture.window.dispatchEvent(new fixture.window.Event("pageshow"));
     expect(text(fixture.document, "[data-character-handoff-error]")).toContain("Hero is not in the draft yet.");
@@ -2044,42 +2097,11 @@ describe("a character that comes back from the workspace", () => {
     fixture.document.querySelector<HTMLButtonElement>('[data-action="apply-advanced-json"]')!.click();
     fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
     fixture.document.querySelector<HTMLButtonElement>('[data-action="retry-character-result"]')!.click();
-    expect(text(fixture.document, "[data-save-announcement]")).toContain("Press Save draft to keep");
+    expect(text(fixture.document, "[data-save-announcement]")).toBe(waits("Hero"));
     fixture.document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')!.click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0]?.[2]).toMatchObject({ entities: [{ name: "Eastern Dome" }], playableCharacters: [{ profile: { story: { personality: "Patient" } } }] });
     mounted.dispose();
-  });
-
-  it("asks before it replaces the same character that was changed here after a lost answer", async () => {
-    const apply = vi.fn().mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce(receipt);
-    const load = vi.fn().mockResolvedValueOnce(serverWorld(draftWith(thinHero()))).mockResolvedValue(serverWorld(draftWith(fullHero()), 9));
-    const page = returnTo({ loaded: world, load, apply, job: proposal(fullHero(), draftWith(thinHero())) });
-    await vi.waitFor(() => expect(page.button()?.textContent).toBe("Try again"));
-    page.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')!.click();
-    const field = page.document.querySelector<HTMLInputElement>('[data-structured-field="characterText"]')!;
-    field.value = "Typed here."; field.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-    page.button()!.click();
-    await vi.waitFor(() => expect(page.button()?.textContent).toBe("Use the reviewed character"));
-    expect(page.said()).toContain("Hero is saved, but it also changed on this page.");
-    expect(page.document.querySelector<HTMLInputElement>('[data-structured-field="characterText"]')!.value).toBe("Typed here.");
-    expect(text(page.document, "[data-ledger-revision]")).toBe("Revision 9");
-    page.saveDraft().click();
-    await vi.waitFor(() => expect(page.said()).toBe("Draft saved."));
-    expect(page.save.mock.calls[0]?.slice(1, 3)).toEqual([9, expect.objectContaining({ playableCharacters: [expect.objectContaining({ characterText: "Typed here." })] })]);
-    page.mounted.dispose();
-  });
-
-  it("does not take edits while it loads the draft again after a refusal", async () => {
-    const again = deferred<WorldAggregate>();
-    const load = vi.fn().mockResolvedValueOnce(serverWorld(draftWith(thinHero()))).mockReturnValueOnce(again.promise);
-    const page = returnTo({ loaded: world, load, job: proposal(fullHero(), draftWith(thinHero())), apply: vi.fn().mockRejectedValue(new AuthoringJobsApiError("conflict", 409)) });
-    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-    expect(page.document.querySelector<HTMLInputElement>('[name="world.title"]')!.disabled).toBe(true);
-    again.resolve(serverWorld(draftWith(thinHero()), 9));
-    await vi.waitFor(() => expect(page.said()).toBe("Hero was updated in the world draft and saved."));
-    expect(page.document.querySelector<HTMLInputElement>('[name="world.title"]')!.disabled).toBe(false);
-    page.mounted.dispose();
   });
 
   it("keeps what was changed here when a stored result is tried again", async () => {
@@ -2110,7 +2132,7 @@ describe("a character that comes back from the workspace", () => {
     const page = returnTo({ loaded: serverWorld(draftWith(thinHero(), reviewedCharacter("twin", "Hero Prime"))), job: proposal(fullHero({ name: "Hero Prime" }), draftWith(thinHero())) });
     await vi.waitFor(() => expect(page.button()?.textContent).toBe("Try again"));
     expect(page.said()).toContain("Another character is already called");
-    expect(page.apply).not.toHaveBeenCalled(); expect(page.save).not.toHaveBeenCalled();
+    expect(page.save).not.toHaveBeenCalled();
     page.mounted.dispose();
   });
 
@@ -2118,7 +2140,7 @@ describe("a character that comes back from the workspace", () => {
     const page = returnTo({ loaded: serverWorld(draftWith(reviewedCharacter("ally", "Ally")), 11), job: proposal(fullHero({ campaignUse: "supporting", startingCastDefault: false }), draftWith(reviewedCharacter("ally", "Ally")), {
       target: { kind: "world_draft", worldId, expectedRevision: 8 }
     }) });
-    await vi.waitFor(() => expect(page.said()).toBe("Hero was added to the world draft and saved."));
+    await vi.waitFor(() => expect(page.said()).toBe(waits("Hero")));
     expect(page.document.querySelector('[data-roster-list="availableToStory"]')?.hasAttribute("open")).toBe(true);
     expect(page.document.querySelector('[data-roster-list="availableToStory"] [aria-current="true"]')?.textContent).toContain("Hero");
     page.mounted.dispose();
@@ -2130,7 +2152,7 @@ describe("a character that comes back from the workspace", () => {
   ])("changes nothing for %s", async (_case, extra, message) => {
     const page = returnTo({ loaded: serverWorld(draftWith(thinHero())), job: proposal(fullHero(), draftWith(thinHero()), extra) });
     await vi.waitFor(() => expect(page.said()).toContain(message));
-    expect(page.apply).not.toHaveBeenCalled(); expect(page.save).not.toHaveBeenCalled(); expect(page.discard).not.toHaveBeenCalled();
+    expect(page.save).not.toHaveBeenCalled(); expect(page.discard).not.toHaveBeenCalled();
     page.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
     expect(heroNote(page.document)).toBe("Needs expansion: personality, motivation");
     page.mounted.dispose();
@@ -2141,11 +2163,14 @@ describe("a character that comes back from the workspace", () => {
     Object.defineProperty(fixture.window, "location", { configurable: true, value: { href: `https://quest.example/app/worlds/${worldId}?tab=characters&authoringCharacter=character-job`, search: "" } });
     Object.defineProperty(fixture.window, "history", { configurable: true, value: { state: null, replaceState } });
     const page = returnTo({ fixture, loaded: serverWorld(draftWith(thinHero())), job: proposal(fullHero(), draftWith(thinHero())) });
+    await vi.waitFor(() => expect(page.said()).toBe(waits("Hero")));
+    expect(replaceState).not.toHaveBeenCalled();
+    page.saveDraft().click();
     await vi.waitFor(() => expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, "", `/app/worlds/${worldId}?tab=characters`));
     page.mounted.dispose();
   });
 
-  it("puts a character that was written by hand on top of a draft that has moved on, and asks for the save only when both changed it", async () => {
+  it("puts a character that was written by hand on top of a draft that has moved on, and says when both changed it", async () => {
     for (const changed of [false, true]) {
       const left = await leaveFor({ loaded: draftWith(thinHero()), characterId: "hero" });
       left.handoff.store.complete(left.session.key, left.session.workflowId, { status: "accepted", candidate: fullHero() as never });
@@ -2155,9 +2180,11 @@ describe("a character that comes back from the workspace", () => {
         loadWorld: vi.fn().mockResolvedValue(serverWorld(draftWith(current, reviewedCharacter("ally", "Ally")), 11)), saveWorldDraft: save,
         characterSessionStore: left.handoff.store, characterHandoffPointerStore: left.pointer.store
       });
-      await vi.waitFor(() => expect(text(left.document, "[data-save-announcement]")).toContain(changed ? "Hero changed in this draft while the character workspace was open." : "Hero was updated"));
-      if (changed) expect(save).not.toHaveBeenCalled();
-      else expect(save.mock.calls[0]?.slice(1, 3)).toEqual([11, expect.objectContaining({ playableCharacters: [expect.objectContaining({ id: "hero" }), expect.objectContaining({ id: "ally" })] })]);
+      await vi.waitFor(() => expect(text(left.document, "[data-save-announcement]")).toContain(changed ? "Hero changed in this draft while the character workspace was open." : waits("Hero")));
+      expect(save).not.toHaveBeenCalled();
+      left.document.querySelector<HTMLButtonElement>('[data-action="save-draft"]')!.click();
+      await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+      expect(save.mock.calls[0]?.slice(1, 3)).toEqual([11, expect.objectContaining({ playableCharacters: [expect.objectContaining({ id: "hero" }), expect.objectContaining({ id: "ally" })] })]);
       mounted.dispose();
     }
   });
@@ -2309,7 +2336,7 @@ describe("world editor roster lists", () => {
     })).toBe(true);
     window.dispatchEvent(new window.Event("pageshow"));
     expect(isOpen(document)).toBe(true);
-    expect(names(document, "availableToStory")).toContain("Newcomer");
+    expect(names(document, "availableToStory")).toContain("Newcomer Not saved");
   });
 
   it("edits a Both character from either of its lists", async () => {

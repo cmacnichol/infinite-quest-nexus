@@ -17,6 +17,12 @@ export interface CharacterSummary {
   name: string;
 }
 
+/** An AI proposal whose character is in the parent draft, but not in the saved one yet. */
+export interface KeptCharacterProposal {
+  jobId: string;
+  expectedRevision: number;
+}
+
 export interface CharacterWorkspaceSession {
   version: 1;
   key: string;
@@ -28,6 +34,8 @@ export interface CharacterWorkspaceSession {
   /** The parent draft had no unsaved changes, so the saved draft stands for it on the way back. */
   parentSaved?: true;
   parentDraft: EditableWorldDraft;
+  /** The proposals to complete when the parent draft is saved. */
+  keptProposals?: readonly KeptCharacterProposal[];
   worldContext: EditableWorldDraft;
   rosterSummaries: readonly CharacterSummary[];
   candidate: PlayableCharacter | null;
@@ -103,6 +111,7 @@ const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const MAX_HANDOFF_BYTES = 512 * 1024;
 const MAX_KEY_ATTEMPTS = 10;
 const MAX_IDENTITY_LENGTH = 512;
+const MAX_KEPT_PROPOSALS = 100;
 const RESULT_FIELDS = new Set(["version", "key", "workflowId", "expiresAt", "result"]);
 const SESSION_FIELDS = new Set([
   "version",
@@ -114,6 +123,7 @@ const SESSION_FIELDS = new Set([
   "expectedWorldRevision",
   "parentSaved",
   "parentDraft",
+  "keptProposals",
   "worldContext",
   "rosterSummaries",
   "candidate",
@@ -215,6 +225,8 @@ function parseSession(value: unknown, expectedKey: string, now: number): Charact
   if (value.preset !== undefined && preset === null) return null;
   if (value.method !== undefined && value.method !== "manual" && value.method !== "ai") return null;
   if (value.parentSaved !== undefined && value.parentSaved !== true) return null;
+  const keptProposals = value.keptProposals === undefined ? [] : parseKeptProposals(value.keptProposals);
+  if (keptProposals === null) return null;
   return {
     version: 1,
     key: value.key,
@@ -225,6 +237,7 @@ function parseSession(value: unknown, expectedKey: string, now: number): Charact
     expectedWorldRevision: value.expectedWorldRevision,
     ...(value.parentSaved ? { parentSaved: true } : {}),
     parentDraft,
+    ...(keptProposals.length ? { keptProposals } : {}),
     worldContext,
     rosterSummaries: summaries as CharacterSummary[],
     candidate,
@@ -232,6 +245,14 @@ function parseSession(value: unknown, expectedKey: string, now: number): Charact
     ...(value.method ? { method: value.method } : {}),
     expiresAt: value.expiresAt
   };
+}
+
+function parseKeptProposals(value: unknown): KeptCharacterProposal[] | null {
+  if (!Array.isArray(value) || value.length > MAX_KEPT_PROPOSALS) return null;
+  const proposals = value.map((entry) => isRecord(entry) && Object.keys(entry).length === 2 && isBoundedString(entry.jobId) &&
+    isRevision(entry.expectedRevision) && entry.expectedRevision !== null
+    ? { jobId: entry.jobId, expectedRevision: entry.expectedRevision } : null);
+  return proposals.every((entry) => entry !== null) ? proposals : null;
 }
 
 function parsePreset(value: unknown): CharacterWorkspacePreset | null {

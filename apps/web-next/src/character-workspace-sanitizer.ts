@@ -23,6 +23,30 @@ function isProhibitedCharacterWorkspaceKey(key: string): boolean {
     (tokens.length === 1 && PROHIBITED_WHOLE_SECRET_KEYS.has(tokens[0] ?? ""));
 }
 
+/**
+ * Puts back what `sanitizeCharacterWorkspaceValue` left out of a draft on its way through the browser's storage. `source` is
+ * the draft from the server. An entry of a list is found by its ID, or by having the same content apart from what was left out.
+ */
+export function withOmittedValues(kept: unknown, source: unknown): unknown {
+  if (Array.isArray(kept)) {
+    if (!Array.isArray(source)) return kept;
+    const unused = [...source];
+    return kept.map((entry) => {
+      const id = isRecord(entry) ? entry.id : undefined;
+      const text = JSON.stringify(entry);
+      const index = unused.findIndex((other) => typeof id === "string"
+        ? isRecord(other) && other.id === id
+        : JSON.stringify(sanitizeCharacterWorkspaceValue(other)) === text);
+      return index < 0 ? entry : withOmittedValues(entry, unused.splice(index, 1)[0]);
+    });
+  }
+  if (!isRecord(kept) || !isRecord(source)) return kept;
+  return Object.fromEntries([
+    ...Object.entries(kept).map(([key, child]) => [key, withOmittedValues(child, source[key])]),
+    ...Object.entries(source).filter(([key]) => isProhibitedCharacterWorkspaceKey(key) && !Object.hasOwn(kept, key))
+  ]);
+}
+
 /** Recursively removes application identity and credential-shaped fields at browser boundaries. */
 export function sanitizeCharacterWorkspaceValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sanitizeCharacterWorkspaceValue);

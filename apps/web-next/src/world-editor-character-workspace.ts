@@ -9,7 +9,8 @@ import {
   type CharacterWorkspacePreset,
   type CharacterWorkspaceResult,
   type CharacterWorkspaceSession,
-  type CharacterWorkspaceSessionStore
+  type CharacterWorkspaceSessionStore,
+  type KeptCharacterProposal
 } from "./character-workspace-session.js";
 import { sanitizeCharacterWorkspaceValue } from "./character-workspace-sanitizer.js";
 import { sameJson } from "./same-json.js";
@@ -120,6 +121,8 @@ export function beginWorldEditorCharacterSession(input: {
   draft: EditableWorldDraft;
   /** The draft has no unsaved changes. */
   saved: boolean;
+  /** Proposals whose characters are among the unsaved changes of the draft. */
+  keptProposals?: readonly KeptCharacterProposal[];
   characterId?: string;
   options?: { preset?: CharacterWorkspacePreset; method?: CharacterMethod };
 }): CharacterWorkspaceSession {
@@ -141,11 +144,12 @@ export function beginWorldEditorCharacterSession(input: {
     expectedWorldRevision: input.revision,
     ...(input.saved ? { parentSaved: true as const } : {}),
     parentDraft: snapshot,
+    ...(!input.saved && input.keptProposals?.length ? { keptProposals: input.keptProposals } : {}),
     worldContext: snapshot,
     rosterSummaries: roster.map(({ id, name }) => ({ id, name })),
     candidate,
     ...(candidate === null && input.options?.preset ? { preset: { ...input.options.preset } } : {}),
-    ...(candidate === null && input.options?.method ? { method: input.options.method } : {})
+    ...(input.options?.method ? { method: input.options.method } : {})
   });
 }
 
