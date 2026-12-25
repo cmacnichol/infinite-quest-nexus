@@ -31,7 +31,7 @@ import type { OpeningState } from "./story/reader/opening";
 import { mountStoryReader, type ReaderNotice } from "./story/reader/reader";
 import type { PictureAction } from "./story/reader/scene-pictures";
 import type { ScenePicturesAction, StoryTurn } from "./story/reader/scene";
-import { isRewriting, isWriting } from "./story/reader/stream-preview";
+import { isLeftOver, isNewTurn, isRewriting, isWriting } from "./story/reader/stream-preview";
 import { createStoryViewport } from "./story/reader/viewport";
 import { mountReadingPanel } from "./story/reading-panel";
 import { createReadingPositionController } from "./story/reading-position";
@@ -141,7 +141,16 @@ export function mountStoryPlayerPage(
     illustrations: composition.illustrations, idFactory: composition.idFactory, delay: composition.delay
   });
   const latestTurnNumber = (): number => projection.campaign?.activeTurnNumber ?? 0;
+  /**
+   * A new turn has a page of its own after the latest one, from its first word on. In continuous reading it is written below
+   * the others instead, and the first turn of a story below the opening.
+   */
+  const newTurnNumber = ({ campaign, generation }: Readonly<CampaignProjection> = projection): number | null =>
+    !ui.get().continuousReading && campaign !== null && campaign.activeTurnNumber > 0 && isNewTurn(generation) ? campaign.activeTurnNumber + 1 : null;
+  const viewsNewTurn = (): boolean => newTurnNumber() !== null && ui.get().viewTurnNumber === newTurnNumber();
+  const lastTurnNumber = (): number => newTurnNumber() ?? latestTurnNumber();
   const shownTurns = (): readonly StoryTurn[] => {
+    if (viewsNewTurn()) return [];
     if (ui.get().continuousReading && continuous.turns().length) return continuous.turns();
     const turn = history.turn(ui.get().viewTurnNumber ?? latestTurnNumber()) ?? latestOf(projection);
     return turn ? [turn] : [];
@@ -150,14 +159,17 @@ export function mountStoryPlayerPage(
     const shown = shownTurns();
     return shown.find((turn) => turn.turnNumber === ui.get().viewTurnNumber) ?? shown.at(-1) ?? null;
   };
+  const currentTurnNumber = (): number => currentTurn()?.turnNumber ?? newTurnNumber() ?? 0;
   /** The page ends with the latest turn, so the story can be continued here. */
   const viewsLatest = (): boolean => projection.campaign !== null && (shownTurns().at(-1)?.turnNumber ?? 0) === latestTurnNumber();
+  /** The turn that a generation writes belongs on this page. */
+  const viewsWritten = (): boolean => newTurnNumber() === null ? viewsLatest() : viewsNewTurn();
   const composerCampaign = (): CampaignSummary | null =>
     projection.campaign !== null && selectedCampaign?.id === projection.campaign.id ? selectedCampaign : null;
   const canContinue = (): boolean => viewsLatest() && projection.generation === null && !sending;
   /** A failed or recovered generation blocks sending, not writing. */
   const canWriteDraft = (): boolean => viewsLatest()
-    && (projection.generation === null || projection.generation.origin === "hydrated_recovery" || projection.generation.result.state === "failed");
+    && (projection.generation === null || isLeftOver(projection.generation) || projection.generation.result.state === "failed");
   /** The turn that a generation writes. */
   const writtenTurnNumber = (): number =>
     latestTurnNumber() + (projection.generation?.operation.operationKind === "replace_latest" ? 0 : 1);
@@ -194,7 +206,7 @@ export function mountStoryPlayerPage(
     createId: () => composition.idFactory.create(),
     now: () => new Date(composition.clock.now()).toISOString(),
     base: () => projection.campaign === null ? null : { turnId: latestOf(projection)?.id ?? null, turnNumber: latestTurnNumber() },
-    busy: () => projection.generation !== null && projection.generation.result.state !== "failed" && projection.generation.origin !== "hydrated_recovery",
+    busy: () => projection.generation !== null && projection.generation.result.state !== "failed" && !isLeftOver(projection.generation),
     unsettledAction: () => projection.generation === null ? null : failedPrompts.text(),
     acceptedAction: (turnNumber) => history.turn(turnNumber)?.action ?? null,
     current: draftText,
@@ -337,7 +349,7 @@ export function mountStoryPlayerPage(
     if (phase === "error") return { text: message ?? "The story could not be loaded again.", action: { action: "retry-story", label: "Retry" } };
     if (message !== null && !composerShown()) return { text: message };
     if (notice) return notice;
-    if (projection.generation === null || viewsLatest()) return null;
+    if (projection.generation === null || viewsWritten()) return null;
     return {
       text: isWriting(projection.generation) ? `Turn ${writtenTurnNumber()} is being written.` : `Turn ${writtenTurnNumber()} needs your attention.`,
       action: { action: "jump-to-latest", label: "Go to the latest turn" }
@@ -352,34 +364,35 @@ export function mountStoryPlayerPage(
     const readable = opened && state.phase !== "not_found" && campaign !== null;
     const shown = readable ? shownTurns() : [];
     const latest = latestTurnNumber();
-    const onLatest = viewsLatest();
+    const onWritten = viewsWritten();
     const drawn = projection.generation;
     illustrations.write(drawn?.jobId ?? null, drawn !== null && isWriting(drawn));
     const pictures = illustrations.get();
     // A new turn has no setting of its own yet.
-    const writesPictures = readable && onLatest && drawn !== null && pictures.config?.enabled === true && pictures.status !== "disabled"
-      && (display.get().artworkByCampaign[campaign.id] ?? true);
+    const artwork = campaign !== null && (display.get().artworkByCampaign[campaign.id] ?? true);
+    const writesPictures = readable && onWritten && drawn !== null && pictures.config?.enabled === true && pictures.status !== "disabled" && artwork;
     const writesDraft = canWriteDraft();
     const mayContinue = canContinue();
     const selector = pointOfView.control();
 
     shell.setStoryContext(campaign?.id ?? null);
     main.setAttribute("aria-busy", String(state.phase === "loading"));
-    main.toggleAttribute("data-following", drawn !== null && onLatest && state.generationFollowing);
+    main.toggleAttribute("data-following", drawn !== null && onWritten && state.generationFollowing);
     reader.update({
-      bar: readable ? { title: campaign.title, turnNumber: currentTurn()?.turnNumber ?? 0, latestTurnNumber: latest, openingTurnNumber: state.openingTurnNumber, readingPanelOpen: readingPanel.isOpen() } : null,
+      bar: readable ? { title: campaign.title, turnNumber: currentTurnNumber(), latestTurnNumber: lastTurnNumber(), openingTurnNumber: state.openingTurnNumber, readingPanelOpen: readingPanel.isOpen() } : null,
       opening: openingState(),
       scenes: shown.map((turn) => ({
         turn, latest: turn.turnNumber === latest, titled: state.continuousReading, locked: drawn !== null,
         rewriting: turn.turnNumber === latest && isRewriting(drawn), illustrations: pictures,
         picturesVisible: display.artworkVisible(campaign!.id, turn.id)
       })),
-      pictureColumn: writesPictures || (campaign !== null && pictures.segments.length > 0 && shown.some((turn) => display.artworkVisible(campaign.id, turn.id))),
+      pictureColumn: writesPictures || (campaign !== null && pictures.segments.length > 0
+        && (viewsNewTurn() ? artwork : shown.some((turn) => display.artworkVisible(campaign.id, turn.id)))),
       group: readable && state.continuousReading ? continuous.group() : null,
-      preview: { generation: readable && onLatest ? drawn : null, turnNumber: writtenTurnNumber(), following: state.generationFollowing, illustrations: pictures, picturesVisible: writesPictures },
-      recovery: { generation: readable && onLatest ? drawn : null, decisionInFlight: reviewDecisionInFlight, decisionError: reviewDecisionError },
+      preview: { generation: readable && onWritten ? drawn : null, turnNumber: writtenTurnNumber(), following: state.generationFollowing, illustrations: pictures, picturesVisible: writesPictures },
+      recovery: { generation: readable && onWritten ? drawn : null, decisionInFlight: reviewDecisionInFlight, decisionError: reviewDecisionError },
       notice: noticeState(),
-      earlierThan: readable && latest > 0 && !onLatest && drawn === null ? latest : null,
+      earlierThan: readable && latest > 0 && !onWritten && drawn === null ? latest : null,
       composerVisible: composerShown()
     });
     applyReadingSettings(readerRoot, reading.get());
@@ -441,12 +454,17 @@ export function mountStoryPlayerPage(
   }
   /** Shows the end of the text that is being written. */
   function follow(): void {
-    if (opened && projection.generation !== null && viewsLatest() && ui.get().generationFollowing) viewport.showEnd(reader.preview);
+    if (opened && projection.generation !== null && viewsWritten() && ui.get().generationFollowing) viewport.showEnd(reader.preview);
+  }
+  /** Shows the beginning of a turn, or the end of the new one while the reader follows it. */
+  function reveal(turn: HTMLElement): void {
+    viewport.reveal(turn);
+    if (viewsNewTurn()) follow();
   }
   function onReaderScroll(): void {
     if (disposed || !opened) return;
     const { continuousReading, generationFollowing, viewTurnNumber } = ui.get();
-    if (projection.generation !== null && isWriting(projection.generation) && viewsLatest() && generationFollowing) ui.setGenerationFollowing(false);
+    if (projection.generation !== null && isWriting(projection.generation) && viewsWritten() && generationFollowing) ui.setGenerationFollowing(false);
     if (continuousReading) {
       const turnNumber = viewport.position(reader.scenes())?.turnNumber;
       if (turnNumber !== undefined && turnNumber !== viewTurnNumber) ui.setViewTurnNumber(turnNumber);
@@ -455,7 +473,7 @@ export function mountStoryPlayerPage(
   }
   const focusScene = (turnNumber: number): void => {
     const scene = reader.scene(turnNumber);
-    if (scene) { viewport.reveal(scene); scene.focus({ preventScroll: true }); }
+    if (scene) { reveal(scene); scene.focus({ preventScroll: true }); }
   };
   /** The address named a turn. Once the reader goes on, a reload must not go back to it. */
   const leaveRouteTurn = (): void => {
@@ -468,7 +486,7 @@ export function mountStoryPlayerPage(
     notice = resumePosition = null;
     ui.setMessage(null);
     const reads = ui.get().continuousReading;
-    if (reads && reader.scene(turnNumber)) {
+    if (turnNumber === newTurnNumber() || (reads && reader.scene(turnNumber))) {
       history.cancelOpening();
       ui.setViewTurnNumber(turnNumber);
     } else {
@@ -482,7 +500,7 @@ export function mountStoryPlayerPage(
     leaveRouteTurn();
     render();
     const scene = reader.scene(turnNumber);
-    if (scene && reads) viewport.showStart(scene); else if (scene) viewport.reveal(scene);
+    if (scene && reads) viewport.showStart(scene); else if (scene) reveal(scene);
     positions.opened();
     return true;
   }
@@ -531,13 +549,22 @@ export function mountStoryPlayerPage(
   /** A turn was accepted. Whoever followed it goes to its beginning; whoever read something else is left in peace. */
   function showFinishedTurn(turnNumber: number, wasReplaced: boolean, apply: (selected: number) => void): void {
     const before = ui.get();
-    const wasOnLatest = viewsLatest();
+    const wasOnWritten = viewsWritten(), hadOwnPage = viewsNewTurn();
     const readTurn = currentTurn()?.turnNumber ?? turnNumber;
     const hadFocus = holdsFocus(reader.preview);
     const written = reader.preview.querySelector<HTMLElement>(".story-scene-text");
     const sceneText = () => reader.scene(turnNumber)?.querySelector<HTMLElement>(".story-scene-text") ?? null;
     reader.flush();
-    if (!wasOnLatest || (!before.generationFollowing && !wasReplaced && !(written && viewport.isReading(written)) && latestTurnNumber() > 0)) {
+    if (hadOwnPage) {
+      // Nothing else is on the page, so the text stays where it is. Only whoever followed it past its beginning goes back there.
+      const goesBack = before.generationFollowing && written !== null && viewport.isReading(written);
+      if (written && !goesBack && !reader.preview.hidden) viewport.keepTop(written, () => apply(turnNumber), sceneText);
+      else {
+        apply(turnNumber);
+        const scene = reader.scene(turnNumber);
+        if (scene) viewport.reveal(scene);
+      }
+    } else if (!wasOnWritten || (!before.generationFollowing && !wasReplaced && !(written && viewport.isReading(written)) && latestTurnNumber() > 0)) {
       tell(`Turn ${turnNumber} is ready.`, { action: "jump-to-latest", label: `Read Turn ${turnNumber}` });
       viewport.keepText(reader.scenes, () => apply(readTurn));
     } else if (!before.generationFollowing && written && viewport.isReading(written)) viewport.keepTop(written, () => apply(turnNumber), sceneText);
@@ -820,9 +847,9 @@ export function mountStoryPlayerPage(
 
   const turnOf = (button: HTMLElement): number => Number(button.dataset.turnNumber);
   const actions: Readonly<Record<string, (button: HTMLElement) => void>> = {
-    "previous-turn": (button) => goTo((currentTurn()?.turnNumber ?? 1) - 1, button),
-    "next-turn": (button) => goTo((currentTurn()?.turnNumber ?? 0) + 1, button),
-    "jump-to-latest": (button) => goTo(latestTurnNumber(), button),
+    "previous-turn": (button) => goTo(currentTurnNumber() - 1, button),
+    "next-turn": (button) => goTo(currentTurnNumber() + 1, button),
+    "jump-to-latest": (button) => goTo(lastTurnNumber(), button),
     "open-complete-history": (button) => openHistory(button),
     "toggle-reading-panel": (button) => readingPanel.toggle(button),
     "resume-reading": () => { void resumeReading(); },
@@ -871,6 +898,9 @@ export function mountStoryPlayerPage(
       && (previous?.id !== latest.id || previous.narration !== latest.narration);
     // The page opens at the latest turn. That can still become another one while the page loads.
     const moved = !opened && continues && latest !== null && previous?.id !== latest.id && viewsLatest();
+    // A new turn takes the page over from the latest one, and gives it back when nothing comes of it.
+    const turned = continues && newTurnNumber(before) === null && newTurnNumber(next) !== null && viewsLatest() && (opened || route.turnNumber === null);
+    const returned = continues && viewsNewTurn() && newTurnNumber(next) === null;
     const inReader = holdsFocus(readerRoot);
     const apply = (selected: number | null): void => {
       projection = next;
@@ -887,7 +917,8 @@ export function mountStoryPlayerPage(
       illustrations.accept(latest);
       showFinishedTurn(latest.turnNumber, previous?.turnNumber === latest.turnNumber, apply);
     } else {
-      apply(moved ? latest.turnNumber : null);
+      apply(turned ? newTurnNumber(next) : moved || returned ? latest?.turnNumber ?? null : null);
+      if (turned && opened) viewport.reveal(reader.scene(lastTurnNumber()) ?? reader.recovery);
       if (began) follow();
       // The input makes room for the new turn, and comes back when that turn is given up.
       if (inReader && lostFocus()) {
@@ -895,7 +926,8 @@ export function mountStoryPlayerPage(
         else if (next.generation === null && composerShown()) composer.focusDraft();
       }
       // The saved version is back, either alone or with what went wrong below it.
-      if (opened && continues && isRewriting(before.generation) && !isRewriting(next.generation) && viewsLatest()) {
+      if (opened && returned && next.generation === null) viewport.showEnd(composer.element);
+      else if (opened && continues && (returned || (isRewriting(before.generation) && !isRewriting(next.generation))) && viewsLatest()) {
         const back = next.generation === null ? reader.scene(latestTurnNumber()) : reader.recovery;
         if (back) viewport.reveal(back);
       }
@@ -913,7 +945,9 @@ export function mountStoryPlayerPage(
     autoSubmitTurnChoices = settings?.autoSubmitTurnChoices === true;
     const reads = settings?.continuousReading === true;
     if (reads === ui.get().continuousReading) return;
-    const turn = currentTurn();
+    const turn = currentTurn() ?? latestOf(projection);
+    // Whoever reads the turn that is being written goes with it to its own page.
+    const goesAlong = !reads && viewsWritten() && (ui.get().generationFollowing || viewport.isReading(reader.preview));
     if (reads && turn && opened) continuous.start(projection, turn);
     else {
       // Scenes that were loaded in groups are only there. The one being read stays on the page.
@@ -921,6 +955,7 @@ export function mountStoryPlayerPage(
       continuous.stop();
     }
     ui.setContinuousReading(reads);
+    if (goesAlong && newTurnNumber() !== null) ui.setViewTurnNumber(newTurnNumber());
   };
   const unsubscribeProfile = shell.onProfile((user) => { if (opened) keepingPlace(() => { applyProfile(user); render(); }); });
 
@@ -974,7 +1009,7 @@ export function mountStoryPlayerPage(
       const position = first ? await positions.open(scope) : null;
       if (stale()) return;
 
-      const wasOnLatest = viewsLatest();
+      const wasOnWritten = viewsWritten();
       composition.campaignStore.load(sync);
       failedPrompts.readFrom(sync);
       if (sync.generationRecovery?.status === "failed") restoreFailedPrompt();
@@ -995,13 +1030,13 @@ export function mountStoryPlayerPage(
           return;
         }
       } else if (first) {
-        ui.setViewTurnNumber(latest);
+        ui.setViewTurnNumber(lastTurnNumber());
         if (position && projection.generation === null) place = await openPosition(position) ? position : null;
         else if (position && position.turnNumber < latest) {
           resumePosition = position;
           tell(`You left off at Turn ${position.turnNumber}.`, { action: "resume-reading", label: "Resume reading" });
         }
-      } else if (wasOnLatest || (ui.get().viewTurnNumber ?? 0) > latest) ui.setViewTurnNumber(latest);
+      } else if (wasOnWritten || (ui.get().viewTurnNumber ?? 0) > lastTurnNumber()) ui.setViewTurnNumber(lastTurnNumber());
       if (stale()) return;
 
       // The server knows whether a turn that was sent from here is still being written. Nothing new is sent until it answers.

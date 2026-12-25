@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { GenerationEvent } from "../../packages/client-core/src/index.js";
 import type { Draft } from "../../packages/client-web/src/index.js";
 import { DEFAULT_READER_PREFERENCES } from "../../packages/contracts/src/index.js";
 import { createDisplayPreferences } from "../../apps/web-next/src/preferences/display-preferences.js";
@@ -181,11 +182,11 @@ describe("where the story opens", () => {
     };
     vi.mocked(composition.api.generation.syncStatus).mockResolvedValue({ ...storyTestSync(storyTurns(6, 9)), pendingGeneration } as never);
     const page = await open(composition);
-    expect(page.context()).toBe("Turn 9 of 9");
+    expect(page.context()).toBe("Turn 10 of 10");
     expect(page.notice()).toContain("You left off at Turn 2.");
     page.click("[data-action='resume-reading']");
     await settleStoryTest();
-    expect(page.context()).toBe("Turn 2 of 9");
+    expect(page.context()).toBe("Turn 2 of 10");
     page.mounted.dispose();
   });
 });
@@ -200,11 +201,187 @@ describe("a turn that is finished while the reader is elsewhere", () => {
     expect(page.notice()).toContain("Turn 10 is being written.");
 
     store.load(storyTestSync([...storyTurns(6, 9), storyTurn(10)]));
-    expect(page.context()).toBe("Turn 8 of 10");
+    expect(page.context()).toBe("Turn 9 of 10");
     expect(page.notice()).toContain("Turn 10 is ready.");
     page.click("[data-story-notice] [data-action='jump-to-latest']");
     await settleStoryTest();
     expect(page.text()).toEqual(["Narration 10."]);
+    expect(page.notice()).toBeNull();
+    page.mounted.dispose();
+  });
+});
+
+describe("a new turn while the turns are read one by one", () => {
+  const jobId = "55555555-5555-4555-8555-555555555555";
+  const job = { id: jobId, campaignId, action: "Open the gate.", expectedTurnNumber: 10, operationKind: "append", replacementTurnId: null };
+  const status = (value: string, changes: Record<string, unknown> = {}) => ({ type: "status", snapshot: {
+    ...job, status: value, attempts: 1, resultTurnId: null, partialNarration: null, errorCode: null, errorMessage: null, ...changes
+  } }) as unknown as GenerationEvent;
+  const settled = (outcome: "failed" | "cancelled") => ({ type: "settled", outcome, error: new Error("The turn ended.") }) as GenerationEvent;
+  const review = { version: 1, reviewId: "66666666-6666-4666-8666-666666666666", revision: 1, state: "pending", stage: "continuity", candidateScope: "final", reasons: ["narrative_conflict"], canKeep: true, canRetry: true };
+
+  /** The story of nine turns, and a tenth one whose events the test sends itself. */
+  async function openWriting(options: { settings?: { continuousReading: boolean }; found?: Record<string, unknown>; turnNumber?: number } = {}) {
+    const composition = createStoryTestComposition({ turns: storyTurns(6, 9), settings: options.settings });
+    const events: GenerationEvent[] = [];
+    let wake = () => {};
+    const run = {
+      campaignId, jobId, operationKind: "append", replacementTurnId: null,
+      async *watch() {
+        for (;;) {
+          const event = events.shift();
+          if (event) { yield event; if (event.type === "settled") return; } else await new Promise<void>((resolve) => { wake = resolve; });
+        }
+      },
+      retryGeneration() { return this.watch(); },
+      cancelGeneration: vi.fn(), discardGeneration: vi.fn(), fetchResult: vi.fn(), getReview: vi.fn().mockRejectedValue(new Error("No detail."))
+    };
+    vi.mocked(composition.workflow.submit).mockResolvedValue(run as never);
+    if (options.found) {
+      vi.mocked(composition.api.generation.syncStatus).mockResolvedValue({ ...storyTestSync(storyTurns(6, 9)), ...options.found } as never);
+      vi.mocked(composition.workflow.resume).mockResolvedValue(run as never);
+    }
+    const page = await open(composition, {}, options.turnNumber ?? null);
+    const shown = (selector: string) => page.find(`${selector}:not([hidden])`);
+    return {
+      ...page,
+      send: async (...next: GenerationEvent[]) => { events.push(...next); wake(); await settleStoryTest(); },
+      accept: async () => { composition.campaignStore.load(storyTestSync([...storyTurns(6, 9), storyTurn(10)])); await settleStoryTest(); },
+      start: async () => { setStoryControl(page.root, "draft", "Open the gate."); page.enter(); await settleStoryTest(); },
+      go: async (selector: string) => { page.click(selector); await settleStoryTest(); },
+      written: () => shown("[data-story-generation-preview]")?.textContent ?? null,
+      recovery: () => shown("[data-story-recovery]")?.textContent ?? null,
+      composer: () => shown("[data-composer-root]") !== null
+    };
+  }
+
+  it("has a page of its own from its first moment, and stays there when it is accepted", async () => {
+    const page = await openWriting();
+    await page.start();
+    expect(page.text()).toEqual([]);
+    expect(page.context()).toBe("Turn 10 of 10");
+    expect(page.written()).toContain("Writing Turn 10…");
+    expect([page.notice(), page.composer(), page.find("[data-action='next-turn']")!.disabled]).toEqual([null, false, true]);
+
+    await page.send(status("generating"), { type: "narration", text: "The gate opens." });
+    expect(page.written()).toContain("The gate opens.");
+    const seen: string[][] = [];
+    const stop = page.composition.campaignStore.store.subscribe(() => { seen.push(page.text()); });
+    await page.accept();
+    stop();
+    expect(seen).toEqual([["Narration 10."]]);
+    expect([page.context(), page.written(), page.notice(), page.composer()]).toEqual(["Turn 10 of 10", null, null, true]);
+    page.mounted.dispose();
+  });
+
+  it("can be left for the turn before it, and opened again, while it is written", async () => {
+    const page = await openWriting();
+    await page.start();
+    await page.go("[data-action='previous-turn']");
+    expect([page.text(), page.context(), page.written()]).toEqual([["Narration 9."], "Turn 9 of 10", null]);
+    expect(page.notice()).toContain("Turn 10 is being written.");
+    expect(page.composer()).toBe(false);
+    await page.go("[data-action='next-turn']");
+    expect([page.text(), page.context(), page.notice()]).toEqual([[], "Turn 10 of 10", null]);
+    expect(page.written()).toContain("Writing Turn 10…");
+
+    await page.go("[data-action='previous-turn']");
+    await page.go("[data-action='previous-turn']");
+    expect(page.context()).toBe("Turn 8 of 10");
+    await page.go("[data-story-notice] [data-action='jump-to-latest']");
+    expect(page.context()).toBe("Turn 10 of 10");
+
+    // Whoever went back stays there when it is done.
+    await page.go("[data-action='previous-turn']");
+    await page.accept();
+    expect([page.text(), page.context()]).toEqual([["Narration 9."], "Turn 9 of 10"]);
+    expect(page.notice()).toContain("Turn 10 is ready.");
+    page.mounted.dispose();
+  });
+
+  it("gives way to the last accepted turn and the text that was sent when it fails, and has its page again when it is retried", async () => {
+    const page = await openWriting();
+    await page.start();
+    await page.send(status("generating"), { type: "narration", text: "The gate opens." }, status("failed"), settled("failed"));
+    expect([page.text(), page.context()]).toEqual([["Narration 9."], "Turn 9 of 9"]);
+    expect(page.written()).toContain("Turn 10 was not finished");
+    expect(page.recovery()).toContain("Story generation needs attention");
+    expect([page.composer(), storyControl(page.root, "draft").value]).toEqual([true, "Open the gate."]);
+
+    await page.go("[data-action='retry-generation']");
+    await page.send(status("generating", { attempts: 2 }));
+    expect([page.text(), page.context(), page.recovery()]).toEqual([[], "Turn 10 of 10", null]);
+    expect(page.written()).toContain("Writing Turn 10…");
+    page.mounted.dispose();
+  });
+
+  it("gives way to the last accepted turn when it is cancelled", async () => {
+    const page = await openWriting();
+    await page.start();
+    await page.send(status("generating"), settled("cancelled"));
+    expect([page.text(), page.context(), page.written(), page.recovery()]).toEqual([["Narration 9."], "Turn 9 of 9", null, null]);
+    expect([page.composer(), storyControl(page.root, "draft").value]).toEqual([true, "Open the gate."]);
+    page.mounted.dispose();
+  });
+
+  it("keeps its page while the player decides about it", async () => {
+    const page = await openWriting();
+    await page.start();
+    await page.send(status("generating"), { type: "narration", text: "The gate opens." }, status("recoverable", { review }));
+    expect([page.text(), page.context()]).toEqual([[], "Turn 10 of 10"]);
+    expect(page.written()).toContain("The gate opens.");
+    expect(page.recovery()).toContain("This turn needs your review");
+    await page.go("[data-action='previous-turn']");
+    expect([page.text(), page.recovery()]).toEqual([["Narration 9."], null]);
+    expect(page.notice()).toContain("Turn 10 needs your attention.");
+    page.mounted.dispose();
+  });
+
+  it("gives way to the last accepted turn while the player decides about a text that cannot be kept", async () => {
+    const page = await openWriting();
+    await page.start();
+    await page.send(status("generating"), { type: "narration", text: "The gate opens." }, status("recoverable", { review: { ...review, stage: "structure", reasons: ["invalid_structure"], canKeep: false } }));
+    expect([page.text(), page.context()]).toEqual([["Narration 9."], "Turn 9 of 9"]);
+    expect(page.written()).toContain("Turn 10 is not part of the story yet");
+    expect(page.recovery()).toContain("This turn needs your review");
+    expect(page.composer()).toBe(false);
+    page.mounted.dispose();
+  });
+
+  it("has its page again after a reload, unless the address names another turn", async () => {
+    const pendingGeneration = { ...job, status: "generating", createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z" };
+    const page = await openWriting({ found: { pendingGeneration } });
+    expect([page.text(), page.context()]).toEqual([[], "Turn 10 of 10"]);
+    expect(page.written()).toContain("Writing Turn 10…");
+    page.mounted.dispose();
+
+    const other = await openWriting({ found: { pendingGeneration }, turnNumber: 9 });
+    expect([other.text(), other.context()]).toEqual([["Narration 9."], "Turn 9 of 10"]);
+    expect(other.notice()).toContain("Turn 10 is being written.");
+    other.mounted.dispose();
+  });
+
+  it("has its page when a reload found that it had failed, and it is retried then", async () => {
+    const generationRecovery = { ...job, status: "failed", attempts: 1, errorCode: "generation_failed", errorMessage: "Generation could not be completed.", resultTurnId: null };
+    const page = await openWriting({ found: { generationRecovery } });
+    await page.send(status("failed"), settled("failed"));
+    expect([page.text(), page.context(), page.composer()]).toEqual([["Narration 9."], "Turn 9 of 9", true]);
+    expect(page.recovery()).toContain("Story generation needs attention");
+
+    await page.go("[data-action='retry-generation']");
+    await page.send(status("generating", { attempts: 2 }), { type: "narration", text: "The gate opens." });
+    expect([page.text(), page.context(), page.recovery(), page.composer()]).toEqual([[], "Turn 10 of 10", null, false]);
+    expect(page.written()).toContain("Writing Turn 10…");
+    expect(page.written()).toContain("The gate opens.");
+    page.mounted.dispose();
+  });
+
+  it("is written below the turns before it in continuous reading", async () => {
+    const page = await openWriting({ settings: { continuousReading: true } });
+    await page.start();
+    expect(page.text()).toEqual(["Narration 6.", "Narration 7.", "Narration 8.", "Narration 9."]);
+    expect(page.context()).toBe("Turn 9 of 9");
+    expect(page.written()).toContain("Writing Turn 10…");
     expect(page.notice()).toBeNull();
     page.mounted.dispose();
   });

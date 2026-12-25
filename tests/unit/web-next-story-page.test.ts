@@ -1153,12 +1153,12 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
-  /** A page of one 400-pixel turn with the text of the next one below it, in a window of 600 pixels. */
+  /** One 400-pixel turn in a window of 600 pixels. The next one is written on a page of its own, in the same place. */
   function streamingFixture() {
     const page = fixture();
     const written = { height: 500 };
     const layout = installLayout(page.window, (element) => element.matches("[data-story-leaf]") ? { top: 100, height: 400 }
-      : element.matches("[data-story-generation-preview]") ? { top: 500, height: written.height } : null, { height: 600 });
+      : element.matches("[data-story-generation-preview]") ? { top: 100, height: written.height } : null, { height: 600 });
     const campaignStore = createCampaignStore();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, composition({ campaignStore, syncStatus: vi.fn().mockResolvedValue(sync({
       campaign: { ...sync().campaign, activeTurnNumber: 1 }, activeTurnNumber: 1, turns: turnWindow([1])
@@ -1181,12 +1181,12 @@ describe("Story Player page shell", () => {
     const { page, layout, written, mounted, follow, begin } = streamingFixture();
     await settle();
     const write = begin();
-    expect(layout.y).toBe(500 + 500 + 24 - 600);
+    expect(layout.y).toBe(100 + 500 + 24 - 600);
     layout.settle();
     written.height = 900;
     write("The lantern goes out. Someone laughs.");
     expect(page.document.querySelector("[data-story-generation-preview] .story-prose")?.textContent).toBe("The lantern goes out. Someone laughs.");
-    expect(layout.y).toBe(500 + 900 + 24 - 600);
+    expect(layout.y).toBe(100 + 900 + 24 - 600);
     layout.settle();
     expect(follow()).toBeNull();
     mounted.dispose();
@@ -1204,7 +1204,7 @@ describe("Story Player page shell", () => {
     expect(layout.y).toBe(200);
 
     follow()!.click();
-    expect(layout.y).toBe(500 + 900 + 24 - 600);
+    expect(layout.y).toBe(100 + 900 + 24 - 600);
     expect(follow()).toBeNull();
     mounted.dispose();
     layout.scroll(0);
@@ -1225,7 +1225,7 @@ describe("Story Player page shell", () => {
     expect(follow()).toBeNull();
     written.height = 900;
     write("The lantern goes out. Someone laughs.");
-    expect(layout.y).toBe(500 + 900 + 24 - 600);
+    expect(layout.y).toBe(100 + 900 + 24 - 600);
     mounted.dispose();
   });
 
