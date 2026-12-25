@@ -28,8 +28,12 @@ import {
 // @ts-expect-error JavaScript check scripts intentionally have no declaration files.
 import { formatWebBundleBudgetReport, inspectWebBundleBudget } from "../../scripts/check-web-bundle-budget.mjs";
 
+/** The compiler checks whole packages in a process of its own, beside the other test workers. */
+const COMPILER_TIMEOUT_MS = 20_000;
+
 function typecheckFixture(tsconfigPath: string): { succeeded: boolean; output: string } {
-  const command = typescriptCommand(["--noEmit", "--project", tsconfigPath]);
+  // Parallel checkers repeat work on shared types. One reports the same errors for about 40% less processor time.
+  const command = typescriptCommand(["--noEmit", "--checkers", "1", "--project", tsconfigPath]);
   try {
     return {
       succeeded: true,
@@ -99,7 +103,7 @@ describe("client boundary checks", () => {
 
     expect(result.succeeded).toBe(true);
     expect(result.output).toBe("");
-  });
+  }, COMPILER_TIMEOUT_MS);
 
   test("client-core public barrel exposes read-only stores without generic mutability", async () => {
     const core = await import("../../packages/client-core/src/index.js");
@@ -119,14 +123,14 @@ describe("client boundary checks", () => {
 
     expect(result.succeeded).toBe(true);
     expect(result.output).toBe("");
-  });
+  }, COMPILER_TIMEOUT_MS);
 
   test("client-web's public package exports compile through its public barrel", () => {
     const result = typecheckFixture("tests/fixtures/client-boundaries/client-web-public/tsconfig.json");
 
     expect(result.succeeded).toBe(true);
     expect(result.output).toBe("");
-  });
+  }, COMPILER_TIMEOUT_MS);
 
   test("static scanner explicitly rejects client-core framework dependencies alongside Web and Node dependencies", () => {
     const violations = collectClientBoundaryViolations([

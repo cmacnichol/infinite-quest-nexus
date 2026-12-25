@@ -40,6 +40,8 @@ const TURNS = 120;
 const DIMENSIONS = 16;
 const RECENT_TURNS = 11;
 type Semantic = "strong" | "weak" | "off";
+/** Equal keyword scores are common, and the chunk ids decide between them. The recall must not depend on one direction. */
+const TIE_ORDERS = ["oldest first", "newest first"] as const;
 
 const policy = storyMemoryPolicySchema.parse({ ...defaultStoryMemoryPolicy("r2"), excerptPolicy: "whole_only" });
 const shared = { policy, policyHash: storyMemoryPolicyHash(policy), providerConfigurationFingerprint: "a".repeat(64) };
@@ -69,6 +71,13 @@ function generator(seed: number) {
 integration("Chronicle recall on the generation path", () => {
   let pool: DatabasePool;
   let ownerUserId: string;
+  let idGroups = 0;
+  /** Ids that rise in the order they are made. Random ids would change the ranks from run to run. */
+  const risingIds = () => {
+    const group = String(idGroups += 1).padStart(8, "0");
+    let next = 0;
+    return () => `${group}-0000-4000-8000-${String(next += 1).padStart(12, "0")}`;
+  };
   beforeAll(async () => {
     pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 4);
     await migrateDatabase(pool, resolve("database/migrations"));
@@ -82,6 +91,7 @@ integration("Chronicle recall on the generation path", () => {
   async function campaign(factCount: number, semantic: Semantic, events: ReadonlyArray<readonly [passage: string, direction: string]> = EVENTS,
     companion?: Readonly<{ name: string; aliases: string[] }>) {
     const { pick, sentence, prose, noise, toward } = generator(11 + factCount);
+    const id = risingIds();
     const worldId = await insert("INSERT INTO worlds(owner_user_id,title) VALUES($1,'Recall fixture') RETURNING id", [ownerUserId]);
     const worldVersionId = await insert("INSERT INTO world_versions(owner_user_id,world_id,version_number,content) VALUES($1,$2,1,$3) RETURNING id",
       [ownerUserId, worldId, JSON.stringify({ world: { title: "Recall fixture" }, entities: [] })]);
@@ -108,14 +118,14 @@ integration("Chronicle recall on the generation path", () => {
       const presence = companion && !passage ? ` ${companion.name} walks beside you.` : "";
       const paragraphs = [`${prose(9)}${presence}`, passage ? `${passage} ${prose(7)}` : prose(8)];
       scene = paragraphs.join("\n\n");
-      const turnId = await insert("INSERT INTO turns(owner_user_id,campaign_id,turn_number,action,narration,state_snapshot_private) VALUES($1,$2,$3,$4,$5,'{}') RETURNING id",
-        [ownerUserId, campaignId, ordinal, action, scene]);
+      const turnId = await insert("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,action,narration,state_snapshot_private) VALUES($1,$2,$3,$4,$5,$6,'{}') RETURNING id",
+        [id(), ownerUserId, campaignId, ordinal, action, scene]);
       turnIds.push(turnId);
       const content = `Turn ${ordinal}\nPlayer action: ${action}\nNarration: ${scene}`;
       // The importance formula matches the one that chronicle-repository.ts stores for accepted turns.
-      const memoryId = await insert(`INSERT INTO chronicle_memories(owner_user_id,campaign_id,world_version_id,turn_id,memory_kind,ordinal,content,token_estimate,importance)
-        VALUES($1,$2,$3,$4,'turn_fiction',$5,$6,CEIL(length($6::text)/4.0),$7) RETURNING id`,
-      [ownerUserId, campaignId, worldVersionId, turnId, ordinal, content, Math.min(1, 0.5 + ordinal / 100)]);
+      const memoryId = await insert(`INSERT INTO chronicle_memories(owner_user_id,campaign_id,world_version_id,turn_id,memory_kind,ordinal,content,token_estimate,importance,id)
+        VALUES($1,$2,$3,$4,'turn_fiction',$5,$6,CEIL(length($6::text)/4.0),$7,$8) RETURNING id`,
+      [ownerUserId, campaignId, worldVersionId, turnId, ordinal, content, Math.min(1, 0.5 + ordinal / 100), id()]);
       if (passage) targetIds[event] = memoryId;
       for (const [index, body] of [action, ...paragraphs].entries()) {
         // Strong: the passage is the clear best semantic match. Weak: several unrelated passages score higher.
@@ -133,9 +143,17 @@ integration("Chronicle recall on the generation path", () => {
     for (let index = 0; index < factCount; index += 1) {
       const ordinal = TURNS - RECENT_TURNS - (index % 60);
       await pool.query(`INSERT INTO campaign_canonical_facts(id,owner_user_id,campaign_id,world_version_id,source_turn_id,source_turn_number,source_fact_index,
-          content,normalized_content,valid_from_turn) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,lower($7),$5)`,
-      [ownerUserId, campaignId, worldVersionId, turnIds[ordinal - 1], ordinal, index, `Fact ${index}: ${sentence()}`]);
+          content,normalized_content,valid_from_turn) VALUES($8,$1,$2,$3,$4,$5,$6,$7,lower($7),$5)`,
+      [ownerUserId, campaignId, worldVersionId, turnIds[ordinal - 1], ordinal, index, `Fact ${index}: ${sentence()}`, id()]);
     }
+    const orderTies = async (order: typeof TIE_ORDERS[number]) => {
+      const direction = order === "oldest first" ? "ASC" : "DESC";
+      await pool.query(`UPDATE chronicle_memory_chunks chunk SET id=($2||lpad(numbered.position::text,12,'0'))::uuid
+        FROM (SELECT chunks.id,row_number() OVER (ORDER BY parent.ordinal ${direction},chunks.chunk_ordinal ${direction}) AS position
+          FROM chronicle_memory_chunks chunks JOIN chronicle_memories parent ON parent.id=chunks.parent_memory_id WHERE chunks.campaign_id=$1) numbered
+        WHERE chunk.id=numbered.id`, [campaignId, risingIds()().slice(0, -12)]);
+    };
+    await orderTies("oldest first");
 
     const castSnapshot: CastGenerationSnapshot | undefined = companion && {
       version: "cast-context-v1", scope: { ownerUserId, campaignId }, worldVersionId, revision: 1,
@@ -171,7 +189,7 @@ integration("Chronicle recall on the generation path", () => {
         return new Map(result.candidates.map((candidate) => [candidate.id, candidate.rank]));
       } finally { client.release(); }
     };
-    return { targetIds, ranks };
+    return { targetIds, ranks, orderTies };
   }
 
   it.each([
@@ -179,10 +197,13 @@ integration("Chronicle recall on the generation path", () => {
   ] as const)("finds old events from sentence-length directions: %s semantic match, %i overflow facts", async (semantic, factCount) => {
     const fixture = await campaign(factCount, semantic);
     const missed: string[] = [];
-    for (const protocol of ["history", "standard"] as const) {
-      for (const [event, [, direction]] of EVENTS.entries()) {
-        const rank = (await fixture.ranks(protocol, event)).get(fixture.targetIds[event]!);
-        if (rank === undefined || rank > 16) missed.push(`${protocol}: ${direction} (${rank ?? "not selected"})`);
+    for (const order of TIE_ORDERS) {
+      await fixture.orderTies(order);
+      for (const protocol of ["history", "standard"] as const) {
+        for (const [event, [, direction]] of EVENTS.entries()) {
+          const rank = (await fixture.ranks(protocol, event)).get(fixture.targetIds[event]!);
+          if (rank === undefined || rank > 16) missed.push(`${protocol}, ${order}: ${direction} (${rank ?? "not selected"})`);
+        }
       }
     }
     expect(missed).toEqual([]);

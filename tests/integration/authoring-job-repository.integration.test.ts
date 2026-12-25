@@ -206,6 +206,41 @@ integration("authoring job PostgreSQL repository", () => {
     await expect(repository.checkpoint(currentClaim!, { kind: "outline", outline: { title: 7 } })).rejects.toThrow();
   });
 
+  it("claims the next waiting job when another worker takes the first one while the search is running", async () => {
+    const lockId = 7_201_224;
+    const submitJob = async () => {
+      const request = input();
+      const job = await createPostgresAuthoringRepository(pool).submit({ ownerUserId }, request, createHash("sha256").update(JSON.stringify(request)).digest("hex"));
+      jobIds.push(job.id);
+      return job.id;
+    };
+    const firstId = await submitJob();
+    const secondId = await submitJob();
+    // The late worker's search reads this clock after it has fixed its view of the table, and waits there for the lock.
+    await pool.query(`CREATE SCHEMA claim_race;
+      CREATE FUNCTION claim_race.clock_timestamp() RETURNS timestamptz LANGUAGE plpgsql VOLATILE AS $$
+        BEGIN PERFORM pg_advisory_xact_lock_shared(${lockId}); RETURN pg_catalog.clock_timestamp(); END $$`);
+    const latePool = createDatabasePool(databaseUrl!, 1);
+    const gate = await pool.connect();
+    try {
+      const { rows } = await latePool.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      await latePool.query("SET search_path TO claim_race, pg_catalog, public");
+      await gate.query("SELECT pg_advisory_lock($1)", [lockId]);
+      const late = createPostgresAuthoringRepository(latePool).claim("late-worker", 60);
+      try {
+        await waitForLockWaits([rows[0]!.pid]);
+        expect((await createPostgresAuthoringRepository(pool).claim("early-worker", 60))?.jobId).toBe(firstId);
+      } finally {
+        await gate.query("SELECT pg_advisory_unlock($1)", [lockId]);
+      }
+      expect((await late)?.jobId).toBe(secondId);
+    } finally {
+      gate.release();
+      await latePool.end();
+      await pool.query("DROP SCHEMA claim_race CASCADE");
+    }
+  });
+
   it("does not expose or mutate a job through a foreign owner claim", async () => {
     const repository = createPostgresAuthoringRepository(pool);
     const submitted = await repository.submit({ ownerUserId }, input(), "d".repeat(64));
