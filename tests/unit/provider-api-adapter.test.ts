@@ -384,7 +384,7 @@ describe("provider API configuration boundary", () => {
     const value = adapter();
     const metadata = { supportedParameters: ["response_format"], discoveredAt: "2026-09-18T00:00:00.000Z" };
     const profile = { ...input, id, hasCredential: false, health: { status: "unknown", consecutiveFailures: 0, lastCheckedAt: null }, createdAt: "now", updatedAt: "now" };
-    value.application.listModels.mockResolvedValue({ models: [{ id: "model", name: "Model", contextWindowTokens: 8192, responseFormatAdvertisement: { supportedParameters: ["response_format"], discoveredAt: "2026-09-18T00:00:00.000Z" } }] });
+    value.application.listModels.mockResolvedValue({ models: [{ id: "model", name: "Model", contextWindowTokens: 8192, contextLimits: { maximumTokens: 8192, source: "model_list" }, responseFormatAdvertisement: { supportedParameters: ["response_format"], discoveredAt: "2026-09-18T00:00:00.000Z" } }] });
     value.application.listProfiles.mockResolvedValue([{ ...profile, providerRole: "image" }]);
     const image = await value.adapter.models(owner, id, "image");
     expect(image[0]).not.toHaveProperty("responseFormatAdvertisement");
@@ -396,6 +396,7 @@ describe("provider API configuration boundary", () => {
     const embedding = await value.adapter.models(owner, id, "embedding");
     expect(embedding[0]).not.toHaveProperty("responseFormatAdvertisement");
     expect(embedding[0]).not.toHaveProperty("responseFormatRegistryDigest");
+    for (const row of [image[0], embedding[0]]) expect(row).not.toHaveProperty("contextLimits");
     // An Auxiliary model writes text, so its models show what a story model's do.
     value.application.listProfiles.mockResolvedValue([{ ...profile, providerRole: "auxiliary" }]);
     expect((await value.adapter.models(owner, id, "auxiliary"))[0]).toMatchObject({ responseFormatAdvertisement: metadata });
@@ -414,14 +415,18 @@ describe("provider API configuration boundary", () => {
   it("keeps bounded text advisories on saved and candidate inventory without treating them as schema evidence", async () => {
     const value = adapter();
     const listing = { inputUsdPerMillion: "0", outputUsdPerMillion: "2.5", features: ["stream"] };
-    const models = [{ id: "custom", name: "Custom", manifest: { ...listing, extra: "private" }, shutdownDate: "2027-01-01", textOutputUnsupported: true },
-      { id: "another", name: "Another", shutdownDate: "invalid" }];
+    const models = [{ id: "custom", name: "Custom", manifest: { ...listing, extra: "private" }, shutdownDate: "2027-01-01", textOutputUnsupported: true,
+      contextWindowTokens: 8192, contextLimits: { maximumTokens: 131072, loadedTokens: 8192, source: "lmstudio_model_list", path: "private" } },
+      { id: "another", name: "Another", shutdownDate: "invalid", contextLimits: { source: "model_list" } }];
     value.application.listProfiles.mockResolvedValue([{ ...input, id }]);
     value.application.listModels.mockResolvedValue({ models });
     value.runtime.discoverCandidateModelsWithCredential.mockResolvedValue({ models });
     for (const rows of [await value.adapter.models(owner, id, "text"), await value.adapter.discoverModels(owner, input as never)]) {
       expect(rows[0]).toMatchObject({ id: "custom", shutdownDate: "2027-01-01", textOutputUnsupported: true });
       expect(rows[0]?.manifest).toEqual(listing);
+      expect(rows[0]).toMatchObject({ contextLength: 8192 });
+      expect(rows[0]?.contextLimits).toEqual({ maximumTokens: 131072, loadedTokens: 8192, source: "lmstudio_model_list" });
+      expect(rows[1]).not.toHaveProperty("contextLimits");
       expect(rows[0]).not.toHaveProperty("responseFormatCapability", expect.anything());
       expect(rows[1]).not.toHaveProperty("shutdownDate");
     }

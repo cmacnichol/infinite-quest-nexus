@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ContextLimitSource } from "./model-context-limits.js";
 
 /** Server software a person can name on an OpenAI-compatible profile. Absent means other or unknown software. */
 export const compatibleServerSchema = z.enum(["omlx", "lmstudio"]);
@@ -18,14 +19,19 @@ export type CompatibleServerBehavior = Readonly<{
    * needs it, because its records say something else. Without it the name changes nothing and older records stay valid.
    */
   ownRecords: boolean;
+  /**
+   * Where the server states how much context its models hold. LM Studio leaves it out of the OpenAI-compatible list and
+   * has a list of its own. Another server may answer that address with something else, so only a named LM Studio is asked.
+   */
+  contextLimits: ContextLimitSource;
 }>;
 
 /** What differs between servers that speak the same API. Code reads this table and does not compare server names. */
 const COMPATIBLE_SERVERS: Readonly<Record<CompatibleServer, CompatibleServerBehavior>> = Object.freeze({
   // xgrammar 0.2.9: a length limit gives a character class without `"`, `\`, CR and LF, and without an escape.
-  omlx: Object.freeze({ modelOwner: "omlx", escapesInLimitedText: false, ownRecords: true }),
-  // Only the settings that the editor recommends differ.
-  lmstudio: Object.freeze({ modelOwner: null, escapesInLimitedText: true, ownRecords: false })
+  omlx: Object.freeze({ modelOwner: "omlx", escapesInLimitedText: false, ownRecords: true, contextLimits: "model_list" }),
+  // The requests and the schemas are those of an unnamed server. Only the recommended settings and the source of the context limits differ.
+  lmstudio: Object.freeze({ modelOwner: null, escapesInLimitedText: true, ownRecords: false, contextLimits: "lmstudio_model_list" })
 });
 
 /** The saved server, or `undefined` for other software and for a value this version does not know. */
@@ -37,6 +43,12 @@ export function compatibleServer(configuration?: Readonly<Record<string, unknown
 export function acceptsSchemasV1(configuration?: Readonly<Record<string, unknown>>): boolean {
   const server = compatibleServer(configuration);
   return !server || COMPATIBLE_SERVERS[server].escapesInLimitedText;
+}
+
+/** Where to read the context limits of this profile's models. */
+export function contextLimitSource(configuration?: Readonly<Record<string, unknown>>): ContextLimitSource {
+  const server = compatibleServer(configuration);
+  return server ? COMPATIBLE_SERVERS[server].contextLimits : "model_list";
 }
 
 /** The server that is part of the identity of a schema record, or `undefined` when its name changes nothing. */

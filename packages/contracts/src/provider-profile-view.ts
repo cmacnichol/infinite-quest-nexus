@@ -1,6 +1,7 @@
 import { allowsOpenAiReasoning, openAiReasoningEffortSchema } from "./openai-reasoning.js";
 import { chatCompletionsSchema } from "./chat-completions.js";
 import { compatibleServerSchema, type CompatibleServer } from "./compatible-server.js";
+import { modelContextLimitsSchema, type ModelContextLimits } from "./model-context-limits.js";
 import { z } from "zod";
 import { providerBaseUrlSchema } from "./provider-endpoint.js";
 import { apiTimestampSchema } from "./http.js";
@@ -27,18 +28,22 @@ export type ModelAdvisories = Readonly<{
   manifest?: z.infer<typeof manifestListing>;
   /** The server software this row names. A suggestion only. */
   compatibleServer?: CompatibleServer;
+  /** What the provider said about the context of this model. Absent: nothing usable. */
+  contextLimits?: ModelContextLimits;
 }>;
 const shutdownDateSchema = z.iso.date();
 
 /** Only public advisory fields can cross the inventory, cache and profile boundaries. */
 export function modelAdvisories(model: ModelAdvisories): ModelAdvisories {
   const manifest = model.manifest && manifestListing.safeParse(model.manifest).data;
+  const contextLimits = model.contextLimits && modelContextLimitsSchema.safeParse(model.contextLimits).data;
   return {
     ...(manifest && Object.keys(manifest).length ? { manifest } : {}),
     ...(typeof model.shutdownDate === "string" && model.shutdownDate.length === 10 && shutdownDateSchema.safeParse(model.shutdownDate).success
       ? { shutdownDate: model.shutdownDate } : {}),
     ...(model.textOutputUnsupported === true ? { textOutputUnsupported: true } : {}),
-    ...(compatibleServerSchema.safeParse(model.compatibleServer).success ? { compatibleServer: model.compatibleServer } : {})
+    ...(compatibleServerSchema.safeParse(model.compatibleServer).success ? { compatibleServer: model.compatibleServer } : {}),
+    ...(contextLimits ? { contextLimits } : {})
   };
 }
 

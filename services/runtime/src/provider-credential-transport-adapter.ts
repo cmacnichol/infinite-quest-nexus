@@ -13,7 +13,7 @@ import type {
   ProviderRuntimeLeasePort
 } from "../../../packages/application/src/providers/index.js";
 import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
-import { modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type ProviderListingProblem, type TextModelSelection } from "@infinite-quest/contracts";
+import { contextLimitSource, modelAdvisories, normalizeTextSelection, projectProviderFailureEvidence, withoutModelPrices, type ProviderListingProblem, type TextModelSelection } from "@infinite-quest/contracts";
 import { isTextExecutionRole, isTextProviderRole } from "../../../packages/contracts/src/provider-roles.js";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
@@ -165,6 +165,18 @@ function inventoryFailure(error: unknown): Error {
     if (evidence?.rejection) return new ProviderHttpError(502, null, message, evidence);
   }
   return Object.assign(new Error(message), { statusCode: 502 });
+}
+
+const LOADED_SIZES_MAX_AGE_MS = 60_000;
+
+/**
+ * A model that is loaded again can hold less than before, and LM Studio loads models by itself. A list that states loaded
+ * sizes, or that can state them, is therefore read again soon. It is asked at every use, so a profile that has just been
+ * named LM Studio does not keep the list from before that in any process.
+ */
+function inventoryMaxAgeMs(row: Readonly<{ providerType: string; configuration: Readonly<Record<string, unknown>> }>, stored: ProviderModelInventory): number {
+  return row.providerType === "lmstudio" || contextLimitSource(row.configuration) === "lmstudio_model_list"
+    || stored.models.some((model) => model.contextLimits?.loadedTokens !== undefined) ? LOADED_SIZES_MAX_AGE_MS : Number.POSITIVE_INFINITY;
 }
 
 function diagnostic(error: unknown): ProviderHealthDiagnosticCode {
@@ -323,7 +335,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
                 ...(value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
                 ...(value.promptCacheWritePriced ? { promptCacheWritePriced: true } : {})
               }))
-            }), request.refresh === true
+            }), request.refresh === true, (stored) => inventoryMaxAgeMs(row, stored)
           )).models
           : (await (request.providerRole === "image"
           ? discoverImageModels(profile, options.transport)

@@ -260,6 +260,38 @@ describe("provider application composition capability cache transactions", () =>
     expect(readFrozenResponseContracts(frozen)).toMatchObject({ queuedPolicy: { verificationRegistryHash: digest } });
   });
 
+  it("reads loaded sizes again after a minute, and at once when the profile is named LM Studio in another process", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let configuration: Record<string, unknown> = {}, loadedTokens = 8_192;
+      const query = vi.fn(async (sql: string) => sql.includes("FROM provider_profiles")
+        ? { rows: [{ ...profile("story"), configuration }], rowCount: 1 } : { rows: [], rowCount: 1 });
+      const fetch = vi.fn(async (_profile: unknown, _operation: string, url: string) => Response.json(url.endsWith("/api/v1/models")
+        ? { models: [{ key: "story", max_context_length: 131_072, loaded_instances: [{ id: "story", config: { context_length: loadedTokens } }] }] }
+        : { data: [{ id: "story" }] }));
+      const worker = createWorkerProviderApplicationComposition({ query } as never, {
+        credentialSecret: "test-secret", transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() } });
+      const story = async () => (await worker.generation.responseFormatInventory.listModels({ ownerUserId, providerProfileId, providerRole: "text" })).models[0];
+      const later = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
+
+      expect(await story()).not.toHaveProperty("contextWindowTokens");
+      later(60);
+      await story();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      // The API process saved this. The worker still holds the list from before it.
+      configuration = { compatibleServer: "lmstudio" };
+      expect(await story()).toMatchObject({ contextWindowTokens: 8_192, contextLimits: { maximumTokens: 131_072, loadedTokens: 8_192, source: "lmstudio_model_list" } });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      loadedTokens = 4_096;
+      expect(await story()).toMatchObject({ contextWindowTokens: 8_192 });
+      later(1);
+      expect(await story()).toMatchObject({ contextWindowTokens: 4_096, contextLimits: { loadedTokens: 4_096 } });
+      expect(fetch).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps an exported application update's global inventory stale until commit then rediscovers", async () => {
     const control = controlledPool();
     const fetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: control.inventoryVersion(), name: "Model", context_length: 16_384 }] }), { headers: { "content-type": "application/json" } }));

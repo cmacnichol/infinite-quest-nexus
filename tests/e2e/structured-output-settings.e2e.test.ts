@@ -248,6 +248,8 @@ test("readiness and editor both exclude a saved model without text output", asyn
   } }));
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
   const card = page.locator('[data-provider-readiness="text"]');
+  // The button does nothing until the profiles are there.
+  await expect(page.locator("#providerProfileList").getByText("Text A", { exact: true })).toBeVisible();
   await card.locator("[data-readiness-check]").click();
   const inventory = card.locator("[data-readiness-inventory]");
   await expect(inventory).toHaveText("unlisted");
@@ -272,6 +274,7 @@ test("V2 readiness and editor agree after an inventory check and a rejected refr
   await page.setViewportSize({ width: 1280, height: 1060 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
   const card = page.locator('[data-provider-readiness="text"]');
+  await expect(page.locator("#providerProfileList").getByText("Text A", { exact: true })).toBeVisible();
   await card.locator("[data-readiness-check]").click();
   await expect(card).toHaveAttribute("data-readiness-state", "ready");
   await openTextAProviderEditor(page);
@@ -465,7 +468,7 @@ test("only an explicit model choice switches sampling, limits and verification t
   await expect(model).toHaveValue("o3");
   await expect(temperature).toBeHidden();
   await expect(context).toHaveValue("4096");
-  await expect(output).toHaveValue("3583");
+  await expect(output).toHaveValue("2048");
   await expect(policy).toHaveJSProperty("value", "required");
   await expect(evidence).toContainText(/unknown/i);
   await captureEvidence(page, { path: "test-results/provider-model-persistence/native-selected.png", animations: "disabled" });
@@ -492,6 +495,167 @@ test("only an explicit model choice switches sampling, limits and verification t
   await expect(context).toHaveValue("32768");
   // A stale summary for the previous saved model cannot verify this custom ID.
   await expect(evidence).toContainText(/unknown/i);
+  expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
+});
+
+const studioLimits = (maximumTokens: number, loadedTokens?: number) => ({ maximumTokens, ...(loadedTokens ? { loadedTokens } : {}), source: "lmstudio_model_list" });
+const studioModel = (id: string, limits?: ReturnType<typeof studioLimits>) => ({ id, instanceId: id, displayName: id, loaded: Boolean(limits?.loadedTokens),
+  contextLength: Math.min(limits?.loadedTokens ?? Infinity, limits?.maximumTokens ?? 0), ...(limits ? { contextLimits: limits } : {}) });
+
+for (const width of [1440, 390]) {
+  test(`a saved profile that allows more than its model holds is named and corrected only on save at ${width}px`, async ({ page }) => {
+    const api = await installProviderApi(page);
+    Object.assign(requiredAt(api.providers, 0, "compatible provider"), { providerType: "openai_compatible", baseUrl: "https://studio.invalid/v1", contextWindowTokens: 100000, maxOutputTokens: 25000,
+      configuration: { compatibleServer: "lmstudio", textResponseFormatPolicy: "legacy" } });
+    let limits: ReturnType<typeof studioLimits> | undefined = studioLimits(8192, 8192);
+    await page.route("**/api/v1/providers/*/models?*", route => route.fulfill({ json: { models: [studioModel("safe-model", limits)] } }));
+    await page.setViewportSize({ width, height: 1100 });
+    await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+    const card = page.locator("[data-readiness-context]"), notice = page.locator("#providerContextNotice");
+    const context = page.locator("#providerContextTokens input"), output = page.locator("#providerOutputTokens input");
+    await expect(page.locator("#providerProfileList").getByText("Text A", { exact: true })).toBeVisible();
+    await expect(card).toBeEmpty();
+    await page.locator("#checkTextProviderInventory").click();
+    await expect(card).toHaveText("The context window of 100,000 tokens is larger than the model holds: safe-model is loaded with 8,192 tokens."
+      + " The maximum output of 25,000 tokens leaves no room for the prompt in 8,192. Reported by LM Studio's own model list.");
+    await captureEvidence(page.locator('[data-provider-readiness="text"]'), { path: `test-results/context-limits/card-${width}.png` });
+
+    // The check on the card belongs to the saved profile, so its editor knows it without another request.
+    await openTextAProviderEditor(page);
+    await expect(notice).toContainText("larger than the model holds");
+    await expect(context).toHaveValue("100000");
+    await expect(output).toHaveValue("25000");
+    // The model is loaded again with less than it supports. A refresh replaces the evidence and leaves the fields alone.
+    limits = studioLimits(131072, 16384);
+    await page.locator("#refreshProviderModels").click();
+    await expect(notice).toContainText("safe-model is loaded with 16,384 tokens and supports up to 131,072.");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#providerModelDialog")).toBeHidden();
+    await expect(context).toHaveValue("100000");
+    const correct = notice.getByRole("button", { name: "Use 16,384 context and 8,192 output" });
+    await correct.scrollIntoViewIfNeeded();
+    await captureEvidence(page, { path: `test-results/context-limits/saved-warning-${width}.png`, animations: "disabled" });
+    expect((await notice.boundingBox())!.width).toBeLessThanOrEqual(width);
+    await correct.click();
+    await expect(notice.getByRole("button")).toBeHidden();
+    await expect(page.locator("#providerContextNoticeText")).toHaveText("Filled in: context window 16,384 tokens, maximum output 8,192 tokens. Save the profile to keep them.");
+    await expect(notice).toBeFocused();
+    await expect(context).toHaveValue("16384");
+    await expect(output).toHaveValue("8192");
+    await expect(context).toBeEditable();
+    await captureEvidence(page, { path: `test-results/context-limits/saved-corrected-${width}.png`, animations: "disabled" });
+    expect(api.writes).toHaveLength(0);
+    // An output that a person raises again is judged again, by itself.
+    await output.fill("16000");
+    await expect(notice).toContainText("The maximum output of 16,000 tokens leaves no room for the prompt in 16,384.");
+    await notice.getByRole("button", { name: "Use 8,192 output" }).click();
+    await page.locator("#saveProvider").click();
+    await expect.poll(() => api.writes.length).toBe(1);
+    expect(api.writes[0]).toMatchObject({ contextWindowTokens: 16384, maxOutputTokens: 8192 });
+
+    await page.reload();
+    await openTextAProviderEditor(page);
+    await expect(context).toHaveValue("16384");
+    await expect(notice).toBeHidden();
+    await page.locator("#refreshProviderModels").click();
+    await expect(page.locator("#providerContextSource")).toHaveText("safe-model is loaded with 16,384 tokens and supports up to 131,072.");
+    await expect(notice).toBeHidden();
+    // Without a size there is no claim, and the fields stay free.
+    limits = undefined;
+    await page.locator("#refreshProviderModelDialog").click();
+    await expect(page.locator("#providerContextSource")).toHaveText("The endpoint did not advertise a context length for this model; enter it manually.");
+    await page.keyboard.press("Escape");
+    await context.fill("200000");
+    await expect(notice).toBeHidden();
+    expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
+  });
+}
+
+test("a new profile follows the chosen model, and a size never moves to another model or endpoint", async ({ page }) => {
+  const api = await installProviderApi(page);
+  const discoveries: Record<string, unknown>[] = [];
+  await page.route("**/api/v1/providers/discover-models", route => {
+    const body = route.request().postDataJSON() as Record<string, any>;
+    discoveries.push(body);
+    const named = body.configuration?.compatibleServer === "lmstudio";
+    return route.fulfill({ json: { models: named
+      ? [studioModel("small", studioLimits(8192, 8192)), studioModel("reduced", studioLimits(131072, 16384)), studioModel("unknown")]
+      : [studioModel("small"), studioModel("reduced"), studioModel("unknown")] } });
+  });
+  await page.route("**/api/v1/providers", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    api.writes.push(body);
+    const saved = { ...requiredAt(api.providers, 0, "provider"), ...body, id: "22222222-2222-4222-8222-222222222222", isDefault: false, hasApiKey: false } as Provider;
+    api.providers.push(saved);
+    return route.fulfill({ status: 201, json: saved });
+  });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  await page.locator("#newProviderButton").click();
+  await page.locator("#providerName input").fill("Studio");
+  await chooseOption(page.locator("#providerType"), "openai_compatible");
+  await page.locator("#providerBaseUrl input").fill("https://studio.invalid/v1");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  const context = page.locator("#providerContextTokens input"), output = page.locator("#providerOutputTokens input");
+  const source = page.locator("#providerContextSource"), notice = page.locator("#providerContextNotice"), model = page.locator("#providerDefaultModel input");
+  await context.fill("100000");
+  await output.fill("25000");
+  const choose = async (name: string) => {
+    await model.click();
+    await page.locator("#providerModelPickerList").getByRole("button", { name: new RegExp(name) }).click();
+    await expect(model).toHaveValue(name);
+  };
+
+  // An unnamed server gives no size: nothing is claimed or changed, and the way to LM Studio's own list is named.
+  await choose("small");
+  await expect(source).toContainText("If the server is LM Studio, choose it under Server software and refresh the models.");
+  await expect(context).toHaveValue("100000");
+  await expect(notice).toBeHidden();
+  await chooseOption(page.locator("#providerChatServer"), "lmstudio");
+  await expect(page.locator("#providerChatServerNote")).toContainText("Refresh the models");
+  await page.locator("#refreshProviderModels").click();
+  await expect(notice).toContainText("small is loaded with 8,192 tokens");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#providerChatServerNote")).not.toContainText("Refresh the models");
+  await expect(context).toHaveValue("100000");
+
+  // Choosing a model applies its size, says so, and gives the entered values back for a model without one.
+  await choose("reduced");
+  await expect(notice).toBeHidden();
+  await expect(context).toHaveValue("16384");
+  await expect(output).toHaveValue("8192");
+  await expect(source).toHaveText("Set by the model: reduced is loaded with 16,384 tokens and supports up to 131,072.");
+  await expect(page.locator("#providerEditorStatus")).toHaveText("reduced selected as the profile default. Its context window is 16,384 tokens and the maximum output is now 8,192. Save the profile to keep this change.");
+  await choose("unknown");
+  await expect(context).toHaveValue("100000");
+  await expect(context).toBeEditable();
+  await expect(notice).toBeHidden();
+  await model.click();
+  await page.locator("#providerCustomModel input").fill("small-by-hand");
+  await page.locator("#applyCustomProviderModel").click();
+  await expect(context).toHaveValue("100000");
+  await expect(notice).toBeHidden();
+
+  // The list of one endpoint says nothing about another one.
+  await choose("small");
+  await expect(context).toHaveValue("8192");
+  await page.locator("#providerBaseUrl input").fill("https://other.invalid/v1");
+  await page.locator("#providerBaseUrl input").blur();
+  await expect(model).toHaveValue("");
+  await expect(context).toBeEditable();
+  await expect(notice).toBeHidden();
+  await context.fill("100000");
+  await output.fill("25000");
+  await choose("small");
+  await expect(context).toHaveValue("8192");
+  await expect(output).toHaveValue("4096");
+  await captureEvidence(page, { path: "test-results/context-limits/new-chosen.png", animations: "disabled" });
+  expect(api.writes).toHaveLength(0);
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  expect(api.writes[0]).toMatchObject({ defaultModel: "small", contextWindowTokens: 8192, maxOutputTokens: 4096 });
+  expect(discoveries.map(item => item.baseUrl)).toEqual(["https://studio.invalid/v1", "https://studio.invalid/v1", "https://other.invalid/v1"]);
   expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
 });
 

@@ -2,7 +2,7 @@ import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/c
 import { providerTokenDefaults, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
-import { DEFAULT_IMAGE_SIZE, imageSizeConfiguration, imageSizeProblem, isTextExecutionRole, isTextProviderRole, providerImageDefaults, providerListingMessage } from "@infinite-quest/contracts";
+import { DEFAULT_IMAGE_SIZE, contextBudgetMismatch, imageSizeConfiguration, imageSizeProblem, isTextExecutionRole, isTextProviderRole, providerImageDefaults, providerListingMessage } from "@infinite-quest/contracts";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { CONTROL_SELECTOR, createButton, createField, holdControls, setFieldError, setSelectOptions } from "../ui/controls.js";
 import { createImageSizeField } from "../ui/image-size-field.js";
@@ -32,6 +32,8 @@ export function mountProviderEditor(root, ports) {
   let editingProviderId = "";
   let discoveredProfileModels = [];
   let discoveredProfileModelsIdentity = "";
+  /** The server software that the profile named when its models were listed. */
+  let discoveredProfileModelsServer = "";
   let responseFormatCapabilitySequence = 0;
   let responseFormatCapabilityProfile = null;
   let nativeTextExecutionPlansSupportState = "loading";
@@ -294,6 +296,23 @@ export function mountProviderEditor(root, ports) {
     return labels[status] || "Unknown";
   }
 
+  function contextSize(limits, name) {
+    const { loadedTokens, maximumTokens } = limits;
+    if (loadedTokens === undefined) return `${name} supports up to ${number(maximumTokens)} tokens`;
+    return `${name} is loaded with ${number(loadedTokens)} tokens` + (maximumTokens > loadedTokens ? ` and supports up to ${number(maximumTokens)}` : "");
+  }
+
+  /** Says which saved or entered value does not fit, what the model holds, and who said so. */
+  function contextMismatchMessage(mismatch, budget, limits, name) {
+    const usable = Math.min(budget.contextWindowTokens, mismatch.limitTokens);
+    return [
+      mismatch.contextExceedsLimit ? `The context window of ${number(budget.contextWindowTokens)} tokens is larger than the model holds: ${contextSize(limits, name)}.` : "",
+      mismatch.outputLeavesNoInput ? `The maximum output of ${number(budget.maxOutputTokens)} tokens leaves no room for the prompt in ${number(usable)}.` : "",
+      mismatch.correction ? "" : "A profile cannot use so little. Choose another model, or load this one with more context.",
+      `Reported by ${limits.source === "lmstudio_model_list" ? "LM Studio's own model list" : "the model list of the endpoint"}.`
+    ].filter(Boolean).join(" ");
+  }
+
   function renderProviderReadiness() {
     for (const role of ["text", "image", "embedding"]) {
       const card = elements.providers.querySelector(`[data-provider-readiness="${role}"]`);
@@ -322,6 +341,10 @@ export function mountProviderEditor(root, ports) {
             gaps.textContent = modeSummary(coverage) + (missing.length ? " · " + missing.join(", ") : "");
           }
         }
+      }
+      if (role === "text") {
+        const mismatch = observation?.contextLimits && contextBudgetMismatch(profile, observation.contextLimits);
+        card.querySelector("[data-readiness-context]").textContent = mismatch ? contextMismatchMessage(mismatch, profile, observation.contextLimits, profile.defaultModel) : "";
       }
       card.querySelector("[data-readiness-state]").textContent = readiness.state === "ready"
         ? "Ready · current observed evidence"
@@ -375,6 +398,7 @@ export function mountProviderEditor(root, ports) {
       ...inventoryIdentity(profile), checkedAt,
       status: models ? "available" : "unavailable", modelIds: models?.map(profileModelValue).filter(Boolean) ?? [],
       failure: inventoryFailure(error, profile),
+      ...(selected?.contextLimits ? { contextLimits: selected.contextLimits } : {}),
       ...(capability?.model === profile.defaultModel ? { responseFormatCapability: capability } : {})
     });
   }
@@ -562,6 +586,7 @@ export function mountProviderEditor(root, ports) {
     if (event.type === "presetDraftChanged") abortProviderPresetRequests({ list: false });
     providerSelectionEditor = reduceSelectionEditor(providerSelectionEditor, event);
     renderProviderSelectionEditor();
+    renderContextNotice();
   }
 
   function abortProviderPresetRequests({ list = true, detail = true } = {}) {
@@ -729,7 +754,9 @@ export function mountProviderEditor(root, ports) {
   function syncChatServerNote() {
     const note = chatServer() === "omlx"
       ? "A story turn with Use schema when verified asks oMLX for plain JSON, because the older schema form loses quotation marks and line breaks. Records from before this choice need a new check."
-      : suggestsOmlx() ? "The model list says that this server is oMLX. If that is right, choose oMLX here." : "";
+      : suggestsOmlx() ? "The model list says that this server is oMLX. If that is right, choose oMLX here."
+      : chatServer() === "lmstudio" && discoveredProfileModels.length && discoveredProfileModelsServer !== "lmstudio"
+        ? "Refresh the models, so that Nexus also reads their context sizes from LM Studio's own list." : "";
     // A queued turn was prepared for the saved configuration.
     const saved = providers.find(item => item.id === editingProviderId);
     const changed = saved && (saved.configuration?.compatibleServer ?? "") !== chatServer();
@@ -1373,7 +1400,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerName.focus();
     providerMessage(`Editing ${provider.name}. Leave the API key blank to keep the stored credential.`);
     renderResponseFormatCapability(responseFormatCapabilityProfile);
-
+    applyProfileModelContext();
   }
   async function saveProvider(event) {
     event.preventDefault();
@@ -1487,7 +1514,11 @@ export function mountProviderEditor(root, ports) {
       if (!Array.isArray(result.models)) throw new Error("Invalid inventory");
       discoveredProfileModels = modelsForRole(result.models, elements.providerRole.value);
       discoveredProfileModelsIdentity = identity;
+      discoveredProfileModelsServer = chatServer();
       // Refresh evidence for the saved identity. Only an explicit choice changes the draft.
+      // A locked window follows its model, because somebody chose that model here.
+      if (elements.providerContextTokens.readonly) restoreConfiguredLimits(false);
+      applyProfileModelContext();
       const current = elements.providerDefaultModel.value.trim();
       const selected = discoveredProfileModels.find(model => profileModelValue(model) === current);
       if (useStoredProfile && storedProfileMatchesResponseFormatIdentity()) {
@@ -1546,10 +1577,15 @@ export function mountProviderEditor(root, ports) {
       renderResponseFormatCapability(model.responseFormatCapability);
     }
     restoreConfiguredLimits(false);
-    applyProfileModelContext();
+    const configured = contextBudget();
+    applyProfileModelContext({ chosen: true });
+    const { contextWindowTokens, maxOutputTokens } = contextBudget();
+    const adjusted = writesText() && elements.providerContextTokens.readonly
+      && (contextWindowTokens !== configured.contextWindowTokens || maxOutputTokens !== configured.maxOutputTokens)
+      ? ` Its context window is ${number(contextWindowTokens)} tokens and the maximum output is now ${number(maxOutputTokens)}.` : "";
     applySogniSdkModelOptions(model);
     elements.providerModelDialog.close();
-    providerMessage(`${value} selected as the profile default. Save the profile to keep this change.`);
+    providerMessage(`${value} selected as the profile default.${adjusted} Save the profile to keep this change.`);
   }
   function applySogniWorkerTypeOptions(model) {
     if (elements.providerType.value !== "sogni_sdk") return;
@@ -1756,45 +1792,92 @@ export function mountProviderEditor(root, ports) {
     if (!value) return;
     chooseProviderModel(value);
   }
-  function applyProfileModelContext() {
+  function contextBudget() {
+    return { contextWindowTokens: Number(elements.providerContextTokens.value), maxOutputTokens: Number(elements.providerOutputTokens.value) };
+  }
+
+  /** The model in the form with what its server said, or nothing. A list from another endpoint, key or model says nothing about it. */
+  function selectedModelEvidence() {
+    const value = elements.providerDefaultModel.value.trim();
+    if (!value || !writesText() || providerSelectionEditor?.mode === "preset") return null;
+    const model = discoveredProfileModels.find((item) => profileModelValue(item) === value);
+    if (model) return { name: model.displayName || value, limits: model.contextLimits };
+    if (discoveredProfileModels.length || !useSavedProviderPresetApi()) return null;
+    const saved = providers.find((item) => item.id === editingProviderId);
+    const limits = saved.defaultModel === value ? inventoryObservation(saved)?.contextLimits : undefined;
+    return limits ? { name: value, limits } : null;
+  }
+
+  function renderContextNotice(corrected = "") {
+    const evidence = selectedModelEvidence();
+    const mismatch = evidence?.limits ? contextBudgetMismatch(contextBudget(), evidence.limits) : null;
+    const { correction = null } = mismatch ?? {};
+    elements.providerContextNoticeText.textContent = mismatch ? contextMismatchMessage(mismatch, contextBudget(), evidence.limits, evidence.name) : corrected;
+    elements.providerContextNotice.toggleAttribute("data-corrected", !mismatch);
+    elements.providerContextNotice.hidden = !mismatch && !corrected;
+    elements.applyProviderContextCorrection.hidden = !correction;
+    if (correction) elements.applyProviderContextCorrection.textContent = "Use " + [
+      mismatch.contextExceedsLimit ? `${number(correction.contextWindowTokens)} context` : "",
+      mismatch.outputLeavesNoInput ? `${number(correction.maxOutputTokens)} output` : ""
+    ].filter(Boolean).join(" and ");
+  }
+
+  function applyContextCorrection() {
+    const evidence = selectedModelEvidence();
+    const correction = evidence?.limits && contextBudgetMismatch(contextBudget(), evidence.limits)?.correction;
+    if (!correction) return;
+    elements.providerContextTokens.value = String(correction.contextWindowTokens);
+    elements.providerOutputTokens.value = String(correction.maxOutputTokens);
+    contextEdited = outputEdited = true;
+    clampedOutput = null;
+    if (!elements.providerContextTokens.readonly) editableContext = null;
+    renderContextNotice(`Filled in: context window ${number(correction.contextWindowTokens)} tokens, maximum output ${number(correction.maxOutputTokens)} tokens. Save the profile to keep them.`);
+    // The button is gone now. The values that replaced it are read here.
+    elements.providerContextNotice.focus();
+  }
+
+  /** Choosing a listed model applies its window. Without a choice the fields stay as they are, and a value that does not fit is only named. */
+  function applyProfileModelContext({ chosen = elements.providerContextTokens.readonly } = {}) {
     const selectedValue = elements.providerDefaultModel.value.trim();
     const model = discoveredProfileModels.find((item) => profileModelValue(item) === selectedValue);
     const advertised = Number(model?.contextLength || 0);
     const minimum = Number(elements.providerContextTokens.min);
     const contextLength = Math.min(advertised, Number(elements.providerContextTokens.max));
-    if (contextLength >= minimum) {
+    if (chosen && contextLength >= minimum) {
       if (editableContext === null) editableContext = elements.providerContextTokens.value;
       elements.providerContextTokens.value = String(contextLength);
       elements.providerContextTokens.readonly = true;
       elements.providerContextSource.textContent = advertised > contextLength
         ? `Using the profile maximum of ${number(contextLength)} tokens. ${model.displayName} advertises ${number(advertised)}.`
+        : model.contextLimits ? `Set by the model: ${contextSize(model.contextLimits, model.displayName)}.`
         : `Locked to ${number(contextLength)} tokens advertised by ${model.displayName}.`;
       constrainProviderOutputReserve(contextLength);
     } else {
+      const evidence = selectedModelEvidence();
       elements.providerContextTokens.readonly = false;
       elements.providerOutputTokens.setCustomValidity("");
-      elements.providerContextSource.textContent = advertised > 0
+      elements.providerContextSource.textContent = advertised > 0 && advertised < minimum
         ? `The advertised ${number(advertised)} tokens are below the profile minimum of ${number(minimum)}. Check the limit or choose another model.`
+        : evidence?.limits ? contextSize(evidence.limits, evidence.name) + "."
+        : advertised > 0 ? `${model.displayName} advertises ${number(advertised)} tokens.`
         : model ? "The endpoint did not advertise a context length for this model; enter it manually."
+          + (compatibleChat() && !chatServer() ? " If the server is LM Studio, choose it under Server software and refresh the models." : "")
         : "Choose a listed model to apply its advertised context length.";
     }
     syncOutputDefault();
+    renderContextNotice();
     syncTemperatureField();
   }
   function constrainProviderOutputReserve(contextLength) {
-    const maximumOutputTokens = contextLength - 513;
-    if (maximumOutputTokens < 128) {
-      elements.providerOutputTokens.setCustomValidity("This model does not leave the required 512 tokens of input context.");
-      return;
-    }
     elements.providerOutputTokens.setCustomValidity("");
-    const requestedOutputTokens = Number(elements.providerOutputTokens.value);
-    if (!Number.isFinite(requestedOutputTokens) || requestedOutputTokens > maximumOutputTokens) {
-      const configured = clampedOutput?.configured ?? elements.providerOutputTokens.value;
-      clampedOutput = {configured, effective: String(maximumOutputTokens)};
-      elements.providerOutputTokens.value = clampedOutput.effective;
-    }
+    const configured = contextBudget().maxOutputTokens;
+    const mismatch = contextBudgetMismatch({ contextWindowTokens: contextLength, maxOutputTokens: configured > 0 ? configured : contextLength },
+      { maximumTokens: contextLength, source: "model_list" });
+    if (!mismatch) return;
+    clampedOutput = { configured: clampedOutput?.configured ?? elements.providerOutputTokens.value, effective: String(mismatch.correction.maxOutputTokens) };
+    elements.providerOutputTokens.value = clampedOutput.effective;
   }
+  elements.applyProviderContextCorrection.addEventListener("click", applyContextCorrection, { signal });
   elements.providerChatSettings.addEventListener("change", (event) => {
     if (event.target === elements.providerChatPreset) setChatSettings({ preset: event.target.value });
     // An existing profile may have fields that somebody chose. There only the button changes them.
@@ -1859,11 +1942,12 @@ export function mountProviderEditor(root, ports) {
   }, { signal });
 
   elements.providerReasoningEffort.addEventListener("change", clearResponseFormatCapability);
-  elements.providerOutputTokens.addEventListener("input", () => { outputEdited = true; clampedOutput = null; });
+  elements.providerOutputTokens.addEventListener("input", () => { outputEdited = true; clampedOutput = null; renderContextNotice(); });
   elements.providerContextTokens.addEventListener("input", () => {
     contextEdited = true;
     editableContext = null;
     syncOutputDefault();
+    renderContextNotice();
   });
   elements.providerRole.addEventListener("change", () => {
     if (!editingProviderId && compatibleChat()) applyRecommendedChatSettings();

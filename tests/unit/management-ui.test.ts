@@ -50,7 +50,7 @@ describe("provider profile character tracking limit", () => {
   it("offers a temperature on an OpenAI profile only for a model that takes one, and checks again when the model changes", () => {
     expect(providerScript).toContain('const model = elements.providerType.value === "openai" ? elements.providerDefaultModel.value.trim() : undefined;');
     expect(providerScript).toContain('!providerSamplingSettings(elements.providerType.value, model).temperature');
-    expect(providerScript).toMatch(/function applyProfileModelContext\(\) \{[\s\S]*?syncTemperatureField\(\);\n  \}/u);
+    expect(providerScript).toMatch(/function applyProfileModelContext\([^)]*\) \{[\s\S]*?syncTemperatureField\(\);\n  \}/u);
   });
   it("offers the Anthropic prompt cache lifetime, one hour unless five minutes is chosen", () => {
     expect(providerHtml).toMatch(/<wa-select id="providerPromptCacheLifetime"[^>]* value="1h"[^>]* hidden>\s*<wa-option value="1h">One hour<\/wa-option>\s*<wa-option value="5m">Five minutes<\/wa-option>/u);

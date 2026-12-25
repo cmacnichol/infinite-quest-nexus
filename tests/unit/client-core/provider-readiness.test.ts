@@ -1,5 +1,6 @@
 import { lmStudioOutputSchemaVersions, CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY, safeProviderProfileViewSchema, type SafeProviderProfileView } from "@infinite-quest/contracts";
 import { describe, expect, it, vi } from "vitest";
+import { contextBudgetMismatch } from "../../../packages/contracts/src/model-context-limits.js";
 import { providerReadinessForRole, type ProviderInventoryObservation } from "../../../packages/client-core/src/provider-readiness.js";
 
 const now = Date.parse("2026-10-03T12:00:00.000Z");
@@ -184,5 +185,39 @@ describe("provider readiness", () => {
     expect(providerReadinessForRole("text", [profile()], [inventory()], now, parser)).toMatchObject({
       state: "unavailable", health: "unknown", inventory: "unavailable", capability: "malformed"
     });
+  });
+});
+
+describe("a profile's context budget against what its model holds", () => {
+  const source = "lmstudio_model_list" as const;
+  it("names the observed mismatch and offers values that fit", () => {
+    expect(contextBudgetMismatch({ contextWindowTokens: 100_000, maxOutputTokens: 25_000 }, { maximumTokens: 8_192, loadedTokens: 8_192, source })).toEqual({
+      limitTokens: 8_192, limitedBy: "loaded", contextExceedsLimit: true, outputLeavesNoInput: true,
+      correction: { contextWindowTokens: 8_192, maxOutputTokens: 4_096 }
+    });
+  });
+  it("goes by the loaded size when the model supports more, and keeps an output that fits", () => {
+    expect(contextBudgetMismatch({ contextWindowTokens: 32_768, maxOutputTokens: 4_096 }, { maximumTokens: 131_072, loadedTokens: 8_192, source })).toMatchObject({
+      limitedBy: "loaded", contextExceedsLimit: true, outputLeavesNoInput: false, correction: { contextWindowTokens: 8_192, maxOutputTokens: 4_096 }
+    });
+    expect(contextBudgetMismatch({ contextWindowTokens: 32_768, maxOutputTokens: 4_096 }, { maximumTokens: 16_384, source })).toMatchObject({ limitedBy: "maximum" });
+  });
+  it("finds an output that fills a window which itself fits, up to the reserve that saving asks for", () => {
+    const limits = { maximumTokens: 65_536, source };
+    expect(contextBudgetMismatch({ contextWindowTokens: 8_192, maxOutputTokens: 7_680 }, limits)).toMatchObject({
+      contextExceedsLimit: false, outputLeavesNoInput: true, correction: { contextWindowTokens: 8_192, maxOutputTokens: 4_096 } });
+    expect(contextBudgetMismatch({ contextWindowTokens: 8_192, maxOutputTokens: 7_679 }, limits)).toBeNull();
+  });
+  it("offers only values that a profile can save, and none when the model holds less", () => {
+    for (const maximumTokens of [1_024, 1_025, 2_000]) {
+      const { correction } = contextBudgetMismatch({ contextWindowTokens: 100_000, maxOutputTokens: 25_000 }, { maximumTokens, source })!;
+      expect(correction!.maxOutputTokens).toBeGreaterThanOrEqual(128);
+      expect(contextBudgetMismatch(correction!, { maximumTokens, source })).toBeNull();
+    }
+    expect(contextBudgetMismatch({ contextWindowTokens: 1_024, maxOutputTokens: 128 }, { maximumTokens: 900, source })).toMatchObject({ contextExceedsLimit: true, correction: null });
+  });
+  it("claims nothing without a size, or for a field that is empty", () => {
+    expect(contextBudgetMismatch({ contextWindowTokens: 100_000, maxOutputTokens: 25_000 }, undefined)).toBeNull();
+    expect(contextBudgetMismatch({ contextWindowTokens: Number(""), maxOutputTokens: 25_000 }, { maximumTokens: 8_192, source })).toBeNull();
   });
 });

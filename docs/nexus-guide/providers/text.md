@@ -115,7 +115,7 @@ The choice applies to turns from then on. If the profile is later disabled, the 
 
 The number of tracking requests at once is a Portable Setting: it is kept with the profile in a System Archive and restored by System Import.
 
-The advertised loaded-model context length is used when available. A provider profile is user-owned and its key is encrypted before database persistence. The API never returns the stored key.
+The advertised loaded-model context length is used when available, and the editor warns when a profile [allows more than its model holds](../../installation/provider-configuration.md#context-limits). A provider profile is user-owned and its key is encrypted before database persistence. The API never returns the stored key.
 
 ## OpenRouter saved presets
 

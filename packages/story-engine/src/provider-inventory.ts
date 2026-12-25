@@ -8,7 +8,8 @@ import { abandonResponseBody } from "./provider-response.js";
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
-import { advertisedCompatibleServer } from "../../contracts/src/compatible-server.js";
+import { advertisedCompatibleServer, contextLimitSource } from "../../contracts/src/compatible-server.js";
+import { lowestContextTokens, type ContextLimitSource, type ModelContextLimits } from "../../contracts/src/model-context-limits.js";
 import { discoverOpenAiModels, openAiModelRows, readModelList, textModelAdvisories } from "./providers/text/openai-responses-models.js";
 import { textWireDialect } from "./providers/text/wires.js";
 import { advertisedOutput } from "./model-outputs.js";
@@ -25,30 +26,82 @@ export async function lmStudioModelRows(profile: TextProviderProfile, transport:
   return inventoryRows(await readModelList(profile, `${lmStudioRoot(profile.baseUrl)}/api/v1/models`, transport, operation, signal));
 }
 
-/** A loaded instance may have a smaller usable window than the model maximum. */
-function inventoryContextLength(model: Record<string, unknown>, instance?: Record<string, any>): number {
-  const lengths = [
-    instance?.config?.context_length, instance?.context_length, instance?.max_model_len,
-    model.loaded_context_length, model.context_length, model.max_model_len, model.max_context_length
-  ];
-  return lengths.find((value): value is number => Number.isSafeInteger(value) && value > 0) ?? 0;
+function firstLength(...values: unknown[]): number | undefined {
+  return values.find((value): value is number => Number.isSafeInteger(value) && (value as number) > 0);
 }
 
-export function inventoryItems(models: any[], advertiseResponseFormat = false): ModelInventoryItem[] {
+/** A loaded instance may have a smaller usable window than the model maximum, so the two are kept apart. */
+function inventoryContextLimits(
+  model: Record<string, unknown>, instance?: Record<string, any>, source: ContextLimitSource = "model_list"
+): ModelContextLimits | undefined {
+  const loadedTokens = firstLength(instance?.config?.context_length, instance?.context_length, instance?.max_model_len, model.loaded_context_length);
+  const maximumTokens = firstLength(model.context_length, model.max_model_len, model.max_context_length);
+  if (loadedTokens === undefined && maximumTokens === undefined) return undefined;
+  return {
+    ...(maximumTokens === undefined ? {} : { maximumTokens }),
+    ...(loadedTokens === undefined ? {} : { loadedTokens }),
+    source
+  };
+}
+
+/** The sizes are extra. A list of models must not wait long for them. */
+const CONTEXT_LIMIT_TIMEOUT_MS = 3_000;
+
+/** LM Studio's own rows, or nothing when it does not answer. The server and the credential are those of the list itself: only the path differs. */
+async function lmStudioContextRows(profile: TextProviderProfile, transport: ProviderTransport, signal?: AbortSignal): Promise<any[]> {
+  const bounded = { ...profile, requestTimeoutMs: Math.min(profile.requestTimeoutMs ?? CONTEXT_LIMIT_TIMEOUT_MS, CONTEXT_LIMIT_TIMEOUT_MS) };
+  return lmStudioModelRows(bounded, transport, "model context discovery", signal).catch(() => []);
+}
+
+/** Adds the sizes that LM Studio leaves out of its compatible list. A model that its own list does not name stays as it is. */
+function withLmStudioContextLimits(items: ModelInventoryItem[], rows: any[]): ModelInventoryItem[] {
+  // The compatible list names a loaded model by its instance, and a model that is not loaded by its key.
+  const known = new Map(inventoryItems(rows, true, "lmstudio_model_list")
+    .flatMap((item) => [[item.instanceId, item], [item.id, item]] as const));
+  return items.map((item) => {
+    const own = known.get(item.id);
+    return own ? {
+      ...item, loaded: item.loaded || own.loaded,
+      ...(own.contextLimits ? { contextLength: own.contextLength, contextLimits: own.contextLimits } : {})
+    } : item;
+  });
+}
+
+/**
+ * One row for every name a request can use. Instances of one model can be loaded with different sizes, so each has its
+ * own row. If none of several has the name of the model, that name does not say which one answers: its row states the maximum only.
+ */
+function namedInstances(model: any): { id: string; instance?: any }[] {
+  const instances: any[] = Array.isArray(model.loaded_instances) ? model.loaded_instances.filter(Boolean) : [];
+  const key = String(model.key || model.id || "");
+  if (instances.length < 2) return instances.map((instance) => ({ id: key || String(instance.id || ""), instance }));
+  const names = instances.map((instance) => String(instance.id || ""));
+  const distinct = instances.filter((_, index) => names[index] && names.indexOf(names[index]!) === names.lastIndexOf(names[index]!));
+  return [
+    ...distinct.map((instance) => ({ id: String(instance.id), instance })),
+    ...(key && !distinct.some((instance) => String(instance.id) === key) ? [{ id: key }] : [])
+  ];
+}
+
+export function inventoryItems(models: any[], advertiseResponseFormat = false, limitSource: ContextLimitSource = "model_list"): ModelInventoryItem[] {
   return models.flatMap((model: any) => {
-    const instances = Array.isArray(model.loaded_instances) ? model.loaded_instances : [];
+    const instances = namedInstances(model);
     const supportedParameters = modelParameterNames(model?.supported_parameters);
     // A successful text inventory always records what was observed. Null is
     // unknown (absent/malformed); [] is the provider's explicit negative.
     const responseFormatAdvertisement = { supportedParameters, discoveredAt: new Date().toISOString() };
     const compatibleServer = advertisedCompatibleServer(model);
     const advisories = advertiseResponseFormat ? { ...textModelAdvisories(model), ...(compatibleServer ? { compatibleServer } : {}) } : {};
-    if (instances.length) return instances.map((instance: any) => ({
-      id: String(model.key || model.id || instance.id || ""),
+    const context = (instance?: any) => {
+      const contextLimits = inventoryContextLimits(model, instance, limitSource);
+      return { contextLength: lowestContextTokens(contextLimits) ?? 0, ...(advertiseResponseFormat && contextLimits ? { contextLimits } : {}) };
+    };
+    if (instances.length) return instances.map(({ id, instance }) => ({
+      id,
       displayName: String(model.display_name || model.name || model.key || model.id || ""),
       loaded: true,
-      instanceId: String(instance.id || model.key || model.id || ""),
-      contextLength: inventoryContextLength(model, instance), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+      instanceId: String(instance?.id || id),
+      ...context(instance), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }));
     return [{
       id: String(model.id || model.key || ""),
@@ -56,7 +109,7 @@ export function inventoryItems(models: any[], advertiseResponseFormat = false): 
       // llama-swap and llama-server say it as a status.
       loaded: Boolean(model.loaded) || model.status?.value === "loaded",
       instanceId: String(model.instance_id || model.id || model.key || ""),
-      contextLength: inventoryContextLength(model), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+      ...context(), ...advisories, ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }];
   }).filter((model: ModelInventoryItem) => model.id);
 }
@@ -104,7 +157,7 @@ function manifestModels(rows: unknown[], apiKey?: string): ModelInventoryItem[] 
     const parameters = modelParameterNames(model.supported_parameters);
     const [item] = inventoryItems([{
       id, name: label(model.name) || label(model.display_name), loaded: model.loaded,
-      context_length: inventoryContextLength(model), capabilities: model.capabilities,
+      context_length: lowestContextTokens(inventoryContextLimits(model)), capabilities: model.capabilities,
       supported_parameters: parameters?.every(label) ? parameters : undefined
     }], true);
     if (!item) return [];
@@ -133,8 +186,14 @@ export async function discoverModels(
   if (dialect === "openai_responses") return discoverOpenAiModels(profile, transport);
   const forRole = (rows: Record<string, unknown>[]) => role === "embedding"
     ? rows.filter(row => advertisedOutput(row, role) !== false) : rows;
-  if (profile.providerType === "openai_compatible") return inventoryItems(forRole(await openAiModelRows(profile, transport)), role === "text");
-  if (profile.providerType === "lmstudio") return inventoryItems(forRole(await lmStudioModelRows(profile, transport, "model discovery", signal)), role === "text");
+  if (profile.providerType === "openai_compatible") {
+    const withOwnLimits = role === "text" && contextLimitSource(profile.configuration) === "lmstudio_model_list";
+    const [rows, contextRows] = await Promise.all([
+      openAiModelRows(profile, transport), withOwnLimits ? lmStudioContextRows(profile, transport, signal) : []
+    ]);
+    return withLmStudioContextLimits(inventoryItems(forRole(rows), role === "text"), contextRows);
+  }
+  if (profile.providerType === "lmstudio") return inventoryItems(forRole(await lmStudioModelRows(profile, transport, "model discovery", signal)), role === "text", "lmstudio_model_list");
   const url = `${openAiRoot(profile.baseUrl)}/models${profile.providerType === "manifest" ? "?cost=true&capabilities=true" : ""}`;
   const data = await checkedJson(await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport, signal), profile, "model discovery", url);
   const rows = forRole(inventoryRows(data));

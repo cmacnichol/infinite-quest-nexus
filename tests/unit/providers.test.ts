@@ -791,7 +791,71 @@ describe("text provider adapters", () => {
     ] }));
     const models = await discoverModels({ ...profile, providerType: "openai_compatible" },
       createTestProviderTransport(fetcher as typeof fetch));
-    expect(models.map((model) => model.contextLength)).toEqual([32768, 0, 0, 8192, 4096, 16384, 65536]);
+    // Each instance answers under its own name. "loaded" names none of the three, so only the maximum is known for it.
+    expect(models.map((model) => [model.id, model.contextLength, model.contextLimits])).toEqual([
+      ["omlx", 32768, { maximumTokens: 32768, source: "model_list" }],
+      ["missing", 0, undefined], ["invalid", 0, undefined],
+      ["fallback", 8192, { maximumTokens: 8192, source: "model_list" }],
+      ["loaded-1", 4096, { maximumTokens: 65536, loadedTokens: 4096, source: "model_list" }],
+      ["loaded-2", 16384, { maximumTokens: 65536, loadedTokens: 16384, source: "model_list" }],
+      ["loaded-3", 65536, { maximumTokens: 65536, source: "model_list" }],
+      ["loaded", 65536, { maximumTokens: 65536, source: "model_list" }]
+    ]);
+  });
+
+  describe("LM Studio through a compatible profile", () => {
+    const named = { ...profile, providerType: "openai_compatible" as const, baseUrl: "https://studio.example/v1", apiKey: "studio-key", configuration: { compatibleServer: "lmstudio" } };
+    const listUrl = "https://studio.example/v1/models", ownUrl = "https://studio.example/api/v1/models";
+    /** `/v1/models` of LM Studio names the models and states no size. */
+    const studio = (ids: string[], own: () => Response) => vi.fn(async (url: string | URL | Request, _init?: RequestInit) =>
+      String(url) === ownUrl ? own() : Response.json({ object: "list", data: ids.map(id => ({ id, object: "model", owned_by: "organization_owner" })) }));
+    const discover = (fetcher: ReturnType<typeof studio>, chosen: typeof profile = named) => discoverModels(chosen, createTestProviderTransport(fetcher as typeof fetch));
+
+    it("reads the sizes from LM Studio's own list on the same server with the same credential", async () => {
+      const fetcher = studio(["observed", "smaller", "idle", "absent"], () => Response.json({ models: [
+        { key: "observed", max_context_length: 8192, loaded_instances: [{ id: "observed", config: { context_length: 8192 } }] },
+        { key: "smaller", max_context_length: 131072, loaded_instances: [{ id: "smaller", config: { context_length: 8192 } }] },
+        { key: "idle", max_context_length: 32768, loaded_instances: [] }
+      ] }));
+      const models = await discover(fetcher);
+      const source = "lmstudio_model_list";
+      expect(models.map(({ id, loaded, contextLength, contextLimits }) => ({ id, loaded, contextLength, contextLimits }))).toEqual([
+        { id: "observed", loaded: true, contextLength: 8192, contextLimits: { maximumTokens: 8192, loadedTokens: 8192, source } },
+        { id: "smaller", loaded: true, contextLength: 8192, contextLimits: { maximumTokens: 131072, loadedTokens: 8192, source } },
+        { id: "idle", loaded: false, contextLength: 32768, contextLimits: { maximumTokens: 32768, source } },
+        { id: "absent", loaded: false, contextLength: 0, contextLimits: undefined }
+      ]);
+      expect(fetcher.mock.calls.map(([url]) => String(url)).sort()).toEqual([ownUrl, listUrl].sort());
+      for (const [, init] of fetcher.mock.calls) expect(init?.headers).toMatchObject({ authorization: "Bearer studio-key" });
+    });
+
+    it("gives every instance its own size, and the shared name only what holds for all of them", async () => {
+      const fetcher = studio(["story", "story:2", "named-a", "named-b", "other"], () => Response.json({ models: [
+        { key: "story", max_context_length: 65536, loaded_instances: [{ id: "story", config: { context_length: 32768 } }, { id: "story:2", config: { context_length: 4096 } }] },
+        { key: "other", max_context_length: 16384, loaded_instances: [{ id: "named-a", config: { context_length: 2048 } }, { id: "named-b", config: { context_length: 8192 } }] }
+      ] }));
+      const models = await discover(fetcher);
+      expect(models.map(model => [model.id, model.contextLimits?.loadedTokens, model.contextLimits?.maximumTokens])).toEqual([
+        ["story", 32768, 65536], ["story:2", 4096, 65536], ["named-a", 2048, 16384], ["named-b", 8192, 16384], ["other", undefined, 16384]
+      ]);
+    });
+
+    it("keeps the list when LM Studio's own list is refused, broken or not about models", async () => {
+      for (const own of [() => new Response("no", { status: 401 }), () => new Response("no", { status: 404 }), () => new Response("<html>"),
+        () => Response.json({ error: "Unexpected endpoint" }), () => { throw new Error("offline"); }]) {
+        const models = await discover(studio(["story"], own));
+        expect(models).toEqual([expect.objectContaining({ id: "story", contextLength: 0 })]);
+        expect(models[0]).not.toHaveProperty("contextLimits");
+      }
+    });
+
+    it("asks no other compatible server for it", async () => {
+      for (const configuration of [{}, { compatibleServer: "omlx" }, { compatibleServer: "vllm" }]) {
+        const fetcher = studio(["story"], () => Response.json({ models: [{ key: "story", max_context_length: 8192 }] }));
+        expect((await discover(fetcher, { ...named, configuration }))[0]).not.toHaveProperty("contextLimits");
+        expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([listUrl]);
+      }
+    });
   });
 
   it("allows Manifest discovery on loopback and requires explicit approval for a private gateway", async () => {

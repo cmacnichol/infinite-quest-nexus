@@ -29,6 +29,8 @@
 .settings-content [data-readiness-state="ready"] > .provider-readiness-state { color: var(--accent); }
 .settings-content .provider-readiness-gaps { font-size: .85rem; color: var(--text-secondary); overflow-wrap: anywhere; }
 .provider-readiness-gaps:empty { display: none; }
+:is(.provider-management, .provider-dialog) .provider-context-warning { margin: 0; color: var(--status-error); font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.provider-context-warning:empty { display: none; }
 
 .provider-profile { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem 1.5rem; padding-block: 1rem; border-block-start: 1px solid var(--rule); }
 .provider-profile:last-child { border-block-end: 1px solid var(--rule); }
@@ -59,6 +61,9 @@
 .provider-choice { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
 .provider-choice > :is(wa-input, wa-select) { flex: 1 1 16rem; min-width: 0; }
 #providerDefaultModel::part(input) { cursor: pointer; }
+.provider-context-notice { display: grid; justify-items: start; gap: .75rem; padding: 1rem 1.25rem; border: 1px solid var(--status-error); }
+.provider-dialog .provider-context-notice[data-corrected] { border-color: var(--rule-strong); }
+.provider-dialog .provider-context-notice[data-corrected] .provider-context-warning { color: var(--text-primary); }
 /* The hint of the list stands below it, so its buttons are held at the height of its box. */
 #providerPresetSelectionPanel { align-items: start; }
 #providerPresetSelectionPanel > wa-button { margin-block-start: 1.75rem; }
