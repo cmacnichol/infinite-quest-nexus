@@ -22,6 +22,17 @@ describe("clothes in a picture", () => {
     expect(outfits([marian(), jon()], { earlier: raincoat }, changes, worn)).toEqual({ C1: "a long grey cloak", C2: expect.stringMatching(/^(?:a )?yellow raincoat$/u) });
   });
 
+  it("finds a sentence that is quoted with the label in front of it", () => {
+    const earlier = "You hand the lamp to Jon and pull on a red jacket.";
+    expect(outfits([marian(), jon()], { earlier }, [change("C1", `Earlier in this turn: ${earlier}`, ["a red jacket"], [], true)], { C1: "a long grey cloak" })).toEqual({ C1: "red jacket" });
+  });
+
+  it("ignores an entry without garments, and leaves out words that are no clothes", () => {
+    const earlier = "You change into a green gown while Jon waits at the door.", passage = "Jon offers you his arm, and you walk into the hall together.";
+    const changes = [change("C1", earlier, ["a green gown"], ["a long grey cloak"], true), change("C1", passage, [], [])];
+    expect(outfits([marian(), jon()], { earlier, passage }, changes, { C1: "now a green gown", C2: "still wearing a black waistcoat" })).toEqual({ C1: "a green gown", C2: "a black waistcoat" });
+  });
+
   it("applies the changes in the order of the story, whatever order the answer has", () => {
     const texts = { previous: "You change into a green gown for the supper.", earlier: "Back in your room you swap the gown for a dark riding coat." };
     const changes = [change("C1", texts.earlier, ["dark riding coat"], ["gown"]), change("C1", texts.previous, ["green gown"], [], true)];
