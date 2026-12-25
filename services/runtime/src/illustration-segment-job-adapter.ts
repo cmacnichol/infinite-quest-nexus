@@ -1956,7 +1956,7 @@ async function recordRefinementCost(
   });
 }
 
-type PromptClaim = Readonly<{ id: string; owner_user_id: string; campaign_id: string; attempts: number; lease_owner: string }>;
+type PromptClaim = Readonly<{ id: string; owner_user_id: string; campaign_id: string; attempts: number; max_attempts: number; lease_owner: string }>;
 
 /** False when another worker has the job, or when it was cancelled. */
 async function lockPromptClaim(client: DatabaseClient, claim: PromptClaim): Promise<boolean> {
@@ -2007,6 +2007,20 @@ async function handPromptJobToStory(client: DatabaseClient, claim: PromptClaim, 
     [claim.id, error.code, error.message]
   );
   return Boolean(handed.rows[0]);
+}
+
+/** What happens with a prompt after a failed try. */
+type FailedPromptOutcome = "handed_over" | "tries_again" | "uses_passage_text" | "waits_for_turn" | "illustrations_off" | "claim_lost";
+
+/** The job forgets its error when a later try succeeds, so the log keeps it. The message can hold story text and stays out. */
+function logFailedPrompt(claim: PromptClaim, providerProfileId: string | null, outcome: FailedPromptOutcome, error: unknown): void {
+  const { code, statusCode } = (error ?? {}) as { code?: unknown; statusCode?: unknown };
+  logger.warn({
+    event: "illustration_prompt_try_failed", campaignId: claim.campaign_id, jobId: claim.id, providerProfileId,
+    attempt: claim.attempts, maxAttempts: claim.max_attempts, outcome,
+    code: error instanceof UnusableIllustrationPromptError ? "unusable_answer" : typeof code === "string" ? code : null,
+    statusCode: typeof statusCode === "number" ? statusCode : null
+  });
 }
 
 /** How long a prompt is left out after the database refused its claim. */
@@ -2223,13 +2237,15 @@ export async function runIllustrationPromptJob(
     });
     const errorCode = (fallback: string) => typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : fallback;
     const errorMessage = (error instanceof Error ? error.message : String(error)).slice(0, 4000);
-    const handedOver = await withTransaction(pool, async (client) => {
+    const outcome = await withTransaction(pool, async (client): Promise<FailedPromptOutcome> => {
       const passage = await lockPassageParent(client, segment);
-      if (!await lockPromptClaim(client, claimed)) return;
-      if (byAuxiliary) return handPromptJobToStory(client, claimed, { code: errorCode("refinement_failed"), message: errorMessage });
-      if (!passage) return holdPromptJob(client, claimed);
+      if (!await lockPromptClaim(client, claimed)) return "claim_lost";
+      if (byAuxiliary) {
+        return await handPromptJobToStory(client, claimed, { code: errorCode("refinement_failed"), message: errorMessage }) ? "handed_over" : "claim_lost";
+      }
+      if (!passage) { await holdPromptJob(client, claimed); return "waits_for_turn"; }
       const config = await loadEnabledConfig(client, claimed.owner_user_id, claimed.campaign_id);
-      if (!config) return endPromptJobWithoutIllustrations(client, claimed, passage);
+      if (!config) { await endPromptJobWithoutIllustrations(client, claimed, passage); return "illustrations_off"; }
       if (claimed.attempts >= claimed.max_attempts) {
         await queueSegmentDeliveryOrFail(
           anyRefusal,
@@ -2248,6 +2264,7 @@ export async function runIllustrationPromptJob(
           [claimed.id, workerId, errorCode("refinement_exhausted"), errorMessage]
         );
         if (!fallback.rows[0]) throw Object.assign(new Error("Illustration prompt claim expired before fallback."), { code: "lease_lost" });
+        return "uses_passage_text";
       } else {
         const recoverable = await client.query(
           `UPDATE illustration_prompt_jobs
@@ -2257,10 +2274,13 @@ export async function runIllustrationPromptJob(
             WHERE id = $1 AND lease_owner = $2 AND status = 'refining' AND lease_expires_at > clock_timestamp() RETURNING id`,
           [claimed.id, workerId, errorCode("refinement_failed"), errorMessage]
         );
-        if (recoverable.rows[0]) await captureSegmentActivity(client, segment.id, claimed.owner_user_id, "illustration_segment.failed");
+        if (!recoverable.rows[0]) return "claim_lost";
+        await captureSegmentActivity(client, segment.id, claimed.owner_user_id, "illustration_segment.failed");
+        return "tries_again";
       }
     });
-    if (handedOver) logHandover(auxiliaryFallbackReason(error));
+    if (outcome === "handed_over") logHandover(auxiliaryFallbackReason(error));
+    else logFailedPrompt(claimed, route.providerProfileId, outcome, error);
   }
   return true;
 }
