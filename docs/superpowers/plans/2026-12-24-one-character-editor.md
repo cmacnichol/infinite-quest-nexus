@@ -6,6 +6,8 @@
 
 **Scope:** The web interface at `/app/` (Web-Next). Nexus gets no new editor, because it is due to be removed when the two interfaces are merged.
 
+**Note of 2026-12-25:** The user wants to edit several characters and save them as one draft revision. `fix/character-workspace-clarity` does that for the workspace. Step 2 as written saves each character by itself, so it needs a new decision before it starts: keep the edits in the draft on the page, or have the server collect them.
+
 ## Why
 
 | | World character | Story character |
@@ -100,13 +102,11 @@ Found while the saving faults were fixed, and left alone because the step that r
 | Fault | Removed by |
 | --- | --- |
 | The way back needs the whole draft twice in browser storage, at most 512 KiB. A large world cannot open the workspace. | 3 |
-| A draft with unsaved edits loses keys that the workspace does not know when the character returns. | 3 |
 | **Refine with AI** is off while any proposal is open. | 4 |
 | Choosing **Review available results** replaces typed text without a question. | 4 |
 | A reopened proposal keeps the lists of the original character, not those chosen in the saved review. | 4 |
-| The steps Story and Appearance show a check mark although they are empty. | 3 |
 | The Review step says "AI-assisted draft" when AI-assisted is only selected and nothing was generated. | 5 |
-| The page shows internal text, such as "Proposal 6ff9692e-…: awaiting review · saved" and "Retry character:hero". | 4 |
+| The page shows internal text, such as "Proposal 6ff9692e-…: awaiting review" and "Retry character:hero". | 4 |
 
 ## Risks
 

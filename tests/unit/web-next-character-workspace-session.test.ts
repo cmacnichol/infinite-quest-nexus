@@ -6,6 +6,7 @@ import {
   characterWorkspacePath,
   createCharacterWorkspaceSessionStore
 } from "../../apps/web-next/src/character-workspace-session.js";
+import { sanitizeCharacterWorkspaceValue, withOmittedValues } from "../../apps/web-next/src/character-workspace-sanitizer.js";
 import { createWorldEditorCharacterHandoffPointerStore } from "../../apps/web-next/src/world-editor-character-workspace.js";
 
 class MemoryStorage implements Storage {
@@ -346,6 +347,33 @@ describe("character workspace session store", () => {
       }
     });
     expect(session.candidate).toMatchObject({ safeExtension: { keep: true } });
+  });
+
+  it("puts back what may not be stored, also in lists that changed meanwhile", () => {
+    const source = {
+      world: { title: "Glass Harbor", password: "Low tide" },
+      entities: [{ id: "keep", name: "Keep", secret: "A door below" }, { name: "Mill", token: "A coin" }, { name: "Mill" }, { id: "gone", name: "Gone", secret: "Removed with it" }]
+    };
+    const kept = sanitizeCharacterWorkspaceValue(source) as { world: Record<string, unknown>; entities: Array<Record<string, unknown>> };
+    kept.world.title = "Renamed";
+    kept.entities = [{ name: "New" }, kept.entities[1]!, kept.entities[2]!, { ...kept.entities[0]!, name: "Old Keep" }];
+    expect(withOmittedValues(kept, source)).toEqual({
+      world: { title: "Renamed", password: "Low tide" },
+      entities: [{ name: "New" }, { name: "Mill", token: "A coin" }, { name: "Mill" }, { id: "keep", name: "Old Keep", secret: "A door below" }]
+    });
+  });
+
+  it("carries the proposals to complete and rejects a list that is not one", () => {
+    const storage = new MemoryStorage(), sessions = createCharacterWorkspaceSessionStore(storage, { now: () => NOW, keyFactory: () => "kept" });
+    const kept = [{ jobId: "job-1", expectedRevision: 3 }];
+    sessions.create({ origin: "world-editor", mode: "create", workflowId: "flow", parentRoute: "/app/worlds/one", expectedWorldRevision: 4, parentDraft: draft(), keptProposals: kept, worldContext: draft(), rosterSummaries: [], candidate: null });
+    expect(sessions.load("kept")?.keptProposals).toEqual(kept);
+    for (const wrong of ["job-1", [{ jobId: "job-1" }], [{ jobId: "job-1", expectedRevision: "3" }]]) {
+      const key = "iqn:character-workspace:session:kept", stored = JSON.parse(storage.getItem(key)!);
+      storage.setItem(key, JSON.stringify({ ...stored, keptProposals: wrong }));
+      expect(sessions.load("kept")).toBeNull();
+      storage.setItem(key, JSON.stringify(stored));
+    }
   });
 
   it("isolates completion and consumption by workflow and origin", () => {

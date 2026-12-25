@@ -40,6 +40,17 @@ export function isCastDiscoveryTimeout(value: unknown): value is number {
   return value === 30000 || value === 120000
     || (Number.isSafeInteger(value) && (value as number) >= CAST_DISCOVERY_TIMEOUT_MS && (value as number) <= CAST_DISCOVERY_MAX_TIMEOUT_MS);
 }
+const factCount = z.number().int().nonnegative();
+/**
+ * What became of the facts that a tracking answer proposed, for each field. Every proposed fact is recorded, held for a person or dropped.
+ * Field names and reason codes only: the story's text never enters a receipt or a log.
+ */
+export const castFactCountsSchema = z.partialRecord(castTrackedFieldSchema, z.object({ proposed: factCount, recorded: factCount,
+  held: z.record(z.string(), factCount), dropped: z.record(z.string(), factCount) }).strict());
+export type CastFactCounts = z.infer<typeof castFactCountsSchema>;
+const factTotals = z.object({ proposed: factCount, recorded: factCount, held: factCount, dropped: factCount }).strict();
+/** The turns that `recentFacts` adds up. */
+export const CAST_RECENT_FACT_TURNS = 20;
 export const castDiscoveryStatusSchema = z.object({
   enabled: z.boolean(), activeTurnNumber: z.number().int().nonnegative(),
   coverageStartTurn: z.number().int().positive().nullable(), trackedThroughTurn: z.number().int().nonnegative().nullable(),
@@ -49,6 +60,8 @@ export const castDiscoveryStatusSchema = z.object({
     retryWait: z.number().int().nonnegative(), failed: z.number().int().nonnegative(), complete: z.number().int().nonnegative()
   }).strict().optional(),
   unresolvedCount: z.number().int().nonnegative(),
+  /** Facts from the latest turns. Absent while no counted turn proposed one. */
+  recentFacts: z.object({ fromTurn: z.number().int().positive(), throughTurn: z.number().int().positive(), all: factTotals, clothing: factTotals }).strict().optional(),
   firstGap: z.object({ turnNumber: z.number().int().positive(), jobId: z.uuid().nullable(),
     status: z.enum(["missing", "queued", "running", "retry_wait", "failed", "cancelled"]),
     diagnosticCode: z.enum(["admission_unavailable", "provider_timeout", "provider_failed", "invalid_output", "output_limit",

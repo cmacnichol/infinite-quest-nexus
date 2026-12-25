@@ -1,4 +1,5 @@
-import { castDiscoveryStatusSchema, type CastDiscoveryStatus } from "../../contracts/src/campaign-cast-discovery.js";
+import { CAST_RECENT_FACT_TURNS, castDiscoveryStatusSchema, type CastDiscoveryStatus } from "../../contracts/src/campaign-cast-discovery.js";
+import { recentCastFacts } from "../../domain/src/cast-fact-counts.js";
 import { castScopeSchema, type CastScope } from "../../contracts/src/campaign-cast.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { withTransaction, type DatabasePool, type DatabaseClient } from "./pool.js";
@@ -39,12 +40,18 @@ export async function readCastDiscoveryStatus(pool: DatabasePool | DatabaseClien
   if (!row) throw new CampaignCastError("cast_not_found");
   const unresolved = reviewItems ?? await readCastReviewItems(pool as DatabaseClient, scope, snapshot);
   const enrolled = row.coverage_start_turn !== null;
+  const counted = enrolled ? (await pool.query<{ turnNumber: number; facts: unknown }>(`SELECT j.turn_number AS "turnNumber",r.validation_summary->'facts' AS facts
+    FROM campaign_cast_discovery_receipts r JOIN campaign_cast_discovery_jobs j ON j.id=r.job_id AND j.campaign_id=r.campaign_id AND j.owner_user_id=r.owner_user_id
+      JOIN campaign_cast_state s ON s.campaign_id=j.campaign_id AND s.owner_user_id=j.owner_user_id AND s.timeline_revision=j.timeline_revision
+    WHERE j.campaign_id=$1 AND j.owner_user_id=$2 AND j.scan_id IS NULL AND j.turn_number>$3::int-$4::int AND j.turn_number<=$3::int AND r.validation_summary ? 'facts'`,
+  [scope.campaignId, scope.ownerUserId, row.active_turn_number, CAST_RECENT_FACT_TURNS])).rows : [];
+  const recentFacts = recentCastFacts(counted);
   return castDiscoveryStatusSchema.parse({ enabled, activeTurnNumber: row.active_turn_number,
     coverageStartTurn: row.coverage_start_turn,
     trackedThroughTurn: enrolled ? (row.turn_number === null ? row.active_turn_number : row.turn_number - 1) : null,
     state: !enabled ? "disabled" : !enrolled ? "not_enrolled" : row.status === "failed" ? "failed" : row.turn_number === null ? "complete" : "catching_up",
     automaticJobs: { queued: row.queued + row.expired, runningTurn: row.running_turn, retryWait: row.retry_wait, failed: row.failed, complete: row.complete },
-    unresolvedCount: unresolved.length,
+    unresolvedCount: unresolved.length, ...(recentFacts ? { recentFacts } : {}),
     firstGap: row.turn_number === null ? null : { turnNumber: row.turn_number, jobId: row.job_id, status: row.status, diagnosticCode: row.diagnostic_code }
   });
 }

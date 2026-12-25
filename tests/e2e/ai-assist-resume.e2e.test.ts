@@ -450,15 +450,9 @@ function existingWorld(draft = content(), revision = 8) {
 }
 
 for (const changedParent of [false, true]) {
-test(`P2-F4 a character from the editor is in the draft without another button (edited ${changedParent})`, async ({ page, context }, testInfo) => {
+test(`P2-F4 a character from the editor is in the draft and waits for its save (edited ${changedParent})`, async ({ page, context }, testInfo) => {
   const server = await fixture(context, []); const errors = health(page);
-  let world = existingWorld();
-  await page.route(`**/api/v1/worlds/${existingWorldId}`, route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(world) }));
-  await page.route("**/api/v1/authoring/jobs/character-job/apply", async route => {
-    const body = route.request().postDataJSON(); server.applies.push(body);
-    world = existingWorld({ ...content(), playableCharacters: [...content().playableCharacters, body.content] }, 9);
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ jobId: "character-job", worldId: existingWorldId, draftRevision: 9, characterId: body.content.id }) });
-  });
+  await page.route(`**/api/v1/worlds/${existingWorldId}`, route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(existingWorld()) }));
   await page.goto(`${base}/app/worlds/${existingWorldId}`);
   if (changedParent) await page.locator(':is(input, textarea)[name="world.title"]').fill("Local parent edit");
   await page.locator('[data-section-target="characters"]').click();
@@ -472,15 +466,13 @@ test(`P2-F4 a character from the editor is in the draft without another button (
   // Nothing was typed by hand, so the finished character opens by itself.
   await expect(page.locator("[data-character-review]")).toBeVisible();
   await page.getByRole("button", { name: "Add to world draft", exact: true }).click();
-  await expect(page.locator("[data-save-announcement]")).toHaveText(changedParent
-    ? /^.+ is in the draft with your other unsaved changes\. Press Save draft to keep them\.$/u : /^.+ was added to the world draft and saved\.$/u);
+  await expect(page.locator("[data-save-announcement]")).toHaveText(/^.+ is in the draft but not saved yet\. You can edit more characters first\. Save draft saves them all as one revision\.$/u);
   await expect(page.locator("[data-collection-list] wa-button[aria-current='true']")).toHaveCount(1);
   await expect(page.locator(':is(input, textarea)[name="world.title"]')).toHaveValue(changedParent ? "Local parent edit" : "Glass Atlas");
-  expect(server.applies).toHaveLength(changedParent ? 0 : 1);
-  await expect(page.locator('[data-action="save-draft"] button')).toBeEnabled({ enabled: changedParent });
-  // A reload brings the proposal back only while its character is not saved.
-  if (changedParent) await expect(page).toHaveURL(/authoringCharacter=character-job/);
-  else await expect(page).not.toHaveURL(/authoringCharacter/);
+  expect(server.applies).toHaveLength(0);
+  await expect(page.locator('[data-action="save-draft"] button')).toBeEnabled();
+  // A reload brings the proposal back while its character is not saved.
+  await expect(page).toHaveURL(/authoringCharacter=character-job/);
   await evidence(page, testInfo, `fresh-editor-${changedParent}`, errors);
 });
 }
@@ -498,53 +490,35 @@ function existingCharacterJob(): AuthoringJobView {
   return job;
 }
 
-for (const scenario of ["saved at once", "lost response with local edits", "draft moved on"] as const) {
-test(`P28 existing-world character ${scenario} preserves reviewed identity and local edits`, async ({ page, context }, testInfo) => {
+for (const revision of [8, 11]) {
+test(`P28 existing-world character keeps its reviewed identity and is saved with the draft (revision ${revision})`, async ({ page, context }, testInfo) => {
   const job = existingCharacterJob(); const server = await fixture(context, [job]); const errors = health(page);
-  let world = existingWorld(content(), scenario === "draft moved on" ? 11 : 8); const bodies: unknown[] = [], saves: any[] = [];
+  // The draft may have moved on while the character was reviewed.
+  const world = existingWorld(content(), revision); const saves: any[] = [];
   await page.route(`**/api/v1/worlds/${existingWorldId}`, route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(world) }));
   await page.route(`**/api/v1/worlds/${existingWorldId}/draft`, route => {
     const body = route.request().postDataJSON(); saves.push(body);
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ worldId: existingWorldId, title: body.content.world.title, revision: body.expectedRevision + 1, content: body.content, updatedAt: "2026-09-07T00:01:00.000Z" }) });
   });
-  await page.route("**/api/v1/authoring/jobs/character-job/apply", async route => {
-    bodies.push(route.request().postDataJSON());
-    world = existingWorld({ ...content(), playableCharacters: [...content().playableCharacters, character("hero", "Reviewed Ilyra")] }, 9);
-    const applied = server.store.get(job.id)!; applied.status = "applied"; applied.canApply = false; applied.revision += 1;
-    delete applied.request; delete applied.result; delete applied.reviewedContent; delete applied.reviewedStageIds;
-    if (scenario === "lost response with local edits" && bodies.length === 1) return route.fulfill({ status: 502, body: "lost" });
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ jobId: job.id, worldId: existingWorldId, draftRevision: 9, characterId: "hero" }) });
-  });
   await page.goto(`${base}/app/worlds/${existingWorldId}?authoringCharacter=character-job`);
-  const said = page.locator("[data-save-announcement]"), title = page.locator(':is(input, textarea)[name="world.title"]');
-  if (scenario === "draft moved on") {
-    await expect(said).toHaveText("Reviewed Ilyra was added to the world draft and saved.");
-    expect(bodies).toHaveLength(0); expect(saves).toHaveLength(1);
-    expect(saves[0]).toMatchObject({ expectedRevision: 11, content: { playableCharacters: [{ id: "companion" }, { id: "hero", name: "Reviewed Ilyra" }] } });
-  } else {
-    await expect.poll(() => bodies.length).toBe(1);
-    expect(bodies[0]).toMatchObject({ expectedRevision: 1, selectedStageIds: ["character-current"], content: character("hero", "Reviewed Ilyra") });
-  }
-  if (scenario === "lost response with local edits") {
-    await expect(said).toHaveText("Nexus did not confirm that Reviewed Ilyra was saved.");
-    await title.fill("Unsaved after response loss");
-    await page.getByRole("button", { name: "Try again", exact: true }).click(); await expect.poll(() => bodies.length).toBe(2);
-    expect(bodies[1]).toEqual(bodies[0]);
-    await expect(said).toHaveText("Reviewed Ilyra is saved. Your other changes are not; press Save draft to keep them.");
-    await expect(title).toHaveValue("Unsaved after response loss");
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
-    await expect(said).toHaveText("Draft saved.");
-    expect(saves[0]).toMatchObject({ expectedRevision: 9, content: { world: { title: "Unsaved after response loss" }, playableCharacters: [{ id: "companion" }, { id: "hero" }] } });
-  }
-  if (scenario === "saved at once") {
-    await expect(said).toHaveText("Reviewed Ilyra was added to the world draft and saved.");
-    await expect(page.locator("main")).toContainText("Revision 9");
-    expect(saves).toHaveLength(0);
-  }
+  const said = page.locator("[data-save-announcement]");
+  await expect(said).toContainText("Reviewed Ilyra is in the draft but not saved yet.");
+  // Nothing is written before the author saves, so a reload finds the proposal again.
+  expect(saves).toHaveLength(0); expect(server.applies).toHaveLength(0);
+  await expect(page).toHaveURL(/authoringCharacter=character-job/);
+  await page.locator('[data-section-target="overview"]').click();
+  await page.locator(':is(input, textarea)[name="world.title"]').fill("Renamed with the character");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(said).toHaveText("Draft saved.");
+  expect(saves).toEqual([expect.objectContaining({ expectedRevision: revision, content: expect.objectContaining({
+    world: expect.objectContaining({ title: "Renamed with the character" }), playableCharacters: [expect.objectContaining({ id: "companion" }), expect.objectContaining({ id: "hero", name: "Reviewed Ilyra" })]
+  }) })]);
+  await expect(page.locator("[data-ledger-revision]")).toHaveText(`Revision ${revision + 1}`);
+  await expect(page).not.toHaveURL(/authoringCharacter/);
+  await page.locator('[data-section-target="characters"]').click();
   await expect(page.locator("[data-collection-list]")).toContainText("Reviewed Ilyra");
   await expect(page.locator("[data-collection-list]")).toContainText("Companion");
-  await expect(page).not.toHaveURL(/authoringCharacter/);
-  await evidence(page, testInfo, `p28-character-${scenario.replaceAll(" ", "-")}`, errors);
+  await evidence(page, testInfo, `p28-character-${revision}`, errors);
 });
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CAST_FLESH_OUT_SYSTEM_PROMPT_V2, CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1 } from "../../packages/contracts/src/index.js";
+import { CAST_FLESH_OUT_SYSTEM_PROMPT_V2, CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1, CAST_WORLD_SUGGESTION_SYSTEM_PROMPT } from "../../packages/contracts/src/index.js";
 import { castDiscoveryTrustedPrompt, PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
 import { logger } from "../../packages/logger/src/index.js";
 import type { ProviderTransport } from "../../packages/story-engine/src/providers.js";
@@ -55,7 +55,7 @@ function modelAnswer({ systemPrompt, input }: ModelRequest, wrong = false): unkn
     return { version: 2, characters: [...known.slice(wrong ? 1 : 0), ...strangers] };
   }
   if (systemPrompt === CAST_FLESH_OUT_SYSTEM_PROMPT_V2) return { proposals: data.eligiblePaths.slice(wrong ? 3 : 0).map((path: string) => ({ path, value: path === "appearance.distinguishingFeatures" ? ["a burn on the wrist"] : "Quiet and watchful", evidenceIds: [] })) };
-  if (systemPrompt === CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1 || systemPrompt.startsWith("Suggest distinct supporting characters.")) return { seeds: ["Wenna Tarrow", "Cosmo Beck", "Lisbet Orne", "Hob Sallow"].map((name) => ({ name, role: "Night worker", concept: "Knows who comes and goes." })) };
+  if (systemPrompt === CAST_SCENE_SUGGESTION_SYSTEM_PROMPT_V1 || systemPrompt === CAST_WORLD_SUGGESTION_SYSTEM_PROMPT) return { seeds: ["Wenna Tarrow", "Cosmo Beck", "Lisbet Orne", "Hob Sallow"].map((name) => ({ name, role: "Night worker", concept: "Knows who comes and goes." })) };
   if (systemPrompt.includes("Choice-only output contract v2.") && !input.includes("authoritative_context")) return choices;
   if (input.includes("allowedEvidenceSourceKeys")) return { candidate: completeProfile(), evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "x" };
   if (input.includes("authoritative_context")) {

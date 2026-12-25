@@ -2,8 +2,9 @@ import type { CastAutomation } from "../../domain/src/campaign-cast.js";
 import { isReadingEarlierStory } from "./campaign-cast-auto-photo-repository.js";
 import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut } from "./campaign-cast-flesh-out-repository.js";
 import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
-import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
+import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot, type CastTrackedField } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
+import { countCastFacts } from "../../domain/src/cast-fact-counts.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
 import type { AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
 import { assertStartingCharacterObservations, createAuthoredObservationSplitter, heldProposals, insertHeldDetailsWithClient, type HeldCastDetail } from "./campaign-cast-profile-proposal-split.js";
@@ -100,6 +101,8 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const rejected = [...first.rejected], unresolved = [...first.unresolved];
   const activeDismissals = await readActiveReviewDismissals(client, claim.scope, current.characters);
   const characterIds: string[] = [], observationIds: string[] = [];
+  type JudgedFacts = Parameters<typeof countCastFacts>[0]["dropped"][number];
+  const droppedFacts: JudgedFacts[] = [], heldFacts: JudgedFacts[] = [];
   let accepted = 0;
   /** Situation fields and unauthored characters record Observations; lasting changes to an authored profile become proposals. */
   const splitAuthored = createAuthoredObservationSplitter(client, claim.scope);
@@ -111,16 +114,18 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const evidence = (citation: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn", turnId: claim.source.turnId,
     turnNumber: claim.source.turnNumber, narrationRevision: claim.source.narrationRevision, sourceHash: claim.source.sourceHash,
     paragraphId: castSourceParagraphId(citation.paragraphId), quote: citation.quote });
-  const holdDetails = async (id: string, candidate: typeof first.accepted[number], held: HeldCastDetail[], proposal: Omit<typeof first.accepted[number], "resolvedOrigin" | "identityBasis" | "review">) => {
+  const holdDetails = async (id: string, candidate: typeof first.accepted[number], held: HeldCastDetail[], proposal: Omit<typeof first.accepted[number], "resolvedOrigin" | "identityBasis" | "review" | "dropped">) => {
     if (!held.length) return;
     const person = current.characters.find(item => item.id === id);
     const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
     if (!target) return;
+    heldFacts.push(...held.map(item => ({ localKey: candidate.localKey, facts: [item.observation], reason: item.reason })));
     await insertHeldDetailsWithClient(client, { scope: claim.scope, jobId: claim.id, chunkOrdinal: claim.chunkOrdinal, localKey: candidate.localKey,
       source: claim.source, proposal, character: target, revision: current.revision, boundary: current.boundary, held });
   };
   for (const candidate of first.accepted) {
-    const { resolvedOrigin, identityBasis, review, ...supported } = candidate;
+    const { resolvedOrigin, identityBasis, review, dropped, ...supported } = candidate;
+    droppedFacts.push(...dropped.map(item => ({ localKey: candidate.localKey, facts: [item.observation], reason: item.reason })));
     // An identity that is held after all keeps every fact a person may still decide.
     const proposal = { ...supported, observations: [...supported.observations, ...review.map(item => item.observation)] };
     const originalProposal = output.characters.find(item => item.localKey === candidate.localKey)!;
@@ -164,6 +169,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
       nonCharacterRules, worldIdentityOwners, ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
     const recheck = checked.accepted[0];
     if (!recheck) { rejected.push(...checked.rejected); unresolved.push(...checked.unresolved); continue; }
+    droppedFacts.push(...recheck.dropped.map(item => ({ localKey: candidate.localKey, facts: [item.observation], reason: item.reason })));
     // Today's cast can make a fact ambiguous or put it behind a death, but never proves more than the captured cast did.
     const same = (a: unknown, b: unknown) => stableStringify(a) === stableStringify(b);
     const eligibleObservations = supported.observations.filter(observation => notDismissed(observation) && recheck.observations.some(item => same(item, observation)));
@@ -247,7 +253,11 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
       VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(job_id,chunk_ordinal,local_key) DO NOTHING`,
     [claim.scope.ownerUserId, claim.scope.campaignId, claim.id, claim.chunkOrdinal, item.candidate.localKey, JSON.stringify(claim.source), JSON.stringify(item.candidate), item.code]);
   }
-  return { characterIds, observationIds, validationSummary: { accepted, unresolved: unresolved.length, rejected,
+  heldFacts.push(...unresolved.map(item => ({ localKey: item.candidate.localKey, facts: item.candidate.observations, reason: item.code })));
+  const recorded = observationIds.length ? (await client.query<{ field: CastTrackedField }>("SELECT field FROM campaign_cast_observations WHERE id=ANY($1::uuid[]) AND campaign_id=$2 AND owner_user_id=$3",
+    [observationIds, claim.scope.campaignId, claim.scope.ownerUserId])).rows.map(item => item.field) : [];
+  const facts = countCastFacts({ proposed: output.characters, dropped: droppedFacts, held: heldFacts, rejected, recorded });
+  return { characterIds, observationIds, validationSummary: { accepted, unresolved: unresolved.length, rejected, facts,
     worldIdentitySnapshot: { worldVersionId: captured.worldVersionId, identities: validationWorldCharacters.map(person => ({ entityId: person.entityId,
       name: person.name, aliases: person.aliases, ...(person.identityHints ? { identityHints: person.identityHints } : {}) })) } } };
 }

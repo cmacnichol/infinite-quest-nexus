@@ -6,6 +6,7 @@ import {
 } from "../../packages/contracts/src/world-library.js";
 import {
   applyGeneratedCharacter,
+  changedCharacterStages,
   characterHandoffCandidate,
   characterReview,
   createCharacterWorkspaceState,
@@ -26,9 +27,21 @@ const completeCharacter = (overrides: Partial<PlayableCharacter> = {}): Playable
 });
 
 describe("character workspace model", () => {
-  it("starts editing on review with every stage unlocked", () => {
+  it("starts editing on the method with every stage unlocked", () => {
     const state = createCharacterWorkspaceState({ roster: [], candidate: completeCharacter(), mode: "edit" });
-    expect(state).toMatchObject({ stage: "review", furthestStageIndex: 5 });
+    expect(state).toMatchObject({ stage: "method", furthestStageIndex: 5 });
+  });
+
+  it.each([
+    [["name"], "Mara Venn", "identity"], [["profile", "identity", "pronouns"], "she/her", "identity"], [["startingCastDefault"], true, "identity"], [["pointOfViewEligible"], false, "identity"],
+    [["profile", "story", "goals"], "Cross the ice", "story"], [["profile", "unclassifiedNotes"], "Owes a debt", "story"], [["characterText"], "", "story"],
+    [["profile", "appearance", "eyes"], "Grey", "appearance"], [["rpgStats"], [{ name: "Resolve" }], "mechanics"], [["defaultTriggers"], [{ name: "Watch" }], "mechanics"]
+  ] as const)("finds the stage of a change in %j, until it is taken back", (path, value, stage) => {
+    const opened = createCharacterWorkspaceState({ roster: [], candidate: completeCharacter(), mode: "edit" });
+    const changed = editCharacterCandidate(opened, path, value);
+    expect(changedCharacterStages(opened.candidate, changed.candidate)).toEqual([stage]);
+    const before = path.reduce<unknown>((entry, key) => (entry as Record<string, unknown> | undefined)?.[key], opened.candidate);
+    expect(changedCharacterStages(opened.candidate, editCharacterCandidate(changed, path, before).candidate)).toEqual([]);
   });
 
   it("does not use unknown retained profile fields as authored story", () => {

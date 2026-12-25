@@ -47,5 +47,10 @@ export function trackingSummary(status: CastDiscoveryStatus | null): TrackingSum
   if (status.coverageStartTurn !== null) details.push(status.trackedThroughTurn !== null && status.trackedThroughTurn >= status.coverageStartTurn
     ? `Tracked turns ${status.coverageStartTurn}–${status.trackedThroughTurn}.${status.coverageStartTurn > 1 ? " Earlier turns are not included." : ""}` : `Tracking starts at turn ${status.coverageStartTurn}.`);
   if (status.unresolvedCount) details.push(status.unresolvedCount === 1 ? "1 character match needs review." : `${status.unresolvedCount} character matches need review.`);
+  if (status.recentFacts) {
+    const { fromTurn, throughTurn, all, clothing } = status.recentFacts;
+    details.push(`Facts found in ${fromTurn === throughTurn ? `turn ${fromTurn}` : `turns ${fromTurn}–${throughTurn}`}: ${all.proposed}. Recorded: ${all.recorded}. Held for review: ${all.held}. Not used: ${all.dropped}.`);
+    if (clothing.proposed) details.push(`Changes of clothes found: ${clothing.proposed}. Recorded: ${clothing.recorded}.`);
+  }
   return { ...states[status.state], details };
 }

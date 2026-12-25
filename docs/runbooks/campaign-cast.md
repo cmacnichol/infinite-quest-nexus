@@ -75,6 +75,19 @@ Migration `0158_cast_scan_unattended` lets a scan run for days without the user.
 
 **Scheduler cost.** Each worker poll runs one scheduler tick. A tick reads at most 25 pending turns and a fixed number of statements, whatever the size of the scan.
 
+## What became of the facts
+
+Each published part of a turn stores counts in `campaign_cast_discovery_receipts.validation_summary->'facts'`, by field: `proposed`, `recorded`, and `held` and `dropped` with the number for each reason code. Every proposed fact has one outcome. `not_recorded` means that no rule refused the fact, but nothing was stored, for example because a person dismissed it before. The log event `cast_discovery_facts` holds the same counts. Neither holds text from the story. Receipts from before this change have no `facts`.
+
+`GET /api/v1/campaigns/:campaignId/cast/discovery` adds up the latest 20 turns in `recentFacts`, for all fields and for clothing. The field is missing while no counted turn proposed a fact. Turns that a scan read are not in it. The Characters page shows both lines with the tracking progress. Many dropped clothing facts explain why pictures keep the usual outfit.
+
+```sql
+SELECT f.key AS field, sum((f.value->>'proposed')::int) AS proposed, sum((f.value->>'recorded')::int) AS recorded
+  FROM campaign_cast_discovery_receipts r, jsonb_each(r.validation_summary->'facts') f
+ WHERE r.validation_summary ? 'facts'
+ GROUP BY 1 ORDER BY 2 DESC;
+```
+
 ## Enable and disable editing
 
 `CAST_EDITING_ENABLED` defaults to `true` in runtime configuration, Compose and Swarm (see the [deployment note](deployment.md#tracking-r1-release-2)). After applying migrations through `0103_campaign_cast_lifecycle`, an operator who had turned it off enables it by setting it to `true` and restarting or redeploying the API through the existing [deployment procedure](deployment.md). `/api/v1/meta` exposes `capabilities.castEditing`; cast read responses also include this capability. No deployment was performed as part of implementation.

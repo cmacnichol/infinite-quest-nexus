@@ -2294,6 +2294,8 @@ describe("durable cast discovery", () => {
     expect((await editor.current(f.scope)).characters).toHaveLength(2);
     const receipt = (await pool.query("SELECT validation_summary FROM campaign_cast_discovery_receipts WHERE job_id=$1", [job.id])).rows[0];
     expect(receipt.validation_summary).toMatchObject({ accepted: 0, unresolved: 1, rejected: [{ localKey: "forged", code: "quote_not_in_source" }] });
+    expect(Object.values(receipt.validation_summary.facts)).toEqual(output.characters[0]!.observations.map(() =>
+      ({ proposed: 2, recorded: 0, held: { identity_needs_review: 1 }, dropped: { quote_not_in_source: 1 } })));
   });
   it("links a character from a pinned legacy world entity map", async () => {
     const f = await fixture(2), narration = "Mara is also known as the Watcher. Mara has blue eyes.";

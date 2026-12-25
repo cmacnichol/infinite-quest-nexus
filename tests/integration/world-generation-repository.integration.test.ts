@@ -10,6 +10,7 @@ import {
   type WorldGenerationProgressUpdate
 } from "../../packages/application/src/world-campaign/index.js";
 import type { OwnerScope } from "../../packages/application/src/generation/index.js";
+import type { ProviderRequestAbortSignal } from "../../packages/application/src/providers/index.js";
 import type {
   PlayableCharacterGenerationPreviewRequest,
   PlayableCharacterGenerationRequest,
@@ -434,7 +435,8 @@ integration("world generation supporting PostgreSQL adapters", () => {
     type CharacterParameters = Parameters<WorldGenerationCollaboratorPort["generatePlayableCharacter"]>;
 
     expectTypeOf<WorldPreviewParameters>().toEqualTypeOf<[OwnerScope, WorldGenerationPreviewRequest]>();
-    expectTypeOf<CharacterPreviewParameters>().toEqualTypeOf<[OwnerScope, PlayableCharacterGenerationPreviewRequest]>();
+    // The signal only says that nobody waits for the answer. It has the package's own shape, not the one of a provider.
+    expectTypeOf<CharacterPreviewParameters>().toEqualTypeOf<[OwnerScope, PlayableCharacterGenerationPreviewRequest, (ProviderRequestAbortSignal | undefined)?]>();
     expectTypeOf<CharacterParameters>().toEqualTypeOf<[
       OwnerScope & Readonly<{ worldId: string }>,
       PlayableCharacterGenerationRequest

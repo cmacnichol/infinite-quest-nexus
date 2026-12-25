@@ -58,6 +58,21 @@ describe("suggesting a cast", () => {
     await vi.waitFor(() => expect(ports.closed).toHaveBeenCalledWith(true));
   });
 
+  it("says how many requests the next step makes, and nothing when there is none", async () => {
+    const { find, button, type, tick, rows, ask, status } = suggestions(), cost = () => find(".suggest-cast-cost").textContent;
+    expect(cost()).toContain("One request for the ideas, then one for each character: 6 in total.");
+    expect(cost()).toContain("four for each, or eight when the story model takes over from the Auxiliary model.");
+    type(find('wa-input[type="number"]'), "3");
+    expect(cost()).toContain("4 in total.");
+    await ask();
+    expect(cost()).toContain("One request for each selected character: 2 in total.");
+    tick(rows()[1]!.querySelector("wa-checkbox")!, false);
+    expect(cost()).toContain("1 in total.");
+    button("Write the selected characters").click();
+    await vi.waitFor(() => expect(status()).toContain("ready"));
+    expect(cost()).toBe("");
+  });
+
   it("asks only for 3 to 8 characters", () => {
     const { find, button, type, ports } = suggestions(), count = find<FieldControl>('wa-input[type="number"]');
     type(count, "9");
