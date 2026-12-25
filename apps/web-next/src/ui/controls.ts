@@ -11,11 +11,20 @@ export type CheckControl = HTMLElement & { checked: boolean; disabled: boolean }
 export type ChoiceOption = Readonly<{ value: string; label: string; disabled?: boolean }>;
 /** `help` explains the choice below its name. */
 export type RadioOption = ChoiceOption & Readonly<{ help?: string }>;
+/** `sample` shows what the choice looks like. It says nothing to a screen reader. */
+export type SampleOption = ChoiceOption & Readonly<{ sample?: HTMLElement }>;
+/** A slider with its value in words beside its name. */
+export interface SliderField {
+  readonly element: HTMLElement;
+  readonly slider: HTMLElement & { value: number; disabled: boolean };
+  /** Moves the slider without an event. */
+  set(value: number): void;
+}
 
 /** For looking controls up in a panel, instead of the tag names. */
 export const BUTTON_SELECTOR = "wa-button";
 export const FIELD_SELECTOR = "wa-input, wa-textarea";
-export const CONTROL_SELECTOR = "wa-button, wa-input, wa-textarea, wa-select, wa-checkbox, wa-radio-group";
+export const CONTROL_SELECTOR = "wa-button, wa-input, wa-textarea, wa-select, wa-checkbox, wa-radio-group, wa-slider";
 
 const BUTTON_LOOKS: Readonly<Record<ButtonKind, readonly [variant: string, appearance: string]>> = {
   primary: ["brand", "accent"],
@@ -120,6 +129,46 @@ export function createRadioGroup(document: Document, label: string, options: rea
   group.value = value;
   group.disabled = false;
   return group;
+}
+
+/** Choices as a row of buttons, for a few short ones that a sample explains better than words. */
+export function createSampleChoices(document: Document, label: string, options: readonly SampleOption[], value: string): SelectControl {
+  const group = createRadioGroup(document, label, options, value);
+  group.classList.add("sample-choices");
+  group.setAttribute("orientation", "horizontal");
+  [...group.querySelectorAll("wa-radio")].forEach((radio, index) => {
+    radio.setAttribute("appearance", "button");
+    const sample = options[index]?.sample;
+    if (!sample) return;
+    sample.setAttribute("aria-hidden", "true");
+    radio.prepend(sample);
+  });
+  return group;
+}
+
+/**
+ * `min` and `max` must be multiples of `step`: Web Awesome 3.14 counts the steps from 0 instead of from `min`.
+ * `format` says a value in words, both beside the name and to a screen reader.
+ */
+export function createSlider(document: Document, label: string, options: Readonly<{
+  min: number; max: number; step: number; value: number; format(value: number): string; onInput(value: number): void;
+}>): SliderField {
+  const element = document.createElement("div");
+  element.className = "slider-field";
+  const slider = document.createElement("wa-slider") as SliderField["slider"] & { valueFormatter: (value: number) => string };
+  slider.setAttribute("label", label);
+  for (const name of ["min", "max", "step"] as const) slider.setAttribute(name, String(options[name]));
+  slider.valueFormatter = options.format;
+  slider.disabled = false;
+  const words = document.createElement("span");
+  words.className = "slider-value";
+  words.setAttribute("aria-hidden", "true");
+  element.append(slider, words);
+  const say = (): void => { words.textContent = options.format(Number(slider.value)); };
+  const set = (value: number): void => { if (slider.value !== value) slider.value = value; say(); };
+  set(options.value);
+  slider.addEventListener("input", () => { say(); options.onInput(Number(slider.value)); });
+  return { element, slider, set };
 }
 
 /** Shows what is wrong with a field in the place of its hint. An empty message brings the hint back. */

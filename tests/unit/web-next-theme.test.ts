@@ -89,11 +89,12 @@ function cssRule(css: string, selector: string): string {
 }
 
 const SEPIA = '[data-reader-theme="sepia"]';
+const BLACK = '[data-reader-theme="black"]';
 
 function cssWithoutThemePalettes(css: string): string {
   return css
     .replace(/:root\[data-theme="dark"\]\s*\{[^}]*\}/, "")
-    .replace(/\[data-reader-theme="sepia"\]\s*\{[^}]*\}/, "")
+    .replace(/\[data-reader-theme="(?:sepia|black)"\]\s*\{[^}]*\}/g, "")
     .replace(/:root,\s*\[data-reader-theme="light"\]\s*\{[^}]*\}/, "");
 }
 
@@ -272,6 +273,7 @@ describe("web theme integration", () => {
     expect([...light.keys()].filter((token) => requiredTokens.includes(token))).toEqual(requiredTokens);
     expect([...dark.keys()]).toEqual(requiredTokens);
     expect([...cssDeclarations(css, SEPIA).keys()]).toEqual(requiredTokens);
+    expect([...cssDeclarations(css, BLACK).keys()]).toEqual(requiredTokens);
     // The Story reader can be light while the rest of the app is dark.
     expect(cssDeclarations(css, '[data-reader-theme="light"]')).toEqual(light);
     for (const obsoleteToken of ["--ink", "--muted", "--paper", "--canvas", "--grid", "--grid-strong", "--cobalt"]) {

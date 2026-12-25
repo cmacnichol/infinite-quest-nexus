@@ -400,6 +400,29 @@ describe("how the page looks", () => {
     display.dispose();
   });
 
+  it("opens the reading settings beside the story, shows a change at once, and gives the focus back", async () => {
+    const page = await open();
+    const button = page.find("[data-action='toggle-reading-panel']")!;
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    button.click();
+    const panel = page.find(".reading-panel")!, main = page.find("main")!;
+    expect([button.getAttribute("aria-expanded"), main.hasAttribute("data-reading-panel-open"), panel.closest("dialog")]).toEqual(["true", true, null]);
+    // The story stays in use.
+    expect(storyControl(page.root, "draft").disabled).toBe(false);
+
+    const slider = panel.querySelector<HTMLElement & { value: number }>("[data-reading-field='text-size'] wa-slider")!;
+    slider.value = 25;
+    slider.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    expect(page.find(".story-reader")!.style.getPropertyValue("--story-font-size")).toBe("25px");
+
+    const focus = vi.spyOn(button, "focus");
+    Object.defineProperty(page.document, "activeElement", { configurable: true, value: slider });
+    slider.dispatchEvent(Object.assign(new page.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+    expect([page.find(".reading-panel"), button.getAttribute("aria-expanded"), main.hasAttribute("data-reading-panel-open")]).toEqual([null, "false", false]);
+    expect(focus).toHaveBeenCalledOnce();
+    page.mounted.dispose();
+  });
+
   it("hides the pictures of one turn and shows them again", async () => {
     const display = createDisplayPreferences(null);
     const pictured = storyTurn(1, { imageUrl: "/pictures/1.png" });

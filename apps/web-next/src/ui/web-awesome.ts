@@ -18,7 +18,8 @@ export function ensureWebAwesome(): Promise<void> {
       await import("@awesome.me/webawesome/dist/components/option/option.js");
       await import("@awesome.me/webawesome/dist/components/radio-group/radio-group.js");
       await import("@awesome.me/webawesome/dist/components/radio/radio.js");
-      installControlBehavior(["wa-button", "wa-input", "wa-textarea", "wa-checkbox", "wa-select", "wa-radio-group", "wa-radio"]);
+      await import("@awesome.me/webawesome/dist/components/slider/slider.js");
+      installControlBehavior(["wa-button", "wa-input", "wa-textarea", "wa-checkbox", "wa-select", "wa-radio-group", "wa-radio", "wa-slider"]);
     })();
     webAwesomePromise.catch(() => {
       webAwesomePromise = undefined;

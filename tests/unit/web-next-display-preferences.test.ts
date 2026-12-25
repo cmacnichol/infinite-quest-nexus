@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { createDisplayPreferences } from "../../apps/web-next/src/preferences/display-preferences.js";
-import { readingWidths } from "../../apps/web-next/src/story/reading-settings.js";
-import { DEFAULT_READER_PREFERENCES } from "../../packages/contracts/src/index.js";
 
 const DISPLAY_KEY = "infinite-quest.display-preferences.v1";
 const LEGACY_WIDTH_KEY = "infinite-quest.story.reading-width";
@@ -43,13 +41,6 @@ describe("display preferences", () => {
 
     expect(store.get().storyWidth).toBe("comfortable");
     expect(storage.values.get(LEGACY_WIDTH_KEY)).toBe(legacy);
-  });
-
-  it("uses the migrated unbounded width for the full-width reading limits", () => {
-    const storage = new MemoryStorage();
-    storage.values.set(LEGACY_WIDTH_KEY, "wide");
-
-    expect(readingWidths(createDisplayPreferences(storage).get().storyWidth, DEFAULT_READER_PREFERENCES, false)).toEqual({ page: "none", text: "100%" });
   });
 
   it("uses a valid versioned payload ahead of an older width preference", () => {

@@ -1,8 +1,10 @@
 import type { ThemeController } from "../theme.js";
 import { createCheckbox, createSelect, type CheckControl } from "../ui/controls.js";
 import { mountDialog } from "../ui/dialog.js";
-import type { DisplayPreferencesStore, StoryWidth } from "./display-preferences.js";
+import type { DisplayPreferencesStore } from "./display-preferences.js";
 import { mountProfileEditor, type ProfilePort } from "./profile-editor.js";
+import { mountReadingFields } from "./reading-fields.js";
+import type { ReadingSettings } from "./reading-settings.js";
 import "./preferences.css";
 
 export interface PreferencesDialog {
@@ -21,6 +23,7 @@ function currentOpener(document: Document): HTMLElement | null {
 export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
   theme: ThemeController;
   display: DisplayPreferencesStore;
+  reading: ReadingSettings;
   profile: ProfilePort;
   campaignId: string | null;
 }>): PreferencesDialog {
@@ -36,14 +39,7 @@ export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
 
   const theme = createSelect(document, "Theme", [{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }], options.theme.current());
   theme.dataset.preference = "theme";
-  const width = createSelect(document, "Story width", [
-    { value: "auto", label: "Use my reading settings" },
-    { value: "comfortable", label: "Comfortable" },
-    { value: "wide", label: "Wide" },
-    { value: "full", label: "Full width" }
-  ], options.display.get().storyWidth);
-  width.dataset.preference = "story-width";
-  browser.append(heading, theme, width);
+  browser.append(heading, theme);
 
   let artwork: CheckControl | null = null;
   if (options.campaignId !== null) {
@@ -53,13 +49,18 @@ export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
   }
 
   const editor = mountProfileEditor(document, options.profile);
-  dialog.body.append(browser, editor.element);
+  const reading = document.createElement("section");
+  reading.className = "preferences-reading";
+  const readingHeading = document.createElement("h2");
+  readingHeading.textContent = "Reading appearance";
+  const readingFields = mountReadingFields(document, options.reading, { sample: true });
+  reading.append(readingHeading, readingFields.element);
+  dialog.body.append(browser, editor.element, reading);
 
   const unsubscribeTheme = options.theme.subscribe((current) => {
     theme.value = current;
   });
   const unsubscribeDisplay = options.display.subscribe((current) => {
-    width.value = current.storyWidth;
     if (artwork && options.campaignId !== null) {
       artwork.checked = current.artworkByCampaign[options.campaignId] ?? true;
     }
@@ -68,12 +69,6 @@ export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
   theme.addEventListener("change", () => {
     const selected = theme.value;
     if (selected === "light" || selected === "dark") options.theme.set(selected);
-  });
-  width.addEventListener("change", () => {
-    const selected = width.value;
-    if (selected === "auto" || selected === "comfortable" || selected === "wide" || selected === "full") {
-      options.display.setStoryWidth(selected as StoryWidth);
-    }
   });
   artwork?.addEventListener("change", () => {
     if (options.campaignId !== null && artwork) options.display.setCampaignArtwork(options.campaignId, artwork.checked);
@@ -96,6 +91,7 @@ export function mountPreferencesDialog(root: HTMLElement, options: Readonly<{
       unsubscribeTheme();
       unsubscribeDisplay();
       editor.dispose();
+      readingFields.dispose();
       dialog.dispose();
     }
   };

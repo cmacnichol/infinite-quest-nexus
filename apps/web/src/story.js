@@ -4,6 +4,7 @@
 import { browserDeviceStorage } from "@infinite-quest/client-web";
 import { renderPlayModeSelect } from "./play-mode-select.js";
 import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-profile.js";
+import { chooseSavedValue } from "../../shared-ui/profile/profile-controls.js";
 import { createStoryActivityView, safeActivityDiagnostic } from "./story-activity.js";
 import { branchCampaignFromTurn } from "./story-routing.js";
 import {
@@ -5022,7 +5023,7 @@ function setReaderPreferenceControls(preferences) {
   ];
   for (const [selector, value] of controls) {
     const control = root?.querySelector(selector);
-    if (control) control.value = value;
+    if (control) chooseSavedValue(control, value);
   }
 }
 
@@ -5030,6 +5031,7 @@ function readerPreferencesFromControls() {
   const root = $("userProfileDialog");
   const width = root?.querySelector("[data-reader-width]")?.value;
   return normalizeReaderPreferences({
+    ...state.user?.settings?.readerPreferences,
     areaWidth: root?.querySelector("[data-reader-area-width]")?.value,
     widthCh: width === "full" ? "full" : Number(width),
     fontSizePx: Number(root?.querySelector("[data-reader-font-size]")?.value),

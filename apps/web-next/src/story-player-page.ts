@@ -1,6 +1,6 @@
 import { browserDeviceStorage, createCampaignCastApi, type CampaignCastApi, type ReaderPosition } from "@infinite-quest/client-web";
 import { campaignHidesGameData, NexusApiError, toggleChoiceDraftSelection, turnInputModeForControlStyle, type CampaignProjection } from "@infinite-quest/client-core";
-import { DEFAULT_READER_PREFERENCES, schemaAdmissionMessage, type CampaignSummary, type ReaderPreferences, type UserProfile } from "@infinite-quest/contracts";
+import { schemaAdmissionMessage, type CampaignSummary, type UserProfile } from "@infinite-quest/contracts";
 import { mountAppShell } from "./app-shell-lifecycle";
 import { createCampaignCharacters } from "./campaign-characters";
 import { campaignEditorPath } from "./campaign-editor-model";
@@ -33,6 +33,7 @@ import type { PictureAction } from "./story/reader/scene-pictures";
 import type { ScenePicturesAction, StoryTurn } from "./story/reader/scene";
 import { isLeftOver, isNewTurn, isRewriting, isWriting } from "./story/reader/stream-preview";
 import { createStoryViewport } from "./story/reader/viewport";
+import { mountReadingPanel } from "./story/reading-panel";
 import { createReadingPositionController } from "./story/reading-position";
 import { applyReadingSettings } from "./story/reading-settings";
 import { decideReview, type ReviewDecision } from "./story/review-decision";
@@ -50,6 +51,7 @@ const PICTURES_WAIT_MS = 400;
 
 const storyPlayerMarkup = `
   <main id="main-content" data-page="story-player" aria-busy="true">
+    <div class="reading-panel-slot"></div>
     <section class="story-reader"></section>
     <section data-story-dialog-slot></section>
   </main>
@@ -92,7 +94,7 @@ export function mountStoryPlayerPage(
   const document = root.ownerDocument;
   const view = document.defaultView;
   const shell = mountAppShell(root, storyPlayerMarkup, "story", { displayPreferences: options.displayPreferences });
-  const { display } = shell;
+  const { display, reading } = shell;
   const main = pageElement(root, 'main[data-page="story-player"]');
   const readerRoot = pageElement(root, ".story-reader");
   const dialogSlot = pageElement(root, "[data-story-dialog-slot]");
@@ -103,7 +105,6 @@ export function mountStoryPlayerPage(
   let campaigns: readonly CampaignSummary[] = [];
   let selectedCampaign: CampaignSummary | null = null;
   let projection: Readonly<CampaignProjection> = composition.campaignStore.store.get();
-  let readerPreferences: ReaderPreferences = DEFAULT_READER_PREFERENCES;
   let autoSubmitTurnChoices = false;
   let canBeginStory = false;
   let disposed = false;
@@ -177,6 +178,10 @@ export function mountStoryPlayerPage(
 
   const reader = mountStoryReader(readerRoot, { picture: changePicture, pictures: changePictures }, () => follow());
   const viewport = createStoryViewport(view, reader.inset, onReaderScroll);
+  const readingPanel = mountReadingPanel(pageElement(root, ".reading-panel-slot"), reading, () => keepingPlace(() => {
+    main.toggleAttribute("data-reading-panel-open", readingPanel.isOpen());
+    render();
+  }));
   const composer = mountComposer(document, {
     draft: (text) => { failedPrompts.forget(projection.campaign?.id); ui.setComposerDraft(text); drafts.changed(draftText()); render(); },
     clearDraft: () => { failedPrompts.forget(projection.campaign?.id); ui.clearComposerDraft(); drafts.changed(draftText()); render(); },
@@ -374,7 +379,7 @@ export function mountStoryPlayerPage(
     main.setAttribute("aria-busy", String(state.phase === "loading"));
     main.toggleAttribute("data-following", drawn !== null && onWritten && state.generationFollowing);
     reader.update({
-      bar: readable ? { title: campaign.title, turnNumber: currentTurnNumber(), latestTurnNumber: lastTurnNumber(), openingTurnNumber: state.openingTurnNumber } : null,
+      bar: readable ? { title: campaign.title, turnNumber: currentTurnNumber(), latestTurnNumber: lastTurnNumber(), openingTurnNumber: state.openingTurnNumber, readingPanelOpen: readingPanel.isOpen() } : null,
       opening: openingState(),
       scenes: shown.map((turn) => ({
         turn, latest: turn.turnNumber === latest, titled: state.continuousReading, locked: drawn !== null,
@@ -390,7 +395,7 @@ export function mountStoryPlayerPage(
       earlierThan: readable && latest > 0 && !onWritten && drawn === null ? latest : null,
       composerVisible: composerShown()
     });
-    applyReadingSettings(readerRoot, display.get().storyWidth, readerPreferences, readerRoot.querySelector('.story-page[data-pictures="beside"]') !== null);
+    applyReadingSettings(readerRoot, reading.get());
 
     const saved = drafts.status();
     composer.update({
@@ -846,6 +851,7 @@ export function mountStoryPlayerPage(
     "next-turn": (button) => goTo(currentTurnNumber() + 1, button),
     "jump-to-latest": (button) => goTo(lastTurnNumber(), button),
     "open-complete-history": (button) => openHistory(button),
+    "toggle-reading-panel": (button) => readingPanel.toggle(button),
     "resume-reading": () => { void resumeReading(); },
     "load-older-scenes": (button) => loadScenes("older", button),
     "load-newer-scenes": (button) => loadScenes("newer", button),
@@ -933,9 +939,9 @@ export function mountStoryPlayerPage(
   const unsubscribeUi = ui.subscribe(() => { render(); historyDialog?.update(); });
   const unsubscribeIllustrations = illustrations.subscribe(() => keepingPlace(render));
   const unsubscribeDisplay = display.subscribe(() => keepingPlace(render));
+  const unsubscribeReading = reading.subscribe(() => keepingPlace(() => { applyReadingSettings(readerRoot, reading.get()); }));
 
   const applyProfile = ({ settings }: Pick<UserProfile, "settings">): void => {
-    readerPreferences = settings?.readerPreferences ?? DEFAULT_READER_PREFERENCES;
     autoSubmitTurnChoices = settings?.autoSubmitTurnChoices === true;
     const reads = settings?.continuousReading === true;
     if (reads === ui.get().continuousReading) return;
@@ -978,6 +984,7 @@ export function mountStoryPlayerPage(
     ui.setMessage(null);
     try {
       const listing = composition.api.campaigns.list(signal);
+      const acceptReading = reading.request();
       if (route.campaignId === null) {
         const listed = await listing;
         if (stale()) return;
@@ -1007,7 +1014,10 @@ export function mountStoryPlayerPage(
       failedPrompts.readFrom(sync);
       if (sync.generationRecovery?.status === "failed") restoreFailedPrompt();
       syncComposer();
-      if (user) applyProfile(user);
+      if (user) {
+        acceptReading(user.settings?.readerPreferences);
+        applyProfile(user);
+      }
       void pointOfView.open(failedPrompts.pointOfView(sync));
 
       const latest = sync.campaign.activeTurnNumber;
@@ -1087,7 +1097,9 @@ export function mountStoryPlayerPage(
       unsubscribeUi();
       unsubscribeIllustrations();
       unsubscribeDisplay();
+      unsubscribeReading();
       unsubscribeProfile();
+      readingPanel.dispose();
       history.dispose();
       illustrations.dispose();
       historyDialog?.dispose();

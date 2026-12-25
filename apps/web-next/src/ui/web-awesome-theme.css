@@ -6,7 +6,8 @@
 :root.wa-light,
 :root.wa-dark,
 [data-reader-theme="light"],
-[data-reader-theme="sepia"] {
+[data-reader-theme="sepia"],
+[data-reader-theme="black"] {
   --wa-color-surface-raised: var(--surface-entry-hover);
   --wa-color-surface-default: var(--surface-entry);
   --wa-color-surface-lowered: var(--surface-muted);
@@ -110,7 +111,8 @@ wa-button[aria-pressed="true"]::part(button) {
 }
 
 /* Fields */
-:is(wa-input, wa-textarea, wa-select, wa-radio-group)::part(form-control-label) {
+:is(wa-input, wa-textarea, wa-select, wa-radio-group)::part(form-control-label),
+wa-slider::part(label) {
   color: var(--text-primary);
   font: 500 0.95rem / 1.35 "Geologica", sans-serif;
 }
@@ -158,6 +160,20 @@ wa-textarea::part(textarea) {
 
 /* The control keeps the place of its text with this part. Without the same limit, a long text leaves a gap below the field, and the page jumps when the gap closes. */
 wa-textarea::part(textarea-adjuster) { max-height: 70dvh; }
+
+/*
+ * Sliders. The empty part of the track gets an outline, because its own color is that of the surface behind it.
+ * The padding makes the part that can be pressed high enough for a finger.
+ */
+.slider-field { position: relative; min-width: 0; }
+.slider-field > .slider-value { position: absolute; inset: 0 0 auto auto; color: var(--text-secondary); font: 400 0.9rem / 1.35 "Geologica", sans-serif; }
+wa-slider::part(slider) { margin-block-start: 0; padding-block: 18px; }
+wa-slider::part(track) { background: var(--surface-entry); box-shadow: 0 0 0 1px var(--text-secondary); }
+
+/* `createSampleChoices` */
+.sample-choices::part(form-control-input) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sample-choices > wa-radio { width: auto; }
+.sample-choices > wa-radio::part(label) { display: flex; align-items: center; gap: 0.6rem; line-height: 1.25; }
 
 /* `createRadioGroup` explains a choice below its name. */
 wa-radio > small { display: block; color: var(--text-secondary); font-size: 0.9rem; }

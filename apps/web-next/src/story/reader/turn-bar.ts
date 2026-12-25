@@ -8,6 +8,7 @@ export interface TurnBarState {
   readonly latestTurnNumber: number;
   /** A turn that is on its way. */
   readonly openingTurnNumber: number | null;
+  readonly readingPanelOpen: boolean;
 }
 
 export interface TurnBar {
@@ -17,7 +18,7 @@ export interface TurnBar {
   inset(): number;
 }
 
-/** A button whose word gives way to an arrow on a phone. The word stays its name. */
+/** A button whose word gives way to a sign, mostly an arrow, on a phone. The word stays its name. */
 function arrowButton(document: Document, action: string, label: string, arrow: string): ButtonControl {
   const button = actionButton(document, action, "", "quiet");
   const sign = make(document, "span", "turn-bar-arrow", arrow);
@@ -38,10 +39,12 @@ export function mountTurnBar(document: Document): TurnBar {
   context.setAttribute("aria-live", "polite");
   const previous = arrowButton(document, "previous-turn", "Previous", "‹");
   const next = arrowButton(document, "next-turn", "Next", "›");
-  const latest = actionButton(document, "jump-to-latest", "Latest", "quiet");
+  const latest = arrowButton(document, "jump-to-latest", "Latest", "»");
   const history = actionButton(document, "open-complete-history", "History", "quiet");
   history.dataset.history = "";
-  navigation.append(previous, context, next, latest, history);
+  const reading = arrowButton(document, "toggle-reading-panel", "Reading", "Aa");
+  reading.setAttribute("aria-expanded", "false");
+  navigation.append(previous, context, next, latest, history, reading);
   element.append(title, navigation);
 
   return {
@@ -56,6 +59,7 @@ export function mountTurnBar(document: Document): TurnBar {
       next.disabled = turnNumber >= latestTurnNumber;
       latest.disabled = turnNumber >= latestTurnNumber;
       history.disabled = latestTurnNumber < 1;
+      reading.setAttribute("aria-expanded", String(state.readingPanelOpen));
     },
     inset() {
       // On a phone the title scrolls away and only the buttons stay.

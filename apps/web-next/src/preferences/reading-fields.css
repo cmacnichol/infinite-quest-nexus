@@ -1,0 +1,57 @@
+/* The reading settings, in the user profile and in the panel of the Story page. */
+.reading-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: start;
+  gap: 0.75rem 2rem;
+}
+
+.page-color-sample,
+.font-sample {
+  display: inline-grid;
+  flex: none;
+  width: 1.9rem;
+  height: 1.9rem;
+  place-items: center;
+}
+
+.page-color-sample {
+  border: 1px solid var(--rule-strong);
+  color: var(--text-primary);
+  background: var(--surface-page);
+  font: 400 0.85rem / 1 Georgia, serif;
+}
+
+.font-sample { font-size: 1.25rem; line-height: 1; }
+
+.reading-sample {
+  grid-column: 1 / -1;
+  max-height: 12rem;
+  overflow: hidden;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--rule);
+  color: var(--text-primary);
+  background: var(--surface-page);
+  font-family: var(--story-font-family);
+  font-size: var(--story-font-size);
+  line-height: var(--story-line-height);
+}
+
+.reading-sample > p { margin: 0; }
+.reading-sample > p + p { margin-block-start: var(--story-paragraph-spacing); }
+
+.reading-fields-foot {
+  display: flex;
+  align-self: end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.reading-fields-foot > p { margin: 0; color: var(--text-secondary); }
+.reading-fields-foot > p[data-state="failed"] { color: var(--status-error); }
+
+/* A phone is narrower than the narrowest column, and shows its pictures between the text. */
+@media (max-width: 600px) {
+  .reading-fields > :is([data-reading-field="width"], [data-reading-field="picture-size"]) { display: none; }
+}

@@ -5,7 +5,6 @@ import {
   type UserProfileUpdate
 } from "@infinite-quest/contracts";
 import { createButton, createCheckbox, createField, createSelect } from "../ui/controls.js";
-import { mountReaderPreferenceFields } from "./reader-preference-fields.js";
 
 export interface ProfilePort {
   load(signal?: AbortSignal): Promise<UserProfile>;
@@ -46,8 +45,7 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
   const turnStyle = createSelect(document, PLAY_MODE_DEFAULT_FIELD_LABEL,
     playModeOptions({ current: null, activeTurnNumber: 0, includeActionOnly: true }).map(({ value, label }) => ({ value, label })), "");
   turnStyle.dataset.profile = "turn-control-style";
-  const reader = mountReaderPreferenceFields(document);
-  fields.append(displayName, autoSubmit, continuousReading, turnStyle, reader.element);
+  fields.append(displayName, autoSubmit, continuousReading, turnStyle);
 
   const status = document.createElement("p");
   status.dataset.profileStatus = "";
@@ -70,7 +68,6 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
   const setFieldsDisabled = (disabled: boolean): void => {
     fields.disabled = disabled;
     for (const control of [displayName, autoSubmit, continuousReading, turnStyle]) control.disabled = disabled;
-    reader.setDisabled(disabled);
   };
 
   const setStatus = (next: string, state: "idle" | "saving" | "error", canRetry = false): void => {
@@ -81,7 +78,6 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
   };
 
   const applyProfile = (profile: UserProfile): void => {
-    reader.set(profile.settings.readerPreferences);
     displayName.value = profile.displayName;
     autoSubmit.checked = profile.settings.autoSubmitTurnChoices;
     continuousReading.checked = profile.settings.continuousReading;
@@ -100,8 +96,7 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
       settings: {
         autoSubmitTurnChoices: autoSubmit.checked,
         continuousReading: continuousReading.checked,
-        defaultTurnControlStyle: turnStyle.value,
-        readerPreferences: reader.get()
+        defaultTurnControlStyle: turnStyle.value
       }
     });
     if (!parsed.success) {
@@ -177,7 +172,6 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
   autoSubmit.addEventListener("change", saveCurrent);
   continuousReading.addEventListener("change", saveCurrent);
   turnStyle.addEventListener("change", saveCurrent);
-  reader.element.addEventListener("change", saveCurrent);
   retry.addEventListener("click", () => {
     if (failedSave && failedSave.revision === editRevision) {
       queueSave(failedSave.update, failedSave.revision);
