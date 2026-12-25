@@ -3965,6 +3965,21 @@ describe("profile reading appearance", () => {
   });
 });
 
+it("keeps values between its own choices, and settings it does not know, when the profile is saved", async () => {
+  const updateProfile = vi.fn().mockRejectedValue(new Error("offline"));
+  const readerPreferences = {
+    areaWidth: "standard", widthCh: 41, fontFamily: "serif", paragraphSpacingEm: 0.25, fontSizePx: 23, lineHeight: 2.1, theme: "black", pictureWidthPercent: 44
+  };
+  try {
+    const { document, window } = await bootLegacyStory({ profileOwner: profileOwnerId, turns: makeTurns(1, 2), readerPreferences, updateProfile });
+    expect(document.getElementById("storyContainer")!.dataset.readerTheme).toBe("black");
+    document.getElementById("btnOpenUserProfile")!.dispatchEvent(new window.Event("click"));
+    document.getElementById("btnSaveUserProfile")!.dispatchEvent(new window.Event("click"));
+    await vi.waitFor(() => expect(updateProfile).toHaveBeenCalledOnce());
+    expect(updateProfile.mock.calls[0]![0].settings.readerPreferences).toEqual(readerPreferences);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("restores saved reading appearance as soon as the story loads", async () => {
   try {
     const { document } = await bootLegacyStory({ turns: makeTurns(1, 2), readerPreferences: {

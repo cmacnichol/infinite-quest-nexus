@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chooseOption } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 import { tabTo } from "./helpers/keyboard.js";
 import { installStoryReader, sceneText, type StoryReaderOptions } from "./helpers/story-reader-fixture.js";
@@ -86,16 +85,108 @@ test.describe("the page", () => {
     await page.getByRole("button", { name: "Profile", exact: true }).click();
     await page.getByRole("menuitem", { name: "User Profile", exact: true }).click();
     const profile = page.getByRole("dialog", { name: "User Profile", exact: true });
-    await profile.getByText("Reading appearance", { exact: true }).click();
     const saved = page.waitForResponse((response) => response.url().endsWith("/users/me/profile"));
-    await chooseOption(profile.locator("[data-reader-preference='theme']"), "dark");
+    await profile.getByRole("radio", { name: "Same as the app", exact: true }).click();
     await saved;
     await expect.poll(colors).not.toBe(sepia);
     await expect(context(page)).toHaveText("Turn 12 of 12");
   });
 
-  for (const theme of ["light", "sepia"] as const) test(`gives every text of a ${theme} reader enough contrast on a dark page`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: "dark" });
+  test("moves the text while a slider in the Reading panel moves, and saves where it stops", async ({ page }, info) => {
+    const story = await open(page, { pictures: [12] });
+    const saves = () => story.writes.filter(({ path }) => path.endsWith("/users/me/profile")).map(({ body }) => body);
+    const text = page.locator(".story-narration").first();
+    const textWidth = async () => (await text.boundingBox())!.width;
+    const before = await textWidth();
+    await go(page, "Reading");
+    const panel = page.getByRole("region", { name: "Reading appearance", exact: true });
+    await expect(panel.getByRole("button", { name: "Close Reading appearance", exact: true })).toBeFocused();
+    expect(await textWidth()).toBeCloseTo(before, 0);
+
+    const width = panel.getByRole("slider", { name: "Column width", exact: true });
+    await expect(width).toHaveAttribute("aria-valuetext", "about 105 letters per line");
+    const thumb = (await width.boundingBox())!;
+    await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(thumb.x - 60, thumb.y + thumb.height / 2, { steps: 5 });
+    // The button is still held, so nothing has been saved, but the story shows it.
+    await expect.poll(textWidth).toBeLessThan(before - 80);
+    await page.mouse.up();
+    await expect(panel.getByRole("status")).toHaveText("Saved.");
+    const narrow = saves().at(-1) as { settings: { readerPreferences: { widthCh: number } } };
+    expect(narrow.settings.readerPreferences.widthCh).toBeLessThan(72);
+    expect(Object.keys(narrow.settings)).toEqual(["readerPreferences"]);
+
+    const saved = saves().length;
+    await panel.getByRole("slider", { name: "Text size", exact: true }).focus();
+    for (let press = 0; press < 4; press += 1) await page.keyboard.press("ArrowRight");
+    await expect(text).toHaveCSS("font-size", "22px");
+    await expect.poll(() => saves().length).toBe(saved + 1);
+    await panel.getByRole("radio", { name: "Black", exact: true }).click();
+    await expect(page.locator(".story-reader")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    await captureEvidence(page, { path: info.outputPath("reading-panel.png") });
+
+    // The story can still be used.
+    await draft(page).fill("Row on.");
+    await expect(panel).toBeVisible();
+    await panel.getByRole("button", { name: "Back to standard", exact: true }).click();
+    await expect(text).toHaveCSS("font-size", "18px");
+    expect(await textWidth()).toBeCloseTo(before, 0);
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(bar(page).getByRole("button", { name: "Reading", exact: true })).toBeFocused();
+  });
+
+  test("keeps the whole text beside the Reading panel in a wide window", async ({ page }) => {
+    await open(page, { size: { width: 1920, height: 1000 }, settings: { readerPreferences: { areaWidth: "full", widthCh: "full" } } });
+    const text = page.locator(".story-narration").first();
+    const wide = (await text.boundingBox())!.width;
+    await go(page, "Reading");
+    const panel = (await page.getByRole("region", { name: "Reading appearance", exact: true }).boundingBox())!, beside = (await text.boundingBox())!;
+    expect(beside.x + beside.width).toBeLessThanOrEqual(panel.x);
+    await page.keyboard.press("Escape");
+    expect((await text.boundingBox())!.width).toBeCloseTo(wide, 0);
+  });
+
+  test("gives a finger room on the sliders of the Reading panel on a phone, and leaves out the width", async ({ page }, info) => {
+    await open(page, { size: phone });
+    await go(page, "Reading");
+    const panel = page.getByRole("region", { name: "Reading appearance", exact: true });
+    await expect(panel.getByRole("slider", { name: "Text size", exact: true })).toBeVisible();
+    await expect(panel.locator("[data-reading-field=width]")).toBeHidden();
+    // The part of a slider that can be pressed is inside the control.
+    for (const slider of await panel.locator("wa-slider:visible").all()) {
+      expect(await slider.evaluate((element) => element.shadowRoot!.querySelector("[part~=slider]")!.getBoundingClientRect().height)).toBeGreaterThanOrEqual(43.5);
+    }
+    // The story can be read above the panel.
+    expect((await panel.boundingBox())!.y).toBeGreaterThan(phone.height * 0.45);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    await captureEvidence(page, { path: info.outputPath("reading-panel-phone.png") });
+    // No part of the turn bar covers another one or leaves the bar, also on a narrow phone in a long story.
+    await page.setViewportSize({ width: 360, height: 740 });
+    for (const turn of ["Turn 12 of 12", "Turn 1128 of 1204"]) {
+      const { row, parts } = await bar(page).evaluate((element, text) => {
+        element.querySelector("[data-story-context]")!.textContent = text;
+        const box = (part: Element | Range) => { const { left, right, top, bottom } = part.getBoundingClientRect(); return { left, right, top, bottom }; };
+        return { row: box(element), parts: [...element.children].map((part) => {
+          const range = document.createRange();
+          range.selectNodeContents(part);
+          return box(part.localName === "p" ? range : part);
+        }) };
+      }, turn);
+      expect(row.bottom - row.top, turn).toBeLessThan(52);
+      parts.forEach((part, index) => {
+        expect(part.left, turn).toBeGreaterThanOrEqual((parts[index - 1]?.right ?? row.left) - 0.5);
+        expect(part.right, turn).toBeLessThanOrEqual(row.right + 0.5);
+        expect(part.top, turn).toBeGreaterThanOrEqual(row.top - 0.5);
+        expect(part.bottom, turn).toBeLessThanOrEqual(row.bottom + 0.5);
+      });
+    }
+    await captureEvidence(page, { path: info.outputPath("turn-bar-narrow.png") });
+  });
+
+  for (const theme of ["light", "sepia", "black"] as const) test(`gives every text of a ${theme} reader enough contrast on a ${theme === "black" ? "light" : "dark"} page`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme === "black" ? "light" : "dark" });
     await open(page, { settings: { readerPreferences: { theme } } });
     await draft(page).fill("A draft with words.");
     await page.mouse.move(2, 2);

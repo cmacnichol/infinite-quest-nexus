@@ -72,7 +72,7 @@ describe("user profile and settings contracts", () => {
     const settings = userSettingsSchema.parse({});
     expect(settings.autoSubmitTurnChoices).toBe(true);
     expect(settings.continuousReading).toBe(false);
-    expect(settings.readerPreferences).toEqual({ widthCh: 72, fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard" });
+    expect(settings.readerPreferences).toEqual({ widthCh: 72, fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard", pictureWidthPercent: 32 });
   });
 
   it("normalizes malformed historical reader preferences field by field without dropping other settings", () => {
@@ -80,7 +80,7 @@ describe("user profile and settings contracts", () => {
       readerPreferences: { widthCh: 60, fontSizePx: 999, lineHeight: 0.4, theme: "neon" },
       customFlag: 123
     });
-    expect(settings.readerPreferences).toEqual({ widthCh: 60, fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard" });
+    expect(settings.readerPreferences).toEqual({ widthCh: 60, fontSizePx: 18, lineHeight: 1.7, theme: "dark", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard", pictureWidthPercent: 32 });
     expect(settings).toMatchObject({ customFlag: 123 });
   });
 
@@ -116,7 +116,7 @@ describe("user profile and settings contracts", () => {
 
   it("rejects explicitly invalid reader preferences in a profile update", () => {
     expect(() => userProfileUpdateSchema.parse({
-      settings: { readerPreferences: { widthCh: 61, fontSizePx: 18, lineHeight: 1.7, theme: "dark" } }
+      settings: { readerPreferences: { widthCh: 121, fontSizePx: 18, lineHeight: 1.7, theme: "dark" } }
     })).toThrow();
   });
 
@@ -125,17 +125,20 @@ describe("user profile and settings contracts", () => {
       settings: { readerPreferences: { widthCh: 84, fontSizePx: 20, lineHeight: 1.9, theme: "sepia" } }
     });
     expect(update.settings?.readerPreferences).toEqual({
-      widthCh: 84, fontSizePx: 20, lineHeight: 1.9, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard"
+      widthCh: 84, fontSizePx: 20, lineHeight: 1.9, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard", pictureWidthPercent: 32
     });
   });
 
   it.each([0.5, 1, 1.5])("accepts full width and serif with paragraph spacing %s", (paragraphSpacingEm) => {
-    const readerPreferences = { widthCh: "full", fontSizePx: 18, lineHeight: 1.7, theme: "light", fontFamily: "serif", paragraphSpacingEm, areaWidth: "standard" };
+    const readerPreferences = { widthCh: "full", fontSizePx: 18, lineHeight: 1.7, theme: "light", fontFamily: "serif", paragraphSpacingEm, areaWidth: "standard", pictureWidthPercent: 32 };
     const update = userProfileUpdateSchema.parse({ settings: { readerPreferences } });
     expect(update.settings?.readerPreferences).toEqual(readerPreferences);
   });
 
-  it.each([{ fontFamily: "script" }, { paragraphSpacingEm: 4 }, { widthCh: "100%" }, { areaWidth: "100%" }])("rejects invalid new preference values %o", (invalid) => {
+  it.each([
+    { fontFamily: "script" }, { theme: "neon" }, { paragraphSpacingEm: 4 }, { paragraphSpacingEm: -0.5 }, { widthCh: "100%" }, { widthCh: 19 }, { widthCh: 72.5 },
+    { areaWidth: "100%" }, { fontSizePx: 13 }, { fontSizePx: 29 }, { lineHeight: 1.1 }, { lineHeight: 2.3 }, { pictureWidthPercent: 51 }
+  ])("rejects invalid new preference values %o", (invalid) => {
     expect(() => userProfileUpdateSchema.parse({
       settings: { readerPreferences: { widthCh: 72, fontSizePx: 18, lineHeight: 1.7, theme: "dark", ...invalid } }
     })).toThrow();
@@ -148,9 +151,15 @@ describe("user profile and settings contracts", () => {
     expect(update.settings?.readerPreferences).toMatchObject({ areaWidth, widthCh: 60 });
   });
 
-  it("leaves omitted reader preferences absent from a partial settings update", () => {
-    const update = userProfileUpdateSchema.parse({ settings: { continuousReading: true } });
-    expect(Object.hasOwn(update.settings ?? {}, "readerPreferences")).toBe(false);
+  it.each([
+    { widthCh: 28, fontSizePx: 14, lineHeight: 1.2, theme: "black", fontFamily: "serif", paragraphSpacingEm: 0, areaWidth: "standard", pictureWidthPercent: 20 },
+    { widthCh: 103, fontSizePx: 28, lineHeight: 2.2, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 2, areaWidth: "full", pictureWidthPercent: 50 }
+  ])("accepts the ends of the sliders %o", (readerPreferences) => {
+    expect(userProfileUpdateSchema.parse({ settings: { readerPreferences } }).settings?.readerPreferences).toEqual(readerPreferences);
+  });
+
+  it("leaves a setting that a partial update omits absent, so its saved value stays", () => {
+    expect(userProfileUpdateSchema.parse({ settings: { continuousReading: true } }).settings).toEqual({ continuousReading: true });
   });
 });
 
@@ -249,7 +258,7 @@ describe("user service and API endpoints", () => {
     });
     expect(legacySettingsPatch.statusCode).toBe(200);
     expect(Object.hasOwn(lastSettingsPatch ?? {}, "readerPreferences")).toBe(false);
-    expect(JSON.parse(legacySettingsPatch.payload).user.settings.readerPreferences).toEqual({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard" });
+    expect(JSON.parse(legacySettingsPatch.payload).user.settings.readerPreferences).toEqual({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard", pictureWidthPercent: 32 });
     expect(JSON.parse(legacySettingsPatch.payload).user.settings.extensionSetting).toEqual({ retained: true });
     expect(JSON.parse(legacySettingsPatch.payload).user.settings.defaultTurnControlStyle).toBe("flexible_scene");
 
@@ -259,12 +268,12 @@ describe("user service and API endpoints", () => {
       payload: { displayName: "Reader With New Name" }
     });
     expect(displayNamePatch.statusCode).toBe(200);
-    expect(JSON.parse(displayNamePatch.payload).user.settings.readerPreferences).toEqual({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard" });
+    expect(JSON.parse(displayNamePatch.payload).user.settings.readerPreferences).toEqual({ widthCh: 84, fontSizePx: 22, lineHeight: 1.9, theme: "sepia", fontFamily: "sans", paragraphSpacingEm: 1, areaWidth: "standard", pictureWidthPercent: 32 });
     expect(JSON.parse(displayNamePatch.payload).user.settings.extensionSetting).toEqual({ retained: true });
     expect(JSON.parse(displayNamePatch.payload).user.settings.defaultTurnControlStyle).toBe("flexible_scene");
 
     const readerPreferences = {
-      widthCh: "full", fontSizePx: 20, lineHeight: 1.9, theme: "light", fontFamily: "serif", paragraphSpacingEm: 1.5, areaWidth: "full"
+      widthCh: "full", fontSizePx: 20, lineHeight: 1.9, theme: "light", fontFamily: "serif", paragraphSpacingEm: 1.5, areaWidth: "full", pictureWidthPercent: 40
     };
     const readerPatch = await app.inject({
       method: "PATCH",
@@ -273,7 +282,8 @@ describe("user service and API endpoints", () => {
     });
     expect(readerPatch.statusCode).toBe(200);
     expect(JSON.parse(readerPatch.payload).user.settings.readerPreferences).toEqual(readerPreferences);
-    expect(lastSettingsPatch).toMatchObject({ readerPreferences });
+    expect(lastSettingsPatch).toEqual({ readerPreferences });
+    expect(JSON.parse(readerPatch.payload).user.settings).toMatchObject({ autoSubmitTurnChoices: false, defaultTurnControlStyle: "flexible_scene" });
     const reloadedProfile = await app.inject({ method: "GET", url: "/api/v1/users/me" });
     expect(reloadedProfile.statusCode).toBe(200);
     expect(JSON.parse(reloadedProfile.payload).user.settings.readerPreferences).toEqual(readerPreferences);

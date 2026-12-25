@@ -44,6 +44,8 @@ export async function updateUserProfile(request: UserProfileUpdate, signal?: Abo
   const payload = userProfileUpdateSchema.parse(request);
   return profileRequest("/api/v1/users/me/profile", {
     method: "PATCH",
+    // A change that was made right before the page is left still arrives.
+    keepalive: true,
     ...(signal ? {signal} : {}),
     body: JSON.stringify(payload)
   });

@@ -57,7 +57,35 @@
   --dialog-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
-/* Only the Story reader has this one. */
+/* Only the Story reader has these two. */
+[data-reader-theme="black"] {
+  color-scheme: dark;
+  --surface-page: #000000;
+  --surface-paper: rgba(0, 0, 0, 0.92);
+  --surface-entry: #0b0e12;
+  --surface-entry-hover: #141a21;
+  --surface-muted: #1b232c;
+  --surface-inverse: #000000;
+  --surface-atmosphere: #0d1424;
+  --text-primary: #c5ccd4;
+  --text-secondary: #98a3af;
+  --text-inverse: #c5ccd4;
+  --text-on-accent: #101418;
+  --rule: #2a3440;
+  --rule-strong: #53616f;
+  --rule-grid: color-mix(in srgb, var(--rule-strong) 68%, transparent);
+  --accent: #8eabff;
+  --accent-hover: #b5c7ff;
+  --accent-soft: #1d2c4d;
+  --accent-grid: color-mix(in srgb, var(--accent) 16%, transparent);
+  --status-error: #ff9da7;
+  --status-error-soft: #3d1f25;
+  --focus-shadow: rgba(142, 171, 255, 0.24);
+  --artwork-fallback: #141a21;
+  --artwork-overlay: rgba(0, 0, 0, 0.3);
+  --dialog-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
 [data-reader-theme="sepia"] {
   --surface-page: #f4ecd8;
   --surface-paper: rgba(244, 236, 216, 0.92);

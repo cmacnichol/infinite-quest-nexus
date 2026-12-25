@@ -5,7 +5,6 @@ import { mountStoryReader } from "../../apps/web-next/src/story/reader/reader.js
 import { mountComposer } from "../../apps/web-next/src/story/ui/composer.js";
 import { applyTheme } from "../../apps/web-next/src/theme.js";
 import { createButton } from "../../apps/web-next/src/ui/controls.js";
-import type { StoryWidth } from "../../packages/client-web/src/index.js";
 import { DEFAULT_READER_PREFERENCES, type IllustrationConfigResponse, type ReaderPreferences } from "../../packages/contracts/src/index.js";
 import { storyPassage, storyTurn } from "../helpers/story-turns.js";
 import "./catalogue.css";
@@ -13,7 +12,6 @@ import "./catalogue.css";
 interface CataloguePanel {
   readonly id: string;
   readonly label: string;
-  readonly width: StoryWidth;
   readonly pictures?: boolean;
   readonly preferences?: Partial<ReaderPreferences>;
   readonly draft?: string;
@@ -23,10 +21,10 @@ interface CataloguePanel {
 }
 
 const panels: readonly CataloguePanel[] = [
-  { id: "automatic", label: "Profile width, with a picture", width: "auto", pictures: true, style: "flexible_action" },
-  { id: "comfortable", label: "Comfortable, with a draft", width: "comfortable", draft: "A tall draft\nthat shows how the field grows.", style: "flexible_action" },
-  { id: "wide", label: "Wide, sepia", width: "wide", preferences: { theme: "sepia", fontFamily: "serif" }, style: "flexible_scene" },
-  { id: "full", label: "Full width, a turn being written", width: "full", style: "action_only", writing: true }
+  { id: "automatic", label: "Standard, with a picture", pictures: true, style: "flexible_action" },
+  { id: "comfortable", label: "Narrow, with a draft", preferences: { widthCh: 48 }, draft: "A tall draft\nthat shows how the field grows.", style: "flexible_action" },
+  { id: "wide", label: "Wide, sepia", preferences: { widthCh: 100, theme: "sepia", fontFamily: "serif" }, style: "flexible_scene" },
+  { id: "full", label: "Full width, black, a turn being written", preferences: { widthCh: "full", theme: "black" }, style: "action_only", writing: true }
 ];
 
 const passages = [
@@ -50,7 +48,7 @@ function mountPanel(host: HTMLElement, panel: CataloguePanel): { dispose(): void
 
   const reader = mountStoryReader(host, { picture: ignore, pictures: ignore }, ignore);
   reader.update({
-    bar: { title: "Fixture Story", turnNumber: 1, latestTurnNumber: 1, openingTurnNumber: null }, opening: null, group: null, notice: null, earlierThan: null,
+    bar: { title: "Fixture Story", turnNumber: 1, latestTurnNumber: 1, openingTurnNumber: null, readingPanelOpen: false }, opening: null, group: null, notice: null, earlierThan: null,
     scenes: [{
       turn, latest: true, titled: false, locked: panel.writing === true, rewriting: false, picturesVisible: true,
       illustrations: {
@@ -63,7 +61,7 @@ function mountPanel(host: HTMLElement, panel: CataloguePanel): { dispose(): void
     recovery: { generation, decisionInFlight: false, decisionError: null },
     composerVisible: generation === null
   });
-  applyReadingSettings(host, panel.width, { ...DEFAULT_READER_PREFERENCES, ...panel.preferences }, segments.length > 0);
+  applyReadingSettings(host, { ...DEFAULT_READER_PREFERENCES, ...panel.preferences });
 
   const composer = mountComposer(document, {
     draft: ignore, clearDraft: ignore, mode: ignore, choose: ignore, length: ignore, continueStory: ignore, retryTurn: ignore, resolveDraft: ignore

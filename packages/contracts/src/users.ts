@@ -12,13 +12,29 @@ export function normalizeHistoricalDefaultTurnControlStyle(
   return style === "flexible_scene" ? "flexible_scene" : style === "action_only" ? "action_only" : "flexible_action";
 }
 
+/** How far each reading setting may go. The interfaces choose the steps in between. */
+export const READER_PREFERENCE_LIMITS = Object.freeze({
+  widthCh: { min: 20, max: 120 },
+  fontSizePx: { min: 14, max: 28 },
+  lineHeight: { min: 1.2, max: 2.2 },
+  paragraphSpacingEm: { min: 0, max: 2 },
+  pictureWidthPercent: { min: 20, max: 50 }
+} as const);
+
+const within = ({ min, max }: Readonly<{ min: number; max: number }>) => z.number().min(min).max(max);
+
+/** Nexus only. In Web-Next the page is as wide as its text and pictures. */
 export const readerAreaWidthSchema = z.enum(["standard", "wide", "full"]);
-export const readerWidthChSchema = z.union([z.literal(60), z.literal(72), z.literal(84), z.literal("full")]);
-export const readerFontSizePxSchema = z.union([z.literal(16), z.literal(18), z.literal(20), z.literal(22)]);
-export const readerLineHeightSchema = z.union([z.literal(1.5), z.literal(1.7), z.literal(1.9)]);
+/** One ch is the width of a "0", which is wider than most letters. */
+export const readerWidthChSchema = z.union([within(READER_PREFERENCE_LIMITS.widthCh).int(), z.literal("full")]);
+export const readerFontSizePxSchema = within(READER_PREFERENCE_LIMITS.fontSizePx).int();
+export const readerLineHeightSchema = within(READER_PREFERENCE_LIMITS.lineHeight);
 export const readerFontFamilySchema = z.enum(["sans", "serif"]);
-export const readerParagraphSpacingEmSchema = z.union([z.literal(0.5), z.literal(1), z.literal(1.5)]);
-export const readerThemeSchema = z.enum(["dark", "light", "sepia"]);
+export const readerParagraphSpacingEmSchema = within(READER_PREFERENCE_LIMITS.paragraphSpacingEm);
+/** The part of the page that pictures beside the text take. */
+export const readerPictureWidthPercentSchema = within(READER_PREFERENCE_LIMITS.pictureWidthPercent).int();
+/** "dark" is the default. Web-Next takes it for the colors of the app. */
+export const readerThemeSchema = z.enum(["dark", "light", "sepia", "black"]);
 
 export const readerPreferencesSchema = z.object({
   widthCh: readerWidthChSchema,
@@ -27,7 +43,8 @@ export const readerPreferencesSchema = z.object({
   lineHeight: readerLineHeightSchema,
   theme: readerThemeSchema,
   fontFamily: readerFontFamilySchema.default("sans"),
-  paragraphSpacingEm: readerParagraphSpacingEmSchema.default(1)
+  paragraphSpacingEm: readerParagraphSpacingEmSchema.default(1),
+  pictureWidthPercent: readerPictureWidthPercentSchema.default(32)
 }).strict();
 
 export type ReaderPreferences = z.infer<typeof readerPreferencesSchema>;
@@ -39,7 +56,8 @@ export const DEFAULT_READER_PREFERENCES: Readonly<ReaderPreferences> = Object.fr
   lineHeight: 1.7,
   theme: "dark",
   fontFamily: "sans",
-  paragraphSpacingEm: 1
+  paragraphSpacingEm: 1,
+  pictureWidthPercent: 32
 });
 
 export function normalizeHistoricalReaderPreferences(value: unknown): ReaderPreferences {
@@ -53,7 +71,8 @@ export function normalizeHistoricalReaderPreferences(value: unknown): ReaderPref
     lineHeight: readerLineHeightSchema.catch(DEFAULT_READER_PREFERENCES.lineHeight).parse(preferences.lineHeight),
     theme: readerThemeSchema.catch(DEFAULT_READER_PREFERENCES.theme).parse(preferences.theme),
     fontFamily: readerFontFamilySchema.catch(DEFAULT_READER_PREFERENCES.fontFamily).parse(preferences.fontFamily),
-    paragraphSpacingEm: readerParagraphSpacingEmSchema.catch(DEFAULT_READER_PREFERENCES.paragraphSpacingEm).parse(preferences.paragraphSpacingEm)
+    paragraphSpacingEm: readerParagraphSpacingEmSchema.catch(DEFAULT_READER_PREFERENCES.paragraphSpacingEm).parse(preferences.paragraphSpacingEm),
+    pictureWidthPercent: readerPictureWidthPercentSchema.catch(DEFAULT_READER_PREFERENCES.pictureWidthPercent).parse(preferences.pictureWidthPercent)
   };
 }
 
@@ -87,9 +106,13 @@ export const userProfileSchema = z.object({
   })
 });
 
-const userSettingsUpdateSchema = userSettingsSchema.extend({
+/** A setting that the request leaves out keeps its saved value, so it gets no default here. */
+const userSettingsUpdateSchema = z.object({
+  autoSubmitTurnChoices: z.boolean().optional(),
+  continuousReading: z.boolean().optional(),
+  defaultTurnControlStyle: campaignTurnControlStyleSchema.optional(),
   readerPreferences: readerPreferencesSchema.optional()
-});
+}).passthrough();
 
 export const userProfileUpdateSchema = z.object({
   displayName: z.string().trim().min(1).max(120).optional(),

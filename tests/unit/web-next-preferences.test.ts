@@ -1,7 +1,8 @@
 import { parseHTML } from "linkedom";
 import { expect, it, vi } from "vitest";
 import { createThemeController } from "../../apps/web-next/src/theme.js";
-import { createDisplayPreferences } from "../../apps/web-next/src/preferences/display-preferences.js";
+import { createDisplayPreferences, type DisplayPreferencesStore } from "../../apps/web-next/src/preferences/display-preferences.js";
+import { createReadingSettings } from "../../apps/web-next/src/preferences/reading-settings.js";
 import { mountProfileEditor } from "../../apps/web-next/src/preferences/profile-editor.js";
 import { mountPreferencesDialog } from "../../apps/web-next/src/preferences/preferences-dialog.js";
 
@@ -15,6 +16,9 @@ const PROFILE = {
     defaultTurnControlStyle: "flexible_action" as const
   }
 };
+
+const readingSettings = (display: DisplayPreferencesStore, save = vi.fn().mockResolvedValue(undefined)) =>
+  createReadingSettings({ display, load: vi.fn().mockResolvedValue(undefined), save });
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => undefined;
@@ -212,25 +216,30 @@ it("preserves a pending draft through reopen when its save later fails", async (
   editor.dispose();
 });
 
-it("persists Story width locally without patching a user profile", () => {
+it("saves the reading settings on their own, without what else is in the dialog", async () => {
   const { document, window } = parseHTML("<body></body>");
   const display = createDisplayPreferences(null);
-  const save = vi.fn();
+  const save = vi.fn(), saveReading = vi.fn().mockResolvedValue(undefined);
+  const reading = readingSettings(display, saveReading);
+  reading.accept(undefined);
   const theme = createThemeController({ root: document.documentElement, storage: null, mediaQuery: null });
   const panel = mountPreferencesDialog(document.body, {
     theme,
     display,
+    reading,
     campaignId: null,
     profile: { load: vi.fn(), save }
   });
-  const control = document.querySelector<HTMLElement & { value: string }>("[data-preference=story-width]")!;
-  control.value = "full";
-  control.dispatchEvent(new window.Event("change", { bubbles: true }));
+  const slider = document.querySelector<HTMLElement & { value: number }>("[data-reading-field=text-size] wa-slider")!;
+  slider.value = 24;
+  slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+  reading.flush();
 
-  expect(display.get().storyWidth).toBe("full");
+  expect(saveReading).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fontSizePx: 24 }));
   expect(save).not.toHaveBeenCalled();
 
   panel.dispose();
+  reading.dispose();
   theme.dispose();
   display.dispose();
 });
@@ -245,14 +254,15 @@ it("keeps device display changes usable when browser storage is denied", () => {
   const panel = mountPreferencesDialog(document.body, {
     theme,
     display,
-    campaignId: null,
+    reading: readingSettings(display),
+    campaignId: "campaign",
     profile: { load: vi.fn().mockResolvedValue(PROFILE), save: vi.fn() }
   });
-  const control = document.querySelector<HTMLElement & { value: string }>("[data-preference=story-width]")!;
-  control.value = "comfortable";
+  const control = document.querySelector<HTMLElement & { checked: boolean }>("[data-preference=campaign-artwork]")!;
+  control.checked = false;
   control.dispatchEvent(new window.Event("change", { bubbles: true }));
 
-  expect(display.get().storyWidth).toBe("comfortable");
+  expect(display.get().artworkByCampaign).toEqual({ campaign: false });
   panel.dispose();
   theme.dispose();
   display.dispose();
@@ -267,6 +277,7 @@ it("allows an already open preferences dialog to be opened again safely", async 
   const panel = mountPreferencesDialog(document.body, {
     theme,
     display,
+    reading: readingSettings(display),
     campaignId: null,
     profile: { load, save: vi.fn() }
   });

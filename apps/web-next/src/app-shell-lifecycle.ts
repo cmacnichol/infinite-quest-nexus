@@ -3,6 +3,7 @@ import type { ProfilePort } from "./preferences/profile-editor";
 import { initializeAppTheme, renderAppShell, type AppNavigation, type AppShellOptions } from "./app-shell";
 import { createDisplayPreferences, DISPLAY_PREFERENCES_STORAGE_KEY, type DisplayPreferencesStore } from "./preferences/display-preferences";
 import { createDeviceStorage } from "./preferences/device-storage";
+import { createReadingSettings, type ReadingSettings } from "./preferences/reading-settings";
 import { THEME_STORAGE_KEY, type ThemeController } from "./theme";
 import { loadUserProfile, updateUserProfile } from "./user-profile-api";
 import { mountShellMenus, type CampaignCommand } from "./app-shell-menus";
@@ -12,6 +13,7 @@ import "./app-shell.css";
 export interface MountedAppShell {
   readonly theme: ThemeController;
   readonly display: DisplayPreferencesStore;
+  readonly reading: ReadingSettings;
   setCampaignCommands(items: readonly CampaignCommand[], onSelect: (id: string) => void): void;
   setStoryContext(campaignId: string | null): void;
   /** Tells the page about the user's profile once it is read, and again after each change. */
@@ -57,6 +59,7 @@ export function mountAppShell(
       display.reload();
     }
     currentProfile = user;
+    reading.accept(user.settings.readerPreferences);
     for (const listener of [...profileListeners]) listener(user);
     return user;
   };
@@ -64,6 +67,16 @@ export function mountAppShell(
     load: signal => loadUserProfile(signal).then(acceptProfile),
     save: (request, signal) => updateUserProfile(request, signal).then(acceptProfile)
   };
+  let otherUser = false;
+  const reading = createReadingSettings({
+    display,
+    load: () => profile.load(identity.signal),
+    // The last change is still sent when the page is left, so the request has no signal. It must not reach the profile of someone else.
+    save: async (readerPreferences) => {
+      if (otherUser) throw new DOMException("Profile session changed", "AbortError");
+      await profile.save({ settings: { readerPreferences } });
+    }
+  });
   let preferences: PreferencesDialog | null = null;
   let preferenceCampaignId: string | null = null;
   const openPreferences = (): void => {
@@ -72,6 +85,7 @@ export function mountAppShell(
       preferences = mountPreferencesDialog(root, {
         theme,
         display,
+        reading,
         profile,
         campaignId: preferenceCampaignId
       });
@@ -83,8 +97,9 @@ export function mountAppShell(
   let disposed = false;
   let storyCampaignId: string | null = null;
 
-  void profile.load(identity.signal).catch(() => undefined);
+  reading.load();
   const onIdentityChange = () => {
+    otherUser = true;
     identity.abort();
     storage.activate(null);
     theme.reload?.();
@@ -104,10 +119,12 @@ export function mountAppShell(
     if (event.key === storage.key(THEME_STORAGE_KEY)) theme.reload?.();
   };
   view?.addEventListener("storage", onStorage);
+  view?.addEventListener("pagehide", reading.flush);
 
   return {
     theme,
     display,
+    reading,
     setCampaignCommands(items, onSelect): void {
       if (disposed) return;
       menus.setCampaignCommands(items, onSelect);
@@ -135,9 +152,11 @@ export function mountAppShell(
       if (disposed) return;
       disposed = true;
       profileListeners.clear();
+      reading.dispose();
       identity.abort();
       view?.removeEventListener("app-identity-changed", onIdentityChange);
       view?.removeEventListener("storage", onStorage);
+      view?.removeEventListener("pagehide", reading.flush);
       preferences?.dispose();
       menus.dispose();
       theme.dispose();

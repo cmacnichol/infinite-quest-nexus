@@ -127,6 +127,7 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
     if (path === `${base}/sync-status`) return reply(syncStatus());
     if (path === "/api/v1/campaigns") return reply({ campaigns: [{ ...campaign, activeTurnNumber: latest() }] });
     if (path === "/api/v1/users/me/profile" && request.method() === "PATCH") {
+      writes.push({ method: "PATCH", path, body: request.postDataJSON() });
       session.user = { ...session.user, settings: { ...session.user.settings, ...request.postDataJSON().settings } };
       return reply({ user: session.user });
     }

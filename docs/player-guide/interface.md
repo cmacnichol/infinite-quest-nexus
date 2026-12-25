@@ -23,6 +23,26 @@ An accepted scene can contain:
 
 Private mechanics, trigger reasons, scratchpads, parser diagnostics, and model reasoning are not story narration.
 
+## Reading appearance
+
+Select **Reading** above the story, or **Aa** on a phone, to open the reading
+settings next to the story. The story changes while you move a slider, and you
+can go on reading and playing with the panel open. The same settings are in
+**Profile → User Profile**, with a sample text.
+
+| Setting | What it changes |
+| --- | --- |
+| **Column width** | About how many letters fit on a line, up to the full window. A phone always uses its whole width. |
+| **Text size** | 14 to 28 pixels. |
+| **Line spacing** | 1.2 to 2.2 times the text size. |
+| **Paragraph spacing** | None, up to twice the text size. |
+| **Picture size** | The part of the page for pictures beside the text. A phone shows pictures between the paragraphs instead. |
+| **Page color** | The colors of the app, or a light, sepia or black page. |
+| **Font** | With or without serifs. |
+
+Changes are saved in your profile a moment after you make them, so they also
+apply on your other devices. **Back to standard** resets all of these settings.
+
 ## Player controls
 
 - **← Previous turn** and **Next turn →** browse accepted scenes.
