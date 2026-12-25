@@ -8,7 +8,7 @@ corepack pnpm probe:structured-output -- --model deepseek/deepseek-v3.2-exp --ro
 
 `--route` is an explicit configured-candidate input. It must come from the resolved private preset settings selected for a later probe. Public endpoint order is not preset order. The example's `novita/fp8` route does not assert that `@preset/nexus-nsfw` currently selects Novita, and an offline plan is never capability evidence.
 
-The OpenRouter plan checks one character tracking policy per batch to keep the 21-call limit. The default `--cast-policy strict` checks cast discovery V1. Prepare a separate plan with `--cast-policy sentence_v2` for V2. Each execution needs its own authorization and spending ceiling. Keep only the distinct verified cast records when combining reports.
+The OpenRouter plan checks one character tracking policy per batch to keep the 21-call limit. The default `--cast-policy strict` checks cast discovery V1. Prepare a separate plan with `--cast-policy sentence_v2` for V2 and with `--cast-policy outfit_v3` for V3, which new tracking jobs use. Each execution needs its own authorization and spending ceiling. Keep only the distinct verified cast records when combining reports.
 
 When Story uses Legacy JSON, select only `cast_discovery` and set `OPENAI_SCHEMA_POLICY=legacy` for native OpenAI or `OPENAI_COMPATIBLE_SCHEMA_POLICY=legacy` for compatible servers. Tracking still requires a verified schema. This setting binds the evidence to the saved Story policy. Restore the previous variable before checking other operations.
 

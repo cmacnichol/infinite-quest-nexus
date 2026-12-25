@@ -813,3 +813,20 @@ Apply migration `0175_picture_prompt_keeps_its_route` before you upgrade the API
 **Rollback.** Leave the migration in place. An older version works with it. An older worker sends the plain JSON prompts that are queued, and it goes on with turns that already have some. New passages of a streamed turn use the passage itself again. Making pictures again can fail there as before.
 
 To remove the migration as well, stop the workers and run the down migration. It refuses while a turn that is not finished has prompts with another route than its own. Let the turn finish, or cancel it. The prompts of finished turns only lose the link to the job that wrote the turn. Nothing uses this link after a turn was accepted.
+
+## Tracked outfits rollout
+
+This release has no migration and no setting. Replace every API and worker node together.
+
+- **Do not release it before the age rule** of [issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477).
+- **Prompts change with the update.** Campaigns that never edited the instruction **Illustration refinement** use the new default for the next picture. An edited instruction keeps the older answer format.
+- **Requests get longer.** A tracking request has about 1,500 more characters. A picture request has up to 2,400 characters of the same turn, instead of the last passage only.
+- **Direct models need new evidence.** Until `cast-discovery-v3` and `illustration-prompt-refinement-v3` are in `TEXT_SCHEMA_VERIFICATION_FILE`, a model continues with the newest version that it has verified. Run the smoke command of the provider with `cast_discovery` and `illustration_prompt_refinement`. For direct OpenRouter models set `OPENROUTER_CAST_POLICY=outfit_v3`. Presets need nothing, and the server checks OpenAI and compatible models for tracking by itself.
+- **It is a rollback boundary for waiting jobs.** An older version leaves tracking jobs with `outfit_v3` waiting, and cannot run a queued picture prompt that was frozen with version 3. Finish or cancel both first:
+
+```sql
+SELECT count(*) FROM campaign_cast_discovery_jobs
+ WHERE execution_snapshot->'admission'->>'factPolicy' = 'outfit_v3' AND status NOT IN ('complete', 'failed', 'cancelled');
+```
+
+See [Clothes that tracking follows](campaign-cast.md#clothes-that-tracking-follows).

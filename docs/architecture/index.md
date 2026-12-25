@@ -72,6 +72,7 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0060: An Auxiliary model does supporting work](./0060-auxiliary-model.md)
 - [ADR 0061: A compatible profile can name its server](./0061-named-compatible-server.md)
 - [ADR 0062: Reported context limits keep their meaning](./0062-reported-context-limits.md)
+- [ADR 0063: Tracking records whole outfits, and a picture decides clothes per person](./0063-tracked-outfits.md)
 
 ADR 0014 supersedes only the backward-compatibility portions of ADR 0013 that allowed legacy top-level character guidance to remain authoritative. It does not supersede structured rosters or campaign character snapshots.
 

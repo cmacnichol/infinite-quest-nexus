@@ -519,11 +519,31 @@ SELECT id, campaign_id, world_id, target_type, status
 
 See [the deployment notes](deployment.md#character-tracking-r2-to-r4-readers).
 
+## Clothes that tracking follows
+
+New discovery jobs freeze the fact policy `outfit_v3` and the response schema `cast-discovery-v3`. The model reports what came and went, and Nexus builds the outfit ([ADR 0063](../architecture/0063-tracked-outfits.md)). It adds no migration and no setting.
+
+- **A direct model needs a verified `cast-discovery-v3`.** With only `cast-discovery-v2` its new jobs use `sentence_v2`, and with only `cast-discovery-v1` the `strict` policy. Tracking continues and finds almost no clothing. Models that the server checks by itself are checked for the new schema the next time.
+- **An unclear outfit is counted, not guessed.** `validation_summary.unclearOutfits` of a receipt lists the characters whose clothes changed in a way that nobody could follow. The dropped fact has the reason `outfit_unclear`. The next complete change, or an edit of the player, ends it.
+- **Pictures show how reliable the clothes are.** The cast list of a passage says `wears now`, `wore last` or `usually wears`. A turn that tracking has not read, or read under older rules, turns `wears now` into `wore last`.
+- **The history is not read again.** An existing campaign gets `wears now` after its next recorded change, or after the player writes the clothing.
+
+To see which policy recent jobs used:
+
+```sql
+SELECT coalesce(execution_snapshot->'admission'->>'factPolicy', 'strict') AS policy, status, count(*)
+  FROM campaign_cast_discovery_jobs
+ WHERE created_at > now() - interval '1 day'
+ GROUP BY 1, 2;
+```
+
+See [the deployment notes](deployment.md#tracked-outfits-rollout).
+
 ## Character tracking R2 facts and status
 
 Release 10b records more from ordinary prose and tells the story who is dead or gone. It adds no migration and no setting.
 
-- **New discovery jobs freeze the fact policy `sentence_v2`** and the response schema `cast-discovery-v2`. Speech, negation, plans and conditions now refuse only the clause they are in. Before, one quotation mark in a paragraph refused all its facts. Jobs that were frozen earlier, and their retries, keep the old rules.
+- **Discovery jobs of this release freeze the fact policy `sentence_v2`** and the response schema `cast-discovery-v2`. Speech, negation, plans and conditions now refuse only the clause they are in. Before, one quotation mark in a paragraph refused all its facts. Jobs that were frozen earlier, and their retries, keep the old rules.
 - **A direct model needs a verified `cast-discovery-v2`.** If it has verified only `cast-discovery-v1`, its new jobs use the old fact policy. Discovery continues, but finds less and records no status. Verify the model's structured output for the new schema to change this. Jobs with `factPolicy` missing in `execution_snapshot.admission` use the old policy.
 - **Status is an observation on `state.status`** with the value `dead`, `missing`, `departed` or `alive`. Discovery never replaces `dead`. Text that contradicts a recorded death goes to review, and accepting it saves a State Edit that can be undone. A death that only a speaker claims also goes to review.
 - **The history is not read again.** A scan skips a turn that discovery has already finished. Deaths in those turns need a status set by hand.

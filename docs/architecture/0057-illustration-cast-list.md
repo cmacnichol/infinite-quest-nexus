@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on 23 December 2026. Extended on 24 December 2026 with the rules for gender, lasting features and "you", and on 25 December 2026 with the order of the texts about clothing.
+Accepted on 23 December 2026. Extended on 24 December 2026 with the rules for gender, lasting features and "you", and on 25 December 2026 with the order of the texts about clothing. [ADR 0063](./0063-tracked-outfits.md) adds clothes per person.
 
 ## Context
 
@@ -23,13 +23,13 @@ A story often calls people by one part of their name. "Marian" counts for Marian
 - Only ids from the list count. Any other id becomes "another person".
 - A missing look, or one that breaks the fiction-only boundary, is replaced by the recorded look.
 - **Nobody is just "a person".** Nexus adds the recorded gender to a look that does not say it, as "boy", "woman" or "female elf". When the record has no gender, the pronouns decide. Without either, the word stays "person".
-- **Lasting features are complete.** Nexus adds the recorded age, ancestry, build, skin, hair, eyes, marks and face that a look leaves out, as far as the length allows. What the look does say stays, because the passage can have changed it. Clothing is never added for the same reason.
+- **Lasting features are complete.** Nexus adds the recorded age, ancestry, build, skin, hair, eyes, marks and face that a look leaves out, as far as the length allows. What the look does say stays, because the passage can have changed it. Clothes are separate from the look: [ADR 0063](./0063-tracked-outfits.md) says how Nexus decides them.
 - **"You" and "I" are the leader.** A story calls the character who leads the turn "you" or "I" and hardly ever by name. The cast list says so. When the answer still has "you", "I" or "my" outside of speech, Nexus writes the leader's look there.
 - An answer without a list and without ids gets the leader and the people that it names.
 
-**The latest text about clothing decides.** The order is the passage, the passage before it, the scene of the previous turn, the recorded current clothing and condition, and the usual clothing last. Before, only the passage itself could replace a recorded garment, so a coat that somebody had just hung up came back. The text model does not always keep two people apart: when a second person changes clothes, the character who leads the turn can get the same garment. A sentence in the instruction did not solve that. It needs clothing that is tracked for each person.
+**The latest text about clothing decides.** The order is the passage, the earlier passages of the turn, the scene of the previous turn, the recorded clothing and condition, and the usual clothing last. Before, only the passage itself could replace a recorded garment, so a coat that somebody had just hung up came back. The text model does not always keep two people apart: when a second person changes clothes, the character who leads the turn can get the same garment. A sentence in the instruction did not solve that, and neither did the recorded clothes of both people. So the answer names each change with its sentence, and Nexus decides whose it is ([ADR 0063](./0063-tracked-outfits.md)).
 
-**The answer has its own format.** `illustration-prompt-refinement-v2` adds `characters` to `image_prompt`. Version 1 stays the default for every other reader. A job names version 2 only when its instruction asks for `"characters"`, so an instruction that a user wrote earlier keeps version 1. A direct model that has verified only version 1 also keeps it. A preset is trusted for both.
+**The answer has its own format.** `illustration-prompt-refinement-v2` adds `characters` to `image_prompt`. Version 1 stays the default for every other reader. A job names version 2 only when its instruction asks for `"characters"`, so an instruction that a user wrote earlier keeps version 1. A direct model that has verified only version 1 also keeps it. A preset is trusted for every version. Version 3 adds the clothes and needs `"wears"` in the instruction.
 
 **Without a text model** the passage is sent, shortened to about 1,500 characters. One line follows for the leader and for each person whom that part names.
 
