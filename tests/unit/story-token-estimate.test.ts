@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { estimateStoryTokens } from "../../packages/story-engine/src/token-estimate.js";
+import { createRecordListCounter } from "../../packages/story-engine/src/serialized-record-list.js";
+import { seededRandom } from "../helpers/seeded-random.js";
 import { summarizeStoryTokenEstimates, pairStoryTokenUsage } from "../../scripts/lib/story-token-estimates.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 import { estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../packages/story-engine/src/provider-request.js";
@@ -21,6 +23,43 @@ describe("story token estimation", () => {
     expect(estimate).toBe(estimateStoryTokens(text));
     expect(Number.isInteger(estimate)).toBe(true);
     expect(estimate).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("counting a serialized record list", () => {
+  const random = seededRandom(20_261_226);
+  const pieces = ["word", "it's", "a-b", "_x9", " ", "\n", "\t", "  ", ",", ".", "{\"a\":1}", "\\\"", "é", "雪山", "🧭", "\u00a0", "—", "I", "7"];
+  const randomText = (length: number) => Array.from({ length }, () => random.pick(pieces)).join("");
+
+  it("equals the estimate of the complete text for every selection", () => {
+    for (let round = 0; round < 150; round++) {
+      const before = `${randomText(random.below(12))}[`;
+      const after = `]${randomText(random.below(12))}`;
+      const records = Array.from({ length: 1 + random.below(9) }, () => `{${randomText(random.below(14))}}`);
+      const compose = (items: readonly string[]) => before + (round % 2 ? ["{fixed}", ...items] : items).join(",") + after;
+      const counter = createRecordListCounter(compose([]), compose(records), records)!;
+      const selected = new Set<number>();
+      for (let step = 0; step < 20; step++) {
+        const index = random.below(records.length);
+        const tokens = counter.add(index);
+        selected.add(index);
+        const text = compose(records.filter((_, position) => selected.has(position)));
+        expect(tokens).toBe(estimateStoryTokens(text));
+        expect(counter.text()).toBe(text);
+        if (random.below(2)) {
+          counter.remove(index);
+          selected.delete(index);
+        }
+      }
+    }
+  });
+
+  it("refuses a text that is not the first one with the records inserted", () => {
+    expect(createRecordListCounter("[]", "[{1},{2}]", ["{1}", "{2}"])).not.toBeNull();
+    expect(createRecordListCounter("[]", "[{1}, {2}]", ["{1}", "{2}"])).toBeNull();
+    expect(createRecordListCounter("[]", "[{2},{1}]", ["{1}", "{2}"])).toBeNull();
+    expect(createRecordListCounter("{\"n\":0,\"list\":[]}", "{\"n\":1,\"list\":[{1}]}", ["{1}"])).toBeNull();
+    expect(createRecordListCounter("[]", "[{1}]", ["{1}", ""])).toBeNull();
   });
 });
 

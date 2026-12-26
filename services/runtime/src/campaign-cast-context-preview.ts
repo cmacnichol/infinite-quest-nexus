@@ -5,7 +5,7 @@ import { isPointOfViewStoryProtocol, castStoryMemoryProtocolVersion } from "../.
 import { resolveCharacterTracking } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { randomUUID } from "node:crypto";
 import { readFrozenCacheMarkerModel } from "../../../packages/application/src/memory/generation-context.js";
-import { estimateContinuityReviewPlanningTokens } from "./story-continuity-review-adapter.js";
+import { measureContinuityReviewPlanning } from "./story-continuity-review-adapter.js";
 import { readTextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
 import { readFrozenResponseContractsV2 } from "../../../packages/contracts/src/generation-response-contract.js";
 import { continuityReviewExecutionSnapshotSchema } from "../../../packages/contracts/src/continuity-review-execution.js";
@@ -156,7 +156,7 @@ function prepareContextPreview(pool: DatabasePool, config: PreviewConfig, charac
       const plan = (inputContext: MemoryGenerationAuthorityContext) => planGenerationPromptContext(inputContext, previewProvider, systemPrompt, request.query, [], length, inputMode,
         budget, inputLimit, attempt, "story_memory", policy.policy,
         input => storyBody(systemPrompt, input),
-        policy.policy.continuityReview !== "off" ? manifest => estimateContinuityReviewPlanningTokens({
+        policy.policy.continuityReview !== "off" ? manifest => measureContinuityReviewPlanning({
           provider: reviewer ? { ...provider, model: reviewer.routeBasis.candidates[0]!.modelId,
             contextWindowTokens: reviewer.effectiveContextWindowTokens, maxOutputTokens: reviewer.effectiveOutputTokens,
             temperature: reviewer.routeBasis.parameters.temperature ?? 0, requestTimeoutMs: reviewer.routeBasis.requestTimeoutMs } : provider,

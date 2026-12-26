@@ -8,7 +8,7 @@ import type { CharacterTrackingInstallation } from "../../../packages/contracts/
 import { castTrackingProblemSchema, type CastTrackingProblem } from "../../../packages/contracts/src/campaign-cast-automatic.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
-import { estimateContinuityReviewPlanningTokens, prepareContinuityRepair, prepareContinuityReview, validatePreparedContinuityReviewResult, continuityReviewUnavailableReason, ContinuityReviewAttemptError } from "./story-continuity-review-adapter.js";
+import { measureContinuityReviewPlanning, prepareContinuityRepair, prepareContinuityReview, validatePreparedContinuityReviewResult, continuityReviewUnavailableReason, ContinuityReviewAttemptError } from "./story-continuity-review-adapter.js";
 import { continuityReviewAttemptOutcomeSchema } from "../../../packages/contracts/src/generation-review.js";
 import { prepareGenerationReview } from "./generation-review-adapter.js";
 import { recoverInterruptedStory } from "../../../packages/story-engine/src/interrupted-story.js";
@@ -3044,7 +3044,7 @@ async function executeLoadedGeneration(
             ...(streamsPrimary ? { onChunk: () => undefined } : {})
           }, storyTextExecutionPlan).body : undefined,
           frozenStoryMemoryPolicySnapshot && frozenStoryMemoryPolicySnapshot.policy.continuityReview !== "off"
-            ? (manifest) => estimateContinuityReviewPlanningTokens({
+            ? (manifest) => measureContinuityReviewPlanning({
               provider: planningReviewerRoute ? {
                 ...provider, model: planningReviewerRoute.routeBasis.candidates[0]!.modelId,
                 contextWindowTokens: planningReviewerRoute.effectiveContextWindowTokens,
@@ -3093,7 +3093,7 @@ async function executeLoadedGeneration(
           ...(streamsPrimary ? { onChunk: () => undefined } : {})
         }, storyTextExecutionPlan).body : undefined,
         frozenStoryMemoryPolicySnapshot && frozenStoryMemoryPolicySnapshot.policy.continuityReview !== "off"
-          ? (manifest) => estimateContinuityReviewPlanningTokens({
+          ? (manifest) => measureContinuityReviewPlanning({
             provider: planningReviewerRoute ? {
               ...provider, model: planningReviewerRoute.routeBasis.candidates[0]!.modelId,
               contextWindowTokens: planningReviewerRoute.effectiveContextWindowTokens,

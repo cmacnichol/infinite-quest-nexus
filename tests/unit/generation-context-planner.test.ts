@@ -1,8 +1,8 @@
 import { CONTINUITY_REVIEW_PROMPT_CATALOG, PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
-import { prepareContinuityRepair, prepareContinuityReview, estimateContinuityReviewPlanningTokens } from "../../services/runtime/src/story-continuity-review-adapter.js";
+import { prepareContinuityRepair, prepareContinuityReview, estimateContinuityReviewPlanningTokens, measureContinuityReviewPlanning } from "../../services/runtime/src/story-continuity-review-adapter.js";
 import { validateContinuityReview } from "../../packages/story-engine/src/continuity-review.js";
 import { storyTurnOutputSchema } from "../../packages/contracts/src/story-prompt.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { planGenerationPromptContext, storyDirection } from "../../services/runtime/src/generation-context-planner.js";
 import { storyMemoryPolicySchema, defaultStoryMemoryPolicy } from "../../packages/contracts/src/story-memory-policy.js";
 import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
@@ -15,6 +15,18 @@ import { castGenerationSnapshotFingerprint } from "../../packages/contracts/src/
 import { sentCanonicalFactIds } from "../../services/runtime/src/generation-executor-adapter.js";
 import { generationEvidenceManifestHash, historyCoverageDiagnosticsSchema, type GenerationContextCandidate } from "../../packages/application/src/memory/generation-context.js";
 import type { MemoryGenerationAuthorityContext } from "../../packages/application/src/index.js";
+import { withoutFollowUps } from "../../packages/story-engine/src/turn-follow-ups.js";
+import type { ContextPlanOptions } from "../../packages/story-engine/src/context-budget.js";
+import { seededRandom } from "../helpers/seeded-random.js";
+
+/** `measureEveryBlock` plans as before counting from texts existed; `requests` counts the complete requests a plan serializes. */
+const planning = vi.hoisted(() => ({ measureEveryBlock: false, requests: 0 }));
+vi.mock("../../packages/story-engine/src/context-budget.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../packages/story-engine/src/context-budget.js")>();
+  return { ...actual, planContext: <T>({ recordTexts, ...options }: ContextPlanOptions<T>) => actual.planContext<T>({ ...options,
+    ...(recordTexts && !planning.measureEveryBlock ? { recordTexts } : {}),
+    serializeRequest: (context: T) => { planning.requests++; return options.serializeRequest(context); } }) };
+});
   function plannerContext(
     characterAuthority: unknown,
     version: "legacy" | "v3" = "v3",
@@ -1810,5 +1822,107 @@ describe("stable-prefix context layout", () => {
     const manifest = { ...after.sourceManifest!, attemptId: alden };
     const bound = { ...manifest, manifestHash: generationEvidenceManifestHash(manifest) };
     expect(bindManifestToProducingRequest(bound, after.contextPlan.serializedRequest).entries).toEqual(after.sourceManifest!.entries);
+  });
+});
+
+describe("counting Chronicle records without a complete request for each", () => {
+  const providers = [
+    ["openai_compatible", { providerType: "openai_compatible" }],
+    ["OpenRouter with a cache marker", { providerType: "openrouter", dialectRevision: 6, cacheMarkerModel: "model" }],
+    ["Anthropic with a cache breakpoint", { providerType: "anthropic", dialectRevision: 6 }],
+    ["OpenAI with an explicit cache prefix", { providerType: "openai", dialectRevision: 6, model: "gpt-5.6" }],
+    ["LM Studio", { providerType: "lmstudio", dialectRevision: 6 }]
+  ] as const;
+  const prompts = { version: 2, templates: Object.fromEntries(Object.entries(PROMPT_TEMPLATE_CATALOG).map(([key, value]) => [key, { content: value.defaultContent, hash: sha256(value.defaultContent), source: "shipped" }])),
+    continuityReview: Object.fromEntries(Object.entries(CONTINUITY_REVIEW_PROMPT_CATALOG).map(([key, value]) => [key, { content: value.defaultContent, hash: sha256(value.defaultContent), source: "shipped", protocolIdentity: value.protocolIdentity }])) };
+  const clue = "The compass is under the pier.";
+
+  function records(count: number, seed: number): GenerationContextCandidate[] {
+    const random = seededRandom(seed);
+    const phrases = ["The keeper waits.", "\"Stay,\" she said.\n\nThe door closed.", "雪の門が開く。", "A café — closed 🧭.", "C:\\harbor\\log", "\ud800", "b".repeat(64), "It's 7 o'clock;"];
+    const prose = (length: number) => Array.from({ length }, () => random.pick(phrases)).join(" ");
+    return Array.from({ length: count }, (_, index) => {
+      const ordinal = 1 + random.below(count);
+      const rank = random.below(count);
+      if (random.below(3)) return { id: `fact-${index}`, turnId: `fact-turn-${index}`, ordinal, kind: "canonical_fact", content: prose(1 + random.below(6)), tokenEstimate: 12, rank };
+      const acceptedNarration = `${prose(20 + random.below(120))} ${clue} ${prose(20)}`;
+      const content = `Turn ${ordinal}\nPlayer action: Wait ${index}.\nNarration: ${acceptedNarration}`;
+      const normalized = normalizeStoryEvidenceSource(content);
+      const start = normalized.indexOf(clue);
+      return { id: `turn-${index}`, turnId: `source-${index}`, ordinal, kind: "turn_fiction", content, tokenEstimate: estimateStoryTokens(content), rank,
+        acceptedTurn: { inputMode: "action" as const, intent: `Wait ${index}.`, acceptedNarration },
+        ...(random.below(2) ? { narrativeSource: { normalizationVersion: "story-fiction-source-v1" as const, sourceHash: sha256(normalized), spans: [{ start, end: start + clue.length }] } } : {}) };
+    });
+  }
+
+  type Case = Readonly<{ memory: "off" | "legacy job" | "on" | "on, older job" | "on, with review"; provider?: object; count?: number; context?: number; input?: number; reviewInput?: number; split?: boolean }>;
+  function plan({ memory, provider: profile = {}, count = 60, context: contextLimit = 9_000, input = 90_000, reviewInput = 90_000, split = false }: Case) {
+    const storyMemory = memory.startsWith("on");
+    const context: any = storyMemory ? recentContext() : plannerContext(null, memory === "off" ? "v3" : "legacy");
+    context.candidates = records(count, count + contextLimit);
+    if (storyMemory) {
+      context.baseIdentity.baseTurnNumber = 4;
+      context.authority.worldReferenceSource = { worldVersionId: "11111111-1111-4111-8111-111111111111",
+        worldContent: { entities: [{ id: "relay", name: "Sable Relay", description: "The Sable Relay remembers every oath." }] } };
+    }
+    const provider = { ...plannerProvider() as any, ...profile };
+    const reviewed = memory === "on, with review";
+    let reviews = 0;
+    planning.requests = 0;
+    const planned = planGenerationPromptContext(context, provider, "System", "Ask the Sable Relay.", ["The door opens."], { profile: "brief", minWords: 100, maxWords: 120 }, "action",
+      contextLimit, input, "22222222-2222-4222-8222-222222222222", storyMemory ? "story_memory" : "legacy",
+      storyMemory ? storyMemoryPolicySchema.parse({ ...defaultStoryMemoryPolicy("r3"), continuityReview: reviewed ? "enforce" : "off" }) : undefined, undefined,
+      reviewed ? (manifest) => {
+        reviews++;
+        return measureContinuityReviewPlanning({ provider, manifest, producingRequestHash: manifest.producingRequestHash, promptSnapshot: prompts,
+          reviewMode: "enforce", direction: "Ask the Sable Relay.", candidateOutputTokens: 100 });
+      } : undefined, reviewInput, storyMemory ? "current-continuity-v3" : undefined, false, null, memory === "on" || reviewed ? 2 : 1,
+      split ? withoutFollowUps : undefined);
+    return { planned, requests: planning.requests, reviews };
+  }
+  function planBothWays(input: Case) {
+    const counted = plan(input);
+    planning.measureEveryBlock = true;
+    try { return { counted, measured: plan(input) }; } finally { planning.measureEveryBlock = false; }
+  }
+  const reasons = (planned: ReturnType<typeof plan>["planned"]) => [...new Set(planned.contextPlan.omitted.map((block) => block.reason))];
+
+  it.each(providers.flatMap(([name, provider]) => (["off", "on, with review"] as const).map((memory) => [name, memory, provider] as const)))(
+    "sends the same bytes to %s with Story Memory %s", (_name, memory, provider) => {
+      const { counted, measured } = planBothWays({ memory, provider });
+      expect(counted.planned).toEqual(measured.planned);
+      expect(reasons(counted.planned)).toEqual(["context_limit"]);
+      expect(counted.planned.promptContext.chronicle.length).toBeGreaterThan(5);
+      expect(counted.requests).toBeLessThan(measured.requests / 3);
+    });
+
+  it.each<[string, Case, string[]]>([
+    ["everything fits", { memory: "off", context: 200_000, input: 400_000 }, []],
+    ["the request is the limit", { memory: "off", context: 200_000, input: 14_000 }, ["request_limit"]],
+    ["a turn is split", { memory: "off", split: true }, ["context_limit"]],
+    ["the job is from before character authority", { memory: "legacy job" }, ["context_limit"]],
+    ["records have typed intents and excerpts", { memory: "on" }, ["context_limit"]],
+    ["the job is from before typed intents", { memory: "on, older job" }, ["context_limit"]],
+    ["the review is the limit", { memory: "on, with review", context: 200_000, input: 400_000, reviewInput: 24_000 }, ["request_limit"]],
+    ["nothing optional fits", { memory: "off", context: 260, count: 12 }, ["context_limit"]]
+  ])("makes the same plan when %s", (_name, input, expected) => {
+    const { counted, measured } = planBothWays(input);
+    expect(counted.planned).toEqual(measured.planned);
+    expect(reasons(counted.planned)).toEqual(expected);
+  });
+
+  it("sends excerpts through the same route", () => {
+    const { planned } = plan({ memory: "on" });
+    expect(planned.layerDiagnostics.excerptsPartial).toBeGreaterThan(0);
+    expect(planned.layerDiagnostics.excerptsComplete).toBeGreaterThan(0);
+  });
+
+  it.each(["off", "on", "on, with review"] as const)("needs no more complete requests for a longer history with Story Memory %s", (memory) => {
+    const short = plan({ memory, count: 40 });
+    const long = plan({ memory, count: 400 });
+    expect(long.planned.contextPlan.omitted.length).toBeGreaterThan(200);
+    expect(long.requests).toBe(short.requests);
+    expect(long.reviews).toBe(short.reviews);
+    if (memory === "off") expect(long.requests).toBe(3);
   });
 });

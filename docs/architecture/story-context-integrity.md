@@ -56,6 +56,17 @@ replacement shape can fit within the configured output reserve. That feasibility
 check prevents a known impossible request; it does not promise that a model will
 produce a complete answer.
 
+The planner tries the optional records in rank order. Without history coverage,
+it counts each trial from the texts of the records and serializes at most three
+selections completely: without optional records, with all of them, and the final
+one. The counts equal those of the complete serialization. If a complete
+serialization differs from the text put together from its parts, the planner
+measures every trial completely, as it did before. The cost matters because
+planning is synchronous and, with `APP_ROLE=all`, the API shares its process. A
+serializer keeps the fast path only if a record adds the same text to every
+selection; for the review request, hashes may differ. History coverage limits
+its own trials instead.
+
 The versioned Story Memory policy may permit verified narrative excerpts after
 its capability is explicitly enabled. A selected canonical fact remains complete;
 an excerpt cannot grant a canonical fact ID or supersession authority. Protected
