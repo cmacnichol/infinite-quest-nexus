@@ -3,7 +3,7 @@ import { MAX_ILLUSTRATION_CAST_MEMBERS, type IllustrationCast, type Illustration
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
 import { findCastMentions, sentenceInitial } from "./campaign-cast-mentions.js";
 import { hasToken, nameParts, partInOtherName, partStandsAlone } from "./campaign-cast-name-matching.js";
-import { garmentWord, outfitItems } from "./cast-outfit.js";
+import { garmentWord, namesClothes, outfitItems } from "./cast-outfit.js";
 import { projectCastName } from "./character-fiction-authority.js";
 import { normalizeEntityTerm } from "./entity-references.js";
 import { directIllustrationPassage, PEOPLE_HEADING } from "./illustrations.js";
@@ -286,10 +286,10 @@ export function resolveIllustrationScene(cast: IllustrationCast, answer: Illustr
   // A model can list somebody twice. The first entry counts.
   const written = [...new Map((answer.characters ?? []).map((entry) => ({ ...entry, id: bareId(entry.id) })).reverse().map((entry) => [entry.id, entry])).values()].reverse();
   const outfits = texts && sceneOutfits(cast.members, texts, new Map(written.map((entry) => [entry.id, plain(entry.wears, PROMPT_CLOTHES_CHARACTERS)])));
-  for (const { id, look } of written) {
+  for (const { id, look, wears } of written) {
     const member = members.get(id);
     if (!member || visible.has(id)) continue;
-    const outfit = plain(outfits?.get(id), PROMPT_CLOTHES_CHARACTERS), clothes = outfitNamedIn(look, outfit) ? "" : outfit, limit = PROMPT_LOOK_CHARACTERS - (clothes ? WEARING.length + clothes.length : 0);
+    const outfit = plain(outfits?.get(id), PROMPT_CLOTHES_CHARACTERS), clothes = wears === undefined && namesClothes(look) || outfitNamedIn(look, outfit) ? "" : outfit, limit = PROMPT_LOOK_CHARACTERS - (clothes ? WEARING.length + clothes.length : 0);
     const features = plain(look, limit) || (clothes ? `a ${personNoun(member)}` : "");
     visible.set(id, features ? `${completeLook(features, member, limit)}${clothes && WEARING + uncapitalized(clothes)}` : recordedLook(member));
   }
@@ -335,7 +335,7 @@ export function resolveIllustrationScene(cast: IllustrationCast, answer: Illustr
   return { scene: scene.trim(), cast: { ...cast, visible: [...visible].map(([id, look]) => ({ id, look })) } };
 }
 
-/** An answer in the older format has the clothes in the look already. */
+/** The look can name the clothes already. An answer in the older format has no `wears` at all, so there any clothes in the look count, also new ones. */
 const outfitNamedIn = (look: string, outfit: string) => outfitItems(outfit).every((item) => wholeWord(garmentWord(item)).test(look.toLocaleLowerCase("en-US")));
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");

@@ -55,7 +55,7 @@ describe("clothes in a picture", () => {
       expect(outfits([dressed(), jon()], { earlier }, { C1: "a brown coat, a wool scarf" }), earlier).toEqual({ C1: "a brown coat, a wool scarf" });
     }
     for (const earlier of ["You take off your brown coat.", "You take your brown coat off.", "You leave the brown coat at the inn.", "You slip out of the brown coat.", "You hang up your heavy, wet coat."]) {
-      expect(outfits([dressed(), jon()], { earlier }, { C1: "a brown coat, a wool scarf" }), earlier).toEqual({ C1: "wool scarf" });
+      expect(outfits([dressed(), jon()], { earlier }, { C1: "a brown coat, a wool scarf" }), earlier).toEqual({ C1: "wool scarf, plain clothes" });
     }
   });
 
@@ -137,6 +137,19 @@ describe("clothes in a picture", () => {
   it("gives a hat only to the person on whose head it sits", () => {
     const earlier = "Jon climbs the ladder again as you hold it steady, the wide straw hat still perched crookedly atop your head.";
     for (const C2 of ["a black waistcoat", "a wide straw hat, a black waistcoat"]) expect(outfits([marian(), jon()], { earlier }, { C1: "a wide straw hat, a long grey cloak", C2 }), C2).toEqual({ C1: "a wide straw hat, a long grey cloak", C2: "a black waistcoat" });
+  });
+
+  it("does not bring the last known garment back after it came off", () => {
+    const off = { passage: "You take off your grey cloak." };
+    expect([outfits([marian()], off, { C1: "" }), outfits([marian()], off, { C1: "a long grey cloak" }), outfits([marian("wears now: a long grey cloak")], off, { C1: "n/a" })]).toEqual([{ C1: "plain clothes" }, { C1: "plain clothes" }, { C1: "plain clothes" }]);
+    // The answer may choose what shows under it, but not the clothes of somebody else.
+    expect(outfits([marian()], off, { C1: "a white linen shirt" })).toEqual({ C1: "a white linen shirt" });
+    expect(outfits([marian(), jon()], { passage: "You take off your grey cloak. Jon buttons his blue jacket." }, { C1: "a blue jacket", C2: "a black waistcoat" }).C1).toBe("plain clothes");
+    expect(outfits([marian(), jon()], { passage: "You take off your grey cloak and lay it around Jon's shoulders." }, { C1: "a long grey cloak", C2: "a grey cloak over a black waistcoat" })).toEqual({ C1: "plain clothes", C2: "a grey cloak over a black waistcoat" });
+    expect(outfits([marian()], { passage: "Tomorrow you will take off your grey cloak." }, { C1: "" })).toEqual({ C1: "a long grey cloak" });
+    // Boots alone are no outfit.
+    expect([outfits([marian("wears now: a long grey cloak, brown boots")], off, { C1: "brown boots" }), outfits([marian()], off, { C1: "brown boots" })]).toEqual([{ C1: "brown boots, plain clothes" }, { C1: "brown boots, plain clothes" }]);
+    expect(outfits([marian("wears now: a straw hat, brown boots")], { passage: "You take off your straw hat." }, { C1: "" })).toEqual({ C1: "brown boots" });
   });
 
   it("does not show a placeholder of the answer", () => {

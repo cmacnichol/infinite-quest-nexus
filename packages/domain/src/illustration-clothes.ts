@@ -2,7 +2,7 @@ import type { IllustrationCastMember } from "../../contracts/src/illustration-ca
 import { castFactPronouns } from "./campaign-cast-discovery.js";
 import { factSentences, type FactSubject } from "./cast-fact-policy.js";
 import { beforeGarment, garmentReader } from "./cast-garment-policy.js";
-import { applyOutfitChange, garmentsIn, garmentWord, isPlaceholder, isVagueGarment, materialName, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
+import { applyOutfitChange, garmentsIn, garmentWord, isPlaceholder, isVagueGarment, materialName, namesClothes, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
 import { recordedClothes } from "./illustration-looks.js";
 
 /** What the text model read, in the order of the story. */
@@ -38,6 +38,9 @@ function handsOver(sentence: string, garment: string): boolean {
   const word = garment.replace(/[^\p{L}\p{N}-]/gu, "");
   return Boolean(word) && new RegExp(`(?<!\\p{L})(?:put|plac|set|plop|plunk|lay|laid|drap|wrap|lower|drop|press|settl|perch|plant|clap|cram|jam|slip|slid|hang|hung)\\p{L}*\\s+(?:(?:the|his|her|their|your)\\s+(?:[\\p{L}-]+\\s+){0,3}${word}|(?<=(?<!\\p{L})(?:the|his|her|their|your)\\s+(?:[\\p{L}-]+\\s+){0,3}${word}(?:(?!\\s(?:the|an?|another|some)\\s)[^.;:!?]){1,80})(?:it|them))\\s+(?:\\p{L}+\\s+){0,2}(?:on|onto|upon|over|around|about)\\s+(?:your|his|her|their|\\p{Lu}[\\p{L}'’-]*)\\s+(?:own\\s+)?(?:[\\p{L}-]+\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|brow)(?!\\p{L})`, "iu").test(sentence);
 }
+
+/** For somebody whose known clothes came off. With only boots, or no word about clothes, an image model could leave them out. */
+const PLAIN_CLOTHES = "plain clothes";
 
 /** Clothes that replace the others, when the answer leaves the others out. */
 const wholeOutfit = /^(?:gown|dress|robe|suit|uniform|overalls|costume|jumpsuit|kimono|pyjamas|pajamas|nightgown|habit)s?$/iu;
@@ -103,15 +106,19 @@ export function sceneOutfits(members: readonly IllustrationCastMember[], texts: 
     const allNew = sentences.some((sentence) => [...sentence.quote.matchAll(completeChange)].some((match) => shows(sentence, match[1]!, true)));
     // After a complete change the old clothes count only when the story shows them again.
     const outfit = allNew && puts.length ? null : before, added = puts.filter((item) => outfit === null || !inRecord(item));
+    // Where nothing is known, plain clothes that fit the setting may stay. Those of another person may not.
+    const mentioned = (item: string) => sentences.some(({ quote }) => new RegExp(`(?<![\\p{L}\\p{N}])${garmentWord(item).replace(/[^\p{L}\p{N}-]/gu, "")}(?![\\p{L}\\p{N}])`, "iu").test(quote));
+    const guessed = own.filter((item) => added.includes(item) || !mentioned(item) && !inRecord(item));
     if (outfit === null) {
-      // Nothing is known, so plain clothes that fit the setting may stay. Those of another person may not.
-      const mentioned = (item: string) => sentences.some(({ quote }) => new RegExp(`(?<![\\p{L}\\p{N}])${garmentWord(item).replace(/[^\p{L}\p{N}-]/gu, "")}(?![\\p{L}\\p{N}])`, "iu").test(quote));
-      const kept = [...own.filter((item) => added.includes(item) || !mentioned(item) && !inRecord(item)), ...added.filter((item) => !own.includes(item))];
+      const kept = [...guessed, ...added.filter((item) => !own.includes(item))];
       return [[id, kept.length || before === null ? phrase(kept.join(", "), wears) : before] as const];
     }
     const newOutfit = added.some((item) => wholeOutfit.test(garmentWord(item)));
     const leftOut = (item: string) => own.length > 0 && !own.some((other) => outfitHolds(item, other)) && (newOutfit || sentences.some((sentence) => shows(sentence, garmentWord(item), false)));
     const result = applyOutfitChange(outfit, { all: false, wears: added, tookOff: outfitItems(outfit).filter((item) => inStory(garmentWord(item)) === false || leftOut(item)) });
-    return [[id, phrase(result.kind === "changed" ? result.value : outfit, wears)] as const];
+    if (result.kind === "unchanged") return [[id, phrase(outfit, wears)] as const];
+    // "unclear": the last known garment came off. What the person wears now is not known, but it is not that garment.
+    const rest = result.kind === "changed" ? result.value : guessed.join(", ");
+    return [[id, namesClothes(rest) || !namesClothes(outfit) && rest ? phrase(rest, wears) : [rest, PLAIN_CLOTHES].filter(Boolean).join(", ")] as const];
   }));
 }

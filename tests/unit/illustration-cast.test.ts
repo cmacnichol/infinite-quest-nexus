@@ -387,6 +387,13 @@ describe("clothes apart from the look", () => {
     expect(looks([{ id: "C1", look: "a tall woman" }]).C1).toMatch(/^a tall woman.*, wearing a borrowed grey cloak$/u);
     expect(looks([{ id: "C1", look: "" }]).C1).toMatch(/^a woman.*tall and lean.*black braid.*, wearing a borrowed grey cloak$/u);
   });
+  it("keeps the clothes that an answer in the older format has in the look", () => {
+    const own = (look: string, wears?: string) => looks([{ id: "C1", look, ...(wears === undefined ? {} : { wears }) }]).C1;
+    for (const clothes of ["a long green gown", "a navy suit", "a red raincoat", "torn leather armour"]) expect(own(`a tall woman with a black braid in ${clothes}`), clothes).not.toContain("cloak");
+    for (const look of ["a short woman with short hair", "a tall woman with a bun on top of her head"]) expect(own(look), look).toMatch(/, wearing a borrowed grey cloak$/u);
+    // With clothes of their own, the look does not decide.
+    expect(own("a tall woman in a long green gown", "a borrowed grey cloak")).toMatch(/, wearing a borrowed grey cloak$/u);
+  });
   it("does not name the clothes twice when the look has them", () => {
     expect(looks([{ id: "C1", look: "a tall woman with a black braid in a borrowed grey cloak" }]).C1).not.toContain("wearing");
     expect(looks([{ id: "C1", look: "a tall woman with a cloakroom key" }]).C1).toMatch(/, wearing a borrowed grey cloak$/u);

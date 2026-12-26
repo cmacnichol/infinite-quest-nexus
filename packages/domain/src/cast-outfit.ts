@@ -76,6 +76,9 @@ const sameColour = (a: string, b: string) => { const [first, second] = [a, b].ma
 /** Clothes that are worn alone, and what then cannot stay on under them. */
 const alone = /^(?:gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 const bodyClothes = /^(?:(?:t-|under|sweat|night)?shirt|tee|blouse|top|sweater|jumper|pullover|hoodie|trouser|pant|slack|breeche|jean|short|legging|skirt|overall|dungaree|gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
+/** Whether a description of somebody names clothes. "Short hair" and "a bun on top" do not. */
+export const namesClothes = (text: string): boolean => words(text).some((word) => !/^(?:short|top|slack)$|scape$/u.test(word)
+  && (bodyClothes.test(plural(word)) || outerwear.test(plural(word)) || /^(?:robe|\p{L}*suit|tunic|toga|kimono|kilt|cardigan|waistcoat|vest|doublet|jerkin|bodice|corset|smock|apron|armou?r|pyjama|pajama|clothe|clothing|outfit)$/u.test(plural(word))));
 /** "Rich emerald fabric" names no garment. */
 export const isVagueGarment = (item: string) => /^(?:fabric|cloth|material|garment|folds?|layers?|silk|velvet|wool|leather|fur)$/u.test(garmentWord(item));
 /** "She shrugs the crimson velvet off" is about the coat, when that is the only velvet that the person wears. "The green velvet" is something else. */
@@ -167,23 +170,30 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   for (const [id, text] of paragraphs) { turn += `${turn && "\n"}${text}`; places.set(id, { start: turn.length - text.length, end: turn.length }); }
   const decide = garmentReader(turn, subject, others, pointOfViewCharacterId);
   const holds = (garment: Garment) => current !== null && outfitHolds(current, garment.item);
+  const read = (garment: Garment, worn: boolean) => {
+    const place = places.get(garment.paragraphId);
+    return place === undefined ? { kind: "drop" as const, reason: "quote_not_in_source" }
+      : decide(place, { quote: garment.quote, item: outfitItem(garment.item) || garment.item, worn, ...(holds(garment) ? { alsoCalled: garmentWord(garment.item) } : {}) });
+  };
   const judge = (garments: readonly Garment[], worn: boolean) => garments.filter((garment) => {
-    const place = places.get(garment.paragraphId), known = holds(garment);
-    const decision = place === undefined ? { kind: "drop" as const, reason: "quote_not_in_source" }
-      : decide(place, { quote: garment.quote, item: outfitItem(garment.item) || garment.item, worn, ...(known ? { alsoCalled: garmentWord(garment.item) } : {}) });
+    const decision = read(garment, worn);
     // "review": the story does not say whom it means, and nothing speaks against the answer.
     if (decision.kind !== "drop") { supported.push(garment); return true; }
     reasons.push(decision.reason);
     // What the person already wears needs no proof. Anything else that is refused may be a part of the change that is missing now.
-    if (!worn || !known) missed = true;
+    if (!worn || !holds(garment)) missed = true;
     return false;
   });
   /** Where the turn says it. */
   const position = (garment: Garment) => { const place = places.get(garment.paragraphId); return place === undefined ? -1 : place.start + Math.max(0, paragraphs.get(garment.paragraphId)!.indexOf(garment.quote)); };
   const twice = (garment: Garment, others: readonly Garment[]) => others.filter((other) => canBeOne(other.item, garment.item) || isCalled(other.item, garment.item) || isCalled(garment.item, other.item));
   // A garment in both lists: what the turn says last counts. In one sentence it is still on, because somebody who loosens a tie did not take it off.
-  const offAgain = change.wears.filter((garment) => twice(garment, change.tookOff).some((other) => position(other) > position(garment)));
+  const cameOff = (garment: Garment, taken: readonly Garment[]) => twice(garment, taken).some((other) => position(other) > position(garment));
+  // A plan, or somebody else's coat, takes nothing off.
+  const shownOff = change.tookOff.filter((garment) => read(garment, false).kind !== "drop"), offAgain = change.wears.filter((garment) => cameOff(garment, shownOff));
   const worn = judge(change.wears.filter((garment) => !offAgain.includes(garment)), true), wears = worn.map((garment) => garment.item);
+  // The answer says that a new garment came off again, and the story does not show it.
+  if (worn.some((garment) => !holds(garment) && cameOff(garment, change.tookOff))) missed = true;
   // What came and went within the turn leaves the outfit as it was.
   const tookOff = judge(change.tookOff.filter((garment) => { const both = twice(garment, [...worn, ...offAgain]); return !both.length || both.every((other) => offAgain.includes(other)) && holds(garment); }), false).map((garment) => garment.item);
   if (!supported.length && offAgain.length) return { kind: "unchanged" };

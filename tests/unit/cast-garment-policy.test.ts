@@ -148,6 +148,19 @@ describe("the outfit after a turn", () => {
     const again = ["Tom takes off his cap and wipes his brow.", "Then he puts the cap back on."];
     expect(after(again, [["cap", "he puts the cap back on"]], [["cap", "Tom takes off his cap"]], "cap, shirt")).toBe("unchanged");
   });
+  it("keeps a new garment when the story does not show that it came off", () => {
+    const on = "Tom puts on a red parka.", kept = "red parka, black waistcoat, shirt (unclear)";
+    for (const later of ["Tomorrow he will take off the red parka.", "\"Take off the red parka,\" says Mara.", "Mara takes off her red parka."]) {
+      expect(after([on, later], [["red parka", on]], [["red parka", later]]), later).toBe(kept);
+    }
+    // The quote is not in the paragraph that the answer names.
+    const wrong = decideClothing({ change: { wears: [{ item: "red parka", quote: on, paragraphId: "p1" }], tookOff: [{ item: "red parka", quote: "He takes off the red parka.", paragraphId: "p2" }], whole: false },
+      paragraphs: new Map([["p1", on], ["p2", "He waits at the door."]]), current: "shirt", subject: cast[2]!, others: cast.filter((person) => person !== cast[2]), pointOfViewCharacterId: "Kai" });
+    expect(wrong).toMatchObject({ kind: "changed", value: "red parka, shirt", unclear: true });
+    // Of a garment that he wore before the turn, nothing changed.
+    expect(after(["Tom buttons his red parka.", "Tomorrow he will take off the red parka."], [["red parka", "Tom buttons his red parka."]], [["red parka", "Tomorrow he will take off the red parka."]], "red parka, shirt")).toBe("unchanged");
+    expect(after([on, "At home he takes off the red parka."], [["red parka", on]], [["red parka", "At home he takes off the red parka."]])).toBe("unchanged");
+  });
   it("takes a garment off once, however often the answer names it", () => {
     const hook = ["Tom slides his grey coat off his shoulders and hangs it on the hook.", "He pulls on a red jacket."];
     const took: [string, string][] = [["grey coat", "Tom slides his grey coat off his shoulders"], ["coat", "hangs it on the hook"]], on: [string, string] = ["red jacket", "He pulls on a red jacket."];
