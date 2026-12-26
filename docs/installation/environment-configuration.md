@@ -15,7 +15,7 @@ The application supports the following runtime settings, but a deployment manife
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `APP_ROLE` | `all` | `all`, `api`, `worker`, or `migrate` |
-| `APP_HOST` | `0.0.0.0` | API bind address |
+| `APP_HOST` | `0.0.0.0` | API bind address inside the container |
 | `APP_PORT` | `8080` | Container listen port |
 | `DATABASE_URL` / `_FILE` | Required | PostgreSQL connection secret |
 | `DATABASE_MAX_CONNECTIONS` | 12 API/all, 8 worker | Per-process pool maximum |
@@ -31,7 +31,7 @@ The application supports the following runtime settings, but a deployment manife
 | `ASSET_STORAGE_ROOT` | `local-data/assets` | Filesystem asset root |
 | `ARCHIVE_STORAGE_ROOT` | `local-data/archives` | Private durable staging/export root for portable archives |
 | `CREDENTIAL_ENCRYPTION_KEY` / `_FILE` | Empty | Provider-key encryption secret |
-| `CORS_ALLOWED_ORIGINS` | Empty | Comma-separated exact browser origins; empty permits local same-origin access only |
+| `CORS_ALLOWED_ORIGINS` | Empty | Comma-separated exact browser origins; empty permits changes only from `localhost` addresses. Needed for [other devices](./network-access.md#open-nexus-to-other-devices) |
 | `PROVIDER_NETWORK_ALLOWLIST` | Loopback only | Comma-separated provider hostnames, IP addresses, or CIDRs in addition to loopback defaults |
 | `CSP_IMAGE_ALLOWED_ORIGINS` | Empty | Comma-separated exact origins allowed for remote image sources |
 | `API_DEFAULT_BODY_LIMIT_BYTES` | `1048576` | Default request-body limit in bytes |
@@ -92,5 +92,5 @@ For the root local `compose.yaml`, when neither form is supplied, the startup bo
 World-generation progress is stored as short-lived, owner-scoped PostgreSQL state so API replicas can serve polling requests interchangeably. Generation logs record operational metadata but omit prompt bodies, imported lore, raw model output, private reasoning, and credentials.
 
 ::: warning Compose-effective values
-The root `compose.yaml` passes fixed role, container port, constructed database URL, asset root, credential-encryption key, and the browser/provider/image network controls above. Host `APP_PORT` changes only the published host port. The local `.env.example` contains the required database password. To override runtime settings that the manifest does not forward, such as log level or migration wait, add them to the application service environment in a Compose override.
+The root `compose.yaml` passes fixed role, container port, constructed database URL, asset root, credential-encryption key, and the browser/provider/image network controls above. Host `APP_PORT` changes only the published host port. Host `APP_BIND_ADDRESS` changes only the published address, by default `127.0.0.1`; see [Network access](./network-access.md#open-nexus-to-other-devices). The local `.env.example` contains the required database password. To override runtime settings that the manifest does not forward, such as log level or migration wait, add them to the application service environment in a Compose override.
 :::

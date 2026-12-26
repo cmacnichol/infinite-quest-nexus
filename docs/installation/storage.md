@@ -15,4 +15,4 @@ PostgreSQL owns worlds, versions, campaigns, accepted turns, campaign state, job
 
 Archive staging and downloads are operational state with their own expiry. They do not replace retained originals or an operator Recovery Set. Monitor archive capacity as well as database and asset capacity. `docker compose down --volumes` deletes all four stores, including the generated key.
 
-The example development override publishes PostgreSQL on host port 5432. Do not enable that port on an untrusted network.
+The example development override publishes PostgreSQL on host port 5432, on this computer only.

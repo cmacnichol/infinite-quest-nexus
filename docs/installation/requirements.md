@@ -22,4 +22,4 @@ Nexus starts without a provider, but story generation requires a reachable compa
 
 ## Trust boundary
 
-Interactive authentication is not implemented. Restrict all deployment modes to the intended trusted network and place appropriate TLS/reverse-proxy controls in front of remotely accessed installations.
+Interactive authentication is not implemented. Compose therefore publishes Nexus only on the computer that runs it. Restrict all deployment modes to the intended trusted network and place appropriate TLS/reverse-proxy controls in front of remotely accessed installations. See [Network access](./network-access.md).
