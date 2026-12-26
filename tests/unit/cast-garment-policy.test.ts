@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FactSubject } from "../../packages/domain/src/cast-fact-policy.js";
 import { decideGarmentV3 } from "../../packages/domain/src/cast-garment-policy.js";
-import { applyOutfitChange, decideClothing, outfitHolds, outfitItems } from "../../packages/domain/src/cast-outfit.js";
+import { applyOutfitChange, decideClothing, outfitHolds, outfitItem, outfitItems } from "../../packages/domain/src/cast-outfit.js";
 
 const cast: FactSubject[] = [["Kai", "they"], ["Mara", "she"], ["Tom", "he"], ["Elena", "she"], ["Anders", "he"]].map(([name, pronouns]) => ({ characterId: name!, names: [name!], pronouns: pronouns as "they" }));
 /** Who has the garment on, or took it off, when a model says so about each person in turn. "?": the story does not say whom it means. */
@@ -86,10 +86,14 @@ describe("the outfit after a turn", () => {
     ["the dress is the gown", "green gown, shoes", [], ["the dress"], "unchanged"], ["another colour is another one", "green gown", [], ["blue dress"], "blue dress"], ["a dry shirt is a new one", "T-shirt, cardigan", [], ["a dry shirt"], "dry shirt, cardigan"],
     ["a dressing gown is no dress", "quilted dressing gown, shirt", [], ["blue dress"], "blue dress, shirt"], ["adjectives stay together", "shirt", [], ["a long, flowing green gown"], "long flowing green gown, shirt"]
   ] as const)("knows that %s", (_name, current, off, on, expected) => { expect(change(current, [...off], [...on])).toBe(expected); });
-  it("keeps the better description after a complete change", () => { expect(change("long green gown, crown", [], ["green gown"], true)).toBe("long green gown"); });
+  it("keeps the better description after a complete change", () => { expect(change("long green gown, crown", [], ["green gown"], true)).toBe("long green gown");
+    expect([change("long green gown", [], ["green silk gown"], true), change("long green gown", [], ["green silk gown"]), change("long green gown", [], ["fresh green gown"]), change("long green gown", [], ["red silk gown"])])
+      .toEqual(["unchanged", "unchanged", "fresh green gown", "red silk gown"]);
+  });
   it("reads adjectives with a comma as one item", () => {
     expect(outfitItems("long, flowing green gown, silver shoes")).toEqual(["long flowing green gown", "silver shoes"]);
     expect(outfitHolds("black waistcoat", "coat")).toBe(false);
+    expect(["the green silk of her gown", "the heavy fabric of his navy coat", "a dress of green silk", "a pair of old boots"].map(outfitItem)).toEqual(["green silk gown", "heavy navy coat", "dress of green silk", "old boots"]);
   });
 
   /** What Tom wears after the turn, by the words of the answer. */
@@ -118,6 +122,7 @@ describe("the outfit after a turn", () => {
     expect(after([costume], [["dark brown costume", "replaced by a heavy, dark brown costume"]], [], old)).toBe("dark brown costume, grey scarf");
     expect(after(["Tom comes back in a red costume."], [["red costume", "Tom comes back in a red costume."]], [], old)).toBe("red costume, grey scarf");
     expect(after(["Tom pulls a red costume over his T-shirt."], [["red costume", "Tom pulls a red costume over his T-shirt."]], [], "T-shirt, jeans")).toBe("red costume, T-shirt, jeans");
+    expect(after(["Tom comes back in a red costume that flows over the floor."], [["red costume", "Tom comes back in a red costume that flows over the floor."]], [], old)).toBe("red costume, grey scarf");
     expect(after(["Tom ties the robe."], [["robe", "Tom ties the robe."]], [], "pyjamas, socks")).toBe("robe, pyjamas, socks");
     expect(after(["Tom trades his wet cloak for a red jacket."], [["red jacket", "Tom trades his wet cloak for a red jacket."]], [], "grey cloak, shirt")).toBe("red jacket, shirt");
   });

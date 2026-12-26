@@ -18,9 +18,11 @@ const describing = /^(?:long|short|heavy|light|thick|thin|soft|rough|old|new|loo
 /** Words for all clothes at once. Taking them off leaves nothing that a list can name. */
 const everything = /^(?:(?:[\p{L}-]+\s+)?(?:clothes|clothing|things|garments)|outfit|everything)$/iu;
 
+/** "The green silk of her gown" is a green silk gown, and "the heavy fabric of his coat" a heavy coat. */
+const materialOf = /^(.*?)(?<![\p{L}-])(?:(silk|velvet|wool|linen|leather|cotton|satin|fur|lace|denim|tweed|canvas)|fabric|cloth|material|folds?|weight)\s+of\s+(?:his|her|their|your|its|the|an?)\s+(.+)$/iu;
 /** "The pair of old boots" is "old boots" in a list. */
 export function outfitItem(text: string): string {
-  return text.trim().replace(/^[\s"“”'‘’.,;:]+|[\s"“”‘’.,;:!?]+$/gu, "").replace(determiner, "").replace(amount, "").replace(determiner, "").trim();
+  return text.trim().replace(materialOf, (_all, before: string, material: string | undefined, garment: string) => `${before}${material ? `${material} ` : ""}${garment}`).replace(/^[\s"“”'‘’.,;:]+|[\s"“”‘’.,;:!?]+$/gu, "").replace(determiner, "").replace(amount, "").replace(determiner, "").trim();
 }
 
 /** The items of an outfit, however a person or a model wrote it. */
@@ -71,12 +73,17 @@ const sameColour = (a: string, b: string) => { const [first, second] = [a, b].ma
 const alone = /^(?:gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 const bodyClothes = /^(?:(?:t-|under|sweat|night)?shirt|tee|blouse|top|sweater|jumper|pullover|hoodie|trouser|pant|slack|breeche|jean|short|legging|skirt|overall|dungaree|gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 const isAlone = (item: string) => alone.test(plural(garmentWord(item))) && !/\bdressing[ -]?gown$/iu.test(item);
+/** "Pulls the dress over her jeans", and not "a gown that flows over the floor". */
+const isOverClothes = (text: string) => [...text.matchAll(/\b(?:over|on top of)\s+(?:the|an?|his|her|their|your)\s+((?:[\p{L}-]+\s+){0,3}[\p{L}-]+)/giu)].some((match) => words(match[1]!).some((word) => bodyClothes.test(plural(word))));
 /** "The cloak is gone, replaced by a red jacket", "trades his vest for a clean shirt": the sentence about the new garment says what it replaces. */
 const isReplacedIn = (sentence: string, garment: string) => { const word = garmentWord(garment).replace(/[^\p{L}\p{N}-]/gu, "");
   return word !== "" && new RegExp(`(?<!\\p{L})${word}(?!\\p{L})[^.;:!?]{0,60}\\b(?:replaced\\s+(?:by|with)|g(?:ives?|iven|ave)\\s+way\\s+to)\\s|\\b(?:trad|swap|exchang|replac)\\p{L}*\\s+${beforeGarment}${word}\\s+(?:for|with)\\s`, "iu").test(sentence); };
 const another = /\b(?:clean|fresh|dry|new|spare|different|second|other)\b/iu;
 /** Whether an item of the outfit is what the story calls by a more general word: the raincoat is "the coat", but not "a dry coat". */
 const isCalled = (own: string, item: string) => isKindOf(own, item) && sameColour(own, item) && !another.test(item);
+
+/** "A green silk gown" is the long green gown that somebody wears already: the same garment in the same colour, and not "a clean green gown". */
+const isStillWorn = (own: string, item: string) => sameGarment(own, item) && [own, item].every((text) => details(text).some((word) => colour.test(word))) && sameColour(own, item) && !another.test(item);
 
 /** Whether the outfit names this item, so that an answer may use its words for something the narration calls by another name. */
 export const outfitHolds = (outfit: string, item: string): boolean => outfitItems(outfit).some((own) => canBeOne(own, item) || isCalled(own, item));
@@ -107,11 +114,11 @@ export function applyOutfitChange(current: string | null, change: OutfitChange):
     const at = kept.findIndex((own) => canBeOne(own, item));
     if (at >= 0) { if (details(item).length > details(kept[at]!).length) kept[at] = item; continue; }
     // "The coat" is the raincoat of the list.
-    if (kept.some((own) => isCalled(own, item))) continue;
+    if (kept.some((own) => isCalled(own, item) || isStillWorn(own, item))) continue;
     // Nobody wears two coats: a red one replaces the brown one.
     kept = kept.filter((own) => !sameGarment(own, item) && !isKindOf(own, item) && !isKindOf(item, own));
     // After a complete change, a gown that was known before keeps its better description.
-    added.push((dressesNew && before.find((own) => canBeOne(own, item) && details(own).length > details(item).length)) || item);
+    added.push((dressesNew && before.find((own) => canBeOne(own, item) ? details(own).length > details(item).length : isStillWorn(own, item))) || item);
   }
   // Somebody who comes back in a gown has neither the overalls nor the T-shirt on under it.
   if (change.replaces && added.some(isAlone)) kept = kept.filter((own) => !bodyClothes.test(plural(garmentWord(own))) || change.wears.some((item) => canBeOne(own, item)));
@@ -161,7 +168,7 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   const said = worn.map((garment) => ({ item: garment.item, sentence: sentenceOfQuote(paragraphs.get(garment.paragraphId) ?? "", garment.quote) ?? garment.quote }));
   // Models leave out what comes off when the new garment is in the same sentence.
   const named = [...change.wears, ...change.tookOff], replaced = outfitItems(current ?? "").filter((own) => !named.some((garment) => canBeOne(own, garment.item) || isCalled(own, garment.item)) && said.some(({ sentence }) => isReplacedIn(sentence, own)));
-  const layered = said.some(({ item, sentence }) => isAlone(item) && /\b(?:over|on top of)\s+(?:the|an?|his|her|their|your)\b/iu.test(sentence.slice(sentence.indexOf(garmentWord(item)))));
+  const layered = said.some(({ item, sentence }) => isAlone(item) && isOverClothes(sentence.slice(sentence.toLowerCase().indexOf(garmentWord(item)))));
   const result = applyOutfitChange(current, { all: change.whole, wears, tookOff: [...tookOff, ...replaced], replaces: !layered });
   if (result.kind === "changed") return { ...result, unclear: result.unclear || missed, paragraphId: supported[0]!.paragraphId, quote: supported[0]!.quote };
   return result.kind === "unchanged" && missed ? { kind: "unclear" } : result;
