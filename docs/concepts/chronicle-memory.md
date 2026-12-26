@@ -12,7 +12,7 @@ Chronicle combines:
 - Scoped entity identities, aliases, and keyword matches
 - Optional semantic similarity
 
-The accepted-turn ledger and append-only user correction ledger remain the recovery sources of truth. Structured fact projections, summaries, entity identities, and vectors can be rebuilt without rewriting accepted narration. New fact corrections reference an exact visible fact ID; normalized text matching is retained only for legacy snapshots. An ID that was not sent and matches no fact of the campaign is left out, and the new fact is kept; any other invalid ID refuses the turn.
+The accepted-turn ledger and append-only user correction ledger remain the recovery sources of truth. Structured fact projections, summaries, entity identities, and vectors can be rebuilt without rewriting accepted narration. New fact corrections reference an exact visible fact ID; normalized text matching is retained only for legacy snapshots. An ID that was not sent as a fact and matches no fact of the campaign is left out, and the new fact is kept; any other invalid ID refuses the turn.
 
 Ordinary current-state saves project only changed summary/thread documents and affected fact groups, preserving unrelated embeddings and chunks. Private scratchpad changes create no Chronicle work. Index eligibility/signature scans may still read the campaign; this is not a constant-time guarantee. A changed grouped fact document is embedded as a group, not one vector per edited word or fact.
 

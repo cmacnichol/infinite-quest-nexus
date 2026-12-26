@@ -19,9 +19,10 @@ function refuseSupersession(message: string): never {
  * Decides which facts an accepted turn may supersede (ADR 0018). Run it inside the commit transaction: it locks the
  * superseded facts.
  *
- * Local models sometimes garble or invent an ID. Such an ID can supersede nothing, so only that reference is left out;
- * the update stays, as a plain addition when no reference remains. Any other ID must have been sent and must still be
- * an active fact of this campaign and world version, or the turn is refused.
+ * Models sometimes name an ID that belongs to no fact: they copy the evidence ID of a character field, which the story
+ * prompt also shows, or garble an ID. Such an ID can supersede nothing, so only that reference is left out; the update
+ * stays, as a plain addition when no reference remains. Any other ID must have been sent and must still be an active
+ * fact of this campaign and world version, or the turn is refused.
  */
 export async function authorizeFactSupersessions(
   client: DatabaseClient,

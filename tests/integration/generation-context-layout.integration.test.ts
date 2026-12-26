@@ -521,4 +521,31 @@ integration("the frozen context layout", () => {
     expect(await active(unsentFact)).toBe(true);
     expect(await turnCount(other)).toBe(0);
   });
+
+  it("keeps a turn that takes the evidence ID of a recorded character field for a fact ID", async () => {
+    const f = await campaign({ facts: ["The harbor lamp is lit."] });
+    const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
+    const source = (await pool.query("SELECT id,narration FROM turns WHERE campaign_id=$1 AND turn_number=2", [f.scope.campaignId])).rows[0];
+    const observationId = (await cast.applyBatch(f.scope, { boundary: (await cast.current(f.scope)).boundary, idempotencyKey: randomUUID(), commands: [
+      { kind: "observe", characterId: f.mara, field: "state.clothing", value: "a grey cloak", mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
+        evidence: { kind: "turn", turnId: source.id, turnNumber: 2, narrationRevision: 0, sourceHash: sha256(source.narration), paragraphId: "p1", quote: source.narration } }
+    ] })).observationIds[0]!;
+    const stored = async () => ({
+      facts: (await pool.query("SELECT content,valid_until_turn FROM campaign_canonical_facts WHERE campaign_id=$1 ORDER BY content", [f.scope.campaignId])).rows,
+      observations: (await pool.query("SELECT id,value FROM campaign_cast_observations WHERE campaign_id=$1", [f.scope.campaignId])).rows
+    });
+
+    const accepted = await run(await append(f, undefined, { action: "Ask Mara to open the door." }), {
+      content: () => story([{ content: "Mara has put her cloak away.", supersedes_fact_ids: [observationId] }])
+    });
+    // The prompt itself offers this ID, which is why a model names it.
+    expect(String(accepted.requests[0]!.input)).toContain(`${observationId}:state.clothing`);
+    expect(accepted.job).toMatchObject({ status: "completed", error_code: null });
+    expect(await stored()).toEqual({
+      facts: [{ content: "Mara has put her cloak away.", valid_until_turn: null }, { content: "The harbor lamp is lit.", valid_until_turn: null }],
+      observations: [{ id: observationId, value: "a grey cloak" }]
+    });
+    expect((await pool.query("SELECT state_snapshot_private->'canonicalFactUpdates' AS updates FROM turns WHERE campaign_id=$1 AND turn_number=3", [f.scope.campaignId])).rows)
+      .toEqual([{ updates: [{ content: "Mara has put her cloak away.", supersedesFactIds: [] }] }]);
+  });
 });
