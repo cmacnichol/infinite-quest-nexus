@@ -335,7 +335,7 @@ export function garmentReader(source: string, subject: FactSubject, others: read
         const next = clauses[clauseIndex + 1] && actorsOf(passage, sentenceIndex, clauseIndex + 1);
         if (next) return verdict(best(next.people));
       }
-      if (worn && !inSentence.length && (replaced.test(before) || takesPlace.test(after))) return "ambiguous_subject";
+      if (worn && !inSentence.length && (replaced.test(masked.slice(sentence.start, at.start)) || takesPlace.test(after))) return "ambiguous_subject";
       const possible = best(inSentence);
       return verdict(possible && inSentence.some((mention) => refers(mention) === 0) ? worn ? 0 : 1 : possible);
     };

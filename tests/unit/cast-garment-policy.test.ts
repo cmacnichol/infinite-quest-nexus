@@ -84,8 +84,7 @@ describe("the outfit after a turn", () => {
   it.each([
     ["the coat is the raincoat of the list", "yellow raincoat, black waistcoat", ["sodden yellow coat"], [], "black waistcoat"], ["a waistcoat is no coat", "black waistcoat, shirt", ["coat"], [], "unclear"],
     ["the dress is the gown", "green gown, shoes", [], ["the dress"], "unchanged"], ["another colour is another one", "green gown", [], ["blue dress"], "blue dress"], ["a dry shirt is a new one", "T-shirt, cardigan", [], ["a dry shirt"], "dry shirt, cardigan"],
-    ["a gown replaces the shirt under the overalls", "blue overalls, T-shirt, grey scarf", ["overalls"], ["green gown"], "green gown, grey scarf"], ["a robe over pyjamas replaces nothing", "pyjamas, socks", [], ["robe"], "robe, pyjamas, socks"],
-    ["a dress over trousers replaces nothing", "jeans, coat", ["coat"], ["blue dress"], "blue dress, jeans"], ["a dressing gown is no dress", "quilted dressing gown, shirt", [], ["blue dress"], "blue dress, shirt"], ["adjectives stay together", "shirt", [], ["a long, flowing green gown"], "long flowing green gown, shirt"]
+    ["a dressing gown is no dress", "quilted dressing gown, shirt", [], ["blue dress"], "blue dress, shirt"], ["adjectives stay together", "shirt", [], ["a long, flowing green gown"], "long flowing green gown, shirt"]
   ] as const)("knows that %s", (_name, current, off, on, expected) => { expect(change(current, [...off], [...on])).toBe(expected); });
   it("keeps the better description after a complete change", () => { expect(change("long green gown, crown", [], ["green gown"], true)).toBe("long green gown"); });
   it("reads adjectives with a comma as one item", () => {
@@ -113,6 +112,14 @@ describe("the outfit after a turn", () => {
     expect(after(hook, [on], took, "grey coat, shirt")).toBe("red jacket, shirt");
     // The answer puts the coat in both lists, and the sentence only takes it off.
     expect(after(hook, [["grey coat", "Tom slides his grey coat off his shoulders"], on], took.slice(0, 1), "grey coat, shirt")).toBe("red jacket, shirt");
+  });
+  it("knows what a new garment replaces, also when the answer leaves that out", () => {
+    const old = "blue overalls, T-shirt, grey scarf", costume = "Tom steps out from behind the curtain. The blue overalls are gone, replaced by a heavy, dark brown costume.";
+    expect(after([costume], [["dark brown costume", "replaced by a heavy, dark brown costume"]], [], old)).toBe("dark brown costume, grey scarf");
+    expect(after(["Tom comes back in a red costume."], [["red costume", "Tom comes back in a red costume."]], [], old)).toBe("red costume, grey scarf");
+    expect(after(["Tom pulls a red costume over his T-shirt."], [["red costume", "Tom pulls a red costume over his T-shirt."]], [], "T-shirt, jeans")).toBe("red costume, T-shirt, jeans");
+    expect(after(["Tom ties the robe."], [["robe", "Tom ties the robe."]], [], "pyjamas, socks")).toBe("robe, pyjamas, socks");
+    expect(after(["Tom trades his wet cloak for a red jacket."], [["red jacket", "Tom trades his wet cloak for a red jacket."]], [], "grey cloak, shirt")).toBe("red jacket, shirt");
   });
   it("trusts the answer where the story only says he or she", () => {
     expect(after(["Tom nods to Anders.", "He shrugs into a green parka."], [["green parka", "He shrugs into a green parka."]], [])).toBe("green parka, black waistcoat, shirt");

@@ -1,12 +1,13 @@
 import type { CastClothingChange } from "../../contracts/src/campaign-cast-discovery.js";
-import type { FactSubject } from "./cast-fact-policy.js";
-import { garmentReader } from "./cast-garment-policy.js";
+import { sentenceOfQuote, type FactSubject } from "./cast-fact-policy.js";
+import { beforeGarment, garmentReader } from "./cast-garment-policy.js";
 
 /**
  * An outfit is stored as one text, because the field, its history and the archives hold texts. A model only reports which items
  * came and went, and this module builds the new outfit from the old one. The newest items stand first.
  */
-export type OutfitChange = { all: boolean; wears: readonly string[]; tookOff: readonly string[] };
+/** `replaces`: a new gown, costume or uniform takes the place of the shirt, trousers or overalls. */
+export type OutfitChange = { all: boolean; wears: readonly string[]; tookOff: readonly string[]; replaces?: boolean };
 export type OutfitResult = { kind: "changed"; value: string; unclear: boolean } | { kind: "unchanged" } | { kind: "unclear" };
 
 const MAX_ITEMS = 12, MAX_CHARACTERS = 400;
@@ -69,6 +70,10 @@ const sameColour = (a: string, b: string) => { const [first, second] = [a, b].ma
 /** Clothes that are worn alone, and what then cannot stay on under them. */
 const alone = /^(?:gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 const bodyClothes = /^(?:(?:t-|under|sweat|night)?shirt|tee|blouse|top|sweater|jumper|pullover|hoodie|trouser|pant|slack|breeche|jean|short|legging|skirt|overall|dungaree|gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
+const isAlone = (item: string) => alone.test(plural(garmentWord(item))) && !/\bdressing[ -]?gown$/iu.test(item);
+/** "The cloak is gone, replaced by a red jacket", "trades his vest for a clean shirt": the sentence about the new garment says what it replaces. */
+const isReplacedIn = (sentence: string, garment: string) => { const word = garmentWord(garment).replace(/[^\p{L}\p{N}-]/gu, "");
+  return word !== "" && new RegExp(`(?<!\\p{L})${word}(?!\\p{L})[^.;:!?]{0,60}\\b(?:replaced\\s+(?:by|with)|g(?:ives?|iven|ave)\\s+way\\s+to)\\s|\\b(?:trad|swap|exchang|replac)\\p{L}*\\s+${beforeGarment}${word}\\s+(?:for|with)\\s`, "iu").test(sentence); };
 const another = /\b(?:clean|fresh|dry|new|spare|different|second|other)\b/iu;
 /** Whether an item of the outfit is what the story calls by a more general word: the raincoat is "the coat", but not "a dry coat". */
 const isCalled = (own: string, item: string) => isKindOf(own, item) && sameColour(own, item) && !another.test(item);
@@ -108,11 +113,8 @@ export function applyOutfitChange(current: string | null, change: OutfitChange):
     // After a complete change, a gown that was known before keeps its better description.
     added.push((dressesNew && before.find((own) => canBeOne(own, item) && details(own).length > details(item).length)) || item);
   }
-  // Somebody who trades overalls for a gown does not keep the T-shirt on under it.
-  const isBody = (item: string) => bodyClothes.test(plural(garmentWord(item)));
-  if (gone.some(isBody) && added.some((item) => alone.test(plural(garmentWord(item))) && !/\bdressing[ -]?gown$/iu.test(item))) {
-    kept = kept.filter((own) => !isBody(own) || change.wears.some((item) => canBeOne(own, item)));
-  }
+  // Somebody who comes back in a gown has neither the overalls nor the T-shirt on under it.
+  if (change.replaces && added.some(isAlone)) kept = kept.filter((own) => !bodyClothes.test(plural(garmentWord(own))) || change.wears.some((item) => canBeOne(own, item)));
   const items = [...added, ...kept].slice(0, MAX_ITEMS);
   while (items.length > 1 && items.join(", ").length > MAX_CHARACTERS) items.pop();
   if (!items.length || dressesNew && !added.length) return { kind: "unclear" };
@@ -156,7 +158,11 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   const tookOff = judge(change.tookOff.filter((garment) => { const both = twice(garment, [...worn, ...offAgain]); return !both.length || both.every((other) => offAgain.includes(other)) && holds(garment); }), false).map((garment) => garment.item);
   if (!supported.length && offAgain.length) return { kind: "unchanged" };
   if (!supported.length) return { kind: "refused", reason: reasons[0] ?? "nothing_reported" };
-  const result = applyOutfitChange(current, { all: change.change === "all", wears, tookOff });
+  const said = worn.map((garment) => ({ item: garment.item, sentence: sentenceOfQuote(paragraphs.get(garment.paragraphId) ?? "", garment.quote) ?? garment.quote }));
+  // Models leave out what comes off when the new garment is in the same sentence.
+  const named = [...change.wears, ...change.tookOff], replaced = outfitItems(current ?? "").filter((own) => !named.some((garment) => canBeOne(own, garment.item) || isCalled(own, garment.item)) && said.some(({ sentence }) => isReplacedIn(sentence, own)));
+  const layered = said.some(({ item, sentence }) => isAlone(item) && /\b(?:over|on top of)\s+(?:the|an?|his|her|their|your)\b/iu.test(sentence.slice(sentence.indexOf(garmentWord(item)))));
+  const result = applyOutfitChange(current, { all: change.change === "all", wears, tookOff: [...tookOff, ...replaced], replaces: !layered });
   if (result.kind === "changed") return { ...result, unclear: result.unclear || missed, paragraphId: supported[0]!.paragraphId, quote: supported[0]!.quote };
   return result.kind === "unchanged" && missed ? { kind: "unclear" } : result;
 }
