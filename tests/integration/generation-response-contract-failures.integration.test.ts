@@ -51,7 +51,7 @@ const partialJson = `{\"narration\":\"Mira reaches the observatory.\",\"scratchp
 const successfulRpgAssessment = JSON.stringify({ stat_id: "insight", difficulty_modifier: 0, rationale: "The archive must be studied carefully.", favorable_outcome: "Mira recognizes the lantern's old signal.", setback_outcome: "Dust obscures the archive's first clue." });
 
 type FixtureProvider = "manifest" | "openrouter" | "openai_compatible" | "openai" | "anthropic";
-type Scenario = "manifest_rate" | "manifest_block" | "manifest_success" | "explicit_refusal" | "filtered" | "filtered_stream" | "policy_stream" | "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
+type Scenario = "loading_model" | "lost_connection" | "manifest_rate" | "manifest_block" | "manifest_success" | "explicit_refusal" | "filtered" | "filtered_stream" | "policy_stream" | "mismatch" | "reasoning" | "refused_stream" | "quota" | "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
 const successfulStory = JSON.stringify({ narration: "Mira reaches the observatory.", choices: ["Wait.", "Listen.", "Enter.", "Leave."], custom_action_suggestion: "Study the lantern.", scratchpad: "private fixture", tracker_updates: [], image_prompt: "", continuity_summary: "Mira reaches the observatory.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] });
 const duplicateChoiceStory = JSON.stringify({ ...JSON.parse(successfulStory), choices: ["Wait.", "Wait.", "Enter.", "Leave."] });
 const successfulChoiceRepair = JSON.stringify({ choices: ["Search the archive.", "Follow the lantern.", "Call for the archivist.", "Leave a marker."], custom_action_suggestion: "Study the constellation chart." });
@@ -299,6 +299,15 @@ integration("response-contract provider failures", () => {
             error: { code: "response_format_invalid", message: `Unimplemented keys: ["uniqueItems"]\n${canary}` } }));
           return;
         }
+        if (scenario === "loading_model") {
+          response.writeHead(503, { "content-type": "application/json" });
+          response.end(JSON.stringify({ error: { message: `Loading model ${canary}`, type: "unavailable_error", code: 503 } }));
+          return;
+        }
+        if (scenario === "lost_connection") {
+          request.socket.destroy();
+          return;
+        }
         if (scenario === "historical_http_error") {
           response.writeHead(502, { "content-type": "application/json" });
           response.end(JSON.stringify({ error: { code: "upstream_failure", message: canary } }));
@@ -399,10 +408,11 @@ integration("response-contract provider failures", () => {
             : content;
           response.writeHead(200, { "content-type": "application/json", "x-generation-id": "success-id" });
           response.end(JSON.stringify({
-            id: "success-id", model: parsed.model?.startsWith("@preset/") ? (scenario === "route_fallback" ? fallbackModels[1] : model) : parsed.model ?? model,
+            // The cost ledger counts each response ID once.
+            id: responseUsage ? randomUUID() : "success-id", model: parsed.model?.startsWith("@preset/") ? (scenario === "route_fallback" ? fallbackModels[1] : model) : parsed.model ?? model,
             provider: parsed.model?.startsWith("@preset/") ? "remote-preset-route" : parsed.provider?.only?.[0] ?? "verified-route",
             choices: [{ message: { content: selectedContent }, finish_reason: "stop" }],
-            usage: { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110,
+            usage: { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110, ...responseUsage,
               ...(scenario === "route_fallback" ? { cost: "0.0042", currency: "USD" } : {}) }
           }));
           return;
@@ -1612,6 +1622,95 @@ integration("response-contract provider failures", () => {
         physicalAttemptId: attempts.rows[0]!.id, physicalRequestPayloadHash: bodyHash
       }) })
     ]);
+    expect(await authority(value.campaignId)).toEqual(before);
+  }, 60_000);
+
+  // Plain requests leave no physical attempt record, so only the worker's own evidence can prove the refusal.
+  it.each([
+    ["legacy", false, false, "openai_compatible"], ["legacy", true, false, "openai_compatible"],
+    ["legacy", false, true, "openai_compatible"], ["legacy", true, true, "openai_compatible"],
+    ["auto", false, false, "openai_compatible"], ["auto", true, false, "openai_compatible"],
+    ["auto", false, true, "openai_compatible"], ["auto", true, true, "openai_compatible"],
+    ["required", false, false, "openrouter"]
+  ] as const)("one Retry sends a clearly refused plain request again (%s, streamed: %s, native plans: %s, %s)", async (policy, streaming, native, providerType) => {
+    scenario = "loading_model";
+    const value = await fixture(policy, streaming, native, "model", { providerType });
+    const before = await authority(value.campaignId);
+    await executeOnce(value);
+    const failed = await value.application.getJob({ ownerUserId, jobId: value.job.id });
+    expect(failed).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: { providerFailure: {
+      source: "http_error", httpStatus: 503, reason: "provider_unavailable" } } });
+    expect(JSON.stringify(failed)).not.toContain(canary);
+    expect(await authority(value.campaignId)).toEqual(before);
+    expect(requestBodies).toHaveLength(1);
+
+    // The model is still loading: every press sends one request and stays a failure that can be tried again.
+    await value.application.retry({ ownerUserId, jobId: value.job.id });
+    await executeOnce(value);
+    expect(requestBodies).toHaveLength(2);
+    expect(await value.application.getJob({ ownerUserId, jobId: value.job.id })).toMatchObject({ status: "failed" });
+
+    scenario = "success"; responseUsage = { cost: "0.0042", currency: "USD" };
+    await value.application.retry({ ownerUserId, jobId: value.job.id });
+    const repository = await executeOnce(value);
+    expect(requestBodies).toHaveLength(3);
+    // Only the first attempt of a job is streamed.
+    const { stream: _stream, stream_options: _options, ...first } = JSON.parse(requestBodies[0]!);
+    expect(JSON.parse(requestBodies[2]!)).toEqual(first);
+    expect(await value.application.getJob({ ownerUserId, jobId: value.job.id })).toMatchObject({ status: "completed", attempts: 3, resultTurnId: expect.any(String) });
+    expect((await authority(value.campaignId)).accepted).toBe(before.accepted + 1);
+    expect(await repository.claimNext({ workerId: "no-duplicate-commit", leaseSeconds: 30 })).toBeNull();
+    // The provider reported no price for the refused requests, so only the answered one is charged.
+    expect((await pool.query("SELECT amount::float AS amount FROM provider_cost_events WHERE generation_job_id=$1", [value.job.id])).rows).toEqual([{ amount: 0.0042 }]);
+  }, 60_000);
+
+  it("one Retry sends a clearly refused replacement again, and the accepted turn stays until then", async () => {
+    scenario = "success";
+    const value = await fixture("legacy", false, false, "model", { providerType: "openai_compatible" });
+    await executeOnce(value);
+    const before = await authority(value.campaignId);
+    const expectedCurrentTurnNumber = (await pool.query("SELECT active_turn_number FROM campaigns WHERE id=$1", [value.campaignId])).rows[0]!.active_turn_number;
+    const job = await value.application.enqueueReplacement({ ownerUserId, campaignId: value.campaignId }, generationRetryLatestRequestSchema.parse({
+      action: "Open the observatory archive.", providerProfileId: value.providerId, expectedCurrentTurnNumber,
+      idempotencyKey: randomUUID(), context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+    }));
+    ownedJobIds.push(job.id);
+    requestBodies.length = 0;
+    scenario = "loading_model";
+    await executeJob(value, job);
+    expect(await authority(value.campaignId)).toEqual(before);
+
+    scenario = "success";
+    await value.application.retry({ ownerUserId, jobId: job.id });
+    expect(await authority(value.campaignId)).toEqual(before);
+    await executeJob(value, job);
+    expect(requestBodies).toHaveLength(2);
+    expect(await value.application.getJob({ ownerUserId, jobId: job.id })).toMatchObject({ status: "completed" });
+    const after = await authority(value.campaignId);
+    expect(after.ledger).not.toEqual(before.ledger);
+    expect((await pool.query("SELECT active_turn_number FROM campaigns WHERE id=$1", [value.campaignId])).rows[0]!.active_turn_number).toBe(expectedCurrentTurnNumber);
+  }, 60_000);
+
+  it.each([
+    ["the connection was lost", "lost_connection", false, null],
+    ["the stream broke after the story began", "partial_stream", true, null],
+    ["the evidence belongs to an earlier attempt", "loading_model", false, "attemptNumber"],
+    ["the evidence is missing", "loading_model", false, "providerFailure"]
+  ] as const)("a plain request with an unknown outcome still pauses for a decision (%s)", async (_name, failure, streaming, broken) => {
+    scenario = failure;
+    const value = await fixture("legacy", streaming, false, "model", { providerType: "openai_compatible" });
+    const before = await authority(value.campaignId);
+    await executeOnce(value);
+    if (broken === "attemptNumber") await pool.query("UPDATE generation_jobs SET orchestration_private=jsonb_set(orchestration_private,'{lastFailureDiagnostic,attemptNumber}','0') WHERE id=$1", [value.job.id]);
+    if (broken === "providerFailure") await pool.query("UPDATE generation_jobs SET orchestration_private=orchestration_private #- '{lastFailureDiagnostic,providerFailure}' WHERE id=$1", [value.job.id]);
+    scenario = "success";
+    const failed = await value.application.getJob({ ownerUserId, jobId: value.job.id });
+    if (failed.status === "failed") {
+      await value.application.retry({ ownerUserId, jobId: value.job.id });
+      await executeOnce(value);
+    }
+    expect(requestBodies).toHaveLength(1);
+    expect(await value.application.getJob({ ownerUserId, jobId: value.job.id })).toMatchObject({ status: "recoverable", resultTurnId: null });
     expect(await authority(value.campaignId)).toEqual(before);
   }, 60_000);
 

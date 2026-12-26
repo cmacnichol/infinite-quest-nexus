@@ -13,7 +13,8 @@ import type {
   TurnFollowUpsVersion
 } from "../../contracts/src/index.js";
 import { readQueuedResponsePolicyVersioned, readResponseContractInvocationAuditVersioned, type QueuedResponsePolicyVersioned } from "../../contracts/src/generation-response-contract.js";
-import { providerFailureEvidenceSchema } from "../../contracts/src/provider-failure.js";
+import { isClearRefusal, providerFailureEvidenceSchema } from "../../contracts/src/provider-failure.js";
+import { preparedStoryRouteBasis, type GenerationOrchestrationState } from "./generation-execution-repository.js";
 import type { AuxiliaryTextExecutionSnapshot } from "../../contracts/src/auxiliary-text-execution.js";
 import { continuityReviewExecutionSnapshotHash, continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
 import {
@@ -47,7 +48,7 @@ import { PointOfViewError, readPointOfViewMerges, resolveJobPointOfView } from "
 import { isPointOfViewStoryProtocol } from "../../contracts/src/story-prompt.js";
 import { STORY_RETRIEVAL_OPTIONS, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, castContextVersionForProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { continuityReviewTechnicalDiagnosticProjection, generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
-import { generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
+import { generationFailureDiagnosticSchema, generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
 import { generationResponseFormatProjection } from "./generation-response-format-projection.js";
 import { projectGenerationResponseFormat } from "../../contracts/src/generation-response-format-projection.js";
 import { textExecutionRouteBasisSchema, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
@@ -536,6 +537,43 @@ function frozenContextLayout(storyMemoryPolicy: StoryMemoryPolicySnapshot | null
  */
 function frozenTurnFollowUps(playMode: GenerationPolicySnapshot["playMode"], auxiliary: AuxiliaryTextExecutionSnapshot | undefined, responsePolicy: QueuedResponsePolicyVersioned | undefined): { turnFollowUps?: TurnFollowUpsVersion } {
   return playMode === "story_only" && auxiliary?.route === null && responsePolicy?.policy !== "required" ? { turnFollowUps: "turn-follow-ups-v1" } : {};
+}
+
+/** Whether the provider clearly refused the story request of the latest attempt. Anything unproven counts as unknown. */
+async function primaryWasRefused(
+  client: DatabaseClient,
+  scope: Readonly<{ ownerUserId: string; jobId: string }>,
+  job: Readonly<{ attempts?: number; orchestrationPrivate: Record<string, unknown> }>
+): Promise<boolean> {
+  const state = job.orchestrationPrivate as Partial<GenerationOrchestrationState>;
+  const primary = state.primaryReservation;
+  if (!primary || primary.attempt !== job.attempts || state.primaryResult
+    || typeof primary.requestBody !== "string" || primary.requestPayloadHash !== sha256(primary.requestBody)) return false;
+  if (!preparedStoryRouteBasis(state)) {
+    // Plain requests leave no physical attempt record. The worker saved this in the update that marked the job failed.
+    const failure = generationFailureDiagnosticSchema.safeParse(state.lastFailureDiagnostic);
+    return failure.success && failure.data.attemptNumber === job.attempts && failure.data.phase === "story_generation"
+      && isClearRefusal(failure.data.providerFailure);
+  }
+  if (!Array.isArray(state.responseContractInvocations)) return false;
+  for (const value of state.responseContractInvocations) {
+    let invocation;
+    try { invocation = readResponseContractInvocationAuditVersioned(value); } catch { continue; }
+    if (invocation.logicalAttemptId !== state.logicalAttempt?.id || invocation.operation !== "story_generation"
+      || invocation.status !== "completed" || invocation.requestPayloadHash !== primary.requestPayloadHash
+      || !invocation.response?.physicalAttemptId) continue;
+    const physical = await client.query<{ failure_diagnostic: unknown }>(
+      `SELECT failure_diagnostic FROM prepared_text_physical_attempts
+        WHERE id=$1 AND owner_user_id=$2 AND logical_kind='story'
+          AND logical_reservation->>'generationJobId'=$3 AND logical_reservation->>'invocationId'=$4
+          AND request_payload_hash=$5 AND request_body=$6 AND status='completed' AND outcome='failed'
+          AND response_started_at IS NULL AND emitted_output=false`,
+      [invocation.response.physicalAttemptId, scope.ownerUserId, scope.jobId, invocation.id,
+        primary.requestPayloadHash, primary.requestBody]
+    );
+    if (isClearRefusal(providerFailureEvidenceSchema.safeParse(physical.rows[0]?.failure_diagnostic).data)) return true;
+  }
+  return false;
 }
 
 export function createPostgresGenerationCommandRepository(
@@ -1268,49 +1306,20 @@ export function createPostgresGenerationCommandRepository(
         if (!protocolCompatible) {
           throw new GenerationApplicationError("conflict", { reason: "retry_protocol_incompatible" });
         }
-        // Only an explicit Retry can re-arm a definitively rejected primary.
+        // Only an explicit Retry can send a clearly refused story request again. The worker then reserves a new request.
         // Unknown dispatched work retains the existing interrupted-output gate.
-        const primary = job.orchestrationPrivate.primaryReservation as Record<string, unknown> | undefined;
-        const logical = job.orchestrationPrivate.logicalAttempt as { id?: unknown } | undefined;
-        let retryPrimary: Record<string, unknown> | null = null;
-        if (job.generationStatus === "failed" && (primary?.status === "reserved" || primary?.status === "dispatched")
-          && primary.attempt === job.attempts && typeof primary.requestBody === "string"
-          && primary.requestPayloadHash === sha256(primary.requestBody)
-          && !job.orchestrationPrivate.primaryResult && Array.isArray(job.orchestrationPrivate.responseContractInvocations)) {
-          for (const value of job.orchestrationPrivate.responseContractInvocations) {
-            let invocation;
-            try { invocation = readResponseContractInvocationAuditVersioned(value); } catch { continue; }
-            if (invocation.logicalAttemptId !== logical?.id || invocation.operation !== "story_generation"
-              || invocation.status !== "completed" || invocation.requestPayloadHash !== primary.requestPayloadHash
-              || !invocation.response?.physicalAttemptId) continue;
-            const physical = await client.query<{ failure_diagnostic: unknown }>(
-              `SELECT failure_diagnostic FROM prepared_text_physical_attempts
-                WHERE id=$1 AND owner_user_id=$2 AND logical_kind='story'
-                  AND logical_reservation->>'generationJobId'=$3 AND logical_reservation->>'invocationId'=$4
-                  AND request_payload_hash=$5 AND request_body=$6 AND status='completed' AND outcome='failed'
-                  AND response_started_at IS NULL AND emitted_output=false`,
-              [invocation.response.physicalAttemptId, scope.ownerUserId, scope.jobId, invocation.id,
-                primary.requestPayloadHash, primary.requestBody]
-            );
-            const evidence = providerFailureEvidenceSchema.safeParse(physical.rows[0]?.failure_diagnostic);
-            if (evidence.success && evidence.data.source === "http_error" && evidence.data.httpStatus !== null
-              && evidence.data.httpStatus >= 400 && !evidence.data.successfulResponseStarted && !evidence.data.emittedOutput) {
-              retryPrimary = { ...primary, status: "reserved", attempt: job.attempts! + 1 };
-            }
-          }
-        }
+        const refused = job.generationStatus === "failed" && await primaryWasRefused(client, scope, job);
         const updated = await client.query<MutationRow>(
           `UPDATE generation_jobs
               SET status = CASE WHEN operation_kind = 'replace_latest' THEN 'replacement_queued' ELSE 'queued' END,
                   lease_owner = NULL, lease_expires_at = NULL, error_code = NULL, error_message = NULL, updated_at = now()
-                  , orchestration_private = (orchestration_private - 'automaticRepair' - 'continuityReview' - 'semanticRepair' - 'eventCoverageRepair') || jsonb_build_object(
+                  , orchestration_private = (orchestration_private - 'automaticRepair' - 'continuityReview' - 'semanticRepair' - 'eventCoverageRepair' - $3::text[]) || jsonb_build_object(
                     'logicalAttempt', jsonb_build_object('version', 1, 'id', gen_random_uuid()::text,
                       'semanticRepairsConsumed', 0, 'reviewsConsumed', 0, 'automaticRepairsConsumed', 0,
                       'choiceRepairsConsumed', 0, 'eventCoverageRepairsConsumed', 0))
-                    || CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('primaryReservation',$3::jsonb) END
             WHERE id = $1 AND owner_user_id = $2
             RETURNING id, status, operation_kind AS "operationKind", replacement_turn_id AS "replacementTurnId"`,
-          [scope.jobId, scope.ownerUserId, retryPrimary === null ? null : json(retryPrimary)]
+          [scope.jobId, scope.ownerUserId, refused ? ["primaryReservation"] : []]
         );
         const row = updated.rows[0]!;
         await captureGenerationActivity(client, scope.jobId, scope.ownerUserId, ["generation.retry_queued"]);

@@ -18,6 +18,7 @@ import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGeneration
 import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
+  preparedStoryRouteBasis,
   responseContractPreparedFailureRequestBodyCharacterLimit
 } from "../../../packages/database/src/generation-execution-repository.js";
 import type {
@@ -111,7 +112,6 @@ import {
   isNarrationFieldComplete,
   localRpgAssessment,
   logProviderTransportError,
-  ProviderHttpError,
   mechanicsLanguageMatches,
   mechanicsLeakFields,
   parseEventExtension,
@@ -205,14 +205,6 @@ export function castAdmissionFailureReason(error: unknown): CastAdmissionFailure
   return "unexpected_error";
 }
 
-/** Direct-model legacy jobs can retain a basis for budgeting and identity. */
-function nativeStoryRouteBasis(job: Pick<GenerationExecutionPayload, "orchestration_private">) {
-  const state = job.orchestration_private;
-  const routeBasis = state?.textExecutionRouteBasis;
-  return routeBasis?.selection.kind === "openrouter_preset" || state?.queuedResponsePolicy?.version === 2
-    ? routeBasis : undefined;
-}
-
 /**
  * Creates one invocation-specific prompt from private frozen route evidence.
  * The plan remains executor-local and never becomes public transport metadata.
@@ -221,7 +213,7 @@ export function deriveCampaignTextExecutionPlan(
   job: Pick<GenerationExecutionPayload, "orchestration_private">,
   operationPrompt: string
 ): TextExecutionPlan | undefined {
-  const routeBasis = nativeStoryRouteBasis(job);
+  const routeBasis = preparedStoryRouteBasis(job.orchestration_private);
   return routeBasis ? deriveTextExecutionPlan(routeBasis, operationPrompt) : undefined;
 }
 
@@ -255,7 +247,7 @@ export function bindCampaignTextExecutionPlan(
   request: ProviderRequest,
   preboundPlan?: TextExecutionPlan
 ): ProviderRequest {
-  const routeBasis = nativeStoryRouteBasis(job);
+  const routeBasis = preparedStoryRouteBasis(job.orchestration_private);
   if (!routeBasis) {
     if (preboundPlan) throw new Error("A Story text execution plan cannot be bound without its frozen route basis.");
     return request;
@@ -896,9 +888,8 @@ function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: stri
   const preparedError = preparedResponseContractError(error);
   const gateway = preparedError ?? routeError?.cause ?? error;
   const manifestRouting = manifestRoutingSchema.safeParse((gateway as ProviderResult | null)?.manifestRouting).data;
-  // Manifest can reject the harness key or throttle a request before selecting a route.
-  const directFailure = manifestRouting ? (gateway as { providerFailure?: unknown }).providerFailure
-    : gateway instanceof ProviderHttpError && gateway.providerFailure?.rejection?.manifestCode ? gateway.providerFailure : undefined;
+  // A plain request leaves no physical attempt record, so its error is the only source.
+  const directFailure = (gateway as { providerFailure?: unknown } | null)?.providerFailure;
   const providerFailure = projectProviderFailureEvidence(routeError?.providerFailure ?? preparedError?.providerFailure ?? directFailure);
   const routeReason = routeError?.reason;
   const routeCode = routeReason === "rate_limit" ? "provider_rate_limited"
@@ -2596,7 +2587,7 @@ async function executeLoadedGeneration(
       return true;
     }
     const storedRouteBasis = job.orchestration_private?.textExecutionRouteBasis;
-    const routeBasis = nativeStoryRouteBasis(job);
+    const routeBasis = preparedStoryRouteBasis(job.orchestration_private);
     const authority = routeBasis
       ? await collaborators.verifyTextExecutionRouteAuthority?.(job.owner_user_id, routeBasis)
       : undefined;
