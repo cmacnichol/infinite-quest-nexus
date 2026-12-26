@@ -1,6 +1,7 @@
 import { isPointOfViewContextProtocol, isStatusContextProtocol, usesYieldingStateEdits } from "../../contracts/src/story-prompt.js";
 import { castContextStatusFictionFieldSchema, castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
 import { castFieldSchema, stateEditReplacement, type CastEvidence, type CastField } from "../../contracts/src/campaign-cast.js";
+import type { CastWireRevision } from "../../contracts/src/generation.js";
 import { castEvidenceOrder, projectCastProfile, validateCastFiction } from "./campaign-cast.js";
 import { buildScopedEntityCatalog, findEntityReferences } from "./entity-references.js";
 import { estimateTokens } from "./text.js";
@@ -9,6 +10,7 @@ export type CastContextField = { field: CastField; value: string; authority: "us
   evidenceId: string; evidence: CastEvidence };
 export type CastV2ContextField = { field: string; value: string; authority: "user" | "authored" | "observation"; evidenceId: string;
   source: { kind: string; effectiveTurnNumber?: number; turnNumber?: number } };
+/** `content` is what the provider gets. `fields` always name their evidence, also when `content` leaves the ID out. */
 export type CastContextRecord = { characterId: string; revision: number; content: string; fields: (CastContextField | CastV2ContextField)[] };
 export type CastContextReason = "direct_reference" | "open_thread" | "pinned" | "recent_observation" | "recent_mention";
 export type CastContextExplanation = { selected: { characterId: string; name: string; reason: CastContextReason }[]; omitted: { characterId: string; reason: "budget" | "ignored" | "ambiguous" | "not_relevant" | "status" }[]; omittedFields?: { characterId: string; field: string; reason: "budget" }[] };
@@ -59,6 +61,8 @@ export function selectCastContext(input: {
   pointOfViewCharacterId?: string;
   /** Who led the base turn and the two before it, newest first. Read only under the point-of-view context protocols. */
   recentLeaderIds?: readonly string[];
+  /** Frozen on the job. Read only for snapshots from `cast-context-v2` on; an older one is replayed as it was. */
+  castWireRevision?: CastWireRevision;
 }): CastContextSelection {
   const snapshot = castGenerationSnapshotSchema.parse(input.snapshot);
   if (snapshot.version !== "cast-context-v1") return selectCastContextV2(snapshot, input);
@@ -156,19 +160,23 @@ export function selectCastContext(input: {
 /** A v2 provider projection, already ranked by relevance and stripped of non-fiction. */
 export type CastFictionCandidate = { characterId: string; name: string; revision?: number; fields: readonly { field: string; value: string; source: string; evidenceKind?: "turn" | "user" | "world" | "historical_world" | undefined; evidenceId?: string | undefined; effectiveTurn?: number | undefined }[] };
 const CAST_FICTION_FIELD_ORDER = castContextStatusFictionFieldSchema.options;
+type CastFictionRecord = { characterId: string; name: string; revision: number; fields: CastV2ContextField[] };
+/** The record as the provider reads it. From revision 2 on, no field shows its internal evidence ID. */
+function castWireRecord(record: CastFictionRecord, revision: CastWireRevision) {
+  return revision === 1 ? record : { ...record, fields: record.fields.map(({ evidenceId: _internal, ...field }) => field) };
+}
 /** Admit the smallest identities first, then allocate one field per character per round. */
-export function allocateCastFictionContext(candidates: readonly CastFictionCandidate[], headroom: number, notice = "", coverage: CastContextSelection["coverage"] = { fromTurn: null, throughTurn: null, baseTurn: 0, current: false }, overridesFirst = false): {
-  content: string; estimatedTokens: number; omittedCharacterIds: string[]; omittedFieldCount: number; omittedFields: { characterId: string; field: string; reason: "budget" }[];
+export function allocateCastFictionContext(candidates: readonly CastFictionCandidate[], headroom: number, notice = "", coverage: CastContextSelection["coverage"] = { fromTurn: null, throughTurn: null, baseTurn: 0, current: false }, overridesFirst = false, castWireRevision: CastWireRevision = 1): {
+  content: string; records: CastFictionRecord[]; estimatedTokens: number; omittedCharacterIds: string[]; omittedFieldCount: number; omittedFields: { characterId: string; field: string; reason: "budget" }[];
 } {
   const budget = Number.isFinite(headroom) ? Math.min(3000, Math.max(0, Math.floor(headroom))) : 0;
-  type WireField = CastV2ContextField;
-  const records: { characterId: string; name: string; revision: number; fields: WireField[] }[] = [];
+  const records: CastFictionRecord[] = [];
   const omittedCharacterIds: string[] = [];
   let omittedFieldCount = 0;
   const omittedFields: { characterId: string; field: string; reason: "budget" }[] = [];
-  const serialize = () => JSON.stringify({ coverage, notice, characters: records });
+  const serialize = () => JSON.stringify({ coverage, notice, characters: records.map(record => castWireRecord(record, castWireRevision)) });
   for (const candidate of candidates) {
-    const record = { characterId: candidate.characterId, name: candidate.name, revision: candidate.revision ?? 0, fields: [] as WireField[] };
+    const record: CastFictionRecord = { characterId: candidate.characterId, name: candidate.name, revision: candidate.revision ?? 0, fields: [] };
     records.push(record);
     if (estimateTokens(serialize()) > budget) { records.pop(); omittedCharacterIds.push(candidate.characterId); omittedFieldCount += candidate.fields.length; }
   }
@@ -186,11 +194,11 @@ export function allocateCastFictionContext(candidates: readonly CastFictionCandi
     }
   }
   const content = records.length ? serialize() : "";
-  return { content, estimatedTokens: estimateTokens(content), omittedCharacterIds, omittedFieldCount, omittedFields };
+  return { content, records, estimatedTokens: estimateTokens(content), omittedCharacterIds, omittedFieldCount, omittedFields };
 }
 
 /** New captures use their frozen, fiction-only values. Legacy captures continue through v1 above. */
-function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { direction: string; currentScene: string; openThreads: readonly string[]; budgetTokens: number; contextProtocol?: string; pointOfViewCharacterId?: string; recentLeaderIds?: readonly string[] }): CastContextSelection {
+function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { direction: string; currentScene: string; openThreads: readonly string[]; budgetTokens: number; contextProtocol?: string; pointOfViewCharacterId?: string; recentLeaderIds?: readonly string[]; castWireRevision?: CastWireRevision }): CastContextSelection {
   const baseTurn = snapshot.boundary.turnNumber;
   const current = snapshot.discoveryStatus === "current" && snapshot.trackedThroughTurn === baseTurn;
   const coverage = { fromTurn: snapshot.coverageStartTurn, throughTurn: snapshot.trackedThroughTurn, baseTurn, current };
@@ -235,13 +243,13 @@ function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { directio
   const notice = castContextNotice(input.contextProtocol ?? "", current ? "current" : snapshot.discoveryStatus === "off" ? "off" : "pending");
   const candidates = ranked.map(({ person }) => ({ characterId: person.id, revision: person.revision, name: person.name,
     fields: snapshot.fiction!.find(item => item.characterId === person.id)!.fields }));
-  const allocated = allocateCastFictionContext(candidates, input.budgetTokens, notice, coverage, !usesPresets);
-  const wire = allocated.content ? JSON.parse(allocated.content) as { characters: { characterId: string; revision: number; fields: CastV2ContextField[] }[] } : { characters: [] };
-  const admitted = new Set(wire.characters.map(item => item.characterId));
+  const castWireRevision = input.castWireRevision ?? 1;
+  const allocated = allocateCastFictionContext(candidates, input.budgetTokens, notice, coverage, !usesPresets, castWireRevision);
+  const admitted = new Set(allocated.records.map(item => item.characterId));
   const reasons: CastContextReason[] = usesPresets ? ["direct_reference", "open_thread", "recent_observation", "pinned"] : ["direct_reference", "open_thread", "pinned", "recent_observation"];
   return { content: allocated.content, estimatedTokens: allocated.estimatedTokens, coverage, omittedFieldCount: allocated.omittedFieldCount,
     omittedCharacterIds: allocated.omittedCharacterIds,
-    records: wire.characters.map(character => ({ characterId: character.characterId, revision: character.revision, content: JSON.stringify(character), fields: character.fields })),
+    records: allocated.records.map(record => ({ characterId: record.characterId, revision: record.revision, content: JSON.stringify(castWireRecord(record, castWireRevision)), fields: record.fields })),
     explanation: { selected: ranked.filter(item => admitted.has(item.person.id)).map(item => ({ characterId: item.person.id, name: item.person.name, reason: reasons[item.rank]! })),
       omitted: [...omitted, ...allocated.omittedCharacterIds.map(characterId => ({ characterId, reason: "budget" as const }))], omittedFields: allocated.omittedFields } };
 }

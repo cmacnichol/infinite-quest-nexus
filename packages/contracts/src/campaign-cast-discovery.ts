@@ -14,19 +14,26 @@ export const castDiscoveryPolicyPrompt = {
   strict: "cast-discovery-prompt-v1", unique_name: "cast-discovery-prompt-v2", confident_v3: "cast-discovery-prompt-v3"
 } as const satisfies Record<CastIdentityPolicy, CastDiscoveryPromptIdentifier>;
 /** How stated facts are judged. Separate from the identity policy; a frozen job without one is `strict`. */
-export const castFactPolicySchema = z.enum(["strict", "sentence_v2"]);
+export const castFactPolicySchema = z.enum(["strict", "sentence_v2", "outfit_v3"]);
 export type CastFactPolicy = z.infer<typeof castFactPolicySchema>;
 /** The fact policies this build runs. Discovery work frozen under any other one is held for a newer build. */
-export const CAST_RUNNABLE_FACT_POLICIES: readonly CastFactPolicy[] = ["strict", "sentence_v2"];
-/** The response schema each fact policy freezes at admission. */
+export const CAST_RUNNABLE_FACT_POLICIES: readonly CastFactPolicy[] = ["strict", "sentence_v2", "outfit_v3"];
+/** `outfit_v3` keeps the sentence rules for every fact and adds changes of clothes. */
+export const usesSentenceFacts = (policy: CastFactPolicy | undefined): boolean => policy === "sentence_v2" || policy === "outfit_v3";
 /** Use the same policy order for capability displays and persisted scan admission. */
 export function preferredCastVerification<T>(verified: (policy: CastFactPolicy) => T | undefined): T | undefined {
-  return verified("sentence_v2") ?? verified("strict");
+  return verified("outfit_v3") ?? verified("sentence_v2") ?? verified("strict");
 }
 
+/** The response schema each fact policy freezes at admission. */
 export const castFactPolicyOutputSchemaVersion = {
-  strict: "cast-discovery-v1", sentence_v2: "cast-discovery-v2"
+  strict: "cast-discovery-v1", sentence_v2: "cast-discovery-v2", outfit_v3: "cast-discovery-v3"
 } as const satisfies Record<CastFactPolicy, string>;
+/** The `version` that an answer under each fact policy carries. */
+export const castFactPolicyOutputVersion = { strict: 1, sentence_v2: 2, outfit_v3: 3 } as const satisfies Record<CastFactPolicy, number>;
+/** For an answer without a frozen policy, such as a model's test answer. */
+export const castFactPolicyOfAnswer = (answer: unknown): CastFactPolicy => castFactPolicySchema.options.find((policy) =>
+  castFactPolicyOutputVersion[policy] === (answer as { version?: unknown } | null)?.version) ?? "strict";
 export const castDiscoveryFrozenIdentitySchema = z.object({
   // Never defaulted: a `strict` admission is stored without the key, so an older build can still read it.
   factPolicy: castFactPolicySchema.optional(),
@@ -35,6 +42,14 @@ export const castDiscoveryFrozenIdentitySchema = z.object({
 }).strict().refine((value) => castDiscoveryPolicyPrompt[value.identityPolicy] === value.promptIdentifier, "Invalid discovery policy and prompt combination.");
 export const CAST_DISCOVERY_TIMEOUT_MS = 300000;
 export const CAST_DISCOVERY_MAX_TIMEOUT_MS = 3600000;
+/**
+ * The most that a compatible server's model may write for one tracking request. The longest answer seen for a real turn has 1,971
+ * tokens, and a longer one is asked for in halves. Without it a model that does not stop writes until the limit of its profile.
+ */
+export const CAST_DISCOVERY_MAX_OUTPUT_TOKENS = 4096;
+/** OpenAI and OpenRouter count a model's thinking as output, so their requests keep the limit of the profile. */
+export const castDiscoveryOutputLimit = (providerType: string): { maxOutputTokens?: number } =>
+  providerType === "openai_compatible" ? { maxOutputTokens: CAST_DISCOVERY_MAX_OUTPUT_TOKENS } : {};
 // Existing durable jobs retain their original frozen execution policy. A newer one freezes the provider profile's deadline.
 export function isCastDiscoveryTimeout(value: unknown): value is number {
   return value === 30000 || value === 120000
@@ -62,9 +77,11 @@ export const castDiscoveryStatusSchema = z.object({
   unresolvedCount: z.number().int().nonnegative(),
   /** Facts from the latest turns. Absent while no counted turn proposed one. */
   recentFacts: z.object({ fromTurn: z.number().int().positive(), throughTurn: z.number().int().positive(), all: factTotals, clothing: factTotals }).strict().optional(),
+  /** A model that tracks this campaign now and that lately kept writing until its limit without a usable answer. Absent: there is none. */
+  runawayModel: z.object({ model: z.string().min(1), answers: z.number().int().positive() }).strict().optional(),
   firstGap: z.object({ turnNumber: z.number().int().positive(), jobId: z.uuid().nullable(),
     status: z.enum(["missing", "queued", "running", "retry_wait", "failed", "cancelled"]),
-    diagnosticCode: z.enum(["admission_unavailable", "provider_timeout", "provider_failed", "invalid_output", "output_limit",
+    diagnosticCode: z.enum(["admission_unavailable", "provider_timeout", "provider_failed", "invalid_output", "output_limit", "runaway_output",
       "source_requires_manual_scan", "publication_failed"]).nullable() }).strict().nullable()
 }).strict();
 export type CastDiscoveryStatus = z.infer<typeof castDiscoveryStatusSchema>;
@@ -86,9 +103,28 @@ export const castDiscoveryOutputSchema = z.object({ version: z.literal(1), chara
 /** The `sentence_v2` output: the same shape, and an observation may name any tracked field. */
 export const castDiscoveryOutputV2Schema = z.object({ version: z.literal(2), characters: z.array(castPersistedCandidateSchema).max(20) }).strict()
   .refine((value) => new Set(value.characters.map((person) => person.localKey)).size === value.characters.length, "Duplicate local character keys.");
+/** The garments of one change, each with the words of the story that show it. */
+export const CAST_CLOTHING_MAX_ITEMS = 12;
+const garments = z.array(evidence.extend({ item: z.string().trim().min(1).max(200) }).strict()).max(CAST_CLOTHING_MAX_ITEMS);
+/**
+ * What a person put on and took off. The application builds the new outfit from it, so a model never has to write a whole one.
+ * `whole`: these are other clothes, and nothing of the old outfit stays.
+ */
+export const castClothingChangeSchema = z.object({ wears: garments, tookOff: garments, whole: z.boolean() }).strict();
+export type CastClothingChange = z.infer<typeof castClothingChangeSchema>;
+/**
+ * The facts about one person in an `outfit_v3` answer. A model that repeats itself fills a list up to its limit, so the limit is
+ * close to what an answer needs: a first description can fill the eleven appearance fields. Older formats allow 20.
+ */
+export const CAST_OUTFIT_MAX_FACTS = 12;
+/** The `outfit_v3` output: `sentence_v2`, and clothes stand in a field of their own. */
+export const castDiscoveryOutputV3Schema = z.object({ version: z.literal(3),
+  characters: z.array(castPersistedCandidateSchema.extend({ outfit: castClothingChangeSchema.nullable(),
+    observations: z.array(castPersistedCandidateSchema.shape.observations.element).max(CAST_OUTFIT_MAX_FACTS) }).strict()).max(20) }).strict()
+  .refine((value) => new Set(value.characters.map((person) => person.localKey)).size === value.characters.length, "Duplicate local character keys.");
 /** The frozen fact policy chooses the parser. The output never chooses its own. */
 export function castDiscoveryOutputSchemaFor(factPolicy: CastFactPolicy = "strict") {
-  return factPolicy === "sentence_v2" ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema;
+  return factPolicy === "outfit_v3" ? castDiscoveryOutputV3Schema : factPolicy === "sentence_v2" ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema;
 }
 export const castDiscoverySourceSchema = z.object({
   scope: castScopeSchema, turnId: z.uuid(), turnNumber: z.number().int().positive(), narrationRevision: z.number().int().nonnegative(),
@@ -98,7 +134,7 @@ export const castDiscoverySourceSchema = z.object({
   "Duplicate source paragraph IDs.");
 export type CastDiscoveryCandidate = z.infer<typeof castDiscoveryCandidateSchema>;
 export type CastPersistedCandidate = z.infer<typeof castPersistedCandidateSchema>;
-export type CastDiscoveryOutput = z.infer<typeof castDiscoveryOutputSchema> | z.infer<typeof castDiscoveryOutputV2Schema>;
+export type CastDiscoveryOutput = z.infer<typeof castDiscoveryOutputSchema> | z.infer<typeof castDiscoveryOutputV2Schema> | z.infer<typeof castDiscoveryOutputV3Schema>;
 export type CastDiscoverySource = z.infer<typeof castDiscoverySourceSchema>;
 
 export const castDiscoveryIdentitySnapshotSchema = z.object({
@@ -109,7 +145,12 @@ export const castDiscoveryIdentitySnapshotSchema = z.object({
   representedWorldCharacters: z.array(z.object({ characterId: z.uuid(), entityId: z.string().min(1).max(200), equivalentEntityIds: z.array(z.string().min(1).max(200)).max(20).optional(), name: z.string().min(1).max(200),
     aliases: z.array(z.string().min(1).max(200)).max(20), identityHints: z.array(z.string().min(1).max(2000)).max(20).optional() }).strict()).optional(),
   worldCharacters: z.array(z.object({ entityId: z.string().min(1).max(200), equivalentEntityIds: z.array(z.string().min(1).max(200)).max(20).optional(), name: z.string().min(1).max(200),
-    aliases: z.array(z.string().min(1).max(200)).max(20), identityHints: z.array(z.string().min(1).max(2000)).max(20).optional() }).strict())
+    aliases: z.array(z.string().min(1).max(200)).max(20), identityHints: z.array(z.string().min(1).max(2000)).max(20).optional() }).strict()),
+  // Only `outfit_v3` work has these two, because an older build refuses a snapshot with a key that it does not know.
+  /** Whom the narration calls "you". */
+  pointOfViewCharacterId: z.uuid().optional(),
+  /** What each person wore before this source. */
+  outfits: z.array(z.object({ characterId: z.uuid(), clothing: z.string().min(1).max(2000) }).strict()).optional()
 }).strict();
 export type CastDiscoveryIdentitySnapshot = z.infer<typeof castDiscoveryIdentitySnapshotSchema>;
 

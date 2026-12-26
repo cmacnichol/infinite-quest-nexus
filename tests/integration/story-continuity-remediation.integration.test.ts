@@ -286,7 +286,11 @@ integration("prompt-memory remediation composed workflow", () => {
 
   it.each([
     ["omitted no-op arrays", (value: Record<string, unknown>) => { delete value.superseded_facts; delete value.canonical_fact_updates; }],
-    ["content-only fact wrapper", (value: Record<string, unknown>) => { value.canonical_facts = [{ content: "The format beacon is lit." }]; }]
+    ["content-only fact wrapper", (value: Record<string, unknown>) => { value.canonical_facts = [{ content: "The format beacon is lit." }]; }],
+    ["a superseded fact ID that belongs to nothing", (value: Record<string, unknown>) => {
+      value.canonical_facts = [];
+      value.canonical_fact_updates = [{ content: "The format beacon is lit.", supersedes_fact_ids: ["11111111-1111-4111-8111-111111111111"] }];
+    }]
   ])("accepts %s once, preserves raw evidence, and replays accepted authority", async (_label, format) => {
     const fixture = JSON.parse(await readFile(resolve(repositoryRoot, "tests/fixtures/legacy-story.json"), "utf8"));
     fixture.world.title = `Normalization composed ${crypto.randomUUID()}`;
@@ -348,8 +352,7 @@ integration("prompt-memory remediation composed workflow", () => {
   it.each([
     ["metadata-bearing fact wrapper", (value: Record<string, unknown>) => { value.canonical_facts = [{ content: "The beacon is lit.", supersedes_fact_ids: [] }]; }],
     ["missing complete scratchpad", (value: Record<string, unknown>) => { delete value.scratchpad; }],
-    ["mechanics-bearing fact wrapper", (value: Record<string, unknown>) => { value.canonical_facts = [{ content: "The d20 roll is 18." }]; }],
-    ["unsupplied structured supersession", (value: Record<string, unknown>) => { value.canonical_fact_updates = [{ content: "The beacon is lit.", supersedes_fact_ids: ["11111111-1111-4111-8111-111111111111"] }]; }]
+    ["mechanics-bearing fact wrapper", (value: Record<string, unknown>) => { value.canonical_facts = [{ content: "The d20 roll is 18." }]; }]
   ])("rejects %s without mutating accepted authority", async (_label, corrupt) => {
     const fixture = JSON.parse(await readFile(resolve(repositoryRoot, "tests/fixtures/legacy-story.json"), "utf8"));
     fixture.world.title = `Normalization rejection ${crypto.randomUUID()}`;

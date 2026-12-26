@@ -138,7 +138,7 @@ export async function traceLongCampaign(pool: DatabasePool, fixture: Awaited<Ret
       const started = performance.now();
       const plan = (context: typeof authority) => planGenerationPromptContext(context, offlineWriter, systemPrompt, query, [],
         { profile: "brief", minWords: 200, maxWords: 350 }, "action", limit, 61_440,
-        undefined, "story_memory", policy, undefined, undefined, undefined, storyMemoryPolicy.contextProtocol, false, "stable-prefix-v1", 2);
+        undefined, "story_memory", policy, undefined, undefined, undefined, storyMemoryPolicy.contextProtocol, false, "stable-prefix-v1", 2, undefined, 2);
       const first = plan(authority);
       const reservation = {
         recentTurnIds: first.promptContext.recentTurns!.map((entry) => entry.sourceId),

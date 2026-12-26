@@ -13,6 +13,7 @@ import { logger } from "../../../packages/logger/src/index.js";
 import { createCastBackfillRepository } from "../../../packages/database/src/campaign-cast-backfill-repository.js";
 import { createApiCastBackfillApplication } from "./campaign-cast-backfill-composition.js";
 import { createCastAutoScanRepository } from "../../../packages/database/src/campaign-cast-auto-scan-repository.js";
+import { createTextModelCheckRepository } from "../../../packages/database/src/text-model-check-repository.js";
 import { castTrackingLogFields, castTrackingUnavailable, withLease } from "./cast-model-verification.js";
 import { createCastFleshOut } from "./cast-flesh-out.js";
 import { createSceneSuggestions } from "./cast-scene-suggestions.js";
@@ -94,7 +95,8 @@ export function createWorkerCampaignCastApplication(pool: DatabasePool, config: 
   /** Absent: earlier turns are read only when a player starts a scan. */
   providers?: AutomaticScanProviders): CastDiscoveryWorkerApplication {
   const repository = createCastDiscoveryJobRepository(pool, () => config.castDiscoveryEnabled === true, () => config.castBackfillEnabled === true, () => config.castPresetsEnabled === true);
-  const extractor = createCastDiscoveryExtractor({ executor,
+  const modelChecks = createTextModelCheckRepository(pool), extractor = createCastDiscoveryExtractor({ executor,
+    countRunaway: (ownerUserId, providerProfileId, model) => modelChecks.countRunaway({ ownerUserId, providerProfileId, operation: "cast_discovery" }, model),
     readTrackingConcurrency: async (ownerUserId, providerProfileId) => (await pool.query<{ limit: unknown }>(
       "SELECT configuration->'trackingConcurrency' AS limit FROM provider_profiles WHERE id=$1 AND owner_user_id=$2", [providerProfileId, ownerUserId])).rows[0]?.limit ?? null });
   const scans = createCastBackfillRepository(pool, () => config.castDiscoveryEnabled === true && config.castBackfillEnabled === true);

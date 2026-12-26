@@ -3119,22 +3119,106 @@ describe("durable cast discovery", () => {
     expect(await repo.publish(job, applied)).toBe("stale_source");
     expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE id=$1", [job.id])).rows[0].status).toBe("cancelled");
   });
-  it("defers publication through every active generation stage and retains the parsed output", async () => {
-    const f = await fixture(); await f.enqueue();
-    const provider = randomUUID();
-    await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,provider_role,name,base_url,default_model,provider_type)
-      VALUES($1,$2,'text','Cast fixture','http://localhost:1234','fixture','lmstudio')`, [provider, ownerUserId]);
-    const generation = (await pool.query(`INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status)
-      VALUES($1,$2,$3,$4,2,'Continue','queued') RETURNING id`, [ownerUserId, f.scope.campaignId, provider, randomUUID()])).rows[0];
-    const repo = createCastDiscoveryJobRepository(pool, () => true), job = (await repo.claim("a"))!;
-    await repo.checkpoint(job, emptyOutput);
-    for (const status of ["queued", "replacement_queued", "assessing", "generating", "validating", "committing", "recoverable"]) {
-      await pool.query("UPDATE generation_jobs SET status=$2 WHERE id=$1", [generation.id, status]);
-      expect(await repo.publish(job, applied), status).toBe("generation_active");
-    }
-    expect((await pool.query("SELECT checkpoint FROM campaign_cast_discovery_jobs WHERE id=$1", [job.id])).rows[0].checkpoint).toEqual(emptyOutput);
-    await pool.query("UPDATE generation_jobs SET status='failed' WHERE id=$1", [generation.id]);
-    expect(await repo.publish(job, applied)).toBe("complete");
+  describe("an answer that arrives while a story generation is active", () => {
+    const jobs = () => createCastDiscoveryJobRepository(pool, () => true);
+    const startGeneration = async (f: Awaited<ReturnType<typeof fixture>>, status = "generating"): Promise<string> => {
+      await pool.query("INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,base_url) VALUES($1,$2,$3,'lmstudio','http://localhost:1234')",
+        [f.execution.providerProfileId, ownerUserId, randomUUID()]);
+      return (await pool.query(`INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status)
+        VALUES($1,$2,$3,$4,$5,'Continue',$6) RETURNING id`, [ownerUserId, f.scope.campaignId, f.execution.providerProfileId, randomUUID(), f.turnIds.length, status])).rows[0].id;
+    };
+    const setGeneration = (id: string, status: string) => pool.query("UPDATE generation_jobs SET status=$2 WHERE id=$1", [id, status]);
+    /** Sets the short wait after a publication was put off, so that no check depends on how fast the test runs. */
+    const setWait = (scope: { campaignId: string }, seconds: number) => pool.query(`UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp()+$2::integer*interval '1 second'
+      WHERE campaign_id=$1 AND status='queued' AND checkpoint IS NOT NULL`, [scope.campaignId, seconds]);
+    const workspaceRevision = async (scope: { campaignId: string }) => (await pool.query("SELECT workspace_revision FROM campaign_cast_state WHERE campaign_id=$1", [scope.campaignId])).rows[0].workspace_revision;
+
+    it("defers publication through every active generation stage and retains the parsed output", async () => {
+      const f = await fixture(); await f.enqueue();
+      const generation = await startGeneration(f, "queued"), repo = jobs();
+      let job = (await repo.claim("a"))!;
+      await repo.checkpoint(job, proposal());
+      const { identity_snapshot: identities } = (await pool.query("SELECT identity_snapshot FROM campaign_cast_discovery_jobs WHERE id=$1", [job.id])).rows[0];
+      for (const status of ["queued", "replacement_queued", "assessing", "generating", "validating", "committing", "recoverable"]) {
+        await setGeneration(generation, status);
+        expect(await repo.publish(job, applied), status).toBe("generation_active");
+        // The lease ends at once. The answer and its one attempt are kept.
+        expect((await pool.query(`SELECT status,attempt,checkpoint,identity_snapshot,lease_token,lease_owner,lease_expires_at,diagnostic_code,
+          available_at>clock_timestamp() AND available_at<=clock_timestamp()+interval '10 seconds' AS soon FROM campaign_cast_discovery_jobs WHERE id=$1`, [job.id])).rows[0], status)
+          .toEqual({ status: "queued", attempt: 1, checkpoint: proposal(), identity_snapshot: identities, lease_token: null, lease_owner: null, lease_expires_at: null, diagnostic_code: null, soon: true });
+        await setWait(f.scope, 0);
+        const revision = await workspaceRevision(f.scope);
+        // Nobody takes it again before the generation has ended, however long that is.
+        expect(await repo.claim("while-active"), status).toBeNull();
+        expect(await workspaceRevision(f.scope), status).toBe(revision);
+        await setGeneration(generation, "failed");
+        const again = (await repo.claim("a"))!;
+        expect(again, status).toMatchObject({ id: job.id, attempt: 1, output: proposal() });
+        expect(await repo.publish(job, applied), status).toBe("lost_lease");
+        job = again;
+      }
+      expect(await repo.publish(job, applied)).toBe("complete");
+      expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_discovery_receipts WHERE job_id=$1", [job.id])).rows[0].n).toBe(1);
+    });
+
+    it("publishes it soon after the generation without a second request, and reads the next turn after it", async () => {
+      const f = await fixture(), other = await fixture(); await f.enqueue();
+      let generation = "";
+      const read: { campaignId: string; turnNumber: number; knowsMara: boolean }[] = [];
+      const tick = () => runCastDiscoveryOnce({ workerId: "worker", repository: jobs(), extractor: { async extract(claim) {
+        read.push({ campaignId: claim.scope.campaignId, turnNumber: claim.source.turnNumber, knowsMara: claim.identities.characters.some((person) => person.name === "Mara") });
+        // The player starts the next turn while the model still reads the last one.
+        if (!generation) generation = await startGeneration(f);
+        return claim.source.turnNumber === 1 && claim.scope.campaignId === f.scope.campaignId ? proposal() : emptyOutput;
+      } } });
+      expect(await tick()).toBe("generation_active");
+      expect(await tick()).toBe("idle");
+      // Another campaign is read meanwhile.
+      await other.enqueue();
+      expect(await tick()).toBe("complete");
+      const turnId = randomUUID();
+      await withTransaction(pool, async (client) => {
+        await client.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,2,'Mara waits by the bridge.')", [turnId, ownerUserId, f.scope.campaignId]);
+        await client.query("UPDATE campaigns SET active_turn_number=2 WHERE id=$1", [f.scope.campaignId]);
+        await enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId, execution: f.execution, enabled: true });
+        await client.query("UPDATE generation_jobs SET status='completed' WHERE id=$1", [generation]);
+      });
+      // The new turn does not overtake the answer in the few seconds before it is tried again.
+      await setWait(f.scope, 60);
+      expect(await tick()).toBe("idle");
+      await setWait(f.scope, 0);
+      expect(await tick()).toBe("complete");
+      expect((await createPostgresCampaignCastRepository(pool).current(f.scope)).characters.map((person) => person.name)).toContain("Mara");
+      expect(await tick()).toBe("complete");
+      expect(await tick()).toBe("idle");
+      // One request for each turn, and the one for the next turn already knows who the put-off answer found.
+      expect(read).toEqual([{ campaignId: f.scope.campaignId, turnNumber: 1, knowsMara: false }, { campaignId: other.scope.campaignId, turnNumber: 1, knowsMara: false },
+        { campaignId: f.scope.campaignId, turnNumber: 2, knowsMara: true }]);
+    });
+
+    it.each(["replaced", "rewound", "changed without notice"] as const)("discards it when its turn was %s", async (change) => {
+      const f = await fixture(2), id = await f.enqueue(1), repo = jobs();
+      const job = (await repo.claim("a"))!;
+      await repo.checkpoint(job, proposal());
+      const generation = await startGeneration(f, "replacement_queued");
+      expect(await repo.publish(job)).toBe("generation_active");
+      await withTransaction(pool, async (client) => {
+        if (change !== "rewound") await client.query("UPDATE turns SET narration='Iven has green eyes.' WHERE id=$1", [f.turnIds[1]]);
+        if (change !== "changed without notice") await applyCastBoundaryChange(client, f.scope, { turnNumber: change === "rewound" ? 1 : 2, changeKey: "fixture-change" });
+        await client.query("UPDATE generation_jobs SET status='completed' WHERE id=$1", [generation]);
+      });
+      await setWait(f.scope, 0);
+      const next = await repo.claim("b");
+      if (change === "rewound") expect(next).toBeNull();
+      if (change === "replaced") {
+        expect(next).toMatchObject({ output: null, attempt: 1, source: { turnNumber: 2 } });
+        expect(next!.id).not.toBe(id);
+        expect(next!.source.paragraphs.map((paragraph) => paragraph.text).join("")).toBe("Iven has green eyes.");
+      }
+      if (change === "changed without notice") expect(await repo.publish(next!)).toBe("stale_source");
+      expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0].status).toBe("cancelled");
+      expect((await createPostgresCampaignCastRepository(pool).current(f.scope)).characters.filter((person) => person.name === "Mara")).toEqual([]);
+    });
   });
   it("rolls back publication and its receipt together, then resumes the retained checkpoint", async () => {
     const f = await fixture(); await f.enqueue();

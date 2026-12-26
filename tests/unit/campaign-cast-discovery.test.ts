@@ -827,6 +827,86 @@ describe("confident_v3 matching", () => {
   });
 });
 
+describe("outfit_v3", () => {
+  const you = known("44444444-4444-4444-8444-444444444444", "Aria Vale"), iven = { ...known("55555555-5555-4555-8555-555555555555", "Iven"), profile: { "identity.pronouns": "he/him" } };
+  type Garments = { wears?: string[]; tookOff?: string[]; whole?: boolean; quote?: string };
+  const person = (character: CastCharacter, narration: string, clothes: Garments | null, overrides = {}) => {
+    const cite = (items: string[] = []) => items.map((item) => ({ item, paragraphId: "p1", quote: clothes?.quote ?? narration }));
+    return { localKey: character.name, name: character.name, aliases: [], existingCharacterId: character.id, identityEvidence: [{ paragraphId: "p1", quote: narration }],
+      outfit: clothes && { wears: cite(clothes.wears), tookOff: cite(clothes.tookOff), whole: clothes.whole ?? false }, observations: [] as object[], ...overrides };
+  };
+  const validate = (narration: string, characters: object[], outfits: [string, string][] = []) => validateCastDiscovery({ source: source(narration), output: { version: 3, characters }, knownCharacters: [you, iven],
+    pointOfViewCharacterId: you.id, factPolicy: "outfit_v3", identityPolicy: "confident_v3", currentOutfits: new Map(outfits) });
+
+  it("records the whole outfit that a change leaves, with the sentence as evidence", () => {
+    const narration = "You hang up your cloak and pull on a red jacket.";
+    const result = validate(narration, [person(you, narration, { wears: ["red jacket"], tookOff: ["cloak"] })], [[you.id, "a long grey cloak over a linen shirt"]]);
+    expect(result.accepted[0]).toMatchObject({ existingCharacterId: you.id, outfit: { unchanged: false, unclear: false },
+      observations: [{ field: "state.clothing", value: "red jacket, linen shirt", quote: narration, paragraphId: "p1", mode: "fact" }] });
+  });
+  it("completes an identity that only a pronoun states, and still refuses one that nothing states", () => {
+    const named = "Iven comes in. He takes off his coat.", quote = "He takes off his coat.";
+    const change = person(iven, named, { tookOff: ["coat"], quote }, { identityEvidence: [{ paragraphId: "p1", quote }] });
+    expect(validate(named, [change], [[iven.id, "coat, shirt"]]).accepted[0]).toMatchObject({ existingCharacterId: iven.id, observations: [{ value: "shirt" }] });
+    const nobody = "Somebody comes in. He takes off his coat.";
+    expect(validate(nobody, [change], [[iven.id, "coat, shirt"]]).accepted).toEqual([]);
+  });
+  it('knows a person that the answer calls "you"', () => {
+    const narration = "You button your oilskin.";
+    expect(validate(narration, [person(you, narration, { wears: ["oilskin"] }, { name: "You", existingCharacterId: null })]).accepted[0]).toMatchObject({ name: "Aria Vale", existingCharacterId: you.id, observations: [{ value: "oilskin" }] });
+  });
+  it("finds a better sentence when the quoted one names the person only next to a condition", () => {
+    const condition = "\"Let us see if it fits,\" you say, holding the coat open for Iven.", takes = "Iven takes off his grey cloak.", evidence = { identityEvidence: [{ paragraphId: "p1", quote: condition }] }, worn: [string, string][] = [[iven.id, "grey cloak, shirt"]];
+    for (const sentence of [takes, "Iven steps out of the grey cloak."]) {
+      const narration = `${condition}\n\n${sentence}`;
+      expect(validate(narration, [person(iven, narration, { tookOff: ["grey cloak"], quote: sentence }, evidence)], worn).accepted[0]).toMatchObject({ existingCharacterId: iven.id, observations: [{ value: "shirt" }] });
+    }
+    // The clothes sentence may say only "he", also in another paragraph than the name.
+    const before = "The door opens before Iven steps inside.", off = "He takes off his grey cloak.", named = "\"All is well,\" Iven says.";
+    const entry = (narration: string, quote: string) => validate(narration, [person(iven, narration, { tookOff: ["grey cloak"], quote: off }, { identityEvidence: [{ paragraphId: "p1", quote }] })], worn).accepted;
+    expect(entry(`${before}\n\n${named} ${off}`, before)[0]).toMatchObject({ existingCharacterId: iven.id, observations: [{ value: "shirt" }] });
+    // Speech does not show that somebody is there, and "he" alone does not show whom the model means.
+    expect(entry(`${before}\n\n"Iven is late," you say. ${off}`, before)).toEqual([]);
+    expect(validate(`${named}\n\n${off}`, [person(iven, off, { tookOff: ["grey cloak"], quote: off }, { identityEvidence: [{ paragraphId: "p2", quote: off }] })], worn).accepted).toEqual([]);
+    // Without such a sentence nobody is there.
+    const planned = `${condition}\n\nIf Iven comes, he takes off his grey cloak.`;
+    expect(validate(planned, [person(iven, planned, { tookOff: ["grey cloak"], quote: "If Iven comes, he takes off his grey cloak." }, evidence)], worn).accepted).toEqual([]);
+  });
+  it("loses only the fact that is copied wrongly, and not the person", () => {
+    const narration = "You button your oilskin in the small room.", fact = { field: "state.location", value: "small room", mode: "fact", speakerCharacterId: null, paragraphId: "p1" };
+    const result = validate(narration, [person(you, narration, { wears: ["oilskin"] }, { observations: [{ ...fact, quote: "You buttoned your oilskin in the small room." }] })]);
+    expect(result.rejected).toEqual([]);
+    expect(result.accepted[0]).toMatchObject({ observations: [{ field: "state.clothing", value: "oilskin" }], dropped: [{ reason: "quote_not_in_source", observation: { field: "state.location" } }] });
+    // The person itself still has to be in the text.
+    const invented = person(iven, narration, { wears: ["oilskin"], quote: "Iven buttons his oilskin." }, { identityEvidence: [{ paragraphId: "p1", quote: "Iven buttons his oilskin." }] });
+    expect(validate(narration, [invented])).toMatchObject({ accepted: [], rejected: [{ code: "quote_not_in_source" }] });
+  });
+  it("finds the paragraph of an exact quote whose paragraph id is garbled", () => {
+    const narration = "You hang your cloak on the hook.\n\nYou pull on a red jacket.\n\nIven nods. Iven nods.\n\nIven nods.", cite = (item: string, quote: string, paragraphId: string) => ({ item, quote, paragraphId });
+    const outfit = { whole: false, tookOff: [cite("cloak", "You hang your cloak on the hook.", "p1Qx")], wears: [cite("red jacket", "You pull on a red jacket.", "p1")] };
+    const change = { ...person(you, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "You hang your cloak on the hook." }] }), outfit };
+    expect(validate(narration, [change], [[you.id, "cloak, shirt"]]).accepted[0]).toMatchObject({ outfit: { unclear: false }, identityEvidence: [{ paragraphId: "p1" }], observations: [{ value: "red jacket, shirt", paragraphId: "p2" }] });
+    const middle = "By noon the red scarf is around your neck.", small = person(you, middle, { wears: ["red scarf"], quote: "The red scarf is around your neck." }, { identityEvidence: [{ paragraphId: "p1", quote: "the red scarf is around your neck." }] });
+    expect(validate(middle, [small]).accepted[0]).toMatchObject({ observations: [{ value: "red scarf", quote: "the red scarf is around your neck." }] });
+    // Words that stand in two paragraphs do not show where they are from.
+    expect(validate(narration, [person(iven, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "Iven nods." }] })])).toMatchObject({ accepted: [], rejected: [{ code: "quote_not_in_source" }] });
+  });
+  it("counts a change that it cannot follow, and does not record a guess", () => {
+    const narration = "You take off your gloves.";
+    expect(validate(narration, [person(you, narration, { tookOff: ["gloves"] })], [[you.id, "coat"]]).accepted[0]).toMatchObject({ observations: [], outfit: { unclear: true }, dropped: [{ reason: "outfit_unclear" }] });
+  });
+  it("takes no clothes from the ordinary facts", () => {
+    const narration = "You wear a red jacket.", fact = { field: "state.clothing", value: "red jacket", mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: narration };
+    expect(validate(narration, [person(you, narration, null, { observations: [fact] })]).accepted[0]).toMatchObject({ observations: [], dropped: [{ reason: "unsupported_field" }] });
+  });
+  it("tells the model who \"you\" is and what the known people wear, and only under these rules", () => {
+    const input = { source: source("You wait for Iven."), knownCharacters: [you, iven], identityPolicy: "confident_v3" as const, pointOfViewCharacterId: you.id, outfits: [{ characterId: iven.id, clothing: "a brown coat" }] };
+    const request = JSON.parse(buildCastDiscoveryInput({ ...input, factPolicy: "outfit_v3" }));
+    expect(request.you).toBe(you.id);
+    expect(request.knownCharacters.map((item: { name: string; currentClothing: string | null }) => [item.name, item.currentClothing])).toEqual([["Aria Vale", null], ["Iven", "a brown coat"]]);
+    for (const factPolicy of ["strict", "sentence_v2"] as const) expect(buildCastDiscoveryInput({ ...input, factPolicy })).not.toMatch(/"you"|currentClothing/u);
+  });
+});
 describe("draft story factual support", () => {
   it("requires extractive attributed factual evidence and rejects unsafe contexts", async () => {
     const { supportsCastDraftFact } = await import("../../packages/domain/src/campaign-cast-discovery.js");

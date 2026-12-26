@@ -20,7 +20,7 @@ import type { CastDiscoveryClaim, CastDiscoveryExecution, CastStoryFallback, Cas
 import { responseContractProviderTypeSchema } from "../../contracts/src/text-response-format.js";
 export type { CastDiscoveryClaim, CastDiscoveryExecution, CastStoryFallback, CastTrackingExecution } from "../../application/src/campaign-cast/discovery.js";
 type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[]; facts?: CastFactCounts } };
-const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "output_limit", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
+const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "output_limit", "runaway_output", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
 
 /**
  * Whether a campaign's stored Character tracking level grants discovery. The caller's `enabled()` gate already
@@ -236,7 +236,7 @@ async function fallBackToStory(client: DatabaseClient, job: { id: string; campai
   const providerProfileId = job.execution_snapshot.providerProfileId, storyProviderProfileId = fallback.execution.providerProfileId;
   await client.query("UPDATE campaign_cast_discovery_jobs SET execution_snapshot=$2,story_fallback=NULL WHERE id=$1", [job.id, JSON.stringify(fallback.execution)]);
   logger.warn({ event: "auxiliary_model_fallback", task: "cast_discovery", jobId: job.id, campaignId: job.campaign_id, source: fallback.source,
-    reason: job.diagnostic_code === "source_requires_manual_scan" ? "too_large" : job.diagnostic_code === "invalid_output" || job.diagnostic_code === "output_limit" ? "invalid_output" : "provider_failed",
+    reason: job.diagnostic_code === "source_requires_manual_scan" ? "too_large" : ["invalid_output", "output_limit", "runaway_output"].includes(job.diagnostic_code ?? "") ? "invalid_output" : "provider_failed",
     providerProfileId, storyProviderProfileId });
   if (!job.scan_id) return;
   // One odd answer does not move a long scan. A model that fails turn after turn does, so that the rest of the scan does not pay for it.
@@ -247,6 +247,9 @@ async function fallBackToStory(client: DatabaseClient, job: { id: string; campai
   [job.scan_id, storyProviderProfileId, job.id, SCAN_FALLBACK_TURNS, job.turn_number]);
   if (moved.rowCount) logger.warn({ event: "auxiliary_model_scan_fallback", scanId: job.scan_id, campaignId: job.campaign_id, providerProfileId, storyProviderProfileId });
 }
+
+/** While one of these is active nothing is published. claim() and publish() have to agree on it, or a finished answer goes back and forth between them. */
+const ACTIVE_GENERATION = "('queued','replacement_queued','assessing','generating','validating','committing','recoverable')";
 
 export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: () => boolean, scansEnabled = () => false, presetsEnabled = () => false,
   factPolicies: readonly CastFactPolicy[] = CAST_RUNNABLE_FACT_POLICIES) {
@@ -358,6 +361,13 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           ) pick
           WHERE NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs live WHERE live.campaign_id=c.id
             AND live.status='running' AND live.lease_expires_at>clock_timestamp())
+          -- A finished answer that publish() put off keeps the place of its job: nothing of the campaign starts before it,
+          -- so the next turn is read with what it found. It is not taken either while the generation is active, which can wait
+          -- for the player for days: each try would only change the job's state and the workspace revision.
+          AND NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs answered WHERE answered.campaign_id=c.id
+            AND answered.status IN ('queued','running','retry_wait') AND answered.checkpoint IS NOT NULL
+            AND (answered.available_at>clock_timestamp() OR EXISTS (SELECT 1 FROM generation_jobs g
+              WHERE g.campaign_id=c.id AND g.owner_user_id=c.owner_user_id AND g.status IN ${ACTIVE_GENERATION})))
           ORDER BY pick.available_at,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), CAST_DISCOVERY_PROTOCOL, factPolicies])).rows[0];
         if (!candidate || !enabled()) return null;
         // Recheck eligibility under the campaign lock: another worker may have
@@ -382,7 +392,8 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         if (fallback) await fallBackToStory(client, job, fallback);
         const token = randomUUID();
         const leaseMs = (fallback?.execution ?? readExecution(job.execution_snapshot)).plan.requestTimeoutMs! + 60000;
-        const identities = job.identity_snapshot ?? await captureCastDiscoveryIdentities(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
+        const identities = job.identity_snapshot ?? await captureCastDiscoveryIdentities(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id }, undefined,
+          (fallback?.execution ?? readExecution(job.execution_snapshot)).admission?.factPolicy === "outfit_v3" ? { turnId: job.turn_id, turnNumber: job.turn_number, chunkOrdinal: job.chunk_ordinal } : undefined);
         const result = await client.query(`UPDATE campaign_cast_discovery_jobs SET status='running',lease_token=$2,lease_owner=$3,
           lease_expires_at=clock_timestamp()+($5::integer * interval '1 millisecond'),attempt=attempt+CASE WHEN checkpoint IS NULL THEN 1 ELSE 0 END,
           identity_snapshot=$4,updated_at=clock_timestamp() WHERE id=$1 RETURNING *`, [job.id, token, worker, JSON.stringify(identities), leaseMs]);
@@ -441,6 +452,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           }
           return true;
         }
+        // A runaway answer comes here as well: its text is not too long, and the same request often succeeds the next time.
         await client.query(`UPDATE campaign_cast_discovery_jobs SET status=$2,diagnostic_code=$3,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,
           available_at=clock_timestamp()+interval '5 seconds',updated_at=clock_timestamp() WHERE id=$1`,
         [claim.id, live.row.attempt < 2 ? "retry_wait" : "failed", code]);
@@ -463,11 +475,16 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           await client.query("UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE id=$1", [current.id]);
           return "stale_source" as const;
         }
-        const generation = (await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
-          AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`,
-        [current.scope.campaignId, current.scope.ownerUserId])).rows[0];
-        if (generation) return "generation_active" as const;
         if (current.output === null) throw new Error("Discovery output must be checkpointed before publication.");
+        const generation = (await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+          AND status IN ${ACTIVE_GENERATION} LIMIT 1`,
+        [current.scope.campaignId, current.scope.ownerUserId])).rows[0];
+        if (generation) {
+          // The job goes back with its answer, and without a spent attempt, instead of holding the campaign until the lease ends.
+          await client.query(`UPDATE campaign_cast_discovery_jobs SET status='queued',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,
+            available_at=clock_timestamp()+interval '5 seconds',updated_at=clock_timestamp() WHERE id=$1`, [current.id]);
+          return "generation_active" as const;
+        }
         const receipt = await apply(client, current);
         z.array(z.uuid()).parse(receipt.characterIds); z.array(z.uuid()).parse(receipt.observationIds);
         facts = receipt.validationSummary?.facts;

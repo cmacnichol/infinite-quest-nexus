@@ -42,6 +42,18 @@ describe("canonical private generation context", () => {
     expect(() => context.readFrozenHistoryRevision({ ...layout, ...typed }, untracked)).toThrow();
   });
 
+  it("reads the cast wire revision, and refuses an unknown one or one that no cast block can use", () => {
+    const policy = defaultStoryMemoryPolicy("r3");
+    const base = { policy, policyHash: storyMemoryPolicyHash(policy), providerConfigurationFingerprint: hash };
+    const untracked = storyMemoryPolicySnapshotSchema.parse({ ...base, promptProtocol: "story-v14-continuity-context", contextProtocol: "current-continuity-v3" });
+    const oldest = storyMemoryPolicySnapshotSchema.parse({ ...base, castContext: true, promptProtocol: "story-v17-campaign-cast", contextProtocol: "current-continuity-v4" });
+    const cast = storyMemoryPolicySnapshotSchema.parse({ ...base, castContext: true, castDiscoveryEnabled: true, promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" });
+    for (const options of [undefined, null, {}, { historyRevision: 2 }]) for (const saved of [null, untracked, oldest, cast]) expect(context.readFrozenCastWireRevision(options, saved)).toBe(1);
+    expect(context.readFrozenCastWireRevision({ castWireRevision: 2 }, cast)).toBe(2);
+    for (const revision of [1, 3, "2", null]) expect(() => context.readFrozenCastWireRevision({ castWireRevision: revision }, cast)).toThrow();
+    for (const saved of [null, untracked, oldest]) expect(() => context.readFrozenCastWireRevision({ castWireRevision: 2 }, saved)).toThrow();
+  });
+
   it("requires explicit cast fences in v4 and leaves frozen v3 identities unchanged", () => {
     const v3 = { ...baseIdentity, version: "generation-base-v3", characterProfileRevision: 0, characterProfileFingerprint: hash };
     const v4 = { ...v3, version: "generation-base-v4", castRevision: 4, castTimelineRevision: 2,

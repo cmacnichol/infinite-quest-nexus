@@ -36,6 +36,7 @@ import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeeded
 import { writeStartingCharacterProfile } from "./starting-profile-repository.js";
 import { editStartingProfileSchema, startingProfileViewSchema, type StartingProfileView } from "../../contracts/src/campaign-cast.js";
 import { effectiveCampaignCharacter } from "../../domain/src/world-characters.js";
+import { castCharacterAuthority } from "../../domain/src/point-of-view-authority.js";
 import { checkFleshOutProposal, fleshOutEligiblePaths, fleshOutProfile, profileValue } from "../../domain/src/cast-flesh-out.js";
 import { characterProfileSchema, worldContentSchema, worldPointOfViewEligible, type CharacterProfile, type PlayableCharacter } from "../../contracts/src/world-library.js";
 import { characterFictionAuthority, projectCastFictionText, projectCastName } from "../../domain/src/character-fiction-authority.js";
@@ -759,6 +760,52 @@ export async function readCastStatusesAtWithClient(client: DatabaseClient, scope
     const status = statuses.get(person.mergedIntoCharacterId ?? person.id);
     return status ? [[person.id, status] as const] : [];
   }));
+}
+
+/**
+ * What each character wore as of one turn: the recorded clothing, or else what they usually wear. Under `outfit_v3` a turn says what
+ * came and went, so this is what it changes.
+ */
+export async function readCastOutfitsAtWithClient(client: DatabaseClient, scope: CastScope, turnNumber: number): Promise<Map<string, string>> {
+  const { cast, recordedAt } = await readClothingRecords(client, scope), recorded = recordedAt(turnNumber);
+  const starting = (await client.query<{ character_profile: unknown; character_snapshot: unknown }>(`SELECT starting.character_profile, campaign.character_snapshot FROM campaigns campaign
+    JOIN campaign_starting_profiles starting ON starting.campaign_id=campaign.id AND starting.owner_user_id=campaign.owner_user_id
+    WHERE campaign.id=$1 AND campaign.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
+  const usually = (person: CastCharacter) => (person.origin.kind === "protagonist"
+    ? effectiveCampaignCharacter(starting?.character_profile, starting?.character_snapshot).profile : castCharacterAuthority(person).profile)?.appearance.clothing;
+  return new Map(cast.characters.flatMap((person) => {
+    const target = cast.characters.find((other) => other.id === person.mergedIntoCharacterId) ?? person;
+    const clothing = projectCastFictionText(recorded.get(target.id)?.text || usually(target) || "", 2000);
+    return clothing ? [[person.id, clothing] as const] : [];
+  }));
+}
+
+/** The recorded clothing of a character as of one turn, with the turn that it comes from. `edited`: a person wrote it. */
+export type CastClothingRecord = Readonly<{ text: string; turnNumber: number; edited: boolean }>;
+/** The answer reads any turn, because a picture needs what people wore before a turn and what was written during it. */
+export async function readCastClothingRecordsWithClient(client: DatabaseClient, scope: CastScope): Promise<(turnNumber: number) => Map<string, CastClothingRecord>> {
+  const { cast, recordedAt } = await readClothingRecords(client, scope);
+  return (turnNumber) => {
+    const recorded = recordedAt(turnNumber);
+    return new Map(cast.characters.flatMap((person) => {
+      const record = recorded.get(person.mergedIntoCharacterId ?? person.id);
+      return record ? [[person.id, record] as const] : [];
+    }));
+  };
+}
+
+async function readClothingRecords(client: DatabaseClient, scope: CastScope) {
+  const { snapshot: cast, details, retractedObservationIds } = await readCastProjection(client, scope);
+  const until = <T extends { field: string; evidence: CastEvidence }>(items: readonly T[], turnNumber: number) => items.filter((item) => item.field === "state.clothing" && castEvidenceOrder(item.evidence)[0] <= turnNumber);
+  const recordedAt = (turnNumber: number) => new Map(details.flatMap((item) => {
+    const observations = until(item.observations, turnNumber), overrides = until(item.overrides, turnNumber);
+    const text = projectCastProfile({ observations, overrides, retractedObservationIds })["state.clothing"];
+    // The value does not say where it comes from, so this is the newest entry that has it.
+    const sources = [...observations.filter((entry) => !retractedObservationIds.has(entry.id)), ...overrides].filter((entry) => entry.value === text).map((entry) => entry.evidence);
+    const newest = sources.sort((a, b) => castEvidenceOrder(a)[0] - castEvidenceOrder(b)[0] || Number(a.kind === "user") - Number(b.kind === "user")).at(-1);
+    return text && newest ? [[item.characterId, { text, turnNumber: castEvidenceOrder(newest)[0], edited: newest.kind === "user" }] as const] : [];
+  }));
+  return { cast, recordedAt };
 }
 
 /** The current cast and its journal, without a lock or a write. */

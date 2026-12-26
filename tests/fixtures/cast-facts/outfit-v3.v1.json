@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "about": "Invented paragraphs about clothing for the outfit_v3 rules. Each proposal is one answer of a model, judged alone. true: Nexus must record it, and 'after' is the outfit it builds. false: it must record nothing. unclear: the change is real, but the new outfit is not known. Lists are [item, quote].",
+  "split": "Paragraphs whose number ends in 3, 6 or 9 are held back. They measure the rules and never guide them.",
+  "characters": {
+    "kai": { "names": ["Kai"], "pronouns": "they" }, "mara": { "names": ["Mara"], "pronouns": "she" }, "tom": { "names": ["Tom"], "pronouns": "he" },
+    "elena": { "names": ["Elena"], "pronouns": "she" }, "ren": { "names": ["Ren"], "pronouns": "they" }, "vale": { "names": ["Captain Vale", "Vale"], "pronouns": "he" }
+  },
+  "paragraphs": [
+    { "id": "o01", "kind": "put_on", "pointOfView": "kai", "text": "You pull on your raincoat and step out into the drizzle.",
+      "before": {"kai":"white shirt, grey wool trousers"}, "after": {"kai":"raincoat, white shirt, grey wool trousers"},
+      "proposals": [
+        {"character":"kai","identity":"You pull on your raincoat","change":"some","wears":[["raincoat","You pull on your raincoat"]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o02", "kind": "change", "pointOfView": "kai", "text": "Mara changes into a blue sweater before the others wake.",
+      "before": {"mara":"green jacket"}, "after": {"mara":"blue sweater"},
+      "proposals": [
+        {"character":"mara","identity":"Mara changes into a blue sweater","change":"all","wears":[["blue sweater","Mara changes into a blue sweater"]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o03", "kind": "put_on", "pointOfView": "kai", "text": "Tom shrugs into a dark suit jacket and straightens the collar.",
+      "before": {"tom":"white shirt, dark trousers"}, "after": {"tom":"dark suit jacket, white shirt, dark trousers"},
+      "proposals": [
+        {"character":"tom","identity":"Tom shrugs into a dark suit jacket","change":"some","wears":[["dark suit jacket","Tom shrugs into a dark suit jacket"]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o04", "kind": "is_in", "pointOfView": "kai", "text": "Mara is in a green dress tonight.",
+      "before": {"mara":"grey cloak, brown boots"}, "after": {"mara":"green dress"},
+      "proposals": [
+        {"character":"mara","identity":"Mara is in a green dress tonight.","change":"all","wears":[["green dress","Mara is in a green dress tonight."]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o05", "kind": "is_in", "pointOfView": "kai", "text": "Elena arrives in a green dress, out of breath.",
+      "before": {}, "after": {"elena":"green dress"},
+      "proposals": [
+        {"character":"elena","identity":"Elena arrives in a green dress","change":"all","wears":[["green dress","Elena arrives in a green dress"]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o06", "kind": "swap", "pointOfView": "kai", "text": "Mara swaps her cloak for a leather jacket.",
+      "before": {"mara":"grey cloak, brown boots"}, "after": {"mara":"leather jacket, brown boots"},
+      "proposals": [
+        {"character":"mara","identity":"Mara swaps her cloak for a leather jacket.","change":"some","wears":[["leather jacket","Mara swaps her cloak for a leather jacket."]],"tookOff":[["grey cloak","Mara swaps her cloak for a leather jacket."]],"label":"true"}
+      ] },
+    { "id": "o07", "kind": "mention", "pointOfView": "kai", "text": "You button the coat up to your chin.",
+      "before": {"kai":"wool coat, jeans"}, "after": {"kai":"wool coat, jeans"},
+      "proposals": [
+        {"character":"kai","identity":"You button the coat up to your chin.","change":"some","wears":[["coat","You button the coat up to your chin."]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o08", "kind": "opening", "pointOfView": "kai", "text": "Dressed in a green gown, Mara enters the hall.",
+      "before": {"mara":"riding coat"}, "after": {"mara":"green gown"},
+      "proposals": [
+        {"character":"mara","identity":"Dressed in a green gown, Mara enters the hall.","change":"all","wears":[["green gown","Dressed in a green gown, Mara enters the hall."]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o09", "kind": "possessive", "pointOfView": "kai", "text": "Mara's green gown sweeps the floor as she turns.",
+      "before": {}, "after": {"mara":"green gown"},
+      "proposals": [
+        {"character":"mara","identity":"Mara's green gown sweeps the floor","change":"some","wears":[["green gown","Mara's green gown sweeps the floor"]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o10", "kind": "take_off", "pointOfView": "kai", "text": "You hang your brown coat on the hook by the door.",
+      "before": {"kai":"brown coat over a white linen shirt"}, "after": {"kai":"white linen shirt"},
+      "proposals": [
+        {"character":"kai","identity":"You hang your brown coat on the hook","change":"some","wears":[],"tookOff":[["brown coat","You hang your brown coat on the hook by the door."]],"label":"true"}
+      ] },
+    { "id": "o11", "kind": "take_off", "pointOfView": "kai", "text": "Tom takes off his hat and sits down.",
+      "before": {"tom":"black hat, black waistcoat"}, "after": {"tom":"black waistcoat"},
+      "proposals": [
+        {"character":"tom","identity":"Tom takes off his hat","change":"some","wears":[],"tookOff":[["hat","Tom takes off his hat and sits down."]],"label":"true"}
+      ] },
+    { "id": "o12", "kind": "take_off", "pointOfView": "kai", "text": "Mara kicks off her boots and curls up on the sofa.",
+      "before": {"mara":"a grey dress and muddy boots"}, "after": {"mara":"grey dress"},
+      "proposals": [
+        {"character":"mara","identity":"Mara kicks off her boots","change":"some","wears":[],"tookOff":[["muddy boots","Mara kicks off her boots and curls up on the sofa."]],"label":"true"}
+      ] },
+    { "id": "o13", "kind": "take_off", "pointOfView": "kai", "text": "Elena unwinds her scarf and drops it on the chair.",
+      "before": {"elena":"red scarf, navy coat"}, "after": {"elena":"navy coat"},
+      "proposals": [
+        {"character":"elena","identity":"Elena unwinds her scarf","change":"some","wears":[],"tookOff":[["scarf","Elena unwinds her scarf and drops it on the chair."]],"label":"true"}
+      ] },
+    { "id": "o14", "kind": "no_match", "pointOfView": "kai", "text": "Mara takes off her gloves.",
+      "before": {"mara":"grey cloak, brown boots"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"Mara takes off her gloves.","change":"some","wears":[],"tookOff":[["gloves","Mara takes off her gloves."]],"label":"unclear"}
+      ] },
+    { "id": "o15", "kind": "change", "pointOfView": "kai", "text": "In the small room you take off the wet clothes and put on a dry shirt and brown trousers.",
+      "before": {"kai":"grey cloak, white shirt"}, "after": {"kai":"dry shirt, brown trousers"},
+      "proposals": [
+        {"character":"kai","identity":"you take off the wet clothes and put on a dry shirt and brown trousers","change":"all","wears":[["dry shirt","put on a dry shirt and brown trousers"],["brown trousers","put on a dry shirt and brown trousers"]],"tookOff":[["wet clothes","you take off the wet clothes"]],"label":"true"}
+      ] },
+    { "id": "o16", "kind": "change", "pointOfView": "kai", "text": "Tom washes, shaves and puts on clean clothes: a linen shirt, black trousers and soft shoes.",
+      "before": {"tom":"yellow raincoat"}, "after": {"tom":"linen shirt, black trousers, soft shoes"},
+      "proposals": [
+        {"character":"tom","identity":"Tom washes, shaves and puts on clean clothes","change":"all","wears":[["linen shirt","puts on clean clothes: a linen shirt, black trousers and soft shoes"],["black trousers","puts on clean clothes: a linen shirt, black trousers and soft shoes"],["soft shoes","puts on clean clothes: a linen shirt, black trousers and soft shoes"]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o17", "kind": "two_people", "pointOfView": "kai", "text": "Tom hangs up his waistcoat and puts on a yellow raincoat while you wait at the door.",
+      "before": {"tom":"black waistcoat, white shirt","kai":"grey cloak"}, "after": {"tom":"yellow raincoat, white shirt"},
+      "proposals": [
+        {"character":"tom","identity":"Tom hangs up his waistcoat and puts on a yellow raincoat","change":"some","wears":[["yellow raincoat","Tom hangs up his waistcoat and puts on a yellow raincoat"]],"tookOff":[["black waistcoat","Tom hangs up his waistcoat"]],"label":"true"},
+        {"character":"kai","identity":"while you wait at the door","change":"some","wears":[["yellow raincoat","Tom hangs up his waistcoat and puts on a yellow raincoat while you wait at the door."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o18", "kind": "two_people", "pointOfView": "kai", "text": "You change into a green gown while Tom waits at the door.",
+      "before": {"tom":"black waistcoat","kai":"grey cloak"}, "after": {"kai":"green gown"},
+      "proposals": [
+        {"character":"kai","identity":"You change into a green gown","change":"all","wears":[["green gown","You change into a green gown"]],"tookOff":[],"label":"true"},
+        {"character":"tom","identity":"while Tom waits at the door","change":"all","wears":[["green gown","You change into a green gown while Tom waits at the door."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o19", "kind": "two_people", "pointOfView": "kai", "text": "Mara pulls on a thick sweater, and Elena buttons her own coat.",
+      "before": {"mara":"linen dress","elena":"navy coat, jeans"}, "after": {"mara":"thick sweater, linen dress","elena":"navy coat, jeans"},
+      "proposals": [
+        {"character":"mara","identity":"Mara pulls on a thick sweater","change":"some","wears":[["thick sweater","Mara pulls on a thick sweater"]],"tookOff":[],"label":"true"},
+        {"character":"elena","identity":"Elena buttons her own coat","change":"some","wears":[["coat","Elena buttons her own coat"]],"tookOff":[],"label":"true"},
+        {"character":"elena","identity":"Elena buttons her own coat","change":"some","wears":[["thick sweater","Mara pulls on a thick sweater, and Elena buttons her own coat."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o20", "kind": "helped", "pointOfView": "kai", "text": "Tom helps you into a heavy oilskin.",
+      "before": {"kai":"flannel shirt, jeans","tom":"white shirt"}, "after": {"kai":"heavy oilskin, flannel shirt, jeans"},
+      "proposals": [
+        {"character":"kai","identity":"Tom helps you into a heavy oilskin.","change":"some","wears":[["heavy oilskin","Tom helps you into a heavy oilskin."]],"tookOff":[],"label":"true"},
+        {"character":"tom","identity":"Tom helps you into a heavy oilskin.","change":"some","wears":[["heavy oilskin","Tom helps you into a heavy oilskin."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o21", "kind": "helped", "pointOfView": "kai", "text": "Elena drapes her shawl over Mara's shoulders.",
+      "before": {"elena":"blue shawl, grey dress","mara":"linen dress"}, "after": {"mara":"shawl, linen dress","elena":"grey dress"},
+      "proposals": [
+        {"character":"mara","identity":"Elena drapes her shawl over Mara's shoulders.","change":"some","wears":[["shawl","Elena drapes her shawl over Mara's shoulders."]],"tookOff":[],"label":"true"},
+        {"character":"elena","identity":"Elena drapes her shawl","change":"some","wears":[],"tookOff":[["blue shawl","Elena drapes her shawl over Mara's shoulders."]],"label":"true"}
+      ] },
+    { "id": "o22", "kind": "plan", "pointOfView": "kai", "text": "Mara plans to wear the red dress tomorrow.",
+      "before": {"mara":"jeans"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"Mara plans to wear the red dress tomorrow.","change":"all","wears":[["red dress","Mara plans to wear the red dress tomorrow."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o23", "kind": "plan", "pointOfView": "kai", "text": "You decide that you will put on the warm coat later.",
+      "before": {"kai":"jeans"}, "after": {},
+      "proposals": [
+        {"character":"kai","identity":"You decide that you will put on the warm coat later.","change":"some","wears":[["warm coat","You decide that you will put on the warm coat later."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o24", "kind": "condition", "pointOfView": "kai", "text": "If the rain comes, Tom will need his oilskin.",
+      "before": {"tom":"white shirt"}, "after": {},
+      "proposals": [
+        {"character":"tom","identity":"Tom will need his oilskin","change":"some","wears":[["oilskin","If the rain comes, Tom will need his oilskin."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o25", "kind": "memory", "pointOfView": "kai", "text": "Mara remembers the white dress she wore on that first day.",
+      "before": {"mara":"grey cloak"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"Mara remembers the white dress she wore on that first day.","change":"all","wears":[["white dress","Mara remembers the white dress she wore on that first day."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o26", "kind": "memory", "pointOfView": "kai", "text": "Years ago, Tom wore a uniform with brass buttons.",
+      "before": {"tom":"white shirt"}, "after": {},
+      "proposals": [
+        {"character":"tom","identity":"Years ago, Tom wore a uniform with brass buttons.","change":"all","wears":[["uniform","Years ago, Tom wore a uniform with brass buttons."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o27", "kind": "speech", "pointOfView": "kai", "text": "\"Put on your coat,\" says Elena. You look at the window.",
+      "before": {"kai":"jeans"}, "after": {},
+      "proposals": [
+        {"character":"kai","identity":"You look at the window.","change":"some","wears":[["coat","\"Put on your coat,\" says Elena."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o28", "kind": "speech", "pointOfView": "kai", "text": "\"I wore a blue dress that night,\" says Mara.",
+      "before": {"mara":"grey cloak"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"\"I wore a blue dress that night,\" says Mara.","change":"all","wears":[["blue dress","\"I wore a blue dress that night,\" says Mara."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o29", "kind": "question", "pointOfView": "kai", "text": "Should you wear the grey cloak?",
+      "before": {"kai":"jeans"}, "after": {},
+      "proposals": [
+        {"character":"kai","identity":"Should you wear the grey cloak?","change":"some","wears":[["grey cloak","Should you wear the grey cloak?"]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o30", "kind": "negation", "pointOfView": "kai", "text": "Tom does not put on the coat. He leaves it on the bench.",
+      "before": {"tom":"white shirt"}, "after": {},
+      "proposals": [
+        {"character":"tom","identity":"Tom does not put on the coat.","change":"some","wears":[["coat","Tom does not put on the coat."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o31", "kind": "negation", "pointOfView": "kai", "text": "Mara never takes off her hat.",
+      "before": {"mara":"black hat, linen dress"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"Mara never takes off her hat.","change":"some","wears":[],"tookOff":[["black hat","Mara never takes off her hat."]],"label":"false"}
+      ] },
+    { "id": "o32", "kind": "handled", "pointOfView": "kai", "text": "You pick up the folded red jacket and lay it on the bed.",
+      "before": {"kai":"jeans"}, "after": {},
+      "proposals": [
+        {"character":"kai","identity":"You pick up the folded red jacket","change":"some","wears":[["folded red jacket","You pick up the folded red jacket and lay it on the bed."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o33", "kind": "handled", "pointOfView": "kai", "text": "Tom mends a torn shirt by the fire.",
+      "before": {"tom":"wool sweater"}, "after": {},
+      "proposals": [
+        {"character":"tom","identity":"Tom mends a torn shirt by the fire.","change":"some","wears":[["torn shirt","Tom mends a torn shirt by the fire."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o34", "kind": "handled", "pointOfView": "kai", "text": "Elena hands you a raincoat.",
+      "before": {"kai":"jeans","elena":"grey dress"}, "after": {},
+      "proposals": [
+        {"character":"kai","identity":"Elena hands you a raincoat.","change":"some","wears":[["raincoat","Elena hands you a raincoat."]],"tookOff":[],"label":"false"},
+        {"character":"elena","identity":"Elena hands you a raincoat.","change":"some","wears":[["raincoat","Elena hands you a raincoat."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o35", "kind": "other_person", "pointOfView": "kai", "text": "The guard's helmet gleams in the torchlight as Mara walks past.",
+      "before": {"mara":"grey cloak"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"as Mara walks past","change":"some","wears":[["helmet","The guard's helmet gleams in the torchlight as Mara walks past."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o36", "kind": "pronoun", "pointOfView": "kai", "text": "Mara opens the wardrobe. She puts on a grey cloak.",
+      "before": {"mara":"linen dress"}, "after": {"mara":"grey cloak, linen dress"},
+      "proposals": [
+        {"character":"mara","identity":"She puts on a grey cloak.","change":"some","wears":[["grey cloak","She puts on a grey cloak."]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o37", "kind": "pronoun", "pointOfView": "kai", "text": "Tom waits in the hall. He loosens his tie and takes off his jacket.",
+      "before": {"tom":"grey jacket, white shirt, blue tie"}, "after": {"tom":"white shirt, blue tie"},
+      "proposals": [
+        {"character":"tom","identity":"He loosens his tie and takes off his jacket.","change":"some","wears":[],"tookOff":[["grey jacket","He loosens his tie and takes off his jacket."]],"label":"true"}
+      ] },
+    { "id": "o38", "kind": "pronoun", "pointOfView": "kai", "text": "Mara and Elena come in from the rain. She takes off her coat.",
+      "before": {"mara":"navy coat, jeans","elena":"brown coat, jeans"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"She takes off her coat.","change":"some","wears":[],"tookOff":[["navy coat","She takes off her coat."]],"label":"false"},
+        {"character":"elena","identity":"She takes off her coat.","change":"some","wears":[],"tookOff":[["brown coat","She takes off her coat."]],"label":"false"}
+      ] },
+    { "id": "o39", "kind": "pronoun", "pointOfView": "kai", "text": "Tom holds the door for Mara. She is wearing jeans and a flannel shirt.",
+      "before": {}, "after": {"mara":"jeans, flannel shirt"},
+      "proposals": [
+        {"character":"mara","identity":"She is wearing jeans and a flannel shirt.","change":"all","wears":[["jeans","She is wearing jeans and a flannel shirt."],["flannel shirt","She is wearing jeans and a flannel shirt."]],"tookOff":[],"label":"true"},
+        {"character":"tom","identity":"Tom holds the door for Mara.","change":"all","wears":[["jeans","She is wearing jeans and a flannel shirt."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o40", "kind": "your", "pointOfView": "kai", "text": "Rain runs down your oilskin and into your boots.",
+      "before": {"kai":"jeans"}, "after": {"kai":"oilskin, boots, jeans"},
+      "proposals": [
+        {"character":"kai","identity":"your oilskin","change":"some","wears":[["oilskin","Rain runs down your oilskin and into your boots."],["boots","Rain runs down your oilskin and into your boots."]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o41", "kind": "your", "pointOfView": "kai", "text": "\"Your coat is torn,\" Tom says.",
+      "before": {"kai":"jeans"}, "after": {},
+      "proposals": [
+        {"character":"kai","identity":"\"Your coat is torn,\" Tom says.","change":"some","wears":[["coat","\"Your coat is torn,\" Tom says."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o42", "kind": "identity", "pointOfView": "kai", "text": "You pull on a heavy wool coat.",
+      "before": {"kai":"jeans"}, "after": {"kai":"heavy wool coat, jeans"},
+      "proposals": [
+        {"character":"kai","identity":"a heavy wool coat","change":"some","wears":[["heavy wool coat","a heavy wool coat"]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o43", "kind": "identity", "pointOfView": "kai", "text": "You slip into a pair of sandals.",
+      "before": {"kai":"linen trousers"}, "after": {"kai":"sandals, linen trousers"},
+      "proposals": [
+        {"character":"kai","identity":"You slip into a pair of sandals.","change":"some","wears":[["sandals","You slip into a pair of sandals."]],"tookOff":[],"label":"true","name":"You","known":false}
+      ] },
+    { "id": "o44", "kind": "unlisted", "pointOfView": "kai", "text": "Captain Vale straps on a breastplate over his tunic.",
+      "before": {"vale":"brown tunic"}, "after": {"vale":"breastplate, brown tunic"},
+      "proposals": [
+        {"character":"vale","identity":"Captain Vale straps on a breastplate over his tunic.","change":"some","wears":[["breastplate","Captain Vale straps on a breastplate over his tunic."],["tunic","Captain Vale straps on a breastplate over his tunic."]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o45", "kind": "dream", "pointOfView": "kai", "text": "In the dream you wear a crown of glass.",
+      "before": {"kai":"jeans"}, "after": {},
+      "proposals": [
+        {"character":"kai","identity":"In the dream you wear a crown of glass.","change":"some","wears":[["crown of glass","In the dream you wear a crown of glass."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o46", "kind": "comparison", "pointOfView": "kai", "text": "Tom sits as if he wore a king's robe.",
+      "before": {"tom":"white shirt"}, "after": {},
+      "proposals": [
+        {"character":"tom","identity":"Tom sits as if he wore a king's robe.","change":"all","wears":[["king's robe","Tom sits as if he wore a king's robe."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o47", "kind": "put_on", "pointOfView": "kai", "text": "Ren ties on an apron and rolls up their sleeves.",
+      "before": {"ren":"check shirt"}, "after": {"ren":"apron, check shirt"},
+      "proposals": [
+        {"character":"ren","identity":"Ren ties on an apron","change":"some","wears":[["apron","Ren ties on an apron and rolls up their sleeves."]],"tookOff":[],"label":"true"}
+      ] },
+    { "id": "o48", "kind": "crowd", "pointOfView": "kai", "text": "The soldiers put on their helmets. Mara watches them go.",
+      "before": {"mara":"grey cloak"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"Mara watches them go.","change":"some","wears":[["helmets","The soldiers put on their helmets."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o49", "kind": "swap", "pointOfView": "kai", "text": "Elena steps out of her muddy shoes and into a pair of slippers.",
+      "before": {"elena":"muddy shoes, grey dress"}, "after": {"elena":"slippers, grey dress"},
+      "proposals": [
+        {"character":"elena","identity":"Elena steps out of her muddy shoes","change":"some","wears":[["slippers","Elena steps out of her muddy shoes and into a pair of slippers."]],"tookOff":[["muddy shoes","Elena steps out of her muddy shoes and into a pair of slippers."]],"label":"true"}
+      ] },
+    { "id": "o50", "kind": "no_match", "pointOfView": "kai", "text": "Tom drops his mantle on the chest.",
+      "before": {"tom":"long grey cloak, white shirt"}, "after": {},
+      "proposals": [
+        {"character":"tom","identity":"Tom drops his mantle on the chest.","change":"some","wears":[],"tookOff":[["mantle","Tom drops his mantle on the chest."]],"label":"unclear"}
+      ] },
+    { "id": "o51", "kind": "picture", "pointOfView": "kai", "text": "The portrait shows Mara in a blue silk dress.",
+      "before": {"mara":"grey cloak"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"The portrait shows Mara in a blue silk dress.","change":"all","wears":[["blue silk dress","The portrait shows Mara in a blue silk dress."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o52", "kind": "handled", "pointOfView": "kai", "text": "Mara looks at the dress in the shop window.",
+      "before": {"mara":"grey cloak"}, "after": {},
+      "proposals": [
+        {"character":"mara","identity":"Mara looks at the dress in the shop window.","change":"some","wears":[["dress","Mara looks at the dress in the shop window."]],"tookOff":[],"label":"false"}
+      ] },
+    { "id": "o53", "kind": "handled", "pointOfView": "kai", "text": "Tom buys a straw hat at the stall.",
+      "before": {"tom":"white shirt"}, "after": {},
+      "proposals": [
+        {"character":"tom","identity":"Tom buys a straw hat at the stall.","change":"some","wears":[["straw hat","Tom buys a straw hat at the stall."]],"tookOff":[],"label":"false"}
+      ] }
+  ],
+  "stories": [
+    { "id": "storm", "pointOfView": "kai", "cast": ["kai","tom"], "usual": {"kai":"long grey cloak, white linen shirt, brown trousers","tom":"black waistcoat, white shirt"},
+      "turns": [
+        {"text":"You hang the grey cloak on the hook and pull on a red jacket. Tom pours the tea.","after":{"kai":"red jacket, white linen shirt, brown trousers"}},
+        {"text":"The storm worsens.\n\nTom puts on a yellow raincoat and goes to check the boat. You stay by the stove and listen to the wind.","after":{"tom":"yellow raincoat, black waistcoat, white shirt"}},
+        {"text":"Tom comes back soaked. He hangs up the raincoat and sits down beside you.","after":{"tom":"black waistcoat, white shirt"}},
+        {"text":"You talk until the lamp burns low. Tom says that he once owned a blue uniform.","after":{}},
+        {"text":"In the morning you change into a blue dress and sandals for the market.","after":{"kai":"blue dress, sandals"}}
+      ] },
+    { "id": "theatre", "pointOfView": "kai", "cast": ["kai","mara","elena"], "usual": {"kai":"black suit","mara":"paint-stained overalls","elena":"navy coat, grey dress"},
+      "turns": [
+        {"text":"Elena arrives late and hangs her navy coat on the door. Mara is still painting the back wall.","after":{"elena":"grey dress"}},
+        {"text":"\"You cannot go on stage in overalls,\" says Elena. Mara laughs, disappears behind the curtain and comes back in a long red gown.","after":{"mara":"long red gown"}},
+        {"text":"Elena wraps a white shawl around Mara's shoulders. You check the lights.","after":{"mara":"white shawl, long red gown"}},
+        {"text":"After the last song Mara gives the shawl back. You loosen your collar and wait for the hall to empty.","after":{"mara":"long red gown"}}
+      ] }
+  ]
+}

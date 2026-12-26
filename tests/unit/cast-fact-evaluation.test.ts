@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { countCastFacts, recentCastFacts } from "../../packages/domain/src/cast-fact-counts.js";
-import { evaluateCastFacts, isHeldBackCastFactParagraph, scoreCastFacts, type CastFactFixture, type CastFactScore } from "../../packages/domain/src/cast-fact-evaluation.js";
+import { evaluateCastFacts, evaluateCastOutfits, isHeldBackCastFactParagraph, scoreCastFacts, type CastFactFixture, type CastFactScore, type CastOutfitFixture } from "../../packages/domain/src/cast-fact-evaluation.js";
 
 const fixture = JSON.parse(readFileSync("tests/fixtures/cast-facts/sentence-v2.v1.json", "utf8")) as CastFactFixture & { baseline: { all: CastFactScore; heldBack: CastFactScore } };
 const heldBack = { ...fixture, paragraphs: fixture.paragraphs.filter((paragraph) => isHeldBackCastFactParagraph(paragraph.id)) };
@@ -53,5 +53,39 @@ describe("character fact evaluation", () => {
     expect(after.stable.precision, numbers).toBeGreaterThanOrEqual(before.stable.precision);
     expect(after.reviewItemsPerParagraph, numbers).toBeLessThanOrEqual(before.reviewItemsPerParagraph);
     expect(after.situation.correct, numbers).toBeGreaterThan(before.situation.correct);
+  });
+});
+
+describe("changes of clothes", () => {
+  const outfits = JSON.parse(readFileSync("tests/fixtures/cast-facts/outfit-v3.v1.json", "utf8")) as CastOutfitFixture;
+  const isHeldBack = ({ paragraphId }: { paragraphId: string }) => isHeldBackCastFactParagraph(paragraphId);
+  const before = evaluateCastOutfits(outfits, "sentence_v2"), after = evaluateCastOutfits(outfits, "outfit_v3");
+  const count = (items: typeof after, label: string) => ({ right: items.filter((item) => item.label === label && item.right).length, of: items.filter((item) => item.label === label).length });
+
+  it("has enough paragraphs, with quotes from their own text", () => {
+    expect(outfits.paragraphs.length).toBeGreaterThanOrEqual(40);
+    expect(outfits.paragraphs.filter((paragraph) => isHeldBackCastFactParagraph(paragraph.id)).length).toBeGreaterThanOrEqual(12);
+    for (const { id, text, proposals } of outfits.paragraphs) for (const proposal of proposals) for (const quote of [proposal.identity, ...[...proposal.wears, ...proposal.tookOff].map((garment) => garment[1])]) expect(text, id).toContain(quote);
+  });
+  it("sentence_v2 hardly ever leaves the right outfit", () => {
+    expect(count(before, "true")).toEqual({ right: 1, of: 31 });
+  });
+  it("outfit_v3 records nothing that did not happen", () => {
+    const show = (label: string) => after.filter((item) => item.label === label && !item.right);
+    expect(show("false")).toEqual([]);
+    expect(show("unclear")).toEqual([]);
+  });
+  it("outfit_v3 builds the outfit that the story leaves a person in", () => {
+    expect(after.filter((item) => item.label === "true" && !isHeldBack(item) && !item.right)).toEqual([]);
+    // Measured, not a goal. Of the two that it misses, one records nothing and one marks its outfit as incomplete.
+    const held = after.filter(isHeldBack);
+    expect(count(held, "true")).toEqual({ right: 9, of: 11 });
+    expect(held.filter((item) => item.label === "true" && !item.right).every((item) => item.outfit === null || item.unclear)).toBe(true);
+  });
+  it("outfit_v3 judges every other fact as sentence_v2 does, and knows more people by the words around a short quote", () => {
+    const others = (policy: "sentence_v2" | "outfit_v3") => evaluateCastFacts(fixture, policy).filter((item) => item.field !== "state.clothing");
+    const older = others("sentence_v2"), different = others("outfit_v3").filter((item, index) => item.result !== older[index]!.result);
+    expect(different.map((item) => [item.result, item.label])).toEqual(different.map(() => ["published", "true"]));
+    expect(different.length).toBeLessThanOrEqual(1);
   });
 });

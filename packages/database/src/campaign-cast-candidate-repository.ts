@@ -1,6 +1,6 @@
 import type { CastAutomation } from "../../domain/src/campaign-cast.js";
 import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut, readFleshOutReviewItems } from "./campaign-cast-flesh-out-repository.js";
-import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDetail } from "../../contracts/src/campaign-cast-discovery.js";
+import { reviewCastDetailSchema, reviewCastDetailResultSchema, usesSentenceFacts, type ReviewCastDetail } from "../../contracts/src/campaign-cast-discovery.js";
 import { isSeededFixedCandidateHidden, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { z } from "zod";
 import { campaignCharacterProfileSchema, characterProfileSchema, playableCharacterSchema } from "../../contracts/src/world-library.js";
@@ -285,7 +285,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         // "You" is the source turn's Point-of-View Character, as publication reads it.
         const pointOfView = cast.characters.find(person => turn.pov_character_id ? person.id === turn.pov_character_id : person.origin.kind === "protagonist");
         const validated = resolveCastDiscoveryEvidence({ source, factPolicy, pointOfViewCharacterId: pointOfView?.mergedIntoCharacterId ?? pointOfView?.id,
-          ...(factPolicy === "sentence_v2" ? { currentStatuses: await readCastStatusesAtWithClient(client, scope, source.turnNumber) } : {}), candidate: { ...row.proposal, existingCharacterId: proposedTarget?.id ?? row.proposal.existingCharacterId }, knownCharacters: cast.characters.filter(person => !person.mergedIntoCharacterId),
+          ...(usesSentenceFacts(factPolicy) ? { currentStatuses: await readCastStatusesAtWithClient(client, scope, source.turnNumber) } : {}), candidate: { ...row.proposal, existingCharacterId: proposedTarget?.id ?? row.proposal.existingCharacterId }, knownCharacters: cast.characters.filter(person => !person.mergedIntoCharacterId),
           characterId: resolved?.id ?? null });
         if (!validated.candidate) throw new CampaignCastError("cast_invalid_request");
         const dismissedIndexes = row.proposal.observations.flatMap((observation: any, index: number) =>

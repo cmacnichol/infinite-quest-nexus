@@ -255,14 +255,22 @@ export function prepareContinuityReview(input: ContinuityReviewPreparation): Pre
   return prepared;
 }
 
+/** The size of a planned review request, with the body and the evidence that the size was counted from. */
+export type ContinuityReviewPlanningMeasurement = Readonly<{ tokens: number; body: string; evidence: ContinuityReviewInput["evidence"] }>;
+
 /** Measure identical evidence, framing and frozen provider settings before a draft exists.
  * Reserve a full generation output allowance for the future candidate projection.
  * The planner adds input safety and the review's separate output reserve. */
-export function estimateContinuityReviewPlanningTokens(input: Omit<ContinuityReviewPreparation, "draft"> & { candidateOutputTokens: number }): number {
+export function measureContinuityReviewPlanning(input: Omit<ContinuityReviewPreparation, "draft"> & { candidateOutputTokens: number }): ContinuityReviewPlanningMeasurement {
   if (!Number.isSafeInteger(input.candidateOutputTokens) || input.candidateOutputTokens < 0) throw new ContinuityReviewUnavailableError();
   const draft: StoryTurnOutput = { narration: "", choices: [], custom_action_suggestion: "", scratchpad: "",
     tracker_updates: [], image_prompt: "", continuity_summary: "", open_threads: [], canonical_facts: [], canonical_fact_updates: [], superseded_facts: [] };
-  return serializeContinuityReview({ ...input, draft }).requestTokens + input.candidateOutputTokens;
+  const prepared = serializeContinuityReview({ ...input, draft });
+  return { tokens: prepared.requestTokens + input.candidateOutputTokens, body: prepared.body, evidence: prepared.input.evidence };
+}
+
+export function estimateContinuityReviewPlanningTokens(input: Parameters<typeof measureContinuityReviewPlanning>[0]): number {
+  return measureContinuityReviewPlanning(input).tokens;
 }
 
 export async function executePreparedContinuityReview(provider: RuntimeTextExecution, prepared: PreparedContinuityReview) {

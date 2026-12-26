@@ -2916,9 +2916,9 @@ integration("durable continuity review", () => {
   });
 
   async function pinHistoricalV7(jobId: string) {
-    // This historical protocol predates both the stable layout and typed evidence markers.
+    // This historical protocol predates the markers for the stable layout, typed evidence and the cast block.
     await pool.query(`UPDATE generation_jobs SET
-      context_options=jsonb_set(context_options-'historyRevision'-'contextLayout',
+      context_options=jsonb_set(context_options-'historyRevision'-'contextLayout'-'castWireRevision',
         '{storyMemoryPolicy,contextProtocol}','"current-continuity-v7"'),
       prompt_protocol_version=replace(prompt_protocol_version,'current-continuity-v6','current-continuity-v7'),
       generation_base_identity=generation_base_identity || '{"recentWindowTurns":11}'::jsonb

@@ -187,7 +187,7 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
     return capabilityOperation(operation, streaming, schema, { ...result, reason: explain(result.reason, operation, streaming) });
   });
   // Tracking always uses a nonstream V2 response contract, independently of the Story policy.
-  // Prefer sentence_v2 just as scan preparation does. OpenRouter presets resolve only at admission.
+  // Prefer the newest fact policy just as scan preparation does. OpenRouter presets resolve only at admission.
   if (eligibilityV2 && acceptsResponseContracts(providerType) && TRACKING_PROVIDER_TYPES.includes(providerType)
     && profile.textSelection?.kind !== "openrouter_preset") {
     const operation = "cast_discovery";

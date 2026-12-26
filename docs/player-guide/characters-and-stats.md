@@ -99,6 +99,8 @@ Labels on the page show where a value came from. **Your edit** and **From story*
 
 Goals, location, condition, current clothing and status follow the story. You can edit them, and a later turn can replace your edit. The page then says which edit was replaced. [Dead](#dead-missing-or-departed) is the exception. Your edits to a supporting character's other details stay until you change or clear them. If the story later says something different, the page shows **Story differs** with the story's value.
 
+**Current clothing** is the whole outfit. When the story says that somebody hangs up a cloak or puts on a jacket, tracking changes that part and keeps the rest. Until the first change it uses the usual clothing under **Appearance**. If the story changes clothes without saying into what, the outfit stays as it was. Write the clothing yourself when it matters for the next pictures.
+
 If a detail from the story is wrong, choose **This is wrong** under it. The page shows what the field will say afterwards. Choose **Confirm** to go ahead. This is available for supporting characters, when the detail can be withdrawn.
 
 To drop an edit, choose **Edit** in that section and use the button under the field. The button depends on the field:

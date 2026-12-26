@@ -236,6 +236,13 @@ describe("versioned v2 schema catalog", () => {
     expect(legacy?.schemaHash).toBe("10765575fa1c47721ba4f72f81d918edc2dbf6df288e952f84ae4f485bcc55d7");
   });
 
+  it("asks for clothes after the person, and for the whole outfit after the garments, in the order of a frozen request", () => {
+    type Node = { properties: Record<string, Node>; items: Node; anyOf: Node[] };
+    const person = (getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v3").schema as unknown as Node).properties.characters!.items;
+    const written = (node: Node) => Object.keys(node.properties).sort();
+    expect(written(person)).toEqual(["aliases", "existingCharacterId", "identityEvidence", "localKey", "name", "observations", "outfit"]);
+    expect(written(person.properties.outfit!.anyOf[0]!)).toEqual(["tookOff", "wears", "whole"]);
+  });
   it("rejects an unknown version", () => {
     expect(findProviderOutputSchemaV2("story", "story-native-v999")).toBeUndefined();
     expect(() => getProviderOutputSchemaV2("story", "story-native-v999")).toThrow(/Unknown story schema version/);

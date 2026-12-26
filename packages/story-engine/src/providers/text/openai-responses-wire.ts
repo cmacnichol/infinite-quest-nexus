@@ -74,7 +74,7 @@ export function openAiResponseFormat(contract: TextWirePayloadInput["responseCon
     throw new Error(`Schema version '${contract.schemaVersion}' is not a version OpenAI is sent.`);
   }
   if (!SCHEMA_NAME.test(contract.schemaName)) throw new Error(`Schema name '${contract.schemaName}' is not one OpenAI accepts.`);
-  const frozen = ["cast-discovery-v1", "cast-discovery-v2", "continuity-review-v2-openai-wire"].includes(contract.schemaVersion);
+  const frozen = ["cast-discovery-v1", "cast-discovery-v2", "cast-discovery-v3", "continuity-review-v2-openai-wire"].includes(contract.schemaVersion);
   const issues = openAiSchemaIssues(contract.schema, { model, frozen });
   if (issues.length) throw new Error(`The ${contract.operation} response schema uses features OpenAI does not accept: ${issues.slice(0, 5).join("; ")}.`);
   return { type: "json_schema", name: contract.schemaName, schema: contract.schema, strict: true };

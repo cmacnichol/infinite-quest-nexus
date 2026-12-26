@@ -1752,7 +1752,7 @@ describe("generation executor adapter", () => {
         if (failedPhase === "turn_commit_entry") throw Object.assign(new Error("PRIVATE_COMMIT_ENTRY_CANARY"), { code: "40001" });
         return true;
       }),
-      commitAcceptedTurn: vi.fn(async () => { throw Object.assign(new Error("PRIVATE_COMMIT_CANARY"), { code: "40001" }); }), markFailed
+      commitAcceptedTurn: vi.fn(async () => { throw Object.assign(new Error("PRIVATE_COMMIT_CANARY"), { code: "invalid_fact_supersession" }); }), markFailed
     } as unknown as GenerationExecutionRepository;
     const provider = {
       id: claim.providerProfileId, name: "Validation phase provider", providerRole: "text" as const, providerType: "openai_compatible" as const,
@@ -1790,7 +1790,8 @@ describe("generation executor adapter", () => {
     const observation = records.findIndex(record => record.event === "turn_generation_failure_observed");
     expect(records[observation]).toMatchObject({
       generationJobId: job.id, campaignId: job.campaign_id, jobAttempt: 1, phase: failedPhase,
-      errorCode: failedPhase === "generation_validation_record" ? "invalid_schema" : "40001",
+      errorCode: failedPhase === "generation_validation_record" ? "invalid_schema"
+        : failedPhase === "turn_commit" ? "invalid_fact_supersession" : "40001",
       ...(failedPhase === "provider_accounting" ? { storyOperation: "story_generation", providerResponseId: "validation-phase" } : {})
     });
     expect(errors.mock.invocationCallOrder[observation]).toBeLessThan(markFailed.mock.invocationCallOrder[0]!);

@@ -343,8 +343,8 @@ export async function prepareAuthoringResponseContractExecution(input: Readonly<
   selectionOverride?: TextModelSelection;
   textExecutionOverrides?: TextExecutionOverrides | null;
   responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"];
-  /** A newer answer format per operation. A direct model that has not verified it keeps the one it has. */
-  preferredSchemaVersions?: Readonly<Partial<Record<ProviderOutputSchemaOperationV2, string>>>;
+  /** Newer answer formats per operation, the best first. A direct model gets the first that it has verified, or keeps the one it has. */
+  preferredSchemaVersions?: Readonly<Partial<Record<ProviderOutputSchemaOperationV2, readonly string[]>>>;
 }>): Promise<PreparedAuthoringResponseContractExecution> {
   const selection = input.selectionOverride ?? input.execution.textSelection
     ?? { kind: "model" as const, modelId: input.execution.model };
@@ -372,9 +372,12 @@ export async function prepareAuthoringResponseContractExecution(input: Readonly<
     ...(input.responseFormatCapabilities === undefined ? {} : { capabilities: input.responseFormatCapabilities })
   });
   const eligible = contractPreparation.eligible;
-  const schemaVersions = Object.fromEntries((Object.entries(input.preferredSchemaVersions ?? {}) as [ProviderOutputSchemaOperationV2, string][])
-    .filter(([operation, version]) => !eligible || selectProviderOutputSchemaV2(operation, (schema) =>
-      originalProviderSchemaVersion(schema.version) === version && eligible(operation, false, schema).status === "verified") !== null));
+  const schemaVersions = Object.fromEntries((Object.entries(input.preferredSchemaVersions ?? {}) as [ProviderOutputSchemaOperationV2, readonly string[]][])
+    .flatMap(([operation, versions]) => {
+      const usable = versions.find((version) => !eligible || selectProviderOutputSchemaV2(operation, (schema) =>
+        originalProviderSchemaVersion(schema.version) === version && eligible(operation, false, schema).status === "verified") !== null);
+      return usable ? [[operation, usable]] : [];
+    }));
   const frozenResponseContracts = resolveGenerationResponseContractsV2({
     queuedPolicy: contractPreparation.queuedPolicy,
     schemaVersions,

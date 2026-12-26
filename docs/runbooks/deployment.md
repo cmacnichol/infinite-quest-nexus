@@ -654,20 +654,22 @@ Before upgrading, let pending Story jobs finish on the current workers, especial
 
 For [history revision 2](../architecture/0054-story-history-packing-and-evidence.md), deploy compatible API and worker readers together. Every new job with a Story Memory policy records `context_options.historyRevision`, including campaigns with character tracking off. Older workers ignore this marker and cannot safely resume the revised evidence manifest. Drain or explicitly discard unfinished work before reverting. Keep referenced checkpoints on readers that understand the reservation reference.
 
-Only jobs with history coverage also store `context_options.contextLayout` for the stable key order. Jobs queued before the upgrade keep their frozen layout and evidence rules. Neither marker requires a migration or a new setting.
+Only jobs with history coverage also store `context_options.contextLayout` for the stable key order. Jobs queued before the upgrade keep their frozen layout and evidence rules.
 
-- **Replace every API and worker node together.** Rolling deploys are not supported, because an older worker ignores the stored order.
-- **An older build sends the original order.** A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
+New jobs that send recorded character fields store `context_options.castWireRevision`. Their prompt leaves out the evidence IDs of those fields ([ADR 0018](../architecture/0018-structured-canonical-fact-projections.md)). An older build ignores this marker and sends the IDs again. None of these markers requires a migration or a new setting.
+
+- **Replace every API and worker node together.** Rolling deploys are not supported, because an older worker ignores the stored markers.
+- **An older build sends the original order and the evidence IDs.** A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
 - **To roll back,** stop new turns, let the unfinished jobs finish or discard them, and then change the build. This query lists the jobs that are left:
 
     ```sql
     SELECT id, owner_user_id, campaign_id, status, error_code, created_at
       FROM generation_jobs
-     WHERE (context_options ? 'contextLayout' OR context_options ? 'historyRevision')
+     WHERE (context_options ? 'contextLayout' OR context_options ? 'historyRevision' OR context_options ? 'castWireRevision')
        AND status NOT IN ('completed', 'failed', 'discarded', 'cancelled')
      ORDER BY created_at;
     ```
-- **Accepted turns are not affected.** They do not store the layout.
+- **Accepted turns are not affected.** They do not store the markers.
 
 See [Measure prompt caching](story-memory-rollout.md#measure-prompt-caching) and [ADR 0052](../architecture/0052-stable-prefix-story-context.md).
 
@@ -826,3 +828,21 @@ Apply migration `0176_text_route_response_cache` before you upgrade the API and 
 - **Waiting turns get their pictures after the upgrade.** You need to do nothing for them. This can cause text and image requests for turns that are some time old.
 
 **Rollback.** Leave the migration in place. An older version works with it, but one refused turn can stop all pictures there again. To remove the migration as well, run the down migration. Turns with such a preset then get no pictures again.
+
+## Tracked outfits rollout
+
+Tracked outfits need no migration and no setting. Replace every API and worker node together.
+
+- **Do not release it before the age rule** of [issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477).
+- **Prompts change with the update.** Campaigns that never edited the instruction **Illustration refinement** use the new default for the next picture. An edited instruction keeps the older answer format.
+- **Requests get longer.** A tracking request has about 1,500 more characters. A picture request has up to 2,400 characters of the same turn, instead of the last passage only.
+- **A picture prompt has 4,096 tokens on a compatible server,** instead of 8,192. When the model only repeats its list of people, Nexus uses the finished start of the answer, and with streaming it ends the request at once. The log has `illustration_prompt_start_used`.
+- **Direct models need new evidence.** Until `cast-discovery-v3` and `illustration-prompt-refinement-v3` are in `TEXT_SCHEMA_VERIFICATION_FILE`, a model continues with the newest version that it has verified. Run the smoke command of the provider with `cast_discovery` and `illustration_prompt_refinement`. For direct OpenRouter models set `OPENROUTER_CAST_POLICY=outfit_v3`. Presets need nothing, and the server checks OpenAI and compatible models for tracking by itself.
+- **It is a rollback boundary for waiting jobs.** An older version leaves tracking jobs with `outfit_v3` waiting, and cannot run a queued picture prompt that was frozen with version 3. Finish or cancel both first:
+
+```sql
+SELECT count(*) FROM campaign_cast_discovery_jobs
+ WHERE execution_snapshot->'admission'->>'factPolicy' = 'outfit_v3' AND status NOT IN ('complete', 'failed', 'cancelled');
+```
+
+See [Clothes that tracking follows](campaign-cast.md#clothes-that-tracking-follows).

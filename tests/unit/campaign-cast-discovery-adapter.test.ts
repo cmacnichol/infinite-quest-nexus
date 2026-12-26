@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareCastDiscoveryExecution, createCastDiscoveryExtractor } from "../../services/runtime/src/campaign-cast-discovery-adapter.js";
 import { buildCastDiscoverySource } from "../../packages/domain/src/campaign-cast-discovery.js";
 import { readCastDiscoveryExecution } from "../../packages/database/src/campaign-cast-job-repository.js";
-import { CAST_DISCOVERY_SENTENCE_FACTS_BLOCK, CAST_DISCOVERY_SYSTEM_PROMPT, castDiscoveryTrustedPrompt } from "../../packages/contracts/src/prompt-library.js";
+import { CAST_DISCOVERY_OUTFIT_FACTS_BLOCK, CAST_DISCOVERY_SENTENCE_FACTS_BLOCK, CAST_DISCOVERY_SYSTEM_PROMPT, castDiscoveryTrustedPrompt } from "../../packages/contracts/src/prompt-library.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import type { CastDiscoveryClaim } from "../../packages/application/src/campaign-cast/discovery.js";
 import type { PreparedAuthoringTextExecutor } from "../../services/runtime/src/authoring-text-execution-preparation.js";
@@ -60,34 +60,39 @@ describe("cast discovery runtime execution", () => {
     await expect(createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value)).rejects.toThrow();
     expect(execute).not.toHaveBeenCalled();
   });
-  it("freezes sentence_v2 unless a direct model has verified only the older schema", async () => {
+  it("freezes outfit_v3 unless a direct model has verified only an older schema", async () => {
     const f = fixture(), schemaOf = (saved: Awaited<ReturnType<typeof prepareCastDiscoveryExecution>>) => saved.admission!.frozenResponseContracts.contracts["cast_discovery:nonstream"]!.schemaVersion;
     const preset = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, identityPolicy: "confident_v3" });
-    expect(preset.admission).toMatchObject({ factPolicy: "sentence_v2", promptIdentifier: "cast-discovery-prompt-v3" });
-    expect(schemaOf(preset)).toBe("cast-discovery-v2");
+    expect(preset.admission).toMatchObject({ factPolicy: "outfit_v3", promptIdentifier: "cast-discovery-prompt-v3" });
+    expect(schemaOf(preset)).toBe("cast-discovery-v3");
     expect(preset.plan.prompt).toContain(castDiscoveryTrustedPrompt("cast-discovery-prompt-v3"));
-    expect(preset.plan.prompt).toContain(CAST_DISCOVERY_SENTENCE_FACTS_BLOCK);
+    expect(preset.plan.prompt).toContain(CAST_DISCOVERY_OUTFIT_FACTS_BLOCK);
     const c = await claim(); c.value.execution = preset;
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
     await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
-    expect(execute.mock.calls[0]![0].preparedRequest?.body).toContain("infinite_quest_cast_discovery_v2");
+    expect(execute.mock.calls[0]![0].preparedRequest?.body).toContain("infinite_quest_cast_discovery_v3");
+    const sent = JSON.parse(execute.mock.calls[0]![0].request.input);
+    expect(sent).toHaveProperty("source"); expect(sent.knownCharacters.every((person: object) => "currentClothing" in person)).toBe(true);
 
     const execution = { ...f.execution, model: "frozen-model", textSelection: { kind: "model" as const, modelId: "frozen-model" } };
     const ports = { ...f.ports, async discoverModels() { return [{ id: "frozen-model", contextWindowTokens: 32768, maxOutputTokens: 2048,
       responseFormatAdvertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: "2026-09-20T00:00:00.000Z" } }]; } };
-    const direct = (verified: string[], factPolicy?: "strict" | "sentence_v2") => prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports, ...(factPolicy ? { factPolicy } : {}),
+    const direct = (verified: string[], factPolicy?: "strict" | "sentence_v2" | "outfit_v3") => prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports, ...(factPolicy ? { factPolicy } : {}),
       responseFormatCapabilities: createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: verified.map(version => ({
         version: 2, providerType: "openrouter", endpointIdentity: "endpoint", model: "frozen-model", routeConfigHash: capabilityRouteConfigHash({}),
         adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", castEvidence: true as const, schemaHash: getProviderOutputSchemaV2("cast_discovery", version).schemaHash,
         streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true })) }) });
-    const older = await direct(["cast-discovery-v1"]), newer = await direct(["cast-discovery-v1", "cast-discovery-v2"]);
+    const older = await direct(["cast-discovery-v1"]), newer = await direct(["cast-discovery-v1", "cast-discovery-v2"]), newest = await direct(["cast-discovery-v1", "cast-discovery-v2", "cast-discovery-v3"]);
     expect(older.admission).not.toHaveProperty("factPolicy");
     expect(schemaOf(older)).toBe("cast-discovery-v1");
     expect(older.plan.prompt).not.toContain(CAST_DISCOVERY_SENTENCE_FACTS_BLOCK);
     expect(readCastDiscoveryExecution(JSON.parse(JSON.stringify(older))).admission?.factPolicy).toBeUndefined();
     expect(newer.admission?.factPolicy).toBe("sentence_v2");
     expect(readCastDiscoveryExecution(JSON.parse(JSON.stringify(newer))).admission?.factPolicy).toBe("sentence_v2");
+    expect(newer.plan.prompt).not.toContain(CAST_DISCOVERY_OUTFIT_FACTS_BLOCK);
+    expect(readCastDiscoveryExecution(JSON.parse(JSON.stringify(newest))).admission?.factPolicy).toBe("outfit_v3");
     await expect(direct(["cast-discovery-v1"], "sentence_v2")).rejects.toThrow();
+    await expect(direct(["cast-discovery-v1", "cast-discovery-v2"], "outfit_v3")).rejects.toThrow();
   });
   it("freezes a distinct nonstream discovery plan before dispatch", async () => {
     const f = fixture();
@@ -224,8 +229,37 @@ describe("cast discovery runtime execution", () => {
   it("rejects incomplete provider output instead of accepting empty coverage", async () => {
     const f = await claim();
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => ({ ...result, outputLimited: true }));
-    await expect(createCastDiscoveryExtractor({ executor: { execute } }).extract(f.value)).rejects.toMatchObject({ diagnostic: "output_limit" });
+    const countRunaway = vi.fn(async () => undefined);
+    await expect(createCastDiscoveryExtractor({ executor: { execute }, countRunaway }).extract(f.value)).rejects.toMatchObject({ diagnostic: "output_limit" });
+    expect(countRunaway).not.toHaveBeenCalled();
   });
+  it("counts an answer in which the model kept writing until its limit, and logs no story text", async () => {
+    const f = await claim(), warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined), countRunaway = vi.fn(async () => { throw new Error("database unavailable"); });
+    const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => ({ ...result, content: '{"version":3,"characters":[{"name":"Mara","aliases: [],"', finishReason: "length",
+      outputLimited: true, usage: { inputTokens: 900, outputTokens: 2048, totalTokens: 2948 } }));
+    await expect(createCastDiscoveryExtractor({ executor: { execute }, countRunaway }).extract(f.value)).rejects.toMatchObject({ diagnostic: "runaway_output" });
+    expect(countRunaway).toHaveBeenCalledExactlyOnceWith(id, id, "frozen-model");
+    expect(warn).toHaveBeenCalledExactlyOnceWith({ event: "cast_discovery_runaway_answer", runaway: "silent", jobId: id, campaignId: id, turnNumber: 1, claimAttempt: 1,
+      model: "frozen-model", maxOutputTokens: 2048, outputTokens: 2048, characters: 56 });
+    warn.mockRestore();
+  });
+  it.each([["openai_compatible", 25_000, 4_096], ["openai_compatible", 2_048, 2_048], ["openrouter", 25_000, 25_000]] as const)(
+    "lets a model of %s with a limit of %i write %i tokens", async (providerType, maxOutputTokens, limit) => {
+      const f = fixture(), execution = { ...f.execution, providerType, maxOutputTokens, contextWindowTokens: 65_536, model: "frozen-model", textSelection: { kind: "model" as const, modelId: "frozen-model" } };
+      const ports = { ...f.ports, async discoverModels() { return [{ id: "frozen-model", contextWindowTokens: 65_536, maxOutputTokens,
+        responseFormatAdvertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: "2026-09-20T00:00:00.000Z" } }]; } };
+      const responseFormatCapabilities = createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: [{
+        version: 2, providerType, endpointIdentity: "endpoint", model: "frozen-model", routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery",
+        castEvidence: true as const, schemaHash: getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v3").schemaHash, streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z",
+        expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: true }] });
+      const c = await claim(); c.value.execution = await prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports, responseFormatCapabilities });
+      const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
+      await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+      const sent = execute.mock.calls[0]![0].preparedRequest!;
+      expect(JSON.parse(sent.body)).toMatchObject({ max_tokens: limit });
+      // What the answer cannot use is room for the turn.
+      expect(sent.budgetAudit).toMatchObject({ inputLimit: 65_536 - limit, outputReserveTokens: limit });
+    });
   it("fails closed for snapshots without frozen admission", async () => {
     const f = await claim(); delete f.value.execution.admission;
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);

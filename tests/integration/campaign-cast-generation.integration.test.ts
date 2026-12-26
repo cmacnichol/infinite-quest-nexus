@@ -351,8 +351,9 @@ integration("campaign cast composed generation", () => {
     if (legacySelection) expect(payload.cast).toEqual(JSON.parse(legacySelection.content));
     if (privacyCapture) {
       expect(payload.cast.characters.find((entry: { name: string }) => entry.name === "Canary").fields).toEqual(expect.arrayContaining([
-        expect.objectContaining({ field: "story.role", authority: "authored", evidenceId: expect.stringMatching(/:story\.role$/), source: { kind: "world" } })
+        { field: "story.role", value: expect.any(String), authority: "authored", source: { kind: "world" } }
       ]));
+      expect(JSON.stringify(payload.cast)).not.toContain("evidenceId");
       expect(outgoing.input).toContain("A safe keeper");
       expect(outgoing.input).toContain("silver");
       expect(withoutGeneratedIds(outgoing.input)).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_CREDENTIAL_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_VISUAL_CANARY|1d20/);

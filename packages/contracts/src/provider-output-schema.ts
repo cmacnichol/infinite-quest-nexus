@@ -2,6 +2,7 @@ import { MAX_ILLUSTRATION_CAST_MEMBERS } from "./illustration-cast.js";
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
 import { castFieldSchema, castTrackedFieldSchema } from "./campaign-cast.js";
+import { CAST_CLOTHING_MAX_ITEMS, CAST_OUTFIT_MAX_FACTS } from "./campaign-cast-discovery.js";
 
 /**
  * Provider-facing response envelopes for new version-two execution contracts.
@@ -191,8 +192,14 @@ const sourceSynthesisLocal = closed({
   expansionCandidates: { type: "array", items: sourceExpansion }
 });
 const illustrationPrompt = closed({ image_prompt: text(20_000) });
+const illustrationCastId: JsonSchema = { type: "string", enum: Array.from({ length: MAX_ILLUSTRATION_CAST_MEMBERS }, (_, index) => `C${index + 1}`) };
 const illustrationPromptWithCast = closed({ image_prompt: text(20_000), characters: { type: "array", maxItems: MAX_ILLUSTRATION_CAST_MEMBERS,
-  items: closed({ id: { type: "string", enum: Array.from({ length: MAX_ILLUSTRATION_CAST_MEMBERS }, (_, index) => `C${index + 1}`) }, look: text(1_000) }) } });
+  items: closed({ id: illustrationCastId, look: text(1_000) }) } });
+
+const illustrationPromptWithClothes = closed({
+  image_prompt: text(20_000),
+  characters: { type: "array", maxItems: MAX_ILLUSTRATION_CAST_MEMBERS, items: closed({ id: illustrationCastId, look: text(1_000), wears: text(400) }) }
+});
 
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -216,10 +223,14 @@ function entry(operation: ProviderOutputSchemaOperationV2, version: string, name
 }
 
 const castEvidence = { paragraphId: string(1, 200), quote: string(1, 1000) };
-const castDiscoverySchema = (version: 1 | 2, fields: readonly string[]) => closed({ version: { const: version }, characters: { type: "array", maxItems: 20, items: closed({
+const castGarments: JsonSchema = { type: "array", maxItems: CAST_CLOTHING_MAX_ITEMS, items: closed({ item: string(1, 200), ...castEvidence }) };
+const castDiscoverySchema = (version: 1 | 2 | 3, fields: readonly string[]) => closed({ version: { const: version }, characters: { type: "array", maxItems: 20, items: closed({
   localKey: string(1, 100), name: text(200), aliases: stringList(20, 200), existingCharacterId: { anyOf: [uuidSchema, { type: "null" }] },
   identityEvidence: { type: "array", minItems: 1, maxItems: 8, items: closed(castEvidence) },
-  observations: { type: "array", maxItems: 20, items: closed({ ...castEvidence, field: { enum: fields }, value: string(1, 2000),
+  // A frozen request sorts its fields by name, and a server that enforces the format makes the model write them in that order. So
+  // `outfit` comes after the person and the facts, and `whole` after the garments: a model has to look for them before it decides.
+  ...(version === 3 ? { outfit: { anyOf: [closed({ tookOff: castGarments, wears: castGarments, whole: { type: "boolean" } }), { type: "null" }] } } : {}),
+  observations: { type: "array", maxItems: version === 3 ? CAST_OUTFIT_MAX_FACTS : 20, items: closed({ ...castEvidence, field: { enum: fields }, value: string(1, 2000),
     mode: { enum: ["fact", "claim"] }, speakerCharacterId: { anyOf: [uuidSchema, { type: "null" }] } }) }
 }) } });
 
@@ -248,17 +259,21 @@ const preferredRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, Provid
 
 /** The answer that also lists who is in the picture. */
 export const ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION = "illustration-prompt-refinement-v2";
+/** The answer that keeps what everyone wears apart from the look. */
+export const ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION = "illustration-prompt-refinement-v3";
 
 /** Every addressable wire version per operation, preferred first. Never remove
  * a version that a frozen job may still reference. */
 const baseVersionedRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, readonly ProviderOutputSchemaV2[]>> = {
   ...(Object.fromEntries(Object.entries(preferredRegistry).map(([operation, schema]) => [operation, [schema]])) as Record<ProviderOutputSchemaOperationV2, ProviderOutputSchemaV2[]>),
   story: [entry("story", "story-native-v3", "infinite_quest_story_paragraphs_v3", storyParagraphs, true), preferredRegistry.story],
-  // The fact policy names its version, so v2 is never picked by preference. v1 stays first for every other reader.
-  cast_discovery: [preferredRegistry.cast_discovery, entry("cast_discovery", "cast-discovery-v2", "infinite_quest_cast_discovery_v2", castDiscoverySchema(2, castTrackedFieldSchema.options))],
-  // Only an instruction that asks who is in the picture names v2. v1 stays first for every other reader.
+  // The fact policy names its version, so v2 and v3 are never picked by preference. v1 stays first for every other reader.
+  cast_discovery: [preferredRegistry.cast_discovery, entry("cast_discovery", "cast-discovery-v2", "infinite_quest_cast_discovery_v2", castDiscoverySchema(2, castTrackedFieldSchema.options)),
+    entry("cast_discovery", "cast-discovery-v3", "infinite_quest_cast_discovery_v3", castDiscoverySchema(3, castTrackedFieldSchema.options.filter((field) => field !== "state.clothing")))],
+  // Only an instruction that asks who is in the picture names v2, and one that asks for their clothes v3. v1 stays first for every other reader.
   illustration_prompt_refinement: [preferredRegistry.illustration_prompt_refinement,
-    entry("illustration_prompt_refinement", ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION, "infinite_quest_illustration_prompt_refinement_v2", illustrationPromptWithCast)],
+    entry("illustration_prompt_refinement", ILLUSTRATION_CAST_OUTPUT_SCHEMA_VERSION, "infinite_quest_illustration_prompt_refinement_v2", illustrationPromptWithCast),
+    entry("illustration_prompt_refinement", ILLUSTRATION_CLOTHES_OUTPUT_SCHEMA_VERSION, "infinite_quest_illustration_prompt_refinement_v3", illustrationPromptWithClothes)],
   source_synthesis: [preferredRegistry.source_synthesis, entry("source_synthesis", "source-synthesis-grammar-v2", "infinite_quest_source_synthesis_grammar_v2", sourceSynthesisLocal)],
   source_character: [preferredRegistry.source_character, entry("source_character", "source-character-grammar-v2", "infinite_quest_source_character_grammar_v2", sourceSynthesisLocal)]
 };

@@ -12,11 +12,19 @@ import { worldContentSchema, worldImportRequestSchema } from "../../packages/con
 import { normalizeSourceDocument } from "../../packages/domain/src/source-authoring.js";
 import { createAuthoringJobSession } from "../../apps/web-next/src/authoring-job-session.js";
 import { createProvider } from "../helpers/provider-application-fixtures.js";
+import { createTestBodyControl } from "../helpers/test-body.js";
 import scenarios from "../fixtures/authoring/source-scenarios.json" with { type: "json" };
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe.sequential : describe.skip;
 const credentialSecret = "p3-9-source-acceptance-secret";
+/**
+ * Only stops a worker process that hangs. Each needs about one second on a quiet machine, nearly all of it to load the
+ * TypeScript modules. The tests start real processes on purpose: nothing may survive in memory between two runs. The
+ * limit of a test therefore follows from the number of processes that it starts.
+ */
+const workerProcessLimitMs = 30_000;
+const testBody = createTestBodyControl();
 
 type SourceScenario = typeof scenarios.scenarios[number];
 let chainDiagnosticPool: DatabasePool | undefined;
@@ -73,7 +81,9 @@ function runSourceWorker(limit: number, expectedJobId?: string): Promise<{ compl
         AUTHORING_PROCESS_LIMIT: String(limit),
         AUTHORING_PROCESS_DIAGNOSTICS: "true"
       },
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: workerProcessLimitMs,
+      signal: testBody.signal
     });
     let stdout = "";
     let stderr = "";
@@ -135,10 +145,11 @@ function startAuthoringApi(ownerUserId: string): Promise<{ url: string; close():
 }
 
 async function requestJson<T>(base: string, path: string, body?: unknown, method = "POST"): Promise<T> {
-  const response = await fetch(`${base}${path}`, body === undefined ? undefined : {
+  const response = await fetch(`${base}${path}`, body === undefined ? { signal: testBody.signal } : {
     method,
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal: testBody.signal
   });
   const raw = await response.text();
   const value = raw ? JSON.parse(raw) as T & { code?: string; error?: string; message?: string; details?: { code?: string; stage?: string; issues?: Array<{ path?: unknown; message?: string }> } } : undefined;
@@ -353,6 +364,7 @@ integration("P3.9 source authoring end-to-end acceptance", () => {
     api = await startAuthoringApi(ownerUserId);
   });
   afterEach(async () => {
+    await testBody.stopped();
     extractionServiceFailuresRemaining = 0;
     characterInvalidResponsesRemaining = 0;
     await pool.query("TRUNCATE TABLE worlds,authoring_jobs,provider_profiles,activity_events RESTART IDENTITY CASCADE");
@@ -364,7 +376,9 @@ integration("P3.9 source authoring end-to-end acceptance", () => {
     if (provider) await new Promise<void>((done) => provider.close(() => done()));
   });
 
-  it("carries each supplied scenario from source HTTP intake through explicit review and source-linked apply without retaining the spoiler tail", async () => {
+  it.for(scenarios.scenarios)("carries the $id scenario from source HTTP intake through explicit review and source-linked apply without retaining the spoiler tail", {
+    timeout: 4 * workerProcessLimitMs
+  }, (scenario, context) => testBody.run(context, async () => {
     const adapters = createPostgresWorldRepositoryAdapters(pool, { memory: { async autoEnableCampaignEmbedding() { return { enabled: false }; } } });
     const baselineTitle = `P3.9 existing ${randomUUID()}`;
     const baseline = await adapters.transaction.command((transaction) => adapters.worlds.createWorld(transaction, { ownerUserId }, {
@@ -392,75 +406,73 @@ integration("P3.9 source authoring end-to-end acceptance", () => {
         WHERE world_versions.id=$1`,
       [baselineVersion.value.worldVersionId]
     );
-    for (const scenario of scenarios.scenarios) {
-      activeScenario = scenario;
-      const profile = await createProvider(pool, {
-        name: `P3.9 ${scenario.id} ${randomUUID()}`,
-        providerType: "openai_compatible",
-        providerRole: "text",
-        baseUrl: `http://127.0.0.1:${providerPort}/v1`,
-        defaultModel: "p3-9-deterministic",
-        contextWindowTokens: 8_192,
-        maxOutputTokens: 256,
-        temperature: 0,
-        enabled: true,
-        isDefault: true,
-        configuration: {}
-      }, credentialSecret);
-      try {
-        const completed = await completeScenario(pool, ownerUserId, api.url, scenario);
-        const draft = await pool.query<{ content: unknown }>("SELECT content FROM world_drafts WHERE world_id=$1 AND owner_user_id=$2", [completed.applied.worldId, ownerUserId]);
-        const content = worldContentSchema.parse(draft.rows[0]!.content);
-        expect(JSON.stringify(content)).not.toContain("EXCLUDED_REVELATION_SENTINEL");
-        expect(JSON.stringify(content)).not.toContain("A dragon guards East Gate.");
-        if (scenario.id === "same-name-identities") {
-          expect(content.playableCharacters).toHaveLength(2);
-          expect(content.playableCharacters.map((character) => character.characterText)).toEqual(expect.arrayContaining([
-            expect.stringContaining("lighthouse keeper"), expect.stringContaining("ferry pilot")
-          ]));
-        }
-        const published = await adapters.transaction.command((transaction) => adapters.worlds.publishWorld(transaction, { ownerUserId, worldId: completed.applied.worldId }, { expectedRevision: completed.applied.draftRevision, releaseNotes: "P3.9 source acceptance" }));
-        expect(published.ok).toBe(true);
-        if (!published.ok) throw new Error("Source acceptance world did not publish.");
-        const exported = await adapters.transaction.read((transaction) => adapters.worlds.exportWorld(
-          transaction, { ownerUserId, worldId: completed.applied.worldId, worldVersionId: published.value.worldVersionId }
-        ));
-        const material = exported.content.sourceMaterial;
-        expect(material).toBeDefined();
-        if (!material) throw new Error("Published source world omitted portable source material.");
-        expect(material.documents).toHaveLength(1);
-        expect(material.documents[0]!.text).toBe(completed.sourcePrefix);
-        expect(material.documents[0]!.sha256).toBe(createHash("sha256").update(material.documents[0]!.text, "utf8").digest("hex"));
-        expect(material.documents[0]!.text).not.toContain("EXCLUDED_REVELATION_SENTINEL");
-        const importedOwner = (await pool.query<{ id: string }>("INSERT INTO users (display_name,status) VALUES ($1,'active') RETURNING id", [`P3.9 portable ${randomUUID()}`])).rows[0]!.id;
-        const imported = await adapters.transaction.command((transaction) => adapters.worlds.importWorld(
-          transaction, { ownerUserId: importedOwner }, worldImportRequestSchema.parse({ sourceName: `${scenario.id}.json`, worldExport: exported })
-        ));
-        expect(imported).toMatchObject({ ok: true, value: { duplicate: false } });
-        if (!imported.ok) throw new Error("Published source world did not import.");
-        const importedExport = await adapters.transaction.read((transaction) => adapters.worlds.exportWorld(
-          transaction, { ownerUserId: importedOwner, worldId: imported.value.worldId, worldVersionId: imported.value.worldVersionId }
-        ));
-        expect(importedExport.content.sourceMaterial).toEqual(material);
-        if (scenario.id === "single-character") {
-          const campaignCreated = await adapters.transaction.command((transaction) => adapters.campaigns.createCampaign(
-            transaction,
-            { ownerUserId },
-            {
-              worldVersionId: published.value.worldVersionId,
-              title: "P3.9 source campaign",
-              storyLengthProfile: "standard",
-              storyContextBudgetTokens: 32_000,
-              turnControlStyle: "flexible_action",
-              ...(content.playableCharacters[0]?.id ? { selectedCharacterId: content.playableCharacters[0].id } : {})
-            }
-          ));
-          expect(campaignCreated.ok).toBe(true);
-        }
-      } finally {
-        activeScenario = undefined;
-        await pool.query("DELETE FROM provider_profiles WHERE id=$1", [profile.id]);
+    activeScenario = scenario;
+    const profile = await createProvider(pool, {
+      name: `P3.9 ${scenario.id} ${randomUUID()}`,
+      providerType: "openai_compatible",
+      providerRole: "text",
+      baseUrl: `http://127.0.0.1:${providerPort}/v1`,
+      defaultModel: "p3-9-deterministic",
+      contextWindowTokens: 8_192,
+      maxOutputTokens: 256,
+      temperature: 0,
+      enabled: true,
+      isDefault: true,
+      configuration: {}
+    }, credentialSecret);
+    try {
+      const completed = await completeScenario(pool, ownerUserId, api.url, scenario);
+      const draft = await pool.query<{ content: unknown }>("SELECT content FROM world_drafts WHERE world_id=$1 AND owner_user_id=$2", [completed.applied.worldId, ownerUserId]);
+      const content = worldContentSchema.parse(draft.rows[0]!.content);
+      expect(JSON.stringify(content)).not.toContain("EXCLUDED_REVELATION_SENTINEL");
+      expect(JSON.stringify(content)).not.toContain("A dragon guards East Gate.");
+      if (scenario.id === "same-name-identities") {
+        expect(content.playableCharacters).toHaveLength(2);
+        expect(content.playableCharacters.map((character) => character.characterText)).toEqual(expect.arrayContaining([
+          expect.stringContaining("lighthouse keeper"), expect.stringContaining("ferry pilot")
+        ]));
       }
+      const published = await adapters.transaction.command((transaction) => adapters.worlds.publishWorld(transaction, { ownerUserId, worldId: completed.applied.worldId }, { expectedRevision: completed.applied.draftRevision, releaseNotes: "P3.9 source acceptance" }));
+      expect(published.ok).toBe(true);
+      if (!published.ok) throw new Error("Source acceptance world did not publish.");
+      const exported = await adapters.transaction.read((transaction) => adapters.worlds.exportWorld(
+        transaction, { ownerUserId, worldId: completed.applied.worldId, worldVersionId: published.value.worldVersionId }
+      ));
+      const material = exported.content.sourceMaterial;
+      expect(material).toBeDefined();
+      if (!material) throw new Error("Published source world omitted portable source material.");
+      expect(material.documents).toHaveLength(1);
+      expect(material.documents[0]!.text).toBe(completed.sourcePrefix);
+      expect(material.documents[0]!.sha256).toBe(createHash("sha256").update(material.documents[0]!.text, "utf8").digest("hex"));
+      expect(material.documents[0]!.text).not.toContain("EXCLUDED_REVELATION_SENTINEL");
+      const importedOwner = (await pool.query<{ id: string }>("INSERT INTO users (display_name,status) VALUES ($1,'active') RETURNING id", [`P3.9 portable ${randomUUID()}`])).rows[0]!.id;
+      const imported = await adapters.transaction.command((transaction) => adapters.worlds.importWorld(
+        transaction, { ownerUserId: importedOwner }, worldImportRequestSchema.parse({ sourceName: `${scenario.id}.json`, worldExport: exported })
+      ));
+      expect(imported).toMatchObject({ ok: true, value: { duplicate: false } });
+      if (!imported.ok) throw new Error("Published source world did not import.");
+      const importedExport = await adapters.transaction.read((transaction) => adapters.worlds.exportWorld(
+        transaction, { ownerUserId: importedOwner, worldId: imported.value.worldId, worldVersionId: imported.value.worldVersionId }
+      ));
+      expect(importedExport.content.sourceMaterial).toEqual(material);
+      if (scenario.id === "single-character") {
+        const campaignCreated = await adapters.transaction.command((transaction) => adapters.campaigns.createCampaign(
+          transaction,
+          { ownerUserId },
+          {
+            worldVersionId: published.value.worldVersionId,
+            title: "P3.9 source campaign",
+            storyLengthProfile: "standard",
+            storyContextBudgetTokens: 32_000,
+            turnControlStyle: "flexible_action",
+            ...(content.playableCharacters[0]?.id ? { selectedCharacterId: content.playableCharacters[0].id } : {})
+          }
+        ));
+        expect(campaignCreated.ok).toBe(true);
+      }
+    } finally {
+      activeScenario = undefined;
+      await pool.query("DELETE FROM provider_profiles WHERE id=$1", [profile.id]);
     }
     const after = await pool.query<{ content: unknown; campaign_id: string; state: unknown; turns: unknown; memories: unknown }>(
       `SELECT world_versions.content,campaigns.id AS campaign_id,
@@ -474,9 +486,11 @@ integration("P3.9 source authoring end-to-end acceptance", () => {
       [baselineVersion.value.worldVersionId]
     );
     expect(after.rows).toEqual(before.rows);
-  });
+  }));
 
-  it("recovers retained source leaves and source-world synthesis through public retries before one idempotent apply", async () => {
+  it("recovers retained source leaves and source-world synthesis through public retries before one idempotent apply", {
+    timeout: 8 * workerProcessLimitMs
+  }, (context) => testBody.run(context, async () => {
     const scenario = scenarios.scenarios.find((candidate) => candidate.id === "multi-chunk-restart");
     if (!scenario) throw new Error("P3.9 recovery scenario fixture is missing.");
     activeScenario = scenario;
@@ -665,5 +679,5 @@ integration("P3.9 source authoring end-to-end acceptance", () => {
       characterInvalidResponsesRemaining = 0;
       await pool.query("DELETE FROM provider_profiles WHERE id=$1", [profile.id]);
     }
-  });
+  }));
 });

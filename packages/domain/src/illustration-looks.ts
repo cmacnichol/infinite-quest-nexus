@@ -4,11 +4,20 @@ import { APPEARANCE_SHORT_LABELS } from "./world-characters.js";
 /** What is known about someone. `look` is the recorded list, such as "age: about seventy; hair: white beard". */
 type Described = Pick<IllustrationCastMember, "look" | "pronouns">;
 
-const LABELED = new RegExp(`(?:^|; )(${[...APPEARANCE_SHORT_LABELS, "wears now", "condition", "description"].join("|")}): `, "gu");
+/** What the record says about someone's clothes at this point in the story. The last is the label of the profile field. */
+export const CLOTHES_LABELS = { current: "wears now", older: "wore last", usual: "usually wears" } as const;
+const LABELED = new RegExp(`(?:^|; )(${[...APPEARANCE_SHORT_LABELS, ...Object.values(CLOTHES_LABELS), "condition", "description"].join("|")}): `, "gu");
 
 function recordedFeatures(look: string): Map<string, string> {
   const found = [...look.matchAll(LABELED)];
   return new Map(found.map((match, index) => [match[1]!, look.slice(match.index + match[0].length, found[index + 1]?.index ?? look.length)]));
+}
+
+/** The recorded clothes. `current` when the record has every change up to the scene. */
+export function recordedClothes(look: string): { text: string; current: boolean } | null {
+  const features = recordedFeatures(look), now = features.get(CLOTHES_LABELS.current);
+  const text = now ?? features.get(CLOTHES_LABELS.older) ?? features.get(CLOTHES_LABELS.usual);
+  return text ? { text, current: now !== undefined } : null;
 }
 
 const PERSON_NOUNS: Readonly<Record<string, string>> = { man: "man", woman: "woman", boy: "boy", girl: "girl", gentleman: "man", lady: "woman", lad: "boy", lass: "girl" };

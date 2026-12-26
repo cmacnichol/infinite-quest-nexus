@@ -1,11 +1,12 @@
-import { isTextExecutionRole, preferredCastVerification, TRACKING_PROVIDER_TYPES, CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
+import { isTextExecutionRole, preferredCastVerification, TRACKING_PROVIDER_TYPES, CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, castDiscoveryOutputLimit, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
   assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, originalProviderSchemaVersion, readTextExecutionPlan, selectProviderOutputSchemaV2, type CastFactPolicy, type CastIdentityPolicy } from "@infinite-quest/contracts";
 import { logger } from "../../../packages/logger/src/index.js";
 import { CastDiscoveryExtractionError, type CastDiscoveryExecution, type CastDiscoveryExtractorPort } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { buildCastDiscoveryInput } from "../../../packages/domain/src/campaign-cast-discovery.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
 import { PreparedRouteTerminalError } from "../../../packages/story-engine/src/preset-route-execution.js";
-import { estimatedInputSafetyAllowanceTokens, serializeCheckedBoundFrozenPresetProviderRequest, serializeCheckedProviderRequest } from "../../../packages/story-engine/src/provider-request.js";
+import { effectiveRequestOutputTokens, estimatedInputSafetyAllowanceTokens, serializeCheckedBoundFrozenPresetProviderRequest, serializeCheckedProviderRequest } from "../../../packages/story-engine/src/provider-request.js";
+import { runawayAnswer } from "../../../packages/story-engine/src/runaway-answer.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { prepareAuthoringTextExecution, prepareTextResponseContractAdmission, type DirectAuthoringTextPlanOptions, type PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
@@ -29,7 +30,7 @@ function providerFailureLogFields(error: unknown) {
 export async function prepareCastDiscoveryExecution(input: {
   ownerUserId: string; execution: RuntimeTextExecution; ports: TextExecutionPlanDiscoveryPorts;
   responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]; identityPolicy?: CastIdentityPolicy;
-  /** Absent: `sentence_v2`, or `strict` for a direct model whose route has verified only the older response schema. */
+  /** Absent: `outfit_v3`, or an older one for a direct model whose route has verified only an older response schema. */
   factPolicy?: CastFactPolicy; castPresetsEnabled?: boolean;
 }): Promise<CastDiscoveryExecution> {
   if (!isTextExecutionRole(input.execution.providerRole) || !TRACKING_PROVIDER_TYPES.includes(input.execution.providerType)) {
@@ -40,7 +41,7 @@ export async function prepareCastDiscoveryExecution(input: {
   const identityPolicy = input.identityPolicy ?? "strict";
   const promptIdentifier = castDiscoveryPolicyPrompt[identityPolicy];
   const promptFor = (factPolicy: CastFactPolicy) => castDiscoveryTrustedPrompt(promptIdentifier, factPolicy);
-  let factPolicy = input.factPolicy ?? "sentence_v2";
+  let factPolicy = input.factPolicy ?? "outfit_v3";
   const prepared = await prepareAuthoringTextExecution({ ownerUserId: input.ownerUserId, execution, ports: input.ports,
     protocolVersion: CAST_DISCOVERY_PROTOCOL, operationPrompts: { cast_discovery: promptFor(factPolicy) } });
   const admission = prepareTextResponseContractAdmission({ execution, selection: prepared.routeBasis.selection,
@@ -74,6 +75,8 @@ export function createCastDiscoveryExtractor(input: {
    * setting, so a change applies to jobs and scans that were frozen before it. Absent: the frozen value is used.
    */
   readTrackingConcurrency?(ownerUserId: string, providerProfileId: string): Promise<unknown>;
+  /** Counts an answer in which the model kept writing until its limit, so that the player can be told to choose another one. */
+  countRunaway?(ownerUserId: string, providerProfileId: string, model: string): Promise<unknown>;
 }): CastDiscoveryExtractorPort {
   return { async extract(claim) {
     const { admission } = claim.execution;
@@ -95,8 +98,9 @@ export function createCastDiscoveryExtractor(input: {
     }
     const request = { systemPrompt: plan.prompt, input: buildCastDiscoveryInput({ source: claim.source,
       knownCharacters: claim.identities.characters, worldCharacters: claim.identities.worldCharacters, identityHints: claim.identities.identityHints, seedActivations: claim.identities.seedActivations, worldVersionId: claim.identities.worldVersionId,
-      identityPolicy: identity.data.identityPolicy }) };
-    const candidate = plan.candidates[0]!;
+      identityPolicy: identity.data.identityPolicy, ...(identity.data.factPolicy === "outfit_v3" ? { factPolicy: identity.data.factPolicy,
+        pointOfViewCharacterId: claim.identities.pointOfViewCharacterId, outfits: claim.identities.outfits } : {}) }), ...castDiscoveryOutputLimit(admission.providerType) };
+    const candidate = plan.candidates[0]!, maxOutputTokens = effectiveRequestOutputTokens(candidate.maxOutputTokens, request);
     const profile = { providerType: admission.providerType, baseUrl: "", model: candidate.modelId,
       contextWindowTokens: candidate.contextWindowTokens, maxOutputTokens: candidate.maxOutputTokens,
       temperature: plan.parameters.temperature ?? 0, requestTimeoutMs: plan.requestTimeoutMs,
@@ -104,7 +108,7 @@ export function createCastDiscoveryExtractor(input: {
         : { configuration: admission.configuration }) };
     const binding = { frozen: admission.frozenResponseContracts, routeBasis: admission.routeBasis, plan,
       invocationKey: "cast_discovery:nonstream" as const, operation: "cast_discovery" as const, trustedOperationPrompt: prompt };
-    const checkedOptions = { inputLimit: candidate.contextWindowTokens - candidate.maxOutputTokens,
+    const checkedOptions = { inputLimit: candidate.contextWindowTokens - maxOutputTokens,
       count: estimateStoryTokens, countMode: "estimated" as const, safetyAllowanceTokens: estimatedInputSafetyAllowanceTokens,
       contextWindowTokens: candidate.contextWindowTokens, output: { kind: "story_append" as const } };
     // A profile with its own limit waits only for its own tracking requests, never for the story's.
@@ -126,9 +130,12 @@ export function createCastDiscoveryExtractor(input: {
         logicalReservation: { kind: "cast_discovery", ownerUserId: claim.scope.ownerUserId, jobId: claim.id,
           chunkOrdinal: claim.chunkOrdinal, claimAttempt: claim.attempt, ...(claim.retryGeneration ? { retryGeneration: claim.retryGeneration } : {}), leaseToken: claim.leaseToken } });
       if (result.outputLimited) {
-        logger.warn({ event: "cast_discovery_output_limited", jobId: claim.id, campaignId: claim.scope.campaignId, turnNumber: claim.source.turnNumber,
-          claimAttempt: claim.attempt, model: candidate.modelId, maxOutputTokens: candidate.maxOutputTokens });
-        throw new CastDiscoveryExtractionError("output_limit");
+        const runaway = runawayAnswer(result);
+        logger.warn({ event: runaway ? "cast_discovery_runaway_answer" : "cast_discovery_output_limited", ...(runaway ? { runaway } : {}), jobId: claim.id, campaignId: claim.scope.campaignId,
+          turnNumber: claim.source.turnNumber, claimAttempt: claim.attempt, model: candidate.modelId, maxOutputTokens, outputTokens: result.usage.outputTokens, characters: result.content.length });
+        // The count is only for a warning, so the turn does not wait for it to succeed.
+        if (runaway) await input.countRunaway?.(claim.scope.ownerUserId, claim.execution.providerProfileId, candidate.modelId).catch(() => undefined);
+        throw new CastDiscoveryExtractionError(runaway ? "runaway_output" : "output_limit");
       }
       try { return JSON.parse(result.content) as unknown; } catch { return null; }
     } catch (error) {

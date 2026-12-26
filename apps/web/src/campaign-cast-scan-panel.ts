@@ -7,7 +7,8 @@ export function castScanRecovery(discovery: CastDiscoveryStatus | null, boundary
     provider_timeout: "The text provider timed out.",
     provider_failed: "The text provider failed.",
     invalid_output: "The text provider returned an invalid response.",
-    output_limit: "The text provider reached its Maximum Output limit before finishing. Raise Maximum Output or choose another model, then try again.",
+    output_limit: "The text provider reached its output limit before finishing. Set Maximum Output to 4,096 tokens or more, or choose another model, then try again.",
+    runaway_output: "The model kept writing until its output limit and gave no usable answer. Choose another model for tracking, then try again.",
     source_requires_manual_scan: "This turn exceeds the automatic scan limit and requires manual review.",
     publication_failed: "The discovered characters could not be saved."
   };
@@ -159,7 +160,9 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
         preview.replaceChildren(node("h3", "Ready to scan"), node("p", `${result.turnCount} turn${result.turnCount === 1 ? "" : "s"}; ${result.estimatedChunkRequests} estimated request${result.estimatedChunkRequests === 1 ? "" : "s"}; ${result.completedTurns} turns already scanned.`),
           node("p", result.selection.kind === "model" ? `Text model: ${result.selection.modelId}.` : `Text preset: ${result.selection.slug}.`),
           node("p", "Provider usage may incur costs. This estimate excludes retries and is not a price quote."));
-        if (result.factPolicy) preview.append(node("p", result.factPolicy === "sentence_v2"
+        if (result.factPolicy) preview.append(node("p", result.factPolicy === "outfit_v3"
+          ? "Character tracking uses V3 and can include status observations and changes of clothes."
+          : result.factPolicy === "sentence_v2"
           ? "Character tracking uses V2 and can include status observations."
           : "Character tracking uses strict V1. Status observations are unavailable."));
         const deadline = castScanDeadlineText(result.requestTimeoutMs);

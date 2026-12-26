@@ -203,6 +203,10 @@ describe("illustration segmentation", () => {
     expect(parseRefinedIllustration('```json\n{"image_prompt":"[C1] waits.","characters":[{"id":"C1","look":"a tall woman"},{"id":"C2"},"C3",7,null]}\n```'))
       .toEqual({ prompt: "[C1] waits.", characters: [{ id: "C1", look: "a tall woman" }, { id: "C2", look: "" }, { id: "C3", look: "" }] });
     expect(parseRefinedIllustration('{"image_prompt":"An empty quay.","characters":[]}')).toEqual({ prompt: "An empty quay.", characters: [] });
+    // Without an enforced format, a model can put the answer into a list. A prompt that begins with a cast id is no list.
+    expect(parseRefinedIllustration('[ {"image_prompt":"An empty quay.","characters":[]} ]')).toEqual({ prompt: "An empty quay.", characters: [] });
+    expect(parseRefinedIllustration("[C1] waits on the quay.")).toEqual({ prompt: "[C1] waits on the quay." });
+    expect(() => parseRefinedIllustration('[{"characters":[]}]')).toThrow("did not return image_prompt");
     expect(parseRefinedIllustration('{"image_prompt":"An empty quay.","characters":"nobody"}')).toEqual({ prompt: "An empty quay." });
   });
 });

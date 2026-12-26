@@ -18,14 +18,14 @@ import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool 
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { logger } from "../../packages/logger/src/index.js";
 
-const SECRET = "synthetic-automatic-scan", MODEL = "tracking-model", AUXILIARY = "small-model", NAMED = "named-model", CHECK_TEXT = "Mira is missing.";
+const SECRET = "synthetic-automatic-scan", MODEL = "tracking-model", AUXILIARY = "small-model", NAMED = "named-model", CHECK_TEXT = "Synthetic narration in paragraph p1";
 const flags = { castEditingEnabled: true, castDiscoveryEnabled: true, castBackfillEnabled: true, nativeTextExecutionPlanAdmission: true };
 
 describe("earlier turns are read without the player", () => {
   let pool: DatabasePool, ownerUserId: string, server: Server, baseUrl: string;
   const campaignIds: string[] = [], profileIds: string[] = [];
   /** What the stand-in server got and how it behaves. It answers a turn with one person, named in the turn's text. */
-  type Fault = "wrong_answer" | "down" | "cut_off";
+  type Fault = "wrong_answer" | "down" | "cut_off" | "runaway";
   /** Models that cannot read a turn, and models that fail the check. */
   let faults: Record<string, Fault> = {}, failsCheck: string[] = [];
   let requests: { check: boolean; body: string; model: string }[] = [], behaviour: "ok" | "wrong_answer" | "other_model" | "down" | "refuses_key" = "ok";
@@ -43,13 +43,15 @@ describe("earlier turns are read without the player", () => {
       requests.push({ check, body, model });
       if (behaviour === "down" || fault === "down") { response.statusCode = 503; response.end("{}"); return; }
       if (behaviour === "refuses_key") { response.statusCode = 401; response.end(JSON.stringify({ error: { message: "bad key" } })); return; }
-      const v2 = body.includes("cast_discovery_v2");
+      const version = Number(/cast_discovery_v(\d)/u.exec(body)?.[1] ?? 1) as 1 | 2 | 3;
       const name = /Person\d+/u.exec(body)?.[0] ?? "Nobody", quote = `${name} is missing.`;
-      const answer = check ? castCheckResponse(v2 ? 2 : 1) : { version: v2 ? 2 : 1, characters: name === "Nobody" ? [] : [{ localKey: name, name, aliases: [], existingCharacterId: null,
-        identityEvidence: [{ paragraphId: "p1", quote }], observations: [] }] };
+      const answer = check ? castCheckResponse(version) : { version, characters: name === "Nobody" ? [] : [{ localKey: name, name, aliases: [], existingCharacterId: null,
+        identityEvidence: [{ paragraphId: "p1", quote }], ...(version === 3 ? { outfit: null } : {}), observations: [] }] };
       // An answer without anybody is a good one, because many turns name nobody. One without the list is not.
-      const content = fault === "wrong_answer" ? JSON.stringify({ version: v2 ? 2 : 1 }) : behaviour === "wrong_answer" || check && failsCheck.includes(model) ? JSON.stringify({ version: 2, characters: [] }) : JSON.stringify(answer);
-      response.end(JSON.stringify({ id: randomUUID(), usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.01 }, model: behaviour === "other_model" ? "another-model" : model, choices: [{ message: { content }, finish_reason: fault === "cut_off" ? "length" : "stop" }] }));
+      // A runaway model breaks its own JSON and then writes tokens that show nothing until the limit of the request.
+      const written = fault === "runaway" ? (JSON.parse(body) as { max_tokens: number }).max_tokens : 5;
+      const content = fault === "runaway" ? `{"version":${version},"characters":[{"name":"${name}","aliases: [],"` : fault === "wrong_answer" ? JSON.stringify({ version }) : behaviour === "wrong_answer" || check && failsCheck.includes(model) ? JSON.stringify({ version, characters: [] }) : JSON.stringify(answer);
+      response.end(JSON.stringify({ id: randomUUID(), usage: { prompt_tokens: 10, completion_tokens: written, total_tokens: 10 + written, cost: 0.01 }, model: behaviour === "other_model" ? "another-model" : model, choices: [{ message: { content }, finish_reason: fault === "cut_off" || fault === "runaway" ? "length" : "stop" }] }));
     });
     await new Promise<void>(ready => server.listen(0, "127.0.0.1", ready));
     baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
@@ -371,6 +373,56 @@ describe("earlier turns are read without the player", () => {
         expect(mentions.rows[0].count).toBeLessThanOrEqual(5);
       });
 
+    it("names a model that kept writing without a usable answer three times, to the campaigns that use it and until they use another one", async () => {
+      const auxiliary = await provider("auxiliary", AUXILIARY), { scope } = await campaign(2), graph = services();
+      const runaway = async (of = scope) => (await graph.api.discoveryStatus(of)).runawayModel;
+      faults = { [AUXILIARY]: "runaway" };
+      await drain(scope, graph);
+      // The story model reads each of these turns, so nothing is lost and two odd answers are not worth a word.
+      expect(asked()).toEqual({ Person1: [AUXILIARY, MODEL], Person2: [AUXILIARY, MODEL] });
+      expect(await names(scope)).toEqual(["Person1", "Person2"]);
+      expect(await runaway()).toBeUndefined();
+      const other = await campaign(1);
+      await drain(other.scope);
+      expect(await runaway()).toEqual({ model: AUXILIARY, answers: 3 });
+      expect(await runaway(other.scope)).toEqual({ model: AUXILIARY, answers: 3 });
+      // It still tracks: Nexus warns, and the player decides.
+      expect(await graph.api.trackingDefault!(scope)).toEqual({ auxiliary: { providerProfileId: auxiliary.id, name: auxiliary.name, model: AUXILIARY }, problem: null });
+      await choose(other.scope, "story");
+      expect(await runaway(other.scope)).toBeUndefined(); expect(await runaway()).toBeDefined();
+      await pool.query("UPDATE campaigns SET auxiliary_model_choice='story' WHERE id=$1", [scope.campaignId]);
+      expect(await runaway()).toBeUndefined();
+      await pool.query("UPDATE campaigns SET auxiliary_model_choice='profile',auxiliary_provider_profile_id=$2 WHERE id=$1", [scope.campaignId, auxiliary.id]);
+      expect(await runaway()).toBeDefined();
+      await pool.query("UPDATE campaigns SET auxiliary_model_choice='default',auxiliary_provider_profile_id=NULL WHERE id=$1", [scope.campaignId]);
+      // Two profiles and neither is the default one: Nexus uses none of them.
+      const second = await provider("auxiliary", NAMED);
+      expect(await runaway()).toBeUndefined();
+      await pool.query("UPDATE provider_profiles SET is_default=true WHERE id=$1", [auxiliary.id]);
+      expect(await runaway()).toBeDefined();
+      await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=$1", [second.id]);
+      // Another model in the same profile, and a week without such an answer.
+      const model = (name: string) => pool.query("UPDATE provider_profiles SET default_model=$2,text_selection=jsonb_build_object('kind','model','modelId',$2::text) WHERE id=$1", [auxiliary.id, name]);
+      await model(NAMED); expect(await runaway()).toBeUndefined();
+      await model(AUXILIARY); expect(await runaway()).toBeDefined();
+      await pool.query("UPDATE text_model_checks SET updated_at=now()-interval '8 days' WHERE provider_profile_id=$1", [auxiliary.id]);
+      expect(await runaway()).toBeUndefined();
+      await createTextModelCheckRepository(pool).countRunaway({ ownerUserId, providerProfileId: auxiliary.id, operation: "cast_discovery" }, AUXILIARY);
+      expect((await pool.query("SELECT failures FROM text_model_checks WHERE provider_profile_id=$1", [auxiliary.id])).rows).toEqual([{ failures: 1 }]);
+    });
+
+    it("asks a story model again after a runaway answer, and says what to do when both tries fail", async () => {
+      const { scope, profileId } = await campaign(1), graph = services();
+      faults = { [MODEL]: "runaway" };
+      await drain(scope, graph);
+      expect(asked()).toEqual({ Person1: [MODEL, MODEL] });
+      // The turn is not divided: its text is not too long.
+      expect((await pool.query("SELECT status,diagnostic_code,jsonb_array_length(chunks) AS chunks FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [scope.campaignId])).rows)
+        .toEqual([{ status: "failed", diagnostic_code: "runaway_output", chunks: 1 }]);
+      expect(await graph.api.discoveryStatus(scope)).toMatchObject({ firstGap: { turnNumber: 1, status: "failed", diagnosticCode: "runaway_output" } });
+      expect((await pool.query("SELECT status,failures FROM text_model_checks WHERE provider_profile_id=$1", [profileId])).rows).toEqual([{ status: "passed", failures: 2 }]);
+    });
+
     it("leaves a scan on the Auxiliary model after a single odd answer", async () => {
       const auxiliary = await provider("auxiliary", AUXILIARY), { scope } = await campaign(4), graph = services();
       faults = { [AUXILIARY]: "wrong_answer" };
@@ -413,7 +465,7 @@ describe("earlier turns are read without the player", () => {
     });
 
     it("sends a turn that is too large for the Auxiliary model to the story model only", async () => {
-      await provider("auxiliary", AUXILIARY, {}, 6144);
+      await provider("auxiliary", AUXILIARY, {}, 6656);
       const { scope, profileId } = await campaign(0), warn = vi.spyOn(logger, "warn");
       await acceptTurn(scope, profileId, `\n\n${"The road went on and on. ".repeat(450)}`); await acceptTurn(scope, profileId);
       requests = [];
@@ -508,7 +560,14 @@ describe("earlier turns are read without the player", () => {
     await repository.finish(changed, second, { status: "failed", failureCode: "invalid_answer", retryAfterSeconds: 60 });
     expect(await repository.read(changed)).toMatchObject({ status: "failed", failureCode: "invalid_answer", failures: 1 });
     const third = (await repository.claim(changed, 60))!;
-    await repository.finish(changed, third, { status: "passed", records: [] });
+    await repository.finish(changed, third, { status: "passed", records: [{ model: MODEL }] as never });
     expect(await repository.read(changed)).toMatchObject({ status: "passed", failures: 0 });
+    // Runaway answers are counted on the model that passed, and they do not make the next failed check wait longer.
+    await repository.countRunaway(changed, MODEL); await repository.countRunaway(changed, AUXILIARY); await repository.countRunaway(changed, MODEL);
+    expect(await repository.read(changed)).toMatchObject({ status: "passed", failures: 2 });
+    const fourth = (await repository.claim(changed, 60))!;
+    await repository.countRunaway(changed, MODEL);
+    await repository.finish(changed, fourth, { status: "failed", failureCode: "invalid_answer", retryAfterSeconds: 60 });
+    expect(await repository.read(changed)).toMatchObject({ status: "failed", failures: 1 });
   });
 });

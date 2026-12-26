@@ -42,7 +42,9 @@ export function trackingSummary(status: CastDiscoveryStatus | null): TrackingSum
     failed: { tone: "warning", headline: `${failedTurns} Later turns are still tracked, and your story is saved.` },
     complete: { tone: "ok", headline: "Character tracking is up to date." }
   };
-  const details: string[] = [];
+  const details: string[] = [], runaway = status.runawayModel;
+  // The turns are asked again, so they may all be tracked. Only the player can change the model.
+  if (runaway) details.push(`${runaway.model} kept writing without a usable answer ${runaway.answers} times lately. This makes tracking slow. Choose another model for character tracking.`);
   if (failed && status.state !== "failed") details.push(failedTurns);
   if (status.coverageStartTurn !== null) details.push(status.trackedThroughTurn !== null && status.trackedThroughTurn >= status.coverageStartTurn
     ? `Tracked turns ${status.coverageStartTurn}–${status.trackedThroughTurn}.${status.coverageStartTurn > 1 ? " Earlier turns are not included." : ""}` : `Tracking starts at turn ${status.coverageStartTurn}.`);
@@ -52,5 +54,6 @@ export function trackingSummary(status: CastDiscoveryStatus | null): TrackingSum
     details.push(`Facts found in ${fromTurn === throughTurn ? `turn ${fromTurn}` : `turns ${fromTurn}–${throughTurn}`}: ${all.proposed}. Recorded: ${all.recorded}. Held for review: ${all.held}. Not used: ${all.dropped}.`);
     if (clothing.proposed) details.push(`Changes of clothes found: ${clothing.proposed}. Recorded: ${clothing.recorded}.`);
   }
-  return { ...states[status.state], details };
+  const { tone, headline } = states[status.state];
+  return { tone: runaway ? "warning" : tone, headline, details };
 }

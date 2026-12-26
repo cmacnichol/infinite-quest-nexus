@@ -169,6 +169,13 @@ export const generationContextLayoutSchema = z.literal("stable-prefix-v1");
 export type GenerationContextLayout = z.infer<typeof generationContextLayoutSchema>;
 
 /**
+ * Frozen job input `context_options.castWireRevision`, written by the server only. Revision 2 leaves the internal evidence
+ * ID of each character field out of the story prompt (ADR 0018). Absent means revision 1, which sends it.
+ */
+export const castWireRevisionSchema = z.literal(2);
+export type CastWireRevision = 1 | z.infer<typeof castWireRevisionSchema>;
+
+/**
  * Frozen job input `context_options.turnFollowUps`, written by the server only: a second request writes the choices and the
  * picture prompt of this Storyteller turn (ADR 0060). Absent means that the story model writes the whole turn.
  */

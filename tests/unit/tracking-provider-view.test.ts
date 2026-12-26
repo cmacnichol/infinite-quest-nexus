@@ -55,6 +55,7 @@ describe("Tracking provider select", () => {
     ["check_running", "Default now uses the story model, until Nexus has checked Auxiliary.", "Check now"],
     ["invalid_answer", "Default now uses the story model instead of Auxiliary. The model did not copy a short test text correctly.", "Check again"],
     ["provider_unreachable", "Default now uses the story model instead of Auxiliary. The provider did not answer.", "Check again"],
+    ["runaway_output", "Default now uses the story model instead of Auxiliary. The model kept writing until its output limit and gave no usable answer. Choose another model.", "Check again"],
     // Another test request would not change what the profile's own settings say.
     ["provider_unsupported", "Default now uses the story model instead of Auxiliary. This type of provider cannot track characters.", null],
     ["manual_check_required", "Default now uses the story model instead of Auxiliary. Nexus cannot check this OpenRouter model by itself.", null]

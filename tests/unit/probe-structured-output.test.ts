@@ -77,7 +77,7 @@ it("prepares the complete v2 operation and stream catalog without loading live r
   expect(JSON.stringify(plan.safePlan)).not.toContain("secret");
 });
 
-it.each([["strict", 1], ["sentence_v2", 2]] as const)("pins the OpenRouter %s cast schema within the authorized batch", async (castPolicy, version) => {
+it.each([["strict", 1], ["sentence_v2", 2], ["outfit_v3", 3]] as const)("pins the OpenRouter %s cast schema within the authorized batch", async (castPolicy, version) => {
   const plan = prepareStructuredOutputProbe({ ...options, castPolicy });
   const request = plan.requests.find(item => item.operation === "cast_discovery")!;
   const schema = getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + version);
@@ -365,11 +365,12 @@ describe("Anthropic smoke test", () => {
       ["story-native-v3-anthropic-wire", true, true, "stop reason end_turn"],
       ["event-trigger-before-v1-anthropic-wire", false, true, "stop reason end_turn"],
       ["illustration-prompt-refinement-v1-anthropic-wire", false, true, "stop reason end_turn"],
-      ["illustration-prompt-refinement-v2-anthropic-wire", false, true, "stop reason end_turn"]
+      ["illustration-prompt-refinement-v2-anthropic-wire", false, true, "stop reason end_turn"],
+      ["illustration-prompt-refinement-v3-anthropic-wire", false, true, "stop reason end_turn"]
     ]);
     expect(result.records.map(record => [record.operation, record.streaming, record.nativeOpenTrackerObjects])).toEqual([
       ["story", false, true], ["story", true, true], ["event_trigger_before", false, false],
-      ["illustration_prompt_refinement", false, false], ["illustration_prompt_refinement", false, false]
+      ["illustration_prompt_refinement", false, false], ["illustration_prompt_refinement", false, false], ["illustration_prompt_refinement", false, false]
     ]);
     // The story request shows a tracker update as pairs with string values, the form the wire schema accepts.
     const storyPrompt = String(JSON.parse(String(fetcher.mock.calls[2]![1]!.body)).messages[0].content);
@@ -531,7 +532,7 @@ describe("OpenAI smoke test", () => {
     const { fetcher } = account(body => {
       const prompt = String(body.input.at(-1).content);
       const value = JSON.parse(prompt.slice(prompt.indexOf(": ") + 2));
-      if (value.version === 2) {
+      if (value.version !== 1) {
         const person = value.characters[0];
         if (field === "empty") person.observations = [];
         if (field === "status") person.observations[0].value = "dead";
@@ -545,7 +546,7 @@ describe("OpenAI smoke test", () => {
     try {
       const result = await runOpenAiSmoke({ ...base, operations: ["cast_discovery"], schemaPolicy: "legacy", transport });
       expect(result.records[0]?.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "legacy" }));
-      expect(result.steps.slice(4).map(step => step.status)).toEqual(["passed", "failed"]);
+      expect(result.steps.slice(4).map(step => step.status)).toEqual(["passed", "failed", "failed"]);
       expect(result.records).toMatchObject([{ castEvidence: true, schemaHash: openAiOutputSchemaVersions("cast_discovery")[0]!.schemaHash }]);
     } finally { await transport.close(); }
   });
@@ -691,19 +692,19 @@ describe("endpoint smoke test", () => {
     return { calls, fetcher };
   };
 
-  it.each([[[1, 2]], [[1]], [[2]], [[]]] as [number[]][])("qualifies cast versions independently using exact evidence %#", async (supported) => {
+  it.each([[[1, 2, 3]], [[1]], [[2]], [[1, 3]], [[]]] as [number[]][])("qualifies cast versions independently using exact evidence %#", async (supported) => {
     const observed: number[] = [];
     const { fetcher } = chatServer({ text(body) {
       const answer = JSON.parse(shown(body.messages.at(-1).content));
       observed.push(answer.version);
-      if (!supported.includes(answer.version)) answer.characters[0].identityEvidence[0].quote = "Mira is missing";
+      if (!supported.includes(answer.version)) answer.characters[0].identityEvidence[0].quote = "Mira is";
       return JSON.stringify(answer);
     } });
     const transport = smokeTransport(fetcher as typeof fetch);
     try {
       const result = await probeEndpointSchemas({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: ["cast_discovery"], transport }, "legacy");
       for (const record of result.records) expect(record.routeConfigHash).toBe(capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "legacy" }));
-      expect(observed).toEqual([1, 2]);
+      expect(observed).toEqual([1, 2, 3]);
       expect(result.records.map(record => record.schemaHash)).toEqual(supported.map(version =>
         getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v" + version).schemaHash));
       for (const record of result.records) expect(record).toMatchObject({ castEvidence: true, visibleAnswer: true });
@@ -1422,9 +1423,10 @@ describe("Manifest smoke", () => {
     const result = await run(fetcher, operations);
     expect(result.steps.filter(step => step.status !== "passed")).toEqual([]);
     expect(result.records.map(record => record.operation)).toEqual(
-      operations.flatMap(operation => ["story", "cast_discovery", "illustration_prompt_refinement"].includes(operation) ? [operation, operation] : [operation])
+      operations.flatMap(operation => ["cast_discovery", "illustration_prompt_refinement"].includes(operation) ? [operation, operation, operation]
+        : operation === "story" ? [operation, operation] : [operation])
     );
-    expect(result.records.filter(record => record.castEvidence)).toHaveLength(2);
+    expect(result.records.filter(record => record.castEvidence)).toHaveLength(3);
   });
 
   it("stops if a successful HTTP status carries no visible first answer", async () => {
