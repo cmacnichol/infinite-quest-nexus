@@ -25,6 +25,13 @@ describe("an answer that its output limit cut off", () => {
     // The cut falls anywhere, also inside the passage.
     for (const missing of [1, 40, 111]) expect(cut(`A list. ${"She lifts the lantern and looks at the river. ".repeat(20)}`.slice(0, -missing))).toBe("repeating");
   });
+  it("is repeating when an enforced format ended one list and the model started the next one", () => {
+    // A 26B model wrote the same fact twenty times, which is the largest list. An answer that reaches the limit has more than one such list.
+    const fact = { paragraphId: "p1", quote: "Elena drapes her shawl over Mara's shoulders.", field: "state.clothing", value: "Mara's shoulders.", mode: "fact", speakerCharacterId: null };
+    const answer = JSON.stringify({ version: 2, characters: NAMES.slice(0, 5).map((name) => ({ localKey: name, name, aliases: [], existingCharacterId: null,
+      identityEvidence: [{ paragraphId: "p1", quote: fact.quote }], observations: Array.from({ length: 20 }, () => fact) })) });
+    for (let at = 3000; at < answer.length; at += 97) expect(cut(answer.slice(0, at)), String(at)).toBe("repeating");
+  });
   it("is neither when it was only too long", () => {
     const list = `{"version":3,"characters":[${NAMES.map((name, index) => person(name, index + 1)).join(",")}`;
     expect(cut(list, Math.round(list.length / 3))).toBeNull();
