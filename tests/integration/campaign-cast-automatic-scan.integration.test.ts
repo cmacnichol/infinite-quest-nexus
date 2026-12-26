@@ -46,7 +46,7 @@ describe("earlier turns are read without the player", () => {
       const version = Number(/cast_discovery_v(\d)/u.exec(body)?.[1] ?? 1) as 1 | 2 | 3;
       const name = /Person\d+/u.exec(body)?.[0] ?? "Nobody", quote = `${name} is missing.`;
       const answer = check ? castCheckResponse(version) : { version, characters: name === "Nobody" ? [] : [{ localKey: name, name, aliases: [], existingCharacterId: null,
-        identityEvidence: [{ paragraphId: "p1", quote }], ...(version === 3 ? { clothing: null } : {}), observations: [] }] };
+        identityEvidence: [{ paragraphId: "p1", quote }], ...(version === 3 ? { outfit: null } : {}), observations: [] }] };
       // An answer without anybody is a good one, because many turns name nobody. One without the list is not.
       // A runaway model breaks its own JSON and then writes tokens that show nothing until the limit of the request.
       const written = fault === "runaway" ? (JSON.parse(body) as { max_tokens: number }).max_tokens : 5;

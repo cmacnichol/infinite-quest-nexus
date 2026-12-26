@@ -41,7 +41,7 @@ integration("automatic Flesh out", () => {
       const jobId = (await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnId, execution: frozen, enabled: true })))!;
       if (scan) await markScan(jobId);
       const result = await runCastDiscoveryOnce({ workerId: "discovery", repository: createCastDiscoveryJobRepository(pool, () => true, () => true), extractor: { async extract(claim) {
-        return { version: 3, characters: [{ localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, clothing: null, identityEvidence: [{ paragraphId: claim.source.paragraphs[0]!.id, quote: "Mara has blue eyes." }], observations: [] }] };
+        return { version: 3, characters: [{ localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, outfit: null, identityEvidence: [{ paragraphId: claim.source.paragraphs[0]!.id, quote: "Mara has blue eyes." }], observations: [] }] };
       } } });
       expect(result).toBe("complete");
       return jobId;

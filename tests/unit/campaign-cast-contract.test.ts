@@ -373,7 +373,7 @@ it("chooses the discovery output by fact policy and never adds the policy to a s
 });
 it("allows fewer facts for one person in an outfit answer, and keeps the limit of the older formats", () => {
   const output = (version: number, facts: number) => ({ version, characters: [{ localKey: "a", name: "Mara", aliases: [], existingCharacterId: null,
-    identityEvidence: [{ paragraphId: "p1", quote: "Mara" }], ...(version === 3 ? { clothing: null } : {}),
+    identityEvidence: [{ paragraphId: "p1", quote: "Mara" }], ...(version === 3 ? { outfit: null } : {}),
     observations: Array.from({ length: facts }, () => ({ paragraphId: "p1", quote: "Mara limps", field: "state.condition", value: "limps", mode: "fact", speakerCharacterId: null })) }] });
   for (const [policy, version, most] of [["strict", 1, 20], ["sentence_v2", 2, 20], ["outfit_v3", 3, 12]] as const) {
     const wire = new Ajv({ strict: false, formats: { uuid: true } }).compile(getProviderOutputSchemaV2("cast_discovery", castFactPolicyOutputSchemaVersion[policy]).schema);

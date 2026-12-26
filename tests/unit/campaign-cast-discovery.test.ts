@@ -829,11 +829,11 @@ describe("confident_v3 matching", () => {
 
 describe("outfit_v3", () => {
   const you = known("44444444-4444-4444-8444-444444444444", "Aria Vale"), iven = { ...known("55555555-5555-4555-8555-555555555555", "Iven"), profile: { "identity.pronouns": "he/him" } };
-  type Garments = { wears?: string[]; tookOff?: string[]; change?: "all" | "some"; quote?: string };
+  type Garments = { wears?: string[]; tookOff?: string[]; whole?: boolean; quote?: string };
   const person = (character: CastCharacter, narration: string, clothes: Garments | null, overrides = {}) => {
     const cite = (items: string[] = []) => items.map((item) => ({ item, paragraphId: "p1", quote: clothes?.quote ?? narration }));
     return { localKey: character.name, name: character.name, aliases: [], existingCharacterId: character.id, identityEvidence: [{ paragraphId: "p1", quote: narration }],
-      clothing: clothes && { wears: cite(clothes.wears), tookOff: cite(clothes.tookOff), change: clothes.change ?? "some" }, observations: [] as object[], ...overrides };
+      outfit: clothes && { wears: cite(clothes.wears), tookOff: cite(clothes.tookOff), whole: clothes.whole ?? false }, observations: [] as object[], ...overrides };
   };
   const validate = (narration: string, characters: object[], outfits: [string, string][] = []) => validateCastDiscovery({ source: source(narration), output: { version: 3, characters }, knownCharacters: [you, iven],
     pointOfViewCharacterId: you.id, factPolicy: "outfit_v3", identityPolicy: "confident_v3", currentOutfits: new Map(outfits) });
@@ -866,8 +866,8 @@ describe("outfit_v3", () => {
   });
   it("finds the paragraph of an exact quote whose paragraph id is garbled", () => {
     const narration = "You hang your cloak on the hook.\n\nYou pull on a red jacket.\n\nIven nods. Iven nods.\n\nIven nods.", cite = (item: string, quote: string, paragraphId: string) => ({ item, quote, paragraphId });
-    const clothing = { change: "some", tookOff: [cite("cloak", "You hang your cloak on the hook.", "p1Qx")], wears: [cite("red jacket", "You pull on a red jacket.", "p1")] };
-    const change = { ...person(you, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "You hang your cloak on the hook." }] }), clothing };
+    const outfit = { whole: false, tookOff: [cite("cloak", "You hang your cloak on the hook.", "p1Qx")], wears: [cite("red jacket", "You pull on a red jacket.", "p1")] };
+    const change = { ...person(you, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "You hang your cloak on the hook." }] }), outfit };
     expect(validate(narration, [change], [[you.id, "cloak, shirt"]]).accepted[0]).toMatchObject({ outfit: { unclear: false }, identityEvidence: [{ paragraphId: "p1" }], observations: [{ value: "red jacket, shirt", paragraphId: "p2" }] });
     // Words that stand in two paragraphs do not show where they are from.
     expect(validate(narration, [person(iven, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "Iven nods." }] })])).toMatchObject({ accepted: [], rejected: [{ code: "quote_not_in_source" }] });

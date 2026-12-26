@@ -95,7 +95,7 @@ describe("the outfit after a turn", () => {
   /** What Tom wears after the turn, by the words of the answer. */
   const after = (paragraphs: string[], wears: [string, string][], tookOff: [string, string][], current = "black waistcoat, shirt") => {
     const texts = new Map(paragraphs.map((text, index) => [`p${index + 1}`, text])), cited = (items: [string, string][]) => items.map(([item, quote]) => ({ item, quote, paragraphId: [...texts].find(([, text]) => text.includes(quote))![0] }));
-    const result = decideClothing({ change: { change: "some", wears: cited(wears), tookOff: cited(tookOff) }, paragraphs: texts, current, subject: cast[2]!, others: cast.filter((person) => person !== cast[2]), pointOfViewCharacterId: "Kai" });
+    const result = decideClothing({ change: { wears: cited(wears), tookOff: cited(tookOff), whole: false }, paragraphs: texts, current, subject: cast[2]!, others: cast.filter((person) => person !== cast[2]), pointOfViewCharacterId: "Kai" });
     return result.kind === "changed" ? `${result.value}${result.unclear ? " (unclear)" : ""}` : result.kind;
   };
   const home = ["Tom steps inside, his yellow raincoat dripping.", "He peels off the wet coat and hangs it by the door."];

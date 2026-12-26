@@ -50,7 +50,7 @@ export function evaluateCastFacts(fixture: CastFactFixture, factPolicy: CastFact
       const validation = validateCastDiscovery({
         source: evaluationSource(paragraph.text),
         output: { version: castFactPolicyOutputVersion[factPolicy], characters: [{ localKey: "subject", name, aliases: [], existingCharacterId: idOf(proposal.character),
-          identityEvidence: [{ paragraphId: "p1", quote: paragraph.text }], ...(factPolicy === "outfit_v3" ? { clothing: null } : {}),
+          identityEvidence: [{ paragraphId: "p1", quote: paragraph.text }], ...(factPolicy === "outfit_v3" ? { outfit: null } : {}),
           observations: [{ paragraphId: "p1", quote: proposal.quote, field: proposal.field, value: proposal.value, mode: "fact", speakerCharacterId: null }] }] },
         knownCharacters: people, identityPolicy: "confident_v3", factPolicy, pointOfViewCharacterId: idOf(paragraph.pointOfView) });
       const accepted = validation.accepted[0];
@@ -76,7 +76,7 @@ type OutfitGarment = [item: string, quote: string];
 export type CastOutfitFixture = {
   characters: CastFactFixture["characters"];
   paragraphs: { id: string; kind: string; pointOfView: string; text: string; before: Record<string, string>; after: Record<string, string>;
-    proposals: { character: string; identity: string; change: CastClothingChange["change"]; wears: OutfitGarment[]; tookOff: OutfitGarment[]; label: "true" | "false" | "unclear";
+    proposals: { character: string; identity: string; change: "all" | "some"; wears: OutfitGarment[]; tookOff: OutfitGarment[]; label: "true" | "false" | "unclear";
       /** How the model writes the name, and whether it names the known person. Absent: as the cast does, and yes. */
       name?: string; known?: boolean }[] }[];
 };
@@ -92,7 +92,7 @@ export function evaluateCastOutfits(fixture: CastOutfitFixture, factPolicy: Excl
       source: evaluationSource(paragraph.text),
       output: { version: castFactPolicyOutputVersion[factPolicy], characters: [{ localKey: "subject", name: proposal.name ?? fixture.characters[proposal.character]!.names[0]!, aliases: [],
         existingCharacterId: proposal.known === false ? null : idOf(proposal.character), identityEvidence: [{ paragraphId: "p1", quote: proposal.identity }],
-        ...(factPolicy === "outfit_v3" ? { clothing: { wears, tookOff, change: proposal.change }, observations: [] } : { observations: [...wears, ...tookOff].map(({ item, ...evidence }) =>
+        ...(factPolicy === "outfit_v3" ? { outfit: { wears, tookOff, whole: proposal.change === "all" }, observations: [] } : { observations: [...wears, ...tookOff].map(({ item, ...evidence }) =>
           ({ ...evidence, field: "state.clothing", value: item, mode: "fact", speakerCharacterId: null })) }) }] },
       knownCharacters: Object.keys(fixture.characters).map((key) => evaluationPerson(fixture, key, paragraph.pointOfView)), identityPolicy: "confident_v3", factPolicy,
       pointOfViewCharacterId: idOf(paragraph.pointOfView), currentOutfits: new Map(Object.entries(paragraph.before).map(([key, clothing]) => [idOf(key), clothing])) });

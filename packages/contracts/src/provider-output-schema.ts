@@ -227,8 +227,9 @@ const castGarments: JsonSchema = { type: "array", maxItems: CAST_CLOTHING_MAX_IT
 const castDiscoverySchema = (version: 1 | 2 | 3, fields: readonly string[]) => closed({ version: { const: version }, characters: { type: "array", maxItems: 20, items: closed({
   localKey: string(1, 100), name: text(200), aliases: stringList(20, 200), existingCharacterId: { anyOf: [uuidSchema, { type: "null" }] },
   identityEvidence: { type: "array", minItems: 1, maxItems: 8, items: closed(castEvidence) },
-  // `change` stands last, so that a model decides about the whole outfit after it has listed the garments.
-  ...(version === 3 ? { clothing: { anyOf: [closed({ wears: castGarments, tookOff: castGarments, change: { enum: ["all", "some"] } }), { type: "null" }] } } : {}),
+  // A frozen request sorts its fields by name, and a server that enforces the format makes the model write them in that order. So
+  // `outfit` comes after the person and the facts, and `whole` after the garments: a model has to look for them before it decides.
+  ...(version === 3 ? { outfit: { anyOf: [closed({ tookOff: castGarments, wears: castGarments, whole: { type: "boolean" } }), { type: "null" }] } } : {}),
   observations: { type: "array", maxItems: version === 3 ? CAST_OUTFIT_MAX_FACTS : 20, items: closed({ ...castEvidence, field: { enum: fields }, value: string(1, 2000),
     mode: { enum: ["fact", "claim"] }, speakerCharacterId: { anyOf: [uuidSchema, { type: "null" }] } }) }
 }) } });

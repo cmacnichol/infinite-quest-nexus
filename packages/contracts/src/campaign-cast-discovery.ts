@@ -106,8 +106,11 @@ export const castDiscoveryOutputV2Schema = z.object({ version: z.literal(2), cha
 /** The garments of one change, each with the words of the story that show it. */
 export const CAST_CLOTHING_MAX_ITEMS = 12;
 const garments = z.array(evidence.extend({ item: z.string().trim().min(1).max(200) }).strict()).max(CAST_CLOTHING_MAX_ITEMS);
-/** What a person put on and took off. The application builds the new outfit from it, so a model never has to write a whole one. */
-export const castClothingChangeSchema = z.object({ wears: garments, tookOff: garments, change: z.enum(["all", "some"]) }).strict();
+/**
+ * What a person put on and took off. The application builds the new outfit from it, so a model never has to write a whole one.
+ * `whole`: these are other clothes, and nothing of the old outfit stays.
+ */
+export const castClothingChangeSchema = z.object({ wears: garments, tookOff: garments, whole: z.boolean() }).strict();
 export type CastClothingChange = z.infer<typeof castClothingChangeSchema>;
 /**
  * The facts about one person in an `outfit_v3` answer. A model that repeats itself fills a list up to its limit, so the limit is
@@ -116,7 +119,7 @@ export type CastClothingChange = z.infer<typeof castClothingChangeSchema>;
 export const CAST_OUTFIT_MAX_FACTS = 12;
 /** The `outfit_v3` output: `sentence_v2`, and clothes stand in a field of their own. */
 export const castDiscoveryOutputV3Schema = z.object({ version: z.literal(3),
-  characters: z.array(castPersistedCandidateSchema.extend({ clothing: castClothingChangeSchema.nullable(),
+  characters: z.array(castPersistedCandidateSchema.extend({ outfit: castClothingChangeSchema.nullable(),
     observations: z.array(castPersistedCandidateSchema.shape.observations.element).max(CAST_OUTFIT_MAX_FACTS) }).strict()).max(20) }).strict()
   .refine((value) => new Set(value.characters.map((person) => person.localKey)).size === value.characters.length, "Duplicate local character keys.");
 /** The frozen fact policy chooses the parser. The output never chooses its own. */

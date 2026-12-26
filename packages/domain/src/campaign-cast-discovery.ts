@@ -333,10 +333,27 @@ type ResolvedDiscoveryInput = {
   source: CastDiscoverySource; candidate: unknown; knownCharacters: CastCharacter[]; characterId: string | null;
   factPolicy?: CastFactPolicy; pointOfViewCharacterId?: string | undefined; currentStatuses?: ReadonlyMap<string, string> | undefined;
 };
+type DressedCandidate = CastPersistedCandidate & { outfit?: CastClothingChange | null };
+/**
+ * The answer of a model in the format of its fact policy. outfit_v3: small models now and then garble the id of a paragraph and copy the
+ * quote exactly. The words then show where they are from, if only one paragraph has them.
+ */
+export function readCastDiscoveryOutput(source: CastDiscoverySource, written: unknown, factPolicy: CastFactPolicy | undefined) {
+  const output = castDiscoveryOutputSchemaFor(factPolicy).parse(written);
+  if (factPolicy !== "outfit_v3") return output;
+  const inPlace = <T extends { paragraphId: string; quote: string }>(evidence: T): T => {
+    const own = source.paragraphs.find((paragraph) => paragraph.id === evidence.paragraphId);
+    if (own && quoteRanges(own.text, evidence.quote).length) return evidence;
+    const [found, ...more] = source.paragraphs.filter((paragraph) => quoteRanges(paragraph.text, evidence.quote).length);
+    return found && !more.length ? { ...evidence, paragraphId: found.id } : evidence;
+  };
+  return { ...output, characters: (output.characters as DressedCandidate[]).map((person) => ({ ...person, identityEvidence: person.identityEvidence.map(inPlace), observations: person.observations.map(inPlace),
+    ...(person.outfit ? { outfit: { ...person.outfit, wears: person.outfit.wears.map(inPlace), tookOff: person.outfit.tookOff.map(inPlace) } } : {}) })) } as typeof output;
+}
 const isBuiltOutfit = (factPolicy: CastFactPolicy | undefined, observation: { field: string }) => factPolicy === "outfit_v3" && observation.field === "state.clothing";
 export function validateResolvedCastDiscovery(input: ResolvedDiscoveryInput): CastDiscoveryValidation {
   const { factPolicy = "strict" } = input, version = castFactPolicyOutputVersion[factPolicy];
-  const withClothing = (candidate: object) => factPolicy === "outfit_v3" ? { ...candidate, clothing: null } : candidate;
+  const withClothing = (candidate: object) => factPolicy === "outfit_v3" ? { ...candidate, outfit: null } : candidate;
   const candidate = castDiscoveryOutputSchemaFor(factPolicy).parse({ version, characters: [withClothing(input.candidate as object)] }).characters[0]!;
   const aliases = candidate.aliases.filter(alias => normalizeEntityTerm(alias) !== normalizeEntityTerm(candidate.name));
   return validateDiscovery({ source: input.source, knownCharacters: input.knownCharacters, factPolicy, currentStatuses: input.currentStatuses,
@@ -403,7 +420,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
   const nonCharacterRules = explicitIdentity ? [] : input.nonCharacterRules ?? [];
   const worldIdentities = confident || nonCharacterRules.length ? castWorldNames(input.worldCharacters ?? [], input.worldIdentityOwners ?? []) : [];
   const knownNames = [...castIdentities, ...worldIdentities].flatMap((identity) => identity.names).concat((input.historicalNames ?? []).map((item) => item.name));
-  const source = castDiscoverySourceSchema.parse(input.source), output = castDiscoveryOutputSchemaFor(input.factPolicy).parse(input.output);
+  const source = castDiscoverySourceSchema.parse(input.source), output = readCastDiscoveryOutput(source, input.output, input.factPolicy);
   const paragraphs = new Map(source.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]));
   const known = new Map(knownCharacters.map((person) => [person.id, person]));
   const result: CastDiscoveryValidation = { accepted: [], rejected: [], unresolved: [] };
@@ -446,20 +463,8 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const identityEvidence = [...new Map([...found, ...stated].map((evidence) => [stableStringify(evidence), evidence])).values()].slice(0, 8);
     return found.length ? { ...candidate, identityEvidence } : candidate;
   };
-  /**
-   * outfit_v3: small models now and then garble the id of a paragraph and copy the quote exactly. The words then show where they are from,
-   * if only one paragraph has them.
-   */
-  const inPlace = <T extends { paragraphId: string; quote: string }>(evidence: T): T => {
-    if (quoteRanges(paragraphs.get(evidence.paragraphId) ?? "", evidence.quote).length) return evidence;
-    const [paragraphId, ...more] = [...paragraphs].filter(([, text]) => quoteRanges(text, evidence.quote).length).map(([id]) => id);
-    return paragraphId && !more.length ? { ...evidence, paragraphId } : evidence;
-  };
-  const allInPlace = <T extends CastPersistedCandidate & { clothing?: CastClothingChange | null }>(person: T): T => ({ ...person,
-    identityEvidence: person.identityEvidence.map(inPlace), observations: person.observations.map(inPlace),
-    ...(person.clothing ? { clothing: { ...person.clothing, wears: person.clothing.wears.map(inPlace), tookOff: person.clothing.tookOff.map(inPlace) } } : {}) });
-  const outfits = input.factPolicy === "outfit_v3", people = output.characters as readonly (CastPersistedCandidate & { clothing?: CastClothingChange | null })[];
-  for (const { clothing = null, ...person } of outfits ? people.map(allInPlace) : people) {
+  const outfits = input.factPolicy === "outfit_v3";
+  for (const { outfit: clothing = null, ...person } of output.characters as readonly DressedCandidate[]) {
     const isQuoted = (evidence: { paragraphId: string; quote: string }) => !!paragraphs.get(evidence.paragraphId)?.includes(evidence.quote);
     // outfit_v3: one fact that is copied wrongly is lost by itself. It says nothing about the person or the other facts.
     const misquoted = outfits && !explicitIdentity ? person.observations.filter((observation) => !isQuoted(observation)) : [];
@@ -478,7 +483,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const reject = (code: string) => result.rejected.push({ localKey: candidate.localKey, code });
     /** A person who decides later gets the outfit only when it is a whole one: what somebody else wore before is not known. */
     const heldOutfit = () => {
-      if (!clothing || clothing.change !== "all") return [];
+      if (!clothing || !clothing.whole) return [];
       const decision = decideClothing({ change: clothing, paragraphs, current: null, others: knownCharacters.filter((other) => other.id !== written.existingCharacterId).map(asFactSubject),
         subject: { characterId: written.existingCharacterId ?? "", names: [written.name, ...written.aliases], pronouns: null }, pointOfViewCharacterId: input.pointOfViewCharacterId ?? null });
       return decision.kind === "changed" ? [outfitObservation(decision)] : [];

@@ -15,7 +15,7 @@ import type { RuntimeTextExecution } from "../../services/runtime/src/provider-c
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 type Fact = [field: CastTrackedField, value: string, quote?: string | undefined, mode?: "fact" | "claim"];
-type Clothes = { wears?: string[]; tookOff?: string[]; change?: "all" | "some" };
+type Clothes = { wears?: string[]; tookOff?: string[]; whole?: boolean };
 
 integration("discovery under the sentence fact rules", () => {
   let pool: DatabasePool, ownerUserId: string;
@@ -64,7 +64,7 @@ integration("discovery under the sentence fact rules", () => {
     const garments = (quote: string, items: string[] = []) => items.map(item => ({ item, paragraphId: "p1", quote }));
     /** One provider answer: each name with the facts and the clothes it reports. */
     const answer = (narration: string, version: 1 | 2 | 3, people: Record<string, Fact[]>, clothes: Record<string, Clothes> = {}) => ({ version, characters: Object.entries(people).map(([name, facts]) => ({ localKey: name, name, aliases: [],
-      ...(version === 3 ? { clothing: clothes[name] ? { wears: garments(narration, clothes[name].wears), tookOff: garments(narration, clothes[name].tookOff), change: clothes[name].change ?? "some" } : null } : {}),
+      ...(version === 3 ? { outfit: clothes[name] ? { wears: garments(narration, clothes[name].wears), tookOff: garments(narration, clothes[name].tookOff), whole: clothes[name].whole ?? false } : null } : {}),
       existingCharacterId: name === "Tom" ? tom : name === "Mara" ? mara : null, identityEvidence: [{ paragraphId: "p1", quote: narration.split(/(?<=\.) /u).find(sentence => sentence.includes(name))! }],
       observations: facts.map(([field, value, quote = narration, mode = "fact"]) => ({ paragraphId: "p1", field, value, quote, mode, speakerCharacterId: null })) })) });
     const run = async (turn: number, people: Record<string, Fact[]>, options: { policy?: CastFactPolicy; output?: unknown; clothes?: Record<string, Clothes> } = {}) => {
@@ -132,7 +132,7 @@ integration("discovery under the sentence fact rules", () => {
     expect(fourth.summary.facts).toEqual({});
     expect(fourth.summary).not.toHaveProperty("unclearOutfits");
     // Somebody else's gown is refused, whoever the answer gives it to.
-    await f.run(5, { Mara: [], Tom: [] }, { clothes: { Mara: { wears: ["green gown"], change: "all" }, Tom: { wears: ["green gown"], change: "all" } } });
+    await f.run(5, { Mara: [], Tom: [] }, { clothes: { Mara: { wears: ["green gown"], whole: true }, Tom: { wears: ["green gown"], whole: true } } });
     expect(await profile()).toBe("red jacket, linen shirt");
     expect((await f.person(f.mara)).profile["state.clothing"]).toBe("green gown");
     expect((await f.repo.detail(f.scope, f.tom)).observations.filter(item => item.field === "state.clothing").map(item => item.value)).toEqual(expect.arrayContaining(["linen shirt", "red jacket, linen shirt"]));
@@ -186,7 +186,7 @@ integration("discovery under the sentence fact rules", () => {
 
   it("does not call an outfit current after a change that nobody could follow, until a person writes it", async () => {
     const f = await story("Tom puts on a red jacket.", "Tom takes off his gloves.", "Tom sits down.", "Tom looks up.");
-    await f.run(1, { Tom: [] }, { clothes: { Tom: { wears: ["red jacket"], change: "all" } } });
+    await f.run(1, { Tom: [] }, { clothes: { Tom: { wears: ["red jacket"], whole: true } } });
     await f.run(2, { Tom: [] }, { clothes: { Tom: { tookOff: ["gloves"] } } });
     await f.run(3, { Tom: [] });
     expect(await f.look(2, "Tom")).toContain("wears now: red jacket");
@@ -207,8 +207,8 @@ integration("discovery under the sentence fact rules", () => {
       await f.run(turn, { "Tom Reed": [] }, { clothes: { "Tom Reed": clothes } });
       return (await pool.query("SELECT proposal FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND source->>'turnNumber'=$2", [f.scope.campaignId, String(turn)])).rows.map(row => row.proposal);
     };
-    for (const proposal of [...await held(1, { wears: ["black coat"], change: "all" }), ...await held(2, { wears: ["hat"] })]) {
-      expect(proposal).not.toHaveProperty("clothing");
+    for (const proposal of [...await held(1, { wears: ["black coat"], whole: true }), ...await held(2, { wears: ["hat"] })]) {
+      expect(proposal).not.toHaveProperty("outfit");
       expect(proposal.observations.map((item: { value: string }) => item.value)).not.toContain("hat");
     }
   });
@@ -218,7 +218,7 @@ integration("discovery under the sentence fact rules", () => {
     /** Only "she" stands for the person, so somebody has to say who it is. */
     const output = (colour: string) => { const evidence = { paragraphId: "p1", quote: `She puts on a ${colour} cloak.` };
       return { localKey: "she", name: "Mara", aliases: [], existingCharacterId: f.mara, identityEvidence: [evidence],
-        ...(policy === "outfit_v3" ? { clothing: { wears: [{ item: `${colour} cloak`, ...evidence }], tookOff: [], change: "all" }, observations: [] }
+        ...(policy === "outfit_v3" ? { outfit: { wears: [{ item: `${colour} cloak`, ...evidence }], tookOff: [], whole: true }, observations: [] }
           : { observations: [{ ...evidence, field: "state.clothing", value: `${colour} cloak`, mode: "fact", speakerCharacterId: null }] }) }; };
     const run = async (turn: number, colour: string) => { const { jobId } = await f.run(turn, {}, { policy, output: { version: policy === "outfit_v3" ? 3 : 2, characters: [output(colour)] } });
       return (await pool.query("SELECT validation_summary->'facts'->'state.clothing' AS facts FROM campaign_cast_discovery_receipts WHERE job_id=$1", [jobId])).rows[0].facts; };

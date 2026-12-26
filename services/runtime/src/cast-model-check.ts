@@ -28,7 +28,7 @@ export function castCheckResponse(version: 1 | 2 | 3) {
   const paragraph = version === 3 ? CLOTHES_PARAGRAPH : PARAGRAPH;
   return { version, characters: [{ localKey: "mira", name: "Mira", aliases: [], existingCharacterId: null,
     identityEvidence: [paragraph],
-    ...(version === 3 ? { clothing: { wears: [{ item: "blue coat", ...paragraph }], tookOff: [], change: "some" } } : {}),
+    ...(version === 3 ? { outfit: { wears: [{ item: "blue coat", ...paragraph }], tookOff: [], whole: false } } : {}),
     observations: version === 1 ? [] : [
       { ...paragraph, field: "state.status", value: "missing", mode: "fact", speakerCharacterId: null }
     ] }] };

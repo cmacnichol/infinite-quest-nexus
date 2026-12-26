@@ -116,7 +116,7 @@ describe("the test request that shows whether a model can track characters", () 
   });
   it("accepts only the exact answer", () => {
     for (const version of [1, 2, 3] as const) expect(isCastCheckAnswer(castCheckResponse(version))).toBe(true);
-    const undressed = castCheckResponse(3); undressed.characters[0]!.clothing!.wears = [];
+    const undressed = castCheckResponse(3); undressed.characters[0]!.outfit!.wears = [];
     expect(isCastCheckAnswer(undressed)).toBe(false);
     const changed = castCheckResponse(2); changed.characters[0]!.identityEvidence = [{ paragraphId: "p1", quote: "Mira is missing" }];
     for (const value of [changed, { ...castCheckResponse(2), characters: [] }, null, "text"]) expect(isCastCheckAnswer(value)).toBe(false);

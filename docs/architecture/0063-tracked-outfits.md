@@ -12,7 +12,7 @@ Pictures had two more problems. A recorded outfit was shown as current even when
 
 ## Decision
 
-**The fact policy `outfit_v3` asks what came and went.** Each character in the answer has `clothing`: the items that they put on or wear, the items that they took off, and whether everything changed. Each item has its own quote. The request says who "you" is and what each known person wears. The older policies and their prompts and schemas stay as they are, and a job keeps the policy it was frozen with.
+**The fact policy `outfit_v3` asks what came and went.** Each character in the answer has `outfit`: the items that they took off, the items that they put on or wear, and whether these are other clothes as a whole. Each item has its own quote. A frozen request sorts its fields by name, and a server that enforces the format makes the model write them in that order. The names are chosen so that the clothes come after the person, and `whole` after the garments. With the first names, `clothing` and `change`, a model had to say "some" before it had looked for a garment, and then left the lists empty. The request says who "you" is and what each known person wears. The older policies and their prompts and schemas stay as they are, and a job keeps the policy it was frozen with.
 
 **Nexus builds the outfit.** It checks each garment against the turn: who wears it, and whether it happens at all. Plans, conditions, memories, speech, questions and negations do not count. There is no list of garment words any more. The new outfit is the old one without what came off and with what came on, stored as one text in `state.clothing`. The field, its history and its archives do not change.
 

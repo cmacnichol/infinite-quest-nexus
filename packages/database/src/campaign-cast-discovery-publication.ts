@@ -1,9 +1,9 @@
 import type { CastAutomation } from "../../domain/src/campaign-cast.js";
 import { isReadingEarlierStory } from "./campaign-cast-auto-photo-repository.js";
 import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut } from "./campaign-cast-flesh-out-repository.js";
-import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
+import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
 import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot, type CastTrackedField } from "../../contracts/src/campaign-cast.js";
-import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
+import { buildCastDiscoverySource, readCastDiscoveryOutput, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
 import { countCastFacts } from "../../domain/src/cast-fact-counts.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
 import type { AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
@@ -97,7 +97,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   let current = await initializeCastWithClient(client, claim.scope);
   // Read at publication and under the campaign lock, so every rule saved before this transaction applies.
   const { nonCharacterRules } = await readCampaignMatchingSettings(client, claim.scope);
-  const output = castDiscoveryOutputSchemaFor(factPolicy).parse(claim.output);
+  const output = readCastDiscoveryOutput(claim.source, claim.output, factPolicy);
   const resolvedOutput = { ...output, characters: output.characters.map(candidate => {
     if (candidate.existingCharacterId) return candidate;
     const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
@@ -151,7 +151,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     droppedFacts.push(...dropped.map(item => ({ localKey: candidate.localKey, facts: [item.observation], reason: item.reason })));
     // An identity that is held after all keeps every fact a person may still decide.
     const proposal = { ...supported, observations: [...supported.observations, ...review.map(item => item.observation)] };
-    const { clothing: _clothing, ...originalProposal } = { clothing: null, ...output.characters.find(item => item.localKey === candidate.localKey)! };
+    const { outfit: _outfit, ...originalProposal } = { outfit: null, ...output.characters.find(item => item.localKey === candidate.localKey)! };
     if (isReviewDismissed(activeDismissals, claim.source, { kind: "identity", proposal: originalProposal })) continue;
     const notDismissed = (observation: typeof supported.observations[number]) =>
       !isReviewDismissed(activeDismissals, claim.source, { kind: "detail", proposal: originalProposal, observation });
@@ -189,7 +189,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const currentPointOfView = pointOfViewNow?.mergedIntoCharacterId ?? pointOfViewNow?.id ?? capturedPointOfView;
     // The outfit is built again from the reported change, so that it is judged against today's cast like every other fact.
     const again = { ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId, ...(factPolicy === "outfit_v3"
-      ? { observations: proposal.observations.filter(item => item.field !== "state.clothing"), clothing: outfit?.change ?? null } : {}) };
+      ? { observations: proposal.observations.filter(item => item.field !== "state.clothing"), outfit: outfit?.change ?? null } : {}) };
     const checked = validateCastDiscovery({ source: claim.source, factPolicy, currentStatuses, currentOutfits, output: { version: output.version, characters: [again] }, knownCharacters: reconciled,
       worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
       nonCharacterRules, worldIdentityOwners, ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
@@ -287,7 +287,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     [observationIds, claim.scope.campaignId, claim.scope.ownerUserId])).rows.map(item => item.field) : [];
   // A change of clothes counts as one fact. One that people already wore adds nothing, so it is no lost fact either.
   const unchanged = new Set(first.accepted.filter(person => person.outfit?.unchanged).map(person => person.localKey));
-  const proposed = output.characters.map(person => "clothing" in person && person.clothing && (person.clothing.wears.length || person.clothing.tookOff.length) && !unchanged.has(person.localKey)
+  const proposed = output.characters.map(person => "outfit" in person && person.outfit && (person.outfit.wears.length || person.outfit.tookOff.length) && !unchanged.has(person.localKey)
     ? { localKey: person.localKey, observations: [...person.observations, { field: "state.clothing" as const }] } : person);
   const facts = countCastFacts({ proposed, dropped: droppedFacts, held: heldFacts, rejected, recorded });
   return { characterIds, observationIds, validationSummary: { accepted, unresolved: unresolved.length, rejected, facts, ...(unclearOutfits.size ? { unclearOutfits: [...unclearOutfits] } : {}),

@@ -292,7 +292,7 @@ describe("an outfit", () => {
     const tom = { characterId: "tom", names: ["Tom"], pronouns: "he" as const }, ada = { characterId: "ada", names: ["Ada"], pronouns: "she" as const };
     const says = (paragraph: string, wears: string[], tookOff: string[] = []) => {
       const cited = (items: string[]) => items.map((item) => ({ item, paragraphId: "p1", quote: paragraph }));
-      return decideClothing({ change: { wears: cited(wears), tookOff: cited(tookOff), change: "some" }, paragraphs: new Map([["p1", paragraph]]), current: "grey cloak, shirt", subject: tom, others: [ada], pointOfViewCharacterId: null });
+      return decideClothing({ change: { wears: cited(wears), tookOff: cited(tookOff), whole: false }, paragraphs: new Map([["p1", paragraph]]), current: "grey cloak, shirt", subject: tom, others: [ada], pointOfViewCharacterId: null });
     };
     expect(says("Tom puts on a red jacket.", ["red jacket"])).toMatchObject({ kind: "changed", value: "red jacket, grey cloak, shirt", unclear: false, quote: "Tom puts on a red jacket." });
     // The answer claims a hat that is not in the text, so the new outfit may lack something.

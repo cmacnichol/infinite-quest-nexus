@@ -46,11 +46,11 @@ function modelAnswer({ systemPrompt, input }: ModelRequest, wrong = false): unkn
     const paragraphs = data.source.paragraphs as { id: string; text: string }[];
     const known = data.knownCharacters.flatMap((person: { id: string; name: string }) => {
       const quote = paragraphs.find(({ text }) => text.includes(firstName(person.name)));
-      return quote ? [{ localKey: person.id, name: firstName(person.name), aliases: [], existingCharacterId: person.id, identityEvidence: [{ paragraphId: quote.id, quote: quote.text }], clothing: null, observations: [] }] : [];
+      return quote ? [{ localKey: person.id, name: firstName(person.name), aliases: [], existingCharacterId: person.id, identityEvidence: [{ paragraphId: quote.id, quote: quote.text }], outfit: null, observations: [] }] : [];
     });
     const strangers = Object.entries({ "Hale Dunmorrow": "Hale Dunmorrow wears a red coat that is too large for her.", "Oda Fenwright": '"My name is Oda Fenwright," she says.' }).flatMap(([name, quote]) => {
       const paragraph = paragraphs.find(({ text }) => text.includes(quote));
-      return paragraph ? [{ localKey: name, name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: paragraph.id, quote }], clothing: null, observations: [] }] : [];
+      return paragraph ? [{ localKey: name, name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: paragraph.id, quote }], outfit: null, observations: [] }] : [];
     });
     return { version: 3, characters: [...known.slice(wrong ? 1 : 0), ...strangers] };
   }

@@ -162,7 +162,7 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   // Models leave out what comes off when the new garment is in the same sentence.
   const named = [...change.wears, ...change.tookOff], replaced = outfitItems(current ?? "").filter((own) => !named.some((garment) => canBeOne(own, garment.item) || isCalled(own, garment.item)) && said.some(({ sentence }) => isReplacedIn(sentence, own)));
   const layered = said.some(({ item, sentence }) => isAlone(item) && /\b(?:over|on top of)\s+(?:the|an?|his|her|their|your)\b/iu.test(sentence.slice(sentence.indexOf(garmentWord(item)))));
-  const result = applyOutfitChange(current, { all: change.change === "all", wears, tookOff: [...tookOff, ...replaced], replaces: !layered });
+  const result = applyOutfitChange(current, { all: change.whole, wears, tookOff: [...tookOff, ...replaced], replaces: !layered });
   if (result.kind === "changed") return { ...result, unclear: result.unclear || missed, paragraphId: supported[0]!.paragraphId, quote: supported[0]!.quote };
   return result.kind === "unchanged" && missed ? { kind: "unclear" } : result;
 }

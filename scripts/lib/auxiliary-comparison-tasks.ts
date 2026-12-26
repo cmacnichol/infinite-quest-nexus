@@ -178,7 +178,7 @@ function withNullableKeys(answer: unknown): { answer: unknown; missingKeys: numb
   const { characters } = (answer ?? {}) as { characters?: unknown };
   if (!Array.isArray(characters)) return { answer, missingKeys };
   const completed = characters.map((person) => {
-    const known = complete(complete(person, "existingCharacterId"), "clothing") as { observations?: unknown } | null;
+    const known = complete(complete(person, "existingCharacterId"), "outfit") as { observations?: unknown } | null;
     return Array.isArray(known?.observations) ? { ...known, observations: known.observations.map((observation) => complete(observation, "speakerCharacterId")) } : known;
   });
   return { answer: { ...answer as object, characters: completed }, missingKeys };
