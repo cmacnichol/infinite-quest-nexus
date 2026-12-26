@@ -26,7 +26,7 @@ import {
 import { isTextExecutionRole, isTextProviderRole } from "../../contracts/src/provider-roles.js";
 import { withoutModelPrices } from "../../contracts/src/model-prices.js";
 import { resolveChatCompletions } from "../../contracts/src/chat-completions.js";
-import { matchesProfileRevision } from "../../contracts/src/provider-capability-identity.js";
+import { matchesProfileRevision, NEW_TEXT_PROFILE_SCHEMA_POLICY } from "../../contracts/src/provider-capability-identity.js";
 import type { EncryptedCredential } from "../../story-engine/src/credentials.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { sha256, stableStringify } from "../../domain/src/index.js";
@@ -170,15 +170,24 @@ function validateCreate(command: CreateProviderProfileCommand): CreateProviderPr
   } as CreateProviderProfileCommand;
 }
 
-function withRequiredTextResponseFormat(
+/** A preset always brings its own schema. A model starts with the choice that needs no verification records. */
+function withDefaultTextResponseFormat(
   role: ProviderRole,
   configuration: SafeProviderConfiguration,
-  force = false,
+  selection: TextModelSelection | null | undefined,
 ): SafeProviderConfiguration {
-  if (isTextProviderRole(role) && (force || configuration.textResponseFormatPolicy === undefined)) {
-    return toSafeProviderConfiguration({ ...configuration, textResponseFormatPolicy: "required" });
+  return isTextProviderRole(role)
+    ? toSafeProviderConfiguration({ ...configuration,
+        textResponseFormatPolicy: selection?.kind === "openrouter_preset" ? "required" : NEW_TEXT_PROFILE_SCHEMA_POLICY })
+    : configuration;
+}
+
+function selectionOrNull(selection: () => TextModelSelection): TextModelSelection | null {
+  try {
+    return selection();
+  } catch {
+    return null;
   }
-  return configuration;
 }
 
 function withTextExecutionOverrides(
@@ -308,7 +317,9 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
       const parsed = validateCreate(rawCommand);
       const command = {
         ...parsed,
-        configuration: withRequiredTextResponseFormat(parsed.providerRole, parsed.configuration)
+        configuration: parsed.configuration.textResponseFormatPolicy === undefined
+          ? withDefaultTextResponseFormat(parsed.providerRole, parsed.configuration, parsed.textSelection)
+          : parsed.configuration
       } as CreateProviderProfileCommand;
       if (command.isDefault) {
         await lockRole(client, command.ownerUserId, command.providerRole);
@@ -349,29 +360,19 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
       const row = current.rows[0];
       if (!row) throw httpError("Provider profile not found.", 404);
       const changes = command.changes;
-      const existingSelection = (() => {
-        try {
-          return selectionCompatibilityId(normalizeTextSelection({
-            providerType: row.provider_type, providerRole: row.provider_role, defaultModel: row.default_model,
-            ...(row.text_selection === null ? {} : { textSelection: row.text_selection as TextModelSelection })
-          }));
-        } catch {
-          return null;
-        }
-      })();
-      const requestedSelection = (() => {
-        try {
-          return selectionCompatibilityId(normalizeTextSelection({
-            providerType: row.provider_type, providerRole: row.provider_role,
-            defaultModel: changes.defaultModel ?? (changes.textSelection === undefined ? row.default_model : ""),
-            ...(changes.textSelection === undefined && (row.text_selection === null || changes.defaultModel !== undefined) ? {} : {
-              textSelection: changes.textSelection ?? row.text_selection as TextModelSelection
-            })
-          }));
-        } catch {
-          return null;
-        }
-      })();
+      const savedSelection = selectionOrNull(() => normalizeTextSelection({
+        providerType: row.provider_type, providerRole: row.provider_role, defaultModel: row.default_model,
+        ...(row.text_selection === null ? {} : { textSelection: row.text_selection as TextModelSelection })
+      }));
+      const nextSelection = selectionOrNull(() => normalizeTextSelection({
+        providerType: row.provider_type, providerRole: row.provider_role,
+        defaultModel: changes.defaultModel ?? (changes.textSelection === undefined ? row.default_model : ""),
+        ...(changes.textSelection === undefined && (row.text_selection === null || changes.defaultModel !== undefined) ? {} : {
+          textSelection: changes.textSelection ?? row.text_selection as TextModelSelection
+        })
+      }));
+      const existingSelection = savedSelection && selectionCompatibilityId(savedSelection);
+      const requestedSelection = nextSelection && selectionCompatibilityId(nextSelection);
       const selectionChanged = existingSelection === null || requestedSelection === null
         ? changes.defaultModel !== undefined || changes.textSelection !== undefined
         : existingSelection !== requestedSelection;
@@ -407,9 +408,12 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
             : changes.textExecutionOverrides;
           const overrideAware = withTextExecutionOverrides(suppliedConfiguration, effectiveOverridePatch);
           const explicitResponsePolicy = changes.configuration?.textResponseFormatPolicy !== undefined;
-          return !selectionChanged || explicitResponsePolicy
+          // Another model keeps the choice made for the last one. Only a change between a model and a preset starts anew.
+          const kindChanged = nextSelection?.kind === "openrouter_preset"
+            ? selectionChanged : savedSelection?.kind === "openrouter_preset" && nextSelection !== null;
+          return !kindChanged || explicitResponsePolicy
             ? overrideAware
-            : withRequiredTextResponseFormat(row.provider_role, overrideAware, true);
+            : withDefaultTextResponseFormat(row.provider_role, overrideAware, nextSelection);
         })(),
         enabled: changes.enabled ?? row.enabled,
         isDefault: changes.isDefault ?? row.is_default

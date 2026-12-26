@@ -12,6 +12,7 @@ export type GenerationApplicationErrorReason =
   | "idempotency_mismatch"
   | "provider_profile_changed_refresh_required"
   | "response_schema_v2_required"
+  | "context_window_too_small"
   | "required_response_schema_unverified"
   | "required_response_schema_unsupported"
   | "required_response_schema_inventory_unavailable"

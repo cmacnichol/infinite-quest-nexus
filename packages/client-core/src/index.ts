@@ -128,7 +128,7 @@ export type { ReaderPreferences } from "./reader-preferences.js";
 export { filterSortCampaigns, filterSortWorlds } from "./management-collections.js";
 export type { CampaignCollectionOptions, WorldCollectionOptions } from "./management-collections.js";
 export { pricePerMillionTokens, pricePerToken, providerSamplingSettings, takesEnteredPrices } from "./provider-capabilities.js";
-export { effectiveSchemaPolicy, providerStreamingEnabled } from "@infinite-quest/contracts";
+export { effectiveSchemaPolicy, NEW_TEXT_PROFILE_SCHEMA_POLICY, providerStreamingEnabled } from "@infinite-quest/contracts";
 export { assessProviderSchemas, matchingInventory, providerReadinessForRole } from "./provider-readiness.js";
 export type {
   ProviderInventoryObservation,

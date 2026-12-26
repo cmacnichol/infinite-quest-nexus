@@ -24,6 +24,12 @@ export function effectiveSchemaPolicy(configuration: RouteConfiguration): "requi
   return policy === "legacy" || policy === "auto" ? policy : "required";
 }
 
+/**
+ * What a new text profile starts with. It is the one choice that every provider type can play on an installation without
+ * verification records, with native text execution on or off.
+ */
+export const NEW_TEXT_PROFILE_SCHEMA_POLICY = "legacy" as const;
+
 /** Keep the bytes used by probes with explicit streaming and policy settings. */
 export function capabilityRouteConfigHash(configuration: RouteConfiguration): string {
   const settings = configuration.chatCompletions === undefined ? undefined : resolveChatCompletions(configuration);

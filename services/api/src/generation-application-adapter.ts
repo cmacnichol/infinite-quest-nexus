@@ -49,7 +49,7 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
     case "response_schema_v2_required":
       return generationHttpError("This provider needs V2 for structured output. Set NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true and verify the model, or choose Legacy JSON in Settings > Provider Profiles > Advanced model and provider settings > Structured output.", 409, { code: "response_schema_v2_required" });
     case "required_response_schema_incompatible":
-      return generationHttpError(`The strict ${details.operation} schema uses constraints that fine-tuned OpenAI models do not support. Choose a model that supports this operation.`, 409,
+      return generationHttpError(`The strict ${details.operation} schema uses constraints that fine-tuned OpenAI models do not support. Choose a model that supports this operation, or choose Legacy JSON under Structured output in the provider profile.`, 409,
         { code: "required_response_schema_incompatible", operation: details.operation });
     case "required_response_schema_unverified":
     case "required_response_schema_unsupported":
@@ -57,6 +57,8 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       const failure = { code: details.reason, operation: details.operation };
       return generationHttpError(schemaAdmissionMessage(failure) ?? "The required response schema is unavailable.", 409, failure);
     }
+    case "context_window_too_small":
+      return generationHttpError("The context window of the selected model leaves no room for the story beside the answer. Raise Context window or lower Maximum output in Settings > Provider Profiles > Advanced model and provider settings.", 409, { code: details.reason });
     case "native_text_execution_unavailable":
       return generationHttpError("This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", 409, { code: "native_text_execution_unavailable" });
     case "action_only_mode":

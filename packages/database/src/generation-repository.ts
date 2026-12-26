@@ -168,6 +168,8 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     /** Remote metadata was resolved before this transaction and passed through
      * the matching revision fence below. */
     preparedTextExecution?: PreparedQueuedTextExecution;
+    /** What the model list said when native preflight did not run. */
+    modelAdvertisement?: QueuedModelAdvertisement;
   }>) => Promise<QueuedResponsePolicyVersioned | undefined>;
   /** Remote-capable preflight. It is deliberately called before beginning the enqueue transaction. */
   prepareQueuedTextExecution?: (scope: Readonly<{
@@ -177,15 +179,13 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     operationKind: OperationKind;
   }>) => Promise<PreparedQueuedTextExecution | undefined>;
   /**
-   * Remote-capable preflight, called before the enqueue transaction when native preflight did not run: the model whose
-   * listing has a cache-write price, frozen as `context_options.cacheMarkerModel` so every request of the job to that
-   * model carries the same cache marker. Null when the model caches automatically, when the listing is unavailable,
-   * for a missing campaign, or for a preset.
+   * Remote-capable preflight, called before the enqueue transaction when native preflight did not run: what the
+   * provider's model list says about the model of the new job. Without a list, or for a preset, both answers are null.
    */
-  resolveCacheMarkerModel?: (scope: Readonly<{
+  readQueuedModelListing?: (scope: Readonly<{
     ownerUserId: string; campaignId: string; requestedProviderProfileId: string | null; requestedModel: string;
     requestedTextSelection?: TextModelSelection;
-  }>) => Promise<string | null>;
+  }>) => Promise<QueuedModelListing>;
   /**
    * Remote-capable preflight, called before the enqueue transaction: the Auxiliary model that writes or repairs the choices of a
    * Storyteller turn. Undefined, and never an error, for a Game turn, without such a model, or when it cannot be used now.
@@ -211,6 +211,20 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     campaignId: string,
     turnIds: readonly string[],
   ) => Promise<ReadonlyMap<string, GenerationResult["reportedCost"]>>;
+}>;
+
+export type QueuedModelAdvertisement = Readonly<{
+  providerProfileId: string; model: string; advertisement: ModelParameterAdvertisement | null;
+}>;
+
+export type QueuedModelListing = Readonly<{
+  /**
+   * The model whose listing has a cache-write price, frozen as `context_options.cacheMarkerModel` so every request of
+   * the job to that model carries the same cache marker. Null when the model caches automatically.
+   */
+  cacheMarkerModel: string | null;
+  /** Null when the profile does not require a verified schema. */
+  modelAdvertisement: QueuedModelAdvertisement | null;
 }>;
 
 /** Private, queue-time remote evidence. It never projects to clients and is
@@ -628,10 +642,11 @@ export function createPostgresGenerationCommandRepository(
           requestedProviderProfileId: request.providerProfileId || null, requestedModel,
           ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}), operationKind: "append" })
         : undefined;
-      // Native preflight already read the listing; otherwise the resolver reads it, still before the transaction.
-      const cacheMarkerModel = preparedTextExecution ? preparedTextExecution.cacheMarkerModel ?? null : await dependencies.resolveCacheMarkerModel?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
+      // Native preflight already read the listing; otherwise it is read here, still before the transaction.
+      const listing = preparedTextExecution ? null : await dependencies.readQueuedModelListing?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
         requestedProviderProfileId: request.providerProfileId || null, requestedModel,
-        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) }) ?? null;
+        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) });
+      const cacheMarkerModel = (preparedTextExecution ?? listing)?.cacheMarkerModel ?? null;
       const auxiliaryTextExecution = await dependencies.prepareAuxiliaryTextExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
       const legacyPreparedBasis = legacyPreparedValue === undefined
         ? undefined
@@ -694,7 +709,8 @@ export function createPostgresGenerationCommandRepository(
           ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel,
           ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }),
           operationKind: "append", generationPolicy, storyMemoryPolicy,
-          ...(preparedTextExecution ? { preparedTextExecution } : {})
+          ...(preparedTextExecution ? { preparedTextExecution } : {}),
+          ...(listing?.modelAdvertisement ? { modelAdvertisement: listing.modelAdvertisement } : {})
         })), providerProfileId, requestedModel);
         const storyLengthProfile = request.storyLengthProfileOverride
           ?? storyLengthProfileFromUnknown(campaign.story_length_profile);
@@ -790,10 +806,11 @@ export function createPostgresGenerationCommandRepository(
           requestedProviderProfileId: request.providerProfileId || null, requestedModel,
           ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}), operationKind: "replace_latest" })
         : undefined;
-      // Native preflight already read the listing; otherwise the resolver reads it, still before the transaction.
-      const cacheMarkerModel = preparedTextExecution ? preparedTextExecution.cacheMarkerModel ?? null : await dependencies.resolveCacheMarkerModel?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
+      // Native preflight already read the listing; otherwise it is read here, still before the transaction.
+      const listing = preparedTextExecution ? null : await dependencies.readQueuedModelListing?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
         requestedProviderProfileId: request.providerProfileId || null, requestedModel,
-        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) }) ?? null;
+        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) });
+      const cacheMarkerModel = (preparedTextExecution ?? listing)?.cacheMarkerModel ?? null;
       const auxiliaryTextExecution = await dependencies.prepareAuxiliaryTextExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
       const legacyPreparedBasis = legacyPreparedValue === undefined
         ? undefined
@@ -884,7 +901,8 @@ export function createPostgresGenerationCommandRepository(
           ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel,
           ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }),
           operationKind: "replace_latest", generationPolicy, storyMemoryPolicy,
-          ...(preparedTextExecution ? { preparedTextExecution } : {})
+          ...(preparedTextExecution ? { preparedTextExecution } : {}),
+          ...(listing?.modelAdvertisement ? { modelAdvertisement: listing.modelAdvertisement } : {})
         })), providerProfileId, requestedModel);
         const baseTurnNumber = campaign.active_turn_number - 1;
         let baseState: Record<string, unknown> = {};

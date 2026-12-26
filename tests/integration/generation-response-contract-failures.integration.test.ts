@@ -803,9 +803,7 @@ integration("response-contract provider failures", () => {
     { providerType: "anthropic", native: true },
     { providerType: "openai", native: true }
   ] as const)("rejects a saved Required $providerType profile before enqueue without verification (V2 admission $native)", async ({ providerType, native }) => {
-    const { application, campaignId, providerId, request } = await prepareFixture(undefined, false, native, "model", { providerType, unverified: true });
-    const saved = await pool.query("SELECT configuration->>'textResponseFormatPolicy' AS policy FROM provider_profiles WHERE id=$1", [providerId]);
-    expect(saved.rows[0]).toEqual({ policy: "required" });
+    const { application, campaignId, request } = await prepareFixture("required", false, native, "model", { providerType, unverified: true });
     const before = await authority(campaignId);
     await expect(application.enqueueAppend({ ownerUserId, campaignId }, request)).rejects.toMatchObject({
       kind: "conflict", details: { reason: native ? "required_response_schema_unverified" : "response_schema_v2_required" }

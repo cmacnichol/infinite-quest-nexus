@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
+import { TEXT_PROVIDER_TYPES } from "../../packages/contracts/src/text-provider-capabilities.js";
 import { chooseOption } from "./helpers/controls.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
@@ -64,7 +65,8 @@ async function installSettingsApi(page: Page, { nativeSupport = true, metadataGa
     if (url.pathname === "/api/v1/providers" && request.method() === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
       writes.push(structuredClone(body));
-      const created = { ...providerFixture(), ...body, id: "44444444-4444-4444-8444-444444444444", hasApiKey: Boolean(body.apiKey), createdAt: now, updatedAt: now } as Provider;
+      const created = { ...providerFixture(), ...body, id: `44444444-4444-4444-8444-${String(providers.length).padStart(12, "0")}`, hasApiKey: Boolean(body.apiKey), createdAt: now, updatedAt: now } as Provider;
+      if (created.configuration.textExecutionOverrides === null) delete created.configuration.textExecutionOverrides;
       providers.push(created);
       return route.fulfill({ contentType: "application/json", body: JSON.stringify(created) });
     }
@@ -207,8 +209,10 @@ test("provider settings save and reopen a trusted native preset through the type
 
   await expect(page.getByRole("radio", { name: "Model", exact: true })).toBeChecked();
   await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
+  await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("No choice is saved for this older profile.");
+  await captureEvidence(page.locator("#providerResponseFormatPolicy"), { path: `${screenshots}/settings-structured-output-older-profile.png` });
   await chooseOption(page.locator("#providerResponseFormatPolicy"), "legacy");
-  await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("explicit historical compatibility override");
+  await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("needs no further setup");
 
   await page.getByRole("radio", { name: "Preset", exact: true }).check();
   await chooseOption(page.getByRole("combobox", { name: "Preset", exact: true }), "nexus-story");
@@ -222,13 +226,14 @@ test("provider settings save and reopen a trusted native preset through the type
   await expect(page.locator("dialog.confirm-action")).toHaveCount(0);
   await expect(page.locator("#providerDefaultModel input")).toHaveValue("vendor/direct-model");
   await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "legacy");
-  await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("explicit historical compatibility override");
+  await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("needs no further setup");
   await page.locator("#providerDefaultModel").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("No compatible text models were listed. You can enter a custom model ID.");
   await page.locator("#providerCustomModel input").fill("vendor/custom-model");
   await page.getByRole("button", { name: "Use custom ID" }).click();
   await expect(page.locator("#providerDefaultModel input")).toHaveValue("vendor/custom-model");
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
+  // Another model keeps the choice made for the last one.
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "legacy");
   await page.getByRole("radio", { name: "Preset", exact: true }).check();
   await expect(page.getByRole("radio", { name: "Preset", exact: true })).toBeChecked();
   await expect(page.locator("#providerModelSelectionField")).toBeHidden();
@@ -285,14 +290,14 @@ test("provider settings save and reopen a trusted native preset through the type
   await expect(page.locator("#providerDialog")).toBeHidden();
 });
 
-test("a new OpenRouter text profile starts in Required Model mode and saves a typed custom ID", async ({ page }) => {
+test("a new OpenRouter text profile starts in Model mode with Legacy JSON and saves a typed custom ID", async ({ page }) => {
   const api = await installSettingsApi(page);
   await page.goto(settingsUrl);
   await page.getByRole("button", { name: "New provider profile" }).click();
   await page.locator("#providerName input").fill("New OpenRouter");
   await chooseOption(page.locator("#providerType"), "openrouter");
   await expect(page.getByRole("radio", { name: "Model", exact: true })).toBeChecked();
-  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "required");
+  await expect(page.locator("#providerResponseFormatPolicy")).toHaveJSProperty("value", "legacy");
   await page.locator("#providerDefaultModel").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("No compatible text models were listed. You can enter a custom model ID.");
   await page.locator("#providerCustomModel input").fill("vendor/new-custom");
@@ -306,9 +311,40 @@ test("a new OpenRouter text profile starts in Required Model mode and saves a ty
     providerRole: "text",
     defaultModel: "vendor/new-custom",
     textSelection: { kind: "model", modelId: "vendor/new-custom" },
-    configuration: { textResponseFormatPolicy: "required" }
+    configuration: { textResponseFormatPolicy: "legacy" }
   });
 });
+
+for (const nativeSupport of [false, true]) {
+  test(`every new text profile starts with the choice that needs no setup, V2 admission ${nativeSupport ? "enabled" : "disabled"}`, async ({ page }) => {
+    const api = await installSettingsApi(page, { nativeSupport });
+    await page.setViewportSize({ width: 1280, height: 1080 });
+    await page.goto(settingsUrl);
+    const policy = page.locator("#providerResponseFormatPolicy");
+    const note = page.locator("#providerResponseFormatPolicyNote");
+    for (const [index, providerType] of TEXT_PROVIDER_TYPES.entries()) {
+      await page.getByRole("button", { name: "New provider profile" }).click();
+      await page.locator("#providerName input").fill(`New ${providerType}`);
+      await chooseOption(page.locator("#providerType"), providerType);
+      await page.locator("#providerBaseUrl input").fill("https://provider.example.test/v1");
+      await page.locator("#providerDefaultModel").click();
+      await page.locator("#providerCustomModel input").fill("vendor/first-model");
+      await page.getByRole("button", { name: "Use custom ID" }).click();
+      const advanced = page.locator("#providerAdvancedSettings");
+      if (await advanced.getAttribute("open") === null) await openProviderAdvancedSettings(page);
+      await expect(policy).toHaveJSProperty("value", "legacy");
+      await expect(note).toContainText("Legacy JSON needs no further setup.");
+      await captureEvidence(advanced, { path: `${screenshots}/new-${providerType}-${nativeSupport ? "native" : "default"}.png` });
+      await chooseOption(policy, "required");
+      await expect(note).toContainText("Text requests are refused until this server has verification records for the model.");
+      await captureEvidence(advanced, { path: `${screenshots}/new-${providerType}-${nativeSupport ? "native" : "default"}-required.png` });
+      await chooseOption(policy, "legacy");
+      await page.locator("#saveProvider").click();
+      await expect(page.locator("#providerDialog")).toBeHidden();
+      expect(api.writes[index]).toMatchObject({ providerType, defaultModel: "vendor/first-model", configuration: { textResponseFormatPolicy: "legacy" } });
+    }
+  });
+}
 
 test("settings retain unavailable saved presets and explain an older server", async ({ page }) => {
   const api = await installSettingsApi(page);

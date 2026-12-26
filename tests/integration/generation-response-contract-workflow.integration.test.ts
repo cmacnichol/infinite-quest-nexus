@@ -14,7 +14,7 @@ import { sha256, stableStringify } from "../../packages/domain/src/text.js";
 import { toSafeProviderConfiguration } from "../../packages/application/src/providers/index.js";
 import { lmStudioOutputSchemaVersions, openAiOutputSchemaVersions, openAiSchemaIssues, stableJsonHash } from "../../packages/contracts/src/provider-output-schema.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
-import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
+import type { SchemaVerification, SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
@@ -28,6 +28,7 @@ import { createGenerationExecutionCollaborators, createWorkerGenerationApplicati
 import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
 import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
 import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
+import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 import { createProviderNetworkPolicy } from "../../packages/security/src/provider-network-policy.js";
 import { startNextGeneration } from "../../services/worker/src/worker.js";
 import { createGenerationExecutor } from "../../services/runtime/src/generation-executor-adapter.js";
@@ -37,7 +38,7 @@ import { workerProviderGraph } from "../helpers/provider-application-fixtures.js
 import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { apiMemoryApplication } from "../helpers/memory-applications.js";
 import { runGenerationJob } from "../helpers/generation-worker-harness.js";
-import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
+import { currentIntegrationProviderTransport, installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -223,11 +224,23 @@ integration("response-contract composed generation workflow", () => {
     return imported;
   }
 
-  async function enqueue(policy: "auto" | "required" | "legacy", { nativeAdmission = false, modern = false } = {}) {
+  function verifiedProviderGraph(baseUrl: string) {
+    const schemaVerifications = (["story", "choices"] as const).map((operation): SchemaVerification => ({
+      version: 1, providerType: "openai_compatible", endpointIdentity: providerEndpointIdentity(baseUrl), model: "workflow-model",
+      routeConfigHash: capabilityRouteConfigHash({ textResponseFormatPolicy: "required" }), adapterProtocol: "text-schema-adapter-v1",
+      operation, schemaHash: getProviderOutputSchema(operation).schemaHash, streaming: false,
+      verifiedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      providerRoutingSlugs: [], visibleAnswer: true, nativeOpenTrackerObjects: true
+    }));
+    return createApiProviderApplicationComposition(pool, { credentialSecret, transport: currentIntegrationProviderTransport(), schemaVerifications });
+  }
+
+  /** `verified` gives the API the records that the worker of these tests never has. */
+  async function enqueue(policy: "auto" | "required" | "legacy", { nativeAdmission = false, modern = false, verified = false } = {}) {
     const [profile, imported] = await Promise.all([provider(policy, modern), campaign()]);
     const application = createApiGenerationApplication(
       pool,
-      apiProviderGraph(pool, credentialSecret).generation,
+      (verified ? verifiedProviderGraph(profile.baseUrl) : apiProviderGraph(pool, credentialSecret)).generation,
       undefined,
       { installedCapability: "r3", enforceEnabled: true },
       nativeAdmission
@@ -398,7 +411,7 @@ integration("response-contract composed generation workflow", () => {
         baseUrl, defaultModel: model, contextWindowTokens: 32768,
         maxOutputTokens: policy === "legacy" && model !== "workflow-model" ? 10_000 : 2048, temperature: 0,
         requestTimeoutMs: 240_000, configuration: toSafeProviderConfiguration(importedStreaming === undefined
-          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true, ...(providerType === "manifest" ? { textResponseFormatPolicy: policy } : {}), ...(providerType === "openai" && streaming ? { reasoningEffort: "high" } : {}), ...(modern ? { chatCompletions: { preset: "modern" } } : {}) }),
+          ? { textResponseFormatPolicy: policy, streaming } : { streamingSupport: true, textResponseFormatPolicy: policy, ...(providerType === "openai" && streaming ? { reasoningEffort: "high" } : {}), ...(modern ? { chatCompletions: { preset: "modern" } } : {}) }),
         enabled: true, isDefault: false
       });
       if (importedStreaming === false) {
@@ -776,8 +789,16 @@ integration("response-contract composed generation workflow", () => {
     expect(completions).toHaveLength(calls + 1);
   }, 60_000);
 
-  it("rejects required selection before dispatch and leaves accepted and derived authority unchanged", async () => {
-    const fixture = await enqueue("required");
+  it("refuses a required selection without records before it is queued", async () => {
+    const jobs = async () => (await pool.query("SELECT count(*)::int AS count FROM generation_jobs")).rows[0].count;
+    const [before, callsBefore] = [await jobs(), completions.length];
+    await expect(enqueue("required")).rejects.toMatchObject({ kind: "conflict", details: { reason: "required_response_schema_unverified", operation: "story" } });
+    expect(await jobs()).toBe(before);
+    expect(completions).toHaveLength(callsBefore);
+  });
+
+  it("stops a required selection whose records changed before it started, and leaves accepted and derived authority unchanged", async () => {
+    const fixture = await enqueue("required", { verified: true });
     const before = await authoritySnapshot(fixture.campaignId);
     const callsBefore = completions.length;
 
@@ -788,7 +809,7 @@ integration("response-contract composed generation workflow", () => {
               (SELECT count(*)::int FROM generation_attempts a WHERE a.generation_job_id=j.id) AS "attemptCount"
        FROM generation_jobs j WHERE j.id=$1`, [fixture.job.id]
     );
-    expect(row.rows[0]).toMatchObject({ status: "recoverable", errorCode: "response_contract_unavailable" });
+    expect(row.rows[0]).toMatchObject({ status: "recoverable", errorCode: "response_contract_identity_mismatch" });
     expect(row.rows[0]!.orchestrationPrivate.queuedResponsePolicy).toMatchObject({ policy: "required" });
     expect(row.rows[0]!.orchestrationPrivate.frozenResponseContracts).toBeUndefined();
     expect(row.rows[0]!.orchestrationPrivate.responseContractInvocations).toBeUndefined();
