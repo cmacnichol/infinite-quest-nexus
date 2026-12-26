@@ -68,7 +68,9 @@ describe("a garment in the prose of a story", () => {
   it("does not give a garment to the person who closes it on somebody else, or who only sees it hang", () => {
     const closing = (turn: string, quote: string) => cast.filter((subject) => decideGarmentV3({ before: "", paragraph: turn, after: "", quote, item: "red coat", worn: true, subject, others: cast.filter((other) => other !== subject), pointOfViewCharacterId: "Kai" }).kind === "publish").map((subject) => subject.characterId);
     expect(closing("You hold the red coat open, and Mara steps into it. You fasten the buttons.", "You fasten the buttons.")).toEqual([]);
+    expect(closing("You help Mara, and the red coat settles over her shoulders. You adjust the collar.", "You adjust the collar.")).toEqual([]);
     expect(closing("You find the red coat and step into it. You fasten the buttons.", "You fasten the buttons.")).toEqual(["Kai"]);
+    expect(closing("The red coat is old and heavy. You button it and fasten the collar.", "You button it and fasten the collar.")).toEqual(["Kai"]);
     expect(["You walk to the racks, where a heavy coat hangs, shimmering in the light.", "You walk to the racks, where a coat of velvet hangs."].map((turn) => answer(turn, "coat", true))).toEqual(["", ""]);
   });
 
@@ -103,6 +105,8 @@ describe("the outfit after a turn", () => {
     const change = (current: string, item: string) => { const quote = `Tom peels off the ${item}.`; const result = decideClothing({ change: { wears: [], tookOff: [{ item, quote, paragraphId: "p1" }], whole: false }, paragraphs: new Map([["p1", quote]]), current, subject: cast[2]!, others: cast.filter((other) => other !== cast[2]), pointOfViewCharacterId: "Kai" }); return result.kind === "changed" ? result.value : result.kind; };
     expect(change("yellow raincoat, black waistcoat, shirt", "heavy, waxed fabric")).toBe("black waistcoat, shirt");
     expect(change("grey cloak, shirt", "heavy wool")).toBe("shirt");
+    expect(change("yellow raincoat, shirt", "heavy waterproof jacket")).toBe("shirt");
+    expect([change("yellow raincoat, shirt", "red jacket"), change("yellow raincoat, shirt", "spare jacket"), change("yellow raincoat, red jacket, shirt", "heavy waterproof cape")]).toEqual(["unclear", "unclear", "unclear"]);
     expect([change("grey cloak, brown coat, shirt", "heavy wool"), change("shirt, trousers", "heavy wool"), change("grey cloak, shirt", "scarf")]).toEqual(["unclear", "unclear", "unclear"]);
   });
 

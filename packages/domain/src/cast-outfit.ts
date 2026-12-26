@@ -75,10 +75,11 @@ const bodyClothes = /^(?:(?:t-|under|sweat|night)?shirt|tee|blouse|top|sweater|j
 /** "Rich emerald fabric" names no garment. */
 export const isVagueGarment = (item: string) => /^(?:fabric|cloth|material|garment|folds?|layers?|silk|velvet|wool|leather|fur)$/u.test(garmentWord(item));
 const outerwear = /(?:(?<!waist)coat|cloak|cape|jacket|parka|anorak|poncho|shawl)$/u;
-/** "Peels off the heavy, waxed fabric" is about the raincoat, when that is the only thing of this kind that the person wears. */
+/** "Peels off the heavy, waxed fabric" or "the waterproof jacket" is about the raincoat, when that is the only thing of this kind that the person wears. */
 const outerGarment = (outfit: string | null, item: string): string => {
   const own = outfitItems(outfit ?? ""), outer = own.filter((other) => outerwear.test(plural(garmentWord(other)))) as [string, ...string[]] | [];
-  return isVagueGarment(item) && outer.length === 1 && !own.some((other) => canBeOne(other, item)) ? outer[0] : item;
+  const isOuter = outerwear.test(plural(garmentWord(item))) && !another.test(item);
+  return (isVagueGarment(item) || isOuter) && outer.length === 1 && sameColour(outer[0], item) && !own.some((other) => canBeOne(other, item) || isCalled(other, item)) ? outer[0] : item;
 };
 /** The garments that a text names, for example "gown" and "dress". */
 export const garmentsIn = (text: string): string[] => [...new Set(words(text).filter((word) => bodyClothes.test(plural(word))))];

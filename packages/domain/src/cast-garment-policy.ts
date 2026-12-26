@@ -269,25 +269,6 @@ export function garmentReader(source: string, subject: FactSubject, others: read
     const last = /[\p{L}\p{N}-]+$/u.exec(item.split(/\s(?:with|of|from|in|for|that|which)\s/iu)[0]!)?.[0] ?? "";
     const find = (words: string, inside: readonly Span[]) => words ? [...passage.text.matchAll(new RegExp(word(escape(words).replace(/\s+/gu, "\\s+")), "giu"))]
       .map((match) => ({ start: match.index, end: match.index + match[0].length })).filter((at) => inside.some((range) => range.start <= at.start && range.end >= at.end)) : [];
-    let places = find(item, ranges);
-    if (!places.length) places = find(last, ranges);
-    if (!places.length) {
-      if (worn) {
-        // "She pulls it over her shoulders", and the sentence before names the shawl.
-        const named = find(last, [{ start: 0, end: ranges[0]!.end }]).at(-1);
-        // "Mara steps into it. You fasten the buttons": who closes a garment does not have it on when somebody else just got into it.
-        const on = named ? ranges.flatMap((range) => putOn(range.start, range.end, last).map((place) => {
-          const wearer = closesIt.test(masked.slice(place.start, place.end)) ? putOn(named.end, place.start, last).at(-1) : undefined;
-          return wearer?.who === 0 ? wearer : place;
-        })) : [];
-        return on.length ? decided(verdict(Math.max(...on.map((place) => place.who)) as Certainty)) : drop("item_not_in_quote");
-      }
-      // Only something that comes off may have another name: nobody can put on what the story does not name.
-      if (alsoCalled === undefined && !find(last, [{ start: 0, end: ranges[0]!.end }]).length) return drop("item_not_in_quote");
-      places = ranges.flatMap((range) => { const end = /[\p{L}\p{N}]+[^\p{L}\p{N}]*$/u.exec(source.slice(range.start, range.end)); return end ? [{ start: range.start + end.index, end: range.start + end.index + 1 }] : []; });
-      if (!places.length) return drop("item_not_in_quote");
-    }
-
     const judge = (at: Span): string | null => {
       if (masked.slice(at.start, at.end).includes(MASK)) return "claim_not_fact";
       const sentenceIndex = sentenceAt(at.start), sentence = sentences[sentenceIndex];
@@ -349,6 +330,26 @@ export function garmentReader(source: string, subject: FactSubject, others: read
       const possible = best(inSentence);
       return verdict(possible && inSentence.some((mention) => refers(mention) === 0) ? worn ? 0 : 1 : possible);
     };
+
+    let places = find(item, ranges);
+    if (!places.length) places = find(last, ranges);
+    if (!places.length) {
+      if (worn) {
+        // "She pulls it over her shoulders", and the sentence before names the shawl.
+        const named = find(last, [{ start: 0, end: ranges[0]!.end }]).at(-1);
+        // "Mara steps into it. You fasten the buttons": who closes a garment does not have it on when somebody else just got into it.
+        const on = named ? ranges.flatMap((range) => putOn(range.start, range.end, last).map((place) => {
+          if (!closesIt.test(masked.slice(place.start, place.end))) return place;
+          const wearer = putOn(named.end, place.start, last).at(-1)?.who ?? (judge(named) === "unsupported_subject" ? 0 : place.who);
+          return wearer === 0 ? { ...place, who: wearer } : place;
+        })) : [];
+        return on.length ? decided(verdict(Math.max(...on.map((place) => place.who)) as Certainty)) : drop("item_not_in_quote");
+      }
+      // Only something that comes off may have another name: nobody can put on what the story does not name.
+      if (alsoCalled === undefined && !find(last, [{ start: 0, end: ranges[0]!.end }]).length) return drop("item_not_in_quote");
+      places = ranges.flatMap((range) => { const end = /[\p{L}\p{N}]+[^\p{L}\p{N}]*$/u.exec(source.slice(range.start, range.end)); return end ? [{ start: range.start + end.index, end: range.start + end.index + 1 }] : []; });
+      if (!places.length) return drop("item_not_in_quote");
+    }
     const problems = places.map(judge);
     return decided(problems.includes(null) ? null : problems.includes("ambiguous_subject") ? "ambiguous_subject" : problems[0]!);
   };
