@@ -890,7 +890,7 @@ integration("illustration accuracy", () => {
         server = createServer((request, response) => {
           if (request.method === "GET") {
             const slug = request.url?.split("/presets/")[1];
-            const data = slug ? { slug, name: slug, status: "active", designated_version: { id: `${slug}-v1`, version: 1, system_prompt: "Fixture preset.", config: { model: "preset-writer" } } }
+            const data = slug ? { slug, name: slug, status: "active", designated_version: { id: `${slug}-v1`, version: 1, system_prompt: "Fixture preset.", config: { model: "preset-writer", ...(slug === "cached-prompts" ? { cache_enabled: true } : {}) } } }
               : [{ id: "story-writer", object: "model" }, { id: "preset-writer", object: "model", context_length: 32768, supported_parameters: ["response_format", "structured_outputs"] }];
             response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ object: "list", data }));
             return;
@@ -1012,6 +1012,75 @@ integration("illustration accuracy", () => {
         expect(await pictures(turn.id)).toEqual([{ generation_job_id: generationId, prompt_source: "ai_refined" }]);
       });
 
+      describe("when the pictures of an accepted turn have to be handed over later", () => {
+        const reconcile = () => reconcileNextAcceptedStreamingIllustration(pool, composeApiIllustration(pool, native()).generation);
+        const pending = async (generationId: string) => (await pool.query("SELECT streaming_segments_state->>'provisionalIllustrationReconciliation' AS state FROM generation_jobs WHERE id=$1", [generationId])).rows[0]!.state;
+        const sets = async (campaignId: string) => (await pool.query("SELECT turn_id,status,is_active FROM turn_illustration_sets WHERE campaign_id=$1 ORDER BY created_at", [campaignId])).rows;
+        const refusals = () => warned.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry.event === "accepted_turn_illustration_handover_refused");
+        let accepted = 0;
+
+        /** A turn that was accepted while the handover of its pictures failed. */
+        async function waiting() {
+          const { campaignId, story, setId, generationId } = await streamed("legacy");
+          const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!;
+          await pool.query("UPDATE generation_jobs SET status='completed',completed_at=now() - interval '1 day' + make_interval(secs => $4),result_turn_id=$2,expected_turn_number=2,streaming_segments_state=$3 WHERE id=$1", [generationId, turn.id,
+            JSON.stringify({ provisionalSetId: setId, provisionalIllustrationReconciliation: "pending", illustrationPlainText: { version: 3, state: "plain_json", providerProfileId: story.id, model: "story-writer" }, illustrationAuxiliaryText: null }), accepted += 1]);
+          return { campaignId, generationId, turnId: turn.id };
+        }
+
+        it("keeps the pictures that the player asked for in the meantime", async () => {
+          const { campaignId, generationId, turnId } = await waiting();
+          await expect(generateTurnIllustrationSegments(pool, turnId, { mode: "missing" }, native())).resolves.toMatchObject({ duplicate: false });
+          await expect(reconcile()).resolves.toBe(true);
+          expect(await pending(generationId)).toBeNull();
+          expect(await sets(campaignId)).toEqual([{ turn_id: null, status: "orphaned", is_active: false }, { turn_id: turnId, status: "refining", is_active: true }]);
+          await expect(reconcile()).resolves.toBe(false);
+          // The prompt of the picture that was asked for is the one that is written.
+          await expect(work()).resolves.toBe(true);
+          expect((await jobs(campaignId)).map(({ status }) => status)).toEqual(["completed"]);
+        });
+
+        it("gives the pictures up when the campaign has none any more", async () => {
+          const { campaignId, generationId } = await waiting();
+          await pool.query("UPDATE campaign_illustration_configs SET enabled=false,source_policy='off' WHERE campaign_id=$1", [campaignId]);
+          await expect(reconcile()).resolves.toBe(true);
+          expect(await pending(generationId)).toBeNull();
+          expect(await sets(campaignId)).toEqual([{ turn_id: null, status: "orphaned", is_active: false }]);
+          expect(await jobs(campaignId)).toEqual([]);
+        });
+
+        it("goes on with the next turn when the database refuses one, and tries that one again later", async () => {
+          const refused = await waiting(), next = await waiting();
+          const name = `refuse_handover_${crypto.randomUUID().replaceAll("-", "")}`;
+          const refuse = (code: string) => pool.query(`CREATE OR REPLACE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic refusal' USING ERRCODE='${code}'; END $$`);
+          await refuse("P0001");
+          await pool.query(`CREATE TRIGGER ${name} BEFORE UPDATE ON turn_illustration_sets FOR EACH ROW WHEN (NEW.turn_id='${refused.turnId}') EXECUTE FUNCTION ${name}()`);
+          const clock = vi.spyOn(Date, "now");
+          try {
+            await expect(reconcile()).resolves.toBe(true);
+            expect(await pending(next.generationId)).toBeNull();
+            expect(await pending(refused.generationId)).toBe("pending");
+            // The worker looks all the time. It says this once, and its other picture work goes on.
+            await expect(reconcile()).resolves.toBe(false);
+            expect(refusals()).toEqual([{ event: "accepted_turn_illustration_handover_refused", campaignId: refused.campaignId, generationJobId: refused.generationId, errorCode: "P0001", errorMessage: "synthetic refusal" }]);
+            const later = Date.now() + 10 * 60_000;
+            clock.mockImplementation(() => later);
+            // A failure that passes by itself is no reason to leave a turn out.
+            await refuse("40001");
+            await expect(reconcile()).rejects.toThrow("synthetic refusal");
+            await pool.query(`DROP TRIGGER ${name} ON turn_illustration_sets`);
+            await expect(reconcile()).resolves.toBe(true);
+            expect(await pending(refused.generationId)).toBeNull();
+            expect(await sets(refused.campaignId)).toEqual([{ turn_id: refused.turnId, status: "refining", is_active: true }]);
+            expect(refusals()).toHaveLength(1);
+          } finally {
+            clock.mockRestore();
+            await pool.query(`DROP TRIGGER IF EXISTS ${name} ON turn_illustration_sets`);
+            await pool.query(`DROP FUNCTION IF EXISTS ${name}()`);
+          }
+        });
+      });
+
       it("still writes and binds a prompt after an older version stored a route for its turn", async () => {
         const { campaignId, generationId, setId, story } = await streamed("legacy");
         const [passage] = segmentIllustrationText(acceptedNarration, 100);
@@ -1101,6 +1170,34 @@ integration("illustration accuracy", () => {
         expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "completed" })]);
         expect(sent).toEqual([expect.objectContaining({ model: "preset-writer", response_format: expect.objectContaining({ type: "json_schema" }) })]);
         expect(await pictures(turn.id)).toEqual([{ generation_job_id: generationId, prompt_source: "ai_refined" }]);
+      });
+
+      /** A turn with a preset that keeps its answers in the response cache of OpenRouter. `freeze` stores the route like the worker does. */
+      async function cachedPreset() {
+        const { campaignId, generationId, setId } = await streamed("legacy");
+        await pool.query("UPDATE illustration_prompt_jobs SET status='cancelled' WHERE campaign_id=$1", [campaignId]);
+        await pool.query("DELETE FROM turn_illustration_segments WHERE illustration_set_id=$1", [setId]);
+        const preset = await createProvider(pool, { name: `cached preset ${crypto.randomUUID()}`, providerType: "openrouter", providerRole: "text", baseUrl, defaultModel: "@preset/cached-prompts",
+          textSelection: { kind: "openrouter_preset", slug: "cached-prompts" }, contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0, enabled: true, configuration: {}, apiKey: "test" }, credentialSecret);
+        await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [campaignId, preset.id]);
+        const route = (await prepareCampaignIllustrationTextExecution(pool, ownerUserId, campaignId, native())).textExecutionSnapshot;
+        expect(route).toMatchObject({ version: 3, state: "prepared", plan: { responseCache: { enabled: true } } });
+        await pool.query("UPDATE generation_jobs SET streaming_segments_state=$2 WHERE id=$1", [generationId, JSON.stringify({ provisionalSetId: setId, illustrationTextExecutionSnapshot: route, illustrationAuxiliaryText: null })]);
+        const turn = (await pool.query<{ id: string }>("UPDATE turns SET narration=$2 WHERE campaign_id=$1 AND turn_number=2 RETURNING id", [campaignId, acceptedNarration])).rows[0]!;
+        return { campaignId, generationId, setId, route, turnId: turn.id };
+      }
+
+      it("writes the picture prompts of a new turn with a preset that uses the response cache", async () => {
+        const { campaignId, generationId, setId, route, turnId } = await cachedPreset();
+        const config = await loadConfig(pool, ownerUserId, campaignId);
+        // The first passage comes while the story streams, the others when the turn is accepted.
+        await expect(createProvisionalSegment(pool, ownerUserId, campaignId, generationId, setId, segmentIllustrationText(acceptedNarration, 100)[0]!, config, native(), undefined, route, null)).resolves.toBe(true);
+        await withTransaction(pool, (client) => promoteProvisionalSet(client, ownerUserId, generationId, turnId, campaignId, acceptedNarration, config, native(), undefined, route));
+        const queuedJobs = await jobs(campaignId);
+        expect(queuedJobs).toEqual([expect.objectContaining({ status: "queued", generation_job_id: generationId, text_execution_snapshot: route })]);
+        await expect(work()).resolves.toBe(true);
+        expect(await jobs(campaignId)).toEqual([expect.objectContaining({ status: "completed" })]);
+        expect(await pictures(turnId)).toEqual([{ generation_job_id: generationId, prompt_source: "ai_refined" }]);
       });
 
       it("writes a new description for the player as plain JSON", async () => {

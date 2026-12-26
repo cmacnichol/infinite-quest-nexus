@@ -816,9 +816,22 @@ Apply migration `0175_picture_prompt_keeps_its_route` before you upgrade the API
 
 To remove the migration as well, stop the workers and run the down migration. It refuses while a turn that is not finished has prompts with another route than its own. Let the turn finish, or cancel it. The prompts of finished turns only lose the link to the job that wrote the turn. Nothing uses this link after a turn was accepted.
 
+## Pictures with a preset that uses the response cache rollout
+
+With `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true`, a turn got no pictures when its story model, or the text model of its picture prompts, was an OpenRouter preset with a response cache setting (`cache_enabled` or `cache_ttl_seconds`). This was the same for a new turn and for a turn that was written again with Retry.
+
+Apply migration `0176_text_route_response_cache` before you upgrade the API and workers. It changes one check in the database and no data.
+
+- **The database accepts the response cache setting of a preset.** It refused the whole route of the turn before. The log has `accepted_turn_illustration_enqueue_failed` with `generation illustration text execution snapshot is invalid`.
+- **One refused turn no longer stops all pictures.** The worker hands the pictures over again before it does any other picture work. If that failed again, no picture of any campaign was made, also none that you asked for. The log has `worker_illustration_error` every two seconds. Now the worker leaves this turn out for five minutes and goes on. The log has `accepted_turn_illustration_handover_refused` with the job and the error.
+- **Pictures that you asked for stay.** If you used **Make pictures for this turn** or **Make all pictures again** for such a turn, the worker keeps those pictures and drops the ones that were waiting. It also drops the waiting ones when the campaign has no illustrations any more.
+- **Waiting turns get their pictures after the upgrade.** You need to do nothing for them. This can cause text and image requests for turns that are some time old.
+
+**Rollback.** Leave the migration in place. An older version works with it, but one refused turn can stop all pictures there again. To remove the migration as well, run the down migration. Turns with such a preset then get no pictures again.
+
 ## Tracked outfits rollout
 
-This release has no migration and no setting. Replace every API and worker node together.
+Tracked outfits need no migration and no setting. Replace every API and worker node together.
 
 - **Do not release it before the age rule** of [issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477).
 - **Prompts change with the update.** Campaigns that never edited the instruction **Illustration refinement** use the new default for the next picture. An edited instruction keeps the older answer format.
