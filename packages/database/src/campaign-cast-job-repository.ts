@@ -248,6 +248,9 @@ async function fallBackToStory(client: DatabaseClient, job: { id: string; campai
   if (moved.rowCount) logger.warn({ event: "auxiliary_model_scan_fallback", scanId: job.scan_id, campaignId: job.campaign_id, providerProfileId, storyProviderProfileId });
 }
 
+/** While one of these is active nothing is published. claim() and publish() have to agree on it, or a finished answer goes back and forth between them. */
+const ACTIVE_GENERATION = "('queued','replacement_queued','assessing','generating','validating','committing','recoverable')";
+
 export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: () => boolean, scansEnabled = () => false, presetsEnabled = () => false,
   factPolicies: readonly CastFactPolicy[] = CAST_RUNNABLE_FACT_POLICIES) {
   return {
@@ -358,6 +361,13 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           ) pick
           WHERE NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs live WHERE live.campaign_id=c.id
             AND live.status='running' AND live.lease_expires_at>clock_timestamp())
+          -- A finished answer that publish() put off keeps the place of its job: nothing of the campaign starts before it,
+          -- so the next turn is read with what it found. It is not taken either while the generation is active, which can wait
+          -- for the player for days: each try would only change the job's state and the workspace revision.
+          AND NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs answered WHERE answered.campaign_id=c.id
+            AND answered.status IN ('queued','running','retry_wait') AND answered.checkpoint IS NOT NULL
+            AND (answered.available_at>clock_timestamp() OR EXISTS (SELECT 1 FROM generation_jobs g
+              WHERE g.campaign_id=c.id AND g.owner_user_id=c.owner_user_id AND g.status IN ${ACTIVE_GENERATION})))
           ORDER BY pick.available_at,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), CAST_DISCOVERY_PROTOCOL, factPolicies])).rows[0];
         if (!candidate || !enabled()) return null;
         // Recheck eligibility under the campaign lock: another worker may have
@@ -463,11 +473,16 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           await client.query("UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE id=$1", [current.id]);
           return "stale_source" as const;
         }
-        const generation = (await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
-          AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`,
-        [current.scope.campaignId, current.scope.ownerUserId])).rows[0];
-        if (generation) return "generation_active" as const;
         if (current.output === null) throw new Error("Discovery output must be checkpointed before publication.");
+        const generation = (await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+          AND status IN ${ACTIVE_GENERATION} LIMIT 1`,
+        [current.scope.campaignId, current.scope.ownerUserId])).rows[0];
+        if (generation) {
+          // The job goes back with its answer, and without a spent attempt, instead of holding the campaign until the lease ends.
+          await client.query(`UPDATE campaign_cast_discovery_jobs SET status='queued',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,
+            available_at=clock_timestamp()+interval '5 seconds',updated_at=clock_timestamp() WHERE id=$1`, [current.id]);
+          return "generation_active" as const;
+        }
         const receipt = await apply(client, current);
         z.array(z.uuid()).parse(receipt.characterIds); z.array(z.uuid()).parse(receipt.observationIds);
         facts = receipt.validationSummary?.facts;
