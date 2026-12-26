@@ -541,6 +541,24 @@ test.describe("a turn that fails", () => {
     expect(story.started()).toBe(1);
   });
 
+  test("can still be tried again after the server limited the requests", async ({ page }) => {
+    const story = await open(page);
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Enter");
+    await story.fail({ code: "provider_request_timeout", message: "The provider did not answer in time." });
+    await page.route("**/api/v1/generation-jobs/*/retry", (route) => route.fulfill({
+      status: 429, headers: { "Retry-After": "30" }, contentType: "application/json", body: JSON.stringify({ code: "request_rate_limited", message: "Try again shortly." })
+    }), { times: 1 });
+    const again = recovery(page).getByRole("button", { name: "Try again", exact: true });
+    await again.click();
+    await expect(recovery(page)).toContainText("The server has received too many requests.Wait a minute, then try again.");
+    await again.click();
+    await story.write("The boat turns.");
+    await story.accept();
+    await expect(scene(page, 13)).toContainText("The boat turns.");
+    expect(story.started()).toBe(1);
+  });
+
   test.describe("before it began", () => {
     const text = "Row toward the third cross.";
     /** Sends the text while something goes wrong, then opens the story again. */

@@ -117,7 +117,9 @@ export function generationFailurePresentation(failure: Readonly<{
   const known = recorded === null ? context
     : recorded.code === "generation_failed" ? (provider ? byProviderAnswer(provider) : null) : byCode[recorded.code];
   if (failure.retryRefusal) {
-    if (failure.retryRefusal >= 500) return again("The server could not start this attempt again.", "Wait a minute, then try again.");
+    // These answers come before the server looks at the attempt, so it can still go on later.
+    if (failure.retryRefusal === 429) return again("The server has received too many requests.", "Wait a minute, then try again.");
+    if (failure.retryRefusal === 408 || failure.retryRefusal >= 500) return again("The server could not start this attempt again.", "Wait a minute, then try again.");
     return known && !known.retryable ? known : restart("This attempt cannot be continued.");
   }
   if (known === null) return failure.responseFormat?.preflight === "unavailable"

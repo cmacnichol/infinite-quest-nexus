@@ -274,7 +274,10 @@ describe("a failed turn in plain words", () => {
     expect(present({ ...(failed("provider_rate_limited") as object), responseFormat: { preflight: "identity_mismatch" } })).toMatchObject(gone);
     expect(present({ ...(failed("provider_rate_limited") as object), retryRefusal: 409 })).toMatchObject(gone);
     expect(present({ ...(failed("provider_model_unavailable") as object), retryRefusal: 409 })).toMatchObject({ setting: "providers" });
-    expect(present({ retryRefusal: 500 })).toMatchObject({ retryable: true });
+    // Limits, imports and faults of the server say nothing about the attempt.
+    for (const retryRefusal of [408, 429, 500, 503]) {
+      expect(present({ ...(failed("provider_rate_limited") as object), retryRefusal })).toMatchObject({ retryable: true, nextStep: "Wait a minute, then try again." });
+    }
     expect(present({ status: "recoverable", responseFormat: { preflight: "unavailable" } })).toMatchObject({ retryable: false, setting: "providers" });
   });
 
