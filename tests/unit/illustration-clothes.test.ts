@@ -95,6 +95,18 @@ describe("clothes in a picture", () => {
     expect(outfits([marian(), jon()], { earlier: "You fold Jon's green scarf and put it on the shelf." }, { C1: "a green scarf", C2: "a black waistcoat" })).toEqual({ C1: "a long grey cloak", C2: "a black waistcoat" });
   });
 
+  it("leaves a coat with the person who is helped into it", () => {
+    const earlier = "You walk to the racks, where a heavy garment of crimson velvet hangs. You hold the coat open, and Jon steps into it. You fasten the gold buttons.";
+    for (const C1 of ["a long grey cloak", "a crimson velvet coat, a long grey cloak"])
+      expect(outfits([marian(), jon()], { earlier }, { C1, C2: "a crimson velvet coat over a black waistcoat" })).toEqual({ C1: "a long grey cloak", C2: "a crimson velvet coat over a black waistcoat" });
+  });
+
+  it("shows a new gown alone, also when the answer names only its fabric", () => {
+    const earlier = "The curtain parts, and Marian steps out. The overalls are gone, replaced by a sweeping, long green gown. The fabric flows around her feet.", other = member("C3", "Marian", "she/her", "usually wears: blue overalls, white T-shirt");
+    expect(outfits([other, jon()], { earlier }, { C3: "a sweeping, long green gown", C2: "a black waistcoat" })).toEqual({ C3: "a sweeping, long green gown", C2: "a black waistcoat" });
+    expect(outfits([other, jon()], { earlier }, { C3: "rich emerald fabric", C2: "a black waistcoat" })).toEqual({ C3: "rich emerald gown", C2: "a black waistcoat" });
+  });
+
   it("ignores people who are not in the cast list", () => {
     expect(outfits([marian()], {}, { C7: "a hat" })).toEqual({});
   });

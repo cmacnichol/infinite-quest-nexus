@@ -14,7 +14,7 @@ const MAX_ITEMS = 12, MAX_CHARACTERS = 400;
 const determiner = /^(?:(?:a|an|the|his|her|their|your|my|its|some|own)\s+)+/iu;
 const amount = /^(?:pairs? of|set of)\s+/iu;
 const colour = /^(?:black|white|red|blue|green|gr[ae]y|brown|yellow|gold|silver|purple|pink|orange|navy|cream|beige)$/iu;
-const describing = /^(?:long|short|heavy|light|thick|thin|soft|rough|old|new|loose|tight|flowing|faded|worn|torn|plain|simple|elegant|warm|woollen|silken|oversized|fitted|tattered|patched|battered|dark|bright|pale)$/iu;
+const describing = /^(?:long|short|heavy|light|thick|thin|soft|rough|old|new|loose|tight|flowing|faded|worn|torn|plain|simple|elegant|warm|woollen|silken|oversized|fitted|tattered|patched|battered|dark|bright|pale|wide|deep|rich|big|large|small|clean|dirty|damp|lacy|silky|formal|(?!stock|legg)\p{L}+ing|(?!twe)\p{L}+ed)$/iu;
 /** Words for all clothes at once. Taking them off leaves nothing that a list can name. */
 const everything = /^(?:(?:[\p{L}-]+\s+)?(?:clothes|clothing|things|garments)|outfit|everything)$/iu;
 
@@ -72,6 +72,10 @@ const sameColour = (a: string, b: string) => { const [first, second] = [a, b].ma
 /** Clothes that are worn alone, and what then cannot stay on under them. */
 const alone = /^(?:gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 const bodyClothes = /^(?:(?:t-|under|sweat|night)?shirt|tee|blouse|top|sweater|jumper|pullover|hoodie|trouser|pant|slack|breeche|jean|short|legging|skirt|overall|dungaree|gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
+/** "Rich emerald fabric" names no garment. */
+export const isVagueGarment = (item: string) => /^(?:fabric|cloth|material|folds?|layers?|silk|velvet)$/u.test(garmentWord(item));
+/** The garments that a text names, for example "gown" and "dress". */
+export const garmentsIn = (text: string): string[] => [...new Set(words(text).filter((word) => bodyClothes.test(plural(word))))];
 const isAlone = (item: string) => alone.test(plural(garmentWord(item))) && !/\bdressing[ -]?gown$/iu.test(item);
 /** "Pulls the dress over her jeans", and not "a gown that flows over the floor". */
 const isOverClothes = (text: string) => [...text.matchAll(/\b(?:over|on top of)\s+(?:the|an?|his|her|their|your)\s+((?:[\p{L}-]+\s+){0,3}[\p{L}-]+)/giu)].some((match) => words(match[1]!).some((word) => bodyClothes.test(plural(word))));

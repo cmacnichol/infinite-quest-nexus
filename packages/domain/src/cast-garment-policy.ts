@@ -55,6 +55,9 @@ const liesElsewhere = new RegExp(`^\\s+(?:[\\p{L}-]+\\s+){0,2}?(?:rest(?:s|ed|in
 const moves = new RegExp(word(MOVES), "iu");
 /** "Unclasps the cloak and tosses it onto the bench", "unbuttons her cardigan and lets it fall to the floor". */
 const thenAway = new RegExp(`^[^.;:!?]{0,60}?(?:,|\\sand|\\sthen|\\sbefore)\\s+(?:[\\p{L}]+ly\\s+)?(?:${MOVES}|h(?:ang(?:s|ing)?|ung)|drop(?:s|ped|ping)?|fold(?:s|ed|ing)?|leav(?:es?|ing)|left|let(?:s|ting)?)\\s+(?:it|them)\\s+(?:(?:up|down|back|over)\\s+)?(?:(?:fall|drop|slide|slip)(?![\\p{L}])|(?:over|on|onto|across|in|into|beside|against|to|at|upon|by|near)\\s+${PLACE}|aside(?![\\p{L}])|away(?![\\p{L}])|up(?![\\p{L}]))`, "iu");
+/** "Moves to the racks, where a heavy coat hangs": nobody has it on. */
+const whereItIs = /(?<![\p{L}])where\s+(?:[\p{L}'’-]+\s+){0,8}$/iu, hangsThere = /^\s+(?:of\s+(?:[\p{L}-]+\s+){1,3})?(?:hangs?|hung|lies|lay|waits?|waited|rests?|rested|stands?|stood|sits?|sat)(?![\p{L}])(?!.*(?<![\p{L}])(?:you|him|her|them|his|your|their|shoulders?|body)(?![\p{L}]))/iu;
+const closesIt = new RegExp(`^${CLOSES}\\s`, "iu");
 /** Somebody who rolls up the sleeves puts nothing on. */
 const garmentPart = /^(?:(?!with\s|of\s)[\p{L}-]+\s+){0,3}(?:sleeves?|collars?|cuffs?|hems?|buttons?|buckles?|laces|pockets?|lapels?)$/iu;
 /** "Around Tom's shoulders" is on Tom. "On Tom's chair" and "over Tom's arm" are not. */
@@ -266,14 +269,18 @@ export function garmentReader(source: string, subject: FactSubject, others: read
     let places = find(item, ranges);
     if (!places.length) places = find(last, ranges);
     if (!places.length) {
-      const earlier = find(last, [{ start: 0, end: ranges[0]!.end }]).length > 0;
       if (worn) {
         // "She pulls it over her shoulders", and the sentence before names the shawl.
-        const on = earlier ? ranges.flatMap((range) => putOn(range.start, range.end, last)) : [];
+        const named = find(last, [{ start: 0, end: ranges[0]!.end }]).at(-1);
+        // "Mara steps into it. You fasten the buttons": who closes a garment does not have it on when somebody else just got into it.
+        const on = named ? ranges.flatMap((range) => putOn(range.start, range.end, last).map((place) => {
+          const wearer = closesIt.test(masked.slice(place.start, place.end)) ? putOn(named.end, place.start, last).at(-1) : undefined;
+          return wearer?.who === 0 ? wearer : place;
+        })) : [];
         return on.length ? decided(verdict(Math.max(...on.map((place) => place.who)) as Certainty)) : drop("item_not_in_quote");
       }
       // Only something that comes off may have another name: nobody can put on what the story does not name.
-      if (alsoCalled === undefined && !earlier) return drop("item_not_in_quote");
+      if (alsoCalled === undefined && !find(last, [{ start: 0, end: ranges[0]!.end }]).length) return drop("item_not_in_quote");
       places = ranges.flatMap((range) => { const end = /[\p{L}\p{N}]+[^\p{L}\p{N}]*$/u.exec(source.slice(range.start, range.end)); return end ? [{ start: range.start + end.index, end: range.start + end.index + 1 }] : []; });
       if (!places.length) return drop("item_not_in_quote");
     }
@@ -306,7 +313,7 @@ export function garmentReader(source: string, subject: FactSubject, others: read
           : isDressed(mention) && (/^\s*(?:over|around|about|on|onto|upon)\s+$/iu.test(masked.slice(at.end, mention.start))
             // "The hat slides down over your ears"
             || mention.possessive && (/^(?:\s+[\p{L}-]+){1,3}\s+(?:over|around|about|onto|upon)\s+$/iu.test(masked.slice(at.end, mention.start)) || hangsFrom.test(masked.slice(at.end, mention.start))))));
-        const off = takesOff(before, after) || thenAway.test(masked.slice(at.end, sentence.end)), dressed = !off && dresses.test(before), handled = off || !dressed && (handles.test(before) || looksAt.test(before) && !(owner && refers(owner)) || moves.test(before) && putsAway.test(after) && !partOf.test(before) || liesElsewhere.test(after));
+        const off = takesOff(before, after) || thenAway.test(masked.slice(at.end, sentence.end)), dressed = !off && dresses.test(before), handled = off || !dressed && (handles.test(before) || looksAt.test(before) && !(owner && refers(owner)) || moves.test(before) && putsAway.test(after) && !partOf.test(before) || liesElsewhere.test(after) || whereItIs.test(masked.slice(sentence.start, at.start)) && hangsThere.test(after));
         /** "You take off the cloak and lay it around Tom's shoulders", "Tom finds a coat and helps you into it": what follows says who gets it. */
         const limit = Math.min(masked.length, at.end + 600), later = putOn(at.end, limit, last), given = later.find((place) => place.start < sentence.end) ?? (handled ? later[0] : undefined);
         if (given && (handled || !dressed && !receivers.length) && (given.who > 0 || handled)) return verdict(given.who);

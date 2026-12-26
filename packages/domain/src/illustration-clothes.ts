@@ -2,7 +2,7 @@ import type { IllustrationCastMember } from "../../contracts/src/illustration-ca
 import { castFactPronouns } from "./campaign-cast-discovery.js";
 import { factSentences, type FactSubject } from "./cast-fact-policy.js";
 import { beforeGarment, garmentReader } from "./cast-garment-policy.js";
-import { applyOutfitChange, garmentWord, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
+import { applyOutfitChange, garmentsIn, garmentWord, isVagueGarment, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
 import { recordedClothes } from "./illustration-looks.js";
 
 /** What the text model read, in the order of the story. */
@@ -66,14 +66,20 @@ export function sceneOutfits(members: readonly IllustrationCastMember[], texts: 
       const garment = garmentWord(item), verdicts = garment ? sentences.map((sentence) => decide(sentence, garment, true)).filter((verdict) => verdict !== "item_not_in_quote") : [];
       return verdicts.length > 0 && verdicts.every((verdict) => verdict === "unsupported_subject" || verdict === "ambiguous_subject")
         && members.every((other) => other === member || !outfitHolds(answers.get(other.id) ?? "", item) && !outfitHolds(recordedClothes(other.look)?.text ?? "", item))
-        && [...subjects.values()].every((who) => sentences.every((sentence) => decide(sentence, garment, false, who) !== "yes" && (who === subject || decide(sentence, garment, true, who) !== "yes")));
+        && [...subjects.values()].every((who) => sentences.every((sentence) => !(["it", "them", garment].some((word) => comesOff(sentence.quote, word)) && decide(sentence, garment, false, who) === "yes") && (who === subject || decide(sentence, garment, true, who) !== "yes")));
     };
     /** Whether the story leaves this garment on (true) or off (false), or says nothing about it on this person. */
     const inStory = (item: string) => item ? sentences.reduce<boolean | null>((last, sentence) => comesOff(sentence.quote, garmentWord(item)) && shows(sentence, item, false) ? false : shows(sentence, item, true) ? true : last, null) : null;
-    const own = outfitItems(wears), before = recorded?.text ?? null, inRecord = (item: string) => before !== null && outfitHolds(before, item);
+    const before = recorded?.text ?? null, inRecord = (item: string) => before !== null && outfitHolds(before, item);
+    /** "Rich emerald fabric" is the gown that the story shows on this person. */
+    const withName = (item: string) => {
+      const garment = isVagueGarment(item) ? garmentsIn(sentences.map(({ quote }) => quote).join(" ")).find((word) => !inRecord(word) && (inStory(word) || nobodyElse(word))) : undefined;
+      return garment ? `${item.slice(0, item.toLowerCase().lastIndexOf(garmentWord(item)))}${garment}` : item;
+    };
+    const own = outfitItems(wears).map(withName);
     const puts = own.filter((item) => inStory(garmentWord(item)) || !inRecord(item) && nobodyElse(item));
     // A garment that the answer gives to somebody else has to be in the sentence as it stands there.
-    for (const item of everything) if (!puts.some((other) => outfitHolds(other, item) || outfitHolds(item, other)) && inStory(item)) puts.push(item);
+    for (const item of everything) if (!isVagueGarment(item) && !puts.some((other) => outfitHolds(other, item) || outfitHolds(item, other)) && inStory(item)) puts.push(item);
     const allNew = sentences.some((sentence) => [...sentence.quote.matchAll(completeChange)].some((match) => shows(sentence, match[1]!, true)));
     // After a complete change the old clothes count only when the story shows them again.
     const outfit = allNew && puts.length ? null : before, added = puts.filter((item) => outfit === null || !inRecord(item));

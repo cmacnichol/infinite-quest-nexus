@@ -63,6 +63,13 @@ describe("a garment in the prose of a story", () => {
     expect(quoted("She pulls it over her shoulders.", "red cloak")).toEqual([]);
   });
 
+  it("does not give a garment to the person who closes it on somebody else, or who only sees it hang", () => {
+    const closing = (turn: string, quote: string) => cast.filter((subject) => decideGarmentV3({ before: "", paragraph: turn, after: "", quote, item: "red coat", worn: true, subject, others: cast.filter((other) => other !== subject), pointOfViewCharacterId: "Kai" }).kind === "publish").map((subject) => subject.characterId);
+    expect(closing("You hold the red coat open, and Mara steps into it. You fasten the buttons.", "You fasten the buttons.")).toEqual([]);
+    expect(closing("You find the red coat and step into it. You fasten the buttons.", "You fasten the buttons.")).toEqual(["Kai"]);
+    expect(["You walk to the racks, where a heavy coat hangs, shimmering in the light.", "You walk to the racks, where a coat of velvet hangs."].map((turn) => answer(turn, "coat", true))).toEqual(["", ""]);
+  });
+
   it("says when the story does not tell whom it means", () => {
     expect(answer("Mara looks at Elena. She buttons her cardigan.", "cardigan", true)).toBe("Mara? Elena?");
     expect(answer("Elena pins the hem of Mara's gown.", "gown", true)).toBe("Mara?");
@@ -90,6 +97,11 @@ describe("the outfit after a turn", () => {
     expect([change("long green gown", [], ["green silk gown"], true), change("long green gown", [], ["green silk gown"]), change("long green gown", [], ["fresh green gown"]), change("long green gown", [], ["red silk gown"])])
       .toEqual(["unchanged", "unchanged", "fresh green gown", "red silk gown"]);
   });
+  it("does not take an adjective for a garment", () => {
+    expect(outfitItems("a sweeping, long green gown, a wide, weathered hat")).toEqual(["sweeping long green gown", "wide weathered hat"]);
+    expect(outfitItems("stockings, a stocking, leggings, tweed, a belt")).toEqual(["stockings", "stocking", "leggings", "tweed", "belt"]);
+  });
+
   it("reads adjectives with a comma as one item", () => {
     expect(outfitItems("long, flowing green gown, silver shoes")).toEqual(["long flowing green gown", "silver shoes"]);
     expect(outfitHolds("black waistcoat", "coat")).toBe(false);
