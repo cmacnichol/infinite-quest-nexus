@@ -27,9 +27,8 @@ const providerMaxOutputTokens = 4_096;
 /** Only stops a test that hangs. The slowest test needs about 30 seconds on a quiet machine. */
 const testLimitMs = 300_000;
 /**
- * These tests check the context, not the lease. The planner counts the whole context again for each of up to 1,300
- * records without a pause, and the worker cannot renew its lease meanwhile. For the largest budget, that takes about
- * 15 seconds on a quiet machine and 47 on a busy one. The lease must therefore last as long as the test.
+ * These tests check the context, not the lease. Planning runs without a pause, and the worker cannot renew its lease
+ * meanwhile. So that a busy machine cannot end a job, the lease lasts as long as the test.
  */
 const leaseSeconds = testLimitMs / 1_000;
 
