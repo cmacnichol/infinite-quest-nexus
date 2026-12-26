@@ -445,7 +445,8 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
   const asFactSubject = (person: CastCharacter): FactSubject => ({ characterId: person.id, pronouns: castFactPronouns(person.profile["identity.pronouns"]), names: factNames(person) });
   /**
    * outfit_v3: models often quote only "your oilskin" or "She takes off her coat" for a person. The sentence around such a quote, or the
-   * one that names who "she" is, is then added as evidence. Every identity rule below still has to accept it.
+   * one that names who "she" is, is then added as evidence. The same helps when the quoted sentence names the person only in a condition.
+   * Every identity rule below still has to accept it.
    */
   const withStatedIdentity = (written: CastPersistedCandidate, clothing: CastClothingChange | null): CastPersistedCandidate => {
     const youId = input.pointOfViewCharacterId, terms = [written.name, ...written.aliases].map(normalizeEntityTerm);
@@ -455,13 +456,14 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const stated = candidate.identityEvidence.filter((evidence) => paragraphs.get(evidence.paragraphId)?.includes(evidence.quote));
     if (!person) return candidate;
     const isYou = person.id === youId, names = factNames(person);
-    if (stated.length && (names.some((name) => contains(stated.map((evidence) => evidence.quote).join("\n"), name))
+    const isThere = stated.some((evidence) => namesActualPersonV2(paragraphs.get(evidence.paragraphId)!, evidence.quote, [candidate.name, ...candidate.aliases]));
+    if (isThere && (names.some((name) => contains(stated.map((evidence) => evidence.quote).join("\n"), name))
       || isYou && stated.some((evidence) => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote)))) return { ...candidate, identityEvidence: stated };
     const others = knownCharacters.filter((other) => other.id !== person.id).map(asFactSubject);
     const found = [...stated, ...clothing?.wears ?? [], ...clothing?.tookOff ?? [], ...candidate.observations].flatMap(({ paragraphId, quote }) => {
       const paragraph = paragraphs.get(paragraphId);
       if (!paragraph) return [];
-      const sentence = isYou ? sentenceOfQuote(paragraph, quote) : sentenceNamingPronoun(paragraph, quote, asFactSubject(person), others);
+      const around = sentenceOfQuote(paragraph, quote), sentence = isYou || around && names.some((name) => contains(around, name)) ? around : sentenceNamingPronoun(paragraph, quote, asFactSubject(person), others);
       return sentence && sentence.length <= 1000 && (!isYou || secondPersonNarration(paragraph, sentence)) ? [{ paragraphId, quote: sentence }] : [];
     });
     const identityEvidence = [...new Map([...found, ...stated].map((evidence) => [stableStringify(evidence), evidence])).values()].slice(0, 8);

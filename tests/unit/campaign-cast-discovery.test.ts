@@ -855,6 +855,16 @@ describe("outfit_v3", () => {
     const narration = "You button your oilskin.";
     expect(validate(narration, [person(you, narration, { wears: ["oilskin"] }, { name: "You", existingCharacterId: null })]).accepted[0]).toMatchObject({ name: "Aria Vale", existingCharacterId: you.id, observations: [{ value: "oilskin" }] });
   });
+  it("finds a better sentence when the quoted one names the person only next to a condition", () => {
+    const condition = "\"Let us see if it fits,\" you say, holding the coat open for Iven.", takes = "Iven takes off his grey cloak.", evidence = { identityEvidence: [{ paragraphId: "p1", quote: condition }] }, worn: [string, string][] = [[iven.id, "grey cloak, shirt"]];
+    for (const sentence of [takes, "Iven steps out of the grey cloak."]) {
+      const narration = `${condition}\n\n${sentence}`;
+      expect(validate(narration, [person(iven, narration, { tookOff: ["grey cloak"], quote: sentence }, evidence)], worn).accepted[0]).toMatchObject({ existingCharacterId: iven.id, observations: [{ value: "shirt" }] });
+    }
+    // Without such a sentence nobody is there.
+    const planned = `${condition}\n\nIf Iven comes, he takes off his grey cloak.`;
+    expect(validate(planned, [person(iven, planned, { tookOff: ["grey cloak"], quote: "If Iven comes, he takes off his grey cloak." }, evidence)], worn).accepted).toEqual([]);
+  });
   it("loses only the fact that is copied wrongly, and not the person", () => {
     const narration = "You button your oilskin in the small room.", fact = { field: "state.location", value: "small room", mode: "fact", speakerCharacterId: null, paragraphId: "p1" };
     const result = validate(narration, [person(you, narration, { wears: ["oilskin"] }, { observations: [{ ...fact, quote: "You buttoned your oilskin in the small room." }] })]);
