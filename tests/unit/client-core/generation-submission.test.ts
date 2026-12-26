@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GenerationEnqueueResponse, GenerationRetryLatestRequest } from "../../../packages/contracts/src/index.js";
 import type { GenerationSubmissionInput, StoredGenerationSubmission } from "../../../packages/client-core/src/generation/types.js";
+import { NexusApiError } from "../../../packages/client-core/src/errors.js";
 import { createGenerationSubmissionCoordinator } from "../../../packages/client-core/src/generation/submission.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
@@ -156,7 +157,7 @@ describe("generation submission coordinator", () => {
 
   it("uses one injected clock for the exact fifteen-minute expiry boundary", () => {
     let now = 1_000;
-    let record: StoredGenerationSubmission | null = { ...input(), createdAt: 0 };
+    let record: StoredGenerationSubmission | null = { ...input(), createdAt: 0, jobId };
     const coordinator = createGenerationSubmissionCoordinator({
       api: { enqueue: async () => response(), enqueueReplacement: async () => response() },
       clock: { now: () => now },
@@ -172,26 +173,63 @@ describe("generation submission coordinator", () => {
     now = 900_000;
     expect(coordinator.load(campaignId)).toBeNull();
     expect(record).toBeNull();
+    // An unconfirmed turn is never sent by itself, so its key may wait as long as the player does.
+    record = { ...input(), createdAt: 0 };
+    expect(coordinator.load(campaignId)).toEqual(record);
   });
 
-  it("replays the original idempotency key without minting a replacement key", async () => {
-    const replayedRequests: string[] = [];
+  it("keeps the key of an unconfirmed turn for the same place in the story, and nothing after a refusal", async () => {
+    let record: StoredGenerationSubmission | null = null;
+    const sent: string[] = [];
+    const answers: Array<Error | GenerationEnqueueResponse> = [];
+    const answer = async (_campaignId: string, request: { idempotencyKey: string }) => {
+      sent.push(request.idempotencyKey);
+      const next = answers.shift()!;
+      if (next instanceof Error) throw next;
+      return next;
+    };
     const coordinator = createGenerationSubmissionCoordinator({
-      api: {
-        async enqueue(_campaignId, request) {
-          replayedRequests.push(request.idempotencyKey);
-          return response({ duplicate: true });
-        },
-        async enqueueReplacement() {
-          throw new Error("unexpected replacement enqueue");
-        }
-      },
-      clock: { now: () => 1_000 },
-      store: { load: () => null, save: () => undefined, clear: () => undefined }
+      api: { enqueue: answer, enqueueReplacement: answer },
+      clock: { now: () => 1_000_000_000 },
+      store: { load: () => record, save: (_campaignId, value) => { record = value; }, clear: () => { record = null; } }
     });
+    const append = (key: string, expectedTurnNumber = 1) => ({ ...input(), expectedTurnNumber, request: { ...input().request, idempotencyKey: key } });
+    const replace = (key: string, target?: string) => ({ operationKind: "replace_latest" as const, request: { ...replacementRequest(), idempotencyKey: key }, ...(target ? { replacementTurnId: target } : {}) });
+    const attempt = async (submission: GenerationSubmissionInput, ...next: Array<Error | GenerationEnqueueResponse>) => {
+      answers.push(...next);
+      return coordinator.submit(campaignId, submission).then((value) => value.id, () => "failed");
+    };
+    const lost = new TypeError("fetch failed"), refused = (statusCode: number) => new NexusApiError("Refused.", { statusCode });
 
-    await coordinator.replay(campaignId, { ...input(), createdAt: 1 });
-    expect(replayedRequests).toEqual(["submission-key"]);
+    await attempt(append("a1"), lost);
+    await attempt(append("a2"), refused(500));
+    await attempt(append("a3"), refused(408));
+    expect(sent).toEqual(["a1", "a1", "a1"]);
+    // The story has gone on, so this is another turn.
+    await attempt(append("a4", 2), lost);
+    await attempt(append("a5", 2), refused(409));
+    expect(record).toBeNull();
+    await attempt(append("a6", 2), response({ operationKind: "append", replacementTurnId: null } as Partial<GenerationEnqueueResponse>));
+    expect(record).toMatchObject({ jobId });
+    // A confirmed turn is over for this purpose, whatever becomes of it.
+    await attempt(append("a7", 2), lost);
+    expect(sent.slice(3)).toEqual(["a4", "a4", "a6", "a7"]);
+
+    sent.length = 0;
+    const other = "44444444-4444-4444-8444-444444444444";
+    await attempt(replace("r1", replacementTurnId), lost);
+    await attempt(replace("r2", replacementTurnId), lost);
+    // The rewrite did arrive and its result is replaced now. The turn number is still the same.
+    await attempt(replace("r3", other), lost);
+    await attempt(replace("r4"), lost);
+    expect(sent).toEqual(["r1", "r1", "r3", "r4"]);
+
+    sent.length = 0;
+    record = null;
+    await attempt(append("b1"), lost);
+    // The first one did begin, and was cancelled in another window.
+    await attempt(append("b2"), response({ status: "cancelled", duplicate: true } as Partial<GenerationEnqueueResponse>), response());
+    expect(sent).toEqual(["b1", "b1", "b2"]);
   });
 
   it("preserves saved failed or completed job ids for later workflow recovery", () => {

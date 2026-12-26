@@ -10,7 +10,7 @@ import type {
 } from "../../packages/application/src/index.js";
 import type { GenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
-import { createApiGenerationApplication, createCacheMarkerModelResolver } from "../../services/runtime/src/generation-api-composition.js";
+import { createApiGenerationApplication, createQueuedModelListingReader } from "../../services/runtime/src/generation-api-composition.js";
 import {
   createWorkerGenerationApplication,
   type WorkerGenerationCompositionFactories
@@ -65,19 +65,20 @@ describe("createApiGenerationApplication", () => {
   });
 });
 
-describe("createCacheMarkerModelResolver", () => {
+describe("createQueuedModelListingReader", () => {
   const profileId = "10000000-0000-4000-8000-000000000001";
   const scope = { ownerUserId: "owner", campaignId: "campaign", requestedProviderProfileId: profileId, requestedModel: "" };
-  function resolver(providerType: string, models: readonly Record<string, unknown>[] | Error, model = "vendor/explicit") {
+  function resolver(providerType: string, models: readonly Record<string, unknown>[] | Error, model = "vendor/explicit", configuration = {}) {
     const query = vi.fn(async (sql: string) => sql.includes("FROM campaigns")
       ? { rows: [{ textProviderProfileId: profileId }] }
       : { rows: [{ id: profileId }] });
     const listModels = vi.fn(async () => { if (models instanceof Error) throw models; return { models }; });
     const providers = {
-      execution: { text: vi.fn(async () => ({ id: profileId, providerType, model })) },
+      execution: { text: vi.fn(async () => ({ id: profileId, providerType, model, configuration })) },
       responseFormatInventory: { listModels }
-    } as unknown as Parameters<typeof createCacheMarkerModelResolver>[1];
-    return { resolve: createCacheMarkerModelResolver({ query } as unknown as DatabasePool, providers), listModels };
+    } as unknown as Parameters<typeof createQueuedModelListingReader>[1];
+    const read = createQueuedModelListingReader({ query } as unknown as DatabasePool, providers);
+    return { read, resolve: async (...input: Parameters<typeof read>) => (await read(...input)).cacheMarkerModel, listModels, profile: providers.execution.text };
   }
 
   it("freezes the selected OpenRouter model when its listing has a cache-write price", async () => {
@@ -94,6 +95,20 @@ describe("createCacheMarkerModelResolver", () => {
     expect(await anthropic.resolve(scope)).toBeNull();
     expect(anthropic.listModels).not.toHaveBeenCalled();
     expect(await resolver("openrouter", new Error("unavailable")).resolve(scope)).toBeNull();
+  });
+
+  it("also says what the model advertises when its profile requires a schema, with one read of each", async () => {
+    const advertisement = { supportedParameters: ["response_format"], discoveredAt: "2026-12-26T00:00:00.000Z" };
+    const models = [{ id: "vendor/explicit", promptCacheWritePriced: true, responseFormatAdvertisement: advertisement }];
+    const required = resolver("openrouter", models, undefined, { textResponseFormatPolicy: "required" });
+    expect(await required.read(scope)).toEqual({ cacheMarkerModel: "vendor/explicit", modelAdvertisement: { providerProfileId: profileId, model: "vendor/explicit", advertisement } });
+    expect(required.listModels).toHaveBeenCalledOnce();
+    expect(required.profile).toHaveBeenCalledOnce();
+    const unlisted = resolver("lmstudio", [], undefined, { textResponseFormatPolicy: "required" });
+    expect(await unlisted.read(scope)).toEqual({ cacheMarkerModel: null, modelAdvertisement: { providerProfileId: profileId, model: "vendor/explicit", advertisement: null } });
+    const legacy = resolver("lmstudio", models, undefined, { textResponseFormatPolicy: "legacy" });
+    expect(await legacy.read(scope)).toEqual({ cacheMarkerModel: null, modelAdvertisement: null });
+    expect(legacy.listModels).not.toHaveBeenCalled();
   });
 });
 

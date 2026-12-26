@@ -700,7 +700,7 @@ describe("Story Player page shell", () => {
 
   it("allows Begin Story through an enabled default text provider and keeps Story Direction opening mode", async () => {
     const page = fixture();
-    const submit = vi.fn().mockResolvedValue({
+    const submit = vi.fn().mockRejectedValueOnce(new NexusApiError("Select a provider.", { statusCode: 409, details: { code: "no_text_provider" } })).mockResolvedValue({
       campaignId, jobId: "55555555-5555-4555-8555-555555555555", operationKind: "append", replacementTurnId: null,
       async *watch() {}, async *retryGeneration() {}, cancelGeneration: vi.fn(), discardGeneration: vi.fn(), fetchResult: vi.fn()
     });
@@ -724,6 +724,14 @@ describe("Story Player page shell", () => {
     expect(page.document.querySelector("[data-story-setup]")).toBeNull();
     begin?.click();
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    // A refusal is explained right below the button, which stays ready.
+    await vi.waitFor(() => expect(page.document.querySelector("[data-start-failure] [role=alert]")?.textContent).toContain("This campaign has no text provider."));
+    expect(page.document.querySelector(".story-opening + div > [data-start-failure]")).not.toBeNull();
+    expect(page.document.querySelector("[data-action='begin-story']")).toBe(begin);
+    begin?.click();
+    expect(page.document.querySelector("[data-start-failure]")).toBeNull();
+    expect(page.document.querySelector("[data-action='begin-story']")).toBe(begin);
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
     expect(submit).toHaveBeenCalledWith(campaignId, expect.objectContaining({ request: expect.objectContaining({ requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "opening_action" }) }));
     mounted.dispose();
   });
@@ -937,8 +945,12 @@ describe("Story Player page shell", () => {
     const reader = page.document.querySelector("[data-story-reader]");
     expect(reader?.textContent).toContain("The tested story continues.");
     expect(reader?.textContent).not.toMatch(/Resolve Check|mechanics|difficulty/i);
-    expect(page.document.querySelector('[data-story-recovery]')?.textContent).toContain("Try again");
-    expect(page.document.querySelector('[data-story-recovery]')?.textContent).toContain("Review the campaign context settings");
+    const recovery = page.document.querySelector("[data-story-recovery]")!;
+    expect(recovery.textContent).toContain("Raise Story context in the campaign settings, discard this attempt, then start the turn again.");
+    expect(recovery.querySelector("[data-failure-setting]")?.getAttribute("href"))
+      .toBe(`/app/campaigns/${campaignId}/story?returnTo=${encodeURIComponent(`/app/story/${campaignId}`)}`);
+    // The attempt keeps the old setting, so the same one cannot succeed.
+    expect(recovery.querySelector("[data-action='retry-generation']")).toBeNull();
     // The next turn can be written while the failed one waits for a decision, but not sent.
     expect(storyControl(page.document, "draft").disabled).toBe(false);
     expect(storyControl(page.document, "length").disabled).toBe(false);
@@ -1002,11 +1014,16 @@ describe("Story Player page shell", () => {
     await settle();
     const recovery = page.document.querySelector("[data-story-recovery]")!;
     expect(recovery.textContent).toContain(message);
-    expect(recovery.textContent!.indexOf(message)).toBeLessThan(recovery.textContent!.indexOf("Some optional story evidence"));
-    if (retryAt) expect(recovery.textContent).toContain(Date.parse(retryAt) > now
-      ? `Provider suggested retry time: ${new Date(retryAt).toLocaleString()}.`
-      : "The suggested wait has elapsed; you can retry.");
-    else expect(recovery.textContent).not.toContain("Provider suggested retry time:");
+    const details = recovery.querySelector("details")!;
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain(message);
+    // Something that was only left out did not stop the turn.
+    expect(details.textContent).toContain("Some optional story evidence was omitted");
+    details.remove();
+    expect(recovery.textContent).toContain("The text provider has received too many requests.");
+    expect(recovery.textContent).toContain(!retryAt ? "Wait a minute, then try again."
+      : Date.parse(retryAt) > now ? `Wait until ${new Date(retryAt).toLocaleString()}, then try again.` : "The suggested wait is over. Try again.");
+    expect(recovery.textContent).not.toMatch(/evidence|limiter|settings/u);
     for (const action of ["retry-generation", "discard-generation"]) {
       expect(recovery.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.disabled).toBe(false);
     }
@@ -1039,7 +1056,7 @@ describe("Story Player page shell", () => {
     session.apply({ type: "status", snapshot: { ...failure, failureDiagnostic: { ...failure.failureDiagnostic,
       providerFailure: { version: 9, retryAt: "<script>PRIVATE_HTML_CANARY</script>" } } } as never });
     session.apply({ type: "settled", outcome: "failed", error: new Error("Generation could not be completed.") });
-    expect(page.document.querySelector("[data-story-recovery]")?.textContent).toContain("The provider rate limit was reached. Wait before retrying.");
+    expect(page.document.querySelector("[data-story-recovery]")?.textContent).toContain("The text provider has received too many requests.");
     expect(page.root.textContent).not.toContain("PRIVATE_HTML_CANARY");
     expect(page.root.querySelector("script")).toBeNull();
     mounted.dispose();
@@ -1055,7 +1072,7 @@ describe("Story Player page shell", () => {
     } });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, composition({ syncStatus: vi.fn().mockResolvedValue(loaded) }));
     await settle();
-    expect(page.document.querySelector("[data-story-recovery]")?.textContent).toContain("The provider rate limit was reached. Wait before retrying.");
+    expect(page.document.querySelector("[data-story-recovery]")?.textContent).toContain("The text provider has received too many requests.");
     mounted.dispose();
   });
 

@@ -253,11 +253,17 @@ describe("generation response-contract production preflight collaborators", () =
     expect(eligibility).toHaveBeenCalledTimes(mode === "json_schema" ? 1 : 0);
   });
 
+  /** Every version 1 schema has a record, as `eligibility` reports it. */
+  const verified = {
+    registryDigest, now: () => "2026-12-20T00:00:00.000Z",
+    eligibility: vi.fn((input: { streaming: boolean }) => ({ status: "verified", reason: "verified", verification: { streaming: input.streaming } }))
+  };
+
   it("asks for version 2 when a schema is required on a server that gets no version 1 schema", async () => {
     const queue = (compatibleServer?: string) => createQueuedResponsePolicyResolver({
       loadQueuedTextProfile: vi.fn(async () => ({ ...profile, providerType: "openai_compatible",
         configuration: { textResponseFormatPolicy: "required", ...(compatibleServer ? { compatibleServer } : {}) } })),
-      responseFormatCapabilities: { registryDigest }
+      responseFormatCapabilities: verified
     } as never)({} as never, {
       ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
       operationKind: "append", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null
@@ -328,16 +334,17 @@ describe("generation response-contract production preflight collaborators", () =
     }
   });
 
-  it("captures a required policy when the queued profile carries the new-work default", async () => {
+  it("captures a required policy when every schema of the turn has a record", async () => {
     const apiProviders = {
       loadQueuedTextProfile: vi.fn(async () => ({ ...profile, configuration: { textResponseFormatPolicy: "required" } })),
-      responseFormatCapabilities: { registryDigest }
+      responseFormatCapabilities: verified
     } as never;
     const queued = await createQueuedResponsePolicyResolver(apiProviders)({} as never, {
       ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
       operationKind: "append", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null
     } as never);
     expect(readQueuedResponsePolicy(queued)?.policy).toBe("required");
+    expect(verified.eligibility.mock.lastCall?.[0]).toMatchObject({ operation: "story", streaming: false, model: profile.model });
   });
 
   it.each(["openai", "anthropic"] as const)("requires explicit Legacy JSON for %s without V2 admission", async (providerType) => {

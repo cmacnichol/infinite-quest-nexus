@@ -1,5 +1,9 @@
-import Fastify from "fastify";
-import { describe, expect, it, vi } from "vitest";
+import { once } from "node:events";
+import { connect, type AddressInfo } from "node:net";
+import { Readable } from "node:stream";
+import fastifyMultipart from "@fastify/multipart";
+import Fastify, { type FastifyInstance } from "fastify";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseClient, DatabasePool } from "../../packages/database/src/pool.js";
 import {
   registerSystemImportGate,
@@ -46,6 +50,19 @@ describe("System Import mutation gate", () => {
       "pg_advisory_unlock_shared",
     ]);
     expect(fixture.client.release).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the result and closes the connection when the lock cannot be returned", async () => {
+    const release = vi.fn();
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("pg_advisory_unlock_shared")) throw new Error("connection lost");
+      return { rows: [{ acquired: true }] };
+    });
+    const pool = { connect: async () => ({ query, release }) } as unknown as DatabasePool;
+
+    await expect(withSystemMutationPermit(pool, async () => "saved")).resolves.toBe("saved");
+
+    expect(release.mock.calls).toEqual([[true]]);
   });
 
   it("returns a stable unavailable error while the exclusive import owns the gate", async () => {
@@ -101,6 +118,102 @@ describe("System Import mutation gate", () => {
     expect(read.statusCode).toBe(200);
     expect(enqueue.statusCode).toBe(200);
     await app.close();
+  });
+
+  describe("when requests end", () => {
+    let releaseWork: () => void;
+    let app: FastifyInstance;
+    let fixture: ReturnType<typeof gatePool>;
+    let entered: Promise<void>;
+    const locks = () => fixture.queries.map((sql) => sql.match(/pg_[a-z_]+/u)?.[0]);
+    const HELD = ["pg_try_advisory_lock_shared"];
+    const RETURNED = ["pg_try_advisory_lock_shared", "pg_advisory_unlock_shared"];
+
+    async function send(path: string, headers: string, body: string) {
+      const socket = connect((app.server.address() as AddressInfo).port, "127.0.0.1");
+      socket.on("error", () => undefined);
+      await once(socket, "connect");
+      socket.write(`POST ${path} HTTP/1.1\r\nHost: localhost\r\n${headers}\r\n${body}`);
+      return socket;
+    }
+
+    beforeEach(async () => {
+      fixture = gatePool(true);
+      app = Fastify();
+      await app.register(fastifyMultipart);
+      registerSystemImportGate(app, { pool: fixture.pool, enabled: true });
+      const work = new Promise<void>((resolve) => { releaseWork = resolve; });
+      let enter: () => void;
+      entered = new Promise((resolve) => { enter = resolve; });
+      app.post("/work", async () => { enter(); await work; return { done: true }; });
+      app.post("/upload", async (request) => {
+        enter();
+        for await (const part of request.parts()) if (part.type === "file") await part.toBuffer();
+        return { done: true };
+      });
+      app.post("/stream", async (_request, reply) => {
+        enter();
+        return reply.send(Readable.from((async function* () { yield "first"; await work; yield "last"; })()));
+      });
+      app.post("/fail", async () => { throw new Error("failed"); });
+      await app.listen({ host: "127.0.0.1", port: 0 });
+    });
+
+    afterEach(async () => {
+      releaseWork();
+      await app.close();
+    });
+
+    it.each(["/work", "/stream", "/fail"])("returns the permit of a finished request once (%s)", async (url) => {
+      releaseWork();
+      await app.inject({ method: "POST", url });
+
+      await vi.waitFor(() => expect(locks()).toEqual(RETURNED));
+      expect(fixture.client.release).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the permit while the work of an abandoned request continues", async () => {
+      const socket = await send("/work", "Content-Length: 0\r\n", "");
+      await entered;
+      socket.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(locks()).toEqual(HELD);
+
+      releaseWork();
+      await vi.waitFor(() => expect(locks()).toEqual(RETURNED));
+      expect(fixture.client.release).toHaveBeenCalledOnce();
+    });
+
+    it("returns the permit when the client leaves a streamed answer", async () => {
+      const socket = await send("/stream", "Content-Length: 0\r\n", "");
+      await once(socket, "data");
+      expect(locks()).toEqual(HELD);
+
+      socket.destroy();
+      await vi.waitFor(() => expect(locks()).toEqual(RETURNED));
+      expect(fixture.client.release).toHaveBeenCalledOnce();
+    });
+
+    it("returns the permit when the client leaves an upload", async () => {
+      const socket = await send("/upload", "Content-Type: multipart/form-data; boundary=x\r\nContent-Length: 9999\r\n",
+        "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\npart");
+      await entered;
+      expect(locks()).toEqual(HELD);
+
+      socket.destroy();
+      await vi.waitFor(() => expect(locks()).toEqual(RETURNED));
+      expect(fixture.client.release).toHaveBeenCalledOnce();
+    });
+
+    it("takes no permit for a request that never arrives completely", async () => {
+      const received = once(app.server, "request");
+      const socket = await send("/work", "Content-Type: application/json\r\nContent-Length: 9999\r\n", "{");
+      await received;
+      socket.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(fixture.pool.connect).not.toHaveBeenCalled();
+    });
   });
 
   it("does not install database gate work while the capability is disabled", async () => {

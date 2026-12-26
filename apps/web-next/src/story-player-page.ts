@@ -1,6 +1,6 @@
 import { browserDeviceStorage, createCampaignCastApi, type CampaignCastApi, type ReaderPosition } from "@infinite-quest/client-web";
-import { campaignHidesGameData, NexusApiError, toggleChoiceDraftSelection, turnInputModeForControlStyle, type CampaignProjection } from "@infinite-quest/client-core";
-import { schemaAdmissionMessage, type CampaignSummary, type UserProfile } from "@infinite-quest/contracts";
+import { campaignHidesGameData, generationStartFailurePresentation, toggleChoiceDraftSelection, turnInputModeForControlStyle, type CampaignProjection } from "@infinite-quest/client-core";
+import type { CampaignSummary, UserProfile } from "@infinite-quest/contracts";
 import { mountAppShell } from "./app-shell-lifecycle";
 import { createCampaignCharacters } from "./campaign-characters";
 import { campaignEditorPath } from "./campaign-editor-model";
@@ -9,7 +9,7 @@ import { leaveFor } from "./navigation/leave";
 import { createStoryResumeStore, type StoryResumeStore } from "./navigation/story-resume";
 import type { DisplayPreferencesStore } from "./preferences/display-preferences";
 import { createStoryPlayerComposition, type StoryPlayerComposition } from "./story-player-composition";
-import { createStoryGenerationController } from "./story-player-generation";
+import { createStoryGenerationController, type StoryGenerationStep } from "./story-player-generation";
 import { createStoryHistoryController } from "./story-player-history";
 import { createStoryIllustrationController } from "./story-player-illustrations";
 import { createStoryUiModel } from "./story-player-model";
@@ -27,6 +27,7 @@ import { mountStateDialog } from "./story/dialogs/state-dialog";
 import { sayInOpenDialog } from "./story/dialogs/tool-dialog";
 import { exportBrowser, printSnapshot } from "./story/exports";
 import { createFailedPromptKeeper, isUnrecoverableAppendFailure } from "./story/failed-prompt";
+import type { StartFailure } from "./story/failure-parts";
 import type { OpeningState } from "./story/reader/opening";
 import { mountStoryReader, type ReaderNotice } from "./story/reader/reader";
 import type { PictureAction } from "./story/reader/scene-pictures";
@@ -48,6 +49,13 @@ const CAMPAIGN_MENU_TRIGGER = ".app-shell-campaign-menu wa-dropdown > wa-button"
 const CHARACTERS_BUTTON = '[data-shell-command="open-characters"]';
 /** The pictures decide where the text stands, so the page waits for them a moment before it shows the story. */
 const PICTURES_WAIT_MS = 400;
+const STEP_FAILED: Readonly<Record<Exclude<StoryGenerationStep, "start">, string>> = {
+  follow: "The page lost its connection to this turn. Reload the page to see where it stands.",
+  cancel: "The turn could not be cancelled. Try again.",
+  review: "Your decision could not be saved. The turn is unchanged.",
+  retry: "The attempt could not be started again. Try again.",
+  discard: "The attempt could not be discarded. Try again."
+};
 
 const storyPlayerMarkup = `
   <main id="main-content" data-page="story-player" aria-busy="true">
@@ -117,6 +125,9 @@ export function mountStoryPlayerPage(
   /** What was last sent to write a turn again. It is offered once more when that did not work out. */
   let retried: Readonly<{ turnId: string; action: string }> | null = null;
   let notice: ReaderNotice | null = null;
+  /** Why the last text was not sent. It is shown where it was sent from: the composer, the opening or the retry dialog. */
+  let startFailure: StartFailure | null = null;
+  let sendsFromDialog = false;
   let resumePosition: ReaderPosition | null = null;
   let reviewDecisionInFlight = false;
   let reviewDecisionError: string | null = null;
@@ -267,10 +278,11 @@ export function mountStoryPlayerPage(
       if (turn) illustrations.accept(turn);
       void pointOfView.accepted();
     },
-    onError(error) {
+    onError(error, step) {
       if (disposed) return;
-      const guidance = error instanceof NexusApiError && error.statusCode === 409 ? schemaAdmissionMessage(error.details) : null;
-      ui.setMessage(guidance ?? "Story generation could not be completed. Your accepted turns are unchanged.");
+      const campaignId = projection.campaign?.id;
+      if (step !== "start") ui.setMessage(STEP_FAILED[step]);
+      else if (campaignId) startFailure = { ...generationStartFailurePresentation(error), campaignId };
       void pointOfView.refresh();
     }
   });
@@ -381,6 +393,7 @@ export function mountStoryPlayerPage(
     reader.update({
       bar: readable ? { title: campaign.title, turnNumber: currentTurnNumber(), latestTurnNumber: lastTurnNumber(), openingTurnNumber: state.openingTurnNumber, readingPanelOpen: readingPanel.isOpen() } : null,
       opening: openingState(),
+      openingFailure: opened && latest === 0 && drawn === null ? startFailure : null,
       scenes: shown.map((turn) => ({
         turn, latest: turn.turnNumber === latest, titled: state.continuousReading, locked: drawn !== null,
         rewriting: turn.turnNumber === latest && isRewriting(drawn), illustrations: pictures,
@@ -419,7 +432,8 @@ export function mountStoryPlayerPage(
       conflict: drafts.conflict(),
       canContinue: mayContinue,
       canRetry: mayContinue && latestOf(projection) !== null,
-      status: state.message
+      status: state.message,
+      failure: sendsFromDialog || drawn !== null ? null : startFailure
     });
 
     const missing = campaign === null;
@@ -582,7 +596,7 @@ export function mountStoryPlayerPage(
   const submit = async (work: () => Promise<boolean>): Promise<boolean> => {
     if (sending) return false;
     sending = true;
-    notice = resumePosition = null;
+    notice = resumePosition = startFailure = null;
     ui.setMessage(null);
     ui.setGenerationFollowing(true);
     render();
@@ -607,7 +621,7 @@ export function mountStoryPlayerPage(
       const accepted = await submit(() => generation.submitAppend({ ...submission, ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {}) }));
       if (disposed) return;
       if (accepted) { ui.setStoryLengthProfileOverride(null); await options.onSubmit?.(submission); }
-      else if (!ui.get().message) ui.setMessage("Story generation could not be started. Your accepted turns are unchanged.");
+      else if (!startFailure && !ui.get().message) ui.setMessage("Story generation could not be started. Your accepted turns are unchanged.");
     } catch {
       if (!disposed) ui.setMessage("Story generation could not be started. Your draft is preserved.");
     }
@@ -633,7 +647,7 @@ export function mountStoryPlayerPage(
     if (!turn || !canContinue()) return;
     openRetryDialog(dialogSlot, opener, {
       turnNumber: turn.turnNumber,
-      action: retried?.turnId === turn.id ? retried.action : turn.action,
+      action: retried?.turnId === turn.id ? retried.action : (selectedCampaign && failedPrompts.unsentRewrite(selectedCampaign.id, turn.id)) ?? turn.action,
       leader: pointOfView.latestLeader(),
       campaignLength: composerCampaign()?.storyLengthProfile ?? "standard",
       submit: async (action, length) => {
@@ -644,8 +658,13 @@ export function mountStoryPlayerPage(
         const style = composerCampaign()?.turnControlStyle;
         const source = turn.inputModeSource === "auto" || turn.inputModeSource === "fallback" ? "explicit" : turn.inputModeSource;
         const submission = prepareTurnSubmission(action, !style || style === "flexible_action" ? inputModeOf(turn) : turnInputModeForControlStyle(style), length, source);
-        const accepted = await submit(() => tools.retryLatest(turn.id, submission));
-        if (!accepted) return false;
+        sendsFromDialog = true;
+        const accepted = await submit(() => tools.retryLatest(turn.id, submission)).finally(() => { sendsFromDialog = false; });
+        if (!accepted) {
+          const failure = startFailure;
+          startFailure = null;
+          return failure ?? false;
+        }
         pointOfView.followLatestTurn();
         await options.onSubmit?.(submission);
         return true;

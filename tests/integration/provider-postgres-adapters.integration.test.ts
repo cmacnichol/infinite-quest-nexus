@@ -652,7 +652,7 @@ integration("provider PostgreSQL adapters", () => {
     expect(await direct("auxiliary")).toEqual({ status: "unconfigured", requestedRole: "auxiliary", resolvedRole: null });
 
     const first = await create("First", "auxiliary", { configuration: toSafeProviderConfiguration({ textExecutionOverrides: { parameters: { temperature: 0.2 } } }) });
-    expect(first).toMatchObject({ providerRole: "auxiliary", textSelection: { kind: "model", modelId: "auxiliary-model" }, configuration: { textResponseFormatPolicy: "required" } });
+    expect(first).toMatchObject({ providerRole: "auxiliary", textSelection: { kind: "model", modelId: "auxiliary-model" }, configuration: { textResponseFormatPolicy: "legacy" } });
     // A sole enabled profile counts as the default.
     expect(await direct("auxiliary")).toMatchObject({ status: "resolved", resolvedRole: "auxiliary", providerProfileId: first.id, model: "auxiliary-model" });
     const second = await create("Second", "auxiliary");
@@ -921,7 +921,7 @@ integration("provider PostgreSQL adapters", () => {
     });
   });
 
-  it("persists native text selections with compatibility IDs and required defaults", async () => {
+  it("persists native text selections with compatibility IDs, and keeps the response format until a preset is chosen or left", async () => {
     const scoped = await fixture("native-preset-selection");
     const preset = await inTransaction((client) => createPostgresProviderRepositories(client).profiles.createProfile({
       ...profileCommand(scoped.ownerUserId, `Preset ${crypto.randomUUID()}`),
@@ -960,9 +960,10 @@ integration("provider PostgreSQL adapters", () => {
     });
     expect(legacy.configuration).toMatchObject({ textResponseFormatPolicy: "legacy" });
 
-    for (const [policy, changes] of [
-      ["legacy", { defaultModel: "openai/gpt-4o" }],
-      ["auto", { textSelection: { kind: "openrouter_preset" as const, slug: "nexus-nsfw" } }]
+    const anotherModel = { defaultModel: "openai/gpt-4o" };
+    for (const [policy, changes, expected] of [
+      ["legacy", anotherModel, "legacy"], ["auto", anotherModel, "auto"], ["required", anotherModel, "required"],
+      ["auto", { textSelection: { kind: "openrouter_preset" as const, slug: "nexus-nsfw" } }, "required"]
     ] as const) {
       const updated = await inTransaction(async (client) => {
         const profiles = createPostgresProviderRepositories(client).profiles;
@@ -973,8 +974,13 @@ integration("provider PostgreSQL adapters", () => {
         });
         return profiles.updateProfile({ ownerUserId: scoped.ownerUserId, providerProfileId: profile.id, changes });
       });
-      expect(updated.configuration).toMatchObject({ textResponseFormatPolicy: "required" });
+      expect(updated.configuration).toMatchObject({ textResponseFormatPolicy: expected });
     }
+
+    const leftPreset = await inTransaction((client) => createPostgresProviderRepositories(client).profiles.updateProfile({
+      ownerUserId: scoped.ownerUserId, providerProfileId: preset.id, changes: anotherModel
+    }));
+    expect(leftPreset).toMatchObject({ textSelection: { kind: "model", modelId: "openai/gpt-4o" }, configuration: { textResponseFormatPolicy: "legacy" } });
 
     const explicitAuto = await inTransaction(async (client) => {
       const profiles = createPostgresProviderRepositories(client).profiles;
@@ -1000,9 +1006,9 @@ integration("provider PostgreSQL adapters", () => {
       });
     });
     expect(historical).toMatchObject({
-      defaultModel: "openai/gpt-4o", textSelection: { kind: "model", modelId: "openai/gpt-4o" },
-      configuration: { textResponseFormatPolicy: "required" }
+      defaultModel: "openai/gpt-4o", textSelection: { kind: "model", modelId: "openai/gpt-4o" }
     });
+    expect(historical.configuration).not.toHaveProperty("textResponseFormatPolicy");
   });
 
   it("persists, preserves, clears, and selection-scopes explicit text execution overrides", async () => {

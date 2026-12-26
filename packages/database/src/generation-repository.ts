@@ -13,7 +13,8 @@ import type {
   TurnFollowUpsVersion
 } from "../../contracts/src/index.js";
 import { readQueuedResponsePolicyVersioned, readResponseContractInvocationAuditVersioned, type QueuedResponsePolicyVersioned } from "../../contracts/src/generation-response-contract.js";
-import { providerFailureEvidenceSchema } from "../../contracts/src/provider-failure.js";
+import { isClearRefusal, providerFailureEvidenceSchema } from "../../contracts/src/provider-failure.js";
+import { preparedStoryRouteBasis, type GenerationOrchestrationState } from "./generation-execution-repository.js";
 import type { AuxiliaryTextExecutionSnapshot } from "../../contracts/src/auxiliary-text-execution.js";
 import { continuityReviewExecutionSnapshotHash, continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
 import {
@@ -47,7 +48,7 @@ import { PointOfViewError, readPointOfViewMerges, resolveJobPointOfView } from "
 import { isPointOfViewStoryProtocol } from "../../contracts/src/story-prompt.js";
 import { STORY_RETRIEVAL_OPTIONS, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, castContextVersionForProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { continuityReviewTechnicalDiagnosticProjection, generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
-import { generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
+import { generationFailureDiagnosticSchema, generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
 import { generationResponseFormatProjection } from "./generation-response-format-projection.js";
 import { projectGenerationResponseFormat } from "../../contracts/src/generation-response-format-projection.js";
 import { textExecutionRouteBasisSchema, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
@@ -167,6 +168,8 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     /** Remote metadata was resolved before this transaction and passed through
      * the matching revision fence below. */
     preparedTextExecution?: PreparedQueuedTextExecution;
+    /** What the model list said when native preflight did not run. */
+    modelAdvertisement?: QueuedModelAdvertisement;
   }>) => Promise<QueuedResponsePolicyVersioned | undefined>;
   /** Remote-capable preflight. It is deliberately called before beginning the enqueue transaction. */
   prepareQueuedTextExecution?: (scope: Readonly<{
@@ -176,15 +179,13 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     operationKind: OperationKind;
   }>) => Promise<PreparedQueuedTextExecution | undefined>;
   /**
-   * Remote-capable preflight, called before the enqueue transaction when native preflight did not run: the model whose
-   * listing has a cache-write price, frozen as `context_options.cacheMarkerModel` so every request of the job to that
-   * model carries the same cache marker. Null when the model caches automatically, when the listing is unavailable,
-   * for a missing campaign, or for a preset.
+   * Remote-capable preflight, called before the enqueue transaction when native preflight did not run: what the
+   * provider's model list says about the model of the new job. Without a list, or for a preset, both answers are null.
    */
-  resolveCacheMarkerModel?: (scope: Readonly<{
+  readQueuedModelListing?: (scope: Readonly<{
     ownerUserId: string; campaignId: string; requestedProviderProfileId: string | null; requestedModel: string;
     requestedTextSelection?: TextModelSelection;
-  }>) => Promise<string | null>;
+  }>) => Promise<QueuedModelListing>;
   /**
    * Remote-capable preflight, called before the enqueue transaction: the Auxiliary model that writes or repairs the choices of a
    * Storyteller turn. Undefined, and never an error, for a Game turn, without such a model, or when it cannot be used now.
@@ -210,6 +211,20 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     campaignId: string,
     turnIds: readonly string[],
   ) => Promise<ReadonlyMap<string, GenerationResult["reportedCost"]>>;
+}>;
+
+export type QueuedModelAdvertisement = Readonly<{
+  providerProfileId: string; model: string; advertisement: ModelParameterAdvertisement | null;
+}>;
+
+export type QueuedModelListing = Readonly<{
+  /**
+   * The model whose listing has a cache-write price, frozen as `context_options.cacheMarkerModel` so every request of
+   * the job to that model carries the same cache marker. Null when the model caches automatically.
+   */
+  cacheMarkerModel: string | null;
+  /** Null when the profile does not require a verified schema. */
+  modelAdvertisement: QueuedModelAdvertisement | null;
 }>;
 
 /** Private, queue-time remote evidence. It never projects to clients and is
@@ -538,6 +553,43 @@ function frozenTurnFollowUps(playMode: GenerationPolicySnapshot["playMode"], aux
   return playMode === "story_only" && auxiliary?.route === null && responsePolicy?.policy !== "required" ? { turnFollowUps: "turn-follow-ups-v1" } : {};
 }
 
+/** Whether the provider clearly refused the story request of the latest attempt. Anything unproven counts as unknown. */
+async function primaryWasRefused(
+  client: DatabaseClient,
+  scope: Readonly<{ ownerUserId: string; jobId: string }>,
+  job: Readonly<{ attempts?: number; orchestrationPrivate: Record<string, unknown> }>
+): Promise<boolean> {
+  const state = job.orchestrationPrivate as Partial<GenerationOrchestrationState>;
+  const primary = state.primaryReservation;
+  if (!primary || primary.attempt !== job.attempts || state.primaryResult
+    || typeof primary.requestBody !== "string" || primary.requestPayloadHash !== sha256(primary.requestBody)) return false;
+  if (!preparedStoryRouteBasis(state)) {
+    // Plain requests leave no physical attempt record. The worker saved this in the update that marked the job failed.
+    const failure = generationFailureDiagnosticSchema.safeParse(state.lastFailureDiagnostic);
+    return failure.success && failure.data.attemptNumber === job.attempts && failure.data.phase === "story_generation"
+      && isClearRefusal(failure.data.providerFailure);
+  }
+  if (!Array.isArray(state.responseContractInvocations)) return false;
+  for (const value of state.responseContractInvocations) {
+    let invocation;
+    try { invocation = readResponseContractInvocationAuditVersioned(value); } catch { continue; }
+    if (invocation.logicalAttemptId !== state.logicalAttempt?.id || invocation.operation !== "story_generation"
+      || invocation.status !== "completed" || invocation.requestPayloadHash !== primary.requestPayloadHash
+      || !invocation.response?.physicalAttemptId) continue;
+    const physical = await client.query<{ failure_diagnostic: unknown }>(
+      `SELECT failure_diagnostic FROM prepared_text_physical_attempts
+        WHERE id=$1 AND owner_user_id=$2 AND logical_kind='story'
+          AND logical_reservation->>'generationJobId'=$3 AND logical_reservation->>'invocationId'=$4
+          AND request_payload_hash=$5 AND request_body=$6 AND status='completed' AND outcome='failed'
+          AND response_started_at IS NULL AND emitted_output=false`,
+      [invocation.response.physicalAttemptId, scope.ownerUserId, scope.jobId, invocation.id,
+        primary.requestPayloadHash, primary.requestBody]
+    );
+    if (isClearRefusal(providerFailureEvidenceSchema.safeParse(physical.rows[0]?.failure_diagnostic).data)) return true;
+  }
+  return false;
+}
+
 export function createPostgresGenerationCommandRepository(
   pool: DatabasePool,
   dependencies: PostgresGenerationCommandRepositoryDependencies,
@@ -590,10 +642,11 @@ export function createPostgresGenerationCommandRepository(
           requestedProviderProfileId: request.providerProfileId || null, requestedModel,
           ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}), operationKind: "append" })
         : undefined;
-      // Native preflight already read the listing; otherwise the resolver reads it, still before the transaction.
-      const cacheMarkerModel = preparedTextExecution ? preparedTextExecution.cacheMarkerModel ?? null : await dependencies.resolveCacheMarkerModel?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
+      // Native preflight already read the listing; otherwise it is read here, still before the transaction.
+      const listing = preparedTextExecution ? null : await dependencies.readQueuedModelListing?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
         requestedProviderProfileId: request.providerProfileId || null, requestedModel,
-        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) }) ?? null;
+        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) });
+      const cacheMarkerModel = (preparedTextExecution ?? listing)?.cacheMarkerModel ?? null;
       const auxiliaryTextExecution = await dependencies.prepareAuxiliaryTextExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
       const legacyPreparedBasis = legacyPreparedValue === undefined
         ? undefined
@@ -656,7 +709,8 @@ export function createPostgresGenerationCommandRepository(
           ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel,
           ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }),
           operationKind: "append", generationPolicy, storyMemoryPolicy,
-          ...(preparedTextExecution ? { preparedTextExecution } : {})
+          ...(preparedTextExecution ? { preparedTextExecution } : {}),
+          ...(listing?.modelAdvertisement ? { modelAdvertisement: listing.modelAdvertisement } : {})
         })), providerProfileId, requestedModel);
         const storyLengthProfile = request.storyLengthProfileOverride
           ?? storyLengthProfileFromUnknown(campaign.story_length_profile);
@@ -752,10 +806,11 @@ export function createPostgresGenerationCommandRepository(
           requestedProviderProfileId: request.providerProfileId || null, requestedModel,
           ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}), operationKind: "replace_latest" })
         : undefined;
-      // Native preflight already read the listing; otherwise the resolver reads it, still before the transaction.
-      const cacheMarkerModel = preparedTextExecution ? preparedTextExecution.cacheMarkerModel ?? null : await dependencies.resolveCacheMarkerModel?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
+      // Native preflight already read the listing; otherwise it is read here, still before the transaction.
+      const listing = preparedTextExecution ? null : await dependencies.readQueuedModelListing?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
         requestedProviderProfileId: request.providerProfileId || null, requestedModel,
-        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) }) ?? null;
+        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) });
+      const cacheMarkerModel = (preparedTextExecution ?? listing)?.cacheMarkerModel ?? null;
       const auxiliaryTextExecution = await dependencies.prepareAuxiliaryTextExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
       const legacyPreparedBasis = legacyPreparedValue === undefined
         ? undefined
@@ -846,7 +901,8 @@ export function createPostgresGenerationCommandRepository(
           ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel,
           ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }),
           operationKind: "replace_latest", generationPolicy, storyMemoryPolicy,
-          ...(preparedTextExecution ? { preparedTextExecution } : {})
+          ...(preparedTextExecution ? { preparedTextExecution } : {}),
+          ...(listing?.modelAdvertisement ? { modelAdvertisement: listing.modelAdvertisement } : {})
         })), providerProfileId, requestedModel);
         const baseTurnNumber = campaign.active_turn_number - 1;
         let baseState: Record<string, unknown> = {};
@@ -1268,49 +1324,20 @@ export function createPostgresGenerationCommandRepository(
         if (!protocolCompatible) {
           throw new GenerationApplicationError("conflict", { reason: "retry_protocol_incompatible" });
         }
-        // Only an explicit Retry can re-arm a definitively rejected primary.
+        // Only an explicit Retry can send a clearly refused story request again. The worker then reserves a new request.
         // Unknown dispatched work retains the existing interrupted-output gate.
-        const primary = job.orchestrationPrivate.primaryReservation as Record<string, unknown> | undefined;
-        const logical = job.orchestrationPrivate.logicalAttempt as { id?: unknown } | undefined;
-        let retryPrimary: Record<string, unknown> | null = null;
-        if (job.generationStatus === "failed" && (primary?.status === "reserved" || primary?.status === "dispatched")
-          && primary.attempt === job.attempts && typeof primary.requestBody === "string"
-          && primary.requestPayloadHash === sha256(primary.requestBody)
-          && !job.orchestrationPrivate.primaryResult && Array.isArray(job.orchestrationPrivate.responseContractInvocations)) {
-          for (const value of job.orchestrationPrivate.responseContractInvocations) {
-            let invocation;
-            try { invocation = readResponseContractInvocationAuditVersioned(value); } catch { continue; }
-            if (invocation.logicalAttemptId !== logical?.id || invocation.operation !== "story_generation"
-              || invocation.status !== "completed" || invocation.requestPayloadHash !== primary.requestPayloadHash
-              || !invocation.response?.physicalAttemptId) continue;
-            const physical = await client.query<{ failure_diagnostic: unknown }>(
-              `SELECT failure_diagnostic FROM prepared_text_physical_attempts
-                WHERE id=$1 AND owner_user_id=$2 AND logical_kind='story'
-                  AND logical_reservation->>'generationJobId'=$3 AND logical_reservation->>'invocationId'=$4
-                  AND request_payload_hash=$5 AND request_body=$6 AND status='completed' AND outcome='failed'
-                  AND response_started_at IS NULL AND emitted_output=false`,
-              [invocation.response.physicalAttemptId, scope.ownerUserId, scope.jobId, invocation.id,
-                primary.requestPayloadHash, primary.requestBody]
-            );
-            const evidence = providerFailureEvidenceSchema.safeParse(physical.rows[0]?.failure_diagnostic);
-            if (evidence.success && evidence.data.source === "http_error" && evidence.data.httpStatus !== null
-              && evidence.data.httpStatus >= 400 && !evidence.data.successfulResponseStarted && !evidence.data.emittedOutput) {
-              retryPrimary = { ...primary, status: "reserved", attempt: job.attempts! + 1 };
-            }
-          }
-        }
+        const refused = job.generationStatus === "failed" && await primaryWasRefused(client, scope, job);
         const updated = await client.query<MutationRow>(
           `UPDATE generation_jobs
               SET status = CASE WHEN operation_kind = 'replace_latest' THEN 'replacement_queued' ELSE 'queued' END,
                   lease_owner = NULL, lease_expires_at = NULL, error_code = NULL, error_message = NULL, updated_at = now()
-                  , orchestration_private = (orchestration_private - 'automaticRepair' - 'continuityReview' - 'semanticRepair' - 'eventCoverageRepair') || jsonb_build_object(
+                  , orchestration_private = (orchestration_private - 'automaticRepair' - 'continuityReview' - 'semanticRepair' - 'eventCoverageRepair' - $3::text[]) || jsonb_build_object(
                     'logicalAttempt', jsonb_build_object('version', 1, 'id', gen_random_uuid()::text,
                       'semanticRepairsConsumed', 0, 'reviewsConsumed', 0, 'automaticRepairsConsumed', 0,
                       'choiceRepairsConsumed', 0, 'eventCoverageRepairsConsumed', 0))
-                    || CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('primaryReservation',$3::jsonb) END
             WHERE id = $1 AND owner_user_id = $2
             RETURNING id, status, operation_kind AS "operationKind", replacement_turn_id AS "replacementTurnId"`,
-          [scope.jobId, scope.ownerUserId, retryPrimary === null ? null : json(retryPrimary)]
+          [scope.jobId, scope.ownerUserId, refused ? ["primaryReservation"] : []]
         );
         const row = updated.rows[0]!;
         await captureGenerationActivity(client, scope.jobId, scope.ownerUserId, ["generation.retry_queued"]);

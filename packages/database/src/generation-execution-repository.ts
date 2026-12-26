@@ -814,6 +814,18 @@ export type GenerationOrchestrationState = {
 
 const PRIMARY_REQUEST_REFERENCE = "primaryReservation.v1";
 
+/**
+ * The route of a job whose story requests run as prepared requests. Each of those leaves a physical attempt record.
+ * Direct-model legacy jobs can retain a basis for budgeting and identity.
+ */
+export function preparedStoryRouteBasis(
+  state: Pick<GenerationOrchestrationState, "textExecutionRouteBasis" | "queuedResponsePolicy"> | null | undefined
+) {
+  const routeBasis = state?.textExecutionRouteBasis;
+  return routeBasis?.selection.kind === "openrouter_preset" || state?.queuedResponsePolicy?.version === 2
+    ? routeBasis : undefined;
+}
+
 /** Only the private JSON representation uses references. A checkpoint can
  * address its own locked job row's reservation, never another job or attempt. */
 function storeGenerationRequestBodies(state: GenerationOrchestrationState) {

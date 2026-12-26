@@ -1,8 +1,10 @@
 import {
-  generationDiagnosticPresentation, generationProviderFailurePresentation, generationResponseFormatPresentation, generationReviewPresentation,
+  generationDiagnosticPresentation, generationFailurePresentation, generationProviderFailurePresentation, generationResponseFormatPresentation,
+  generationReviewPresentation,
   type CampaignProjection
 } from "@infinite-quest/client-core";
 import { actionButton, make } from "../dom.js";
+import { failureSettingLink, technicalDetails } from "../failure-parts.js";
 import { narrationLines } from "../narration.js";
 import { isWriting } from "./stream-preview.js";
 import type { ButtonKind } from "../../ui/controls.js";
@@ -28,7 +30,7 @@ function detailList(document: Document, label: string, lines: readonly string[])
   return list;
 }
 
-function draw(document: Document, element: HTMLElement, generation: Generation, state: RecoveryState): void {
+function draw(document: Document, element: HTMLElement, generation: Generation, state: RecoveryState, detailsOpen: boolean): void {
   const add = (...parts: HTMLElement[]) => element.append(...parts);
   const text = (value: string, className = "") => make(document, "p", className, value);
   const { review } = generation;
@@ -73,42 +75,49 @@ function draw(document: Document, element: HTMLElement, generation: Generation, 
     if (decisions.childElementCount) add(decisions);
   }
 
-  const failed = generation.result.state === "failed" || generation.origin === "hydrated_recovery";
-  const responseFormat = generationResponseFormatPresentation(generation.snapshot?.responseFormat ?? generation.hydratedGeneration?.responseFormat);
-  const formatRecovery = failed && reviewView === null ? responseFormat?.recovery : undefined;
-  const presentation = diagnostic ? generationDiagnosticPresentation(diagnostic) : null;
-  if (reviewView === null) {
-    add(make(document, "h2", "", failed ? "Story generation needs attention" : "Story generation in progress"),
-      text(formatRecovery?.message ?? (failed ? "Try again when the text provider is ready." : "The accepted story remains unchanged until completion.")));
-    const failure = generation.snapshot?.failureDiagnostic ?? generation.hydratedGeneration?.failureDiagnostic;
-    if (failed && failure) {
-      add(text(failure.message, "story-recovery-diagnostic"));
-      const provider = generationProviderFailurePresentation(failure.providerFailure, Date.now(), {
-        parseTimestamp: (value) => Date.parse(value), formatTimestamp: (value) => new Date(value).toLocaleString()
-      });
-      if (provider?.details.length) add(detailList(document, "Provider failure details", provider.details));
-    }
-    if (presentation && !formatRecovery) {
-      add(text(presentation.message, "story-recovery-diagnostic"));
-      if (presentation.details.length) add(detailList(document, "Safe generation context details", presentation.details));
-    }
-  }
-  if (responseFormat !== null) {
-    const format = make(document, "section", "story-response-format");
-    format.dataset.storyResponseFormat = "";
-    format.append(make(document, "h3", "", responseFormat.heading), detailList(document, "Saved response format details", responseFormat.details));
-    add(format);
+  const { result } = generation;
+  const unavailable = result.state === "unavailable";
+  const failed = !unavailable && (result.state === "failed" || generation.origin === "hydrated_recovery");
+  const failureDiagnostic = generation.snapshot?.failureDiagnostic ?? generation.hydratedGeneration?.failureDiagnostic;
+  const format = generation.snapshot?.responseFormat ?? generation.hydratedGeneration?.responseFormat;
+  const refusal = result.state === "failed" ? result.retryRefusal ?? null : null;
+  const time = { parseTimestamp: (value: string) => Date.parse(value), formatTimestamp: (value: string) => new Date(value).toLocaleString() };
+  const failure = failed && reviewView === null ? generationFailurePresentation({
+    status: generation.snapshot?.status ?? generation.hydratedGeneration?.status ?? null,
+    failureDiagnostic, diagnostic, responseFormat: format, retryRefusal: refusal?.statusCode ?? null
+  }, Date.now(), time) : null;
+
+  if (failure) {
+    add(make(document, "h2", "", "This turn was not finished"), text(failure.cause, "story-failure-cause"), text(failure.nextStep));
+    if (failure.setting) add(failureSettingLink(document, failure.setting, generation.campaignId));
+  } else if (unavailable && reviewView === null) {
+    add(make(document, "h2", "", "This turn is finished"), text("The page could not load it.", "story-failure-cause"), text("Load it again."));
+  } else if (reviewView === null) {
+    add(make(document, "h2", "", "Story generation in progress"), text("The accepted story remains unchanged until completion."));
   }
 
   const actions = make(document, "div", "story-generation-actions");
-  const unavailable = generation.result.state === "unavailable";
-  if (generation.monitoring === "detached" && reviewView === null && !formatRecovery) actions.append(actionButton(document, "resume-generation", "Resume monitoring", "primary"));
-  if (reviewView === null && (unavailable || (failed && (formatRecovery?.retryable ?? presentation?.retryable ?? true)))) {
-    actions.append(actionButton(document, "retry-generation", unavailable ? "Load accepted result" : "Retry generation", "primary"));
-  }
-  if (generation.result.state === "pending") actions.append(actionButton(document, "cancel-generation", "Cancel generation"));
-  if (failed) actions.append(actionButton(document, "discard-generation", presentation?.discardLabel ?? "Discard generation job", "danger"));
+  if (generation.monitoring === "detached" && reviewView === null && !failed && !unavailable) actions.append(actionButton(document, "resume-generation", "Resume monitoring", "primary"));
+  if (reviewView === null && (unavailable || failure?.retryable)) actions.append(actionButton(document, "retry-generation", unavailable ? "Load the turn" : "Try again", "primary"));
+  if (result.state === "pending" && !failed) actions.append(actionButton(document, "cancel-generation", "Cancel generation"));
+  if (failed) actions.append(actionButton(document, "discard-generation", failure?.discardLabel ?? "Discard this attempt", "danger"));
   if (actions.childElementCount) add(actions);
+
+  const context = diagnostic ? generationDiagnosticPresentation(diagnostic).details : [];
+  const provider = failed && failureDiagnostic ? generationProviderFailurePresentation(failureDiagnostic.providerFailure, Date.now(), time)?.details ?? [] : [];
+  const savedFormat = generationResponseFormatPresentation(format);
+  const httpStatus = failed ? failureDiagnostic?.providerFailure?.httpStatus ?? null : null;
+  const correlationId = refusal?.correlationId ?? (unavailable ? result.correlationId : null);
+  add(technicalDetails(document, [
+    `Attempt ID: ${generation.jobId}`,
+    ...(correlationId ? [`Correlation ID: ${correlationId}`] : []),
+    ...(failed && failureDiagnostic ? [`Recorded failure: ${failureDiagnostic.code}.`] : []),
+    ...(diagnostic ? [`Recorded context: ${diagnostic.code}.`] : []),
+    ...(httpStatus === null ? [] : [`Answer of the text provider: HTTP ${httpStatus}.`]),
+    ...provider,
+    ...context,
+    ...(savedFormat ? [`${savedFormat.heading}.`, ...savedFormat.details] : [])
+  ], detailsOpen));
 }
 
 /** What the player has to know or decide about a turn that did not simply finish. */
@@ -130,8 +139,9 @@ export function mountRecovery(document: Document): Recovery {
       drawn = signature;
       const active = document.activeElement as HTMLElement | null;
       const focused = active && element.contains(active) ? active.dataset.action : undefined;
+      const detailsOpen = element.querySelector<HTMLDetailsElement>("[data-technical-details]")?.open ?? false;
       element.replaceChildren();
-      draw(document, element, generation, state);
+      draw(document, element, generation, state, detailsOpen);
       if (focused) element.querySelector<HTMLElement>(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
       return true;
     }

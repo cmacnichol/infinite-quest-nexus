@@ -27,10 +27,15 @@ export function createFailedPromptKeeper(stores: Pick<StoryPlayerComposition, "f
       const saved = stores.failedTurnPrompts?.load(sync.campaign.id);
       if (saved?.expectedTurnNumber === generation.expectedTurnNumber && saved.generationId === generation.id) { kept = saved; return; }
       const sent = pending(sync.campaign.id);
-      if (sync.pendingGeneration?.operationKind === "append" && sent?.operationKind === "append" && sent.jobId === sync.pendingGeneration.id
-        && sent.expectedTurnNumber === generation.expectedTurnNumber) {
-        keep({ campaignId: sync.campaign.id, expectedTurnNumber: generation.expectedTurnNumber, generationId: sent.jobId, action: sent.request.action, requestedInputMode: sent.request.resolvedInputMode });
-      }
+      if (sent?.operationKind !== "append" || sent.expectedTurnNumber !== generation.expectedTurnNumber) return;
+      // When the answer was lost, the text shows that it is the same turn. A failed turn comes without its text, and this one was not accepted either way.
+      const same = sent.jobId === undefined ? !sync.pendingGeneration || sync.pendingGeneration.action === sent.request.action : sent.jobId === sync.pendingGeneration?.id;
+      if (same) keep({ campaignId: sync.campaign.id, expectedTurnNumber: generation.expectedTurnNumber, generationId: generation.id, action: sent.request.action, requestedInputMode: sent.request.resolvedInputMode });
+    },
+    /** The text of a rewrite of this turn that the server did not confirm. */
+    unsentRewrite(campaignId: string, turnId: string): string | null {
+      const sent = pending(campaignId);
+      return sent?.operationKind === "replace_latest" && sent.jobId === undefined && sent.replacementTurnId === turnId ? sent.request.action : null;
     },
     /** The character of a turn that is still being written. */
     pointOfView: (sync: CampaignSyncStatus): string | undefined =>

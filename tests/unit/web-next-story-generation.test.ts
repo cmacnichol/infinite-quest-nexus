@@ -77,6 +77,25 @@ describe("StoryGenerationController", () => {
     expect(watch).toHaveBeenCalledOnce();
     controller.dispose();
   });
+  it.each(["retry", "discard"] as const)("looks an attempt up that it could not follow yet, before it can %s it", async (step) => {
+    const calls: string[] = [];
+    const found = { ...run(), discardGeneration: vi.fn(async () => { calls.push("discard"); return {} as never; }),
+      async *watch() { calls.push("watch"); }, async *retryGeneration() { calls.push("retry"); } } as GenerationRun;
+    const resume = vi.fn(async () => found).mockRejectedValueOnce(new Error("offline"));
+    const onError = vi.fn();
+    const generation = { result: { state: "failed" } };
+    const controller = createStoryGenerationController({
+      workflow: { submit: vi.fn(), resume },
+      campaignStore: { attachGeneration: () => ({ apply: vi.fn(), loadReview: vi.fn() }), store: { get: () => ({ generation }) } } as never,
+      idFactory: { create: () => "unused" }, currentCampaign: () => ({ id: campaignId, activeTurnNumber: 1 }), onError
+    });
+    await expect(controller[step]()).resolves.toBe(false);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(Error), step);
+    await expect(controller[step]()).resolves.toBe(true);
+    // It is not followed first: that could start it again on its own.
+    await vi.waitFor(() => expect(calls).toEqual([step]));
+    controller.dispose();
+  });
   it("submits the real opening action with authoritative append provenance", async () => {
     const submitted: GenerationSubmissionInput[] = [];
     const workflow: GenerationWorkflow = {

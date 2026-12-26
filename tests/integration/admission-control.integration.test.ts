@@ -1,4 +1,7 @@
+import { once } from "node:events";
+import { connect, type AddressInfo } from "node:net";
 import { resolve } from "node:path";
+import Fastify from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import {
@@ -12,6 +15,7 @@ import {
   releaseAdmission,
   type AdmissionPolicy
 } from "../../services/api/src/admission-service.js";
+import { registerSystemImportGate, SYSTEM_IMPORT_LOCK_KEY } from "../../services/api/src/system-import-gate.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -338,5 +342,44 @@ integration("PostgreSQL API admission control", () => {
       expose: true,
       message: "Admission control is temporarily unavailable."
     });
+  });
+
+  it("gives back the connections of abandoned requests, and covers their work until it ends", async () => {
+    const ABANDONED = 6;
+    const requestPool = createDatabasePool(databaseUrl!, 3);
+    const app = Fastify();
+    registerSystemImportGate(app, { pool: requestPool, enabled: true });
+    let releaseWork!: () => void;
+    let entered = 0;
+    const work = new Promise<void>((resolve) => { releaseWork = resolve; });
+    app.post("/work", async () => { entered += 1; await work; return { done: true }; });
+    app.get("/ready", async () => (await requestPool.query("SELECT 1 AS ready")).rows[0]);
+    const importCanStart = async () => (await pool.query<{ free: boolean }>(
+      "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS free", [SYSTEM_IMPORT_LOCK_KEY],
+    )).rows[0]!.free;
+
+    try {
+      await app.listen({ host: "127.0.0.1", port: 0 });
+      const sockets = await Promise.all(Array.from({ length: ABANDONED }, async () => {
+        const socket = connect((app.server.address() as AddressInfo).port, "127.0.0.1");
+        await once(socket, "connect");
+        socket.write("POST /work HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n");
+        return socket;
+      }));
+      await expect.poll(() => entered).toBe(3);
+      for (const socket of sockets) socket.destroy();
+      expect(await importCanStart()).toBe(false);
+
+      releaseWork();
+
+      await expect.poll(importCanStart).toBe(true);
+      expect((await app.inject({ url: "/ready" })).json()).toEqual({ ready: 1 });
+      expect((await app.inject({ method: "POST", url: "/work" })).json()).toEqual({ done: true });
+      expect(requestPool.idleCount).toBe(requestPool.totalCount);
+    } finally {
+      releaseWork();
+      await app.close();
+      await requestPool.end();
+    }
   });
 });

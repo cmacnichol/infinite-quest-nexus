@@ -2,7 +2,9 @@ import { generationRecoverySchema } from "../../packages/contracts/src/client-ap
 import { generationStreamSnapshotSchema } from "../../packages/contracts/src/generation.js";
 import { describe, expect, it } from "vitest";
 import { projectSafeGenerationContextDiagnostic, projectSafeGenerationDiagnostic, safeGenerationDiagnosticSchema } from "../../packages/contracts/src/story-prompt.js";
-import { projectGenerationFailureDiagnostic } from "../../packages/contracts/src/generation-review.js";
+import { generationFailureDiagnosticProjectionSchema, projectGenerationFailureDiagnostic } from "../../packages/contracts/src/generation-review.js";
+import { NexusApiError } from "../../packages/client-core/src/errors.js";
+import { generationFailurePresentation, generationStartFailurePresentation } from "../../packages/client-core/src/generation/failure-presentation.js";
 import { generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation } from "../../packages/client-core/src/generation/projection.js";
 
 describe("safe public generation diagnostics", () => {
@@ -209,6 +211,89 @@ describe("optional provider failure compatibility", () => {
       expect(projectGenerationFailureDiagnostic({ version: 1, category: "provider_timeout", code: "provider_request_timeout",
         phase: "story_generation", attemptNumber: 1, occurredAt: "2026-10-03T14:00:00.000Z", providerFailure }))
         .toEqual({ code: "provider_request_timeout", message: "The provider request timed out." });
+    }
+  });
+});
+
+describe("a failed turn in plain words", () => {
+  const time = { parseTimestamp: (value: string) => Date.parse(value), formatTimestamp: () => "4:00 PM" };
+  const present = (failure: Partial<Parameters<typeof generationFailurePresentation>[0]>) =>
+    generationFailurePresentation({ status: "failed", ...failure }, Date.parse("2026-10-03T15:00:00Z"), time);
+  const answer = (changes: Record<string, unknown>) => ({
+    version: 1, source: "http_error", httpStatus: null, upstreamStatus: null, reason: "unknown", limitSource: "unknown", retryAfterMs: null, retryAt: null, ...changes
+  }) as never;
+  const failed = (code: string, providerFailure?: never) =>
+    ({ failureDiagnostic: { code, message: "PRIVATE_CANARY", ...(providerFailure ? { providerFailure } : {}) } }) as never;
+  const note = (code: string, action: string, changes = {}) => ({ diagnostic: { code, operation: "story_generation", action, ...changes } });
+
+  it("gives every known cause one next step, and Retry only where the same attempt can still succeed", () => {
+    for (const code of generationFailureDiagnosticProjectionSchema.shape.code.options) {
+      const view = present(failed(code));
+      expect([code, view.cause.match(/[.]/gu)?.length], code).toEqual([code, code === "generation_failed" ? 2 : 1]);
+      expect(view.nextStep.toLowerCase().includes("discard this attempt"), code).toBe(!view.retryable);
+      expect(view.nextStep.toLowerCase().includes("try again"), code).toBe(view.retryable);
+      expect(JSON.stringify(view)).not.toMatch(/PRIVATE_CANARY|HTTP|schema|protocol|job/u);
+      // A setting is named in the sentence and has a link.
+      expect(view.nextStep.includes("settings"), code).toBe(view.setting !== null);
+    }
+  });
+
+  it.each([
+    [answer({ httpStatus: 503, reason: "provider_unavailable" }), "not available right now", true, null],
+    [answer({ httpStatus: 401, reason: "authentication" }), "did not accept the API key", false, "providers"],
+    [answer({ httpStatus: 404, reason: "model_unavailable" }), "does not offer the selected model", false, "providers"],
+    [answer({ httpStatus: 402 }), "credit or spending limit", true, null],
+    [answer({ httpStatus: 429, reason: "rate_limit", limitSource: "openrouter_credits" }), "credit or spending limit", true, null],
+    [answer({ httpStatus: 400 }), "rejected the request", false, "providers"],
+    [answer({ httpStatus: 500 }), "reported an error of its own", true, null],
+    [answer({ source: "transport_error", reason: "ambiguous_transport" }), "connection to the text provider failed", true, null],
+    [answer({ source: "sse_error" }), "The reason is not known.", true, null],
+    [undefined, "The reason is not known.", true, null]
+  ])("reads the provider's answer when the failure has no code of its own (%#)", (providerFailure, cause, retryable, setting) => {
+    const view = present(failed("generation_failed", providerFailure));
+    expect(view.cause).toContain(cause);
+    expect(view).toMatchObject({ retryable, setting });
+  });
+
+  it("names the setting that a story does not fit into", () => {
+    expect(present({ status: "recoverable", ...note("context_budget_exceeded", "adjust_context", { scope: "campaign_context" }) })).toMatchObject({ retryable: false, setting: "campaign_story" });
+    expect(present({ status: "recoverable", ...note("context_budget_exceeded", "adjust_context", { scope: "provider_request" }) }).nextStep).toContain("Context window in the provider settings");
+    expect(present({ status: "recoverable", ...note("pov_character_unavailable", "discard_and_reenqueue") })).toMatchObject({ retryable: false, discardLabel: "Discard and choose again" });
+  });
+
+  it("uses what stopped this try, not what an earlier one left behind", () => {
+    const upgrade = note("prompt_protocol_upgrade_required", "discard_and_reenqueue"), limited = failed("provider_rate_limited") as object;
+    expect(present({ ...upgrade, ...limited }).cause).toContain("too many requests");
+    expect(present({ status: "recoverable", ...upgrade, ...limited }).cause).toContain("earlier version");
+    // Something that was only left out did not stop the turn.
+    expect(present({ status: "recoverable", ...note("context_evidence_omitted", "adjust_context") }).cause).toContain("The reason is not known.");
+  });
+
+  it("ends the attempt when its settings changed or the server does not start it again", () => {
+    const gone = { retryable: false, setting: null, nextStep: "Discard this attempt, then start the turn again." };
+    expect(present({ ...(failed("provider_rate_limited") as object), responseFormat: { preflight: "identity_mismatch" } })).toMatchObject(gone);
+    expect(present({ ...(failed("provider_rate_limited") as object), retryRefusal: 409 })).toMatchObject(gone);
+    expect(present({ ...(failed("provider_model_unavailable") as object), retryRefusal: 409 })).toMatchObject({ setting: "providers" });
+    // Limits, imports and faults of the server say nothing about the attempt.
+    for (const retryRefusal of [408, 429, 500, 503]) {
+      expect(present({ ...(failed("provider_rate_limited") as object), retryRefusal })).toMatchObject({ retryable: true, nextStep: "Wait a minute, then try again." });
+    }
+    expect(present({ status: "recoverable", responseFormat: { preflight: "unavailable" } })).toMatchObject({ retryable: false, setting: "providers" });
+  });
+
+  it("says why a turn did not start, and quotes only the server's own coded refusals", () => {
+    const refusal = (statusCode: number, code?: string) => generationStartFailurePresentation(
+      new NexusApiError("Words of the server.", { statusCode, correlationId: "request-7", ...(code ? { details: { code } } : {}) }));
+    expect(refusal(409, "required_response_schema_unverified")).toEqual({
+      cause: "The selected model cannot give the answer format that its provider profile requires.",
+      nextStep: "Choose another model or change Structured output in the provider settings, then send the turn again.",
+      setting: "providers", outcomeUnknown: false, details: ["Words of the server.", "Answer of the server: HTTP 409.", "Correlation ID: request-7"]
+    });
+    expect(refusal(422, "pov_not_eligible").nextStep).toBe("Choose another point of view, then send the turn again.");
+    expect(refusal(400)).toMatchObject({ outcomeUnknown: false, cause: "The server did not accept this turn.", details: ["Answer of the server: HTTP 400.", "Correlation ID: request-7"] });
+    for (const unknown of [refusal(500, "internal"), refusal(408), generationStartFailurePresentation(new TypeError("fetch failed PRIVATE_CANARY"))]) {
+      expect(unknown).toMatchObject({ outcomeUnknown: true, setting: null });
+      expect(JSON.stringify(unknown)).not.toMatch(/PRIVATE_CANARY|Words of the server/u);
     }
   });
 });

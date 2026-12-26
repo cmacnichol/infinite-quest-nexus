@@ -422,7 +422,7 @@ integration("PostgreSQL generation command repository", () => {
       ...appendRequest("Use the historical direct model."), model: "direct-model"
     }));
     expect(historical).toMatchObject({ status: "queued" });
-    // Only the cache marker preflight reads the profile and, for a direct OpenRouter model, its listing.
+    // Only the listing preflight reads the profile and, for a direct OpenRouter model, its listing.
     expect(profileCalls).toBe(2);
     expect(presetCalls).toBe(0);
     expect(modelCalls).toBe(1);
