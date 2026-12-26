@@ -24,4 +24,4 @@ docker compose down
 
 ## Development database port
 
-Copy or explicitly select `compose.override.example.yaml` only when direct host database access is required. It publishes port 5432 and sets application log level to debug. Do not expose that port on an untrusted interface.
+Copy or explicitly select `compose.override.example.yaml` only when direct host database access is required. It publishes port 5432 on this computer only and sets application log level to debug. Do not expose that port on an untrusted interface.

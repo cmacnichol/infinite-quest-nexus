@@ -12,6 +12,8 @@ Set:
 - `POSTGRES_PASSWORD` to a unique database password
 - `APP_PORT` when host port 8080 is unavailable
 
+Nexus has no login, so only this computer can open it. To use it from another device, read [Open Nexus to other devices](./network-access.md#open-nexus-to-other-devices) first.
+
 ## Start
 
 ```powershell

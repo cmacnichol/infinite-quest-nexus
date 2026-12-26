@@ -56,6 +56,8 @@ Open:
 - Readiness check: `http://localhost:8080/health/ready`
 - Application metadata: `http://localhost:8080/api/v1/meta`
 
+Nexus has no login, so only the computer that runs it can open it. Before you open it to other devices, read [Network access](docs/installation/network-access.md#open-nexus-to-other-devices).
+
 Requests to `/` or `/index.html` redirect permanently to the active Nexus application at `/nexus/`.
 
 The slim universal navigation bar links the dashboard, active Story, Setup, and About areas across the application. Setup includes the shared Import workspace; a Story-only Export menu provides Markdown and print-to-PDF output with available illustrations. Published container images expose their release version, source commit, and build timestamp under **About**. World versions, database migrations, export formats, and prompt protocols retain their own independent version numbers.
