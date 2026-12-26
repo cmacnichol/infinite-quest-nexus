@@ -16,7 +16,7 @@ type Certainty = 0 | 1 | 2;
 const PERSON = "(?:you|him|her|them)", SELF = "(?:yourself|himself|herself|themself|themselves|oneself)", OWNER = "(?:your|his|her|their|\\p{Lu}[\\p{L}-]*'s?)";
 const BODY = "(?:shoulders|neck|throat|head|hair|ears?|face|back|chest|waist|hips?|body|hands?|fingers?|wrists?|feet|foot|legs?|torso|frame|forehead|brow|eyes|nose|mouth)";
 const MOVES = "(?:put(?:s|ting)?|pull(?:s|ed|ing)?|slip(?:s|ped|ping)?|slid(?:es?|ing)?|shrug(?:s|ged|ging)?|throw(?:s|ing)?|threw|tug(?:s|ged|ging)?|draw(?:s|ing)?|drew|eas(?:es?|ed|ing)|sling(?:s|ing)?|slung|drap(?:es?|ed|ing)|wrap(?:s|ped|ping)?"
-  + "|settl(?:es?|ed|ing)|work(?:s|ed|ing)?|wriggl(?:es?|ed|ing)|toss(?:es|ed|ing)?|swing(?:s|ing)?|swung|lay(?:s|ing)?|laid|plac(?:es?|ed|ing)|set(?:s|ting)?|jam(?:s|med|ming)?|tuck(?:s|ed|ing)?|loop(?:s|ed|ing)?|t(?:ies?|ied|ying)|get(?:s|ting)?|got|lower(?:s|ed|ing)?|fasten(?:s|ed|ing)?)";
+  + "|settl(?:es?|ed|ing)|work(?:s|ed|ing)?|wriggl(?:es?|ed|ing)|toss(?:es|ed|ing)?|swing(?:s|ing)?|swung|lay(?:s|ing)?|laid|plac(?:es?|ed|ing)|set(?:s|ting)?|jam(?:s|med|ming)?|plop(?:s|ped|ping)?|clap(?:s|ped|ping)?|cram(?:s|med|ming)?|perch(?:es|ed|ing)?|plant(?:s|ed|ing)?|tuck(?:s|ed|ing)?|loop(?:s|ed|ing)?|t(?:ies?|ied|ying)|get(?:s|ting)?|got|lower(?:s|ed|ing)?|fasten(?:s|ed|ing)?)";
 const ENTERS = "(?:shrug(?:s|ged|ging)?|slip(?:s|ped|ping)?|slid(?:es?|ing)?|step(?:s|ped|ping)?|climb(?:s|ed|ing)?|get(?:s|ting)?|got|wriggl(?:es?|ed|ing)|eas(?:es?|ed|ing)|struggl(?:es?|ed|ing)|bundl(?:es?|ed|ing)|help(?:s|ed|ing)?|settl(?:es?|ed|ing)|chang(?:es?|ed|ing)|sink(?:s|ing)?|sank|snuggl(?:es?|ed|ing)|burrow(?:s|ed|ing)?|button(?:s|ed|ing)?|zip(?:s|ped|ping)?|duck(?:s|ed|ing)?)";
 const CLOSES = "(?:button(?:s|ed|ing)?|zip(?:s|ped|ping)?|fasten(?:s|ed|ing)?|buckl(?:es?|ed|ing)|lac(?:es?|ed|ing)|t(?:ies?|ied|ying)|belt(?:s|ed|ing)?|cinch(?:es|ed|ing)?|strap(?:s|ped|ping)?|clasp(?:s|ed|ing)?|pin(?:s|ned|ning)?|do(?:es|ing)? up|did up|clos(?:es?|ed|ing)|secur(?:es?|ed|ing)|adjust(?:s|ed|ing)?|straighten(?:s|ed|ing)?)";
 const WEARS = "(?:wear(?:s|ing)?|wore|don(?:s|ned|ning)?)";
@@ -236,7 +236,7 @@ export function garmentReader(source: string, subject: FactSubject, others: read
     const thing = `(?:it|them|(?:the|its|their|that|this)\\s+(?:[\\p{L}-]+\\s+){0,3}(?:fabric|garments?|cloth|wool|material|leather|silk|velvet|folds?|layers?|weight|clothes|gear|outfit|suit|costume|pair${garment ? `|${escape(garment)}` : ""}))`;
     const someone = `(?:${["you", "him", "her", "them", ...names].join("|")})`;
     const patterns = [
-      `${MOVES}\\s+${thing}\\s+${QUICKLY}on(?:to)?(?![\\p{L}])(?!\\s+(?:the|an?|its|top|one|another)(?![\\p{L}]))(?!\\s+${OWNER}\\s+(?!(?:[\\p{L}-]+\\s+){0,2}${BODY}(?![\\p{L}])))(?:\\s+(?:${OWNER}(?=\\s)|${PERSON}))?`,
+      `${MOVES}\\s+${thing}\\s+${QUICKLY}on(?:to)?(?![\\p{L}])(?!\\s+(?:the|an?|its|top|one|another)(?![\\p{L}]))(?!\\s+${OWNER}\\s+(?!(?:[\\p{L}-]+\\s+){0,2}${BODY}(?![\\p{L}])))(?:\\s+(?:${OWNER}(?=\\s)|${PERSON}(?![\\p{L}])))?`,
       `${MOVES}\\s+${thing}\\s+${QUICKLY}(?:over|around|about|across|onto|upon)\\s+(?:${someone}(?![\\p{L}']|\\s+(?:arms?|laps?|knees?|shoulder)(?![\\p{L}]))|${SELF}|${OWNER}\\s+(?!(?:[\\p{L}-]+\\s+){0,2}(?:arms?|laps?|knees?|shoulder|chair|bed|desk|table|bag|pack)(?![\\p{L}])))`,
       `${MOVES}\\s+${thing}\\s+${QUICKLY}(?:tight(?:er|ly)?|close(?:r|ly)?|snug(?:ly)?)`,
       `${ENTERS}\\s+(?:(?:${SELF}|${someone})\\s+)?${QUICKLY}into\\s+${thing}`,
@@ -253,6 +253,9 @@ export function garmentReader(source: string, subject: FactSubject, others: read
       if (notSo.test(before) || notYet.test(before)) return [];
       // "Lays it around Tom's shoulders" is about Tom, whoever does it.
       const receivers = within(at.start, sentence.end).filter((mention) => mention.start < at.end), actors = actorsOf(passage, sentenceIndex, clauseIndex);
+      // "Plops it onto yours": on your head.
+      const theirs = /^(?:\s+on(?:to)?|\s+over)?\s+(yours|hers|his|theirs)(?!\s+\p{L})(?!\p{L})/iu.exec(masked.slice(at.end, sentence.end))?.[1]?.toLowerCase();
+      if (theirs) return [{ ...at, who: (theirs === "yours" ? pointOfView ? 2 : 0 : subject.pronouns === { hers: "she", his: "he", theirs: "they" }[theirs] ? 1 : 0) as Certainty }];
       const who = receivers.length ? best(receivers) : actors ? best(actors.people) : within(sentence.start, at.start).length ? best(within(sentence.start, at.start)) : 1;
       return [{ ...at, who }];
     }).sort((a, b) => a.start - b.start);

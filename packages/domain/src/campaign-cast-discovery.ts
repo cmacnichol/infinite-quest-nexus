@@ -342,10 +342,14 @@ export function readCastDiscoveryOutput(source: CastDiscoverySource, written: un
   const output = castDiscoveryOutputSchemaFor(factPolicy).parse(written);
   if (factPolicy !== "outfit_v3") return output;
   const inPlace = <T extends { paragraphId: string; quote: string }>(evidence: T): T => {
-    const own = source.paragraphs.find((paragraph) => paragraph.id === evidence.paragraphId);
-    if (own && quoteRanges(own.text, evidence.quote).length) return evidence;
-    const [found, ...more] = source.paragraphs.filter((paragraph) => quoteRanges(paragraph.text, evidence.quote).length);
-    return found && !more.length ? { ...evidence, paragraphId: found.id } : evidence;
+    const first = evidence.quote.charAt(0);
+    // Models also begin a quote from the middle of a sentence with a capital letter, or the other way round.
+    for (const start of new Set([first, first.toUpperCase(), first.toLowerCase()])) {
+      const quote = start + evidence.quote.slice(1), places = source.paragraphs.filter((paragraph) => quoteRanges(paragraph.text, quote).length);
+      const found = places.find((paragraph) => paragraph.id === evidence.paragraphId) ?? (places.length === 1 ? places[0] : undefined);
+      if (found) return { ...evidence, quote, paragraphId: found.id };
+    }
+    return evidence;
   };
   return { ...output, characters: (output.characters as DressedCandidate[]).map((person) => ({ ...person, identityEvidence: person.identityEvidence.map(inPlace), observations: person.observations.map(inPlace),
     ...(person.outfit ? { outfit: { ...person.outfit, wears: person.outfit.wears.map(inPlace), tookOff: person.outfit.tookOff.map(inPlace) } } : {}) })) } as typeof output;

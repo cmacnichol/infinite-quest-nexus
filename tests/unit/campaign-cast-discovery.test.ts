@@ -869,6 +869,8 @@ describe("outfit_v3", () => {
     const outfit = { whole: false, tookOff: [cite("cloak", "You hang your cloak on the hook.", "p1Qx")], wears: [cite("red jacket", "You pull on a red jacket.", "p1")] };
     const change = { ...person(you, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "You hang your cloak on the hook." }] }), outfit };
     expect(validate(narration, [change], [[you.id, "cloak, shirt"]]).accepted[0]).toMatchObject({ outfit: { unclear: false }, identityEvidence: [{ paragraphId: "p1" }], observations: [{ value: "red jacket, shirt", paragraphId: "p2" }] });
+    const middle = "By noon the red scarf is around your neck.", small = person(you, middle, { wears: ["red scarf"], quote: "The red scarf is around your neck." }, { identityEvidence: [{ paragraphId: "p1", quote: "the red scarf is around your neck." }] });
+    expect(validate(middle, [small]).accepted[0]).toMatchObject({ observations: [{ value: "red scarf", quote: "the red scarf is around your neck." }] });
     // Words that stand in two paragraphs do not show where they are from.
     expect(validate(narration, [person(iven, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "Iven nods." }] })])).toMatchObject({ accepted: [], rejected: [{ code: "quote_not_in_source" }] });
   });

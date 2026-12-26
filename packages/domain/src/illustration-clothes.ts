@@ -25,7 +25,7 @@ const offVerbs = "(?:(?:takes?|took|taking|pulls?|pulled|pulling|strips?|strippe
 /** Whether a sentence says plainly that a garment comes off. Other words for it count only when the answer leaves the garment out. */
 function comesOff(sentence: string, garment: string): boolean {
   const word = garment.replace(/[^\p{L}\p{N}-]/gu, "");
-  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:${offVerbs}\\s+${beforeGarment}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped)\\s+${beforeGarment}${word}\\s+off(?!\\p{L}))`, "iu").test(sentence);
+  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:lift|tak|took|pull|pluck|slid|slip|tug|sweep|swept|snatch)\\p{L}*\\s+${beforeGarment}${word}\\s+(?:up\\s+|away\\s+)?from\\s+(?:his|her|their|your)\\s+(?:own\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|foot|brow)(?!\\p{L})|(?<!\\p{L})(?:${offVerbs}\\s+${beforeGarment}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped)\\s+${beforeGarment}${word}\\s+off(?!\\p{L}))`, "iu").test(sentence);
 }
 
 /** Clothes that replace the others, when the answer leaves the others out. */

@@ -107,6 +107,11 @@ describe("clothes in a picture", () => {
     expect(outfits([other, jon()], { earlier }, { C3: "rich emerald fabric", C2: "a black waistcoat" })).toEqual({ C3: "rich emerald gown", C2: "a black waistcoat" });
   });
 
+  it("moves a hat from one head to another", () => {
+    expect(outfits([marian(), jon("wears now: a straw hat, a black waistcoat")], { earlier: "Jon lifts the straw hat from his own head and plops it firmly onto yours." }, { C1: "a straw hat, a long grey cloak", C2: "a straw hat, a black waistcoat" }))
+      .toEqual({ C1: "a straw hat, a long grey cloak", C2: "black waistcoat" });
+  });
+
   it("ignores people who are not in the cast list", () => {
     expect(outfits([marian()], {}, { C7: "a hat" })).toEqual({});
   });

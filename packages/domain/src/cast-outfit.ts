@@ -73,7 +73,13 @@ const sameColour = (a: string, b: string) => { const [first, second] = [a, b].ma
 const alone = /^(?:gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 const bodyClothes = /^(?:(?:t-|under|sweat|night)?shirt|tee|blouse|top|sweater|jumper|pullover|hoodie|trouser|pant|slack|breeche|jean|short|legging|skirt|overall|dungaree|gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 /** "Rich emerald fabric" names no garment. */
-export const isVagueGarment = (item: string) => /^(?:fabric|cloth|material|folds?|layers?|silk|velvet)$/u.test(garmentWord(item));
+export const isVagueGarment = (item: string) => /^(?:fabric|cloth|material|garment|folds?|layers?|silk|velvet|wool|leather|fur)$/u.test(garmentWord(item));
+const outerwear = /(?:(?<!waist)coat|cloak|cape|jacket|parka|anorak|poncho|shawl)$/u;
+/** "Peels off the heavy, waxed fabric" is about the raincoat, when that is the only thing of this kind that the person wears. */
+const outerGarment = (outfit: string | null, item: string): string => {
+  const own = outfitItems(outfit ?? ""), outer = own.filter((other) => outerwear.test(plural(garmentWord(other)))) as [string, ...string[]] | [];
+  return isVagueGarment(item) && outer.length === 1 && !own.some((other) => canBeOne(other, item)) ? outer[0] : item;
+};
 /** The garments that a text names, for example "gown" and "dress". */
 export const garmentsIn = (text: string): string[] => [...new Set(words(text).filter((word) => bodyClothes.test(plural(word))))];
 const isAlone = (item: string) => alone.test(plural(garmentWord(item))) && !/\bdressing[ -]?gown$/iu.test(item);
@@ -173,7 +179,7 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   // Models leave out what comes off when the new garment is in the same sentence.
   const named = [...change.wears, ...change.tookOff], replaced = outfitItems(current ?? "").filter((own) => !named.some((garment) => canBeOne(own, garment.item) || isCalled(own, garment.item)) && said.some(({ sentence }) => isReplacedIn(sentence, own)));
   const layered = said.some(({ item, sentence }) => isAlone(item) && isOverClothes(sentence.slice(sentence.toLowerCase().indexOf(garmentWord(item)))));
-  const result = applyOutfitChange(current, { all: change.whole, wears, tookOff: [...tookOff, ...replaced], replaces: !layered });
+  const result = applyOutfitChange(current, { all: change.whole, wears, tookOff: [...tookOff.map((item) => outerGarment(current, item)), ...replaced], replaces: !layered });
   if (result.kind === "changed") return { ...result, unclear: result.unclear || missed, paragraphId: supported[0]!.paragraphId, quote: supported[0]!.quote };
   return result.kind === "unchanged" && missed ? { kind: "unclear" } : result;
 }

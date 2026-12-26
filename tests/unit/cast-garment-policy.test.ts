@@ -32,7 +32,9 @@ describe("a garment in the prose of a story", () => {
     ["Tom steps out in a wool cap he bought years ago.", "wool cap", "Tom"],
     ["Mara steps on stage in a red gown.", "red gown", "Mara"],
     ["Tom wraps his jacket around Elena.", "jacket", "Elena"],
-    ["You lend Anders your gloves, and he puts them on.", "gloves", "Anders"]
+    ["You lend Anders your gloves, and he puts them on.", "gloves", "Anders"],
+    ["Tom finds a straw hat in the box.\nHe plops the hat onto his head and bows to Mara.", "hat", "Tom"],
+    ["Tom lifts the straw hat from his own head and plops it onto yours.", "straw hat", "Kai"]
   ])("is on: %s", (turn, item, who) => { expect(answer(turn, item, true)).toBe(who); });
 
   it.each([
@@ -97,6 +99,13 @@ describe("the outfit after a turn", () => {
     expect([change("long green gown", [], ["green silk gown"], true), change("long green gown", [], ["green silk gown"]), change("long green gown", [], ["fresh green gown"]), change("long green gown", [], ["red silk gown"])])
       .toEqual(["unchanged", "unchanged", "fresh green gown", "red silk gown"]);
   });
+  it("knows which coat is meant by its fabric", () => {
+    const change = (current: string, item: string) => { const quote = `Tom peels off the ${item}.`; const result = decideClothing({ change: { wears: [], tookOff: [{ item, quote, paragraphId: "p1" }], whole: false }, paragraphs: new Map([["p1", quote]]), current, subject: cast[2]!, others: cast.filter((other) => other !== cast[2]), pointOfViewCharacterId: "Kai" }); return result.kind === "changed" ? result.value : result.kind; };
+    expect(change("yellow raincoat, black waistcoat, shirt", "heavy, waxed fabric")).toBe("black waistcoat, shirt");
+    expect(change("grey cloak, shirt", "heavy wool")).toBe("shirt");
+    expect([change("grey cloak, brown coat, shirt", "heavy wool"), change("shirt, trousers", "heavy wool"), change("grey cloak, shirt", "scarf")]).toEqual(["unclear", "unclear", "unclear"]);
+  });
+
   it("does not take an adjective for a garment", () => {
     expect(outfitItems("a sweeping, long green gown, a wide, weathered hat")).toEqual(["sweeping long green gown", "wide weathered hat"]);
     expect(outfitItems("stockings, a stocking, leggings, tweed, a belt")).toEqual(["stockings", "stocking", "leggings", "tweed", "belt"]);

@@ -90,7 +90,8 @@ Clothes are never an observation. Every person has the entry outfit for them. It
 - wears: each garment the narration shows on this person's body, also one that it only mentions, such as "your boots". One entry for each garment, with the colour or material that the narration gives.
 - tookOff: each garment that leaves this person's body: taken off, hung up, dropped, given away or swapped. currentClothing is what the person wore before this narration. When it lists the garment, write its words from there.
 - whole: true only when the person changes into other clothes or gets dressed, or when the narration describes what they are dressed in as a whole, such as a dress or a suit. false in every other case, because the rest stays on: a coat, a hat or shoes put on or taken off, or one garment swapped for another.
-Give a garment only to the person who wears it. When Tom puts on a raincoat while you wait, only Tom has a change. Leave out clothes that somebody only holds, folds, buys, mends, hands over, talks about, plans, imagines or remembers, and clothes in a question or a picture.`;
+Give a garment only to the person who wears it. When Tom puts on a raincoat while you wait, only Tom has a change. Leave out clothes that somebody only holds, folds, buys, mends, hands over, talks about, plans, imagines or remembers, and clothes in a question or a picture.
+Before you answer, go through the narration sentence by sentence and look for every garment that goes on, comes off or passes to somebody else. Everybody whose clothes change belongs in characters, also "you", and also a person with nothing else to report. When you lay your cloak around Mara's shoulders, both have a change: tookOff for you, wears for Mara.`;
 
 export function castDiscoveryTrustedPrompt(identifier: CastDiscoveryPromptIdentifier, factPolicy: CastFactPolicy = "strict"): string {
   const prompt = identityPrompt(identifier);
