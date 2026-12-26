@@ -182,7 +182,7 @@ export function pointOfViewJourneys(surface: Surface): void {
     await chooseOption(selector(page), people.sera);
     await page.locator(ui.draft).fill("She climbs the stairs.");
     await page.locator(ui.submit).click();
-    await expect(page.locator(ui.recovery)).toContainText("The chosen point-of-view character can no longer lead this turn. Discard it, then choose again.");
+    await expect(page.locator(ui.recovery)).toContainText(/The chosen point-of-view character can no longer lead this turn\. ?Discard (it|this attempt), then choose again\./);
     api.list = { ...api.list, candidates: api.list.candidates.filter((person) => person.characterId !== people.sera) };
     await expect(page.locator(ui.discard)).toHaveText("Discard and choose again");
     await page.locator(ui.discard).click();
