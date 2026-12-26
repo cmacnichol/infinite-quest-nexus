@@ -593,7 +593,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     const recovery = page.locator(surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]");
     await expect(recovery).toContainText("candidate choices do not meet the required structure");
     await expect(recovery.getByRole("button", { name: "Keep this turn", exact: true })).toBeHidden();
-    await expect(recovery.getByRole("button", { name: "Discard generation job", exact: true })).toBeVisible();
+    await expect(recovery.getByRole("button", { name: surface === "legacy" ? "Discard generation job" : "Discard this attempt", exact: true })).toBeVisible();
     if (evidenceEnabled) {
       await page.setViewportSize({ width: 1440, height: 1000 });
       await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-blocked-1440.png`, fullPage: true });
@@ -671,7 +671,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(keep).toBeEnabled();
     await page.evaluate(() => (window as Window & { __generationReviewFixtureCompleteAfterDecision?: () => void }).__generationReviewFixtureCompleteAfterDecision?.());
     await expect.poll(() => api.resultRequests).toBe(1);
-    const reloadResult = surface === "legacy" ? page.locator("#btnRetryGeneration") : recovery.getByRole("button", { name: "Load accepted result", exact: true });
+    const reloadResult = surface === "legacy" ? page.locator("#btnRetryGeneration") : recovery.getByRole("button", { name: "Load the turn", exact: true });
     await expect(reloadResult).toBeVisible();
     expect(api.resultRequests).toBe(1);
     await reloadResult.click();
@@ -832,7 +832,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     }
     await page.goto(surface === "legacy" ? `${legacyOrigin}/story/${api.fixture.campaignId}` : `${webNextOrigin}/app/story/${api.fixture.campaignId}`);
     const recovery = page.locator(surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]");
-    const discard = surface === "legacy" ? page.locator("#btnDiscardGenerationRecovery") : recovery.getByRole("button", { name: "Discard generation job", exact: true });
+    const discard = surface === "legacy" ? page.locator("#btnDiscardGenerationRecovery") : recovery.getByRole("button", { name: "Discard this attempt", exact: true });
     await expect(discard).toBeVisible();
     await discard.click();
     await expect(recovery).toBeHidden();
@@ -926,7 +926,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(recovery.getByRole("button", { name: "Repair fact formatting", exact: true })).toBeHidden();
     await expect(recovery.getByRole("button", { name: "Keep this turn", exact: true })).toBeHidden();
     await expect(recovery.getByRole("button", { name: "Continue with retry", exact: true })).toBeHidden();
-    await expect(surface === "legacy" ? page.locator("#btnRetryGeneration") : recovery.getByRole("button", { name: "Retry generation", exact: true })).toBeHidden();
+    await expect(surface === "legacy" ? page.locator("#btnRetryGeneration") : recovery.getByRole("button", { name: "Try again", exact: true })).toBeHidden();
     await captureRepairScenario(page, surface, "future-version", viewport.width);
     expect(api.decisions).toEqual([]);
     expect(api.writePaths).toEqual([]);

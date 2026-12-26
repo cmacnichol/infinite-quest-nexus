@@ -61,6 +61,8 @@ export { isExactStoryResponseFormatCapability } from "./providers/story-response
 export type { OverrideIntent, ResponseFormatPolicy, SelectionEditorEvent, SelectionEditorInput, SelectionEditorPatch, SelectionEditorState } from "./providers/selection-editor.js";
 export { createGenerationWorkflow } from "./generation/workflow.js";
 export { GenerationWorkflowProtocolError } from "./generation/types.js";
+export { generationFailurePresentation, generationStartFailurePresentation, isDefiniteStartRefusal } from "./generation/failure-presentation.js";
+export type { FailureSettingPlace, GenerationFailurePresentation, GenerationStartFailurePresentation } from "./generation/failure-presentation.js";
 export { generationProviderFailurePresentation, generationDiagnosticPresentation, generationRecoveryGuidance, generationResponseFormatPresentation, generationReviewPresentation, generationReviewTechnicalDiagnosticMessage } from "./generation/projection.js";
 export type { GenerationDiagnosticPresentation, GenerationRecoveryGuidance, GenerationResponseFormatPresentation, GenerationReviewPresentation } from "./generation/projection.js";
 export { formatChronicleRetrievalAudit } from "./chronicle-retrieval-audit.js";

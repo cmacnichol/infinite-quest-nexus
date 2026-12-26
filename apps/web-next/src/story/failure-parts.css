@@ -1,0 +1,18 @@
+.story-start-failure {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface-entry);
+  font: 400 1rem / 1.55 "Geologica", sans-serif;
+}
+
+.story-start-failure-slot:empty { display: none; }
+.story-start-failure-message { display: grid; gap: 0.25rem; }
+.story-start-failure-message > p { max-width: 70ch; margin: 0; }
+.story-failure-cause { font-weight: 600; }
+
+.story-technical-details { min-width: 0; width: 100%; color: var(--text-secondary); font-size: 0.95rem; }
+.story-technical-details > summary { min-height: var(--control-min-height); align-content: center; cursor: pointer; }
+.story-technical-details > ul { display: grid; gap: 0.25rem; margin: 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }

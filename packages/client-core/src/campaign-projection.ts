@@ -27,7 +27,11 @@ export type GenerationTransportHealth =
 export type GenerationResultState =
   | { readonly state: "pending" }
   | { readonly state: "unavailable"; readonly message: string; readonly correlationId: string | null }
-  | { readonly state: "failed"; readonly outcome: "failed" | "unrecoverable"; readonly message: string };
+  | {
+      readonly state: "failed"; readonly outcome: "failed" | "unrecoverable"; readonly message: string;
+      /** The server's answer to a retry that it did not start. */
+      readonly retryRefusal?: Readonly<{ statusCode: number; correlationId: string | null }>;
+    };
 
 export type GenerationOperationProjection =
   | { readonly operationKind: "append"; readonly replacementTurnId: null }

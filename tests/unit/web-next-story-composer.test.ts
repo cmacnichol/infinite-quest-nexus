@@ -1,5 +1,5 @@
 import { parseHTML } from "linkedom";
-import { createCampaignStore } from "../../packages/client-core/src/index.js";
+import { createCampaignStore, NexusApiError } from "../../packages/client-core/src/index.js";
 import type { CampaignSyncStatus } from "../../packages/contracts/src/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoryPlayerComposition } from "../../apps/web-next/src/story-player-composition.js";
@@ -199,6 +199,39 @@ describe("Story continuation composer", () => {
     rejectedMounted.dispose();
   });
 
+  it("says why a turn did not start above the button that sent it, until it is sent again", async () => {
+    const page = fixture();
+    const base = composition();
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 1 }, base);
+    await settle();
+    const submit = vi.mocked(base.workflow.submit);
+    submit.mockRejectedValueOnce(new NexusApiError("Set TEXT_SCHEMA_VERIFICATION_FILE.", { statusCode: 409, correlationId: "request-7", details: { code: "required_response_schema_unverified" } }))
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockReturnValueOnce(new Promise(() => undefined));
+    enter(page, "Try the observatory.");
+    const send = page.document.querySelector<StoryControl>(STORY.submit)!, failure = () => page.document.querySelector("[data-start-failure]");
+    send.click();
+    await settle();
+    expect(failure()!.closest("[data-story-composer]")).not.toBeNull();
+    const parts = [...page.document.querySelectorAll("[data-start-failure], [data-continue-story]")];
+    expect(parts).toEqual([failure(), send]);
+    const alert = failure()!.querySelector("[role=alert]")!;
+    expect(alert.textContent).toContain("The selected model cannot give the answer format");
+    expect(alert.textContent).not.toMatch(/TEXT_SCHEMA|request-7/u);
+    expect(failure()!.querySelector("details")).toMatchObject({ open: false });
+    expect(failure()!.querySelector("details")!.textContent).toContain("Correlation ID: request-7");
+    expect(failure()!.querySelector("a")!.getAttribute("href")).toBe(`/app/settings?section=providers&returnTo=${encodeURIComponent(`/app/story/${campaignId}`)}`);
+    expect(storyControl(page.document, "draft").value).toBe("Try the observatory.");
+
+    send.click();
+    await settle();
+    expect(failure()!.textContent).toContain("it is not known whether it began");
+    expect(failure()!.querySelector("a")).toBeNull();
+    send.click();
+    expect(failure()).toBeNull();
+    mounted.dispose();
+  });
+
   it("keeps the text and length of a retry whose first attempt is refused", async () => {
     const page = fixture();
     const base = composition();
@@ -225,7 +258,8 @@ describe("Story continuation composer", () => {
     regenerate.click();
     expect(regenerate.disabled).toBe(true);
     await settle();
-    expect(dialog.textContent).toContain("The turn could not be sent.");
+    expect(dialog.querySelector("[data-start-failure]")?.textContent).toContain("it is not known whether it began");
+    expect(page.document.querySelectorAll("[data-start-failure]")).toHaveLength(1);
     expect(storyControl(dialog, "length").value).toBe("extended");
     regenerate.click();
     await settle();

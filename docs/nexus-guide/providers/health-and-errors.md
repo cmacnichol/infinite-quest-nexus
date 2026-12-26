@@ -13,7 +13,7 @@ For Sogni, the request timeout applies separately to workflow submission and pol
 
 ## Saved provider identity mismatch
 
-If Story reports that the saved provider identity no longer matches a job, check the provider settings, select **Discard generation job**, then submit the turn again. A retry would reuse the incompatible settings. Only a fresh submission uses the current settings. Discarding the job leaves accepted turns unchanged.
+If Story reports that the saved provider identity no longer matches a job, check the provider settings, select **Discard this attempt**, then start the turn again. The same holds for every failure that a setting causes: an attempt keeps the settings it began with, so only a new one uses the corrected ones. The panel then offers no **Try again**, names the setting and links to it. Discarding an attempt leaves accepted turns unchanged. The older interface calls the button **Discard generation job**.
 
 ## Manifest gateway errors
 
@@ -23,7 +23,7 @@ Manifest can return an error in an assistant message even when HTTP reports succ
 | --- | --- |
 | `M001`–`M005`, `manifest_auth` | Check the profile's harness key and its expiration. For `M100` or `M102`, reconnect the upstream account in Manifest. |
 | `M200`, `M204`, `PLAN_LIMIT_REQUESTS` | Check the harness token or spending cap for `M200` and the Cloud subscription for `M204`. Resolve the limit before retrying. |
-| `M201`, `M202`, `M203` | HTTP 429. Slow down for `M201` (200 requests per minute) or `M202` (500 per minute per IP). For `M203`, let active requests finish. Authoring follows its usual bounded retry policy. For failed Story jobs, wait and select **Retry generation**. |
+| `M201`, `M202`, `M203` | HTTP 429. Slow down for `M201` (200 requests per minute) or `M202` (500 per minute per IP). For `M203`, let active requests finish. Authoring follows its usual bounded retry policy. For failed Story jobs, wait and select **Try again**. |
 | `M302` | Refresh the model list using the same harness key. Select a listed ID or enable the model in Manifest. |
 | `fallback_exhausted` | The primary and all backups failed. Check the tier's routes and upstream health. The gateway can keep the primary status and code. Nexus also checks the fallback exhaustion header. |
 | `M101`, `M303`, `M500` | Check that the harness has a usable route, that the gateway can reach the selected provider and that the gateway is healthy. |
@@ -44,4 +44,4 @@ Sogni authentication failures, invalid requests, unsupported filter or output se
 
 Docker Desktop may reach a host LM Studio endpoint through `host.docker.internal`. Swarm workers require stable private-network DNS reachable from every eligible node.
 
-Story failures can show a confirmed platform or upstream limiter and a provider-suggested retry time. Unknown metadata identifies neither limiter. The suggested wait is advisory; Retry remains an explicit action and an elapsed wait does not establish provider health. Failed Story presets do not automatically resend. The same safe guidance appears live and after reload. Operators can correlate existing request IDs using the [provider failure diagnostics runbook](../../runbooks/provider-failure-diagnostics.md).
+Story failures can show a confirmed platform or upstream limiter and a provider-suggested retry time. Unknown metadata identifies neither limiter. The suggested wait is advisory; Retry remains an explicit action and an elapsed wait does not establish provider health. Failed Story presets do not automatically resend. The same safe guidance appears live and after reload. The story shows the cause and one next step; the attempt ID, the recorded failure code and the provider's HTTP status are under **Technical details**. Operators can correlate existing request IDs using the [provider failure diagnostics runbook](../../runbooks/provider-failure-diagnostics.md).

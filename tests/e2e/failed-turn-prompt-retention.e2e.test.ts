@@ -148,6 +148,11 @@ for (const surface of ["legacy", "web-next"] as const) {
     await gotoStory(page, surface, api);
     await page.locator(ui.draft).fill("Follow the blue lantern.");
     await page.locator(ui.submit).click();
+    if (surface === "web-next") {
+      await expect(page.getByRole("alert").filter({ hasText: "The selected model cannot give the answer format that its provider profile requires." })).toBeInViewport();
+      await expect(page.getByText(/schema verification for continuity review/)).toBeHidden();
+      await page.locator("[data-start-failure]").getByText("Technical details", { exact: true }).click();
+    }
     await expect(page.getByText(/schema verification for continuity review/).first()).toBeVisible();
     await expect(page.locator(ui.draft)).toHaveValue("Follow the blue lantern.");
     await page.getByText(/schema verification for continuity review/).first().scrollIntoViewIfNeeded();

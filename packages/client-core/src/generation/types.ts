@@ -61,7 +61,8 @@ type StoredAppendGenerationSubmission = Extract<PendingGenerationSubmission, { o
 };
 
 type StoredReplacementGenerationSubmission = Extract<PendingGenerationSubmission, { operationKind: "replace_latest" }> & (
-  | { jobId?: undefined; replacementTurnId?: undefined }
+  /** Until the server has confirmed the turn, this is the turn that the player wanted to replace. */
+  | { jobId?: undefined; replacementTurnId?: string }
   | { jobId: string; replacementTurnId: string }
 );
 
@@ -105,6 +106,7 @@ export type GenerationRun = GenerationRunBase & (
 
 export interface GenerationWorkflow {
   submit(campaignId: string, submission: GenerationSubmissionInput): Promise<GenerationRun>;
+  /** Finds the turn that the server has for this campaign. It never sends one. */
   resume(campaignId: string): Promise<GenerationRun | null>;
 }
 

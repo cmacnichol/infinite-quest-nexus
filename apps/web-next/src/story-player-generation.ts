@@ -45,8 +45,11 @@ export interface StoryGenerationControllerDependencies {
   readonly currentCampaign: () => StoryGenerationCampaign | null;
   readonly onSubmitted?: (run: GenerationRun, submission: StoryGenerationSubmission) => void;
   readonly onCompleted?: (result: GenerationResult) => void | Promise<void>;
-  readonly onError?: (error: unknown) => void;
+  readonly onError?: (error: unknown, step: StoryGenerationStep) => void;
 }
+
+/** What the player or the page was doing when an error came. */
+export type StoryGenerationStep = "start" | "follow" | "cancel" | "review" | "retry" | "discard";
 
 interface AttachedRun {
   readonly run: GenerationRun;
@@ -124,16 +127,16 @@ export function createStoryGenerationController(
           }
         }
       } catch (error) {
-        if (isCurrent(entry)) dependencies.onError?.(error);
+        if (isCurrent(entry)) dependencies.onError?.(error, "follow");
       } finally {
         entry.monitoring = false;
       }
     })();
   };
 
-  const attach = (run: GenerationRun, retryFirst = false): boolean => {
+  const adopt = (run: GenerationRun): AttachedRun | null => {
     const campaign = dependencies.currentCampaign();
-    if (disposed || campaign?.id !== run.campaignId) return false;
+    if (disposed || campaign?.id !== run.campaignId) return null;
     detach();
     const entry: AttachedRun = {
       run,
@@ -146,8 +149,21 @@ export function createStoryGenerationController(
     // The saved review is read only after its public summary identifies one;
     // attaching a run must never decide or retry a candidate automatically.
     if (typeof entry.session.loadReview === "function") void entry.session.loadReview();
-    monitor(entry, retryFirst);
-    return true;
+    return entry;
+  };
+
+  const attach = (run: GenerationRun, retryFirst = false): boolean => {
+    const entry = adopt(run);
+    if (entry) monitor(entry, retryFirst);
+    return entry !== null;
+  };
+
+  /** The attempt on the page. A page that could not follow it yet looks it up first, so its buttons work all the same. */
+  const attempt = async (): Promise<AttachedRun | null> => {
+    const campaign = dependencies.currentCampaign();
+    if (active || submitting || disposed || !campaign || !dependencies.campaignStore.store.get().generation) return active;
+    const run = await dependencies.workflow.resume(campaign.id);
+    return active ?? (run && adopt(run));
   };
 
   const submissionRequest = (submission: StoryGenerationSubmission) => ({
@@ -167,7 +183,7 @@ export function createStoryGenerationController(
         const run = await dependencies.workflow.resume(campaignId);
         return run !== null && attach(run);
       } catch (error) {
-        dependencies.onError?.(error);
+        dependencies.onError?.(error, "follow");
         return false;
       }
     },
@@ -189,7 +205,7 @@ export function createStoryGenerationController(
         dependencies.onSubmitted?.(run, submission);
         return attach(run);
       } catch (error) {
-        dependencies.onError?.(error);
+        dependencies.onError?.(error, "start");
         return false;
       } finally {
         submitting = false;
@@ -202,15 +218,16 @@ export function createStoryGenerationController(
       try {
         const run = await dependencies.workflow.submit(campaign.id, {
           operationKind: "replace_latest",
+          replacementTurnId,
           request: { ...submissionRequest(submission), expectedCurrentTurnNumber: campaign.activeTurnNumber }
         });
         if (run.operationKind !== "replace_latest" || run.replacementTurnId !== replacementTurnId) {
-          dependencies.onError?.(new Error("Replacement generation did not preserve its authoritative target."));
+          dependencies.onError?.(new Error("Replacement generation did not preserve its authoritative target."), "start");
           return false;
         }
         return attach(run);
       } catch (error) {
-        dependencies.onError?.(error);
+        dependencies.onError?.(error, "start");
         return false;
       } finally {
         submitting = false;
@@ -223,7 +240,7 @@ export function createStoryGenerationController(
         await entry.run.cancelGeneration();
         return true;
       } catch (error) {
-        if (isCurrent(entry)) dependencies.onError?.(error);
+        if (isCurrent(entry)) dependencies.onError?.(error, "cancel");
         return false;
       }
     },
@@ -238,7 +255,7 @@ export function createStoryGenerationController(
         monitor(entry);
         return true;
       } catch (error) {
-        if (isCurrent(entry)) dependencies.onError?.(error);
+        if (isCurrent(entry)) dependencies.onError?.(error, "review");
         return false;
       }
     },
@@ -248,14 +265,15 @@ export function createStoryGenerationController(
       try {
         return await entry.run.getReview();
       } catch (error) {
-        if (isCurrent(entry)) dependencies.onError?.(error);
+        if (isCurrent(entry)) dependencies.onError?.(error, "review");
         return null;
       }
     },
     async retry() {
-      const entry = active;
-      if (!entry || !isCurrent(entry)) return false;
+      let entry: AttachedRun | null = null;
       try {
+        entry = await attempt();
+        if (!entry || !isCurrent(entry)) return false;
         const generation = dependencies.campaignStore.store.get().generation;
         if (generation?.result.state === "unavailable") {
           const event = await entry.run.fetchResult();
@@ -267,20 +285,21 @@ export function createStoryGenerationController(
         }
         return attach(entry.run, true);
       } catch (error) {
-        if (isCurrent(entry)) dependencies.onError?.(error);
+        if (!entry || isCurrent(entry)) dependencies.onError?.(error, "retry");
         return false;
       }
     },
     async discard() {
-      const entry = active;
-      if (!entry || !isCurrent(entry)) return false;
+      let entry: AttachedRun | null = null;
       try {
+        entry = await attempt();
+        if (!entry || !isCurrent(entry)) return false;
         await entry.run.discardGeneration();
         if (!isCurrent(entry)) return false;
         entry.session.apply({ type: "settled", outcome: "discarded", error: new Error("Generation discarded.") });
         return finalizeTerminal(entry);
       } catch (error) {
-        if (isCurrent(entry)) dependencies.onError?.(error);
+        if (!entry || isCurrent(entry)) dependencies.onError?.(error, "discard");
         return false;
       }
     },

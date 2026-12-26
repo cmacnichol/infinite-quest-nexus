@@ -305,7 +305,7 @@ describe("a new turn while the turns are read one by one", () => {
     await page.send(status("generating"), { type: "narration", text: "The gate opens." }, status("failed"), settled("failed"));
     expect([page.text(), page.context()]).toEqual([["Narration 9."], "Turn 9 of 9"]);
     expect(page.written()).toContain("Turn 10 was not finished");
-    expect(page.recovery()).toContain("Story generation needs attention");
+    expect(page.recovery()).toContain("This turn was not finished");
     expect([page.composer(), storyControl(page.root, "draft").value]).toEqual([true, "Open the gate."]);
 
     await page.go("[data-action='retry-generation']");
@@ -366,7 +366,7 @@ describe("a new turn while the turns are read one by one", () => {
     const page = await openWriting({ found: { generationRecovery } });
     await page.send(status("failed"), settled("failed"));
     expect([page.text(), page.context(), page.composer()]).toEqual([["Narration 9."], "Turn 9 of 9", true]);
-    expect(page.recovery()).toContain("Story generation needs attention");
+    expect(page.recovery()).toContain("This turn was not finished");
 
     await page.go("[data-action='retry-generation']");
     await page.send(status("generating", { attempts: 2 }), { type: "narration", text: "The gate opens." });

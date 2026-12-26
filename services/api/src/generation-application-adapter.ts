@@ -43,7 +43,7 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
   const details = error.details;
   switch (details.reason) {
     case "idempotency_mismatch":
-      return generationHttpError("The idempotency key was already used for a different generation request.", 409);
+      return generationHttpError("The idempotency key was already used for a different generation request.", 409, { code: details.reason });
     case "provider_profile_changed_refresh_required":
       return generationHttpError("The selected text provider changed while this generation was being prepared. Refresh and try again.", 409, { code: "provider_profile_changed_refresh_required" });
     case "response_schema_v2_required":
@@ -78,11 +78,11 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
     case "classification_mode_mismatch":
       return generationHttpError("The submitted turn mode does not match the Auto classification.", 409);
     case "selected_provider_unavailable":
-      return generationHttpError("Enabled text provider profile not found.", 400);
+      return generationHttpError("Enabled text provider profile not found.", 400, { code: details.reason });
     case "no_text_provider":
-      return generationHttpError("Select a text provider for this campaign or mark a default text provider.", 409);
+      return generationHttpError("Select a text provider for this campaign or mark a default text provider.", 409, { code: details.reason });
     case "stale_current_turn":
-      return generationHttpError(`Campaign is at turn ${details.actualTurnNumber}, not ${details.expectedTurnNumber}.`, 409);
+      return generationHttpError(`Campaign is at turn ${details.actualTurnNumber}, not ${details.expectedTurnNumber}.`, 409, { code: details.reason });
     case "missing_latest_turn":
       return generationHttpError("The latest accepted turn was not found.", 404);
     case "active_generation":
@@ -91,7 +91,7 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
         pendingGeneration: details.pendingGeneration ?? null
       });
     case "active_illustration":
-      return generationHttpError("Wait for the latest turn illustration to finish before retrying the turn.", 409);
+      return generationHttpError("Wait for the latest turn illustration to finish before retrying the turn.", 409, { code: details.reason });
     case "result_not_completed":
       return generationHttpError(
         ["failed", "recoverable", "cancelled", "discarded"].includes(details.generationStatus ?? "")

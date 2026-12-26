@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { captureEvidence } from "./helpers/evidence.js";
 import { tabTo } from "./helpers/keyboard.js";
 import { installStoryReader, sceneText, type StoryReaderOptions } from "./helpers/story-reader-fixture.js";
@@ -475,6 +475,177 @@ test.describe("a draft", () => {
   });
 });
 
+test.describe("a turn that fails", () => {
+  const failure = (page: Page) => page.locator("[data-start-failure]");
+  const recovery = (page: Page) => page.locator("[data-story-recovery]");
+  const refused = { status: 409, answer: { error: "Conflict", message: "Load matching records through TEXT_SCHEMA_VERIFICATION_FILE.", code: "required_response_schema_unverified",
+    details: { code: "required_response_schema_unverified" }, correlationId: "fixture-refusal" } };
+
+  for (const [mode, turnControlStyle] of [["game", "flexible_action"], ["storyteller", "flexible_scene"]] as const)
+    for (const [name, size] of [["desktop", desktop], ["phone", phone]] as const)
+      for (const theme of ["light", "dark"] as const) test(`says what happened and what to do next, in ${mode} on a ${name} in the ${theme} theme`, async ({ page }, info) => {
+        await page.emulateMedia({ colorScheme: theme });
+        const story = await open(page, { size, turnControlStyle });
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        const text = "Row toward the third cross.";
+        await draft(page).fill(text);
+        story.troubleNextStart(refused);
+        await page.locator(webNextStory.submit).click();
+        const alert = failure(page).getByRole("alert");
+        await expect(alert).toHaveText(/^The selected model cannot give the answer format.*then send the turn again\.$/u);
+        await expect(alert).toBeInViewport({ ratio: 1 });
+        // It is right above the button that sent the turn, and the text is still there.
+        const button = (await page.locator(webNextStory.submit).boundingBox())!, box = (await failure(page).boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(button.y);
+        expect(button.y - box.y - box.height).toBeLessThan(120);
+        await expect(draft(page)).toHaveValue(text);
+        await expect(failure(page).getByRole("link", { name: "Open provider settings", exact: true })).toHaveAttribute("href", /section=providers&returnTo=%2Fapp%2Fstory%2F/u);
+        await expect(failure(page).getByText("TEXT_SCHEMA_VERIFICATION_FILE")).toBeHidden();
+        await captureEvidence(page, { path: info.outputPath(`start-refused-${mode}-${name}-${theme}.png`) });
+
+        await page.locator(webNextStory.submit).click();
+        await expect(preview(page)).toBeVisible();
+        await expect(failure(page)).toHaveCount(0);
+        await story.write("The boat turns.");
+        await story.fail({ code: "provider_authentication_failed", message: "The provider rejected the credentials." });
+        await expect(recovery(page).getByRole("heading")).toHaveText("This turn was not finished");
+        await expect(recovery(page).locator(".story-failure-cause")).toHaveText("The text provider did not accept the API key, or the key may not use this model.");
+        await expect(recovery(page)).toContainText("Check the API key in the provider settings, discard this attempt, then start the turn again.");
+        // The attempt keeps the old key, so it cannot succeed.
+        await expect(recovery(page).getByRole("button")).toHaveCount(1);
+        await expect(recovery(page).getByRole("button", { name: "Discard this attempt", exact: true })).toBeVisible();
+        await expect(recovery(page).getByRole("link", { name: "Open provider settings", exact: true })).toBeInViewport();
+        await expect(recovery(page).getByText("Attempt ID:")).toBeHidden();
+        await captureEvidence(page, { path: info.outputPath(`failed-${mode}-${name}-${theme}.png`) });
+        await recovery(page).getByText("Technical details", { exact: true }).click();
+        await expect(recovery(page).getByText("Attempt ID: 55555555-5555-4555-8555-555555555555")).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+        if (name === "phone") for (const target of [recovery(page).getByRole("button"), recovery(page).getByRole("link")]) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+        await captureEvidence(page, { path: info.outputPath(`failed-details-${mode}-${name}-${theme}.png`) });
+        expect(story.errors).toEqual([]);
+      });
+
+  test("needs one press of Try again", async ({ page }) => {
+    const story = await open(page);
+    await draft(page).fill("Row toward the third cross.");
+    await draft(page).press("Enter");
+    await story.fail({ code: "provider_rate_limited", message: "The provider rate limit was reached. Wait before retrying." });
+    await expect(recovery(page)).toContainText("The text provider has received too many requests.Wait a minute, then try again.");
+    await recovery(page).getByRole("button", { name: "Try again", exact: true }).click();
+    await story.write("The boat turns.");
+    await expect(preview(page)).toContainText("The boat turns.");
+    await story.accept();
+    await expect(scene(page, 13)).toContainText("The boat turns.");
+    await expect(recovery(page)).toBeHidden();
+    expect(story.writes.filter(({ path }) => path.endsWith("/retry"))).toHaveLength(1);
+    expect(story.started()).toBe(1);
+  });
+
+  test.describe("before it began", () => {
+    const text = "Row toward the third cross.";
+    /** Sends the text while something goes wrong, then opens the story again. */
+    async function sendAndReload(page: Page, story: Awaited<ReturnType<typeof open>>, says: string) {
+      await expect(failure(page).getByRole("alert")).toContainText(says);
+      await expect(draft(page)).toHaveValue(text);
+      await expect(page.getByText("Draft saved on this device")).toBeVisible();
+      await page.reload();
+      await expect(page.locator("[data-page=story-player]")).toHaveAttribute("aria-busy", "false");
+      expect(sent(story)).toHaveLength(1);
+    }
+
+    for (const [name, trouble, says] of [
+      ["refused", refused, "The selected model cannot give the answer format"],
+      ["lost on its way", "request_lost", "it is not known whether it began"],
+      ["met by an error of the server", { status: 500, answer: { error: "Internal Server Error", message: "Unexpected.", correlationId: "fixture-500" } }, "it is not known whether it began"]
+    ] as const) test(`waits in the composer after a reload when it was ${name}`, async ({ page }) => {
+      const story = await open(page);
+      await draft(page).fill(text);
+      story.troubleNextStart(trouble);
+      await draft(page).press("Enter");
+      await sendAndReload(page, story, says);
+      // Nothing was sent when the story was opened. The text waits for the player.
+      await expect(draft(page)).toHaveValue(text);
+      await expect(preview(page)).toBeHidden();
+      expect(story.started()).toBe(0);
+      await page.locator(webNextStory.submit).click();
+      await expect(preview(page)).toBeVisible();
+      expect([sent(story).length, story.started()]).toEqual([2, 1]);
+      await story.write("The boat turns.");
+      await story.accept();
+      await expect(scene(page, 13)).toContainText("The boat turns.");
+      await expect(draft(page)).toHaveValue("");
+    });
+
+    test("is followed when only the answer was lost", async ({ page }) => {
+      const story = await open(page);
+      await draft(page).fill(text);
+      story.troubleNextStart("answer_lost");
+      await draft(page).press("Enter");
+      await expect(preview(page)).toBeVisible();
+      await expect(failure(page)).toHaveCount(0);
+      await page.reload();
+      await expect(preview(page)).toBeVisible();
+      await story.write("The boat turns.");
+      await expect(preview(page)).toContainText("The boat turns.");
+      await story.accept();
+      await expect(scene(page, 13)).toContainText("The boat turns.");
+      await expect(draft(page)).toHaveValue("");
+      expect([sent(story).length, story.started()]).toEqual([1, 1]);
+    });
+
+    for (const again of ["a reload", "sending it again"] as const) test(`is found by ${again} when the connection was gone for longer`, async ({ page }) => {
+      const story = await open(page);
+      await draft(page).fill(text);
+      story.troubleNextStart("answer_lost");
+      const offline = (route: Route) => route.abort("failed");
+      await page.route("**/sync-status", offline);
+      await draft(page).press("Enter");
+      await expect(failure(page).getByRole("alert")).toContainText("Send the turn again. It will not be written twice.");
+      await expect(draft(page)).toHaveValue(text);
+      await page.unroute("**/sync-status", offline);
+      if (again === "a reload") await page.reload();
+      else await page.locator(webNextStory.submit).click();
+      await expect(preview(page)).toBeVisible();
+      // A turn that fails now gives its text back all the same.
+      await story.fail();
+      await expect(recovery(page)).toBeVisible();
+      await expect(draft(page)).toHaveValue(text);
+      expect(story.started()).toBe(1);
+    });
+
+    test("offers the text of a rewrite again after a reload", async ({ page }) => {
+      const story = await open(page);
+      await page.locator(webNextStory.retry).click();
+      const dialog = page.getByRole("dialog", { name: /Turn 12/u });
+      await dialog.getByRole("textbox").fill("Ask about the letter first.");
+      story.troubleNextStart("request_lost");
+      await dialog.locator("[data-action='regenerate-turn']").click();
+      await expect(dialog.getByRole("alert")).toContainText("it is not known whether it began");
+      await page.reload();
+      await expect(scene(page, 12)).toBeVisible();
+      await expect(preview(page)).toBeHidden();
+      await page.locator(webNextStory.retry).click();
+      await expect(dialog.getByRole("textbox")).toHaveValue("Ask about the letter first.");
+      expect([sent(story).length, story.started()]).toEqual([1, 0]);
+    });
+  });
+
+  test("says in its own dialog why the latest turn was not written again", async ({ page }, info) => {
+    const story = await open(page, { size: phone });
+    await page.locator(webNextStory.retry).click();
+    const dialog = page.getByRole("dialog", { name: /Turn 12/u });
+    story.troubleNextStart(refused);
+    await dialog.locator("[data-action='regenerate-turn']").click();
+    await expect(dialog.getByRole("alert")).toContainText("The selected model cannot give the answer format");
+    await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
+    await expect(failure(page)).toHaveCount(1);
+    await captureEvidence(page, { path: info.outputPath("retry-refused-phone.png") });
+    await dialog.locator("[data-action='regenerate-turn']").click();
+    await expect(dialog).toBeHidden();
+    await expect(preview(page)).toBeVisible();
+  });
+});
+
 test.describe("a turn that is written", () => {
   test("goes with Enter, is followed to its end, and opens at its beginning when it is done", async ({ page }, info) => {
     const story = await open(page);
@@ -698,7 +869,7 @@ test.describe("a turn that is written", () => {
     await expect(context(page)).toHaveText("Turn 12 of 12");
     // Whoever connects to the stream is told the state of the job first.
     await story.fail();
-    await recovery.getByRole("button", { name: "Retry generation", exact: true }).click();
+    await recovery.getByRole("button", { name: "Try again", exact: true }).click();
     await story.write(sceneText(13));
     await expect(preview(page)).toContainText("Writing Turn 13…");
     await expect(preview(page)).toContainText("scene 13");
@@ -759,9 +930,9 @@ test.describe("a turn that is written", () => {
     await draft(page).press("Enter");
     await expect(preview(page)).toBeVisible();
     await story.fail();
-    await expect(page.locator("[data-story-recovery]")).toContainText("Story generation needs attention");
+    await expect(page.locator("[data-story-recovery]")).toContainText("This turn was not finished");
     await expect(draft(page)).toHaveValue("Row toward the third cross.");
-    await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard this attempt", exact: true }).click();
     await expect(page.locator("[data-story-recovery]")).toBeHidden();
     await expect(draft(page)).toHaveValue("Row toward the third cross.");
     await expect(scene(page, 12)).toBeVisible();
@@ -784,7 +955,7 @@ test.describe("a turn that is written", () => {
     await dialog.locator("[data-action='regenerate-turn']").click();
     await expect(preview(page)).toBeVisible();
     await story.fail();
-    await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard this attempt", exact: true }).click();
     await page.locator(webNextStory.retry).click();
     await expect(dialog.getByRole("textbox")).toHaveValue("Ask about the letter first.");
     await dialog.getByRole("textbox").fill("Say nothing.");
@@ -824,7 +995,7 @@ test.describe("a turn that is written", () => {
       await expect(page.locator("[data-story-recovery]")).toBeInViewport();
       await expect(scene(page, 12)).toBeVisible();
       await expect(scene(page, 12)).toContainText(old);
-      await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard generation job", exact: true }).click();
+      await page.locator("[data-story-recovery]").getByRole("button", { name: "Discard this attempt", exact: true }).click();
       await expect(scene(page, 12)).toBeVisible();
 
       await page.locator(webNextStory.retry).click();

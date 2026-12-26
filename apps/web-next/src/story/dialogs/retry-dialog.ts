@@ -2,6 +2,7 @@ import type { StoryLengthProfile } from "@infinite-quest/contracts";
 import { confirmDiscard } from "../../ui/confirm-dialog.js";
 import { createField } from "../../ui/controls.js";
 import { actionButton, make } from "../dom.js";
+import { mountStartFailure, type StartFailure } from "../failure-parts.js";
 import { DRAFT_LIMIT } from "../ui/draft-field.js";
 import { mountTurnLength } from "../ui/turn-length.js";
 import { openToolDialog } from "./tool-dialog.js";
@@ -13,8 +14,8 @@ export function openRetryDialog(slot: HTMLElement, opener: HTMLElement | null, o
   /** The character that the turn follows. The new version follows the same one. */
   leader: string | null;
   campaignLength: StoryLengthProfile;
-  /** Whether the new version was queued. */
-  submit: (action: string, length: StoryLengthProfile | null) => Promise<boolean>;
+  /** Whether the new version was queued, or why it was not. */
+  submit: (action: string, length: StoryLengthProfile | null) => Promise<boolean | StartFailure>;
   onClose: () => void;
 }>) {
   let closed = false;
@@ -29,10 +30,11 @@ export function openRetryDialog(slot: HTMLElement, opener: HTMLElement | null, o
   dialog.element.dataset.storyRetry = "";
   const action = createField(document, "What you wrote for this turn", { rows: 4, value: options.action, maxLength: DRAFT_LIMIT });
   action.dataset.retryAction = "";
+  const failure = mountStartFailure(document);
   const turnLength = mountTurnLength(document, (profile) => { length = profile; updateLength(); });
   const updateLength = () => turnLength.update({ campaignDefault: options.campaignLength, override: length, disabled: action.disabled });
   updateLength();
-  dialog.body.append(make(document, "p", "", `The turn is written again${options.leader ? ` for ${options.leader}` : ""}. The new version takes the place of the old one. If you cancel or it cannot be finished, the old one comes back.`), action, turnLength.element);
+  dialog.body.append(make(document, "p", "", `The turn is written again${options.leader ? ` for ${options.leader}` : ""}. The new version takes the place of the old one. If you cancel or it cannot be finished, the old one comes back.`), action, turnLength.element, failure.element);
   const submit = actionButton(document, "regenerate-turn", "Regenerate turn", "primary");
   dialog.footer.append(submit);
 
@@ -41,13 +43,15 @@ export function openRetryDialog(slot: HTMLElement, opener: HTMLElement | null, o
     if (!action.value.trim()) { dialog.say("Write something for this turn first."); action.focus(); return; }
     submit.disabled = action.disabled = true;
     updateLength();
+    failure.update(null);
     dialog.say("Sending…");
     void options.submit(action.value, length).catch(() => false).then((sent) => {
       if (closed) return;
-      if (sent) { dialog.close(); return; }
+      if (sent === true) { dialog.close(); return; }
       submit.disabled = action.disabled = false;
       updateLength();
-      dialog.say("The turn could not be sent. Your text is still here and the turn is unchanged.");
+      dialog.say(sent ? "" : "The turn could not be sent. Your text is still here.");
+      if (sent) failure.update(sent);
     });
   };
   submit.addEventListener("click", send);

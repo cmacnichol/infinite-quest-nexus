@@ -57,7 +57,7 @@ type MappingFixture = Readonly<{
 }>;
 
 const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> = {
-  idempotency_mismatch: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The idempotency key was already used for a different generation request." },
+  idempotency_mismatch: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The idempotency key was already used for a different generation request.", expectedDetails: { code: "idempotency_mismatch" } },
   provider_profile_changed_refresh_required: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The selected text provider changed while this generation was being prepared. Refresh and try again.", expectedDetails: { code: "provider_profile_changed_refresh_required" } },
   response_schema_v2_required: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This provider needs V2 for structured output. Set NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true and verify the model, or choose Legacy JSON in Settings > Provider Profiles > Advanced model and provider settings > Structured output.", expectedDetails: { code: "response_schema_v2_required" } },
   required_response_schema_incompatible: {
@@ -83,9 +83,9 @@ const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> 
   classification_id_forbidden: { kind: "invalid_state", details: {}, expectedStatusCode: 400, expectedMessage: "Classification IDs are valid only for Auto input." },
   classification_missing_or_expired: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The Auto classification is missing, expired, consumed, or does not match this input." },
   classification_mode_mismatch: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The submitted turn mode does not match the Auto classification." },
-  selected_provider_unavailable: { kind: "provider_required", details: {}, expectedStatusCode: 400, expectedMessage: "Enabled text provider profile not found." },
-  no_text_provider: { kind: "provider_required", details: {}, expectedStatusCode: 409, expectedMessage: "Select a text provider for this campaign or mark a default text provider." },
-  stale_current_turn: { kind: "stale_turn", details: { actualTurnNumber: 5, expectedTurnNumber: 3 }, expectedStatusCode: 409, expectedMessage: "Campaign is at turn 5, not 3." },
+  selected_provider_unavailable: { kind: "provider_required", details: {}, expectedStatusCode: 400, expectedMessage: "Enabled text provider profile not found.", expectedDetails: { code: "selected_provider_unavailable" } },
+  no_text_provider: { kind: "provider_required", details: {}, expectedStatusCode: 409, expectedMessage: "Select a text provider for this campaign or mark a default text provider.", expectedDetails: { code: "no_text_provider" } },
+  stale_current_turn: { kind: "stale_turn", details: { actualTurnNumber: 5, expectedTurnNumber: 3 }, expectedStatusCode: 409, expectedMessage: "Campaign is at turn 5, not 3.", expectedDetails: { code: "stale_current_turn" } },
   missing_latest_turn: { kind: "not_found", details: {}, expectedStatusCode: 404, expectedMessage: "The latest accepted turn was not found." },
   active_generation: {
     kind: "active_job",
@@ -94,7 +94,7 @@ const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> 
     expectedMessage: "This campaign already has an active story generation.",
     expectedDetails: { code: "active_generation_exists", pendingGeneration }
   },
-  active_illustration: { kind: "active_job", details: {}, expectedStatusCode: 409, expectedMessage: "Wait for the latest turn illustration to finish before retrying the turn." },
+  active_illustration: { kind: "active_job", details: {}, expectedStatusCode: 409, expectedMessage: "Wait for the latest turn illustration to finish before retrying the turn.", expectedDetails: { code: "active_illustration" } },
   result_not_completed: { kind: "invalid_state", details: { generationStatus: "failed" }, expectedStatusCode: 409, expectedMessage: "Generation could not be completed." },
   retry_protocol_incompatible: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This generation uses an incompatible prompt protocol. Discard it and enqueue a new generation." },
   response_contract_identity_mismatch: {
@@ -223,7 +223,7 @@ describe("generation application adapter", () => {
     ["missing Auto classification conflict", "conflict", { reason: "classification_missing_or_expired" }, 409, "The Auto classification is missing, expired, consumed, or does not match this input.", undefined],
     ...(["failed", "recoverable", "cancelled", "discarded"] as const).map((generationStatus) => ["terminal result " + generationStatus, "invalid_state", { reason: "result_not_completed", generationStatus }, 409, "Generation could not be completed.", undefined] as const),
     ["non-terminal result", "invalid_state", { reason: "result_not_completed", generationStatus: "generating" }, 409, "Generation is generating.", undefined],
-    ["concrete stale turn", "stale_turn", { reason: "stale_current_turn", actualTurnNumber: 9, expectedTurnNumber: 6 }, 409, "Campaign is at turn 9, not 6.", undefined],
+    ["concrete stale turn", "stale_turn", { reason: "stale_current_turn", actualTurnNumber: 9, expectedTurnNumber: 6 }, 409, "Campaign is at turn 9, not 6.", { code: "stale_current_turn" }],
     ["active generation without pending job", "active_job", { reason: "active_generation" }, 409, "This campaign already has an active story generation.", { code: "active_generation_exists", pendingGeneration: null }],
     ["not found campaign", "not_found", { campaignId }, 404, "Campaign not found.", undefined],
     ["not found job", "not_found", { jobId }, 404, "Generation job not found.", undefined],
