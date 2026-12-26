@@ -1,8 +1,8 @@
 import { manifestRoutingSchema } from "../../../packages/contracts/src/manifest-routing.js";
 import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { projectProviderFailureEvidence, providerRejectionMessage } from "../../../packages/contracts/src/provider-failure.js";
-import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
-import { readFrozenHistoryRevision, readFrozenTurnFollowUps } from "../../../packages/application/src/memory/generation-context.js";
+import type { CastWireRevision, GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
+import { readFrozenCastWireRevision, readFrozenHistoryRevision, readFrozenTurnFollowUps } from "../../../packages/application/src/memory/generation-context.js";
 import { readStoryWriterRequest } from "../../../packages/contracts/src/story-writer-request.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { castTrackingProblemSchema, type CastTrackingProblem } from "../../../packages/contracts/src/campaign-cast-automatic.js";
@@ -2313,6 +2313,7 @@ async function executeLoadedGeneration(
   let frozenPointOfView: { characterId: string | null } | null = null;
   let contextLayout: GenerationContextLayout | null = null;
   let historyRevision: 1 | 2 = 1;
+  let castWireRevision: CastWireRevision = 1;
   let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
   let cacheMarkerModel: string | null = null;
   let turnFollowUps: ReturnType<typeof readFrozenTurnFollowUps> = null;
@@ -2326,6 +2327,7 @@ async function executeLoadedGeneration(
     needsNewerBinary = generationJobNeedsNewerBinary(markers);
     if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
     if (!needsNewerBinary) historyRevision = readFrozenHistoryRevision(job.context_options, frozenStoryMemoryPolicySnapshot);
+    if (!needsNewerBinary) castWireRevision = readFrozenCastWireRevision(job.context_options, frozenStoryMemoryPolicySnapshot);
     if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
     if (!needsNewerBinary) cacheMarkerModel = readFrozenCacheMarkerModel(job.context_options);
     if (!needsNewerBinary) turnFollowUps = readFrozenTurnFollowUps(job.context_options);
@@ -3066,7 +3068,7 @@ async function executeLoadedGeneration(
             : undefined,
           frozenStoryMemoryPolicySnapshot?.contextProtocol,
           storytellerTrackersInactive(generationPolicy),
-          contextLayout, historyRevision, sentStoryInput
+          contextLayout, historyRevision, sentStoryInput, castWireRevision
         );
         const reservation = {
           recentTurnIds: reservationPlan.promptContext.recentTurns?.map((turn) => turn.sourceId) ?? [],
@@ -3115,7 +3117,7 @@ async function executeLoadedGeneration(
           : undefined,
         frozenStoryMemoryPolicySnapshot?.contextProtocol,
         storytellerTrackersInactive(generationPolicy),
-        contextLayout, historyRevision, sentStoryInput
+        contextLayout, historyRevision, sentStoryInput, castWireRevision
       );
       promptContext = planned.promptContext;
       const { storyInput, contextPlan } = planned;

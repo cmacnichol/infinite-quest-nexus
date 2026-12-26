@@ -78,12 +78,24 @@ integration("the frozen context layout", () => {
   const append = async (f: Campaign, jobs = application(), extra: Record<string, unknown> = {}) => (await jobs.enqueueAppend(f.scope, generationRequestSchema.parse(body(extra)))).id;
   const options = async (jobId: string) => (await pool.query("SELECT context_options FROM generation_jobs WHERE id=$1", [jobId])).rows[0].context_options;
   /** The job as a build without this layout stores and reads it. */
-  const withoutLayout = (jobId: string) => pool.query("UPDATE generation_jobs SET context_options=context_options-'contextLayout'-'historyRevision' WHERE id=$1", [jobId]);
+  const withoutLayout = (jobId: string) => pool.query("UPDATE generation_jobs SET context_options=context_options-'contextLayout'-'historyRevision'-'castWireRevision' WHERE id=$1", [jobId]);
+  /** The job as a build that sends the evidence IDs of character fields stores and reads it. */
+  const withoutCastWireRevision = (jobId: string) => pool.query("UPDATE generation_jobs SET context_options=context_options-'castWireRevision' WHERE id=$1", [jobId]);
+  /** Records what Mara wears in turn 2. The result is the ID of that observation. */
+  async function observeCloak(f: Campaign): Promise<string> {
+    const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
+    const source = (await pool.query("SELECT id,narration FROM turns WHERE campaign_id=$1 AND turn_number=2", [f.scope.campaignId])).rows[0];
+    return (await cast.applyBatch(f.scope, { boundary: (await cast.current(f.scope)).boundary, idempotencyKey: randomUUID(), commands: [
+      { kind: "observe", characterId: f.mara, field: "state.clothing", value: "a grey cloak", mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
+        evidence: { kind: "turn", turnId: source.id, turnNumber: 2, narrationRevision: 0, sourceHash: sha256(source.narration), paragraphId: "p1", quote: source.narration } }
+    ] })).observationIds[0]!;
+  }
+  const askMara = { action: "Ask Mara to open the door." };
   /** What submission froze. The job is then cancelled, so the campaign can take another. */
   const frozen = async (jobId: string) => {
     const value = await options(jobId);
     await application().cancel({ ownerUserId, jobId });
-    return { layout: value.contextLayout, revision: value.historyRevision, protocol: value.storyMemoryPolicy?.contextProtocol };
+    return { layout: value.contextLayout, revision: value.historyRevision, cast: value.castWireRevision, protocol: value.storyMemoryPolicy?.contextProtocol };
   };
 
   const story = (updates: unknown[] = []) => JSON.stringify({ narration: "You open the harbor door, and Alden steps in from the rain.", choices: ["Knock.", "Wait.", "Call out.", "Leave."], custom_action_suggestion: "Listen at the door.",
@@ -114,7 +126,10 @@ integration("the frozen context layout", () => {
         execute: async (request: ProviderRequest, policy?: { frozenReasoningEffort?: string | null }) => {
           efforts.push(policy?.frozenReasoningEffort);
           requests.push(request);
-          return { content: settings.content?.(request) ?? story(), responseId: randomUUID(), finishReason: "stop", outputLimited: false, modelInstanceId: "synthetic",
+          // A continuity review accepts only the answer to the exact body that it prepared.
+          const review = String(request.input).includes('"protocol":"story-continuity-review-v1"');
+          return { ...(review ? { preparedRequest: serializeProviderRequest({ ...provider, baseUrl: "" } as never, request) } : {}),
+            content: settings.content?.(request) ?? story(), responseId: randomUUID(), finishReason: "stop", outputLimited: false, modelInstanceId: "synthetic",
             usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30, cachedInputTokens: 4, cacheWriteInputTokens: 2 }, reportedCost: null, rawMetadata: {} };
         } }),
       promptFromSnapshot: (snapshot: Record<string, { content?: string }> | undefined, key: PromptTemplateKey) => snapshot?.[key]?.content ?? PROMPT_TEMPLATE_CATALOG[key].defaultContent,
@@ -132,7 +147,7 @@ integration("the frozen context layout", () => {
 
   it("append and replace-latest freeze the layout, with and without a switch", async () => {
     const f = await campaign(), { mara } = f;
-    const expected = { layout: STABLE, revision: 2, protocol: "current-continuity-v13" };
+    const expected = { layout: STABLE, revision: 2, cast: 2, protocol: "current-continuity-v13" };
     expect(await frozen(await append(f))).toEqual(expected);
     expect(await frozen(await append(f, application(), { pointOfViewCharacterId: mara }))).toEqual(expected);
     const replace = async () => (await application().enqueueReplacement(f.scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }))).id;
@@ -145,8 +160,8 @@ integration("the frozen context layout", () => {
 
   it("freezes typed evidence without changing the layout when history coverage is off", async () => {
     const f = await campaign(), untracked = await campaign({ characterTracking: "off" });
-    expect(await frozen(await append(f, application(false)))).toEqual({ layout: undefined, revision: 2, protocol: "current-continuity-v12" });
-    const expected = { layout: undefined, revision: 2, protocol: "current-continuity-v3" };
+    expect(await frozen(await append(f, application(false)))).toEqual({ layout: undefined, revision: 2, cast: 2, protocol: "current-continuity-v12" });
+    const expected = { layout: undefined, revision: 2, cast: undefined, protocol: "current-continuity-v3" };
     expect(await frozen(await append(untracked))).toEqual(expected);
     const replacement = await application().enqueueReplacement(untracked.scope,
       generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }));
@@ -156,7 +171,7 @@ integration("the frozen context layout", () => {
       expect(await frozen(await append(untracked))).toEqual(expected);
     }
     await pool.query("DELETE FROM campaign_story_memory_enrollments WHERE campaign_id=$1", [untracked.scope.campaignId]);
-    expect(await frozen(await append(untracked))).toEqual({ layout: undefined, revision: undefined, protocol: undefined });
+    expect(await frozen(await append(untracked))).toEqual({ layout: undefined, revision: undefined, cast: undefined, protocol: undefined });
   });
 
   it.each([1, 2])("keeps v3 Story Memory on the original layout and replays evidence revision %i", async revision => {
@@ -198,7 +213,8 @@ integration("the frozen context layout", () => {
 
   it("a client cannot set the layout", async () => {
     const f = await campaign();
-    const request = generationRequestSchema.parse(body({ contextLayout: STABLE, historyRevision: 99 }, { contextLayout: STABLE, historyRevision: 99, routeSettingsSource: "profile" }));
+    const request = generationRequestSchema.parse(body({ contextLayout: STABLE, historyRevision: 99, castWireRevision: 99 }, { contextLayout: STABLE, historyRevision: 99, castWireRevision: 99, routeSettingsSource: "profile" }));
+    expect(JSON.stringify(request)).not.toContain("castWireRevision");
     expect(JSON.stringify(request)).not.toContain("historyRevision");
     expect(JSON.stringify(request)).not.toContain("routeSettingsSource");
     expect(JSON.stringify(request)).not.toContain("contextLayout");
@@ -326,7 +342,7 @@ integration("the frozen context layout", () => {
     expect(job.error_code).not.toBe("generation_checkpoint_incompatible");
   });
 
-  it.each([{ contextLayout: "stable-prefix-v9" }, { historyRevision: 99 }])("a worker refuses unknown layout or history markers %j before any provider call", async marker => {
+  it.each([{ contextLayout: "stable-prefix-v9" }, { historyRevision: 99 }, { castWireRevision: 99 }])("a worker refuses unknown layout, history or cast markers %j before any provider call", async marker => {
     const f = await campaign(), jobId = await append(f);
     await pool.query("UPDATE generation_jobs SET context_options=context_options||$2::jsonb WHERE id=$1", [jobId, marker]);
     const { requests, job } = await run(jobId);
@@ -522,24 +538,23 @@ integration("the frozen context layout", () => {
     expect(await turnCount(other)).toBe(0);
   });
 
-  it("keeps a turn that takes the evidence ID of a recorded character field for a fact ID", async () => {
-    const f = await campaign({ facts: ["The harbor lamp is lit."] });
-    const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
-    const source = (await pool.query("SELECT id,narration FROM turns WHERE campaign_id=$1 AND turn_number=2", [f.scope.campaignId])).rows[0];
-    const observationId = (await cast.applyBatch(f.scope, { boundary: (await cast.current(f.scope)).boundary, idempotencyKey: randomUUID(), commands: [
-      { kind: "observe", characterId: f.mara, field: "state.clothing", value: "a grey cloak", mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
-        evidence: { kind: "turn", turnId: source.id, turnNumber: 2, narrationRevision: 0, sourceHash: sha256(source.narration), paragraphId: "p1", quote: source.narration } }
-    ] })).observationIds[0]!;
+  it.each([1, 2])("keeps a turn that takes the evidence ID of a recorded character field for a fact ID (cast wire revision %i)", async revision => {
+    const f = await campaign({ facts: ["The harbor lamp is lit."] }), observationId = await observeCloak(f);
     const stored = async () => ({
       facts: (await pool.query("SELECT content,valid_until_turn FROM campaign_canonical_facts WHERE campaign_id=$1 ORDER BY content", [f.scope.campaignId])).rows,
       observations: (await pool.query("SELECT id,value FROM campaign_cast_observations WHERE campaign_id=$1", [f.scope.campaignId])).rows
     });
 
-    const accepted = await run(await append(f, undefined, { action: "Ask Mara to open the door." }), {
+    const jobId = await append(f, undefined, askMara);
+    if (revision === 1) await withoutCastWireRevision(jobId);
+    const accepted = await run(jobId, {
       content: () => story([{ content: "Mara has put her cloak away.", supersedes_fact_ids: [observationId] }])
     });
-    // The prompt itself offers this ID, which is why a model names it.
-    expect(String(accepted.requests[0]!.input)).toContain(`${observationId}:state.clothing`);
+    const sent = String(accepted.requests[0]!.input);
+    expect(sent).toContain("a grey cloak");
+    // A job from before the revision offers this ID, which is why a model names it. A new job does not show it.
+    if (revision === 1) expect(sent).toContain(`"evidenceId":"${observationId}:state.clothing"`);
+    else expect(sent).not.toContain(observationId);
     expect(accepted.job).toMatchObject({ status: "completed", error_code: null });
     expect(await stored()).toEqual({
       facts: [{ content: "Mara has put her cloak away.", valid_until_turn: null }, { content: "The harbor lamp is lit.", valid_until_turn: null }],
@@ -547,5 +562,53 @@ integration("the frozen context layout", () => {
     });
     expect((await pool.query("SELECT state_snapshot_private->'canonicalFactUpdates' AS updates FROM turns WHERE campaign_id=$1 AND turn_number=3", [f.scope.campaignId])).rows)
       .toEqual([{ updates: [{ content: "Mara has put her cloak away.", supersedesFactIds: [] }] }]);
+  });
+
+  it("replays a job from before the cast wire revision, and refuses a draft whose cast block is gone", async () => {
+    const old = await campaign(), oldCloak = await observeCloak(old), oldJob = await append(old, undefined, askMara);
+    await withoutCastWireRevision(oldJob);
+    const lost = await run(oldJob, { loseWorkerAfterDraft: true });
+    expect(String(lost.requests[0]!.input)).toContain(`${oldCloak}:state.clothing`);
+    const resumed = await run(oldJob);
+    expect(resumed.requests).toEqual([]);
+    expect(resumed.job).toMatchObject({ status: "completed", error_code: null, attempts: 2 });
+
+    // What an earlier build does with a new job: it sends the IDs again, so the draft no longer matches its request.
+    const rolledBack = await campaign();
+    await observeCloak(rolledBack);
+    const newJob = await append(rolledBack, undefined, askMara);
+    expect((await run(newJob, { loseWorkerAfterDraft: true })).requests).toHaveLength(1);
+    await withoutCastWireRevision(newJob);
+    const refused = await run(newJob);
+    expect(refused.requests).toEqual([]);
+    expect(refused.job.error_code).toBe("generation_checkpoint_incompatible");
+    expect(await turnCount(rolledBack)).toBe(0);
+  });
+
+  it("gives the continuity review the evidence of a character field without showing its ID", async () => {
+    const f = await campaign(), observationId = await observeCloak(f);
+    await pool.query("UPDATE campaign_story_memory_enrollments SET review_mode='observe' WHERE campaign_id=$1", [f.scope.campaignId]);
+    const jobId = await append(f, undefined, askMara);
+    // The reviewer cites the entry that carries the cloak.
+    const { requests, job } = await run(jobId, { content: (request) => {
+      const input = JSON.parse(String(request.input));
+      if (input.protocol !== "story-continuity-review-v1") return story();
+      const cited = input.evidence.find((entry: { content: string }) => entry.content.startsWith('{"authority":"observation","field":"state.clothing"'));
+      const quote = input.draft.narration.slice(0, 3);
+      return JSON.stringify({ version: "story-continuity-review-v1", verdict: "conflict", findings: [{ kind: "contradiction", category: "object_state", severity: "contradiction",
+        basis: { kind: "source", evidenceId: cited.id, quote: "a grey cloak" }, output: { path: "/narration", start: 0, end: 3, quote }, explanation: "The cloak is missing." }] });
+    } });
+    expect(job).toMatchObject({ status: "completed", error_code: null });
+    expect(requests).toHaveLength(2);
+    expect(requests.map((request) => String(request.input)).join("\n")).not.toContain(observationId);
+
+    const saved = (await pool.query("SELECT orchestration_private AS value FROM generation_jobs WHERE id=$1", [jobId])).rows[0].value;
+    const evidence = saved.sourceEvidenceManifest.entries.find((entry: { source: { id: string } }) => entry.source.id === `${f.mara}:${observationId}:state.clothing`);
+    expect(evidence).toMatchObject({ semanticRole: "accepted_narration", selectionGroup: "cast", source: { kind: "cast", turnNumber: 2 } });
+    expect(JSON.parse(evidence.content)).toEqual({ field: "state.clothing", value: "a grey cloak", authority: "observation", source: { kind: "turn", turnNumber: 2 } });
+    expect(saved.sourceEvidenceManifest.requiredReviewEvidenceIds).toContain(evidence.id);
+    // The finding holds, so the review accepted the citation.
+    expect(saved.continuityReview).toMatchObject({ status: "completed", verdict: "conflict" });
+    expect(JSON.stringify(saved.continuityReview)).toContain(evidence.id);
   });
 });

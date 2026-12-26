@@ -7,7 +7,7 @@ import type { StoryMemoryPolicy } from "../../../packages/contracts/src/story-me
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol } from "../../../packages/contracts/src/story-memory-policy.js";
 import { canonicalEvidenceJson, createStoryEvidence, generationEvidenceManifestHash, hasGenerationCharacterAuthority, historyCoverageDiagnosticsSchema, type GenerationContextCandidate, type GenerationEvidenceManifest, type StoryEvidence } from "../../../packages/application/src/memory/generation-context.js";
 import type { MemoryGenerationAuthorityContext } from "../../../packages/application/src/index.js";
-import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
+import type { CastWireRevision, GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
 import type { StoryLengthWordRange } from "../../../packages/contracts/src/story-settings.js";
 import { ContextBudgetError, buildStoryMemoryUserPrompt, buildStoryUserPrompt, containsMechanicsLanguage, estimatedInputSafetyAllowanceTokens, estimateStoryTokens, planContext, projectHistoryCoverageContext, serializeProviderRequest, type TextProviderProfile } from "../../../packages/story-engine/src/index.js";
 import { selectWorldFictionReferences, sha256, stableStringify } from "../../../packages/domain/src/index.js";
@@ -21,7 +21,7 @@ import { reserveNewestWholeSuffix } from "../../../packages/application/src/memo
 import type { ProtectedFact } from "../../../packages/application/src/memory/story-history-facts.js";
 
 type SentCast = { coverage: CastContextSelection["coverage"]; notice: string; characters: {
-  characterId: string; revision: number; fields: { authority: "user" | "authored" | "observation"; evidenceId: string;
+  characterId: string; revision: number; fields: { field: string; authority: "user" | "authored" | "observation";
     source: { kind: string; effectiveTurnNumber?: number; turnNumber?: number } }[]
 }[] };
 
@@ -124,7 +124,9 @@ function generationSourceManifest(
   action: string,
   sentAuthority: Readonly<Record<string, unknown>>,
   selectedWorld: readonly ReturnType<typeof selectWorldFictionReferences>["entries"][number][],
-  typedHistory: boolean
+  typedHistory: boolean,
+  /** The selection behind `sentAuthority.cast`, from the frozen snapshot. It names the evidence of each field that was sent. */
+  castRecords: CastContextSelection["records"]
 ): GenerationEvidenceManifest {
   const authority = context.authority;
   const sourceCandidateById = new Map(context.candidates.map((candidate) => [candidate.id, candidate]));
@@ -227,7 +229,9 @@ function generationSourceManifest(
     entries.push(completeEvidence({ source, semanticRole: "character_authority", rank: index, selectionGroup: "cast",
       sourcePath: `/cast/characters/${index}`, normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
     for (const [fieldIndex, field] of character.fields.entries()) {
-      entries.push(completeEvidence({ source: { ...source, id: `${character.characterId}:${field.evidenceId}`,
+      const record = castRecords[index], captured = record?.fields[fieldIndex];
+      if (record?.characterId !== character.characterId || captured?.field !== field.field) throw new Error("A sent character field has no captured evidence.");
+      entries.push(completeEvidence({ source: { ...source, id: `${character.characterId}:${captured.evidenceId}`,
         turnNumber: field.source.effectiveTurnNumber ?? field.source.turnNumber ?? null },
       semanticRole: field.authority === "user" ? "corrected_state"
         : field.authority === "authored" ? "character_authority"
@@ -302,7 +306,9 @@ export function planGenerationPromptContext(
   /** Older jobs must reproduce their original packing and evidence exactly. */
   historyRevision: 1 | 2 = 1,
   /** What the sent request adds to `storyInput`, so that its size counts here. */
-  sentStoryInput: (storyInput: string) => string = (storyInput) => storyInput
+  sentStoryInput: (storyInput: string) => string = (storyInput) => storyInput,
+  /** The job's frozen form of the cast block. Revision 1 for a job from before the marker. */
+  castWireRevision: CastWireRevision = 1
 ) {
   const authority = context.authority;
   const historyCoverage = isHistoryCoverageContextProtocol(frozenContextProtocol);
@@ -593,7 +599,7 @@ export function planGenerationPromptContext(
         if (factMeasurementActive) factWriterSerializationCount++;
         const body = serialize(buildStoryMemoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode, historyCoverage, contextLayout));
         const manifest = generationSourceManifest(attemptId!, body, context, direction, selected,
-          worldReferences.filter((reference) => (selected.worldReferences ?? []).some((entry) => entry.sourceId === reference.sourceId)), typedHistory);
+          worldReferences.filter((reference) => (selected.worldReferences ?? []).some((entry) => entry.sourceId === reference.sourceId)), typedHistory, castSelection?.records ?? []);
         if (ledgerMeasurementActive) ledgerReviewerSerializationCount++;
         if (factMeasurementActive) factReviewerSerializationCount++;
         return reviewInputTokens!(manifest);
@@ -655,7 +661,7 @@ export function planGenerationPromptContext(
         castSelection = selectCastContext({ snapshot: castSnapshot, direction: action,
           currentScene: authority.latestTurn?.narration ?? "", openThreads: authority.openThreads, budgetTokens, ...(frozenContextProtocol ? { contextProtocol: frozenContextProtocol } : {}),
           ...(pointOfViewSituation ? { pointOfViewCharacterId: pointOfViewSituation.characterId } : {}),
-          ...(authority.recentLeaderIds ? { recentLeaderIds: authority.recentLeaderIds } : {}) });
+          ...(authority.recentLeaderIds ? { recentLeaderIds: authority.recentLeaderIds } : {}), castWireRevision });
         if (!castSelection.content) break;
         const block = { id: "cast-context", revision: sha256(castSelection.content), content: castSelection.content,
           protected: false, priority: 0, ordinal: 0, scope: "cast" };
@@ -1060,6 +1066,6 @@ export function planGenerationPromptContext(
     storyInput,
     contextPlan: plan,
     worldReferenceOmissions: hasGenerationCharacterAuthority(context.baseIdentity) ? worldSelection?.omissions ?? { unrecognizedRecordCount: 0, missingEndpointCount: 0, ambiguousAliasCount: 0, oversizedRecordCount: 0, entityCapCount: 0, relationshipCapCount: 0 } : null,
-    ...(attemptId ? { sourceManifest: generationSourceManifest(attemptId, requestBody, context, direction, selectedContext, worldReferences.filter((reference) => (selectedContext.worldReferences ?? []).some((selected) => selected.sourceId === reference.sourceId)), typedHistory) } : {})
+    ...(attemptId ? { sourceManifest: generationSourceManifest(attemptId, requestBody, context, direction, selectedContext, worldReferences.filter((reference) => (selectedContext.worldReferences ?? []).some((selected) => selected.sourceId === reference.sourceId)), typedHistory, castSelection?.records ?? []) } : {})
   };
 }

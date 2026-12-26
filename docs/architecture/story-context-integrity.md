@@ -124,6 +124,13 @@ A job with history coverage can also freeze a key order for its context,
 content, and a worker refuses a layout it does not know. See
 [ADR 0052](0052-stable-prefix-story-context.md).
 
+A new job that sends recorded character fields also freezes
+`context_options.castWireRevision`. Its story prompt has the value, authority
+and source of each field, but not the internal evidence ID. The evidence
+manifest takes that ID from the frozen character snapshot. A job without the
+marker still sends the ID. See the second amendment of
+[ADR 0018](0018-structured-canonical-fact-projections.md).
+
 ### Private contract seams
 
 `packages/application/src/memory/generation-context.ts` owns the canonical

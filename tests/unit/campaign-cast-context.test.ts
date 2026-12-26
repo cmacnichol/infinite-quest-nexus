@@ -175,6 +175,47 @@ it("prioritizes recent activity above thirty pins and explains field budget omis
   expect(select(modern, 0, "Wait").omittedCharacterIds).toHaveLength(30);
 });
 
+describe("the evidence ID of a field", () => {
+  const people = Array.from({ length: 8 }, (_, i) => ({ ...fixture().characters[0]!, id: id(400 + i), name: `Witness ${i}`, aliases: [], pinned: true, firstObservedTurn: 0, lastObservedTurn: 0 }));
+  const paths = ["story.role", "state.location", "state.condition", "state.clothing"] as const;
+  const snapshot = castGenerationSnapshotSchema.parse({ ...fixture(), version: "cast-context-v3", characters: people,
+    details: people.map(person => ({ characterId: person.id, observations: [], overrides: [] })),
+    fiction: people.map((person, i) => ({ characterId: person.id, fields: paths.map((field, n) => ({ field, value: `${field} of witness ${i}`, source: "observation", evidenceKind: "turn", evidenceId: `${id(500 + 10 * i + n)}:${field}`, effectiveTurn: 3 })) })) });
+  const run = (castWireRevision?: 1 | 2, budgetTokens = 3000) => selectCastContext({ snapshot, budgetTokens, direction: "Wait.", currentScene: "", openThreads: [],
+    contextProtocol: STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, ...(castWireRevision ? { castWireRevision } : {}) });
+
+  it("is sent under revision 1, which is also what a job without a revision gets", () => {
+    expect(run(1)).toEqual(run());
+    expect(JSON.parse(run().content).characters[0].fields[0]).toEqual({ field: "story.role", value: "story.role of witness 0", authority: "observation", evidenceId: `${id(500)}:story.role`, source: { kind: "turn", turnNumber: 3 } });
+  });
+
+  it("is left out of the content under revision 2 and stays with the selection", () => {
+    const before = run(1), after = run(2);
+    expect(after.content).not.toContain("evidenceId");
+    for (const [index, record] of after.records.entries()) {
+      expect(record.fields).toEqual(before.records[index]!.fields);
+      expect(record.fields.every(field => field.evidenceId.endsWith(`:${field.field}`))).toBe(true);
+      expect(JSON.parse(record.content)).toEqual(JSON.parse(after.content).characters[index]);
+    }
+    const expected = JSON.parse(before.content);
+    for (const character of expected.characters) for (const field of character.fields) delete field.evidenceId;
+    expect(after.content).toBe(JSON.stringify(expected));
+  });
+
+  it("no longer takes the place of story facts in a small budget", () => {
+    const before = run(1, 600), after = run(2, 600), count = (result: typeof before) => result.records.flatMap(record => record.fields).length;
+    expect(after.estimatedTokens).toBeLessThanOrEqual(600);
+    expect(count(after)).toBeGreaterThan(count(before));
+    expect(after.omittedFieldCount).toBeLessThan(before.omittedFieldCount);
+  });
+
+  it("stays in a v1 snapshot, which only a job from before the revision has", () => {
+    const replay = (castWireRevision?: 1 | 2) => selectCastContext({ snapshot: castGenerationSnapshotSchema.parse(fixture()), budgetTokens: 3000, direction: "Mara", currentScene: "", openThreads: [], ...(castWireRevision ? { castWireRevision } : {}) });
+    expect(replay().content).toContain(`"evidenceId":"${id(11)}"`);
+    expect(replay(2)).toEqual(replay());
+  });
+});
+
 it("keeps pin-first ranking and overrides first in campaigns without an active seed", () => {
   const old = fixture();
   const characters = [0, 1].map(i => ({ ...old.characters[0]!, id: id(300 + i), name: `Witness ${i}`, aliases: [], pinned: i === 0, firstObservedTurn: 0, lastObservedTurn: i === 1 ? 4 : 0 }));

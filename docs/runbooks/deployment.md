@@ -654,20 +654,22 @@ Before upgrading, let pending Story jobs finish on the current workers, especial
 
 For [history revision 2](../architecture/0054-story-history-packing-and-evidence.md), deploy compatible API and worker readers together. Every new job with a Story Memory policy records `context_options.historyRevision`, including campaigns with character tracking off. Older workers ignore this marker and cannot safely resume the revised evidence manifest. Drain or explicitly discard unfinished work before reverting. Keep referenced checkpoints on readers that understand the reservation reference.
 
-Only jobs with history coverage also store `context_options.contextLayout` for the stable key order. Jobs queued before the upgrade keep their frozen layout and evidence rules. Neither marker requires a migration or a new setting.
+Only jobs with history coverage also store `context_options.contextLayout` for the stable key order. Jobs queued before the upgrade keep their frozen layout and evidence rules.
 
-- **Replace every API and worker node together.** Rolling deploys are not supported, because an older worker ignores the stored order.
-- **An older build sends the original order.** A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
+New jobs that send recorded character fields store `context_options.castWireRevision`. Their prompt leaves out the evidence IDs of those fields ([ADR 0018](../architecture/0018-structured-canonical-fact-projections.md)). An older build ignores this marker and sends the IDs again. None of these markers requires a migration or a new setting.
+
+- **Replace every API and worker node together.** Rolling deploys are not supported, because an older worker ignores the stored markers.
+- **An older build sends the original order and the evidence IDs.** A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
 - **To roll back,** stop new turns, let the unfinished jobs finish or discard them, and then change the build. This query lists the jobs that are left:
 
     ```sql
     SELECT id, owner_user_id, campaign_id, status, error_code, created_at
       FROM generation_jobs
-     WHERE (context_options ? 'contextLayout' OR context_options ? 'historyRevision')
+     WHERE (context_options ? 'contextLayout' OR context_options ? 'historyRevision' OR context_options ? 'castWireRevision')
        AND status NOT IN ('completed', 'failed', 'discarded', 'cancelled')
      ORDER BY created_at;
     ```
-- **Accepted turns are not affected.** They do not store the layout.
+- **Accepted turns are not affected.** They do not store the markers.
 
 See [Measure prompt caching](story-memory-rollout.md#measure-prompt-caching) and [ADR 0052](../architecture/0052-stable-prefix-story-context.md).
 

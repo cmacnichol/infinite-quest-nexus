@@ -1,6 +1,6 @@
 import { chatCompletionsSchema, openAiReasoningEffortSchema } from "@infinite-quest/contracts";
 import { FIRST_TEXT_DIALECT_REVISION, isTextDialectRevision, type TextDialectRevision } from "@infinite-quest/contracts";
-import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationContextLayoutSchema, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, turnFollowUpsVersionSchema, z, type GenerationContextLayout, type TurnFollowUpsVersion, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
+import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, castWireRevisionSchema, generationContextLayoutSchema, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isCastV2ContextProtocol, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, turnFollowUpsVersionSchema, z, type CastWireRevision, type GenerationContextLayout, type TurnFollowUpsVersion, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
 import { protectedFactSchema, protectedFactSourceCoverageSchema } from "./story-history-facts.js";
 export type { ReviewEvidenceReference } from "@infinite-quest/contracts";
@@ -95,6 +95,16 @@ export function readFrozenHistoryRevision(options: unknown, policy: StoryMemoryP
     throw new Error("Incompatible Story history revision");
   }
   return 2;
+}
+/**
+ * Reads the frozen `context_options.castWireRevision` job input; absent means revision 1, so a job from an earlier build
+ * sends the bytes it was queued with. Throws on an unknown revision, and on one without a cast block that can use it.
+ */
+export function readFrozenCastWireRevision(options: unknown, policy: StoryMemoryPolicySnapshot | null): CastWireRevision {
+  if (!options || typeof options !== "object" || !Object.hasOwn(options, "castWireRevision")) return 1;
+  const revision = castWireRevisionSchema.parse((options as Record<string, unknown>).castWireRevision);
+  if (!isCastV2ContextProtocol(policy?.contextProtocol)) throw new Error("Incompatible cast wire revision");
+  return revision;
 }
 /**
  * Reads the frozen `context_options.dialectRevision` job input; absent means the first revision, which is what a job

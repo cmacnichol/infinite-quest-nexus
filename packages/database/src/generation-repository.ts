@@ -46,7 +46,7 @@ import { withTransaction } from "./pool.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
 import { PointOfViewError, readPointOfViewMerges, resolveJobPointOfView } from "./point-of-view-repository.js";
 import { isPointOfViewStoryProtocol } from "../../contracts/src/story-prompt.js";
-import { STORY_RETRIEVAL_OPTIONS, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, castContextVersionForProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
+import { STORY_RETRIEVAL_OPTIONS, HISTORY_COVERAGE_POLICY, isCastV2ContextProtocol, isHistoryCoverageContextProtocol, castContextVersionForProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { continuityReviewTechnicalDiagnosticProjection, generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
 import { generationFailureDiagnosticSchema, generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
 import { generationResponseFormatProjection } from "./generation-response-format-projection.js";
@@ -537,12 +537,17 @@ async function activeGenerationConflict(client: DatabaseClient | DatabasePool, o
   });
 }
 
-/** Every new Story Memory policy uses typed evidence. Only history coverage changes the key order. */
-function frozenContextLayout(storyMemoryPolicy: StoryMemoryPolicySnapshot | null): { contextLayout?: GenerationContextLayout; historyRevision?: 2 } {
+/**
+ * Every new Story Memory policy uses typed evidence. Only history coverage changes the key order, and only a policy that
+ * sends the characters' captured fiction fields can leave out their evidence IDs.
+ */
+function frozenContextLayout(storyMemoryPolicy: StoryMemoryPolicySnapshot | null): { contextLayout?: GenerationContextLayout; historyRevision?: 2; castWireRevision?: 2 } {
   if (!storyMemoryPolicy) return {};
-  return isHistoryCoverageContextProtocol(storyMemoryPolicy.contextProtocol)
-    ? { contextLayout: "stable-prefix-v1", historyRevision: 2 }
-    : { historyRevision: 2 };
+  return {
+    ...(isHistoryCoverageContextProtocol(storyMemoryPolicy.contextProtocol) ? { contextLayout: "stable-prefix-v1" as const } : {}),
+    historyRevision: 2,
+    ...(isCastV2ContextProtocol(storyMemoryPolicy.contextProtocol) ? { castWireRevision: 2 as const } : {})
+  };
 }
 
 /**

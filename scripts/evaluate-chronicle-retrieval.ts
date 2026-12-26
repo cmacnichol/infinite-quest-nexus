@@ -176,7 +176,7 @@ export function evaluationApplication(dependencies: ChronicleGenerationTransacti
     });
     const plan = planGenerationPromptContext(context, offlineWriter, systemPrompt, query, [],
       { profile: "brief", minWords: 200, maxWords: 350 }, "action", limit, 61_440,
-      undefined, "story_memory", policy, undefined, undefined, undefined, contextProtocol, false, "stable-prefix-v1", 2);
+      undefined, "story_memory", policy, undefined, undefined, undefined, contextProtocol, false, "stable-prefix-v1", 2, undefined, 2);
     return {
       candidates: context.candidates.filter((entry) => entry.kind !== "turn_fiction" || entry.acceptedTurn !== undefined)
         .map(({ id, rank }) => ({ id, rank, ...scores.get(id) })),

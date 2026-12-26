@@ -169,7 +169,7 @@ function prepareContextPreview(pool: DatabasePool, config: PreviewConfig, charac
         }) : undefined,
         reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol,
         // The preview drops trackers exactly when the next turn's policy would.
-        trackersInactive, history ? "stable-prefix-v1" : null, 2);
+        trackersInactive, history ? "stable-prefix-v1" : null, 2, undefined, 2);
       const reservation = plan(authority);
       if (!characters) {
         const retrievalBudgetTokens = storyRetrievalBudget(deriveCampaignTextExecutionPlan(previewJob, systemPrompt)?.prompt ?? systemPrompt,

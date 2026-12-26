@@ -1772,4 +1772,43 @@ describe("stable-prefix context layout", () => {
     expect(sha256(plan(context, protocol).contextPlan.serializedRequest)).toBe(recorded);
     expect(plan(context, protocol, null).storyInput).toBe(plan(context, protocol).storyInput);
   });
+
+  /** The cast block with the marker that every new job freezes, or as a job from before the marker sends it. */
+  const planCast = (context: any, castWireRevision?: 1 | 2, protocol = v13) => planGenerationPromptContext(context, plannerProvider(), "System", "Open the door.", [],
+    { profile: "brief", minWords: 100, maxWords: 120 }, "action", 32_000, 31_900, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"),
+    undefined, undefined, undefined, protocol, false, "stable-prefix-v1", 2, undefined, castWireRevision);
+
+  it.each([
+    [alden, "40c4aa29b215f25574651aef5dce7385c535ae6742b1670eaec0e697015eef6c", "6c0c44c8f8a74d6522edda992448abea5ff577a3739335a28c56f22adbcbfcf4"],
+    [mara, "17187f7aaceb0a7682cf46605bdb3167997c7e0a3c9f49b8b94608fb7a8cc8ad", "2cd0936a1afa0152e446da8f22907411ae1ce337accf6cca4803d3a1e3b52bb2"]
+  ])("a job without a cast wire revision sends and records the bytes it did before (led by %s)", (leader, request, manifest) => {
+    const planned = planCast(job(5, v13, leader));
+    expect(planned.storyInput).toContain('"evidenceId":"seed:');
+    expect([sha256(planned.contextPlan.serializedRequest), planned.sourceManifest!.manifestHash]).toEqual([request, manifest]);
+    expect(planCast(job(5, v13, leader), 1).sourceManifest).toEqual(planned.sourceManifest);
+  });
+
+  it.each([["the Starting Character", alden], ["a switched character", mara]])("cast wire revision 2 sends everything except the evidence IDs, and the reviewer keeps its evidence (led by %s)", (_name, leader) => {
+    const context = job(5, v13, leader), other = leader === alden ? mara : alden;
+    const before = planCast(context), after = planCast(context, 2);
+    const withoutIds = sent(before) as any;
+    for (const character of withoutIds.cast.characters) for (const field of character.fields) delete field.evidenceId;
+    expect(sent(after)).toEqual(withoutIds);
+    expect(after.contextPlan.serializedRequest).not.toMatch(/evidenceId|seed:/u);
+    expect(sentCanonicalFactIds(after.contextPlan.serializedRequest)).toEqual(sentCanonicalFactIds(before.contextPlan.serializedRequest));
+
+    const cast = (planned: typeof after) => planned.sourceManifest!.entries.filter((entry) => entry.selectionGroup === "cast");
+    // The same sources in the same roles, still required for a review.
+    const identity = (entry: ReturnType<typeof cast>[number]) => ({ path: entry.sourcePath, role: entry.semanticRole, id: entry.source.id, revision: entry.source.revision, turn: entry.source.turnNumber });
+    expect(cast(after).map(identity)).toEqual(cast(before).map(identity));
+    const field = cast(after).find((entry) => entry.sourcePath === "/cast/characters/0/fields/0")!;
+    expect(field.source.id).toBe(`${other}:seed:${other}:5`);
+    expect(JSON.parse(field.content)).toEqual({ field: "story.role", value: `${names[other]}'s role at turn 5`, authority: "authored", source: { kind: "world" } });
+    for (const entry of cast(after)) expect(after.sourceManifest!.requiredReviewEvidenceIds).toContain(entry.id);
+    // The review reads what the writer read, so it shows no such ID either.
+    expect(after.sourceManifest!.entries.every((entry) => !/evidenceId|seed:/u.test(entry.content))).toBe(true);
+    const manifest = { ...after.sourceManifest!, attemptId: alden };
+    const bound = { ...manifest, manifestHash: generationEvidenceManifestHash(manifest) };
+    expect(bindManifestToProducingRequest(bound, after.contextPlan.serializedRequest).entries).toEqual(after.sourceManifest!.entries);
+  });
 });
