@@ -1,0 +1,33 @@
+import { readFileSync } from "node:fs";
+const W = "file:///C:/Git/InfiniteQuest/.claude/worktrees/review-dynamic-appearance/";
+const { buildCastDiscoverySource, validateCastDiscovery } = await import(W + "packages/domain/src/campaign-cast-discovery.ts");
+const { castDiscoveryOutputSchemaFor } = await import(W + "packages/contracts/src/campaign-cast-discovery.ts");
+const { outfitItems, outfitHolds } = await import(W + "packages/domain/src/cast-outfit.ts");
+const { extractJsonObject } = await import(W + "packages/story-engine/src/json.ts").catch(() => ({ extractJsonObject: (t: string) => JSON.parse(t.replace(/^```(?:json)?\s*|```\s*$/g, "")) })) as any;
+const { people, casesOf, prepared } = await import("./cases.ts");
+const rows = readFileSync(process.argv[2]!, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.content), cases = new Map(casesOf().map((c: any) => [c.id, c]));
+const verbose = process.argv[3] ?? "", sameOutfit = (a: string | null, b: string | null) => a === b || !!a && !!b && outfitItems(a).length === outfitItems(b).length && outfitItems(a).every((i: string) => outfitHolds(b, i));
+/** Production enforces the format; here a model may leave out an empty list or a null. */
+const complete = (answer: any, version: number) => ({ version, characters: (answer.characters ?? []).map((p: any) => ({ localKey: String(p.localKey ?? p.name), name: p.name, aliases: p.aliases ?? [], existingCharacterId: p.existingCharacterId ?? null, identityEvidence: p.identityEvidence ?? [],
+  ...(version === 3 ? { clothing: p.clothing ? { wears: p.clothing.wears ?? [], tookOff: p.clothing.tookOff ?? [], change: p.clothing.change ?? "some" } : null } : {}),
+  observations: (p.observations ?? []).filter((o: any) => o.field && o.value && o.quote).map((o: any) => ({ paragraphId: o.paragraphId, quote: o.quote, field: o.field, value: o.value, mode: o.mode ?? "fact", speakerCharacterId: o.speakerCharacterId ?? null })) })) });
+const t: Record<string, Record<string, number>> = {};
+for (const row of rows) {
+  const c: any = cases.get(row.id), v3 = row.variant !== "old", { characters, source } = prepared(c, buildCastDiscoverySource), factPolicy = v3 ? "outfit_v3" : "sentence_v2";
+  const key = (id: string) => Object.keys(people).find((k) => people[k].id === id)!, tally = (t[`${row.variant} ${c.story ? "story" : c.held ? "held back" : "open"}`] ??= { paragraphs: 0, right: 0, changes: 0, found: 0, foundWhole: 0, wrong: 0, wentToReview: 0 });
+  const got: Record<string, string> = {}; const notes: string[] = [];
+  try {
+    const output = castDiscoveryOutputSchemaFor(factPolicy).parse(complete(extractJsonObject(row.content), v3 ? 3 : 2));
+    const outfits = new Map(Object.entries(c.before).map(([k, value]) => [people[k].id, value as string]));
+    const result = validateCastDiscovery({ source, output, factPolicy, identityPolicy: "confident_v3", knownCharacters: characters, pointOfViewCharacterId: people[c.pointOfView].id, ...(v3 ? { currentOutfits: outfits } : {}) } as any);
+    for (const p of result.accepted) { const o = p.observations.filter((x: any) => x.field === "state.clothing").at(-1); if (o) got[key(p.existingCharacterId)] = o.value; for (const d of p.dropped) if (d.observation.field === "state.clothing") notes.push(`${p.name} dropped ${d.observation.value}: ${d.reason}`); if (p.outfit?.unclear) notes.push(`${p.name} unclear`); }
+    for (const u of result.unresolved) { tally.wentToReview++; notes.push(`held ${u.candidate.name}: ${u.code}`); } for (const r of result.rejected) notes.push(`rejected ${r.localKey}: ${r.code}`);
+  } catch (error) { notes.push("BAD ANSWER " + String((error as Error).message).slice(0, 160).replace(/\s+/g, " ")); }
+  tally.paragraphs++; let right = true;
+  for (const k of Object.keys(people)) { const want = c.changed[k] ?? null, isSame = sameOutfit(want, c.before[k] ?? null), have = got[k] ?? null;
+    if (want && !isSame) { tally.changes++; if (have) { const whole = sameOutfit(have, want); if (whole) { tally.foundWhole++; tally.found++; } else if (!v3 && outfitItems(want).some((i: string) => outfitHolds(have, i))) { tally.found++; right = false; } else { tally.wrong++; right = false; } } else right = false; }
+    else if (have && !sameOutfit(have, c.before[k] ?? null)) { tally.wrong++; right = false; } }
+  if (right) tally.right++;
+  if (!c.held && (verbose === row.variant && !right || verbose === "all")) console.log(row.id, row.variant, right ? "ok" : "MISS", c.held ? "(held back)" : JSON.stringify(c.text.slice(0, 110)), "| got", JSON.stringify(got), "| want", JSON.stringify(c.changed), "|", notes.join("; "));
+}
+console.table(t);

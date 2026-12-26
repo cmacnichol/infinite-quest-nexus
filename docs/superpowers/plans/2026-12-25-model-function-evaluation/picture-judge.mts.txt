@@ -1,0 +1,20 @@
+import { readFileSync } from "node:fs";
+const W = "file:///C:/Git/InfiniteQuest/.claude/worktrees/review-dynamic-appearance/";
+const { sceneOutfits } = await import(W + "packages/domain/src/illustration-clothes.ts");
+const { scenes } = await import("./scenes.ts");
+const rows = readFileSync(process.argv[2]!, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => !process.argv[3] || r.wording === process.argv[3]);
+const texts = (value: unknown) => Array.isArray(value) ? value.filter((v) => typeof v === "string") : typeof value === "string" && value ? [value] : [];
+const table: Record<string, { n: number; raw: number; checked: number; clothesInLook: number }> = {}, misses: string[] = [];
+for (const row of rows.filter((r) => r.content)) {
+  const scene = scenes.find((s: any) => s.id === row.scene) as any, line = table[`${row.wording} ${scene.kind} ${scene.id}`] ??= { n: 0, raw: 0, checked: 0, clothesInLook: 0 };
+  let answer: any; try { answer = JSON.parse(row.content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "")); } catch { misses.push(`${scene.id}: not JSON`); line.n++; continue; }
+  const id = (v: string) => String(v).replace(/[[\]\s]/g, "").toUpperCase();
+  const worn = new Map<string, string>((answer.characters ?? []).map((c: any) => [id(c.id), c.wears ?? ""]));
+  const changes = (answer.clothing ?? []).map((c: any) => ({ id: id(c.id), putsOn: texts(c.puts_on), takesOff: texts(c.takes_off), all: c.change === "all", quote: c.quote ?? "" }));
+  const checked = row.wording.startsWith("b") ? sceneOutfits(scene.people, { previous: scene.previous ?? "", earlier: scene.earlier ?? "", passage: scene.passage }, worn) : worn;
+  const problems = (m: Map<string, string>) => [...scene.want.filter(([i, t]: any) => !t.test(m.get(i) ?? "")).map(([i, t]: any) => `${i} lacks ${t.source}`), ...scene.avoid.filter(([i, t]: any) => t.test(m.get(i) ?? "")).map(([i, t]: any) => `${i} has ${t.source}`)];
+  line.n++; const raw = problems(worn), after = problems(checked as any); if (!raw.length) line.raw++; if (!after.length) line.checked++;
+  if ((answer.characters ?? []).some((c: any) => c.wears && /\b(?:cloak|coat|raincoat|jacket|gown|dress|waistcoat|apron|scarf|shirt)\b/i.test(c.look ?? ""))) line.clothesInLook++;
+  if (after.length || process.argv[4]) misses.push(`${scene.id} r${row.run}: ${after.join("; ") || "ok"}\n   changes ${JSON.stringify(answer.clothing)}\n   model ${JSON.stringify([...worn])}\n   checked ${JSON.stringify([...checked as any])}`);
+}
+console.table(table); const sum = Object.values(table).reduce((a, b) => ({ n: a.n + b.n, raw: a.raw + b.raw, checked: a.checked + b.checked, clothesInLook: a.clothesInLook + b.clothesInLook })); console.log(sum); console.log(misses.join("\n"));
