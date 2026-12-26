@@ -74,6 +74,13 @@ const alone = /^(?:gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsu
 const bodyClothes = /^(?:(?:t-|under|sweat|night)?shirt|tee|blouse|top|sweater|jumper|pullover|hoodie|trouser|pant|slack|breeche|jean|short|legging|skirt|overall|dungaree|gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 /** "Rich emerald fabric" names no garment. */
 export const isVagueGarment = (item: string) => /^(?:fabric|cloth|material|garment|folds?|layers?|silk|velvet|wool|leather|fur)$/u.test(garmentWord(item));
+/** "She shrugs the crimson velvet off" is about the coat, when that is the only velvet that the person wears. "The green velvet" is something else. */
+export const materialName = (own: readonly string[], item: string, sentence: string): string | null => {
+  const material = /(?<![\p{L}-])(silk|velvet|wool|leather|fur|satin|linen|denim|tweed)(?![\p{L}-])/iu.exec(item)?.[1]?.toLowerCase();
+  if (!material || garmentWord(item) === material || own.filter((other) => words(other).includes(material)).length !== 1) return null;
+  const named = new RegExp(`(?<![\\p{L}-])((?:[\\p{L}-]+\\s+){1,3}${material})(?=\\s*(?:[,.;:!?—–]|$)|\\s+(?:off|from|and|before|as|while|then|with)(?!\\p{L}))`, "iu").exec(sentence);
+  return named && words(named[1]!).every((word) => !colour.test(word) || words(item).includes(word)) ? material : null;
+};
 const outerwear = /(?:(?<!waist)coat|cloak|cape|jacket|parka|anorak|poncho|shawl)$/u;
 /** "Peels off the heavy, waxed fabric" or "the waterproof jacket" is about the raincoat, when that is the only thing of this kind that the person wears. */
 const outerGarment = (outfit: string | null, item: string): string => {

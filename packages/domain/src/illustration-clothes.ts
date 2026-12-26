@@ -2,7 +2,7 @@ import type { IllustrationCastMember } from "../../contracts/src/illustration-ca
 import { castFactPronouns } from "./campaign-cast-discovery.js";
 import { factSentences, type FactSubject } from "./cast-fact-policy.js";
 import { beforeGarment, garmentReader } from "./cast-garment-policy.js";
-import { applyOutfitChange, garmentsIn, garmentWord, isVagueGarment, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
+import { applyOutfitChange, garmentsIn, garmentWord, isVagueGarment, materialName, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
 import { recordedClothes } from "./illustration-looks.js";
 
 /** What the text model read, in the order of the story. */
@@ -25,7 +25,7 @@ const offVerbs = "(?:(?:takes?|took|taking|pulls?|pulled|pulling|strips?|strippe
 /** Whether a sentence says plainly that a garment comes off. Other words for it count only when the answer leaves the garment out. */
 function comesOff(sentence: string, garment: string): boolean {
   const word = garment.replace(/[^\p{L}\p{N}-]/gu, "");
-  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:lift|tak|took|pull|pluck|slid|slip|tug|sweep|swept|snatch)\\p{L}*\\s+${beforeGarment}${word}\\s+(?:up\\s+|away\\s+)?from\\s+(?:his|her|their|your)\\s+(?:own\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|foot|brow)(?!\\p{L})|(?<!\\p{L})(?:${offVerbs}\\s+${beforeGarment}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped)\\s+${beforeGarment}${word}\\s+off(?!\\p{L}))`, "iu").test(sentence);
+  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:lift|tak|took|pull|pluck|slid|slip|tug|sweep|swept|snatch)\\p{L}*\\s+${beforeGarment}${word}\\s+(?:up\\s+|away\\s+)?from\\s+(?:his|her|their|your)\\s+(?:own\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|foot|brow)(?!\\p{L})|(?<!\\p{L})(?:${offVerbs}\\s+${beforeGarment}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped|shrugs?|shrugged|shrugging|slides?|slid|sliding|slips?|slipped|slipping|lifts?|lifted|lifting|peels?|peeled|peeling)\\s+${beforeGarment}${word}\\s+off(?!\\p{L})(?!\\s+(?:the|an?)\\s+(?!shoulder|head)))`, "iu").test(sentence);
 }
 
 /** Clothes that replace the others, when the answer leaves the others out. */
@@ -69,8 +69,16 @@ export function sceneOutfits(members: readonly IllustrationCastMember[], texts: 
         && [...subjects.values()].every((who) => sentences.every((sentence) => !(["it", "them", garment].some((word) => comesOff(sentence.quote, word)) && decide(sentence, garment, false, who) === "yes") && (who === subject || decide(sentence, garment, true, who) !== "yes")));
     };
     /** Whether the story leaves this garment on (true) or off (false), or says nothing about it on this person. */
-    const inStory = (item: string) => item ? sentences.reduce<boolean | null>((last, sentence) => comesOff(sentence.quote, garmentWord(item)) && shows(sentence, item, false) ? false : shows(sentence, item, true) ? true : last, null) : null;
-    const before = recorded?.text ?? null, inRecord = (item: string) => before !== null && outfitHolds(before, item);
+    const before = recorded?.text ?? null, all = outfitItems(before ?? answers.get(id)!);
+    const isOff = (sentence: (typeof sentences)[number], item: string) => comesOff(sentence.quote, garmentWord(item)) && shows(sentence, item, false);
+    const inStory = (item: string) => {
+      const whole = all.find((own) => garmentWord(own) === garmentWord(item)) ?? item;
+      return item ? sentences.reduce<boolean | null>((last, sentence) => {
+        const material = materialName(all, whole, sentence.quote);
+        return isOff(sentence, item) || material && isOff(sentence, material) ? false : shows(sentence, item, true) ? true : last;
+      }, null) : null;
+    };
+    const inRecord = (item: string) => before !== null && outfitHolds(before, item);
     /** "Rich emerald fabric" is the gown that the story shows on this person. */
     const withName = (item: string) => {
       const garment = isVagueGarment(item) ? garmentsIn(sentences.map(({ quote }) => quote).join(" ")).find((word) => !inRecord(word) && (inStory(word) || nobodyElse(word))) : undefined;

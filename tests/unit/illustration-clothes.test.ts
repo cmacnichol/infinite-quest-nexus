@@ -107,6 +107,14 @@ describe("clothes in a picture", () => {
     expect(outfits([other, jon()], { earlier }, { C3: "rich emerald fabric", C2: "a black waistcoat" })).toEqual({ C3: "rich emerald gown", C2: "a black waistcoat" });
   });
 
+  it("takes a garment off that the story names only by its material", () => {
+    const wears = "a dark green wool coat, a white shirt", other = member("C3", "Marian", "she/her", `wears now: ${wears}`);
+    const left = (earlier: string) => outfits([other, jon()], { earlier }, { C3: wears, C2: "a black waistcoat" }).C3;
+    for (const earlier of ["Marian smiles before sliding the green wool off her shoulders.", "Marian shrugs the heavy wool off.", "Marian lifts the green coat off her shoulders."]) expect(left(earlier), earlier).toBe("white shirt");
+    // Another colour, another garment of that material, and a coat that only hangs somewhere.
+    for (const earlier of ["Marian shrugs the red wool off her shoulders.", "Marian takes off the green wool gloves.", "Marian lifts a green coat off the hook."]) expect(left(earlier), earlier).toBe(wears);
+  });
+
   it("moves a hat from one head to another", () => {
     expect(outfits([marian(), jon("wears now: a straw hat, a black waistcoat")], { earlier: "Jon lifts the straw hat from his own head and plops it firmly onto yours." }, { C1: "a straw hat, a long grey cloak", C2: "a straw hat, a black waistcoat" }))
       .toEqual({ C1: "a straw hat, a long grey cloak", C2: "black waistcoat" });
