@@ -2967,7 +2967,7 @@ integration("independent illustration pipeline", () => {
     const textProviderId = (await createProvider(pool, {
       name: `Advanced illustration ${crypto.randomUUID()}`, providerType: "openrouter", providerRole: "text", baseUrl,
       defaultModel: "@preset/advanced-illustration", textSelection: { kind: "openrouter_preset", slug: "advanced-illustration" },
-      contextWindowTokens: 8192, maxOutputTokens: 1024, temperature: 0.3, enabled: true, configuration: {}
+      contextWindowTokens: 8192, maxOutputTokens: 1024, temperature: 0.3, enabled: true, configuration: { textResponseFormatPolicy: "legacy" }
     }, credentialSecret)).id;
     await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [imported.campaignId, textProviderId]);
     await setIllustrationConfig(pool, imported.campaignId, illustrationConfigSchema.parse({

@@ -73,11 +73,11 @@ export function schemaAdmissionMessage(details: unknown): string | null {
   const operation = result.data.operation?.replaceAll("_", " ") ?? "this operation";
   switch (result.data.code) {
     case "required_response_schema_unverified":
-      return `The selected model lacks current schema verification for ${operation} in the required delivery mode. Load matching records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose a verified model.`;
+      return `The selected model lacks current schema verification for ${operation} in the required delivery mode. Load matching records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, choose a verified model, or choose Legacy JSON under Structured output in the provider profile.`;
     case "required_response_schema_unsupported":
-      return `The selected OpenRouter model does not advertise the structured output support required for ${operation}. Choose a verified model that supports structured output.`;
+      return `The selected OpenRouter model does not advertise the structured output support required for ${operation}. Choose a verified model that supports structured output, or choose Legacy JSON under Structured output in the provider profile.`;
     case "required_response_schema_inventory_unavailable":
-      return `OpenRouter model support for ${operation} could not be confirmed. Refresh the endpoint and select a listed model with verified structured output.`;
+      return `OpenRouter model support for ${operation} could not be confirmed. Refresh the endpoint and select a listed model with verified structured output, or choose Legacy JSON under Structured output in the provider profile.`;
   }
 }
 export type SchemaVerificationV2 = Readonly<{

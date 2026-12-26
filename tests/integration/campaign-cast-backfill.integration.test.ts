@@ -726,6 +726,34 @@ describe("accepted-history scan preview", () => {
     expect(await jobs.publish(resumed)).toBe("complete");
     expect((await jobs.claim("new-forward"))?.source.turnNumber).toBe(3);
   });
+  it("keeps the place of a scan's turn whose answer waits for a story generation", async () => {
+    const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+    const scan = await scans.start(f.scope, { ...f.request, throughTurn: 2, follow: false }, f.execution);
+    await scans.scheduleNext();
+    await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[2]!, execution: f.execution, enabled: true }));
+    const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true), historical = (await jobs.claim("history"))!;
+    expect(historical.source.turnNumber).toBe(1);
+    await jobs.checkpoint(historical, { version: 1, characters: [] });
+    await pool.query("INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,base_url) VALUES($1,$2,$3,'openrouter','https://fixture.invalid')",
+      [f.execution.providerProfileId, ownerUserId, randomUUID()]);
+    await pool.query(`INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status)
+      VALUES($1,$2,$3,'scan-waits',3,'Continue','generating')`, [ownerUserId, f.scope.campaignId, f.execution.providerProfileId]);
+    expect(await jobs.publish(historical)).toBe("generation_active");
+    // Neither the new turn nor the scan's next one starts before the answer is published.
+    expect(await scans.scheduleNext()).toBe(false);
+    expect(await jobs.claim("during-generation")).toBeNull();
+    await pool.query("UPDATE generation_jobs SET status='completed' WHERE campaign_id=$1", [f.scope.campaignId]);
+    await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp()+interval '1 minute' WHERE id=$1", [historical.id]);
+    expect(await scans.scheduleNext()).toBe(false);
+    expect(await jobs.claim("before-the-wait-is-over")).toBeNull();
+    await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp() WHERE id=$1", [historical.id]);
+    const resumed = (await jobs.claim("after-generation"))!;
+    expect(resumed).toMatchObject({ id: historical.id, attempt: 1, output: { version: 1, characters: [] } });
+    expect(await jobs.publish(resumed)).toBe("complete");
+    // The scan goes on first, and the new turn comes after it.
+    expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 2 });
+  });
   it.each([false, true])("keeps a scan through a correction and scans the corrected turn as its own work (scheduled=%s)", async scheduled => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
     const scan = await scans.start(f.scope, f.request, f.execution);

@@ -111,6 +111,12 @@ export const providerFailureEvidenceSchema = z.strictObject({
 });
 export type ProviderFailureEvidenceV1 = z.infer<typeof providerFailureEvidenceSchema>;
 
+/** The provider answered with an HTTP error status instead of a story, so sending the request again repeats no work. */
+export function isClearRefusal(evidence: ProviderFailureEvidenceV1 | null | undefined): boolean {
+  return evidence?.source === "http_error" && evidence.httpStatus !== null && evidence.httpStatus >= 400
+    && !evidence.successfulResponseStarted && !evidence.emittedOutput;
+}
+
 // Keep contracts usable by the pure ES client-core compiler without Web/Node APIs.
 function utf8ByteLength(value: string): number {
   let bytes = 0;

@@ -131,11 +131,11 @@
               <wa-option value="">Model default</wa-option>
             </wa-select>
             <wa-input id="providerTemperature" class="text-model-setting" label="Temperature" type="number" min="0" max="2" step="0.05" value="0.8" title="Controls output randomness: lower values are more deterministic; higher values are more varied."></wa-input>
-            <wa-select id="providerResponseFormatPolicy" class="text-model-setting provider-wide" label="Structured output" value="required" title="Selects the response format for future text jobs. Nexus verifies schema compatibility on the server before dispatch.">
+            <wa-select id="providerResponseFormatPolicy" class="text-model-setting provider-wide" label="Structured output" value="legacy" title="How future text requests ask for their answer format.">
               <wa-option value="legacy">Legacy JSON</wa-option>
               <wa-option value="auto">Use schema when verified</wa-option>
               <wa-option value="required">Require verified schema</wa-option>
-              <span slot="hint" id="providerResponseFormatPolicyNote">Require verified schema blocks new jobs when verification is unavailable. For LM Studio, verify the model against Nexus schemas through its Chat Completions endpoint. Legacy JSON uses native LM Studio chat.</span>
+              <span slot="hint" id="providerResponseFormatPolicyNote"></span>
             </wa-select>
             <div id="providerResponseFormatCapability" class="text-model-setting provider-note provider-wide" aria-live="polite">Schema compatibility is unknown until the server returns a capability summary.</div>
           </div>

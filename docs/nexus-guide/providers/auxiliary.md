@@ -75,10 +75,7 @@ If the Auxiliary model cannot do it, the story model writes the missing parts in
 
 With native text execution, the Auxiliary profile also needs **Legacy JSON** or **Use schema when verified**. Without native text execution, its setting does not matter here, but an OpenRouter preset cannot do this work.
 
-With the default settings, you get this:
-
-- **New OpenAI-compatible and Manifest profiles** start with **Legacy JSON**. If the story profile and the Auxiliary profile are of these types, your turns are split, with and without native text execution.
-- **New LM Studio, OpenRouter, OpenAI and Anthropic profiles** start with **Require verified schema**. With such a story profile, your turns are not split. With native text execution, the same is true for such an Auxiliary profile.
+New profiles of every type start with **Legacy JSON**, so your turns are split, with and without native text execution. Older LM Studio, OpenRouter, OpenAI and Anthropic profiles can still have **Require verified schema**, because that was their first setting. With such a story profile, your turns are not split. With native text execution, the same is true for such an Auxiliary profile.
 
 In a turn that is not split, the story model writes everything in one request, and the Auxiliary model only repairs choices.
 

@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import {
   DEFAULT_READER_PREFERENCES, generationActionResponseSchema, generationEnqueueResponseSchema, generationIllustrationSegmentsResponseSchema, generationJobSnapshotSchema, generationResultSchema, generationStreamSnapshotSchema,
-  illustrationSegmentsResponseSchema, readerHistoryResponseSchema, readerSceneWindowResponseSchema, readerTurnResponseSchema, segmentDescriptionResponseSchema, segmentImageResponseSchema, type ReaderPreferences
+  illustrationSegmentsResponseSchema, readerHistoryResponseSchema, readerSceneWindowResponseSchema, readerTurnResponseSchema, segmentDescriptionResponseSchema, segmentImageResponseSchema, type GenerationFailureDiagnosticProjection, type ReaderPreferences
 } from "../../../packages/contracts/src/index.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./legacy-ui-fixtures.js";
 
@@ -31,6 +31,9 @@ export interface StoryReaderOptions {
   readonly writing?: boolean;
 }
 
+/** The server refuses the turn, never hears of it, or begins it and its answer gets lost. */
+export type StartTrouble = Readonly<{ status: number; answer: Readonly<Record<string, unknown>> }> | "request_lost" | "answer_lost";
+
 /** A campaign whose turns can be read, searched, continued and illustrated, with a generation that the test writes itself. */
 export async function installStoryReader(page: Page, options: StoryReaderOptions = {}) {
   const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -52,8 +55,10 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
   const latest = () => turns.at(-1)?.turnNumber ?? 0;
   const { writes, requests } = await installLegacyUiFixture(page, fixture);
 
-  let job: { action: string; expectedTurnNumber: number; replaces: string | null; status: string; text: string; attempts: number } | null =
+  let job: { action: string; expectedTurnNumber: number; replaces: string | null; status: string; text: string; attempts: number; key?: string; failureDiagnostic?: GenerationFailureDiagnosticProjection | undefined } | null =
     options.writing ? { action: "Row toward the third cross.", expectedTurnNumber: latest() + 1, replaces: null, status: "generating", text: "", attempts: 1 } : null;
+  let nextStart: StartTrouble | null = null;
+  let started = 0;
   const operation = () => ({ operationKind: job!.replaces ? "replace_latest" : "append", replacementTurnId: job!.replaces });
   const mode = { requestedInputMode: "action", resolvedInputMode: "action", inputModeSource: "explicit" };
   const passage = (turnId: string | null, turnNumber: number, ordinal: number, text: string, startOffset: number, pictures: number) => {
@@ -88,12 +93,12 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
     pendingGeneration: job && ["queued", "generating"].includes(job.status)
       ? { id: jobId, status: job.status, action: job.action, expectedTurnNumber: job.expectedTurnNumber, createdAt: timestamp, updatedAt: timestamp, ...operation() } : null,
     generationRecovery: job?.status === "failed"
-      ? { id: jobId, status: job.status, expectedTurnNumber: job.expectedTurnNumber, attempts: job.attempts, errorCode: "generation_failed", errorMessage: "Generation could not be completed.", resultTurnId: null, ...operation() } : null
+      ? { id: jobId, status: job.status, expectedTurnNumber: job.expectedTurnNumber, attempts: job.attempts, errorCode: "generation_failed", errorMessage: "Generation could not be completed.", resultTurnId: null, failureDiagnostic: job.failureDiagnostic, ...operation() } : null
   });
   const jobSnapshot = () => ({
     id: jobId, campaignId, expectedTurnNumber: job!.expectedTurnNumber, action: job!.action, attempts: job!.attempts, status: job!.status, ...operation(),
     resultTurnId: null, partialNarration: job!.text, errorCode: job!.status === "failed" ? "generation_failed" : null,
-    errorMessage: job!.status === "failed" ? "Generation could not be completed." : null
+    errorMessage: job!.status === "failed" ? "Generation could not be completed." : null, failureDiagnostic: job!.failureDiagnostic
   });
 
   await page.addInitScript(() => {
@@ -175,8 +180,16 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
     if ([`${base}/generations`, `${base}/generations/retry-latest`].includes(path) && request.method() === "POST") {
       const body = request.postDataJSON();
       writes.push({ method: "POST", path, body });
+      const trouble = nextStart;
+      nextStart = null;
+      if (trouble === "request_lost") return route.abort("failed");
+      if (typeof trouble === "object" && trouble) return reply(trouble.answer, trouble.status);
+      // A request that was sent before is recognized by its key.
+      if (job?.key === body.idempotencyKey) return reply(generationEnqueueResponseSchema.parse({ id: jobId, status: job!.status, duplicate: true, ...operation() }), 202);
       const replaces = path.endsWith("/retry-latest") ? turns.at(-1)!.id : null;
-      job = { action: body.action, expectedTurnNumber: replaces ? latest() : latest() + 1, replaces, status: "generating", text: "", attempts: 1 };
+      job = { action: body.action, expectedTurnNumber: replaces ? latest() : latest() + 1, replaces, status: "generating", text: "", attempts: 1, key: body.idempotencyKey };
+      started += 1;
+      if (trouble === "answer_lost") return route.abort("failed");
       return reply(generationEnqueueResponseSchema.parse({ id: jobId, status: "queued", duplicate: false, ...operation() }), 202);
     }
     if (path === `/api/v1/generation-jobs/${jobId}/illustration-segments`) return reply(generationIllustrationSegmentsResponseSchema.parse({ segments: written }));
@@ -191,7 +204,7 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
     }
     if (path === `/api/v1/generation-jobs/${jobId}/retry` && job) {
       writes.push({ method: "POST", path, body: null });
-      job = { ...job, status: "generating", text: "", attempts: job.attempts + 1 };
+      job = { ...job, status: "generating", text: "", attempts: job.attempts + 1, failureDiagnostic: undefined };
       return reply(generationActionResponseSchema.parse({ id: jobId, status: "queued", ...operation() }));
     }
     if (path === `/api/v1/generation-jobs/${jobId}/result` && job) {
@@ -233,6 +246,10 @@ export async function installStoryReader(page: Page, options: StoryReaderOptions
       written = [];
       await send("completed");
     },
-    fail: () => send("failed")
+    fail: (failureDiagnostic?: GenerationFailureDiagnosticProjection): Promise<void> => { job!.failureDiagnostic = failureDiagnostic; return send("failed"); },
+    /** What goes wrong with the next turn that is sent. */
+    troubleNextStart: (trouble: StartTrouble): void => { nextStart = trouble; },
+    /** How many turns the server has begun. */
+    started: (): number => started
   };
 }

@@ -41,13 +41,33 @@ For a rollout, stop intake and old workers, let active jobs finish or resolve th
 
 For rollback, stop intake and workers first, resolve pending or queued review jobs with compatible code, and only then return old workers to service. Keep accepted turns and private audit records in place. This change has no destructive down migration; deployment remains an operator action.
 
-## Terminal failure
+## A turn that was not finished
 
-If the job reaches a failed state:
+The panel **This turn was not finished** says what happened, as far as it is
+known, and what to do next.
 
-1. Record the visible correlation or job information from the activity/status display.
-2. Confirm that the selected text profile is enabled and its endpoint and model are reachable.
-3. Return to Nexus to correct provider configuration when necessary.
-4. Use the available latest-generation retry action only after the original job is no longer active.
+- **Try again** continues the same attempt. It is offered only when that can
+  help, for example after the provider was busy.
+- **Discard this attempt** gives the turn up and brings your text back. An
+  attempt keeps the settings it began with, so when a setting is the cause,
+  change it, discard the attempt, then start the turn again. The panel names the
+  setting and links to it.
 
-A failed or incomplete generation cannot mutate accepted turns, campaign state, or Chronicle memory.
+**Technical details** holds the attempt ID, the recorded failure and, when there
+is one, the correlation ID. Give these to whoever runs the server.
+
+## A turn that did not start
+
+When the server refuses a turn, the reason appears above the button that sent
+it, and your text stays where it is. Nothing is kept for sending later.
+
+When the connection is lost, the page asks the server whether it has the turn,
+and follows it if it does. Otherwise the message says that it is not known
+whether the turn began. Send the same text again, or reload the
+page. The server recognizes the turn, so it is not written twice. Opening a
+story never sends anything by itself.
+
+If you send different text and the first text had arrived after all, the server
+keeps the first one and the page says so.
+
+A failed or incomplete turn cannot mutate accepted turns, campaign state, or Chronicle memory.

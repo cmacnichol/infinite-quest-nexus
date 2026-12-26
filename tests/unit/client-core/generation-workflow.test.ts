@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { CampaignSyncStatus, GenerationActionResponse, GenerationEnqueueResponse, GenerationResult, GenerationReviewDecisionRequest, GenerationReviewDetail, GenerationStreamSnapshot } from "../../../packages/contracts/src/index.js";
-import { createGenerationWorkflow, GenerationWorkflowProtocolError } from "../../../packages/client-core/src/index.js";
+import { createGenerationWorkflow, GenerationWorkflowProtocolError, NexusApiError } from "../../../packages/client-core/src/index.js";
 import { generationDiagnosticPresentation } from "../../../packages/client-core/src/generation/projection.js";
 import type { AbortSignalLike, PendingSubmissionStore } from "../../../packages/client-core/src/ports.js";
 import type {
   GenerationApiPort,
   GenerationSnapshotSource,
   GenerationSourceEvent,
+  GenerationSubmissionInput,
   StoredGenerationSubmission
 } from "../../../packages/client-core/src/generation/types.js";
 
@@ -1017,27 +1018,106 @@ describe("generation workflow", () => {
     expect(pending.value?.jobId).toBe(jobId);
   });
 
-  it("replays an ambiguous saved submission with the original key and attaches to the duplicate durable job", async () => {
-    const pending = store({ ...submission(), createdAt: 1_000 });
-    const replayedKeys: string[] = [];
-    const workflow = createGenerationWorkflow({
-      api: api({
-        enqueue: async (_campaignId, request) => {
-          replayedKeys.push(request.idempotencyKey);
-          return { ...enqueueResponse(otherJobId), duplicate: true };
+  describe("a turn that was sent without a clear answer", () => {
+    /** A server that knows its turns by their keys, and what happens to the next request on its way there or back. */
+    function server() {
+      const pending = store();
+      const jobs = new Map<string, { id: string; action: string; status: string }>();
+      const state = { trouble: null as "refused" | "request_lost" | "answer_lost" | "broken" | null, offline: false, activeTurnNumber: 0, sent: [] as string[] };
+      const view = () => {
+        const job = [...jobs.values()].at(-1);
+        const shared = { id: job?.id, status: job?.status, expectedTurnNumber: 1, operationKind: "append", replacementTurnId: null };
+        const active = job && ["queued", "generating"].includes(job.status), stopped = job && ["failed", "recoverable"].includes(job.status);
+        return { campaign: { activeTurnNumber: state.activeTurnNumber }, activeTurnNumber: state.activeTurnNumber, pendingGeneration: active ? { ...shared, action: job.action } : null,
+          generationRecovery: stopped ? shared : null, turns: { turns: [] } } as unknown as CampaignSyncStatus;
+      };
+      const client = api({
+        async enqueue(_campaignId, request) {
+          state.sent.push(request.action);
+          const { trouble } = state;
+          state.trouble = null;
+          if (trouble === "refused") throw new NexusApiError("Refused.", { statusCode: 409 });
+          if (trouble === "broken") throw new NexusApiError("Internal error.", { statusCode: 500 });
+          if (trouble === "request_lost") throw new TypeError("fetch failed");
+          const known = jobs.get(request.idempotencyKey);
+          if (known && known.action !== request.action) throw new NexusApiError("Another request.", { statusCode: 409, details: { code: "idempotency_mismatch" } });
+          const job = known ?? { id: jobs.size === 0 ? jobId : otherJobId, action: request.action, status: "queued" };
+          jobs.set(request.idempotencyKey, job);
+          if (trouble === "answer_lost") throw new TypeError("fetch failed");
+          return { ...enqueueResponse(job.id), status: job.status, duplicate: known !== undefined } as never;
         },
-        syncStatus: async () => sync()
-      }),
-      source: sourceFromSessions([]),
-      clock: { now: () => 1_000 },
-      pendingSubmissions: pending
+        syncStatus: async () => { if (state.offline) throw new TypeError("fetch failed"); return view(); }
+      });
+      let keys = 0;
+      const open = () => createGenerationWorkflow({ api: client, source: sourceFromSessions([]), clock: { now: () => 1_000 }, pendingSubmissions: pending });
+      const send = (action = "Open the gate", workflow = open()) =>
+        workflow.submit(campaignId, { ...submission(), request: { ...submission().request, action, idempotencyKey: `press-${keys += 1}` } } as Extract<GenerationSubmissionInput, { operationKind: "append" }>);
+      return { pending, jobs, state, open, send };
+    }
+
+    it("keeps nothing after a refusal, also not over a reload", async () => {
+      const { pending, jobs, state, open, send } = server();
+      state.trouble = "refused";
+      await expect(send()).rejects.toMatchObject({ statusCode: 409 });
+      expect(pending.value).toBeNull();
+      await expect(open().resume(campaignId)).resolves.toBeNull();
+      expect([state.sent.length, jobs.size]).toEqual([1, 0]);
     });
 
-    const resumed = await workflow.resume(campaignId);
+    it.each(["request_lost", "broken"] as const)("never sends a turn by itself that did not arrive (%s), also after a reload", async (trouble) => {
+      const { pending, jobs, state, open, send } = server();
+      state.trouble = trouble;
+      await expect(send()).rejects.toThrow();
+      await expect(open().resume(campaignId)).resolves.toBeNull();
+      await expect(open().resume(campaignId)).resolves.toBeNull();
+      expect([state.sent.length, jobs.size]).toEqual([1, 0]);
+      // The player sends it, or something else, once more.
+      await expect(send("Climb the wall")).resolves.toMatchObject({ jobId });
+      expect(jobs.size).toBe(1);
+      expect(pending.value).toMatchObject({ jobId, request: { action: "Climb the wall" } });
+    });
 
-    expect(replayedKeys).toEqual(["submission-key"]);
-    expect(resumed?.jobId).toBe(otherJobId);
-    expect(pending.value?.jobId).toBe(otherJobId);
+    it.each(["queued", "failed"])("follows a turn at once whose answer was lost and which is %s", async (status) => {
+      const { jobs, state, open, send } = server();
+      state.trouble = "answer_lost";
+      const sending = send();
+      [...jobs.values()].forEach((job) => { job.status = status; });
+      await expect(sending).resolves.toMatchObject({ jobId, operationKind: "append" });
+      await expect(open().resume(campaignId)).resolves.toMatchObject({ jobId });
+      expect([state.sent.length, jobs.size]).toEqual([1, 1]);
+    });
+
+    it("finds a turn after a reload whose answer was lost while the server could not be asked", async () => {
+      const { pending, jobs, state, open, send } = server();
+      Object.assign(state, { trouble: "answer_lost", offline: true });
+      await expect(send()).rejects.toThrow("fetch failed");
+      state.offline = false;
+      await expect(open().resume(campaignId)).resolves.toMatchObject({ jobId });
+      expect(pending.value).toBeNull();
+      expect([state.sent.length, jobs.size]).toEqual([1, 1]);
+    });
+
+    it("does not begin a second turn when the first one did arrive and is sent again", async () => {
+      const { pending, jobs, state, open, send } = server();
+      Object.assign(state, { trouble: "answer_lost", offline: true });
+      await expect(send()).rejects.toThrow("fetch failed");
+      // The turn is accepted in the meantime, which this page does not know.
+      [...jobs.values()].forEach((job) => { job.status = "completed"; });
+      state.activeTurnNumber = 1;
+      await expect(send()).resolves.toMatchObject({ jobId });
+      expect([state.sent.length, jobs.size]).toEqual([2, 1]);
+
+      // Other text for the same place is refused, because the first text already has that place.
+      pending.save(campaignId, { ...submission(), createdAt: 1_000, request: { ...submission().request, idempotencyKey: "press-1" } } as StoredGenerationSubmission);
+      await expect(send("Climb the wall")).rejects.toMatchObject({ details: { code: "idempotency_mismatch" } });
+      expect(jobs.size).toBe(1);
+
+      // Once the page is opened again, the story has gone on and the next text is the next turn.
+      state.offline = false;
+      pending.save(campaignId, { ...submission(), createdAt: 1_000 } as StoredGenerationSubmission);
+      await expect(open().resume(campaignId)).resolves.toBeNull();
+      expect(pending.value).toBeNull();
+    });
   });
 
   it("rejects a mismatched terminal command response without clearing durable recovery", async () => {

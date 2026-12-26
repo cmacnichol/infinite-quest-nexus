@@ -43,13 +43,13 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
   const details = error.details;
   switch (details.reason) {
     case "idempotency_mismatch":
-      return generationHttpError("The idempotency key was already used for a different generation request.", 409);
+      return generationHttpError("The idempotency key was already used for a different generation request.", 409, { code: details.reason });
     case "provider_profile_changed_refresh_required":
       return generationHttpError("The selected text provider changed while this generation was being prepared. Refresh and try again.", 409, { code: "provider_profile_changed_refresh_required" });
     case "response_schema_v2_required":
       return generationHttpError("This provider needs V2 for structured output. Set NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true and verify the model, or choose Legacy JSON in Settings > Provider Profiles > Advanced model and provider settings > Structured output.", 409, { code: "response_schema_v2_required" });
     case "required_response_schema_incompatible":
-      return generationHttpError(`The strict ${details.operation} schema uses constraints that fine-tuned OpenAI models do not support. Choose a model that supports this operation.`, 409,
+      return generationHttpError(`The strict ${details.operation} schema uses constraints that fine-tuned OpenAI models do not support. Choose a model that supports this operation, or choose Legacy JSON under Structured output in the provider profile.`, 409,
         { code: "required_response_schema_incompatible", operation: details.operation });
     case "required_response_schema_unverified":
     case "required_response_schema_unsupported":
@@ -57,6 +57,8 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       const failure = { code: details.reason, operation: details.operation };
       return generationHttpError(schemaAdmissionMessage(failure) ?? "The required response schema is unavailable.", 409, failure);
     }
+    case "context_window_too_small":
+      return generationHttpError("The context window of the selected model leaves no room for the story beside the answer. Raise Context window or lower Maximum output in Settings > Provider Profiles > Advanced model and provider settings.", 409, { code: details.reason });
     case "native_text_execution_unavailable":
       return generationHttpError("This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", 409, { code: "native_text_execution_unavailable" });
     case "action_only_mode":
@@ -78,11 +80,11 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
     case "classification_mode_mismatch":
       return generationHttpError("The submitted turn mode does not match the Auto classification.", 409);
     case "selected_provider_unavailable":
-      return generationHttpError("Enabled text provider profile not found.", 400);
+      return generationHttpError("Enabled text provider profile not found.", 400, { code: details.reason });
     case "no_text_provider":
-      return generationHttpError("Select a text provider for this campaign or mark a default text provider.", 409);
+      return generationHttpError("Select a text provider for this campaign or mark a default text provider.", 409, { code: details.reason });
     case "stale_current_turn":
-      return generationHttpError(`Campaign is at turn ${details.actualTurnNumber}, not ${details.expectedTurnNumber}.`, 409);
+      return generationHttpError(`Campaign is at turn ${details.actualTurnNumber}, not ${details.expectedTurnNumber}.`, 409, { code: details.reason });
     case "missing_latest_turn":
       return generationHttpError("The latest accepted turn was not found.", 404);
     case "active_generation":
@@ -91,7 +93,7 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
         pendingGeneration: details.pendingGeneration ?? null
       });
     case "active_illustration":
-      return generationHttpError("Wait for the latest turn illustration to finish before retrying the turn.", 409);
+      return generationHttpError("Wait for the latest turn illustration to finish before retrying the turn.", 409, { code: details.reason });
     case "result_not_completed":
       return generationHttpError(
         ["failed", "recoverable", "cancelled", "discarded"].includes(details.generationStatus ?? "")

@@ -12,6 +12,8 @@
 
 New Story text profiles start with a **25,000-token maximum output** and a **40,960-token context estimate**. Check both limits against your model. If the model advertises a smaller context or you enter one, Nexus reduces the suggested output to leave room for the prompt, schema and history. For example, a 32,768-token context suggests 20,480 output tokens. Very small contexts may still be unable to fit a Story request. You can change the output limit under **Advanced model and provider settings**. Existing profiles keep their saved limits.
 
+**Structured output** starts with **Legacy JSON** for every provider type, so a new profile can play its first turn without further setup. **Require verified schema** refuses every turn until the server has verification records for the model; see [Structured output policy](../../installation/provider-configuration.md#structured-output-policy-for-story-text).
+
 Schema verification matches the saved streaming setting and response format policy. If the editor reports a policy mismatch, check **Use schema when verified** or **Required** against the policy you tested. To keep the selected policy, [repeat verification with matching settings](../../installation/provider-configuration.md#smoke-tests-for-lm-studio-and-openai-compatible-servers).
 
 ## OpenAI-compatible

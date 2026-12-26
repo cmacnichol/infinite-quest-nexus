@@ -13,6 +13,10 @@ const generationId = "55555555-5555-4555-8555-555555555555";
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const webNextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 
+/** The two interfaces name the same two decisions differently. */
+const discardLabel = (surface: "legacy" | "web-next") => surface === "legacy" ? "Discard generation job" : "Discard this attempt";
+const retryLabel = /^(?:Retry generation|Try again)/;
+
 function recoveryFixture() {
   const payloads = quietLeafApiPayloads();
   return {
@@ -177,7 +181,7 @@ for (const [source, message, retryAt, timing] of [
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${webNextOrigin}/app/story/${payloads.campaignId}`);
   const recovery = page.locator("[data-story-recovery]");
-  await expect(recovery).toContainText("The provider rate limit was reached. Wait before retrying.");
+  await expect(recovery.locator(".story-failure-cause")).toHaveText("The text provider has received too many requests.");
   await expect(recovery).toContainText(message);
   await expect(recovery).toContainText(timing);
   expect(payloads.requests.filter(value => value.startsWith("POST "))).toEqual([]);
@@ -190,14 +194,14 @@ for (const [source, message, retryAt, timing] of [
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.reload();
-  await expect(recovery).toContainText("The provider rate limit was reached. Wait before retrying.");
+  await expect(recovery.locator(".story-failure-cause")).toHaveText("The text provider has received too many requests.");
   await expect(recovery).toContainText(message);
   await expect(recovery).toContainText(timing);
   await captureEvidence(page, { path: `test-results/review-assets/provider-failure-diagnostics/${source}-reload-desktop.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(recovery.getByRole("button", { name: "Retry generation", exact: true })).toBeVisible();
+  await expect(recovery.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
   await captureEvidence(page, { path: `test-results/review-assets/provider-failure-diagnostics/${source}-reload-mobile.png`, fullPage: true });
-  await recovery.getByRole("button", { name: "Retry generation", exact: true }).click();
+  await recovery.getByRole("button", { name: "Try again", exact: true }).click();
   await expect.poll(() => payloads.requests.some(request => request === `POST /api/v1/generation-jobs/${generationId}/retry`)).toBe(true);
   expect(payloads.requests.filter(request => request === `POST /api/v1/generation-jobs/${generationId}/retry`)).toHaveLength(1);
   expect(errors).toEqual([]);
@@ -240,7 +244,12 @@ test("web-next Story renders only safe recovery guidance and recovery actions", 
 
   const recovery = page.locator("[data-story-recovery]");
   await expect(recovery).toBeVisible();
-  await expect(recovery).toContainText("Story generation needs attention");
+  await expect(recovery).toContainText("This turn was not finished");
+  // What was only left out did not stop the turn, so the panel does not name it as the cause.
+  await expect(recovery.locator(".story-failure-cause")).toHaveText("The turn stopped before it was finished. The reason is not known.");
+  await expect(recovery.getByText("Some optional story evidence was omitted")).toBeHidden();
+  await recovery.getByText("Technical details", { exact: true }).click();
+  await expect(recovery.getByText("Some optional story evidence was omitted")).toBeVisible();
   await expect(recovery).toContainText("Some optional story evidence was omitted to fit the current context.");
   await expect(recovery).toContainText("Recent turns: 1 of 3 included.");
   await expect(recovery).toContainText("World references: 4 included, 1 omitted.");
@@ -250,8 +259,8 @@ test("web-next Story renders only safe recovery guidance and recovery actions", 
   await expect(recovery).toContainText("Saved response format: Required");
   await expect(recovery).toContainText("Effective mode: Unavailable for the saved story operation.");
   await expect(recovery).toContainText("Historical jobs keep their saved response-format selection.");
-  await expect(recovery.getByRole("button", { name: "Retry generation", exact: true })).toBeVisible();
-  await expect(recovery.getByRole("button", { name: "Discard generation job", exact: true })).toBeVisible();
+  await expect(recovery.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  await expect(recovery.getByRole("button", { name: "Discard this attempt", exact: true })).toBeVisible();
   await expect(page.locator("body")).not.toContainText(PRIVATE_CANARY);
   await captureEvidence(page, { path: "test-results/review-assets/structured-output/story-web-next-response-format-desktop.png", fullPage: true });
 
@@ -410,13 +419,13 @@ for (const surface of ["legacy", "web-next"] as const) {
       const draft = page.locator(surface === "legacy" ? "#freeAction" : webNextStory.draft);
       await draft.fill("Keep this unsent scene while I repair the profile.");
       await expect(draft).toHaveValue("Keep this unsent scene while I repair the profile.");
-      const retry = recovery.getByRole("button", { name: surface === "legacy" ? "Retry generation job" : "Retry generation", exact: true });
+      const retry = recovery.getByRole("button", { name: surface === "legacy" ? "Retry generation job" : "Try again", exact: true });
       await expect(retry).toBeEnabled();
       await retry.click();
       await expect.poll(() => payloads.requests.filter((request) => request.endsWith(`/${generationId}/retry`)).length).toBe(1);
       await expect(recovery).toBeVisible();
       await expect(draft).toHaveValue("Keep this unsent scene while I repair the profile.");
-      await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
+      await recovery.getByRole("button", { name: discardLabel(surface), exact: true }).click();
       await expect.poll(() => payloads.requests.filter((request) => request.endsWith(`/${generationId}/discard`)).length).toBe(1);
       await expect(draft).toHaveValue("Keep this unsent scene while I repair the profile.");
       await expect(recovery).toBeHidden();
@@ -436,16 +445,16 @@ for (const surface of ["legacy", "web-next"] as const) {
     await page.goto(surface === "legacy" ? `${legacyOrigin}/story/${payloads.campaignId}` : `${webNextOrigin}/app/story/${payloads.campaignId}`);
     const recovery = page.locator(surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]");
     await expect(recovery).toContainText("saved provider identity no longer matches this job");
-    await expect(recovery.getByRole("button", { name: /^Retry generation/ })).toBeHidden();
+    await expect(recovery.getByRole("button", { name: retryLabel })).toBeHidden();
     await page.reload();
-    await expect(recovery).toContainText("Discard this generation and submit the turn again.");
+    await expect(recovery).toContainText(surface === "legacy" ? "Discard this generation and submit the turn again." : "Discard this attempt, then start the turn again.");
     await expect(recovery).not.toContainText("Try again when the text provider is ready.");
-    await expect(recovery.getByRole("button", { name: /^Retry generation/ })).toBeHidden();
+    await expect(recovery.getByRole("button", { name: retryLabel })).toBeHidden();
     await expect(recovery.getByRole("button", { name: "Resume monitoring" })).toBeHidden();
-    await recovery.getByRole("button", { name: "Discard generation job", exact: true }).scrollIntoViewIfNeeded();
+    await recovery.getByRole("button", { name: discardLabel(surface), exact: true }).scrollIntoViewIfNeeded();
     await captureEvidence(page, { path: `test-results/review-assets/structured-output/identity-mismatch-${surface}.png` });
     expect(payloads.requests.filter(request => request.startsWith("POST "))).toEqual([]);
-    await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await recovery.getByRole("button", { name: discardLabel(surface), exact: true }).click();
     await expect(recovery).toBeHidden();
     expect(payloads.requests.filter(request => request.startsWith("POST "))).toEqual([`POST /api/v1/generation-jobs/${generationId}/discard`]);
   });
@@ -457,9 +466,9 @@ for (const surface of ["legacy", "web-next"] as const) {
     }
     await page.goto(surface === "legacy" ? `${legacyOrigin}/story/${payloads.campaignId}` : `${webNextOrigin}/app/story/${payloads.campaignId}`);
     const recovery = page.locator(surface === "legacy" ? "#generationRecoveryPanel" : "[data-story-recovery]");
-    await expect(recovery).toContainText("Discard this generation and submit the turn again.");
-    await expect(recovery.getByRole("button", { name: /^Retry generation/ })).toBeHidden();
-    await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await expect(recovery).toContainText(surface === "legacy" ? "Discard this generation and submit the turn again." : "Discard this attempt, then start the turn again.");
+    await expect(recovery.getByRole("button", { name: retryLabel })).toBeHidden();
+    await recovery.getByRole("button", { name: discardLabel(surface), exact: true }).click();
     await expect.poll(() => payloads.requests.some((request) => request.endsWith(`/${generationId}/discard`))).toBe(true);
     expect(payloads.requests.some((request) => request.endsWith(`/${generationId}/retry`))).toBe(false);
   });
@@ -544,13 +553,15 @@ for (const surface of ["legacy", "web-next"] as const) {
       if (status in messages) await expect(recovery).toContainText(messages[status as keyof typeof messages]);
       if (status === "conflict") await expect(recovery).toContainText("The one automatic repair attempt was already used.");
       if (status === "profile_changed" || status === "tracker_identity") {
-        await expect(recovery).toContainText("Discard this attempt, correct the campaign state or character profile, then generate a new turn.");
-        await expect(recovery.getByRole("button", { name: /^Retry generation/ })).toBeHidden();
+        await expect(recovery).toContainText(surface === "legacy"
+          ? "Discard this attempt, correct the campaign state or character profile, then generate a new turn."
+          : "Correct the campaign state, discard this attempt, then start the turn again.");
+        await expect(recovery.getByRole("button", { name: retryLabel })).toBeHidden();
       }
       await expect(page.locator("body")).not.toContainText(PRIVATE_CANARY);
       if (status === "tracker_identity") await expect(page.locator("body")).not.toContainText("PRIVATE_TRACKER_CANARY");
       await expect(page.locator("vite-error-overlay")).toHaveCount(0);
-      const discard = recovery.getByRole("button", { name: "Discard generation job", exact: true });
+      const discard = recovery.getByRole("button", { name: discardLabel(surface), exact: true });
       await discard.focus(); await expect(discard).toBeFocused();
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
         await page.setViewportSize(viewport);
@@ -582,7 +593,7 @@ for (const surface of ["legacy", "web-next"] as const) for (const operation of [
     const edit = page.locator(surface === "legacy" ? "#btnOpenEditState" : "wa-dropdown-item[value='edit-campaign-state']");
     await expect(edit).toBeDisabled();
     await toolsToggle.click();
-    await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await recovery.getByRole("button", { name: discardLabel(surface), exact: true }).click();
     await expect(recovery).toBeHidden();
     await expect(draft).toHaveValue("Remember the corrected harbor before continuing.");
     if (!await edit.isVisible()) await toolsToggle.click();
@@ -617,7 +628,7 @@ for (const operation of ["append", "replace_latest"] as const) {
     await expect(workspace.locator(".character-page-lock")).toContainText("Finish or resolve the current generation before editing characters.");
     await expect(story.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
     await workspace.getByRole("button", { name: "Close", exact: true }).click();
-    await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
+    await recovery.getByRole("button", { name: "Discard this attempt", exact: true }).click();
     await expect(recovery).toBeHidden();
     await expect(draft).toHaveValue("Keep this harbor profile repair with the new turn.");
     await characters.click();
@@ -703,7 +714,7 @@ test("web-next keeps the Starting Character's section edits and story draft thro
   await expect(recovery).toBeVisible();
   const draft = page.locator(webNextStory.draft);
   await draft.fill("Keep this draft while the profile conflict is repaired.");
-  await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
+  await recovery.getByRole("button", { name: "Discard this attempt", exact: true }).click();
   await expect(recovery).toBeHidden();
   await page.locator(webNextStory.characters).click();
   const workspace = page.locator("dialog.cast-dialog"), story = workspace.locator('.character-page-section[data-section="Identity"]');

@@ -415,7 +415,10 @@ export function createCampaignStore(): CampaignStoreController {
         ...previous,
         generation: {
           ...generation,
-          result: { state: "failed", outcome: event.outcome, message: safeFailureMessage(event.error) }
+          result: {
+            state: "failed", outcome: event.outcome, message: safeFailureMessage(event.error),
+            ...(event.error instanceof NexusApiError ? { retryRefusal: { statusCode: event.error.statusCode, correlationId: event.error.correlationId } } : {})
+          }
         }
       });
       return;

@@ -104,6 +104,7 @@ describe("pending generation submission storage", () => {
   it.each([
     ["without a job ID", append],
     ["with a job ID", replacement],
+    ["of a rewrite that was not confirmed", { ...replacementWithoutJob, replacementTurnId } as StoredGenerationSubmission],
     ["with a point-of-view character", { ...append, request: { ...append.request, pointOfViewCharacterId: otherCampaignId } } as StoredGenerationSubmission]
   ])("round-trips a strict version-2 envelope %s", (_label, submission) => {
     const storage = new MemoryStorage();
@@ -161,7 +162,8 @@ describe("pending generation submission storage", () => {
     ["inconsistent replacement turns", JSON.stringify({
       version: 2,
       submission: { ...replacement, expectedTurnNumber: 6 }
-    })]
+    })],
+    ["a confirmed rewrite without the turn it replaces", JSON.stringify({ version: 2, submission: { ...replacementWithoutJob, jobId } })]
   ])("returns null and cleans up a v2 record with %s", (_label, raw) => {
     const storage = new MemoryStorage();
     storage.values.set(v2Key(), raw);

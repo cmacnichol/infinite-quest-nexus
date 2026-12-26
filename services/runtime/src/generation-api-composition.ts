@@ -19,6 +19,7 @@ import { resolveTextExecutionRouteBasis } from "./provider-preset-resolution.js"
 import { STORY_PRESET_ROUTE_PROTOCOL_V2 } from "../../../packages/contracts/src/text-execution-plan.js";
 import { normalizeTextSelection } from "../../../packages/contracts/src/provider-selection.js";
 import { normalizeNewTextResponsePolicy, resolveResponseContractAdmission } from "../../../packages/application/src/providers/response-format.js";
+import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
 import { getProviderOutputSchemaV2, openAiFineTuneRejectsOperation, selectProviderOutputSchemaV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import { acceptsSchemasV1 } from "../../../packages/contracts/src/compatible-server.js";
 import { capabilityRouteConfigHash, providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
@@ -30,9 +31,9 @@ import { resolveGenerationResponseContractsV2 } from "./generation-response-cont
 import { queuedResponsePolicyV2Schema } from "../../../packages/contracts/src/generation-response-contract.js";
 import { continuityReviewExecutionPolicySchema } from "../../../packages/contracts/src/continuity-review-execution.js";
 import { acceptsResponseContracts, acceptsResponseContractsV1, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
-import type { ResponseFormatEligibilityV2 } from "../../../packages/contracts/src/text-response-format.js";
+import type { ResponseFormatEligibility, ResponseFormatEligibilityV2, ResponseSchemaOperation } from "../../../packages/contracts/src/text-response-format.js";
 
-function verifiedSchema(providerType: string, operation: ProviderOutputSchemaV2["operation"], eligibility: ResponseFormatEligibilityV2): boolean {
+function verifiedSchema(providerType: string, operation: ProviderOutputSchemaV2["operation"], eligibility: ResponseFormatEligibility | ResponseFormatEligibilityV2): boolean {
   // OpenRouter requires model inventory evidence before any schema version can qualify.
   if (providerType === "openrouter") {
     if (eligibility.reason === "not_advertised") {
@@ -208,51 +209,86 @@ export function createQueuedResponsePolicyResolver(
       || (policy === "required" && !acceptsSchemasV1(profile.configuration)))) {
       throw new GenerationApplicationError("conflict", { reason: "response_schema_v2_required" });
     }
+    const invocationKeys = responseContractInvocationClosure({
+      streamingPrimary: providerStreamingEnabled(profile.configuration),
+      storyOnly: scope.generationPolicy.playMode === "story_only",
+      continuityReview: scope.storyMemoryPolicy?.policy.continuityReview ?? "off"
+    });
+    // The worker would stop this turn before it sends anything, and another try could not help.
+    if (policy === "required") {
+      const listed = scope.modelAdvertisement;
+      const advertisement = listed?.providerProfileId === profile.id && listed.model === profile.model ? listed.advertisement : null;
+      for (const key of invocationKeys) {
+        const [operation, delivery] = key.split(":") as [ResponseSchemaOperation, "stream" | "nonstream"];
+        const schema = getProviderOutputSchema(operation);
+        if (!verifiedSchema(profile.providerType, operation, providers.responseFormatCapabilities.eligibility({
+          advertisement,
+          providerType: profile.providerType as ResponseContractProviderType,
+          endpointIdentity: profile.endpointIdentity ?? "",
+          apiRootIdentity: profile.apiRootIdentity,
+          model: profile.model,
+          routeConfigHash: capabilityRouteConfigHash(profile.configuration),
+          adapterProtocol: "text-schema-adapter-v1",
+          operation,
+          schemaHash: schema.schemaHash,
+          streaming: delivery === "stream",
+          now: providers.responseFormatCapabilities.now(),
+          nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
+        }))) throw unavailableSchema(profile.providerType, profile.model, operation);
+      }
+    }
     const configurationHash = generationProviderFingerprint(profile, preparedTextExecution?.routeBasis, scope.modelContextWindowTokens);
     return queuedResponseContractPolicy({
       policy,
       profile: { id: profile.id, providerType: profile.providerType, model: profile.model,
         endpointIdentity: profile.endpointIdentity ?? "", configurationHash },
       verificationRegistryHash: providers.responseFormatCapabilities.registryDigest,
-      invocationKeys: responseContractInvocationClosure({
-        streamingPrimary: providerStreamingEnabled(profile.configuration),
-        storyOnly: scope.generationPolicy.playMode === "story_only",
-        continuityReview: scope.storyMemoryPolicy?.policy.continuityReview ?? "off"
-      })
+      invocationKeys
     });
   };
 }
 
 /**
- * The model of a new OpenRouter job whose listing has a cache-write price, read before the enqueue transaction. Such a
- * model caches only when the request carries a marker; the job freezes the answer so every request to it carries the
- * same bytes. A preset, another provider type, or a listing that cannot be read gives no marker, and the request is
- * written as before.
+ * What the model list says about the model of a new job, read before the enqueue transaction:
+ * - Whether an OpenRouter model has a cache-write price. Such a model caches only when the request carries a marker; the
+ *   job freezes the answer so every request to it carries the same bytes.
+ * - What a model advertises whose profile requires a verified schema, so that a turn that cannot get one is refused
+ *   before it is queued.
+ * A preset, or a list that cannot be read, says nothing, and the request is written as before.
  */
-export function createCacheMarkerModelResolver(
+export function createQueuedModelListingReader(
   pool: DatabasePool,
   providers: Pick<ApiGenerationProviderCollaborators, "execution" | "responseFormatInventory">
-): NonNullable<PostgresGenerationCommandRepositoryDependencies["resolveCacheMarkerModel"]> {
+): NonNullable<PostgresGenerationCommandRepositoryDependencies["readQueuedModelListing"]> {
+  const nothing = { cacheMarkerModel: null, modelAdvertisement: null };
   return async (scope) => {
     try {
       const campaign = await pool.query<{ textProviderProfileId: string | null }>(
         `SELECT text_provider_profile_id AS "textProviderProfileId" FROM campaigns WHERE id=$1 AND owner_user_id=$2`,
         [scope.campaignId, scope.ownerUserId]
       );
-      if (!campaign.rows[0]) return null;
+      if (!campaign.rows[0]) return nothing;
       const providerProfileId = await resolveTextProviderId(pool, scope.ownerUserId,
-        scope.requestedProviderProfileId ?? campaign.rows[0]?.textProviderProfileId);
-      if (!providerProfileId) return null;
+        scope.requestedProviderProfileId ?? campaign.rows[0].textProviderProfileId);
+      if (!providerProfileId) return nothing;
       const profile = await providers.execution.text({ ownerUserId: scope.ownerUserId }, providerProfileId, "text", undefined);
-      if (profile.providerType !== "openrouter") return null;
+      const openRouter = profile.providerType === "openrouter";
+      const requiresSchema = profile.configuration.textResponseFormatPolicy === "required" && acceptsResponseContractsV1(profile.providerType);
+      if (!openRouter && !requiresSchema) return nothing;
       const selection = scope.requestedTextSelection ?? (scope.requestedModel.trim()
         ? normalizeTextSelection({ providerType: profile.providerType, providerRole: "text", defaultModel: scope.requestedModel })
         : profile.textSelection ?? normalizeTextSelection({ providerType: profile.providerType, providerRole: "text", defaultModel: profile.model }));
-      if (selection.kind !== "model") return null;
-      const inventory = await providers.responseFormatInventory.listModels({ ownerUserId: scope.ownerUserId, providerProfileId, providerRole: "text" });
-      return inventory.models.some((model) => model.id === selection.modelId && model.promptCacheWritePriced === true) ? selection.modelId : null;
+      if (selection.kind !== "model") return nothing;
+      const inventory = await providers.responseFormatInventory.listModels({ ownerUserId: scope.ownerUserId, providerProfileId, providerRole: "text",
+        ...(requiresSchema ? { directModel: selection.modelId } : {}) });
+      const listed = inventory.models.filter((model) => model.id === selection.modelId);
+      return {
+        cacheMarkerModel: openRouter && listed.some((model) => model.promptCacheWritePriced === true) ? selection.modelId : null,
+        modelAdvertisement: requiresSchema
+          ? { providerProfileId, model: selection.modelId, advertisement: listed[0]?.responseFormatAdvertisement ?? null } : null
+      };
     } catch {
-      return null;
+      return nothing;
     }
   };
 }
@@ -440,6 +476,9 @@ function createQueuedTextExecutionPreparation(
             }
           },
           ...(overrides === undefined ? {} : { overrides })
+        }).catch((error: unknown) => {
+          throw (error as { code?: unknown } | null)?.code === "context_window_too_small"
+            ? new GenerationApplicationError("conflict", { reason: "context_window_too_small" }) : error;
         });
         return {
           providerProfileId,
@@ -553,7 +592,7 @@ export function createApiGenerationApplication(
         }, campaign.character_tracking).pointOfView;
       },
       resolveQueuedResponsePolicy: createQueuedResponsePolicyResolver(providers, nativeTextExecutionPlanAdmission),
-      resolveCacheMarkerModel: createCacheMarkerModelResolver(pool, providers),
+      readQueuedModelListing: createQueuedModelListingReader(pool, providers),
       ...(nativeTextExecutionPlanAdmission ? createQueuedTextExecutionPreparation(pool, providers) : {}),
       prepareAuxiliaryTextExecution: createAuxiliaryTurnPreparation(pool, providers, { nativePlans: nativeTextExecutionPlanAdmission }),
       readTurnReportedCosts: (ownerUserId, campaignId, turnIds) => providers.reads.getTurnCosts({

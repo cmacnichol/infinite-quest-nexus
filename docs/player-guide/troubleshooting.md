@@ -21,6 +21,11 @@ may be resolved rather than as a requested event.
 
 Open the user profile, clear **Auto-submit story turns when selecting a choice**, and select **Save Profile**.
 
+## A turn failed or did not start
+
+Read the message in the story. It says what happened and what to do next. See
+[Recover a generation](./recovering-a-generation.md#a-turn-that-was-not-finished).
+
 ## I refreshed during generation
 
 Wait for the player to reconnect to the durable job. Do not submit a duplicate action. If needed, return to the dashboard and select the same campaign card again.
@@ -42,8 +47,8 @@ The next request always bootstraps from database state, but a tight context budg
 Record:
 
 - Campaign and turn number
-- Job identifier when displayed
-- Correlation identifier from an error
+- Attempt ID and recorded failure from **Technical details**
+- Correlation ID from an error
 - Friendly generation stage
 - Selected provider profile and model name, without its key
 - Whether the problem persists after reloading the same campaign

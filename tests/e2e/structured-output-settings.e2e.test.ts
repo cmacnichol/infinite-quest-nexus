@@ -385,7 +385,7 @@ for (const width of [1280, 390]) test(`provider model groups keep retirement ind
   expect(api.writes).toHaveLength(0);
 });
 
-test("Nexus defaults absent policy to Required while saving explicit compatibility choices", async ({ page }) => {
+test("Nexus shows Required for an older profile without a saved choice, and saves only an explicit one", async ({ page }) => {
   const api = await installProviderApi(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
@@ -469,7 +469,7 @@ test("only an explicit model choice switches sampling, limits and verification t
   await expect(temperature).toBeHidden();
   await expect(context).toHaveValue("4096");
   await expect(output).toHaveValue("2048");
-  await expect(policy).toHaveJSProperty("value", "required");
+  await expect(policy).toHaveJSProperty("value", "legacy");
   await expect(evidence).toContainText(/unknown/i);
   await captureEvidence(page, { path: "test-results/provider-model-persistence/native-selected.png", animations: "disabled" });
 
@@ -486,7 +486,7 @@ test("only an explicit model choice switches sampling, limits and verification t
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.writes[0]).toMatchObject({
     defaultModel: "gpt-4.1-custom", contextWindowTokens: 32768, maxOutputTokens: 4096,
-    configuration: { textResponseFormatPolicy: "required" }
+    configuration: { textResponseFormatPolicy: "legacy" }
   });
   await page.reload();
   await openTextAProviderEditor(page);

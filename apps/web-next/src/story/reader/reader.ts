@@ -1,4 +1,5 @@
 import { actionButton, make, setText, statusLine } from "../dom.js";
+import { mountStartFailure, type StartFailure } from "../failure-parts.js";
 import { drawOpening, type OpeningState } from "./opening.js";
 import { mountRecovery, type RecoveryState } from "./recovery.js";
 import { mountScene, type Scene, type SceneActions, type SceneState } from "./scene.js";
@@ -23,6 +24,8 @@ export interface ReaderState {
   /** Null while no campaign is open. */
   readonly bar: TurnBarState | null;
   readonly opening: OpeningState | null;
+  /** Why the opening of the story was not sent. */
+  readonly openingFailure?: StartFailure | null;
   readonly scenes: readonly SceneState[];
   /** Keeps a column for pictures beside the text, also on a turn without any, so the text stays in its place. */
   readonly pictureColumn: boolean;
@@ -83,6 +86,7 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
   const noticeText = statusLine(document, "story-notice-text");
   notice.append(noticeText);
   const opening = make(document, "div", "story-opening");
+  const openingFailure = mountStartFailure(document);
   const older = mountGroupEdge(document, "older"), newer = mountGroupEdge(document, "newer");
   const scenes = make(document, "div", "story-scenes");
   const preview = mountStreamPreview(document, onText);
@@ -95,7 +99,7 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
   const earlierText = make(document, "p");
   const goLatest = actionButton(document, "jump-to-latest", "Go to the latest turn");
   earlier.append(earlierText, goLatest);
-  page.append(notice, opening, older.element, scenes, newer.element, preview.element, recovery.element, earlier, composerRoot);
+  page.append(notice, opening, openingFailure.element, older.element, scenes, newer.element, preview.element, recovery.element, earlier, composerRoot);
   root.replaceChildren(page);
 
   const shown = new Map<string, Scene>();
@@ -152,6 +156,7 @@ export function mountStoryReader(root: HTMLElement, actions: SceneActions, onTex
       opening.replaceChildren(...(state.opening ? drawOpening(document, state.opening) : []));
       opening.hidden = !state.opening;
     }
+    openingFailure.update(state.openingFailure ?? null);
 
     const nextNotice = JSON.stringify(state.notice);
     if (nextNotice !== noticeSignature) {

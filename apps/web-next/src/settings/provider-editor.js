@@ -1,8 +1,8 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { providerTokenDefaults, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
+import { providerTokenDefaults, openAiReasoningOptions, resolveChatCompletions, assessProviderSchemas, matchingInventory, createSelectionEditorState, NEW_TEXT_PROFILE_SCHEMA_POLICY, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, providerStreamingEnabled, effectiveSchemaPolicy, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
-import { DEFAULT_IMAGE_SIZE, contextBudgetMismatch, imageSizeConfiguration, imageSizeProblem, isTextExecutionRole, isTextProviderRole, providerImageDefaults, providerListingMessage } from "@infinite-quest/contracts";
+import { DEFAULT_IMAGE_SIZE, acceptsResponseContractsV1, contextBudgetMismatch, imageSizeConfiguration, imageSizeProblem, isTextExecutionRole, isTextProviderRole, providerImageDefaults, providerListingMessage } from "@infinite-quest/contracts";
 import { confirmAction } from "../ui/confirm-dialog.js";
 import { CONTROL_SELECTOR, createButton, createField, holdControls, setFieldError, setSelectOptions } from "../ui/controls.js";
 import { createImageSizeField } from "../ui/image-size-field.js";
@@ -538,7 +538,9 @@ export function mountProviderEditor(root, ports) {
     providerSelectionEditor = createSelectionEditorState({
       savedSelection: providerTextSelection(provider),
       responseFormatPolicy: provider?.providerType === "manifest" && (provider.defaultModel === "auto" || provider.configuration?.textResponseFormatPolicy !== "required")
-        ? "legacy" : effectiveSchemaPolicy(provider?.configuration ?? {}),
+        // A preset brings its own schema, so its saved policy says nothing about a model.
+        || !provider || (providerTextSelection(provider).kind !== "model" && provider.configuration?.textResponseFormatPolicy !== "auto")
+        ? NEW_TEXT_PROFILE_SCHEMA_POLICY : effectiveSchemaPolicy(provider.configuration ?? {}),
       ...(provider?.configuration?.textExecutionOverrides ? { textExecutionOverrides: provider.configuration.textExecutionOverrides } : {}),
       ...authority
     });
@@ -663,6 +665,7 @@ export function mountProviderEditor(root, ports) {
       syncTemperatureField();
       elements.providerResponseFormatPolicy.value = providerSelectionEditor.modelDraft.responseFormatPolicy;
       const automatic = elements.providerType.value === "manifest" && elements.providerDefaultModel.value === "auto";
+      const schemaChosen = providerSelectionEditor.modelDraft.responseFormatPolicy !== "legacy";
       elements.providerResponseFormatPolicy.disabled = automatic;
       elements.providerResponseFormatPolicyNote.textContent = automatic
         ? "Automatic routing uses Legacy JSON. Set the context window and output limit to fit the models Manifest can select."
@@ -670,15 +673,16 @@ export function mountProviderEditor(root, ports) {
         ? "Require a schema only after verifying this gateway, named upstream, model and operation. A change of upstream or a fallback blocks the reply."
         : elements.providerType.value === "lmstudio"
         ? "Nexus sends verified schemas through LM Studio Chat Completions. Legacy JSON uses native LM Studio chat."
-        : elements.providerType.value === "anthropic"
+        : schemaChosen && elements.providerType.value === "anthropic"
         ? "Nexus sends Anthropic a verified schema in the form Anthropic accepts and checks the remaining limits itself. Anthropic has no JSON-object mode, so a schema is either required or not used."
-        : elements.providerType.value === "openai"
+        : schemaChosen && elements.providerType.value === "openai"
         ? "Nexus sends OpenAI a verified schema as strict structured output, in the form OpenAI accepts, and checks the remaining limits itself. Nexus does not use OpenAI's JSON-object mode, so a schema is either required or not used."
         : compatibleChat()
         ? "Use Legacy JSON until the server and model are verified. Changing the Chat fields can require fresh verification."
-        : providerSelectionEditor.modelDraft.responseFormatPolicy === "required"
-        ? "Required is the default for new Model work and blocks before dispatch when exact current schema evidence is unavailable."
-        : `${providerSelectionEditor.modelDraft.responseFormatPolicy === "legacy" ? "Legacy JSON" : "Automatic schema"} is an explicit historical compatibility override for this Model draft. New selections default to Required.`;
+        : "";
+      if (!automatic) elements.providerResponseFormatPolicyNote.textContent = [
+        responseFormatPolicyNote(providerSelectionEditor.modelDraft.responseFormatPolicy), elements.providerResponseFormatPolicyNote.textContent
+      ].filter(Boolean).join(" ");
     } else {
       const draftSlug = providerSelectionEditor.presetDraft.slug;
       const selectedExists = providerSelectionEditor.list.presets.some((preset) => preset.slug === draftSlug);
@@ -700,6 +704,16 @@ export function mountProviderEditor(root, ports) {
     }
     renderProviderPresetDetail();
     renderProviderOverrides();
+  }
+
+  function responseFormatPolicyNote(policy) {
+    const saved = providers.find((item) => item.id === editingProviderId);
+    if (policy === "required" && saved && !saved.configuration?.textResponseFormatPolicy && acceptsResponseContractsV1(elements.providerType.value)) {
+      return "No choice is saved for this older profile. It uses plain JSON while native text execution is off, and requires a schema when it is on.";
+    }
+    if (policy === "required") return "Text requests are refused until this server has verification records for the model.";
+    if (policy === "auto") return "Uses a schema where this server has a verification record for the model, and plain JSON elsewhere.";
+    return "Legacy JSON needs no further setup. Nexus checks every answer itself.";
   }
 
   function compatibleChat() {
@@ -903,7 +917,7 @@ export function mountProviderEditor(root, ports) {
     setChatSettings({ preset: "modern" });
     elements.providerChatServer.value = "";
     elements.providerChatOverrides.open = false;
-    elements.providerResponseFormatPolicy.value = "required";
+    elements.providerResponseFormatPolicy.value = NEW_TEXT_PROFILE_SCHEMA_POLICY;
     elements.providerRequestTimeoutMinutes.value = "5";
     elements.providerTrackingConcurrency.value = "";
     elements.providerPromptCacheLifetime.value = "1h";
@@ -1230,7 +1244,7 @@ export function mountProviderEditor(root, ports) {
       return configuration;
     }
     const hasExplicitResponseFormatPolicy = Object.prototype.hasOwnProperty.call(existingConfig, "textResponseFormatPolicy");
-    if (writesText() && (elements.providerResponseFormatPolicy.value !== "required" || hasExplicitResponseFormatPolicy || elements.providerType.value === "manifest" || (compatibleChat() && !editingProviderId))) {
+    if (writesText() && (elements.providerResponseFormatPolicy.value !== "required" || hasExplicitResponseFormatPolicy || elements.providerType.value === "manifest" || !editingProviderId)) {
       configuration.textResponseFormatPolicy = elements.providerResponseFormatPolicy.value;
     } else {
       delete configuration.textResponseFormatPolicy;
@@ -1565,10 +1579,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerDefaultModel.value = value;
     setFieldError(imageSize.select, "");
     if (providerSelectionEditor && providerSelectionEditor.mode === "model") {
-      const policy = elements.providerType.value === "manifest" && value === "auto" ? "legacy"
-        : elements.providerType.value === "manifest" || compatibleChat() || value === providerSelectionEditor.modelDraft.modelId
-        ? providerSelectionEditor.modelDraft.responseFormatPolicy
-        : "required";
+      const policy = elements.providerType.value === "manifest" && value === "auto" ? "legacy" : providerSelectionEditor.modelDraft.responseFormatPolicy;
       setProviderSelectionState({ type: "modelDraftChanged", modelId: value, responseFormatPolicy: policy });
     }
     clearResponseFormatCapability();
@@ -1899,7 +1910,7 @@ export function mountProviderEditor(root, ports) {
     if (!editingProviderId) elements.providerChatServer.value = "";
     if (!editingProviderId && compatibleChat()) applyRecommendedChatSettings();
     else if (!editingProviderId && providerSelectionEditor?.mode === "model") {
-      setProviderSelectionState({ type: "modelDraftChanged", modelId: "", responseFormatPolicy: elements.providerType.value === "manifest" ? "legacy" : "required" });
+      setProviderSelectionState({ type: "modelDraftChanged", modelId: "", responseFormatPolicy: NEW_TEXT_PROFILE_SCHEMA_POLICY });
     }
     clearResponseFormatCapability();
     const defaults = {

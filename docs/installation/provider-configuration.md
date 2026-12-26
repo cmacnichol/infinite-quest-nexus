@@ -109,11 +109,23 @@ The **Structured output** control appears on Story text and Auxiliary profiles. 
 the policy for new jobs; it never changes an accepted turn or rewrites a pending
 job's frozen response selection.
 
+Every new Story text and Auxiliary profile starts with **Legacy JSON**, so it can play
+its first turn without further setup. That holds for all provider types, in the editor
+and through the API, with native text execution on or off. An OpenRouter preset brings
+its own schema and does not use this setting. If you change only the model, the saved
+policy stays. If you go from a preset to a model, the profile starts with
+**Legacy JSON** again.
+
 | Policy | What a new job does |
 | --- | --- |
-| Legacy JSON | Uses the historical JSON path. Existing profiles that have no saved policy remain physically unchanged when saved without a policy change. |
+| Legacy JSON | Asks for plain JSON in the prompt, and Nexus checks the answer. Needs no verification. |
 | Use schema when verified | Uses a schema only when the server has current verification for the selected model and operation; otherwise it chooses the compatible JSON path before dispatch. |
-| Require verified schema | Stops a new job before dispatch unless the server has current verification for the selected model and operation. |
+| Require verified schema | Refuses a new turn before it is queued unless the server has current verification for the selected model and every operation of the turn. |
+
+An older profile can have no saved policy, and saving it without a change keeps it that
+way. While `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION` is `false`, such an LM Studio,
+OpenRouter or OpenAI-compatible profile uses plain JSON. With `true`, it requires a
+schema. OpenAI and Anthropic profiles without a saved policy always require one.
 
 The policy also applies to the work outside turns: worlds and characters, cast
 suggestions, **Organize with AI**, **Flesh out**, scene character suggestions, stories
@@ -293,7 +305,7 @@ The compatible smoke command defaults to Modern. Set `OPENAI_COMPATIBLE_CHAT_SET
 
 Both smoke commands default to streaming enabled and **Required**. For **Use schema when verified**, set `LM_STUDIO_SCHEMA_POLICY=auto` or `OPENAI_COMPATIBLE_SCHEMA_POLICY=auto`. Automatic mode sends additional v1 schema requests for each selected story, choices and continuity review operation after its v2 checks pass. Keep both sets of passing records. Automatic story generation can use v1 while other operations use v2. With `OPENAI_COMPATIBLE_SERVER=omlx` no v1 request is sent and no v1 record is written.
 
-Creating a compatible Story profile through the API without a policy saves Legacy JSON. A missing policy on a stored profile still resolves to Required. A saved `streaming` choice takes precedence over the older `streamingSupport` flag. If neither exists, delivery is non-streamed. Verification distinguishes both the effective policy and the streaming choice. Changing either requires matching evidence. Records made with explicit `streaming` and policy alone stay valid. Repeat verification for records made with missing settings or with the older flag, including previous OpenRouter probes that wrote both flags. Let queued jobs finish with their original registry before replacing `TEXT_SCHEMA_VERIFICATION_FILE` with the reviewed records and restarting affected services.
+Creating a text profile through the API without a policy saves Legacy JSON. For matching records, a missing policy on a stored profile still counts as Required. A saved `streaming` choice takes precedence over the older `streamingSupport` flag. If neither exists, delivery is non-streamed. Verification distinguishes both the effective policy and the streaming choice. Changing either requires matching evidence. Records made with explicit `streaming` and policy alone stay valid. Repeat verification for records made with missing settings or with the older flag, including previous OpenRouter probes that wrote both flags. Let queued jobs finish with their original registry before replacing `TEXT_SCHEMA_VERIFICATION_FILE` with the reviewed records and restarting affected services.
 
 Progress is written to the error stream, one line for each check: `ok`, `FAIL` with the reason, or `skip` when the request was not sent. If the first story turn fails, nothing else is sent. When a server refuses one form of a schema and passes another, the line names both. The command exits with a failure unless every check passed. The repeated prompt reports the cached tokens the server states; a server that states none still passes. The output holds records only for operations whose required delivery modes passed with the same schema hash.
 
@@ -402,9 +414,9 @@ Some models on OpenRouter, such as Claude, cache a prompt only when the request 
 
 ### Choosing structured output for OpenAI and Anthropic
 
-Open **Settings → Provider Profiles** and edit the story text profile. **Model Configuration** shows whether native V2 admission is enabled on the running server. New profiles default to **Require verified schema**. Saving a profile preserves that choice even when admission is disabled, the default for Compose.
+Open **Settings → Provider Profiles** and edit the story text profile. **Model Configuration** shows whether native V2 admission is enabled on the running server. New profiles start with **Legacy JSON** and need nothing more. If you choose **Require verified schema**, saving keeps that choice even while admission is disabled, the default for Compose.
 
-- To keep **Require verified schema**, set `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true` and mount the reviewed records as `TEXT_SCHEMA_VERIFICATION_FILE` using the Compose override above with your registry filename. Recreate the app container. The records must cover the provider, endpoint, model, streaming setting and every required operation and delivery mode. The sections below describe how to generate them.
+- To use **Require verified schema**, set `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true` and mount the reviewed records as `TEXT_SCHEMA_VERIFICATION_FILE` using the Compose override above with your registry filename. Recreate the app container. The records must cover the provider, endpoint, model, streaming setting and every required operation and delivery mode. The sections below describe how to generate them.
 - To run without verified schemas, open **Advanced model and provider settings → Structured output**, select **Legacy JSON** and save the profile.
 
 If admission is disabled or verification is missing, Nexus rejects a new turn that requires a schema before it queues a job. It never switches to Legacy JSON automatically. Jobs already queued keep their original policy. These instructions apply to the native **OpenAI** and **Anthropic** provider types. **OpenAI-compatible** also supports version 1 contracts.

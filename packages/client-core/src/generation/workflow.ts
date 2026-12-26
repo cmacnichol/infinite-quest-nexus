@@ -1,4 +1,5 @@
 import { generationStreamSnapshotSchema, type GenerationActionResponse } from "@infinite-quest/contracts";
+import { isDefiniteStartRefusal } from "./failure-presentation.js";
 import { createGenerationMachine } from "./machine.js";
 import { createGenerationSubmissionCoordinator } from "./submission.js";
 import {
@@ -20,10 +21,30 @@ export function createGenerationWorkflow(dependencies: GenerationWorkflowDepende
     store: dependencies.pendingSubmissions
   });
 
+  /** The turn on the server that a submission without a confirmed outcome became. */
+  const findUnconfirmed = async (campaignId: string): Promise<GenerationRun | null> => {
+    const submission = submissions.load(campaignId);
+    if (!submission || submission.jobId !== undefined) return null;
+    const { pendingGeneration, generationRecovery } = await dependencies.api.syncStatus(campaignId);
+    const started = pendingGeneration?.action === submission.request.action ? pendingGeneration : pendingGeneration ? null : generationRecovery;
+    if (!started || started.status === "completed" || started.operationKind !== submission.operationKind || started.expectedTurnNumber !== submission.expectedTurnNumber) return null;
+    if (submission.operationKind === "replace_latest" && submission.replacementTurnId !== undefined && started.replacementTurnId !== submission.replacementTurnId) return null;
+    submissions.acknowledge(campaignId, submission, started);
+    return createRun(campaignId, started.id, started, dependencies);
+  };
+
   return {
     async submit(campaignId, submission) {
-      const response = await submissions.submit(campaignId, submission);
-      return createRun(campaignId, response.id, response, dependencies);
+      try {
+        const response = await submissions.submit(campaignId, submission);
+        return createRun(campaignId, response.id, response, dependencies);
+      } catch (error) {
+        if (isDefiniteStartRefusal(error)) throw error;
+        // Perhaps only the answer was lost. The server knows, and asking it starts nothing.
+        const found = await findUnconfirmed(campaignId).catch(() => null);
+        if (!found) throw error;
+        return found;
+      }
     },
     async resume(campaignId) {
       const sync = await dependencies.api.syncStatus(campaignId);
@@ -45,8 +66,8 @@ export function createGenerationWorkflow(dependencies: GenerationWorkflowDepende
       }
       const submission = submissions.load(campaignId);
       if (!submission) return null;
-      const completedReplacementAlreadyLoaded = submission.jobId !== undefined
-        && submission.operationKind === "replace_latest"
+      const completedReplacementAlreadyLoaded = submission.operationKind === "replace_latest"
+        && submission.replacementTurnId !== undefined
         && sync.turns?.turns.some((turn) => (
           turn.turnNumber === submission.expectedTurnNumber
           && turn.id !== submission.replacementTurnId
@@ -64,8 +85,9 @@ export function createGenerationWorkflow(dependencies: GenerationWorkflowDepende
           replacementTurnId: submission.replacementTurnId
         }, dependencies);
       }
-      const response = await submissions.replay(campaignId, submission);
-      return createRun(campaignId, response.id, response, dependencies);
+      // The server does not have this turn, and only the player may send it again. Its key is of no use once the story has gone on.
+      if (submission.operationKind === "append" && sync.campaign.activeTurnNumber >= submission.expectedTurnNumber) dependencies.pendingSubmissions.clear(campaignId);
+      return null;
     }
   };
 }

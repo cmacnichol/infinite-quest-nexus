@@ -2,6 +2,7 @@ import type { StoryTurnInputMode } from "@infinite-quest/client-core";
 import type { StoryLengthProfile } from "@infinite-quest/contracts";
 import { createButton } from "../../ui/controls.js";
 import { make, setText, statusLine } from "../dom.js";
+import { mountStartFailure, type StartFailure } from "../failure-parts.js";
 import type { DraftConflict } from "../saved-draft.js";
 import { mountChoices, type ChoicesState } from "./choices.js";
 import { mountDraftField, type DraftFieldState } from "./draft-field.js";
@@ -22,6 +23,8 @@ export interface ComposerState {
   readonly canContinue: boolean;
   readonly canRetry: boolean;
   readonly status: string | null;
+  /** Why the last text was not sent. */
+  readonly failure?: StartFailure | null;
 }
 
 export type DraftDecision = "restore" | "discard" | "keep";
@@ -88,7 +91,8 @@ export function mountComposer(document: Document, actions: ComposerActions): Com
   status.dataset.composerStatus = "";
   const foot = make(document, "footer", "story-composer-actions");
   foot.append(length.element, retry, continueStory);
-  element.append(choices.element, conflict.element, input.element, draft.element, foot, status);
+  const failure = mountStartFailure(document);
+  element.append(choices.element, conflict.element, input.element, draft.element, failure.element, foot, status);
 
   let disposed = false;
   let pointOfView: HTMLElement | null = null;
@@ -113,6 +117,7 @@ export function mountComposer(document: Document, actions: ComposerActions): Com
       retry.disabled = !state.canRetry;
       continueStory.disabled = !state.canContinue;
       setText(status, state.status ?? "");
+      failure.update(state.failure ?? null);
     },
     focusDraft() { if (!disposed) draft.focus(); },
     dispose() {

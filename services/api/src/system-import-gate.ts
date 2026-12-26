@@ -5,7 +5,6 @@ import type { DatabaseClient, DatabasePool } from "../../../packages/database/sr
 export { SYSTEM_IMPORT_LOCK_KEY };
 
 type HeldMutationPermit = Readonly<{
-  client: DatabaseClient;
   release(): Promise<void>;
 }>;
 
@@ -36,7 +35,6 @@ async function tryMutationPermit(pool: DatabasePool): Promise<HeldMutationPermit
     }
     let released = false;
     return Object.freeze({
-      client,
       async release() {
         if (released) return;
         released = true;
@@ -45,8 +43,10 @@ async function tryMutationPermit(pool: DatabasePool): Promise<HeldMutationPermit
             "SELECT pg_advisory_unlock_shared(hashtextextended($1,0)) AS released",
             [SYSTEM_IMPORT_LOCK_KEY],
           );
-        } finally {
           client.release();
+        } catch {
+          // Closing the connection also returns the lock. The work is done, so its result stays valid.
+          client.release(true);
         }
       },
     });
@@ -80,38 +80,32 @@ export async function withExclusiveSystemImport<T>(
   return work();
 }
 
+const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"];
+
 function requestPath(request: FastifyRequest): string {
   return request.url.split(/[?#]/u, 1)[0] ?? request.url;
 }
 
 function requiresMutationPermit(request: FastifyRequest): boolean {
-  if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
+  if (SAFE_METHODS.includes(request.method)) return false;
   return !(request.method === "POST" && requestPath(request) === "/api/v1/system-imports");
 }
 
+/**
+ * Runs every handler that can change something under a permit. The permit belongs to the work, not to the connection:
+ * a client that leaves early does not end the work, and Fastify runs no response hook for it.
+ */
 export function registerSystemImportGate(
   app: FastifyInstance,
   options: Readonly<{ pool: DatabasePool; enabled: boolean }>,
 ): void {
   if (!options.enabled) return;
-  const permits = new WeakMap<FastifyRequest, HeldMutationPermit>();
-  const release = async (request: FastifyRequest): Promise<void> => {
-    const permit = permits.get(request);
-    if (!permit) return;
-    permits.delete(request);
-    await permit.release();
-  };
-
-  app.addHook("onRequest", async (request) => {
-    if (!requiresMutationPermit(request)) return;
-    const permit = await tryMutationPermit(options.pool);
-    if (!permit) throw importInProgressError();
-    permits.set(request, permit);
-  });
-  app.addHook("onError", async (request) => {
-    await release(request);
-  });
-  app.addHook("onResponse", async (request) => {
-    await release(request);
+  app.addHook("onRoute", (route) => {
+    if ([route.method].flat().every((method) => SAFE_METHODS.includes(method))) return;
+    const handler = route.handler;
+    route.handler = async function (request, reply) {
+      const work = async () => handler.call(this, request, reply);
+      return requiresMutationPermit(request) ? withSystemMutationPermit(options.pool, work) : work();
+    };
   });
 }

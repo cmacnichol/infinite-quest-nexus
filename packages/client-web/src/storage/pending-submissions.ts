@@ -36,7 +36,7 @@ const replacementSubmissionSchema = z.object({
   (value) => value.request.expectedCurrentTurnNumber === value.expectedTurnNumber,
   { message: "Replacement turn numbers must match." }
 ).refine(
-  (value) => (value.jobId === undefined) === (value.replacementTurnId === undefined),
+  (value) => value.jobId === undefined || value.replacementTurnId !== undefined,
   { message: "Durable replacement jobs must retain their validated replacement target." }
 );
 
@@ -177,7 +177,8 @@ function normalizeSubmission(
       operationKind: "replace_latest",
       request: submission.request,
       expectedTurnNumber: submission.expectedTurnNumber,
-      createdAt: submission.createdAt
+      createdAt: submission.createdAt,
+      ...(submission.replacementTurnId === undefined ? {} : { replacementTurnId: submission.replacementTurnId })
     };
   }
   if (submission.replacementTurnId === undefined) {
