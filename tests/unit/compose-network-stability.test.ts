@@ -6,6 +6,17 @@ function topLevelBlock(source: string, key: string): string | undefined {
   return match?.[1];
 }
 
+/** A Compose file as Compose reads it, with only these settings in `.env`. */
+function composeWith(file: string, environment: Readonly<Record<string, string>> = {}): string {
+  return readFileSync(file, "utf8").replace(/\$\{(\w+)(?::-([^}]*))?[^}]*\}/gu, (_match, name: string, fallback = "") => environment[name] || fallback);
+}
+
+/** Every port that the services of a Compose file publish. */
+function publishedPorts(compose: string): string[] {
+  return [...compose.matchAll(/^    ports:.*\n((?:      .*\n?)+)/gmu)]
+    .flatMap(([, lines]) => lines!.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#")));
+}
+
 describe("Compose backend network stability", () => {
   // Switching between `compose.yaml` and `compose.yaml + compose.local-single-user.yaml`
   // must not rename the backend network: Compose destroys the old network on the switch
@@ -18,18 +29,32 @@ describe("Compose backend network stability", () => {
   });
 
   // A database initialized in local-single-user mode refuses to boot without that mode
-  // (settings_policy_required), so `-f compose.yaml` alone must still honor it from .env,
-  // together with the loopback bind that keeps the unauthenticated local mode off the network.
-  it("forwards the settings access mode and bind address from .env in the base file", () => {
-    const compose = readFileSync("compose.yaml", "utf8");
-    expect(compose).toContain("INSTANCE_SETTINGS_ACCESS_MODE: ${INSTANCE_SETTINGS_ACCESS_MODE:-}");
-    expect(compose).toContain("COMPOSE_APP_BIND_ADDRESS: ${APP_BIND_ADDRESS:-0.0.0.0}");
-    expect(compose).toContain('- "${APP_BIND_ADDRESS:-0.0.0.0}:${APP_PORT:-8080}:8080"');
+  // (settings_policy_required), so `-f compose.yaml` alone must still honor it from .env.
+  it("forwards the settings access mode from .env in the base file", () => {
+    expect(composeWith("compose.yaml", { INSTANCE_SETTINGS_ACCESS_MODE: "local-single-user" })).toContain("INSTANCE_SETTINGS_ACCESS_MODE: local-single-user\n");
   });
 
   it("keeps the local single-user overlay from redefining networks", () => {
     const overlay = readFileSync("compose.local-single-user.yaml", "utf8");
-    expect(overlay).toContain("COMPOSE_APP_BIND_ADDRESS: 127.0.0.1");
     expect(topLevelBlock(overlay, "networks")).toBeUndefined();
+  });
+});
+
+// Nexus has no login. Whoever reaches the port can read and change everything.
+describe("Compose published address", () => {
+  it("is this computer only, unless one setting opens it", () => {
+    for (const [environment, address] of [[{}, "127.0.0.1"], [{ APP_BIND_ADDRESS: "0.0.0.0" }, "0.0.0.0"]] as const) {
+      const compose = composeWith("compose.yaml", environment);
+      expect(publishedPorts(compose)).toEqual([`- "${address}:8080:8080"`]);
+      // The application refuses local-single-user mode by this value, so it must be the published address.
+      expect(compose).toContain(`COMPOSE_APP_BIND_ADDRESS: ${address}\n`);
+    }
+  });
+
+  it("stays on this computer in the local single-user overlay and the development example", () => {
+    const overlay = composeWith("compose.local-single-user.yaml", { APP_BIND_ADDRESS: "0.0.0.0" });
+    expect(publishedPorts(overlay)).toEqual(['- "127.0.0.1:8080:8080"']);
+    expect(overlay).toContain("COMPOSE_APP_BIND_ADDRESS: 127.0.0.1\n");
+    expect(publishedPorts(composeWith("compose.override.example.yaml"))).toEqual(['- "127.0.0.1:5432:5432"']);
   });
 });

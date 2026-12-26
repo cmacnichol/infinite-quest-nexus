@@ -64,10 +64,11 @@ services:
       # Empty means protected. A database initialized as local-single-user will not boot without
       # this mode, so it is read from .env and survives `docker compose -f compose.yaml` alone.
       INSTANCE_SETTINGS_ACCESS_MODE: ${INSTANCE_SETTINGS_ACCESS_MODE:-}
-      COMPOSE_APP_BIND_ADDRESS: ${APP_BIND_ADDRESS:-0.0.0.0}
+      COMPOSE_APP_BIND_ADDRESS: ${APP_BIND_ADDRESS:-127.0.0.1}
     ports:
-      # Set APP_BIND_ADDRESS=127.0.0.1 together with local-single-user mode (it has no login).
-      - "${APP_BIND_ADDRESS:-0.0.0.0}:${APP_PORT:-8080}:8080"
+      # Nexus has no login, so by default only this computer can reach it.
+      # Read docs/installation/network-access.md before you set APP_BIND_ADDRESS.
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8080}:8080"
     volumes:
       - infinitequest-assets:/var/lib/infinitequest/assets
       - infinitequest-secrets:/var/lib/infinitequest/secrets
