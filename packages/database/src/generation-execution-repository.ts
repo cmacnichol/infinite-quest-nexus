@@ -2,6 +2,7 @@ import { manifestRoutingSchema } from "../../contracts/src/manifest-routing.js";
 import { logger } from "../../logger/src/index.js";
 import { campaignCharacterTracking, recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
 import type { CharacterTrackingInstallation, CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
+import { authorizeFactSupersessions } from "./canonical-fact-supersession.js";
 import { captureGenerationActivity } from "./generation-activity.js";
 import { STORY_CONTEXT_BUDGET_TOKEN_VALUES } from "../../contracts/src/story-settings.js";
 import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
@@ -1638,28 +1639,15 @@ async function commitAcceptedTurn(
       }
     }
   }
-  const requestedSupersessionIds = [...new Set(story.canonical_fact_updates.flatMap((update) => update.supersedes_fact_ids))];
-  if (requestedSupersessionIds.length) {
-    const sentFactIds = new Set(input.sentFactIds ?? []);
-    if (!input.sentFactIds || requestedSupersessionIds.some((id) => !sentFactIds.has(id))) {
-      throw Object.assign(new Error("A canonical fact update referenced an ID that was not sent to the provider."), {
-        code: "invalid_fact_supersession"
-      });
-    }
-    const activeFacts = await client.query<{ id: string }>(
-      `SELECT id FROM campaign_canonical_facts
-        WHERE owner_user_id=$1 AND campaign_id=$2 AND world_version_id=$3 AND id=ANY($4::uuid[])
-          AND valid_from_turn <= $5 AND (valid_until_turn IS NULL OR valid_until_turn > $5)
-        FOR UPDATE`,
-      [job.owner_user_id, job.campaign_id, job.world_version_id, requestedSupersessionIds, job.expected_turn_number - 1]
-    );
-    const activeIds = new Set(activeFacts.rows.map((fact) => fact.id));
-    if (requestedSupersessionIds.some((id) => !activeIds.has(id))) {
-      throw Object.assign(new Error("A canonical fact update referenced an inactive or out-of-scope fact."), {
-        code: "invalid_fact_supersession"
-      });
-    }
-  }
+  // The story itself stays as produced: its hash is checked against the saved draft below.
+  const factSupersessions = await authorizeFactSupersessions(client, {
+    ownerUserId: job.owner_user_id, campaignId: job.campaign_id, worldVersionId: job.world_version_id ?? null,
+    baseTurnNumber: job.expected_turn_number - 1
+  }, { updates: story.canonical_fact_updates, sentFactIds: input.sentFactIds });
+  const canonicalFactUpdates = factSupersessions.updates.map((update) => ({
+    content: update.content,
+    supersedesFactIds: update.supersedes_fact_ids
+  }));
   const storedBaseIdentity = readGenerationBaseIdentity(job.generation_base_identity);
   const frozenStoryMemoryPolicy = storedJob.context_options?.storyMemoryPolicy
     ? storyMemoryPolicySnapshotSchema.parse(storedJob.context_options.storyMemoryPolicy) : null;
@@ -1849,10 +1837,7 @@ async function commitAcceptedTurn(
         continuitySummary: story.continuity_summary,
         canonicalFacts: story.canonical_facts,
         supersededFacts: story.superseded_facts,
-        canonicalFactUpdates: story.canonical_fact_updates.map((update) => ({
-          content: update.content,
-          supersedesFactIds: update.supersedes_fact_ids
-        })),
+        canonicalFactUpdates,
         openThreads: story.open_threads
       }),
       json({
@@ -1934,10 +1919,7 @@ async function commitAcceptedTurn(
         continuitySummary: story.continuity_summary,
         canonicalFacts: story.canonical_facts,
         supersededFacts: story.superseded_facts,
-        canonicalFactUpdates: story.canonical_fact_updates.map((update) => ({
-          content: update.content,
-          supersedesFactIds: update.supersedes_fact_ids
-        })),
+        canonicalFactUpdates,
         openThreads: story.open_threads,
         entityCatalog
       }
@@ -2044,6 +2026,12 @@ async function commitAcceptedTurn(
     });
   }
   await captureGenerationActivity(client, job.id, job.owner_user_id, ["generation.completed"]);
+  if (factSupersessions.ignoredFactIdCount > 0) {
+    logger.warn({
+      event: "unknown_superseded_fact_ids_ignored", jobId: job.id, campaignId: job.campaign_id, turnId,
+      requestedFactIdCount: factSupersessions.requestedFactIdCount, ignoredFactIdCount: factSupersessions.ignoredFactIdCount
+    });
+  }
   return { turnId };
 }
 

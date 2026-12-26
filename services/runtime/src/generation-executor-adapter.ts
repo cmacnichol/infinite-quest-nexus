@@ -578,6 +578,7 @@ const SAFE_DIAGNOSTIC_ERROR_CODES = new Set([
   "response_contract_identity_mismatch",
   "response_contract_request_evidence_too_large",
   "generation_cancelled",
+  "invalid_fact_supersession",
   "invalid_json",
   "invalid_schema",
   "lease_lost",

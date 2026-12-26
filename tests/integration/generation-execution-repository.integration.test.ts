@@ -38,6 +38,7 @@ import { providerPromptProtocolVersion, loadPromptSnapshotForTest } from "../hel
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
 import { memoryGeneration, workerMemoryApplication } from "../helpers/memory-applications.js";
 import { DEDICATED_CHUNKED_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
+import { logger } from "../../packages/logger/src/index.js";
 import { sha256, stableStringify } from "../../packages/domain/src/index.js";
 import { canonicalEvidenceJson, createStoryEvidence, generationEvidenceManifestHash } from "../../packages/application/src/memory/generation-context.js";
 import { generationReviewFindingsHash, type GenerationReviewCheckpoint } from "../../packages/application/src/generation/review-checkpoint.js";
@@ -258,6 +259,29 @@ integration("PostgreSQL generation execution repository", () => {
     expect(await repository.markCommitting(scope)).toBe(true);
     return { repository, scope, job };
   }
+
+  async function readyReplacementCommit(campaignId: string, workerId: string, currentTurnNumber: number) {
+    const queued = await commands().enqueueReplacement(
+      { ownerUserId, campaignId },
+      generationRetryLatestRequestSchema.parse({
+        action: "Replace the latest scene.", providerProfileId, idempotencyKey: crypto.randomUUID(),
+        expectedCurrentTurnNumber: currentTurnNumber,
+        requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit",
+        context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+      })
+    );
+    const repository = createPostgresGenerationExecutionRepository(pool);
+    const claim = await repository.claimNext({ workerId, leaseSeconds: 30 });
+    expect(claim).toMatchObject({ jobId: queued.id, operationKind: "replace_latest" });
+    const scope = { jobId: queued.id, ownerUserId, workerId };
+    const job = await repository.loadExecutionPayload({ workerId, leaseSeconds: 30, claim: claim! });
+    if (!job) throw new Error("Expected a replacement payload.");
+    expect(await repository.markGenerating(scope)).toBe(true);
+    expect(await repository.markValidating(scope)).toBe(true);
+    expect(await repository.markCommitting(scope)).toBe(true);
+    return { repository, scope, job };
+  }
+
   it("atomically commits accepted narration and its prepared discovery job", async () => {
     const imported = await campaign(), ready = await readyAcceptedCommit(imported.campaignId, "cast-acceptance");
     const basis = { version: 2 as const, selection: { kind: "model" as const, modelId: "fixture" }, preset: null,
@@ -301,26 +325,8 @@ integration("PostgreSQL generation execution repository", () => {
       const imported = await campaign();
       const first = await readyAcceptedCommit(imported.campaignId, "pov-replace-first");
       await first.repository.commitAcceptedTurn({ ...acceptedCommitInput({ ...first, story: supersedingStory([]) }), castDiscoveryUnavailable: true });
-      const queued = await commands().enqueueReplacement(
-        { ownerUserId, campaignId: imported.campaignId },
-        generationRetryLatestRequestSchema.parse({
-          action: "Replace the latest scene.", providerProfileId, idempotencyKey: crypto.randomUUID(),
-          expectedCurrentTurnNumber: first.job.expected_turn_number,
-          requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit",
-          context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
-        })
-      );
-      const repository = createPostgresGenerationExecutionRepository(pool);
-      const workerId = "pov-replace-second";
-      const claim = await repository.claimNext({ workerId, leaseSeconds: 30 });
-      expect(claim).toMatchObject({ jobId: queued.id, operationKind: "replace_latest" });
-      const scope = { jobId: queued.id, ownerUserId, workerId };
-      const job = await repository.loadExecutionPayload({ workerId, leaseSeconds: 30, claim: claim! });
-      if (!job) throw new Error("Expected a replacement payload.");
-      expect(await repository.markGenerating(scope)).toBe(true);
-      expect(await repository.markValidating(scope)).toBe(true);
-      expect(await repository.markCommitting(scope)).toBe(true);
-      const committed = await repository.commitAcceptedTurn({ ...acceptedCommitInput({ scope, job, story: supersedingStory([]) }), castDiscoveryUnavailable: true });
+      const second = await readyReplacementCommit(imported.campaignId, "pov-replace-second", first.job.expected_turn_number);
+      const committed = await second.repository.commitAcceptedTurn({ ...acceptedCommitInput({ ...second, story: supersedingStory([]) }), castDiscoveryUnavailable: true });
       const castId = await startingCharacterId(imported.campaignId);
       expect((await pool.query("SELECT pov_character_id FROM turns WHERE id=$1", [committed.turnId])).rows[0].pov_character_id).toBe(castId);
     });
@@ -2301,6 +2307,83 @@ integration("PostgreSQL generation execution repository", () => {
     }));
   });
 
+  describe("a superseded fact ID that was not sent and belongs to nothing in the campaign", () => {
+    const storedFactUpdates = async (turnId: string) => (await pool.query<{ updates: unknown }>(
+      "SELECT state_snapshot_private->'canonicalFactUpdates' AS updates FROM turns WHERE id=$1", [turnId])).rows[0]?.updates;
+    const factsOf = async (campaignId: string) => (await pool.query<{
+      id: string; content: string; source_turn_id: string; valid_until_turn: number | null; superseded_by_fact_id: string | null; metadata: Record<string, unknown>;
+    }>(
+      `SELECT id,content,source_turn_id,valid_until_turn,superseded_by_fact_id,metadata FROM campaign_canonical_facts
+        WHERE owner_user_id=$1 AND campaign_id=$2`, [ownerUserId, campaignId])).rows;
+    const refugeUpdate = (...supersedesFactIds: string[]) => [{ content: "The observatory is a night refuge.", supersedesFactIds }];
+
+    it("is left out beside a valid ID, and the log has counts only", async () => {
+      const warn = vi.spyOn(logger, "warn");
+      try {
+        const imported = await campaign();
+        const ready = await readyAcceptedCommit(imported.campaignId, "unknown-fact-beside-valid");
+        const visibleFactId = await insertCanonicalFact({
+          campaignId: imported.campaignId, worldVersionId: imported.worldVersionId, content: "The observatory is a lighthouse.", validFromTurn: 1
+        });
+        const story = supersedingStory([visibleFactId, crypto.randomUUID()]);
+        const { turnId } = await ready.repository.commitAcceptedTurn(acceptedCommitInput({ ...ready, story, sentFactIds: [visibleFactId] }));
+
+        const facts = await factsOf(imported.campaignId), added = facts.find((fact) => fact.source_turn_id === turnId);
+        expect(added).toMatchObject({ content: "The observatory is a night refuge.", valid_until_turn: null });
+        expect(added?.metadata).not.toHaveProperty("unmatchedSupersedesFactIds");
+        expect(facts.find((fact) => fact.id === visibleFactId))
+          .toMatchObject({ valid_until_turn: ready.job.expected_turn_number, superseded_by_fact_id: added?.id });
+        expect(await storedFactUpdates(turnId)).toEqual(refugeUpdate(visibleFactId));
+        expect(warn.mock.calls.map(([record]) => record as { event?: string }).filter((record) => record.event === "unknown_superseded_fact_ids_ignored"))
+          .toEqual([{ event: "unknown_superseded_fact_ids_ignored", jobId: ready.job.id, campaignId: imported.campaignId, turnId,
+            requestedFactIdCount: 2, ignoredFactIdCount: 1 }]);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("leaves a plain new fact when the update names nothing else, even if another campaign has that fact", async () => {
+      const imported = await campaign();
+      const ready = await readyAcceptedCommit(imported.campaignId, "only-unknown-facts");
+      const visibleFactId = await insertCanonicalFact({
+        campaignId: imported.campaignId, worldVersionId: imported.worldVersionId, content: "The observatory is a lighthouse.", validFromTurn: 1
+      });
+      const foreignFact = await foreignScopeFact();
+      const { turnId } = await ready.repository.commitAcceptedTurn(acceptedCommitInput({
+        ...ready, story: supersedingStory([crypto.randomUUID(), foreignFact.id]), sentFactIds: [visibleFactId]
+      }));
+
+      const facts = await factsOf(imported.campaignId);
+      expect(facts.find((fact) => fact.source_turn_id === turnId)).toMatchObject({ content: "The observatory is a night refuge.", valid_until_turn: null });
+      expect(facts.find((fact) => fact.id === visibleFactId)).toMatchObject({ valid_until_turn: null, superseded_by_fact_id: null });
+      expect(await storedFactUpdates(turnId)).toEqual(refugeUpdate());
+      expect((await pool.query("SELECT valid_until_turn,superseded_by_fact_id FROM campaign_canonical_facts WHERE id=$1", [foreignFact.id])).rows)
+        .toEqual([{ valid_until_turn: null, superseded_by_fact_id: null }]);
+    });
+
+    it("is left out of a replacement turn and of the facts rebuilt from it", async () => {
+      const imported = await campaign();
+      const first = await readyAcceptedCommit(imported.campaignId, "unknown-fact-source");
+      const source = await first.repository.commitAcceptedTurn(acceptedCommitInput({
+        ...first, story: { ...supersedingStory([]), canonical_facts: [], canonical_fact_updates: [{ content: "The observatory is a lighthouse.", supersedes_fact_ids: [] }] }
+      }));
+      const sourceFactId = (await factsOf(imported.campaignId)).find((fact) => fact.source_turn_id === source.turnId)!.id;
+      const replaced = await readyAcceptedCommit(imported.campaignId, "unknown-fact-replaced");
+      await replaced.repository.commitAcceptedTurn(acceptedCommitInput({ ...replaced, story: supersedingStory([]) }));
+      const replacement = await readyReplacementCommit(imported.campaignId, "unknown-fact-replacement", replaced.job.expected_turn_number);
+      const { turnId } = await replacement.repository.commitAcceptedTurn(acceptedCommitInput({
+        ...replacement, story: supersedingStory([crypto.randomUUID(), sourceFactId]), sentFactIds: [sourceFactId]
+      }));
+
+      const facts = await factsOf(imported.campaignId), added = facts.find((fact) => fact.source_turn_id === turnId);
+      expect(added).toMatchObject({ content: "The observatory is a night refuge.", valid_until_turn: null });
+      expect(added?.metadata).not.toHaveProperty("unmatchedSupersedesFactIds");
+      expect(facts.find((fact) => fact.id === sourceFactId))
+        .toMatchObject({ valid_until_turn: replacement.job.expected_turn_number, superseded_by_fact_id: added?.id });
+      expect(await storedFactUpdates(turnId)).toEqual(refugeUpdate(sourceFactId));
+    });
+  });
+
   it.each([
     "omitted same-campaign fact",
     "foreign-owner fact",
@@ -2308,8 +2391,8 @@ integration("PostgreSQL generation execution repository", () => {
     "other-world-version same-owner same-campaign fact",
     "future fact",
     "expired fact",
-    "duplicate-content different-ID fact",
-    "forged prompt fact ID"
+    "expired fact beside an unknown ID",
+    "duplicate-content different-ID fact"
   ])("rejects a %s without accepting a turn or mutating Chronicle", async (caseName) => {
     const imported = await campaign();
     const { repository, scope, job } = await readyAcceptedCommit(
@@ -2372,7 +2455,7 @@ integration("PostgreSQL generation execution repository", () => {
         validFromTurn: job.expected_turn_number
       });
       sentFactIds = [supersededFactId];
-    } else if (caseName === "expired fact") {
+    } else if (caseName === "expired fact" || caseName === "expired fact beside an unknown ID") {
       supersededFactId = await insertCanonicalFact({
         campaignId: imported.campaignId,
         worldVersionId: imported.worldVersionId,
@@ -2388,15 +2471,13 @@ integration("PostgreSQL generation execution repository", () => {
         content: "The observatory is a lighthouse.",
         validFromTurn: 1
       });
-    } else if (caseName === "forged prompt fact ID") {
-      supersededFactId = crypto.randomUUID();
     }
 
     const before = await acceptedAndChronicleSnapshot(imported.campaignId, factScopes);
     await expect(repository.commitAcceptedTurn(acceptedCommitInput({
       scope,
       job,
-      story: supersedingStory([supersededFactId]),
+      story: supersedingStory(caseName === "expired fact beside an unknown ID" ? [supersededFactId, crypto.randomUUID()] : [supersededFactId]),
       ...(sentFactIds ? { sentFactIds } : {})
     }))).rejects.toMatchObject({ code: "invalid_fact_supersession" });
     expect(await acceptedAndChronicleSnapshot(imported.campaignId, factScopes)).toEqual(before);
