@@ -34,7 +34,12 @@ describe("a garment in the prose of a story", () => {
     ["Tom wraps his jacket around Elena.", "jacket", "Elena"],
     ["You lend Anders your gloves, and he puts them on.", "gloves", "Anders"],
     ["Tom finds a straw hat in the box.\nHe plops the hat onto his head and bows to Mara.", "hat", "Tom"],
-    ["Tom lifts the straw hat from his own head and plops it onto yours.", "straw hat", "Kai"]
+    ["Tom lifts the straw hat from his own head and plops it onto yours.", "straw hat", "Kai"],
+    ["Mara goes back to her easel while you tidy up, the felt hat still perched crookedly atop your head.", "felt hat", "Kai"],
+    ["Mara goes back to her easel, the felt hat resting low on your brow.", "felt hat", "Kai"],
+    ["Mara goes back to her easel, the felt hat still sitting on Tom's head.", "felt hat", "Tom"],
+    ["You go back to the easel, a pair of goggles perched on Mara's nose.", "goggles", "Mara"],
+    ["Mara smiles at you, the felt hat still perched on her head.", "felt hat", "Mara"]
   ])("is on: %s", (turn, item, who) => { expect(answer(turn, item, true)).toBe(who); });
 
   it.each([
@@ -108,6 +113,14 @@ describe("the outfit after a turn", () => {
     expect(change("yellow raincoat, shirt", "heavy waterproof jacket")).toBe("shirt");
     expect([change("yellow raincoat, shirt", "red jacket"), change("yellow raincoat, shirt", "spare jacket"), change("yellow raincoat, red jacket, shirt", "heavy waterproof cape")]).toEqual(["unclear", "unclear", "unclear"]);
     expect([change("grey cloak, brown coat, shirt", "heavy wool"), change("shirt, trousers", "heavy wool"), change("grey cloak, shirt", "scarf")]).toEqual(["unclear", "unclear", "unclear"]);
+  });
+
+  it("does not take a placeholder for a garment", () => {
+    expect(["n/a", "N/A.", "none", "unknown", "not mentioned", "straw hat, n/a", "-", "nonesuch cap"].map(outfitItems)).toEqual([[], [], [], [], [], ["straw hat"], [], ["nonesuch cap"]]);
+    // "A" stands in nearly every sentence, so "n/a" looked like a garment that the story names.
+    const line = "Tom buys a map.", on = "Tom puts on a red scarf.";
+    expect(after([line], [["n/a", line]], [])).toBe("refused");
+    expect(after([line, on], [["red scarf", on], ["n/a", line]], [["none", line]])).toBe("red scarf, black waistcoat, shirt");
   });
 
   it("does not take an adjective for a garment", () => {

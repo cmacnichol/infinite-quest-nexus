@@ -34,6 +34,9 @@ const pulls = new RegExp(`(?<![\\p{L}])${PULLS}\\s+${beforeGarment}$`, "iu"), of
 const fromBody = new RegExp(`^\\s+(?:up\\s+|away\\s+)?from\\s+(?:${OWNER}|the)\\s+(?:[\\p{L}-]+\\s+){0,2}${BODY}(?![\\p{L}])`, "iu");
 const falls = /^\s+(?:slides?|slid|slips?|slipped|falls?|fell|drops?|dropped|glides?|glided)\s+(?:down\s+)?(?:off(?![\p{L}])|from(?![\p{L}])|to\s+(?:the|your|his|her|their)\s+(?:floor|ground|feet|deck|boards?)(?![\p{L}]))/iu;
 /** "Goggles dangling from her neck" are on her. */
+/** "The hat still perched atop your head", "resting low on his brow". In somebody's hands or on the knees it is not worn. */
+const sitsOn = /^\s+(?:[\p{L}-]+\s+){0,3}?(?:perch(?:es|ed|ing)|sit(?:s|ting)|sat|rest(?:s|ed|ing)|balanc(?:es?|ed|ing)|planted|jammed)\s+(?:[\p{L}-]+\s+){0,2}?(?:on|atop|on\s+top\s+of)\s+$/iu;
+const wornThere = /^(?:'s?)?\s+(?:[\p{L}-]+\s+){0,2}(?:head|hair|forehead|brow|nose|ears?|neck|shoulders|hips?)(?![\p{L}])/iu;
 const hangsFrom = /^\s+(?:[\p{L}-]+\s+){0,2}?(?:dangl(?:es?|ed|ing)|hang(?:s|ing)?|hung|swing(?:s|ing)?|swung)\s+(?:[\p{L}]+ly\s+)?from\s+$/iu;
 const takesOff = (before: string, after: string) => comesOff.test(before) || falls.test(after) || pulls.test(before) && (offAfter.test(after) || fromBody.test(after));
 
@@ -44,7 +47,7 @@ const handles = new RegExp(word("(?:pick(?:s|ed|ing)?|hold(?:s|ing)?|held|carr(?
 /** "Pulls the collar of her shirt away from her neck." */
 const partOf = new RegExp(`(?:${FASTENING}|hem|brim|edges?|fabric|pockets?)\\s+of\\s+(?:[\\p{L}'-]+\\s+){0,4}$`, "iu");
 /** What somebody only looks at or walks to is not on them, unless it is their own. */
-const looksAt = new RegExp(`${word("(?:look(?:s|ed|ing)?|see(?:s|ing)?|saw|admir(?:es?|ed|ing)|touch(?:es|ed|ing)?|inspect(?:s|ed|ing)?|examin(?:es?|ed|ing)|watch(?:es|ed|ing)?|eye(?:s|d|ing)?|study|studies|studied)")}|(?<!(?:chang|switch|strip)\\p{L}*\\s)(?<![\\p{L}])(?:to|toward|towards|about|near|beside|behind|past)\\s+(?:[\\p{L}-]+\\s+){1,4}$`, "iu");
+const looksAt = new RegExp(`${word("(?:look(?:s|ed|ing)?|see(?:s|ing)?|saw|admir(?:es?|ed|ing)|touch(?:es|ed|ing)?|pat(?:s|ted|ting)?|inspect(?:s|ed|ing)?|examin(?:es?|ed|ing)|watch(?:es|ed|ing)?|eye(?:s|d|ing)?|study|studies|studied)")}|(?<!(?:chang|switch|strip)\\p{L}*\\s)(?<![\\p{L}])(?:to|toward|towards|about|near|beside|behind|past)\\s+(?:[\\p{L}-]+\\s+){1,4}$`, "iu");
 const comparison = /\blike\s+(?:an?|the)\s+(?:[\p{L}-]+\s+){0,3}$/iu;
 const dresses = new RegExp(word(`(?:${WEARS}|dress(?:es|ed|ing)?|clad|${MOVES} (?:\\S+ ){0,2}on|(?:has|had|have|having|with) (?:\\S+ ){0,2}on|into|in)`), "iu");
 /** "Throws the coat over a chair", "lays it on his desk". */
@@ -296,7 +299,8 @@ export function garmentReader(source: string, subject: FactSubject, others: read
           ? mention === nearest && (!mention.possessive || /^\s+(?:into|in)\b/iu.test(masked.slice(mention.end))) && /\b(?:into|in|on|with)\b/iu.test(masked.slice(mention.end, at.start))
           : isDressed(mention) && (/^\s*(?:over|around|about|on|onto|upon)\s+$/iu.test(masked.slice(at.end, mention.start))
             // "The hat slides down over your ears"
-            || mention.possessive && (/^(?:\s+[\p{L}-]+){1,3}\s+(?:over|around|about|onto|upon)\s+$/iu.test(masked.slice(at.end, mention.start)) || hangsFrom.test(masked.slice(at.end, mention.start))))));
+            || mention.possessive && (/^(?:\s+[\p{L}-]+){1,3}\s+(?:over|around|about|onto|upon)\s+$/iu.test(masked.slice(at.end, mention.start)) || hangsFrom.test(masked.slice(at.end, mention.start))
+              || sitsOn.test(masked.slice(at.end, mention.start)) && wornThere.test(masked.slice(mention.end))))));
         const off = takesOff(before, after) || thenAway.test(masked.slice(at.end, sentence.end)), dressed = !off && dresses.test(before), handled = off || !dressed && (handles.test(before) || looksAt.test(before) && !(owner && refers(owner)) || moves.test(before) && putsAway.test(after) && !partOf.test(before) || liesElsewhere.test(after) || whereItIs.test(masked.slice(sentence.start, at.start)) && hangsThere.test(after));
         /** "You take off the cloak and lay it around Tom's shoulders", "Tom finds a coat and helps you into it": what follows says who gets it. */
         const limit = Math.min(masked.length, at.end + 600), later = putOn(at.end, limit, last), given = later.find((place) => place.start < sentence.end) ?? (handled ? later[0] : undefined);

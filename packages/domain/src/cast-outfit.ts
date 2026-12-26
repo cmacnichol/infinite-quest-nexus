@@ -25,13 +25,17 @@ export function outfitItem(text: string): string {
   return text.trim().replace(materialOf, (_all, before: string, material: string | undefined, garment: string) => `${before}${material ? `${material} ` : ""}${garment}`).replace(/^[\s"“”'‘’.,;:]+|[\s"“”‘’.,;:!?]+$/gu, "").replace(determiner, "").replace(amount, "").replace(determiner, "").trim();
 }
 
+/** What a model writes when it has no answer. */
+const placeholder = /^(?:n\s?[/.]\s?a|none|unknown|unspecified|not (?:applicable|mentioned|specified|described|stated|known|given)|[-–—]+)$/iu;
+export const isPlaceholder = (text: string): boolean => placeholder.test(outfitItem(text));
+
 /** The items of an outfit, however a person or a model wrote it. */
 export function outfitItems(outfit: string): string[] {
   const items: string[] = [];
   let pending = "";
   for (const part of outfit.split(/\s*(?:[,;\n]|\.\s|(?<![\p{L}-])(?:and|over|under|beneath|underneath|plus)(?![\p{L}-]))\s*/iu)) {
     const item = outfitItem(part);
-    if (!item) continue;
+    if (!item || placeholder.test(item)) continue;
     // "A black and white shirt" is one item.
     if (colour.test(item)) { pending += `${item} and `; continue; }
     // "A long, flowing gown" is one item as well.
@@ -154,7 +158,8 @@ export type ClothingDecision = { kind: "changed"; value: string; paragraphId: st
 /** Checks every reported garment against the story and builds the new outfit from those that pass. */
 export function decideClothing(input: { change: CastClothingChange; paragraphs: ReadonlyMap<string, string>; current: string | null;
   subject: FactSubject; others: readonly FactSubject[]; pointOfViewCharacterId: string | null }): ClothingDecision {
-  const { change, paragraphs, current, subject, others, pointOfViewCharacterId } = input;
+  const { paragraphs, current, subject, others, pointOfViewCharacterId } = input, named = (garment: CastClothingChange["wears"][number]) => !isPlaceholder(garment.item);
+  const change = { ...input.change, wears: input.change.wears.filter(named), tookOff: input.change.tookOff.filter(named) };
   type Garment = CastClothingChange["wears"][number];
   const reasons: string[] = [], supported: Garment[] = [];
   let missed = false, turn = "";
@@ -185,7 +190,7 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   if (!supported.length) return { kind: "refused", reason: reasons[0] ?? "nothing_reported" };
   const said = worn.map((garment) => ({ item: garment.item, sentence: sentenceOfQuote(paragraphs.get(garment.paragraphId) ?? "", garment.quote) ?? garment.quote }));
   // Models leave out what comes off when the new garment is in the same sentence.
-  const named = [...change.wears, ...change.tookOff], replaced = outfitItems(current ?? "").filter((own) => !named.some((garment) => canBeOne(own, garment.item) || isCalled(own, garment.item)) && said.some(({ sentence }) => isReplacedIn(sentence, own)));
+  const reported = [...change.wears, ...change.tookOff], replaced = outfitItems(current ?? "").filter((own) => !reported.some((garment) => canBeOne(own, garment.item) || isCalled(own, garment.item)) && said.some(({ sentence }) => isReplacedIn(sentence, own)));
   const layered = said.some(({ item, sentence }) => isAlone(item) && isOverClothes(sentence.slice(sentence.toLowerCase().indexOf(garmentWord(item)))));
   const result = applyOutfitChange(current, { all: change.whole, wears, tookOff: [...tookOff.map((item) => outerGarment(current, item)), ...replaced], replaces: !layered });
   if (result.kind === "changed") return { ...result, unclear: result.unclear || missed, paragraphId: supported[0]!.paragraphId, quote: supported[0]!.quote };

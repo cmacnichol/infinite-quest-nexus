@@ -110,7 +110,7 @@ describe("clothes in a picture", () => {
   it("takes a garment off that the story names only by its material", () => {
     const wears = "a dark green wool coat, a white shirt", other = member("C3", "Marian", "she/her", `wears now: ${wears}`);
     const left = (earlier: string) => outfits([other, jon()], { earlier }, { C3: wears, C2: "a black waistcoat" }).C3;
-    for (const earlier of ["Marian smiles before sliding the green wool off her shoulders.", "Marian shrugs the heavy wool off.", "Marian lifts the green coat off her shoulders."]) expect(left(earlier), earlier).toBe("white shirt");
+    for (const earlier of ["Marian smiles before sliding the green wool off her shoulders.", "Marian shrugs the heavy wool off.", "Marian shrugs the heavy green wool from her shoulders.", "Marian lifts the green coat off her shoulders."]) expect(left(earlier), earlier).toBe("white shirt");
     // Another colour, another garment of that material, and a coat that only hangs somewhere.
     for (const earlier of ["Marian shrugs the red wool off her shoulders.", "Marian takes off the green wool gloves.", "Marian lifts a green coat off the hook."]) expect(left(earlier), earlier).toBe(wears);
   });
@@ -123,6 +123,26 @@ describe("clothes in a picture", () => {
     for (const [C2, left] of [["a black waistcoat", "a black waistcoat"], ["a wide straw hat, a black waistcoat", "black waistcoat"]] as const) expect(outfits([marian(), hatted], { earlier: `${still}He grins and plops the yellowed hat firmly onto your head.` }, { ...worn, C2 }), C2).toEqual({ C1: "a yellowed straw hat, a long grey cloak", C2: left });
     // Jon keeps his own hat when he only straightens yours, or finds another one for you.
     for (const earlier of ["Jon straightens the hat on your head.", "Jon plops a hat onto your head."]) expect(outfits([marian(), hatted], { earlier: still + earlier }, { ...worn, C2: "a wide straw hat, a black waistcoat" }).C2, earlier).toBe("a wide straw hat, a black waistcoat");
+  });
+
+  it("moves a hat also when the sentence calls it \"it\"", () => {
+    const hatted = jon("wears now: a wide straw hat, a black waistcoat"), earlier = "The wide straw hat still sits on Jon's head. With a grin, he lifts the hat and plops it firmly onto your head.";
+    expect(outfits([marian(), hatted], { earlier }, { C1: "a wide straw hat, a long grey cloak", C2: "a wide straw hat, a black waistcoat" })).toEqual({ C1: "a wide straw hat, a long grey cloak", C2: "black waistcoat" });
+    expect(outfits([marian(), hatted], { earlier: `${earlier} "Keep it," says Jon, patting the brim of the hat.` }, { C1: "a wide straw hat, a long grey cloak", C2: "a wide straw hat, a black waistcoat" }).C2).toBe("black waistcoat");
+    // "It" is the hat here and not the scarf.
+    const scarf = "a red scarf, a black waistcoat";
+    for (const text of ["Jon loosens his scarf, takes the straw hat and puts it on your head.", "Jon folds the scarf, picks up a hat and puts it on your head."]) expect(outfits([marian(), jon(`wears now: ${scarf}`)], { earlier: text }, { C1: "a straw hat, a long grey cloak", C2: scarf }).C2, text).toBe(scarf);
+  });
+
+  it("gives a hat only to the person on whose head it sits", () => {
+    const earlier = "Jon climbs the ladder again as you hold it steady, the wide straw hat still perched crookedly atop your head.";
+    for (const C2 of ["a black waistcoat", "a wide straw hat, a black waistcoat"]) expect(outfits([marian(), jon()], { earlier }, { C1: "a wide straw hat, a long grey cloak", C2 }), C2).toEqual({ C1: "a wide straw hat, a long grey cloak", C2: "a black waistcoat" });
+  });
+
+  it("does not show a placeholder of the answer", () => {
+    const earlier = "You buy a map, and Jon looks for a boat.";
+    expect(outfits([marian(), jon()], { earlier }, { C1: "a long grey cloak, n/a", C2: "N/A" })).toEqual({ C1: "a long grey cloak", C2: "a black waistcoat" });
+    expect(outfits([marian(""), jon("")], { earlier }, { C1: "a straw hat, none", C2: "not mentioned" })).toEqual({ C1: "a straw hat", C2: "" });
   });
 
   it("ignores people who are not in the cast list", () => {

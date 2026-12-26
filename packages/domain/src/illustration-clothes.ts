@@ -2,7 +2,7 @@ import type { IllustrationCastMember } from "../../contracts/src/illustration-ca
 import { castFactPronouns } from "./campaign-cast-discovery.js";
 import { factSentences, type FactSubject } from "./cast-fact-policy.js";
 import { beforeGarment, garmentReader } from "./cast-garment-policy.js";
-import { applyOutfitChange, garmentsIn, garmentWord, isVagueGarment, materialName, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
+import { applyOutfitChange, garmentsIn, garmentWord, isPlaceholder, isVagueGarment, materialName, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
 import { recordedClothes } from "./illustration-looks.js";
 
 /** What the text model read, in the order of the story. */
@@ -10,6 +10,11 @@ export type SceneTexts = Readonly<{ previous: string; earlier: string; passage: 
 
 /** The text model likes to copy the label of the cast list, or a part of it. */
 const label = /^\s*(?:(?:is\s+)?(?:now|still|currently)\s+)?(?:(?:(?:is\s+)?wear(?:s|ing)(?:\s+now)?|wore(?:\s+last)?|usually\s+wears|dressed\s+in)\s*:?\s+)?/iu;
+/** What the text model says that somebody wears, without its label and without "n/a". */
+function answered(wears: string): string {
+  const text = wears.replace(label, "").replace(/[\s.;,]+$/u, ""), parts = text.split(/\s*[,;]\s*/u);
+  return parts.some(isPlaceholder) ? parts.filter((part) => !isPlaceholder(part)).join(", ") : text;
+}
 /** The recorded outfit is a list. The words of the text model read better when they name the same garments. */
 function phrase(outfit: string, wears: string): string {
   const own = outfitItems(outfit), said = outfitItems(wears);
@@ -25,13 +30,13 @@ const offVerbs = "(?:(?:takes?|took|taking|pulls?|pulled|pulling|strips?|strippe
 /** Whether a sentence says plainly that a garment comes off. Other words for it count only when the answer leaves the garment out. */
 function comesOff(sentence: string, garment: string): boolean {
   const word = garment.replace(/[^\p{L}\p{N}-]/gu, "");
-  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:lift|tak|took|pull|pluck|slid|slip|tug|sweep|swept|snatch)\\p{L}*\\s+${beforeGarment}${word}\\s+(?:up\\s+|away\\s+)?from\\s+(?:his|her|their|your)\\s+(?:own\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|foot|brow)(?!\\p{L})|(?<!\\p{L})(?:${offVerbs}\\s+${beforeGarment}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped|shrugs?|shrugged|shrugging|slides?|slid|sliding|slips?|slipped|slipping|lifts?|lifted|lifting|peels?|peeled|peeling)\\s+${beforeGarment}${word}\\s+off(?!\\p{L})(?!\\s+(?:the|an?)\\s+(?!shoulder|head)))`, "iu").test(sentence);
+  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:lift|tak|took|pull|pluck|shrug|peel|slid|slip|tug|sweep|swept|snatch)\\p{L}*\\s+${beforeGarment}${word}\\s+(?:up\\s+|away\\s+)?from\\s+(?:his|her|their|your)\\s+(?:own\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|foot|brow)(?!\\p{L})|(?<!\\p{L})(?:${offVerbs}\\s+${beforeGarment}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped|shrugs?|shrugged|shrugging|slides?|slid|sliding|slips?|slipped|slipping|lifts?|lifted|lifting|peels?|peeled|peeling)\\s+${beforeGarment}${word}\\s+off(?!\\p{L})(?!\\s+(?:the|an?)\\s+(?!shoulder|head)))`, "iu").test(sentence);
 }
 
-/** "Plops the hat onto your head": who does it does not have the hat any more. "Adjusts the hat" and "plops a hat" do not say that. */
+/** "Plops the hat onto your head", "lifts the hat and plops it onto your head": who does it does not have the hat any more. "Adjusts the hat" and "plops a hat" do not say that. */
 function handsOver(sentence: string, garment: string): boolean {
   const word = garment.replace(/[^\p{L}\p{N}-]/gu, "");
-  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:put|plac|set|plop|plunk|lay|laid|drap|wrap|lower|drop|press|settl|perch|plant|clap|cram|jam|slip|slid|hang|hung)\\p{L}*\\s+(?:the|his|her|their|your)\\s+(?:[\\p{L}-]+\\s+){0,3}${word}\\s+(?:\\p{L}+\\s+){0,2}(?:on|onto|upon|over|around|about)\\s+(?:your|his|her|their|\\p{Lu}[\\p{L}'’-]*)\\s+(?:own\\s+)?(?:[\\p{L}-]+\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|brow)(?!\\p{L})`, "iu").test(sentence);
+  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:put|plac|set|plop|plunk|lay|laid|drap|wrap|lower|drop|press|settl|perch|plant|clap|cram|jam|slip|slid|hang|hung)\\p{L}*\\s+(?:(?:the|his|her|their|your)\\s+(?:[\\p{L}-]+\\s+){0,3}${word}|(?<=(?<!\\p{L})(?:the|his|her|their|your)\\s+(?:[\\p{L}-]+\\s+){0,3}${word}(?:(?!\\s(?:the|an?|another|some)\\s)[^.;:!?]){1,80})(?:it|them))\\s+(?:\\p{L}+\\s+){0,2}(?:on|onto|upon|over|around|about)\\s+(?:your|his|her|their|\\p{Lu}[\\p{L}'’-]*)\\s+(?:own\\s+)?(?:[\\p{L}-]+\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|brow)(?!\\p{L})`, "iu").test(sentence);
 }
 
 /** Clothes that replace the others, when the answer leaves the others out. */
@@ -54,7 +59,7 @@ export function sceneOutfits(members: readonly IllustrationCastMember[], texts: 
     readers.set(key, reader);
     return reader;
   };
-  const answers = new Map([...worn].map(([id, written]) => [id, written.replace(label, "").replace(/[\s.;,]+$/u, "")]));
+  const answers = new Map([...worn].map(([id, written]) => [id, answered(written)]));
   const everything = [...answers.values()].flatMap(outfitItems);
   return new Map([...answers].flatMap(([id, wears]) => {
     const member = members.find((candidate) => candidate.id === id), subject = subjects.get(id);
