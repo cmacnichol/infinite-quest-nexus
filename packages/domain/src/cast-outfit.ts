@@ -170,10 +170,15 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   for (const [id, text] of paragraphs) { turn += `${turn && "\n"}${text}`; places.set(id, { start: turn.length - text.length, end: turn.length }); }
   const decide = garmentReader(turn, subject, others, pointOfViewCharacterId);
   const holds = (garment: Garment) => current !== null && outfitHolds(current, garment.item);
+  /** Where the turn says it. */
+  const position = (garment: Garment) => { const place = places.get(garment.paragraphId); return place === undefined ? -1 : place.start + Math.max(0, paragraphs.get(garment.paragraphId)!.indexOf(garment.quote)); };
+  const twice = (garment: Garment, others: readonly Garment[]) => others.filter((other) => canBeOne(other.item, garment.item) || isCalled(other.item, garment.item) || isCalled(garment.item, other.item));
+  /** The turn shows the garment on this person before it comes off. */
+  const seenOn = (garment: Garment): boolean => twice(garment, change.wears).some((other) => position(other) < position(garment) && read(other, true).kind !== "drop");
   const read = (garment: Garment, worn: boolean) => {
     const place = places.get(garment.paragraphId);
     return place === undefined ? { kind: "drop" as const, reason: "quote_not_in_source" }
-      : decide(place, { quote: garment.quote, item: outfitItem(garment.item) || garment.item, worn, ...(holds(garment) ? { alsoCalled: garmentWord(garment.item) } : {}) });
+      : decide(place, { quote: garment.quote, item: outfitItem(garment.item) || garment.item, worn, seenOn: !worn && seenOn(garment), ...(holds(garment) ? { alsoCalled: garmentWord(garment.item) } : {}) });
   };
   const judge = (garments: readonly Garment[], worn: boolean) => garments.filter((garment) => {
     const decision = read(garment, worn);
@@ -184,9 +189,6 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
     if (!worn || !holds(garment)) missed = true;
     return false;
   });
-  /** Where the turn says it. */
-  const position = (garment: Garment) => { const place = places.get(garment.paragraphId); return place === undefined ? -1 : place.start + Math.max(0, paragraphs.get(garment.paragraphId)!.indexOf(garment.quote)); };
-  const twice = (garment: Garment, others: readonly Garment[]) => others.filter((other) => canBeOne(other.item, garment.item) || isCalled(other.item, garment.item) || isCalled(garment.item, other.item));
   // A garment in both lists: what the turn says last counts. In one sentence it is still on, because somebody who loosens a tie did not take it off.
   const cameOff = (garment: Garment, taken: readonly Garment[]) => twice(garment, taken).some((other) => position(other) > position(garment));
   // A plan, or somebody else's coat, takes nothing off.

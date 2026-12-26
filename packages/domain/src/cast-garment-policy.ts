@@ -9,6 +9,7 @@ import { ADVS, clausesOf, escape, factSentences, hearsay, leadPattern, MASK, MEN
  */
 export type GarmentReport = Readonly<{ paragraph: string; quote: string; item: string; worn: boolean; subject: FactSubject; others: readonly FactSubject[]; pointOfViewCharacterId: string | null;
   /** What the garment may be called instead, when the outfit has it under another name. */ alsoCalled?: string;
+  /** For a garment that comes off: the turn showed it on this person before, so somebody else can take it off them. */ seenOn?: boolean;
   /** The rest of the turn around the paragraph. A pronoun can mean somebody of the paragraph before, and a coat can be put on in the next. */ before?: string; after?: string }>;
 /** 2: this person. 1: possibly this person. 0: somebody else. */
 type Certainty = 0 | 1 | 2;
@@ -264,7 +265,7 @@ export function garmentReader(source: string, subject: FactSubject, others: read
     }).sort((a, b) => a.start - b.start);
   };
 
-  return (paragraph: Span, garment: Pick<GarmentReport, "quote" | "item" | "worn" | "alsoCalled">): FactDecision => {
+  return (paragraph: Span, garment: Pick<GarmentReport, "quote" | "item" | "worn" | "alsoCalled" | "seenOn">): FactDecision => {
     const drop = (reason: string): FactDecision => ({ kind: "drop", reason }), decided = (reason: string | null): FactDecision => reason === null ? { kind: "publish" } : reason === "ambiguous_subject" ? { kind: "review", reason } : drop(reason);
     const { worn, alsoCalled } = garment, item = plain(garment.item.trim()), ranges = quoteRanges(source.slice(paragraph.start, paragraph.end), garment.quote).map((range) => ({ start: range.start + paragraph.start, end: range.end + paragraph.start }));
     if (!ranges.length) return drop("quote_not_in_source");
@@ -320,6 +321,8 @@ export function garmentReader(source: string, subject: FactSubject, others: read
         if (owner && refers(owner) === 0) return "unsupported_subject";
         if (owner) return verdict(Math.max(refers(owner), actors ? best(actors.people) : 0) as Certainty);
         if (actors && best(actors.people) > 0) return verdict(best(actors.people));
+        // "Tom removes the hat", after he put it on your head.
+        if (actors && garment.seenOn) return "ambiguous_subject";
         // "As you slide the helmet away, Oswin sighs": the outfit says whose helmet it is.
         if (actors) return alsoCalled !== undefined && within(paragraphStart, sentence.end).some((mention) => refers(mention) > 0) ? "ambiguous_subject" : "unsupported_subject";
         if (!inSentence.length) return "ambiguous_subject";

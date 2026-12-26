@@ -161,6 +161,15 @@ describe("the outfit after a turn", () => {
     expect(after(["Tom buttons his red parka.", "Tomorrow he will take off the red parka."], [["red parka", "Tom buttons his red parka."]], [["red parka", "Tomorrow he will take off the red parka."]], "red parka, shirt")).toBe("unchanged");
     expect(after([on, "At home he takes off the red parka."], [["red parka", on]], [["red parka", "At home he takes off the red parka."]])).toBe("unchanged");
   });
+  it("lets somebody else take a garment off again", () => {
+    const on = "Mara plops the straw hat onto Tom's head.", off = "Mara laughs and finally removes the hat, setting it back into the box.";
+    expect(after([on, "Tom waits.", off], [["straw hat", on]], [["straw hat", off]])).toBe("unchanged");
+    // He had it on before the turn.
+    expect(after(["Tom adjusts his straw hat.", off], [["straw hat", "Tom adjusts his straw hat."]], [["straw hat", off]], "straw hat, shirt")).toBe("shirt");
+    // The answer gives him the hat of somebody else, so nobody took off his own.
+    expect(after(["Mara puts on a straw hat.", off], [["straw hat", "Mara puts on a straw hat."]], [["straw hat", off]], "straw hat, shirt")).toBe("refused");
+    for (const other of ["Mara takes off her hat.", "Tomorrow Mara will remove the hat."]) expect(after([on, other], [["straw hat", on]], [["straw hat", other]]), other).toBe("straw hat, black waistcoat, shirt (unclear)");
+  });
   it("takes a garment off once, however often the answer names it", () => {
     const hook = ["Tom slides his grey coat off his shoulders and hangs it on the hook.", "He pulls on a red jacket."];
     const took: [string, string][] = [["grey coat", "Tom slides his grey coat off his shoulders"], ["coat", "hangs it on the hook"]], on: [string, string] = ["red jacket", "He pulls on a red jacket."];
