@@ -1,7 +1,7 @@
 import type { IllustrationCastMember } from "../../contracts/src/illustration-cast.js";
 import { castFactPronouns } from "./campaign-cast-discovery.js";
 import { factSentences, type FactSubject } from "./cast-fact-policy.js";
-import { garmentReader } from "./cast-garment-policy.js";
+import { beforeGarment, garmentReader } from "./cast-garment-policy.js";
 import { applyOutfitChange, garmentWord, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
 import { recordedClothes } from "./illustration-looks.js";
 
@@ -19,16 +19,13 @@ function phrase(outfit: string, wears: string): string {
 /** "You change into a green gown", "Dressed in a green gown, Mara …": nothing of the old outfit stays. The first word of the new one is enough to find it. */
 const completeChange = /(?<![\p{L}])(?:chang(?:e|es|ed|ing)\s+(?:(?!into\b)[\p{L}'’-]+\s+){0,6}?into|dress(?:es|ed|ing)?\s+(?:(?:yourself|himself|herself|themselves|themself|warmly|quickly|slowly)\s+)*in)\s+(?:(?:an?|the|your|his|her|their|my|some)\s+)?([\p{L}'’-]+)/giu;
 
-const article = "(?:an?|the|this|that|your|his|her|their|its|my|both)";
-/** What may stand between the verb and the garment: "takes off [her heavy winter] coat", but not "hangs the lamp beside her coat". */
-const between = `(?:${article}\\s+)?(?:(?!(?:${article}|and|or|but|then|for|into|in|with|to|at|by|from|while|as|on|onto|upon|over|under|beside|near|next|behind|before|after|around|against|between|through|of|off|out|up|down)\\b)[\\p{L}'’-]+,?\\s+){0,4}?`;
 const offVerbs = "(?:(?:takes?|took|taking|pulls?|pulled|pulling|strips?|stripped|stripping|slips?|slipped|slipping|shrugs?|shrugged|shrugging|kicks?|kicked|kicking|throws?|threw|throwing|tugs?|tugged|tugging|peels?|peeled|peeling|tears?|tore|tearing) off"
   + "|(?:changes?|changed|changing|slips?|slipped|slipping|steps?|stepped|stepping|gets?|got|getting|climbs?|climbed|climbing) out of|removes?|removed|removing|sheds?|shedding|discards?|discarded|discarding|hangs?(?: up)?|hung(?: up)?|hanging(?: up)?"
   + "|(?:lays?|laid|laying) aside|leaves?|left|leaving|swaps?|swapped|swapping|exchanges?|exchanged|exchanging|trades?|traded|trading)";
 /** Whether a sentence says plainly that a garment comes off. Other words for it count only when the answer leaves the garment out. */
 function comesOff(sentence: string, garment: string): boolean {
   const word = garment.replace(/[^\p{L}\p{N}-]/gu, "");
-  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:${offVerbs}\\s+${between}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped)\\s+${between}${word}\\s+off(?!\\p{L}))`, "iu").test(sentence);
+  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:${offVerbs}\\s+${beforeGarment}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped)\\s+${beforeGarment}${word}\\s+off(?!\\p{L}))`, "iu").test(sentence);
 }
 
 /** Clothes that replace the others, when the answer leaves the others out. */

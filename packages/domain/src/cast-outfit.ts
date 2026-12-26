@@ -80,12 +80,16 @@ export const outfitHolds = (outfit: string, item: string): boolean => outfitItem
 export function applyOutfitChange(current: string | null, change: OutfitChange): OutfitResult {
   const before = outfitItems(current ?? "");
   let unclear = false, kept = [...before];
+  const gone: string[] = [];
   const added: string[] = [];
   const dressesNew = change.all || change.tookOff.some((item) => everything.test(outfitItem(item)));
   if (dressesNew) kept = [];
   else for (const item of change.tookOff) {
     const exact = kept.filter((own) => canBeOne(own, item)), same = kept.filter((own) => sameGarment(own, item) && isTheOneWorn(own, item)), taken = exact.length ? exact : same.length ? same : kept.filter((own) => isTheOneWorn(own, item));
+    // Models name a garment twice when the story takes it off and then hangs it up.
+    if (!taken.length && gone.some((own) => canBeOne(own, item) || isTheOneWorn(own, item))) continue;
     if (!taken.length || !exact.length && taken.length > 1) { unclear = true; continue; }
+    gone.push(...taken);
     kept = kept.filter((own) => !taken.includes(own));
   }
   for (const text of change.wears) {
@@ -133,15 +137,15 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
     // What the person already wears needs no proof. Anything else that is refused may be a part of the change that is missing now.
     if (!worn || !known) missed = true;
     return false;
-  }).map((garment) => garment.item);
+  });
   /** Where the turn says it. */
   const position = (garment: Garment) => { const place = places.get(garment.paragraphId); return place === undefined ? -1 : place.start + Math.max(0, paragraphs.get(garment.paragraphId)!.indexOf(garment.quote)); };
   const twice = (garment: Garment, others: readonly Garment[]) => others.filter((other) => canBeOne(other.item, garment.item) || isCalled(other.item, garment.item) || isCalled(garment.item, other.item));
   // A garment in both lists: what the turn says last counts. In one sentence it is still on, because somebody who loosens a tie did not take it off.
   const offAgain = change.wears.filter((garment) => twice(garment, change.tookOff).some((other) => position(other) > position(garment)));
-  const wears = judge(change.wears.filter((garment) => !offAgain.includes(garment)), true);
+  const worn = judge(change.wears.filter((garment) => !offAgain.includes(garment)), true), wears = worn.map((garment) => garment.item);
   // What came and went within the turn leaves the outfit as it was.
-  const tookOff = judge(change.tookOff.filter((garment) => { const both = twice(garment, change.wears); return !both.length || both.every((other) => offAgain.includes(other)) && holds(garment); }), false);
+  const tookOff = judge(change.tookOff.filter((garment) => { const both = twice(garment, [...worn, ...offAgain]); return !both.length || both.every((other) => offAgain.includes(other)) && holds(garment); }), false).map((garment) => garment.item);
   if (!supported.length && offAgain.length) return { kind: "unchanged" };
   if (!supported.length) return { kind: "refused", reason: reasons[0] ?? "nothing_reported" };
   const result = applyOutfitChange(current, { all: change.change === "all", wears, tookOff });

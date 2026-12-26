@@ -44,6 +44,15 @@ describe("a garment in the prose of a story", () => {
     ["Mara no longer wears the crown.", "crown", "Mara"],
     ["Tom wraps his jacket around Elena.", "jacket", "Tom"]
   ])("is off: %s", (turn, item, who) => { expect(answer(turn, item, false)).toBe(who); });
+  it.each([
+    ["You slide your grey cloak off your shoulders and hang it on the iron hook.", "grey cloak", "Kai"], ["Mara slips off her gown behind the screen.", "gown", "Mara"], ["Tom peels off the wet coat.", "wet coat", "Tom"],
+    ["Mara changes out of her overalls.", "overalls", "Mara"], ["Tom lifts the hat from his head and bows.", "hat", "Tom"], ["Mara lets the shawl slide from her shoulders.", "shawl", "Mara"], ["Tom sheds his raincoat at the door.", "raincoat", "Tom"],
+    ["You unclasp the cloak and toss it onto the bench.", "cloak", "Kai"], ["Mara unbuttons her cardigan and lets it fall to the floor.", "cardigan", "Mara"]
+  ])("is off and no proof that somebody wears it: %s", (turn, item, who) => { expect([answer(turn, item, false), answer(turn, item, true)]).toEqual([who, ""]); });
+  it.each([
+    ["Tom takes off his cap and puts it on Mara's head.", "cap", "Mara"], ["Tom takes off his cap, wipes his brow and puts it back on.", "cap", "Tom"], ["A pair of goggles dangles from Mara's neck.", "goggles", "Mara"], ["Mara unbuttons her cardigan.", "cardigan", "Mara"],
+    ["Tom brushes the sawdust off his apron.", "apron", "Tom"], ["Mara wears her blouse off the shoulder.", "blouse", "Mara"]
+  ])("is still on: %s", (turn, item, who) => { expect(answer(turn, item, true)).toBe(who); });
 
   it("follows a garment through the paragraphs of a turn", () => {
     const turn = "Elena shivers by the door.\nYou take a thick cardigan from the chair and hold it out to her.\n“Here,” you say.\nShe pulls it over her shoulders.";
@@ -96,6 +105,13 @@ describe("the outfit after a turn", () => {
     // The other way round it is on in the end.
     const again = ["Tom takes off his cap and wipes his brow.", "Then he puts the cap back on."];
     expect(after(again, [["cap", "he puts the cap back on"]], [["cap", "Tom takes off his cap"]], "cap, shirt")).toBe("unchanged");
+  });
+  it("takes a garment off once, however often the answer names it", () => {
+    const hook = ["Tom slides his grey coat off his shoulders and hangs it on the hook.", "He pulls on a red jacket."];
+    const took: [string, string][] = [["grey coat", "Tom slides his grey coat off his shoulders"], ["coat", "hangs it on the hook"]], on: [string, string] = ["red jacket", "He pulls on a red jacket."];
+    expect(after(hook, [on], took, "grey coat, shirt")).toBe("red jacket, shirt");
+    // The answer puts the coat in both lists, and the sentence only takes it off.
+    expect(after(hook, [["grey coat", "Tom slides his grey coat off his shoulders"], on], took.slice(0, 1), "grey coat, shirt")).toBe("red jacket, shirt");
   });
   it("trusts the answer where the story only says he or she", () => {
     expect(after(["Tom nods to Anders.", "He shrugs into a green parka."], [["green parka", "He shrugs into a green parka."]], [])).toBe("green parka, black waistcoat, shirt");
