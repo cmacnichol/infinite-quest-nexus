@@ -65,7 +65,7 @@ export async function closeUnacceptedIllustrationSets(
   );
 }
 
-/** For a generation that ended without a turn. */
+/** For a generation that ended without a turn, or whose turn does not need these pictures. */
 export async function closeIllustrationsOfGeneration(
   client: DatabaseClient, ownerUserId: string, generationJobId: string, reason: UnacceptedReason,
 ): Promise<void> {

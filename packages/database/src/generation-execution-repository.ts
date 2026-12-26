@@ -122,6 +122,7 @@ import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { readStartingProfile } from "./starting-profile-repository.js";
 import { normalizeCampaignEventTriggers } from "../../contracts/src/campaign-event-triggers.js";
 import { withTransaction } from "./pool.js";
+import { closeIllustrationsOfGeneration } from "./unaccepted-illustrations.js";
 import { deriveTextExecutionPlan, textExecutionPlanSchema, textExecutionRouteBasisSchema, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
 import type { AuxiliaryChoiceRepair, AuxiliaryTextExecutionSnapshot } from "../../contracts/src/auxiliary-text-execution.js";
 import { continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
@@ -1304,41 +1305,86 @@ export type GenerationExecutionRepository = Readonly<{
   markFailed(input: GenerationFailedUpdate): Promise<boolean>;
 }>;
 
-/** Reconciles one accepted turn whose provisional illustration promotion rolled back. */
+/** How long an accepted turn is left out after the handover of its pictures was refused. */
+const REFUSED_HANDOVER_PAUSE_MS = 5 * 60_000;
+/** The generations that this worker leaves out, with the time of the next try. */
+const refusedHandovers = new Map<string, number>();
+
+/** A lost connection, a deadlock, a timeout or a full server. It passes by itself and says nothing about the turn. */
+function isPassingDatabaseFailure(error: unknown): boolean {
+  return /^(?:08|40|53|55|57)[0-9A-Z]{3}$/u.test(String((error as { code?: unknown } | null)?.code ?? ""));
+}
+
+/**
+ * Reconciles one accepted turn whose provisional illustration promotion rolled back. The worker calls this before all other
+ * picture work, so a turn that is refused again steps aside for a while and must not stop the pictures of the others.
+ */
 export async function reconcileNextAcceptedStreamingIllustration(
   pool: DatabasePool,
   illustration: IllustrationGenerationTransactionPort,
 ): Promise<boolean> {
-  return withTransaction(pool, async (client) => {
-    const pending = await client.query<{
-      id: string; owner_user_id: string; campaign_id: string; result_turn_id: string; narration: string;
-      streaming_segments_state: GenerationStreamingState;
-    }>(
-      `SELECT j.id,j.owner_user_id,j.campaign_id,j.result_turn_id,j.streaming_segments_state,t.narration
-         FROM generation_jobs j JOIN turns t ON t.id=j.result_turn_id AND t.owner_user_id=j.owner_user_id
-        WHERE j.status='completed' AND j.result_turn_id IS NOT NULL
-          AND j.streaming_segments_state->>'provisionalIllustrationReconciliation'='pending'
-        ORDER BY j.completed_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`
-    );
-    const job = pending.rows[0];
-    if (!job) return false;
-    const config = await illustration.loadStreamingIllustrationConfig(client, {
-      ownerUserId: job.owner_user_id, campaignId: job.campaign_id
-    });
-    const textExecutionSnapshot = job.streaming_segments_state.illustrationTextExecutionSnapshot ?? job.streaming_segments_state.illustrationPlainText;
-    await illustration.promoteProvisionalSet(client, {
-      ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, turnId: job.result_turn_id
-    }, { finalNarration: job.narration, config,
-      ...(textExecutionSnapshot ? { textExecutionSnapshot } : {}),
-      ...(job.streaming_segments_state.illustrationAuxiliaryText ? { auxiliaryText: job.streaming_segments_state.illustrationAuxiliaryText } : {}) });
-    await client.query(
-      `UPDATE generation_jobs
-          SET streaming_segments_state = streaming_segments_state - 'provisionalIllustrationReconciliation', updated_at=now()
-        WHERE id=$1 AND owner_user_id=$2`,
-      [job.id, job.owner_user_id]
-    );
-    return true;
+  for (const [id, until] of refusedHandovers) if (until <= Date.now()) refusedHandovers.delete(id);
+  for (;;) {
+    let candidate: Readonly<{ id: string; campaign_id: string }> | undefined;
+    try {
+      return await withTransaction(pool, async (client) => {
+        const pending = await client.query<{
+          id: string; owner_user_id: string; campaign_id: string; result_turn_id: string; narration: string;
+          streaming_segments_state: GenerationStreamingState;
+        }>(
+          `SELECT j.id,j.owner_user_id,j.campaign_id,j.result_turn_id,j.streaming_segments_state,t.narration
+             FROM generation_jobs j JOIN turns t ON t.id=j.result_turn_id AND t.owner_user_id=j.owner_user_id
+            WHERE j.status='completed' AND j.result_turn_id IS NOT NULL
+              AND j.streaming_segments_state->>'provisionalIllustrationReconciliation'='pending'
+              AND j.id <> ALL($1::uuid[])
+            ORDER BY j.completed_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
+          [[...refusedHandovers.keys()]]
+        );
+        const job = candidate = pending.rows[0];
+        if (!job) return false;
+        await handOverStreamedIllustrations(client, illustration, job);
+        await client.query(
+          `UPDATE generation_jobs
+              SET streaming_segments_state = streaming_segments_state - 'provisionalIllustrationReconciliation', updated_at=now()
+            WHERE id=$1 AND owner_user_id=$2`,
+          [job.id, job.owner_user_id]
+        );
+        return true;
+      });
+    } catch (error) {
+      if (!candidate || isPassingDatabaseFailure(error)) throw error;
+      refusedHandovers.set(candidate.id, Date.now() + REFUSED_HANDOVER_PAUSE_MS);
+      const { code } = error as { code?: unknown };
+      logger.warn({ event: "accepted_turn_illustration_handover_refused", campaignId: candidate.campaign_id, generationJobId: candidate.id,
+        errorCode: typeof code === "string" ? code : null, errorMessage: error instanceof Error ? error.message : "unknown" });
+    }
+  }
+}
+
+/** Gives an accepted turn the pictures that were begun while it was written, unless nobody needs them now. */
+async function handOverStreamedIllustrations(
+  client: DatabaseClient,
+  illustration: IllustrationGenerationTransactionPort,
+  job: Readonly<{ id: string; owner_user_id: string; campaign_id: string; result_turn_id: string; narration: string; streaming_segments_state: GenerationStreamingState }>,
+): Promise<void> {
+  const giveUp = (code: string, message: string) => closeIllustrationsOfGeneration(client, job.owner_user_id, job.id, { code, message });
+  const existing = await client.query(
+    "SELECT 1 FROM turn_illustration_sets WHERE turn_id=$1 AND owner_user_id=$2 AND is_active", [job.result_turn_id, job.owner_user_id]
+  );
+  if (existing.rows[0]) return giveUp("pictures_replaced", "The turn got other pictures in the meantime.");
+  const enabled = await client.query(
+    "SELECT 1 FROM campaign_illustration_configs WHERE campaign_id=$1 AND owner_user_id=$2 AND enabled AND source_policy<>'off'", [job.campaign_id, job.owner_user_id]
+  );
+  if (!enabled.rows[0]) return giveUp("illustrations_off", "The campaign has no illustrations any more.");
+  const config = await illustration.loadStreamingIllustrationConfig(client, {
+    ownerUserId: job.owner_user_id, campaignId: job.campaign_id
   });
+  const textExecutionSnapshot = job.streaming_segments_state.illustrationTextExecutionSnapshot ?? job.streaming_segments_state.illustrationPlainText;
+  await illustration.promoteProvisionalSet(client, {
+    ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id, turnId: job.result_turn_id
+  }, { finalNarration: job.narration, config,
+    ...(textExecutionSnapshot ? { textExecutionSnapshot } : {}),
+    ...(job.streaming_segments_state.illustrationAuxiliaryText ? { auxiliaryText: job.streaming_segments_state.illustrationAuxiliaryText } : {}) });
 }
 
 type ExecutionPayloadRow = Omit<GenerationExecutionPayload, "orchestration_inputs"> & {
