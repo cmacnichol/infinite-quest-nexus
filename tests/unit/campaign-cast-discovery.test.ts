@@ -864,6 +864,14 @@ describe("outfit_v3", () => {
     const invented = person(iven, narration, { wears: ["oilskin"], quote: "Iven buttons his oilskin." }, { identityEvidence: [{ paragraphId: "p1", quote: "Iven buttons his oilskin." }] });
     expect(validate(narration, [invented])).toMatchObject({ accepted: [], rejected: [{ code: "quote_not_in_source" }] });
   });
+  it("finds the paragraph of an exact quote whose paragraph id is garbled", () => {
+    const narration = "You hang your cloak on the hook.\n\nYou pull on a red jacket.\n\nIven nods. Iven nods.\n\nIven nods.", cite = (item: string, quote: string, paragraphId: string) => ({ item, quote, paragraphId });
+    const clothing = { change: "some", tookOff: [cite("cloak", "You hang your cloak on the hook.", "p1Qx")], wears: [cite("red jacket", "You pull on a red jacket.", "p1")] };
+    const change = { ...person(you, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "You hang your cloak on the hook." }] }), clothing };
+    expect(validate(narration, [change], [[you.id, "cloak, shirt"]]).accepted[0]).toMatchObject({ outfit: { unclear: false }, identityEvidence: [{ paragraphId: "p1" }], observations: [{ value: "red jacket, shirt", paragraphId: "p2" }] });
+    // Words that stand in two paragraphs do not show where they are from.
+    expect(validate(narration, [person(iven, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "Iven nods." }] })])).toMatchObject({ accepted: [], rejected: [{ code: "quote_not_in_source" }] });
+  });
   it("counts a change that it cannot follow, and does not record a guess", () => {
     const narration = "You take off your gloves.";
     expect(validate(narration, [person(you, narration, { tookOff: ["gloves"] })], [[you.id, "coat"]]).accepted[0]).toMatchObject({ observations: [], outfit: { unclear: true }, dropped: [{ reason: "outfit_unclear" }] });

@@ -66,6 +66,9 @@ const kinds: Readonly<Record<string, RegExp>> = {
 };
 const isKindOf = (item: string, general: string) => { const word = plural(garmentWord(item)); return !/\b(?:dressing|night)[ -]?gown$/iu.test(outfitItem(item)) && word !== plural(garmentWord(general)) && (kinds[plural(garmentWord(general))]?.test(word) ?? false); };
 const sameColour = (a: string, b: string) => { const [first, second] = [a, b].map((text) => details(text).filter((word) => colour.test(word))); return !first!.length || !second!.length || first!.some((word) => second!.includes(word)); };
+/** Clothes that are worn alone, and what then cannot stay on under them. */
+const alone = /^(?:gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
+const bodyClothes = /^(?:(?:t-|under|sweat|night)?shirt|tee|blouse|top|sweater|jumper|pullover|hoodie|trouser|pant|slack|breeche|jean|short|legging|skirt|overall|dungaree|gown|dress|ballgown|sundress|nightgown|costume|uniform|jumpsuit)$/u;
 const another = /\b(?:clean|fresh|dry|new|spare|different|second|other)\b/iu;
 /** Whether an item of the outfit is what the story calls by a more general word: the raincoat is "the coat", but not "a dry coat". */
 const isCalled = (own: string, item: string) => isKindOf(own, item) && sameColour(own, item) && !another.test(item);
@@ -104,6 +107,11 @@ export function applyOutfitChange(current: string | null, change: OutfitChange):
     kept = kept.filter((own) => !sameGarment(own, item) && !isKindOf(own, item) && !isKindOf(item, own));
     // After a complete change, a gown that was known before keeps its better description.
     added.push((dressesNew && before.find((own) => canBeOne(own, item) && details(own).length > details(item).length)) || item);
+  }
+  // Somebody who trades overalls for a gown does not keep the T-shirt on under it.
+  const isBody = (item: string) => bodyClothes.test(plural(garmentWord(item)));
+  if (gone.some(isBody) && added.some((item) => alone.test(plural(garmentWord(item))) && !/\bdressing[ -]?gown$/iu.test(item))) {
+    kept = kept.filter((own) => !isBody(own) || change.wears.some((item) => canBeOne(own, item)));
   }
   const items = [...added, ...kept].slice(0, MAX_ITEMS);
   while (items.length > 1 && items.join(", ").length > MAX_CHARACTERS) items.pop();

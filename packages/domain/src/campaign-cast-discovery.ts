@@ -2,7 +2,7 @@ import { castPersistedCandidateSchema } from "../../contracts/src/campaign-cast-
 import { castEffectiveAliases, castFieldSchema } from "../../contracts/src/campaign-cast.js";
 import { CAST_DISCOVERY_PROTOCOL, castFactPolicyOutputVersion, usesSentenceFacts, castDiscoveryOutputSchemaFor, type CastClothingChange, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastPersistedCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastFactPolicy, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CastCharacter, CastField, CastOrigin } from "../../contracts/src/campaign-cast.js";
-import { decideFactV2, namesActualPersonV2, sentenceNamingPronoun, sentenceOfQuote, statesValueV2, type CastStatus, type FactSubject } from "./cast-fact-policy.js";
+import { decideFactV2, namesActualPersonV2, quoteRanges, sentenceNamingPronoun, sentenceOfQuote, statesValueV2, type CastStatus, type FactSubject } from "./cast-fact-policy.js";
 import { decideClothing } from "./cast-outfit.js";
 import { estimateTokens, sha256, stableStringify } from "./text.js";
 import { projectCastFictionText } from "./character-fiction-authority.js";
@@ -446,8 +446,20 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const identityEvidence = [...new Map([...found, ...stated].map((evidence) => [stableStringify(evidence), evidence])).values()].slice(0, 8);
     return found.length ? { ...candidate, identityEvidence } : candidate;
   };
-  for (const { clothing = null, ...person } of output.characters as readonly (CastPersistedCandidate & { clothing?: CastClothingChange | null })[]) {
-    const outfits = input.factPolicy === "outfit_v3";
+  /**
+   * outfit_v3: small models now and then garble the id of a paragraph and copy the quote exactly. The words then show where they are from,
+   * if only one paragraph has them.
+   */
+  const inPlace = <T extends { paragraphId: string; quote: string }>(evidence: T): T => {
+    if (quoteRanges(paragraphs.get(evidence.paragraphId) ?? "", evidence.quote).length) return evidence;
+    const [paragraphId, ...more] = [...paragraphs].filter(([, text]) => quoteRanges(text, evidence.quote).length).map(([id]) => id);
+    return paragraphId && !more.length ? { ...evidence, paragraphId } : evidence;
+  };
+  const allInPlace = <T extends CastPersistedCandidate & { clothing?: CastClothingChange | null }>(person: T): T => ({ ...person,
+    identityEvidence: person.identityEvidence.map(inPlace), observations: person.observations.map(inPlace),
+    ...(person.clothing ? { clothing: { ...person.clothing, wears: person.clothing.wears.map(inPlace), tookOff: person.clothing.tookOff.map(inPlace) } } : {}) });
+  const outfits = input.factPolicy === "outfit_v3", people = output.characters as readonly (CastPersistedCandidate & { clothing?: CastClothingChange | null })[];
+  for (const { clothing = null, ...person } of outfits ? people.map(allInPlace) : people) {
     const isQuoted = (evidence: { paragraphId: string; quote: string }) => !!paragraphs.get(evidence.paragraphId)?.includes(evidence.quote);
     // outfit_v3: one fact that is copied wrongly is lost by itself. It says nothing about the person or the other facts.
     const misquoted = outfits && !explicitIdentity ? person.observations.filter((observation) => !isQuoted(observation)) : [];

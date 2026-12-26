@@ -84,7 +84,8 @@ describe("the outfit after a turn", () => {
   it.each([
     ["the coat is the raincoat of the list", "yellow raincoat, black waistcoat", ["sodden yellow coat"], [], "black waistcoat"], ["a waistcoat is no coat", "black waistcoat, shirt", ["coat"], [], "unclear"],
     ["the dress is the gown", "green gown, shoes", [], ["the dress"], "unchanged"], ["another colour is another one", "green gown", [], ["blue dress"], "blue dress"], ["a dry shirt is a new one", "T-shirt, cardigan", [], ["a dry shirt"], "dry shirt, cardigan"],
-    ["a dressing gown is no dress", "quilted dressing gown, shirt", [], ["blue dress"], "blue dress, shirt"], ["adjectives stay together", "shirt", [], ["a long, flowing green gown"], "long flowing green gown, shirt"]
+    ["a gown replaces the shirt under the overalls", "blue overalls, T-shirt, grey scarf", ["overalls"], ["green gown"], "green gown, grey scarf"], ["a robe over pyjamas replaces nothing", "pyjamas, socks", [], ["robe"], "robe, pyjamas, socks"],
+    ["a dress over trousers replaces nothing", "jeans, coat", ["coat"], ["blue dress"], "blue dress, jeans"], ["a dressing gown is no dress", "quilted dressing gown, shirt", [], ["blue dress"], "blue dress, shirt"], ["adjectives stay together", "shirt", [], ["a long, flowing green gown"], "long flowing green gown, shirt"]
   ] as const)("knows that %s", (_name, current, off, on, expected) => { expect(change(current, [...off], [...on])).toBe(expected); });
   it("keeps the better description after a complete change", () => { expect(change("long green gown, crown", [], ["green gown"], true)).toBe("long green gown"); });
   it("reads adjectives with a comma as one item", () => {

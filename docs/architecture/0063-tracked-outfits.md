@@ -24,7 +24,9 @@ Pictures had two more problems. A recorded outfit was shown as current even when
 
 It reads the whole turn and not only the quoted sentence. A story takes a cardigan from a chair in one paragraph and says "she pulls it over her shoulders" in the next. "When Mara comes back, the overalls are gone" is something that happened, and only "if" and similar words leave it open.
 
-**The last word of the turn counts.** When a garment is in both lists, the later sentence decides. A coat that somebody puts on and takes off again in one turn was not worn before and is not worn after it. Stories also change the name of a garment: "the coat" can be the raincoat of the outfit, unless the colours differ or it is "a dry coat".
+**The last word of the turn counts.** When a garment is in both lists, the later sentence decides. A coat that somebody puts on and takes off again in one turn was not worn before and is not worn after it. Stories also change the name of a garment: "the coat" can be the raincoat of the outfit, unless the colours differ or it is "a dry coat". Somebody who trades overalls for a gown does not keep the T-shirt on under it.
+
+**The quote says where it is from.** In our tests, a model on a compatible server garbled the id of a paragraph even with an enforced format, and copied the quote exactly. When only one paragraph has these words, Nexus uses that one.
 
 - It starts from the recorded clothing, or else from the usual clothing of the profile.
 - **It never guesses.** When something came off that the outfit does not have, or a reported garment is refused, the receipt lists the person in `validationSummary.unclearOutfits`.
