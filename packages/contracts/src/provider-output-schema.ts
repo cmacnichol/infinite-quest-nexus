@@ -2,7 +2,7 @@ import { MAX_ILLUSTRATION_CAST_MEMBERS } from "./illustration-cast.js";
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
 import { castFieldSchema, castTrackedFieldSchema } from "./campaign-cast.js";
-import { CAST_CLOTHING_MAX_ITEMS } from "./campaign-cast-discovery.js";
+import { CAST_CLOTHING_MAX_ITEMS, CAST_OUTFIT_MAX_FACTS } from "./campaign-cast-discovery.js";
 
 /**
  * Provider-facing response envelopes for new version-two execution contracts.
@@ -229,7 +229,7 @@ const castDiscoverySchema = (version: 1 | 2 | 3, fields: readonly string[]) => c
   identityEvidence: { type: "array", minItems: 1, maxItems: 8, items: closed(castEvidence) },
   // `change` stands last, so that a model decides about the whole outfit after it has listed the garments.
   ...(version === 3 ? { clothing: { anyOf: [closed({ wears: castGarments, tookOff: castGarments, change: { enum: ["all", "some"] } }), { type: "null" }] } } : {}),
-  observations: { type: "array", maxItems: 20, items: closed({ ...castEvidence, field: { enum: fields }, value: string(1, 2000),
+  observations: { type: "array", maxItems: version === 3 ? CAST_OUTFIT_MAX_FACTS : 20, items: closed({ ...castEvidence, field: { enum: fields }, value: string(1, 2000),
     mode: { enum: ["fact", "claim"] }, speakerCharacterId: { anyOf: [uuidSchema, { type: "null" }] } }) }
 }) } });
 

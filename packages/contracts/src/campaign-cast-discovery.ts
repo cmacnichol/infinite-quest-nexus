@@ -109,9 +109,15 @@ const garments = z.array(evidence.extend({ item: z.string().trim().min(1).max(20
 /** What a person put on and took off. The application builds the new outfit from it, so a model never has to write a whole one. */
 export const castClothingChangeSchema = z.object({ wears: garments, tookOff: garments, change: z.enum(["all", "some"]) }).strict();
 export type CastClothingChange = z.infer<typeof castClothingChangeSchema>;
+/**
+ * The facts about one person in an `outfit_v3` answer. A model that repeats itself fills a list up to its limit, so the limit is
+ * close to what an answer needs: a first description can fill the eleven appearance fields. Older formats allow 20.
+ */
+export const CAST_OUTFIT_MAX_FACTS = 12;
 /** The `outfit_v3` output: `sentence_v2`, and clothes stand in a field of their own. */
 export const castDiscoveryOutputV3Schema = z.object({ version: z.literal(3),
-  characters: z.array(castPersistedCandidateSchema.extend({ clothing: castClothingChangeSchema.nullable() }).strict()).max(20) }).strict()
+  characters: z.array(castPersistedCandidateSchema.extend({ clothing: castClothingChangeSchema.nullable(),
+    observations: z.array(castPersistedCandidateSchema.shape.observations.element).max(CAST_OUTFIT_MAX_FACTS) }).strict()).max(20) }).strict()
   .refine((value) => new Set(value.characters.map((person) => person.localKey)).size === value.characters.length, "Duplicate local character keys.");
 /** The frozen fact policy chooses the parser. The output never chooses its own. */
 export function castDiscoveryOutputSchemaFor(factPolicy: CastFactPolicy = "strict") {
