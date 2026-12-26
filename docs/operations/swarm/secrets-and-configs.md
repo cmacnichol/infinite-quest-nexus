@@ -9,6 +9,6 @@ Create them through an operator-approved secret-input process that does not expo
 
 The runtime reads secrets from `/run/secrets/` through `DATABASE_URL_FILE` and `CREDENTIAL_ENCRYPTION_KEY_FILE`. File values are trimmed; a directly supplied environment value would take precedence.
 
-Non-sensitive deployment values include `NEXUS_IMAGE` and `NEXUS_PORT`. Pin `NEXUS_IMAGE` to an immutable release tag or digest instead of relying on `latest` for controlled upgrades.
+Non-sensitive deployment values include `NEXUS_IMAGE`, `NEXUS_PORT` and `CORS_ALLOWED_ORIGINS`. Pin `NEXUS_IMAGE` to an immutable release tag or digest instead of relying on `latest` for controlled upgrades.
 
 Rotating the database password requires a new secret and coordinated database change. Replacing the credential-encryption key without re-encrypting stored provider credentials makes them unreadable.

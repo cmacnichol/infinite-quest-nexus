@@ -4,7 +4,7 @@ Infinite Quest Nexus is currently a pre-authentication single-user service. The 
 
 ## Required operator controls
 
-- Restrict browser, API, database, and provider access to the intended trusted network.
+- Restrict browser, API, database, and provider access to the intended trusted network. Compose publishes Nexus only on the computer that runs it; [opening it](../installation/network-access.md#open-nexus-to-other-devices) is a separate step. A Swarm publishes it [on every node](./swarm/architecture.md#published-port).
 - Add operator-managed TLS and reverse-proxy controls for remote access.
 - Use separate database, encryption, text, embedding, and image secrets.
 - Back up the credential-encryption key outside PostgreSQL and assets.

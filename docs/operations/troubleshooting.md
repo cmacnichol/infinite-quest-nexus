@@ -7,6 +7,11 @@
 - Inspect migration logs for pending maintenance work or checksum/order problems.
 - Confirm the database is reachable from the container network.
 
+## Another device cannot open Nexus or save changes
+
+- If the device cannot connect at all, Nexus probably listens only on the computer that runs it, which is the default. See [Open Nexus to other devices](../installation/network-access.md#open-nexus-to-other-devices).
+- If pages open but changes fail with **The browser origin is not allowed.**, add the address in the browser's address bar to `CORS_ALLOWED_ORIGINS`, with `http://` or `https://` and the port, without a path.
+
 ## Worker is healthy but jobs do not complete
 
 - Inspect job status, lease age, attempts, and correlation IDs.
