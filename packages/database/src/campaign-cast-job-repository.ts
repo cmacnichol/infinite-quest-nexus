@@ -20,7 +20,7 @@ import type { CastDiscoveryClaim, CastDiscoveryExecution, CastStoryFallback, Cas
 import { responseContractProviderTypeSchema } from "../../contracts/src/text-response-format.js";
 export type { CastDiscoveryClaim, CastDiscoveryExecution, CastStoryFallback, CastTrackingExecution } from "../../application/src/campaign-cast/discovery.js";
 type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[]; facts?: CastFactCounts } };
-const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "output_limit", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
+const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "output_limit", "runaway_output", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
 
 /**
  * Whether a campaign's stored Character tracking level grants discovery. The caller's `enabled()` gate already
@@ -236,7 +236,7 @@ async function fallBackToStory(client: DatabaseClient, job: { id: string; campai
   const providerProfileId = job.execution_snapshot.providerProfileId, storyProviderProfileId = fallback.execution.providerProfileId;
   await client.query("UPDATE campaign_cast_discovery_jobs SET execution_snapshot=$2,story_fallback=NULL WHERE id=$1", [job.id, JSON.stringify(fallback.execution)]);
   logger.warn({ event: "auxiliary_model_fallback", task: "cast_discovery", jobId: job.id, campaignId: job.campaign_id, source: fallback.source,
-    reason: job.diagnostic_code === "source_requires_manual_scan" ? "too_large" : job.diagnostic_code === "invalid_output" || job.diagnostic_code === "output_limit" ? "invalid_output" : "provider_failed",
+    reason: job.diagnostic_code === "source_requires_manual_scan" ? "too_large" : ["invalid_output", "output_limit", "runaway_output"].includes(job.diagnostic_code ?? "") ? "invalid_output" : "provider_failed",
     providerProfileId, storyProviderProfileId });
   if (!job.scan_id) return;
   // One odd answer does not move a long scan. A model that fails turn after turn does, so that the rest of the scan does not pay for it.
@@ -442,6 +442,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           }
           return true;
         }
+        // A runaway answer comes here as well: its text is not too long, and the same request often succeeds the next time.
         await client.query(`UPDATE campaign_cast_discovery_jobs SET status=$2,diagnostic_code=$3,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,
           available_at=clock_timestamp()+interval '5 seconds',updated_at=clock_timestamp() WHERE id=$1`,
         [claim.id, live.row.attempt < 2 ? "retry_wait" : "failed", code]);

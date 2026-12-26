@@ -11,8 +11,8 @@ import { ProviderDestinationNotAllowedError } from "../../packages/security/src/
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 
 const NOW = Date.parse("2026-12-23T12:00:00.000Z"), OWNER = "10000000-0000-4000-8000-000000000001";
-type Request = { input: string; responseContract: { schemaVersion: string; schemaHash: string } };
-type Reply = { content?: unknown; model?: string; finishReason?: string; outputLimited?: boolean; schemaNotEnforced?: boolean } | Error;
+type Request = { input: string; maxOutputTokens?: number; responseContract: { schemaVersion: string; schemaHash: string } };
+type Reply = { content?: unknown; model?: string; finishReason?: string; outputLimited?: boolean; outputTokens?: number; schemaNotEnforced?: boolean } | Error;
 
 function execution(providerType: string, reply: (request: Request, count: number) => Reply, changes: Record<string, unknown> = {}) {
   const requests: Request[] = [], options: { requestTimeoutMs?: number; temperature?: number }[] = [];
@@ -24,7 +24,7 @@ function execution(providerType: string, reply: (request: Request, count: number
       const answer = reply(request, requests.length);
       if (answer instanceof Error) throw answer;
       return { content: typeof answer.content === "string" ? answer.content : JSON.stringify(answer.content), returnedModel: answer.model ?? "tracker",
-        finishReason: answer.finishReason ?? (providerType === "openai" ? "completed" : "stop"), outputLimited: answer.outputLimited === true, ...(answer.schemaNotEnforced ? { schemaNotEnforced: true } : {}) };
+        finishReason: answer.finishReason ?? (providerType === "openai" ? "completed" : "stop"), outputLimited: answer.outputLimited === true, usage: { outputTokens: answer.outputTokens ?? 0 }, ...(answer.schemaNotEnforced ? { schemaNotEnforced: true } : {}) };
     }
   } as unknown as RuntimeTextExecution;
   return { value, requests, options };
@@ -95,6 +95,19 @@ describe("the test request that shows whether a model can track characters", () 
     expect(await check(execution("openai_compatible", request => ({ ...right(request), model: "other" })))).toEqual({ records: [], problem: "model_mismatch" });
     expect(await check(execution("openai_compatible", request => ({ ...right(request), outputLimited: true, finishReason: "length" })))).toEqual({ records: [], problem: "output_limit" });
   });
+  it("asks once more when the model kept writing until its limit, and names that fault when it always does", async () => {
+    const runaway: Reply = { content: '{"version":3,"},"', outputLimited: true, outputTokens: 4096, finishReason: "length" };
+    const once = execution("openai_compatible", (request, count) => count === 1 ? runaway : right(request));
+    expect(await check(once)).toMatchObject({ problem: null });
+    expect(once.requests.map(formOf)).toEqual([3, 3]);
+    expect(await check(execution("openai_compatible", () => runaway))).toEqual({ records: [], problem: "runaway_output" });
+  });
+  it("gives the test request the limit of a tracking request", async () => {
+    const local = execution("openai_compatible", right), hosted = execution("openai", right);
+    await check(local); await check(hosted);
+    expect(local.requests[0]!.maxOutputTokens).toBe(4096);
+    expect(hosted.requests[0]).not.toHaveProperty("maxOutputTokens");
+  });
   it("sends nothing to a provider it cannot judge", async () => {
     const routed = execution("openrouter", right), other = execution("lmstudio", right);
     expect(await check(routed)).toEqual({ records: [], problem: "manual_check_required" });
@@ -120,7 +133,7 @@ describe("what is known about a model", () => {
       read: async subject => row?.key === subject.checkKey ? row : null,
       claim: async subject => { row = { key: subject.checkKey, status: "running", records: [], failureCode: null, failures: row?.key === subject.checkKey ? row.failures : 0,
         retryAt: null, leaseExpiresAt: new Date(NOW + 60_000), checkedAt: null }; return "token"; },
-      renew: async () => undefined,
+      renew: async () => undefined, countRunaway: async () => undefined,
       finish: async (subject, _token, outcome) => { finished.push(outcome); row = { key: subject.checkKey, status: outcome.status, records: outcome.status === "passed" ? outcome.records : [],
         failureCode: outcome.status === "failed" ? outcome.failureCode : null, failures: outcome.status === "failed" ? (row?.failures ?? 0) + 1 : 0,
         retryAt: outcome.status === "failed" ? new Date(NOW + outcome.retryAfterSeconds * 1000) : null, leaseExpiresAt: null, checkedAt: new Date(NOW) }; return true; }

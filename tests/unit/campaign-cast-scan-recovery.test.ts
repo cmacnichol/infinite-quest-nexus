@@ -15,6 +15,7 @@ for (const recovery of [castScanRecovery]) describe("cast scan recovery", () => 
   });
   it("distinguishes an oversized turn from a provider failure", () => {
     expect(recovery({ ...status, firstGap: { ...status.firstGap, diagnosticCode: "source_requires_manual_scan" } }, 12).diagnostic).toContain("manual");
+    expect(recovery({ ...status, firstGap: { ...status.firstGap, diagnosticCode: "runaway_output" } }, 12).diagnostic).toContain("Choose another model");
   });
 });
 

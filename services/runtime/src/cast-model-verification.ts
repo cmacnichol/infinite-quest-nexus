@@ -126,7 +126,7 @@ export function createCastModelVerification(input: {
         return { records: [], problem: "unexpected" };
       });
       await input.checks.finish(subject, token, result.problem
-        ? { status: "failed", failureCode: result.problem, retryAfterSeconds: castCheckRetrySeconds(result.problem, stored?.failures ?? 0) }
+        ? { status: "failed", failureCode: result.problem, retryAfterSeconds: castCheckRetrySeconds(result.problem, stored?.status === "passed" ? 0 : stored?.failures ?? 0) }
         : { status: "passed", records: result.records });
       logger[result.problem ? "warn" : "info"]({ event: "cast_model_check", providerProfileId: execution.id, providerType: execution.providerType,
         status: result.problem ? "failed" : "passed", problem: result.problem, durationMs: now() - startedAt });

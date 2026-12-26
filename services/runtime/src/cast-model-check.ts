@@ -1,12 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import type { CastTrackingProblem } from "../../../packages/contracts/src/campaign-cast-automatic.js";
-import { castDiscoveryOutputSchemaFor, castFactPolicyOfAnswer, castFactPolicyOutputSchemaVersion, castFactPolicyOutputVersion, type CastFactPolicy } from "../../../packages/contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryOutputLimit, castDiscoveryOutputSchemaFor, castFactPolicyOfAnswer, castFactPolicyOutputSchemaVersion, castFactPolicyOutputVersion, type CastFactPolicy } from "../../../packages/contracts/src/campaign-cast-discovery.js";
 import { getProviderOutputSchemaV2, lmStudioSchemaFormOf, openAiOutputSchemaVersions, openAiSchemaIssues, originalProviderSchemaVersion,
   type ProviderOutputSchemaOperationV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import type { SchemaVerificationV2 } from "../../../packages/contracts/src/text-response-format.js";
 import { ProviderDestinationNotAllowedError } from "../../../packages/security/src/provider-network-policy.js";
 import { ProviderHttpError, ProviderTransportError } from "../../../packages/story-engine/src/provider-http.js";
+import { runawayAnswer } from "../../../packages/story-engine/src/runaway-answer.js";
 import { PreparedResponseContractError, SCHEMA_NOT_ENFORCED_CODE } from "../../../packages/story-engine/src/provider-response-format.js";
 import { matchesOpenAiModel } from "../../../packages/story-engine/src/providers/text/openai-model.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
@@ -108,7 +109,7 @@ export async function checkCastModel(execution: RuntimeTextExecution, now: () =>
         };
         try {
           const result = await execution.execute({
-            systemPrompt: CAST_CHECK_SYSTEM_PROMPT, input: castCheckInput(schema.version), dialectRevision: CURRENT_TEXT_DIALECT_REVISION,
+            systemPrompt: CAST_CHECK_SYSTEM_PROMPT, input: castCheckInput(schema.version), dialectRevision: CURRENT_TEXT_DIALECT_REVISION, ...castDiscoveryOutputLimit(providerType),
             responseContract: {
               version: 2, mode: "json_schema", operation: "cast_discovery", streaming: false, forbidFormatFallback: true,
               schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
@@ -119,6 +120,8 @@ export async function checkCastModel(execution: RuntimeTextExecution, now: () =>
           }, { temperature: 0, requestTimeoutMs: Math.max(CHECK_TIMEOUT_MS, execution.requestTimeoutMs) });
           // The server may still enforce another form, so this answer proves nothing and the next form is tried.
           if (result.schemaNotEnforced) { problem = "schema_not_enforced"; continue forms; }
+          // A model that ran away once often answers the next time.
+          if (runawayAnswer(result)) { problem = "runaway_output"; continue; }
           if (result.outputLimited) { problem = "output_limit"; break forms; }
           // A tracking request refuses such an answer, so no other form or second try can help.
           if (!matchesOpenAiModel(endpointIdentity, model, result.returnedModel)) return { records: [], problem: "model_mismatch" };

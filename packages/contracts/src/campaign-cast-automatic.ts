@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Why character tracking cannot send requests now. Safe to show: it never holds a provider message or story text. */
 export const castTrackingProblemSchema = z.enum([
   "provider_missing", "provider_unsupported", "manual_check_required", "model_unnamed",
-  "schema_rejected", "schema_not_enforced", "invalid_answer", "model_mismatch", "output_limit", "context_too_small", "provider_refused", "provider_not_allowed", "provider_unreachable", "check_running", "unexpected"
+  "schema_rejected", "schema_not_enforced", "invalid_answer", "model_mismatch", "output_limit", "runaway_output", "context_too_small", "provider_refused", "provider_not_allowed", "provider_unreachable", "check_running", "unexpected"
 ]);
 export type CastTrackingProblem = z.infer<typeof castTrackingProblemSchema>;
 
@@ -17,7 +17,8 @@ export const CAST_TRACKING_PROBLEM_COPY: Readonly<Record<CastTrackingProblem, st
   schema_not_enforced: "The server did not enforce the answer form that character tracking needs. On oMLX, install grammar support, or choose another tracking provider.",
   invalid_answer: "The model did not copy a short test text correctly. Choose another model or another tracking provider.",
   model_mismatch: "The server answered under another model name. Enter the name the server uses in the provider's settings.",
-  output_limit: "The model reached its output limit before its answer was complete. Raise the output limit in the provider's settings.",
+  output_limit: "The model reached its output limit before its answer was complete. Set the output limit in the provider's settings to 4,096 tokens or more, or choose another model.",
+  runaway_output: "The model kept writing until its output limit and gave no usable answer. Choose another model. If this one thinks before it answers, turn that off.",
   context_too_small: "The context window in the provider's settings leaves no room for the story. Raise it, or lower the output limit.",
   provider_refused: "The provider refused the request. Check its key and its model in the provider's settings.",
   provider_not_allowed: "This installation may not connect to the provider's address. Add the address to PROVIDER_NETWORK_ALLOWLIST and restart Nexus, or enter another one in the provider's settings.",

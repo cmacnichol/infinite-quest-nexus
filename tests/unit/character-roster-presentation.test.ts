@@ -39,6 +39,8 @@ describe("cast roster presentation", () => {
     expect(trackingSummary(status({ state: "catching_up", automaticJobs: jobs(0) })).details).toEqual([]);
     expect(trackingSummary(status({ state: "catching_up", unresolvedCount: 1 })).details).toContain("1 character match needs review.");
     expect(trackingSummary(status({ unresolvedCount: 2 })).details).toContain("2 character matches need review.");
+    expect(trackingSummary(status({ runawayModel: { model: "small-model", answers: 3 } }))).toEqual({ tone: "warning", headline: "Character tracking is up to date.",
+      details: ["small-model kept writing without a usable answer 3 times lately. This makes tracking slow. Choose another model for character tracking."] });
     const all = { proposed: 9, recorded: 4, held: 2, dropped: 3 }, none = { proposed: 0, recorded: 0, held: 0, dropped: 0 };
     expect(trackingSummary(status({ recentFacts: { fromTurn: 2, throughTurn: 8, all, clothing: { proposed: 3, recorded: 1, held: 0, dropped: 2 } } })).details).toEqual([
       "Facts found in turns 2–8: 9. Recorded: 4. Held for review: 2. Not used: 3.", "Changes of clothes found: 3. Recorded: 1."]);

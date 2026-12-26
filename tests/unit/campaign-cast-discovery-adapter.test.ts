@@ -229,8 +229,37 @@ describe("cast discovery runtime execution", () => {
   it("rejects incomplete provider output instead of accepting empty coverage", async () => {
     const f = await claim();
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => ({ ...result, outputLimited: true }));
-    await expect(createCastDiscoveryExtractor({ executor: { execute } }).extract(f.value)).rejects.toMatchObject({ diagnostic: "output_limit" });
+    const countRunaway = vi.fn(async () => undefined);
+    await expect(createCastDiscoveryExtractor({ executor: { execute }, countRunaway }).extract(f.value)).rejects.toMatchObject({ diagnostic: "output_limit" });
+    expect(countRunaway).not.toHaveBeenCalled();
   });
+  it("counts an answer in which the model kept writing until its limit, and logs no story text", async () => {
+    const f = await claim(), warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined), countRunaway = vi.fn(async () => { throw new Error("database unavailable"); });
+    const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => ({ ...result, content: '{"version":3,"characters":[{"name":"Mara","aliases: [],"', finishReason: "length",
+      outputLimited: true, usage: { inputTokens: 900, outputTokens: 2048, totalTokens: 2948 } }));
+    await expect(createCastDiscoveryExtractor({ executor: { execute }, countRunaway }).extract(f.value)).rejects.toMatchObject({ diagnostic: "runaway_output" });
+    expect(countRunaway).toHaveBeenCalledExactlyOnceWith(id, id, "frozen-model");
+    expect(warn).toHaveBeenCalledExactlyOnceWith({ event: "cast_discovery_runaway_answer", runaway: "silent", jobId: id, campaignId: id, turnNumber: 1, claimAttempt: 1,
+      model: "frozen-model", maxOutputTokens: 2048, outputTokens: 2048, characters: 56 });
+    warn.mockRestore();
+  });
+  it.each([["openai_compatible", 25_000, 4_096], ["openai_compatible", 2_048, 2_048], ["openrouter", 25_000, 25_000]] as const)(
+    "lets a model of %s with a limit of %i write %i tokens", async (providerType, maxOutputTokens, limit) => {
+      const f = fixture(), execution = { ...f.execution, providerType, maxOutputTokens, contextWindowTokens: 65_536, model: "frozen-model", textSelection: { kind: "model" as const, modelId: "frozen-model" } };
+      const ports = { ...f.ports, async discoverModels() { return [{ id: "frozen-model", contextWindowTokens: 65_536, maxOutputTokens,
+        responseFormatAdvertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: "2026-09-20T00:00:00.000Z" } }]; } };
+      const responseFormatCapabilities = createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: [{
+        version: 2, providerType, endpointIdentity: "endpoint", model: "frozen-model", routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery",
+        castEvidence: true as const, schemaHash: getProviderOutputSchemaV2("cast_discovery", "cast-discovery-v3").schemaHash, streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z",
+        expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: true }] });
+      const c = await claim(); c.value.execution = await prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports, responseFormatCapabilities });
+      const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
+      await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+      const sent = execute.mock.calls[0]![0].preparedRequest!;
+      expect(JSON.parse(sent.body)).toMatchObject({ max_tokens: limit });
+      // What the answer cannot use is room for the turn.
+      expect(sent.budgetAudit).toMatchObject({ inputLimit: 65_536 - limit, outputReserveTokens: limit });
+    });
   it("fails closed for snapshots without frozen admission", async () => {
     const f = await claim(); delete f.value.execution.admission;
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);

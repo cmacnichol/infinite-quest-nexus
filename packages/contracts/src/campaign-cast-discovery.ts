@@ -42,6 +42,14 @@ export const castDiscoveryFrozenIdentitySchema = z.object({
 }).strict().refine((value) => castDiscoveryPolicyPrompt[value.identityPolicy] === value.promptIdentifier, "Invalid discovery policy and prompt combination.");
 export const CAST_DISCOVERY_TIMEOUT_MS = 300000;
 export const CAST_DISCOVERY_MAX_TIMEOUT_MS = 3600000;
+/**
+ * The most that a compatible server's model may write for one tracking request. The longest answer seen for a real turn has 1,971
+ * tokens, and a longer one is asked for in halves. Without it a model that does not stop writes until the limit of its profile.
+ */
+export const CAST_DISCOVERY_MAX_OUTPUT_TOKENS = 4096;
+/** OpenAI and OpenRouter count a model's thinking as output, so their requests keep the limit of the profile. */
+export const castDiscoveryOutputLimit = (providerType: string): { maxOutputTokens?: number } =>
+  providerType === "openai_compatible" ? { maxOutputTokens: CAST_DISCOVERY_MAX_OUTPUT_TOKENS } : {};
 // Existing durable jobs retain their original frozen execution policy. A newer one freezes the provider profile's deadline.
 export function isCastDiscoveryTimeout(value: unknown): value is number {
   return value === 30000 || value === 120000
@@ -69,9 +77,11 @@ export const castDiscoveryStatusSchema = z.object({
   unresolvedCount: z.number().int().nonnegative(),
   /** Facts from the latest turns. Absent while no counted turn proposed one. */
   recentFacts: z.object({ fromTurn: z.number().int().positive(), throughTurn: z.number().int().positive(), all: factTotals, clothing: factTotals }).strict().optional(),
+  /** A model that tracks this campaign now and that lately kept writing until its limit without a usable answer. Absent: there is none. */
+  runawayModel: z.object({ model: z.string().min(1), answers: z.number().int().positive() }).strict().optional(),
   firstGap: z.object({ turnNumber: z.number().int().positive(), jobId: z.uuid().nullable(),
     status: z.enum(["missing", "queued", "running", "retry_wait", "failed", "cancelled"]),
-    diagnosticCode: z.enum(["admission_unavailable", "provider_timeout", "provider_failed", "invalid_output", "output_limit",
+    diagnosticCode: z.enum(["admission_unavailable", "provider_timeout", "provider_failed", "invalid_output", "output_limit", "runaway_output",
       "source_requires_manual_scan", "publication_failed"]).nullable() }).strict().nullable()
 }).strict();
 export type CastDiscoveryStatus = z.infer<typeof castDiscoveryStatusSchema>;

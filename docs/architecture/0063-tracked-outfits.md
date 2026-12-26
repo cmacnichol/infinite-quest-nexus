@@ -39,12 +39,13 @@ Nexus then writes the clothes behind the look.
 
 ## Consequences
 
-- **Rollback boundary.** An older version leaves tracking jobs with `outfit_v3` waiting. Finish or cancel them before a rollback. Recorded outfits are ordinary observations, and an older version reads them. There is no migration.
+- **Rollback boundary.** An older version leaves tracking jobs with `outfit_v3` waiting. Finish or cancel them before a rollback. Also clear failed turns whose reason is `runaway_output`: an older version does not know that reason and cannot show the tracking status. Recorded outfits are ordinary observations, and an older version reads them. There is no migration.
 - **Direct models need new evidence.** Tracking falls back to `sentence_v2` and then `strict`, and pictures to version 2 and then 1, for a model that has verified only older formats. The clothes from the record are then added to a look that has none.
 - An instruction for pictures that a user edited has no `"wears"`. It keeps the older format and the older behaviour, and it still gets the labels of the cast list.
 - A character from the world who appears for the first time has no outfit to start from. The first turn records only what it says.
 - Turns that tracking has already read are not read again. An existing campaign gets `wears now` only after its next recorded change, or after the player writes the clothing.
 - **A small model can repeat the entries of a list without end.** We saw it with two models of the Gemma 4 family, on a route without an enforced format, in a list of changes and in the list of people. The output limit of a picture prompt ends such an answer. When somebody is listed twice, the first entry counts.
+- **A small model can also stop writing text and still generate tokens.** On the route without an enforced format, 8 of 79 requests to the 26B model of that family gave no answer within five minutes, and none of 91 to the 31B model. Three of those answers are recorded in full: the model broke its own JSON early and then went on to 25,000 tokens, with fewer than 1,400 characters of text. Whether an enforced format prevents this is not measured yet. So a tracking request on a compatible server now has a limit of 4,096 tokens, and Nexus recognises both faults (`packages/story-engine/src/runaway-answer.ts`): most tokens gave no text, or the text ends in one passage at least three times. Such an answer is asked for again and not in halves, because its text is not too long. Three of them make the Characters page name the model. Nexus does not switch the model by itself: the turn is read anyway, and a short check would pass most of the time.
 - The rules know English only, like the other fact rules.
 - The check has no opinion about age. That stays with issue 477.
 

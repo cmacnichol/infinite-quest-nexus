@@ -113,6 +113,18 @@ A campaign can track characters with a different text profile than the one that 
 
 The choice applies to turns from then on. If the profile is later disabled, the select shows it as unavailable and new turns are not tracked until you enable it or choose another provider. The story is never sent to a different provider in its place, also not to the Auxiliary model. If you delete the profile, its campaigns change to **Story provider**.
 
+On an **OpenAI-compatible** profile, a tracking answer may have at most 4,096 tokens, or fewer when the profile's output limit is lower. The longest answer we have seen for a real turn has about 2,000. When a turn needs a longer answer, Nexus asks for it in halves. A model that thinks before it answers can use up the 4,096 tokens on its thoughts. Turn thinking off for it, or choose another model. OpenAI and OpenRouter profiles keep the output limit of the profile, because these services count thinking as output.
+
+### A model that does not stop writing
+
+Some models sometimes lose the thread. They repeat the same entry again and again, or they generate tokens that contain no text at all, until the output limit ends the answer. Your model server then shows a long request with thousands of tokens, and Nexus gets nothing it can use.
+
+Nexus recognises both cases and asks for the turn again: the story model when the Auxiliary model failed, and else the same model once more. After three such answers, none more than a week after the one before, the status at the top of the **Characters** page turns into a warning that names the model. Choose another model then. The warning goes away when the campaign uses another model, or after a week without such an answer.
+
+- A turn that failed for this reason says so under **First tracking gap** in the scan panel.
+- A picture prompt that failed for this reason names the model in the error of the picture.
+- The server log has `cast_discovery_runaway_answer` and `illustration_prompt_runaway_answer` with the model and the number of tokens, and no story text.
+
 The number of tracking requests at once is a Portable Setting: it is kept with the profile in a System Archive and restored by System Import.
 
 The advertised loaded-model context length is used when available, and the editor warns when a profile [allows more than its model holds](../../installation/provider-configuration.md#context-limits). A provider profile is user-owned and its key is encrypted before database persistence. The API never returns the stored key.

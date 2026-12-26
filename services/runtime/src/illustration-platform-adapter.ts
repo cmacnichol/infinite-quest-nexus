@@ -23,7 +23,9 @@ import {
   type PreparedAuthoringTextExecutor
 } from "./authoring-text-execution-preparation.js";
 import { fitsTextExecution, UnusableAnswerError } from "./auxiliary-text.js";
+import { logger } from "../../../packages/logger/src/index.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
+import { runawayAnswer } from "../../../packages/story-engine/src/runaway-answer.js";
 
 export type ImageProviderAdapterDependencies = Readonly<{
   loadImageExecution(
@@ -370,13 +372,25 @@ export function createIllustrationPromptRefinementAdapter(
           request.providerProfileId,
           true,
         );
-        if (request.textExecutionContract) assertIllustrationPromptEnvelope(result.content);
-        assertPromptNotCut(result);
+        const readPrompt = () => {
+          if (request.textExecutionContract) assertIllustrationPromptEnvelope(result.content);
+          assertPromptNotCut(result);
+          return dependencies.parseRefinedIllustration(result.content);
+        };
+        let refined: ReturnType<typeof readPrompt>;
+        try { refined = readPrompt(); } catch (error) {
+          // A finished prompt with nothing but silence behind it is used. Only an unusable answer says something about the model.
+          const runaway = runawayAnswer(result);
+          if (!runaway) throw error;
+          logger.warn({ event: "illustration_prompt_runaway_answer", runaway, providerProfileId: request.providerProfileId, model: request.model,
+            outputTokens: result.usage.outputTokens, characters: result.content.length });
+          throw new UnusableIllustrationPromptError(`${request.model} kept writing until its output limit and gave no usable picture prompt. Choose another model.`);
+        }
         return {
           providerRole: "text",
           providerProfileId: request.providerProfileId,
           model: request.model,
-          ...dependencies.parseRefinedIllustration(result.content),
+          ...refined,
           metadata: sanitizedProviderMetadata({
             responseId: result.responseId,
             finishReason: result.finishReason,

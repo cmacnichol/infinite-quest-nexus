@@ -9,7 +9,8 @@ export function castScanRecovery(discovery: CastDiscoveryStatus | null, boundary
     provider_timeout: "The text provider timed out.",
     provider_failed: "The text provider failed.",
     invalid_output: "The text provider returned an invalid response.",
-    output_limit: "The text provider reached its Maximum Output limit before finishing. Raise Maximum Output or choose another model, then try again.",
+    output_limit: "The text provider reached its output limit before finishing. Set Maximum Output to 4,096 tokens or more, or choose another model, then try again.",
+    runaway_output: "The model kept writing until its output limit and gave no usable answer. Choose another model for tracking, then try again.",
     source_requires_manual_scan: "This turn exceeds the automatic scan limit and requires manual review.",
     publication_failed: "The discovered characters could not be saved."
   };
