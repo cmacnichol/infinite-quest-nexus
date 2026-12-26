@@ -30,7 +30,7 @@ The first startup downloads the PostgreSQL/pgvector image, builds the applicatio
 
 Open `http://localhost:8080/health/ready`. A ready response confirms that PostgreSQL is reachable and the `vector` extension is installed. It does not test provider connectivity or generated-asset storage.
 
-Open the Nexus dashboard at `http://localhost:8080/nexus/`.
+Open the Nexus dashboard at `http://localhost:8080/nexus/`. Nexus has no login, so only this computer can open it. For other devices, see [Network access](../installation/network-access.md#open-nexus-to-other-devices).
 
 ## 3. Configure story text
 
