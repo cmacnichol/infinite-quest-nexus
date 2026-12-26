@@ -833,7 +833,7 @@ Apply migration `0176_text_route_response_cache` before you upgrade the API and 
 
 Tracked outfits need no migration and no setting. Replace every API and worker node together.
 
-- **Do not release it before the age rule** of [issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477).
+- **There is no age check for pictures yet.** Nexus does not block a picture request that combines nudity with somebody who may be under 18. Only the image provider can do that, and a self-hosted image server may have no filter. The check comes after release 1.0 ([issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477)).
 - **Prompts change with the update.** Campaigns that never edited the instruction **Illustration refinement** use the new default for the next picture. An edited instruction keeps the older answer format.
 - **Requests get longer.** A tracking request has about 1,500 more characters. A picture request has up to 2,400 characters of the same turn, instead of the last passage only.
 - **A picture prompt has 4,096 tokens on a compatible server,** instead of 8,192. When the model only repeats its list of people, Nexus uses the finished start of the answer, and with streaming it ends the request at once. The log has `illustration_prompt_start_used`.

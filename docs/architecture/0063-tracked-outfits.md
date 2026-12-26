@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on 25 December 2026. Not released yet. The age rule of [issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477) comes first.
+Accepted on 25 December 2026. Not released yet. The age rule of [issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477) comes after release 1.0.
 
 ## Context
 
