@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideFactV2, factSentences, namesActualPersonV2, statesValueV2, type CastStatus, type FactSubject } from "../../packages/domain/src/cast-fact-policy.js";
+import { decideFactV2, factSentences, namesActualPersonV2, sentenceNamingActualPerson, statesValueV2, type CastStatus, type FactSubject } from "../../packages/domain/src/cast-fact-policy.js";
 import { decideGarmentV3 } from "../../packages/domain/src/cast-garment-policy.js";
 import { applyOutfitChange, decideClothing, garmentWord, outfitItems } from "../../packages/domain/src/cast-outfit.js";
 import type { CastTrackedField } from "../../packages/contracts/src/campaign-cast.js";
@@ -205,6 +205,8 @@ describe("sentence_v2 fact rules", () => {
     const comparison = "Mara is wounded, as if the fall had not been enough.";
     expect(namesActualPersonV2(comparison, comparison, ["Mara"])).toBe(true);
     expect(namesActualPersonV2("If Mara comes, hide.", "If Mara comes, hide.", ["Mara"])).toBe(false);
+    expect(sentenceNamingActualPerson("The door opens before Mara steps inside. \"Mara is late,\" you say. Mara's chair is empty. Mara smiles.", ["Mara"])).toBe("Mara smiles.");
+    expect(sentenceNamingActualPerson("If Mara comes, hide. \"Mara is late,\" you say. Mara's chair is empty.", ["Mara"])).toBeNull();
     expect(statesValueV2(comparison, comparison, "wounded")).toBe(true);
     expect(statesValueV2("If Mara is wounded, we stop.", "If Mara is wounded, we stop.", "wounded")).toBe(false);
     expect(statesValueV2("Mara is not wounded.", "Mara is not wounded.", "wounded")).toBe(false);

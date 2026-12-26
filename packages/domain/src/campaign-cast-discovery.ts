@@ -2,7 +2,7 @@ import { castPersistedCandidateSchema } from "../../contracts/src/campaign-cast-
 import { castEffectiveAliases, castFieldSchema } from "../../contracts/src/campaign-cast.js";
 import { CAST_DISCOVERY_PROTOCOL, castFactPolicyOutputVersion, usesSentenceFacts, castDiscoveryOutputSchemaFor, type CastClothingChange, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastPersistedCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastFactPolicy, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CastCharacter, CastField, CastOrigin } from "../../contracts/src/campaign-cast.js";
-import { decideFactV2, namesActualPersonV2, quoteRanges, sentenceNamingPronoun, sentenceOfQuote, statesValueV2, type CastStatus, type FactSubject } from "./cast-fact-policy.js";
+import { decideFactV2, namesActualPersonV2, quoteRanges, sentenceNamingActualPerson, sentenceNamingPronoun, sentenceOfQuote, statesValueV2, type CastStatus, type FactSubject } from "./cast-fact-policy.js";
 import { decideClothing } from "./cast-outfit.js";
 import { estimateTokens, sha256, stableStringify } from "./text.js";
 import { projectCastFictionText } from "./character-fiction-authority.js";
@@ -445,7 +445,9 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
   const asFactSubject = (person: CastCharacter): FactSubject => ({ characterId: person.id, pronouns: castFactPronouns(person.profile["identity.pronouns"]), names: factNames(person) });
   /**
    * outfit_v3: models often quote only "your oilskin" or "She takes off her coat" for a person. The sentence around such a quote, or the
-   * one that names who "she" is, is then added as evidence. The same helps when the quoted sentence names the person only in a condition.
+   * one that names who "she" is, is then added as evidence. The same helps when the quoted sentence names the person only in a condition
+   * ("before Iven steps inside"): then any sentence of the turn that plainly names this known person will do, because each fact and garment
+   * is still judged by its own quote. A quote that says only "she" gets no such help, because it does not show whom the model means.
    * Every identity rule below still has to accept it.
    */
   const withStatedIdentity = (written: CastPersistedCandidate, clothing: CastClothingChange | null): CastPersistedCandidate => {
@@ -466,6 +468,14 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       const around = sentenceOfQuote(paragraph, quote), sentence = isYou || around && names.some((name) => contains(around, name)) ? around : sentenceNamingPronoun(paragraph, quote, asFactSubject(person), others);
       return sentence && sentence.length <= 1000 && (!isYou || secondPersonNarration(paragraph, sentence)) ? [{ paragraphId, quote: sentence }] : [];
     });
+    const isNamed = (evidence: { quote: string }) => names.some((name) => contains(evidence.quote, name));
+    const isActual = (evidence: { paragraphId: string; quote: string }) => isNamed(evidence) && namesActualPersonV2(paragraphs.get(evidence.paragraphId)!, evidence.quote, names);
+    if (!isYou && stated.some(isNamed) && ![...found, ...stated].some(isActual)) {
+      for (const [paragraphId, paragraph] of paragraphs) {
+        const quote = sentenceNamingActualPerson(paragraph, names);
+        if (quote && quote.length <= 1000) { found.unshift({ paragraphId, quote }); break; }
+      }
+    }
     const identityEvidence = [...new Map([...found, ...stated].map((evidence) => [stableStringify(evidence), evidence])).values()].slice(0, 8);
     return found.length ? { ...candidate, identityEvidence } : candidate;
   };

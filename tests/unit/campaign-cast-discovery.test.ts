@@ -861,6 +861,13 @@ describe("outfit_v3", () => {
       const narration = `${condition}\n\n${sentence}`;
       expect(validate(narration, [person(iven, narration, { tookOff: ["grey cloak"], quote: sentence }, evidence)], worn).accepted[0]).toMatchObject({ existingCharacterId: iven.id, observations: [{ value: "shirt" }] });
     }
+    // The clothes sentence may say only "he", also in another paragraph than the name.
+    const before = "The door opens before Iven steps inside.", off = "He takes off his grey cloak.", named = "\"All is well,\" Iven says.";
+    const entry = (narration: string, quote: string) => validate(narration, [person(iven, narration, { tookOff: ["grey cloak"], quote: off }, { identityEvidence: [{ paragraphId: "p1", quote }] })], worn).accepted;
+    expect(entry(`${before}\n\n${named} ${off}`, before)[0]).toMatchObject({ existingCharacterId: iven.id, observations: [{ value: "shirt" }] });
+    // Speech does not show that somebody is there, and "he" alone does not show whom the model means.
+    expect(entry(`${before}\n\n"Iven is late," you say. ${off}`, before)).toEqual([]);
+    expect(validate(`${named}\n\n${off}`, [person(iven, off, { tookOff: ["grey cloak"], quote: off }, { identityEvidence: [{ paragraphId: "p2", quote: off }] })], worn).accepted).toEqual([]);
     // Without such a sentence nobody is there.
     const planned = `${condition}\n\nIf Iven comes, he takes off his grey cloak.`;
     expect(validate(planned, [person(iven, planned, { tookOff: ["grey cloak"], quote: "If Iven comes, he takes off his grey cloak." }, evidence)], worn).accepted).toEqual([]);

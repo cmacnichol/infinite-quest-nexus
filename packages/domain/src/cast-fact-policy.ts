@@ -462,6 +462,17 @@ export function namesActualPersonV2(paragraph: string, quote: string, names: rea
   });
 }
 
+/** The first sentence in which the narration itself names somebody who is there: not in speech, in a condition or only as "Iven's coat". */
+export function sentenceNamingActualPerson(paragraph: string, names: readonly string[]): string | null {
+  const located = locate(paragraph, { characterId: "", names, pronouns: null }, []);
+  for (const mention of located.mentions) {
+    if (mention.kind !== "subject" || mention.possessive) continue;
+    const sentence = located.sentences.find((item) => item.start <= mention.start && item.end >= mention.end)?.text.trim();
+    if (sentence && namesActualPersonV2(paragraph, sentence, names)) return sentence;
+  }
+  return null;
+}
+
 /** A person may attach a value to somebody only when the narration itself states it, whoever it is about. */
 export function statesValueV2(paragraph: string, quote: string, value: string): boolean {
   const ranges = quoteRanges(paragraph, quote), located = locate(paragraph, { characterId: "", names: [], pronouns: null }, []);
