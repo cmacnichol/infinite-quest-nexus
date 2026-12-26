@@ -28,6 +28,12 @@ function comesOff(sentence: string, garment: string): boolean {
   return Boolean(word) && new RegExp(`(?<!\\p{L})(?:lift|tak|took|pull|pluck|slid|slip|tug|sweep|swept|snatch)\\p{L}*\\s+${beforeGarment}${word}\\s+(?:up\\s+|away\\s+)?from\\s+(?:his|her|their|your)\\s+(?:own\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|foot|brow)(?!\\p{L})|(?<!\\p{L})(?:${offVerbs}\\s+${beforeGarment}${word}(?!\\p{L})(?!\\s+on\\s*(?:[.,;!]|$))|(?:takes?|took|taking|pulls?|pulled|pulling|kicks?|kicked|tugs?|tugged|strips?|stripped|shrugs?|shrugged|shrugging|slides?|slid|sliding|slips?|slipped|slipping|lifts?|lifted|lifting|peels?|peeled|peeling)\\s+${beforeGarment}${word}\\s+off(?!\\p{L})(?!\\s+(?:the|an?)\\s+(?!shoulder|head)))`, "iu").test(sentence);
 }
 
+/** "Plops the hat onto your head": who does it does not have the hat any more. "Adjusts the hat" and "plops a hat" do not say that. */
+function handsOver(sentence: string, garment: string): boolean {
+  const word = garment.replace(/[^\p{L}\p{N}-]/gu, "");
+  return Boolean(word) && new RegExp(`(?<!\\p{L})(?:put|plac|set|plop|plunk|lay|laid|drap|wrap|lower|drop|press|settl|perch|plant|clap|cram|jam|slip|slid|hang|hung)\\p{L}*\\s+(?:the|his|her|their|your)\\s+(?:[\\p{L}-]+\\s+){0,3}${word}\\s+(?:\\p{L}+\\s+){0,2}(?:on|onto|upon|over|around|about)\\s+(?:your|his|her|their|\\p{Lu}[\\p{L}'’-]*)\\s+(?:own\\s+)?(?:[\\p{L}-]+\\s+)?(?:head|hair|neck|shoulders?|hands?|feet|brow)(?!\\p{L})`, "iu").test(sentence);
+}
+
 /** Clothes that replace the others, when the answer leaves the others out. */
 const wholeOutfit = /^(?:gown|dress|robe|suit|uniform|overalls|costume|jumpsuit|kimono|pyjamas|pajamas|nightgown|habit)s?$/iu;
 
@@ -70,7 +76,8 @@ export function sceneOutfits(members: readonly IllustrationCastMember[], texts: 
     };
     /** Whether the story leaves this garment on (true) or off (false), or says nothing about it on this person. */
     const before = recorded?.text ?? null, all = outfitItems(before ?? answers.get(id)!);
-    const isOff = (sentence: (typeof sentences)[number], item: string) => comesOff(sentence.quote, garmentWord(item)) && shows(sentence, item, false);
+    const isOff = (sentence: (typeof sentences)[number], item: string) => comesOff(sentence.quote, garmentWord(item)) && shows(sentence, item, false)
+      || handsOver(sentence.quote, garmentWord(item)) && shows(sentence, item, false) && !shows(sentence, item, true);
     const inStory = (item: string) => {
       const whole = all.find((own) => garmentWord(own) === garmentWord(item)) ?? item;
       return item ? sentences.reduce<boolean | null>((last, sentence) => {
@@ -87,7 +94,7 @@ export function sceneOutfits(members: readonly IllustrationCastMember[], texts: 
     const own = outfitItems(wears).map(withName);
     const puts = own.filter((item) => inStory(garmentWord(item)) || !inRecord(item) && nobodyElse(item));
     // A garment that the answer gives to somebody else has to be in the sentence as it stands there.
-    for (const item of everything) if (!isVagueGarment(item) && !puts.some((other) => outfitHolds(other, item) || outfitHolds(item, other)) && inStory(item)) puts.push(item);
+    for (const item of everything) if (!isVagueGarment(item) && !puts.some((other) => garmentWord(other) === garmentWord(item) || outfitHolds(other, item) || outfitHolds(item, other)) && inStory(item)) puts.push(item);
     const allNew = sentences.some((sentence) => [...sentence.quote.matchAll(completeChange)].some((match) => shows(sentence, match[1]!, true)));
     // After a complete change the old clothes count only when the story shows them again.
     const outfit = allNew && puts.length ? null : before, added = puts.filter((item) => outfit === null || !inRecord(item));

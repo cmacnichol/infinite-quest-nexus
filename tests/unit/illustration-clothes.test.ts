@@ -118,6 +118,11 @@ describe("clothes in a picture", () => {
   it("moves a hat from one head to another", () => {
     expect(outfits([marian(), jon("wears now: a straw hat, a black waistcoat")], { earlier: "Jon lifts the straw hat from his own head and plops it firmly onto yours." }, { C1: "a straw hat, a long grey cloak", C2: "a straw hat, a black waistcoat" }))
       .toEqual({ C1: "a straw hat, a long grey cloak", C2: "black waistcoat" });
+    const hatted = jon("wears now: a wide straw hat, a black waistcoat"), still = "The straw hat still sits on Jon's head. ", worn = { C1: "a yellowed straw hat, a long grey cloak" };
+    // Two words for one hat are no second hat, and the right answer stays as it is.
+    for (const [C2, left] of [["a black waistcoat", "a black waistcoat"], ["a wide straw hat, a black waistcoat", "black waistcoat"]] as const) expect(outfits([marian(), hatted], { earlier: `${still}He grins and plops the yellowed hat firmly onto your head.` }, { ...worn, C2 }), C2).toEqual({ C1: "a yellowed straw hat, a long grey cloak", C2: left });
+    // Jon keeps his own hat when he only straightens yours, or finds another one for you.
+    for (const earlier of ["Jon straightens the hat on your head.", "Jon plops a hat onto your head."]) expect(outfits([marian(), hatted], { earlier: still + earlier }, { ...worn, C2: "a wide straw hat, a black waistcoat" }).C2, earlier).toBe("a wide straw hat, a black waistcoat");
   });
 
   it("ignores people who are not in the cast list", () => {
