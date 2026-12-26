@@ -10,6 +10,7 @@ export * from "./character-authoring.js";
 export * from "./authoring-jobs.js";
 export * from "./source-authoring.js";
 export * from "./illustrations.js";
+export * from "./illustration-answer.js";
 export * from "./illustration-cast.js";
 export * from "./illustration-clothes.js";
 export * from "./illustration-reference-photos.js";

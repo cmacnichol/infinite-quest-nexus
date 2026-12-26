@@ -342,6 +342,49 @@ describe("illustration provider adapters", () => {
     if (prompt) await expect(answer).resolves.toMatchObject({ prompt }); else await expect(answer).rejects.toThrow(expect.objectContaining({ constructor: UnusableIllustrationPromptError, message: expect.stringContaining(message) }));
   });
 
+  describe("an answer that repeats its list of people", () => {
+    const person = (id: string, wears = "a red coat") => JSON.stringify({ id, look: `person ${id}`, wears });
+    const opening = '{"image_prompt": "Two people. [C1] greets \\"the captain\\", [C2].", "characters": [';
+    const endless = `${opening}${[person("C1"), person("C2"), ...Array.from({ length: 40 }, () => person("C2"))].join(", ")}, {"id": "C2", "lo`;
+    const start = { prompt: 'Two people. [C1] greets "the captain", [C2].', characters: [{ id: "C1", look: "person C1", wears: "a red coat" }, { id: "C2", look: "person C2", wears: "a red coat" }] };
+    const refine = (execution: Record<string, unknown>) => createIllustrationPromptRefinementAdapter({} as DatabasePool, {
+      loadTextExecution: (async () => ({ contextWindowTokens: 32_768, maxOutputTokens: 25_000, configuration: {}, ...execution })) as never,
+      recordProviderHealth: vi.fn(async () => undefined) as never, buildRefinementInput: (fictionText) => fictionText, parseRefinedIllustration
+    }).refinePrompt({ ownerUserId, campaignId, turnId: null, segmentId, providerProfileId, model: "text-model", systemPrompt: "Refine fiction only.", fictionText: "Moonlight.", storyContext: "" });
+    const cut = (content: string) => ({ content, responseId: "r", finishReason: "length", outputLimited: true, usage: { outputTokens: 4096 }, reportedCost: null });
+
+    it("is used up to the first repeat when the output limit ended it", async () => {
+      await expect(refine({ providerType: "openrouter", execute: async () => cut(endless) })).resolves.toMatchObject(start);
+      // The list ended in the middle of the second person.
+      await expect(refine({ providerType: "openrouter", execute: async () => cut(`${opening}${person("C1")}, {"id": "C2", "look": "pers`) })).resolves.toMatchObject({ prompt: start.prompt, characters: start.characters.slice(0, 1) });
+    });
+
+    it("is refused when its start breaks the fiction boundary or has no finished prompt", async () => {
+      await expect(refine({ execute: async () => cut(endless.replace("Two people.", "A d20 roll of 19.")) })).rejects.toThrow("text-model kept writing");
+      await expect(refine({ execute: async () => cut(`{"characters": [${Array.from({ length: 40 }, () => person("C2")).join(", ")}`) })).rejects.toThrow("text-model kept writing");
+    });
+
+    it.each([true, false])("stops a compatible server early only when it streams (%s), and limits its output to 4,096 tokens", async (streaming) => {
+      let read = 0;
+      const execute = vi.fn(async (request: { maxOutputTokens: number; onChunk?: (delta: string, accumulated: string) => void }) => {
+        for (const delta of request.onChunk ? endless.match(/.{1,7}/gsu)! : []) { read += delta.length; try { request.onChunk!(delta, endless.slice(0, read)); } catch (cause) { throw new Error("Recording provider output failed.", { cause }); } }
+        return cut(endless);
+      });
+      await expect(refine({ providerType: "openai_compatible", configuration: { streaming }, execute })).resolves.toMatchObject(start);
+      expect(execute.mock.calls[0]![0].maxOutputTokens).toBe(4096);
+      // Two people and three repeats, and not the other 37.
+      if (streaming) expect(read).toBeGreaterThan(opening.length); else expect(read).toBe(0);
+      expect(read).toBeLessThan(endless.length / 4);
+    });
+
+    it("keeps an error of the server, and a list that names somebody twice but ends", async () => {
+      await expect(refine({ providerType: "openai_compatible", configuration: { streaming: true }, execute: async () => { throw new Error("connection lost"); } })).rejects.toThrow("connection lost");
+      const twice = `${opening}${[person("C1"), person("C1"), person("C2")].join(", ")}]}`;
+      const execute = async (request: { onChunk: (delta: string, accumulated: string) => void }) => { request.onChunk(twice, twice); return { ...cut(twice), finishReason: "stop", outputLimited: false }; };
+      await expect(refine({ providerType: "openai_compatible", configuration: { streaming: true }, execute })).resolves.toMatchObject({ characters: [{ id: "C1" }, { id: "C1" }, { id: "C2" }] });
+    });
+  });
+
   it.each(["preset", "model", "openai"] as const)("dispatches the full frozen %s illustration contract with a typed one-field envelope and preserves local fiction validation", async (routeKind) => {
     const provider = {
       id: providerProfileId, name: "Illustration text", providerRole: "text" as const,

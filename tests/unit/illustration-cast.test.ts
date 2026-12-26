@@ -198,6 +198,17 @@ describe("a scene written with cast ids", () => {
       .toBe(`A tall lean woman in her thirties, black braid, scarred eyebrow, grey cloak, lifts a lantern on a boat.\n\nAlso in the scene: ${looks.tomas}.`);
   });
 
+  it.each([
+    ["Medium shot, one person. [C1] waits by the window.", false], ["Medium shot, 1 person. [C1] waits by the window.", false],
+    ["Medium shot, one person. Mara Venn waits by the window.", false],
+    ["Medium shot, two people. [C1] waits by the window.", true], ["Medium shot. [C1] waits by the window.", true]
+  ])("adds nobody beyond the number of people that the prompt states: %s", (prompt, added) => {
+    const { scene, cast: resolved } = resolveIllustrationScene(cast, { prompt, characters: [{ id: "C1", look: looks.mara }, { id: "C2", look: looks.tomas }] });
+    expect(scene.includes("Also in the scene")).toBe(added);
+    // Reference photos follow this list, so somebody who is not in the picture may not stay on it.
+    expect(resolved.visible!.map((entry) => entry.id)).toEqual(added ? ["C1", "C2"] : ["C1"]);
+  });
+
   it("keeps a possessive readable", () => {
     expect(resolveIllustrationScene(cast, { prompt: "Close-up of [C1]'s hand.", characters: [{ id: "C1", look: looks.mara }] }).scene)
       .toBe(`Close-up of a woman (${looks.mara})'s hand.`);

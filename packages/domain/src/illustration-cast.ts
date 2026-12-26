@@ -215,6 +215,13 @@ export type IllustrationSceneAnswer = Readonly<{
 const bareId = (id: string) => id.replace(/[[\]\s]/gu, "").toUpperCase();
 const WEARING = ", wearing ";
 const CAST_ID = /\[\s*(c\d+)\s*\]/giu;
+/** The instruction asks for the number of visible people at the start: "Medium shot, two people." */
+const PEOPLE_COUNT = /(?<![\p{L}\p{N}])(one|two|three|four|five|six|seven|eight|[1-8])\s+(?:visible\s+)?(?:people|persons?|figures?)(?![\p{L}])/iu;
+const COUNTS = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
+function statedPeople(scene: string): number | null {
+  const count = PEOPLE_COUNT.exec(scene.slice(0, 160))?.[1]?.toLowerCase();
+  return count === undefined ? null : Number(count) || COUNTS.indexOf(count) + 1;
+}
 /** "[C1, C2]", "(C1)" and "[C1 and C2]". */
 const GROUPED_IDS = /[[(]\s*(c\d+(?:(?:\s*[,;/&]\s*|\s+)(?:and\s+)?c\d+)*)\s*[\])]/giu;
 const BARE_ID = /(?<![\p{L}\p{N}_[])C\d+(?![\p{L}\p{N}_\]])/gu;
@@ -301,14 +308,20 @@ export function resolveIllustrationScene(cast: IllustrationCast, answer: Illustr
     return startsSentence(text, offset) ? capitalized(words) : words;
   });
 
-  const unplaced = [...visible].filter(([id, look]) => !used.has(id) && look);
-  const remaining: IllustrationCastMember[] = [];
+  const unplaced = [...visible].filter(([id, look]) => !used.has(id) && look), stated = statedPeople(answer.prompt);
+  let remaining: IllustrationCastMember[] = [], placed = used.size;
   for (const [id, look] of unplaced) {
     const member = members.get(id)!;
     const name = findName(member, scene);
     if (!name) { remaining.push(member); continue; }
+    placed++;
     const following = scene.slice(name.index + name[0].length), words = asPerson(look, nounOf(member), following);
     scene = `${scene.slice(0, name.index)}${startsSentence(scene, name.index) ? capitalized(words) : words}${following}`;
+  }
+  // "Two people", and both have their place: whoever else is on the list has left the scene, or is not in view.
+  if (stated !== null && placed >= stated) {
+    for (const member of remaining) visible.delete(member.id);
+    remaining = [];
   }
   if (remaining.length) scene = `${scene.trim()}\n\nAlso in the scene: ${remaining.map((member) => asPerson(visible.get(member.id)!, nounOf(member))).join("; ")}.`;
 

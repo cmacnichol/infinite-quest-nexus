@@ -9,17 +9,17 @@ import { STATUS_AFTER_DEATH_REASON, STATUS_CLAIM_REASON } from "../../contracts/
 export type CastStatus = typeof CAST_STATUS_VALUES[number];
 export type FactSubject = { characterId: string; names: readonly string[]; pronouns: "she" | "he" | "they" | null };
 export type FactDecision = { kind: "publish" } | { kind: "review"; reason: string } | { kind: "drop"; reason: string };
-type Span = { start: number; end: number };
+export type Span = { start: number; end: number };
 export type FactSentence = Span & { text: string; speech: Span[] };
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+export const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 /** Same length as the input, so every offset stays valid. */
-const plain = (text: string) => text.replace(/[’‘ʼ]/gu, "'");
-const word = (text: string) => `(?<![\\p{L}\\p{N}])${text}(?![\\p{L}\\p{N}])`;
-const MASK = "\u0001";
+export const plain = (text: string) => text.replace(/[’‘ʼ]/gu, "'");
+export const word = (text: string) => `(?<![\\p{L}\\p{N}])${text}(?![\\p{L}\\p{N}])`;
+export const MASK = "\u0001";
 
 /** Quoted speech. A dash that opens a line makes the whole line speech, because nothing marks where it ends. */
-function speechSpans(paragraph: string): Span[] {
+export function speechSpans(paragraph: string): Span[] {
   const spans: Span[] = [];
   const closers: Record<string, RegExp> = { "“": /”/gu, "\"": /"/gu, "«": /»/gu, "„": /[“”]/gu, "‘": /’(?![\p{L}\p{N}])/gu, "'": /'(?![\p{L}\p{N}])/gu };
   let index = 0;
@@ -71,7 +71,7 @@ export function factSentences(paragraph: string): FactSentence[] {
   return sentences;
 }
 
-type Mention = Span & { kind: "subject" | "other" | "unnamed" | "group" | "pronoun" | "you"; form?: "she" | "he" | "they"; possessive: boolean; name?: string; characterId?: string };
+export type Mention = Span & { kind: "subject" | "other" | "unnamed" | "group" | "pronoun" | "you"; form?: "she" | "he" | "they"; possessive: boolean; name?: string; characterId?: string };
 const PEOPLE = "guard|woman|man|girl|boy|child|stranger|sailor|soldier|knight|priest|priestess|merchant|innkeeper|prisoner|servant|maid|captain|king|queen|prince|princess|lord|lady|thief|bandit|witch|wizard|mage|healer|surgeon|doctor|nurse|smith|farmer|hunter|driver|rider|messenger|courier|clerk|witness|widow|brother|sister|mother|father|son|daughter|uncle|aunt|cousin|friend|wife|husband|lover|companion|assassin|monk|nun|bard|beggar|cook|baker|ferryman|fisherman|scout|archer|sergeant|lieutenant|commander|general|apprentice|master|mistress|elder|youth|figure|person|creature|horse|mare|dog|hound|wolf|bear|cat|hawk|corpse|ship";
 const GROUPS = "guards|women|men|girls|boys|children|strangers|sailors|soldiers|knights|priests|merchants|prisoners|servants|bandits|thieves|riders|refugees|villagers|travell?ers|pilgrims|twins|brothers|sisters|friends|companions|hunters|scouts|archers|wolves|horses|dogs|others|people|crowd|crew|company|family|pair|everyone|everybody";
 const unnamedPerson = new RegExp(word(`(?:(?:the|a|an|another|one|some|that|this|his|her|their|your|my|our)\\s+(?:[\\p{L}-]+\\s+){0,2}(?:${PEOPLE})|someone|somebody|anyone|anybody)`), "giu");
@@ -79,7 +79,7 @@ const groupOfPeople = new RegExp(word(`(?:${GROUPS})`), "giu");
 /** Capitalized words that are not names. A name after a preposition is a place, not a person. */
 const notAName = /^(?:the|a|an|this|that|these|those|his|her|their|your|my|our|its|she|he|they|you|it|we|i|and|but|or|so|yet|then|now|when|while|as|if|unless|whether|after|before|since|until|once|because|though|although|even|only|just|still|there|here|where|what|who|why|how|which|whose|nobody|no|not|none|nothing|everything|something|everyone|everybody|someone|somebody|all|both|each|every|one|two|three|four|five|by|at|in|on|under|over|near|from|to|with|without|for|of|into|through|across|behind|beside|inside|outside|above|below|beyond|along|around|toward|towards|meanwhile|later|soon|finally|again|outside|rain|snow|dawn|dusk|night|morning|evening|listen|go|yes|according|perhaps|maybe|suddenly|monday|tuesday|wednesday|thursday|friday|saturday|sunday|salt|blood|\p{L}+ly|\p{L}+ing)$/iu;
 
-function mentionsIn(paragraph: string, masked: string, subject: FactSubject, others: readonly FactSubject[]): Mention[] {
+export function mentionsIn(paragraph: string, masked: string, subject: FactSubject, others: readonly FactSubject[]): Mention[] {
   const taken: Mention[] = [];
   const free = (span: Span) => !taken.some((item) => item.start < span.end && item.end > span.start);
   const possessive = (end: number, text: string) => /^'s(?![\p{L}])/u.test(masked.slice(end)) || /s$/u.test(text) && /^'(?![\p{L}])/u.test(masked.slice(end));
@@ -108,17 +108,17 @@ function mentionsIn(paragraph: string, masked: string, subject: FactSubject, oth
   return taken.sort((a, b) => a.start - b.start);
 }
 
-type Governor = "condition" | "comparison" | "mental" | "report";
-type Clause = Span & { text: string; opener: string; punctuated: boolean; governor: Governor | null };
-const REPORT = "says?|said|claims?|claimed|tells?|told|reports?|reported|swears?|swore|insists?|insisted|alleges?|alleged|announces?|announced|writes?|wrote|hears?|heard|mutters?|muttered|whispers?|whispered";
-const MENTAL = "dream(?:s|ed|t)?|imagine[sd]?|remember(?:s|ed)?|recall(?:s|ed)?|believe[sd]?|thinks?|thought|suppose[sd]?|fear(?:s|ed)?|hope[sd]?|wish(?:es|ed)?|suspect(?:s|ed)?|doubt(?:s|ed)?|pretend(?:s|ed)?|feign(?:s|ed)?|expect(?:s|ed)?|wonder(?:s|ed)?|assume[sd]?|guess(?:es|ed)?|seem(?:s|ed)?|appear(?:s|ed)?|supposedly|allegedly|apparently|seemingly";
+export type Governor = "condition" | "comparison" | "mental" | "report";
+export type Clause = Span & { text: string; opener: string; punctuated: boolean; governor: Governor | null };
+export const REPORT = "says?|said|claims?|claimed|tells?|told|reports?|reported|swears?|swore|insists?|insisted|alleges?|alleged|announces?|announced|writes?|wrote|hears?|heard|mutters?|muttered|whispers?|whispered";
+export const MENTAL = "dream(?:s|ed|t)?|imagine[sd]?|remember(?:s|ed)?|recall(?:s|ed)?|believe[sd]?|thinks?|thought|suppose[sd]?|fear(?:s|ed)?|hope[sd]?|wish(?:es|ed)?|suspect(?:s|ed)?|doubt(?:s|ed)?|pretend(?:s|ed)?|feign(?:s|ed)?|expect(?:s|ed)?|wonder(?:s|ed)?|assume[sd]?|guess(?:es|ed)?|seem(?:s|ed)?|appear(?:s|ed)?|supposedly|allegedly|apparently|seemingly";
 const splitter = new RegExp(`[,;:—–()]|\\s-\\s|${word("(?:as if|as though|even if|only if|and|but|or|yet|while|when|whenever|because|though|although|until|till|before|after|since|as|so|that|which|who|whose|whom|where|if|unless|whether|than|like)")}|(?<=${word(`(?:${REPORT}|${MENTAL})`)})\\s+(?!to(?![\\p{L}]))`, "giu");
-const hearsay = /\b(?:according to|rumou?r has it|it is said|word is|they say|or so)\b/iu;
+export const hearsay = /\b(?:according to|rumou?r has it|it is said|word is|they say|or so)\b/iu;
 
 /** "If Mara is late, …", "Had Tom been faster, …", "You are dead if you stay", "To the council, Mara was dead". */
 const conditionalSentence = /^\s*(?:and\s+|but\s+)?(?:(?:if|unless|only if|when|whenever|every time|until|before|had|were|should)(?![\p{L}])|(?:to|for)\s[^,.]*,)|(?<!\bas|\beven)\s(?:if|unless)\s/iu;
 
-function clausesOf(sentence: FactSentence, masked: string, mentions: readonly Mention[]): Clause[] {
+export function clausesOf(sentence: FactSentence, masked: string, mentions: readonly Mention[]): Clause[] {
   const text = masked.slice(sentence.start, sentence.end), clauses: Clause[] = [];
   const hasSpeech = text.includes(MASK);
   let start = 0, opener = "", punctuated = true;
@@ -179,7 +179,7 @@ function framedBefore(sentences: readonly FactSentence[], masked: string, index:
 }
 
 const ADV = "(?:(?!(?:hardly|barely|scarcely|nearly|supposedly|allegedly|apparently|seemingly|possibly|probably|reportedly|presumably|likely|only)\\b)[\\p{L}]+ly|now|still|already|also|again|then|just|too|so|very|quite|soon|both|all|at last|at once)";
-const ADVS = `(?:${ADV}\\s+)*`;
+export const ADVS = `(?:${ADV}\\s+)*`;
 const COPULA = "(?:is|was|are|were|am|'s|'re|lies|lay|lie|sits|sat|sit|stands|stood|stand|remains|remained|remain|feels|felt|feel|grows|grew|grow|becomes|became|become|falls|fell|fall|gets|got|get|turns|turned|turn)";
 const DETERMINER = "(?:a|an|the|his|her|their|your|its|some)";
 const ARTICLE = `(?:${DETERMINER}\\s+)?`;
@@ -270,7 +270,7 @@ const leftTheGroup = new RegExp(`^\\s*${ADVS}(?:(?:has|had)\\s+)?(?:left|leaves|
 const LEAD = `(?:(?:and|but|so|then|now|still|yet|soon|later|finally|again|outside|inside|meanwhile|there|at last|${ADV})\\s+|(?:by|at|in|after|before|on|until|during)\\s+(?:the\\s+|a\\s+|that\\s+)?[\\p{L}]+\\s+)*`;
 
 /** Speech, conjunctions and short openings may stand before the subject. Anything else makes it part of another phrase. */
-const leadPattern = new RegExp(`^[\\s${MASK}]*${LEAD}$`, "iu");
+export const leadPattern = new RegExp(`^[\\s${MASK}]*${LEAD}$`, "iu");
 
 type Located = { paragraph: string; masked: string; sentences: FactSentence[]; mentions: Mention[]; clauses: Clause[][] };
 function locate(paragraph: string, subject: FactSubject, others: readonly FactSubject[], keepSpeech = false): Located {
@@ -333,7 +333,7 @@ function readSubject(located: Located, sentenceIndex: number, clauseIndex: numbe
 }
 
 const drop = (reason: string): FactDecision => ({ kind: "drop", reason });
-function quoteRanges(paragraph: string, quote: string): Span[] {
+export function quoteRanges(paragraph: string, quote: string): Span[] {
   const ranges: Span[] = [];
   if (!quote) return ranges;
   for (let start = paragraph.indexOf(quote); start >= 0; start = paragraph.indexOf(quote, start + 1)) ranges.push({ start, end: start + quote.length });
@@ -473,134 +473,6 @@ export function statesValueV2(paragraph: string, quote: string, value: string): 
     const clause = located.clauses[index]!.find((item) => item.start <= at.start && item.end > at.start);
     return !!clause && !clause.governor && !/\b(?:not|never|no longer|without|neither|nor|cannot)\b|n't\b/iu.test(clause.text);
   });
-}
-
-/** Verbs that only move a garment around. Someone who mends a shirt does not wear it. */
-const handles = /\b(?:picks?|picked|holds?|held|carr(?:y|ies|ied)|folds?|folded|hands?|handed|gives?|gave|offers?|offered|brings?|brought|fetch(?:es|ed)?|buys?|bought|sells?|sold|mends?|mended|sews?|sewed|wash(?:es|ed)?|dries|dried|looks?|looked|sees?|saw|finds?|found|admires?|admired|touch(?:es|ed)?|lays?|laid|packs?|packed|unpacks?|unpacked|hangs?|hung|drops?|dropped|lends?|lent|borrows?|borrowed|steals?|stole|shows?|showed|choos(?:es|e)|chose|takes?|took|leaves?|left|reach(?:es|ed)?|grabs?|grabbed|searches|searched)\b/iu;
-const dresses = /\b(?:wear(?:s|ing)?|wore|dress(?:es|ed)?|clad|dons?|donned|(?:puts?|pulls?|pulled|slips?|slipped|shrugs?|shrugged|throws?|threw|tugs?|tugged|has|had|with) (?:\S+ ){0,2}on|(?:into|in))\b/iu;
-/** "You take the coat from its hook and put it on." */
-const putsItOn = /\b(?:(?:puts?|pulls?|pulled|slips?|slipped|shrugs?|shrugged|throws?|threw|tugs?|tugged) (?:it|them) (?:back )?on|(?:puts?|pulls?|pulled|slips?|slipped|shrugs?|shrugged|throws?|threw) on|(?:shrugs?|shrugged|slips?|slipped|gets?|got|climbs?|climbed) into (?:it|them)|(?:wears?|wore|dons?|donned|buttons?|buttoned|zips?|zipped|laces?|laced|ties?|tied) (?:it|them))\b/iu;
-/** Somebody who rolls up the sleeves puts nothing on. */
-const garmentPart = /^(?:(?!with\s|of\s)[\p{L}-]+\s+){0,3}(?:sleeves?|collars?|cuffs?|hems?|buttons?|buckles?|laces|pockets?|lapels?)$/iu;
-/** "Around Tom's shoulders" is on Tom. "On Tom's chair" and "over Tom's arm" are not. */
-const onBody = /^(?:'s?)?\s+(?:[\p{L}-]+\s+){0,2}(?:shoulders?|neck|head|hair|ears?|face|back|chest|waist|hips?|body|hands?|fingers?|wrists?|feet|foot)(?![\p{L}])/iu;
-const notYet = /\b(?:will|would|shall|should|could|can|may|might|must|ought|needs?|going to|about to|(?:want|plan|intend|hope|mean|decide|wish|long|refuse|forget|try|tries|offer|promise|agree|threaten)\p{L}* to)\b|'ll\b|'d\b/iu;
-const notSo = /\b(?:not|never|no longer|without|neither|nor|cannot)\b|n't\b/iu;
-/** A person in a picture is not there. */
-const likeness = /\b(?:portrait|painting|picture|photograph|photo|statue|drawing|poster|film|sketch)\b/iu;
-const subordinate = /^(?:while|when|whenever|because|though|although|until|till|before|after|since|as|that|which|who|whose|whom|where|if|unless|whether|than|like|as if|as though|even if|only if)$/u;
-const participle = new RegExp(`^\\s*${ADVS}(?:dressed|clad|wrapped|wearing|bundled|in)(?![\\p{L}])`, "iu");
-
-const PREPOSITION = "(?:in|inside|into|at|on|near|by|behind|beside|outside|under|before|after|from|with|during|until|of|to)";
-const preposition = new RegExp(`(?<![\\p{L}])${PREPOSITION}\\s+$`, "iu");
-const placeLead = new RegExp(`^[\\s${MASK}]*(?:(?:and|but|so|then|now|later|up|down|back|out|over)\\s+)*${PREPOSITION}\\s+(?:[\\p{L}'-]+\\s+){1,4}$`, "iu");
-const startsNoName = /^(?:dressed|clad|wrapped|wearing|bundled|barefoot|back|up|down|out|over|upstairs|downstairs|home|alone|once|halfway|deep|high|far)$/iu;
-
-type Actors = { people: Mention[]; end: number };
-/** Who acts in a clause: the people that open it, or those of the clause that it continues. */
-function actorsOf(located: Located, sentenceIndex: number, clauseIndex: number): Actors | null {
-  const clauses = located.clauses[sentenceIndex]!, clause = clauses[clauseIndex]!;
-  const openingOf = (item: Clause) => {
-    const people = located.mentions.filter((mention) => mention.start >= item.start && mention.end <= item.end);
-    const first = people.find((mention) => leadPattern.test(located.masked.slice(item.start, mention.start)));
-    // "Back in your room Tom puts on a coat": the words before Tom only say where.
-    const opening = first && !(first.possessive && preposition.test(located.masked.slice(item.start, first.start))) ? first
-      : people.find((mention) => { const before = located.masked.slice(item.start, mention.start); return !mention.possessive && placeLead.test(before) && !preposition.test(before); }) ?? first;
-    if (!opening) return null;
-    if (opening.possessive) return { people: [], end: opening.end };
-    const partner = people.find((mention) => mention.start > opening.end && /^\s+and\s+$/iu.test(located.masked.slice(opening.end, mention.start)));
-    return { people: partner ? [opening, partner] : [opening], end: (partner ?? opening).end };
-  };
-  const own = openingOf(clause);
-  if (own) return own.people.length ? own : null;
-  if (!/^(?:|and|but|or|yet|then)$/u.test(clause.opener)) return null;
-  for (let index = clauseIndex - 1; index >= 0; index--) {
-    const before = clauses[index]!;
-    // "Tom packs while you wait, and puts on a coat": the comma leads back past the clause in between.
-    if (clause.punctuated && index > 0 && subordinate.test(before.opener)) continue;
-    const found = openingOf(before);
-    if (found) return found.people.length ? { people: found.people, end: clause.start } : null;
-  }
-  return null;
-}
-
-/**
- * Whether one reported garment is on, or off, this person. A model has already read the passage, so no list of garments or verbs is needed.
- * This looks for what speaks against its answer: speech, a question, a plan, a memory, a negation, or another person.
- */
-export function decideGarmentV3(input: { paragraph: string; quote: string; item: string; worn: boolean; subject: FactSubject; others: readonly FactSubject[];
-  pointOfViewCharacterId: string | null; /** What the garment may be called instead, when the outfit has it under another name. */ alsoCalled?: string }): FactDecision {
-  const ranges = quoteRanges(input.paragraph, input.quote);
-  if (!ranges.length) return drop("quote_not_in_source");
-  if (garmentPart.test(input.item.trim())) return drop("not_a_garment");
-  const { subject, others } = input, pointOfView = subject.characterId === input.pointOfViewCharacterId;
-  const read = locate(input.paragraph, subject, others);
-  // "Dressed" and "Back" at the start of a sentence are no names.
-  const located = { ...read, mentions: read.mentions.filter((mention) => mention.kind !== "unnamed" || !startsNoName.test(read.masked.slice(mention.start, mention.end))) };
-  const find = (text: string) => text.trim() ? [...plain(input.paragraph).matchAll(new RegExp(word(escape(plain(text.trim())).replace(/\s+/gu, "\\s+")), "giu"))]
-    .map((match) => ({ start: match.index, end: match.index + match[0].length })).filter((at) => ranges.some((range) => range.start <= at.start && range.end >= at.end)) : [];
-  /** Under a name the quote does not have, the garment is wherever the quote ends. */
-  const lastWords = () => ranges.flatMap((range) => { const last = /[\p{L}\p{N}]+[^\p{L}\p{N}]*$/u.exec(input.paragraph.slice(range.start, range.end)); return last ? [{ start: range.start + last.index, end: range.start + last.index + 1 }] : []; });
-  const named = find(input.item), renamed = named.length || input.alsoCalled === undefined ? named : find(input.alsoCalled);
-  // Only something that comes off may have another name: nobody can put on what the quote does not name.
-  const places = renamed.length || input.alsoCalled === undefined || input.worn ? renamed : lastWords();
-  if (!places.length) return drop("item_not_in_quote");
-  const means = (mention: Mention) => mention.kind === "subject" && !others.some((person) => person.names.some((name) => plain(name) === mention.name))
-    || mention.kind === "you" && pointOfView || mention.kind === "pronoun" && pronounMeansSubject(located, mention, subject, others);
-  /** A pronoun that fits the person is no sign of somebody else. */
-  const isOther = (mention: Mention) => !means(mention) && (mention.kind !== "pronoun" || subject.pronouns !== null && mention.form !== subject.pronouns);
-  const judge = (at: Span): string | null => {
-    if (located.masked.slice(at.start, at.end).includes(MASK)) return "claim_not_fact";
-    const sentenceIndex = located.sentences.findIndex((sentence) => sentence.start <= at.start && sentence.end >= at.end), sentence = located.sentences[sentenceIndex];
-    if (!sentence) return "unsupported_subject";
-    if (/\?["”»’']?\s*$/u.test(sentence.text)) return "question";
-    if (framedBefore(located.sentences, located.masked, sentenceIndex, false)) return "not_present";
-    const clauses = located.clauses[sentenceIndex]!, clauseIndex = clauses.findIndex((clause) => clause.start <= at.start && clause.end > at.start), clause = clauses[clauseIndex];
-    if (!clause) return "unsupported_subject";
-    if (clause.governor) return clause.governor === "report" ? "claim_not_fact" : clause.governor === "condition" ? "conditional" : "not_actual";
-    const before = located.masked.slice(clause.start, at.start), after = located.masked.slice(at.end, clause.end);
-    if (notSo.test(before)) return "negated_evidence";
-    if (notYet.test(before)) return "not_actual";
-    const people = located.mentions.filter((mention) => mention.start >= clause.start && mention.end <= clause.end);
-    const owner = people.findLast((mention) => mention.possessive && mention.end <= at.start && /^(?:'s?)?\s+(?:[\p{L}-]+\s+){0,3}$/u.test(located.masked.slice(mention.end, at.start)));
-    const actors = actorsOf(located, sentenceIndex, clauseIndex);
-    /** "Tom helps you into a coat", "she drapes a shawl over Mara's shoulders". */
-    const between = people.filter((mention) => mention.end <= at.start && mention.start >= (actors?.end ?? 0) && !actors?.people.includes(mention) && mention !== owner), nearest = between.at(-1);
-    const isDressed = (mention: Mention) => !mention.possessive || onBody.test(located.masked.slice(mention.end));
-    const receivers = people.filter((mention) => !actors?.people.includes(mention) && mention !== owner && (mention.end <= at.start
-      ? mention === nearest && (!mention.possessive || /^\s+(?:into|in)\b/iu.test(located.masked.slice(mention.end))) && /\b(?:into|in|on|with)\b/iu.test(located.masked.slice(mention.end, at.start))
-      : isDressed(mention) && (/^\s*(?:over|around|about|on|onto|upon)\s+$/iu.test(located.masked.slice(at.end, mention.start))
-        // "The hat slides down over your ears"
-        || mention.possessive && /^(?:\s+[\p{L}-]+){1,3}\s+(?:over|around|about|onto|upon)\s+$/iu.test(located.masked.slice(at.end, mention.start)))));
-    /** "You take off the cloak and lay it around Tom's shoulders", "Tom finds a coat and helps you into it": a later clause says who gets it. */
-    const passedOn = located.mentions.filter((mention) => {
-      const later = clauses.find((item) => item.start <= mention.start && item.end >= mention.end);
-      if (!later || mention.start < clause.end || later.governor || !isDressed(mention)) return false;
-      const said = located.masked.slice(later.start, mention.start);
-      return (/\b(?:it|them)\s+(?:over|around|about|on|onto|upon)\s+$/iu.test(said) || /\bhelp(?:s|ed)?\s+$/iu.test(said) && /^\s+(?:into|in)\s+(?:it|them)(?![\p{L}])/iu.test(located.masked.slice(mention.end))) && !notSo.test(said) && !notYet.test(said);
-    });
-    if (input.worn) {
-      if (likeness.test(before)) return "not_present";
-      if (passedOn.length) return passedOn.some(means) ? null : "unsupported_subject";
-      if (handles.test(before) && !dresses.test(before) && !receivers.length && !putsItOn.test(located.masked.slice(at.end, located.sentences[sentenceIndex + 1]?.end ?? sentence.end))) return "only_handled";
-      if (receivers.length) return receivers.some(means) ? null : "unsupported_subject";
-      const toSomebody = between.some((mention) => !mention.possessive && !means(mention));
-      if (actors) return actors.people.some(means) && !(owner && isOther(owner) && !dresses.test(before)) && !toSomebody ? null : "unsupported_subject";
-    } else {
-      if (owner && isOther(owner)) return "unsupported_subject";
-      if (actors) return actors.people.some(means) || owner && means(owner) ? null : "unsupported_subject";
-    }
-    if (owner) return means(owner) ? null : "unsupported_subject";
-    // "Dressed in a green gown, Mara greets Tom": the clause speaks about whoever opens the next one.
-    if (participle.test(clause.text) || !people.length) {
-      const next = clauses[clauseIndex + 1] && actorsOf(located, sentenceIndex, clauseIndex + 1);
-      if (next) return next.people.some(means) ? null : "unsupported_subject";
-    }
-    const inSentence = located.mentions.filter((mention) => mention.start >= sentence.start && mention.end <= sentence.end);
-    return inSentence.some(means) && !inSentence.some(isOther) ? null : "unsupported_subject";
-  };
-  const problems = places.map(judge);
-  return problems.includes(null) ? { kind: "publish" } : drop(problems[0]!);
 }
 
 /** The whole sentence, outside of speech, that holds a quote. A model often cuts its quote down to a few words. */

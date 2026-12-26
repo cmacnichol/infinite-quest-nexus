@@ -39,7 +39,7 @@ function modelAnswer({ systemPrompt, input }: ModelRequest, wrong = false): unkn
     const item = RUNS.flatMap(assessmentCases).find((entry) => entry.action === data.current_player_action)!;
     return { stat_id: wrong ? "no such ability" : item.stats[0], difficulty_modifier: item.difficulty === "harder" ? -30 : 20, rationale: "Fits.", favorable_outcome: "The door opens.", setback_outcome: "The door stays shut." };
   }
-  if (systemPrompt === prompts.illustration_refinement.defaultContent) return { image_prompt: "Medium shot, two people. [C1] lifts a bell rope out of wet sand while [C2] holds a lantern in a roofless chapel at night.", characters: [{ id: "C1", look: "a woman in her thirties with short black hair" }, { id: wrong ? "C3" : "C2", look: "a tall man of forty with sandy hair" }] };
+  if (systemPrompt === prompts.illustration_refinement.defaultContent) return { image_prompt: `Medium shot, two people. [C1] lifts a bell rope out of wet sand while [${wrong ? "C3" : "C2"}] holds a lantern in a roofless chapel at night.`, characters: [{ id: "C1", look: "a woman in her thirties with short black hair" }, { id: wrong ? "C3" : "C2", look: "a tall man of forty with sandy hair" }] };
   if (systemPrompt === PROTOTYPE_FOLLOW_UPS_SYSTEM) return { ...choices, image_prompt: "Three people at a kitchen table at night, lit by one lamp." };
   if (systemPrompt === PROTOTYPE_NOTES_SYSTEM) return goodNotes(data.point_of_view_character, firstName(RUNS.find((item) => item.lead === data.point_of_view_character)!.keeper));
   if (systemPrompt.startsWith(castDiscoveryTrustedPrompt("cast-discovery-prompt-v3", "outfit_v3"))) {

@@ -1,6 +1,7 @@
 import type { IllustrationCastMember } from "../../contracts/src/illustration-cast.js";
 import { castFactPronouns } from "./campaign-cast-discovery.js";
-import { decideGarmentV3, factSentences, type FactSubject } from "./cast-fact-policy.js";
+import { factSentences, type FactSubject } from "./cast-fact-policy.js";
+import { garmentReader } from "./cast-garment-policy.js";
 import { applyOutfitChange, garmentWord, outfitHolds, outfitItem, outfitItems } from "./cast-outfit.js";
 import { recordedClothes } from "./illustration-looks.js";
 
@@ -43,6 +44,13 @@ export function sceneOutfits(members: readonly IllustrationCastMember[], texts: 
   const subjects = new Map<string, FactSubject>(members.map((member) => [member.id, { characterId: member.id, names: [member.name, ...member.aliases], pronouns: castFactPronouns(member.pronouns) }]));
   const pointOfViewCharacterId = members.find((member) => member.leads)?.id ?? null;
   const story = [["previous", texts.previous], ["earlier", texts.earlier], ["passage", texts.passage]] as const;
+  const readers = new Map<string, ReturnType<typeof garmentReader>>();
+  const readerOf = (text: string, who: FactSubject) => {
+    const key = `${who.characterId} ${story.findIndex(([, part]) => part === text)}`;
+    const reader = readers.get(key) ?? garmentReader(text, who, [...subjects.values()].filter((other) => other !== who), pointOfViewCharacterId);
+    readers.set(key, reader);
+    return reader;
+  };
   const answers = new Map([...worn].map(([id, written]) => [id, written.replace(label, "").replace(/[\s.;,]+$/u, "")]));
   const everything = [...answers.values()].flatMap(outfitItems);
   return new Map([...answers].flatMap(([id, wears]) => {
@@ -52,14 +60,14 @@ export function sceneOutfits(members: readonly IllustrationCastMember[], texts: 
     // The record already has what happened in the previous scene.
     const sentences = story.filter(([part, text]) => text && !(part === "previous" && recorded?.current)).flatMap(([, text]) => factSentences(text).map((sentence) => ({ text, quote: sentence.text.trim() })));
     const decide = ({ text, quote }: (typeof sentences)[number], item: string, on: boolean, who = subject) => {
-      const decision = decideGarmentV3({ paragraph: text, quote, item: outfitItem(item) || item, worn: on, subject: who, others: [...subjects.values()].filter((other) => other !== who), pointOfViewCharacterId });
+      const decision = readerOf(text, who)({ start: 0, end: text.length }, { quote, item: outfitItem(item) || item, worn: on });
       return decision.kind === "publish" ? "yes" : decision.reason;
     };
     const shows = (sentence: (typeof sentences)[number], item: string, on: boolean) => decide(sentence, item, on) === "yes";
     /** Only this person can have it, as far as the answer, the records and the story say. */
     const nobodyElse = (item: string) => {
       const garment = garmentWord(item), verdicts = garment ? sentences.map((sentence) => decide(sentence, garment, true)).filter((verdict) => verdict !== "item_not_in_quote") : [];
-      return verdicts.length > 0 && verdicts.every((verdict) => verdict === "unsupported_subject")
+      return verdicts.length > 0 && verdicts.every((verdict) => verdict === "unsupported_subject" || verdict === "ambiguous_subject")
         && members.every((other) => other === member || !outfitHolds(answers.get(other.id) ?? "", item) && !outfitHolds(recordedClothes(other.look)?.text ?? "", item))
         && [...subjects.values()].every((who) => sentences.every((sentence) => decide(sentence, garment, false, who) !== "yes" && (who === subject || decide(sentence, garment, true, who) !== "yes")));
     };

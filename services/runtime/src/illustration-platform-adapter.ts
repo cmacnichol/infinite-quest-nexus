@@ -9,10 +9,9 @@ import type {
   IllustrationPromptRefinementPort
 } from "../../../packages/application/src/index.js";
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
-import type { IllustrationSceneAnswer } from "../../../packages/domain/src/index.js";
-import {
-  type ImageProviderArtifact
-} from "../../../packages/story-engine/src/index.js";
+import { finishedIllustrationPart, repeatsPeople, type IllustrationSceneAnswer } from "../../../packages/domain/src/index.js";
+import { providerStreamingEnabled } from "../../../packages/contracts/src/provider-capability-identity.js";
+import type { ImageProviderArtifact, ProviderRequest, ProviderResult } from "../../../packages/story-engine/src/index.js";
 import type {
   RuntimeImageExecution,
   RuntimeTextExecution
@@ -84,8 +83,27 @@ export class UnusableIllustrationPromptError extends UnusableAnswerError {
 /**
  * The most that a model may write for one picture prompt. A finished one takes a few hundred tokens, and the rest is for models
  * that think first. Without it a model that does not stop writes until the limit of its profile, and all other pictures wait.
+ * A server of one's own is slower and runs smaller models, which lose their thread more often, so it gets half, as in tracking.
  */
 const MAX_OUTPUT_TOKENS = 8192;
+const MAX_OUTPUT_TOKENS_COMPATIBLE = 4096;
+
+/** Asks for a picture prompt, and hangs up as soon as the answer only repeats its list of people. What came until then is the answer. */
+async function executeUntilRepeats(provider: RuntimeTextExecution, request: ProviderRequest): Promise<ProviderResult> {
+  if (provider.providerType !== "openai_compatible" || !providerStreamingEnabled(provider.configuration)) return provider.execute(request);
+  let repeating: string | null = null;
+  try {
+    return await provider.execute({ ...request, onChunk: (delta, accumulated) => {
+      if (!delta.includes("}") || !repeatsPeople(accumulated)) return;
+      repeating = accumulated;
+      throw new Error("The answer repeats its list of people.");
+    } });
+  } catch (error) {
+    if (repeating === null) throw error;
+    return { content: repeating, responseId: "", finishReason: "repeating", outputLimited: true, modelInstanceId: "",
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, usageReported: false, reportedCost: null, rawMetadata: {} };
+  }
+}
 
 /** JSON shows by itself whether it is complete. Plain text that the limit cut off does not. */
 function assertPromptNotCut(result: Readonly<{ content: string; outputLimited?: boolean }>): void {
@@ -361,10 +379,11 @@ export function createIllustrationPromptRefinementAdapter(
             request.model,
           ).then((provider) => {
             // Another model can write it, so a request that is too large for the Auxiliary model is not sent.
-            if (request.auxiliary && !fitsTextExecution(provider, providerRequest)) {
+            const limited = provider.providerType === "openai_compatible" ? { ...providerRequest, maxOutputTokens: MAX_OUTPUT_TOKENS_COMPATIBLE } : providerRequest;
+            if (request.auxiliary && !fitsTextExecution(provider, limited)) {
               throw new ContextBudgetError("context_budget_exceeded", 0, provider.contextWindowTokens);
             }
-            return provider.execute(providerRequest);
+            return executeUntilRepeats(provider, limited);
           });
         await dependencies.recordProviderHealth(
           pool,
@@ -372,19 +391,34 @@ export function createIllustrationPromptRefinementAdapter(
           request.providerProfileId,
           true,
         );
-        const readPrompt = () => {
-          if (request.textExecutionContract) assertIllustrationPromptEnvelope(result.content);
-          assertPromptNotCut(result);
-          return dependencies.parseRefinedIllustration(result.content);
+        const readPrompt = (content: string) => {
+          if (request.textExecutionContract) assertIllustrationPromptEnvelope(content);
+          assertPromptNotCut({ ...result, content });
+          return dependencies.parseRefinedIllustration(content);
+        };
+        /** Models write the prompt first and lose their thread in the list of people behind it, so the start is as good as any answer. */
+        const readStart = () => {
+          const start = result.outputLimited ? finishedIllustrationPart(result.content) : null;
+          if (start === null) return null;
+          try {
+            const read = readPrompt(start);
+            logger.info({ event: "illustration_prompt_start_used", providerProfileId: request.providerProfileId, model: request.model,
+              finishReason: result.finishReason, outputTokens: result.usage.outputTokens, characters: result.content.length });
+            return read;
+          } catch { return null; }
         };
         let refined: ReturnType<typeof readPrompt>;
-        try { refined = readPrompt(); } catch (error) {
-          // A finished prompt with nothing but silence behind it is used. Only an unusable answer says something about the model.
-          const runaway = runawayAnswer(result);
-          if (!runaway) throw error;
-          logger.warn({ event: "illustration_prompt_runaway_answer", runaway, providerProfileId: request.providerProfileId, model: request.model,
-            outputTokens: result.usage.outputTokens, characters: result.content.length });
-          throw new UnusableIllustrationPromptError(`${request.model} kept writing until its output limit and gave no usable picture prompt. Choose another model.`);
+        try { refined = readPrompt(result.content); } catch (error) {
+          const start = readStart();
+          if (!start) {
+            // A finished prompt with anything behind it is used. Only an unusable answer says something about the model.
+            const runaway = runawayAnswer(result);
+            if (!runaway) throw error;
+            logger.warn({ event: "illustration_prompt_runaway_answer", runaway, providerProfileId: request.providerProfileId, model: request.model,
+              outputTokens: result.usage.outputTokens, characters: result.content.length });
+            throw new UnusableIllustrationPromptError(`${request.model} kept writing until its output limit and gave no usable picture prompt. Choose another model.`);
+          }
+          refined = start;
         }
         return {
           providerRole: "text",

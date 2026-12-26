@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { decideFactV2, factSentences, namesActualPersonV2, statesValueV2, type CastStatus, type FactSubject, decideGarmentV3 } from "../../packages/domain/src/cast-fact-policy.js";
+import { decideFactV2, factSentences, namesActualPersonV2, statesValueV2, type CastStatus, type FactSubject } from "../../packages/domain/src/cast-fact-policy.js";
+import { decideGarmentV3 } from "../../packages/domain/src/cast-garment-policy.js";
 import { applyOutfitChange, decideClothing, garmentWord, outfitItems } from "../../packages/domain/src/cast-outfit.js";
 import type { CastTrackedField } from "../../packages/contracts/src/campaign-cast.js";
 

@@ -821,6 +821,7 @@ This release has no migration and no setting. Replace every API and worker node 
 - **Do not release it before the age rule** of [issue 477](https://github.com/cmacnichol/infinite-quest-nexus/issues/477).
 - **Prompts change with the update.** Campaigns that never edited the instruction **Illustration refinement** use the new default for the next picture. An edited instruction keeps the older answer format.
 - **Requests get longer.** A tracking request has about 1,500 more characters. A picture request has up to 2,400 characters of the same turn, instead of the last passage only.
+- **A picture prompt has 4,096 tokens on a compatible server,** instead of 8,192. When the model only repeats its list of people, Nexus uses the finished start of the answer, and with streaming it ends the request at once. The log has `illustration_prompt_start_used`.
 - **Direct models need new evidence.** Until `cast-discovery-v3` and `illustration-prompt-refinement-v3` are in `TEXT_SCHEMA_VERIFICATION_FILE`, a model continues with the newest version that it has verified. Run the smoke command of the provider with `cast_discovery` and `illustration_prompt_refinement`. For direct OpenRouter models set `OPENROUTER_CAST_POLICY=outfit_v3`. Presets need nothing, and the server checks OpenAI and compatible models for tracking by itself.
 - **It is a rollback boundary for waiting jobs.** An older version leaves tracking jobs with `outfit_v3` waiting, and cannot run a queued picture prompt that was frozen with version 3. Finish or cancel both first:
 

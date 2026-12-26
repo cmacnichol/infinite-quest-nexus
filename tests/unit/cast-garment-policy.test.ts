@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import type { FactSubject } from "../../packages/domain/src/cast-fact-policy.js";
+import { decideGarmentV3 } from "../../packages/domain/src/cast-garment-policy.js";
+import { applyOutfitChange, decideClothing, outfitHolds, outfitItems } from "../../packages/domain/src/cast-outfit.js";
+
+const cast: FactSubject[] = [["Kai", "they"], ["Mara", "she"], ["Tom", "he"], ["Elena", "she"], ["Anders", "he"]].map(([name, pronouns]) => ({ characterId: name!, names: [name!], pronouns: pronouns as "they" }));
+/** Who has the garment on, or took it off, when a model says so about each person in turn. "?": the story does not say whom it means. */
+function answer(turn: string, item: string, worn: boolean): string {
+  const paragraphs = turn.split("\n"), quoteOf = (paragraph: string) => paragraph.split(/(?<=[.!?]["”]?) (?=\S)/u).findLast((sentence) => sentence.includes(item));
+  const at = paragraphs.findLastIndex((paragraph) => quoteOf(paragraph) !== undefined);
+  return cast.flatMap((subject) => {
+    const { kind } = decideGarmentV3({ before: paragraphs.slice(0, at).join("\n"), paragraph: paragraphs[at]!, after: paragraphs.slice(at + 1).join("\n"), quote: quoteOf(paragraphs[at]!)!, item, worn, subject,
+      others: cast.filter((other) => other !== subject), pointOfViewCharacterId: "Kai" });
+    return kind === "publish" ? [subject.characterId] : kind === "review" ? [`${subject.characterId}?`] : [];
+  }).join(" ");
+}
+
+describe("a garment in the prose of a story", () => {
+  it.each([
+    ["You reach for your red jacket, pulling it on and fastening it against the draft.", "red jacket", "Kai"],
+    ["Tom reaches for a yellow raincoat by the door, pulling the waterproof fabric over his black waistcoat.", "yellow raincoat", "Tom"],
+    ["Tom reaches for his felt hat and pulls it low over his brow.", "felt hat", "Tom"],
+    ["Mara thinks for a moment, pulling on her coat.", "coat", "Mara"],
+    ["As you sort the lamps, Elena appears from the shadows, her navy coat wrapped tight around her.", "navy coat", "Elena"],
+    ["Mara comes out of the dressing room, her costume replaced by blue overalls and a plain white T-shirt.", "plain white T-shirt", "Mara"],
+    ["Elena stands at the desk, her navy coat draped over a grey dress.", "navy coat", "Elena"],
+    ["Mara wipes her hands on her linen apron.", "linen apron", "Mara"],
+    ["You dry off, find a clean shirt in the locker and button it up.", "clean shirt", "Kai"],
+    ["Without a word, Tom puts on his cap.", "cap", "Tom"],
+    ["Before you leave, you put on the thick coat.", "thick coat", "Kai"],
+    ["When the bell rings, Mara slips into the velvet gown.", "velvet gown", "Mara"],
+    ["Tom steps out in a wool cap he bought years ago.", "wool cap", "Tom"],
+    ["Mara steps on stage in a red gown.", "red gown", "Mara"],
+    ["Tom wraps his jacket around Elena.", "jacket", "Elena"],
+    ["You lend Anders your gloves, and he puts them on.", "gloves", "Anders"]
+  ])("is on: %s", (turn, item, who) => { expect(answer(turn, item, true)).toBe(who); });
+
+  it.each([
+    ["When Mara comes back, the overalls are gone.", "overalls", "Mara"],
+    ["Tom steps inside, shaking off the rain.\n“She holds,” he says.\nHe peels off the sodden yellow coat.", "yellow coat", "Tom"],
+    ["You help Elena out of her wet coat.", "wet coat", "Elena"],
+    ["Anders is tired. You move to the breastplate, carefully lifting the metal from his shoulders.", "breastplate", "Anders"],
+    ["Tom sits by the fire. Anders comes in and hangs his coat on a nail.", "coat", "Anders"],
+    ["Mara no longer wears the crown.", "crown", "Mara"],
+    ["Tom wraps his jacket around Elena.", "jacket", "Tom"]
+  ])("is off: %s", (turn, item, who) => { expect(answer(turn, item, false)).toBe(who); });
+
+  it("follows a garment through the paragraphs of a turn", () => {
+    const turn = "Elena shivers by the door.\nYou take a thick cardigan from the chair and hold it out to her.\n“Here,” you say.\nShe pulls it over her shoulders.";
+    expect(answer(turn, "thick cardigan", true)).toBe("Elena");
+    const quoted = (quote: string, item: string) => cast.filter((subject) => decideGarmentV3({ before: turn.slice(0, turn.lastIndexOf("\n")), paragraph: turn.slice(turn.lastIndexOf("\n") + 1), quote, item, worn: true, subject,
+      others: cast.filter((other) => other !== subject), pointOfViewCharacterId: "Kai" }).kind === "publish").map((subject) => subject.characterId);
+    expect(quoted("She pulls it over her shoulders.", "thick cardigan")).toEqual(["Elena"]);
+    expect(quoted("She pulls it over her shoulders.", "red cloak")).toEqual([]);
+  });
+
+  it("says when the story does not tell whom it means", () => {
+    expect(answer("Mara looks at Elena. She buttons her cardigan.", "cardigan", true)).toBe("Mara? Elena?");
+    expect(answer("Elena pins the hem of Mara's gown.", "gown", true)).toBe("Mara?");
+    expect(answer("Everyone pulls on a mask.", "mask", true).split(" ")).toHaveLength(cast.length);
+    expect(answer("Elena has changed. The grey dress is gone.", "grey dress", false)).toContain("Elena?");
+  });
+
+  it.each([
+    ["Tom shows Mara the red cloak from last season.", "red cloak"], ["If the rain stops, you will not need the coat.", "coat"], ["Mara considers wearing the blue dress.", "blue dress"], ["Elena wonders whether the grey coat would suit her.", "grey coat"],
+    ["You remember the uniform you wore as a cadet.", "uniform"], ["In the painting a woman wears a yellow gown.", "yellow gown"], ["On the screen, the hero rides into town. The sun catches his white hat.", "white hat"], ["Mara no longer wears the crown.", "crown"],
+    ["A stranger in a red hat greets Tom.", "red hat"], ["Tom sits down, his steel helmet resting on the bench beside him.", "steel helmet"], ["The heavy fabric of Tom's navy jacket lies draped across your knees.", "navy jacket"], ["You move to the chain mail.", "chain mail"],
+    ["The heat wraps around you like a blanket.", "blanket"], ["Tom carries the costume to the stage. Mara waits there. She tries on the hat.", "costume"], ["Mara no longer reaches for it. “Wear the blue dress,” she says.", "blue dress"]
+  ])("is on nobody: %s", (turn, item) => { expect(answer(turn, item, true)).toBe(""); });
+  it("is not taken off by somebody without a name", () => { expect(answer("The porter takes off his cap and bows to Tom.", "cap", false)).toBe(""); });
+});
+
+describe("the outfit after a turn", () => {
+  const change = (current: string, tookOff: string[], wears: string[], all = false) => { const result = applyOutfitChange(current, { all, tookOff, wears }); return result.kind === "changed" ? `${result.value}${result.unclear ? " (unclear)" : ""}` : result.kind; };
+  it.each([
+    ["the coat is the raincoat of the list", "yellow raincoat, black waistcoat", ["sodden yellow coat"], [], "black waistcoat"], ["a waistcoat is no coat", "black waistcoat, shirt", ["coat"], [], "unclear"],
+    ["the dress is the gown", "green gown, shoes", [], ["the dress"], "unchanged"], ["another colour is another one", "green gown", [], ["blue dress"], "blue dress"], ["a dry shirt is a new one", "T-shirt, cardigan", [], ["a dry shirt"], "dry shirt, cardigan"],
+    ["a dressing gown is no dress", "quilted dressing gown, shirt", [], ["blue dress"], "blue dress, shirt"], ["adjectives stay together", "shirt", [], ["a long, flowing green gown"], "long flowing green gown, shirt"]
+  ] as const)("knows that %s", (_name, current, off, on, expected) => { expect(change(current, [...off], [...on])).toBe(expected); });
+  it("keeps the better description after a complete change", () => { expect(change("long green gown, crown", [], ["green gown"], true)).toBe("long green gown"); });
+  it("reads adjectives with a comma as one item", () => {
+    expect(outfitItems("long, flowing green gown, silver shoes")).toEqual(["long flowing green gown", "silver shoes"]);
+    expect(outfitHolds("black waistcoat", "coat")).toBe(false);
+  });
+
+  /** What Tom wears after the turn, by the words of the answer. */
+  const after = (paragraphs: string[], wears: [string, string][], tookOff: [string, string][], current = "black waistcoat, shirt") => {
+    const texts = new Map(paragraphs.map((text, index) => [`p${index + 1}`, text])), cited = (items: [string, string][]) => items.map(([item, quote]) => ({ item, quote, paragraphId: [...texts].find(([, text]) => text.includes(quote))![0] }));
+    const result = decideClothing({ change: { change: "some", wears: cited(wears), tookOff: cited(tookOff) }, paragraphs: texts, current, subject: cast[2]!, others: cast.filter((person) => person !== cast[2]), pointOfViewCharacterId: "Kai" });
+    return result.kind === "changed" ? `${result.value}${result.unclear ? " (unclear)" : ""}` : result.kind;
+  };
+  const home = ["Tom steps inside, his yellow raincoat dripping.", "He peels off the wet coat and hangs it by the door."];
+  it("counts what the turn says last about a garment that comes on and off", () => {
+    expect(after(home, [["yellow raincoat", "his yellow raincoat dripping"]], [["wet coat", "He peels off the wet coat"]])).toBe("unchanged");
+    expect(after(home, [["yellow raincoat", "his yellow raincoat dripping"]], [["wet coat", "He peels off the wet coat"]], "yellow raincoat, shirt")).toBe("shirt");
+    // The other way round it is on in the end.
+    const again = ["Tom takes off his cap and wipes his brow.", "Then he puts the cap back on."];
+    expect(after(again, [["cap", "he puts the cap back on"]], [["cap", "Tom takes off his cap"]], "cap, shirt")).toBe("unchanged");
+  });
+  it("trusts the answer where the story only says he or she", () => {
+    expect(after(["Tom nods to Anders.", "He shrugs into a green parka."], [["green parka", "He shrugs into a green parka."]], [])).toBe("green parka, black waistcoat, shirt");
+    expect(after(["Tom nods to Mara.", "She shrugs into a green parka."], [["green parka", "She shrugs into a green parka."]], [])).toBe("refused");
+  });
+});

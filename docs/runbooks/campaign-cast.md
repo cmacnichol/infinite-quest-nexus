@@ -526,6 +526,7 @@ New discovery jobs freeze the fact policy `outfit_v3` and the response schema `c
 
 - **A direct model needs a verified `cast-discovery-v3`.** With only `cast-discovery-v2` its new jobs use `sentence_v2`, and with only `cast-discovery-v1` the `strict` policy. Tracking continues and finds almost no clothing. Models that the server checks by itself are checked for the new schema the next time.
 - **An unclear outfit is counted, not guessed.** `validation_summary.unclearOutfits` of a receipt lists the characters whose clothes changed in a way that nobody could follow. The dropped fact has the reason `outfit_unclear`. The next complete change, or an edit of the player, ends it.
+- **A sentence that only says "she" is enough** when nothing in the turn speaks for somebody else. A garment that comes on and off in one turn follows the later sentence.
 - **Pictures show how reliable the clothes are.** The cast list of a passage says `wears now`, `wore last` or `usually wears`. A turn that tracking has not read, or read under older rules, turns `wears now` into `wore last`.
 - **The history is not read again.** An existing campaign gets `wears now` after its next recorded change, or after the player writes the clothing.
 
