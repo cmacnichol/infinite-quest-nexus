@@ -444,7 +444,7 @@ integration("durable authoring real repository and stage dispatcher", () => {
       preparedExecutor: { execute: missingSingleExecutor }
     });
     await expect(missingSingleDispatch({ ...loaded, snapshot: missingSingle, jobId: reclaimed.jobId, stageId: reclaimed.stageId, stageGeneration: reclaimed.stageGeneration, ownerUserId }))
-      .rejects.toThrow(/invalid|required|snapshot/i);
+      .rejects.toThrow(/invalid|required|snapshot|unrecognized/i);
     expect(missingSingleExecutor).not.toHaveBeenCalled();
 
     const downgradeInput = authoringSubmitSchema.parse({ ...input, idempotencyKey: randomUUID() });

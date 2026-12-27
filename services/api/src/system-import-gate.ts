@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { runHandler } from "./abandoned-reply.js";
 import { SYSTEM_IMPORT_LOCK_KEY } from "../../../packages/database/src/system-archive-import-repository.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 
@@ -104,7 +105,7 @@ export function registerSystemImportGate(
     if ([route.method].flat().every((method) => SAFE_METHODS.includes(method))) return;
     const handler = route.handler;
     route.handler = async function (request, reply) {
-      const work = async () => handler.call(this, request, reply);
+      const work = () => runHandler(reply, () => handler.call(this, request, reply));
       return requiresMutationPermit(request) ? withSystemMutationPermit(options.pool, work) : work();
     };
   });

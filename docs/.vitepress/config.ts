@@ -191,7 +191,8 @@ export default withMermaid({
             { text: "Upgrades", link: "/operations/upgrades" },
             { text: "Backup and restore", link: "/operations/backup-restore" },
             { text: "Troubleshooting", link: "/operations/troubleshooting" },
-            { text: "Security", link: "/operations/security" }
+            { text: "Security", link: "/operations/security" },
+            { text: "Package advisories", link: "/security/package-advisories" }
           ]
         },
         {

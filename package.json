@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.4.1+sha512.2e81e399d73fe8390dab25e06aa788ab7a5908248d2f5a370f82b481147a6a7a367bf8048f9a6fdb6460f21a66f0542dedb8b94ca2c8723596741920b1656d4c",
+  "packageManager": "pnpm@12.31.0+sha512.90cdfee8c65ef9820815252693b0ca14d16bb15283fb5729d82b37dc33c46f69a0dc2539c0cca8a7f737a5a1e20a351d630611ce0809504f824daa7e36f4b9d0",
   "engines": {
     "node": ">=22.19.0"
   },
@@ -14,6 +14,7 @@
     "build:web:next": "pnpm --filter @infinite-quest/web-next build",
     "check": "pnpm check:repository && pnpm --filter @infinite-quest/contracts check && pnpm --filter @infinite-quest/application check && pnpm --filter @infinite-quest/client-core check && pnpm --filter @infinite-quest/client-web check && pnpm check:web && tsc -p tsconfig.json --noEmit && node --check apps/web/src/nexus.js && node --check apps/web/src/story.js",
     "check:client-boundaries": "node scripts/check-client-boundaries.mjs",
+    "check:advisories": "node scripts/check-package-advisories.mjs",
     "check:data": "node scripts/check-repository-data.mjs",
     "check:repository": "node scripts/check-repository-boundaries.mjs && pnpm check:data",
     "check:web": "pnpm check:web:controls && pnpm --filter @infinite-quest/web-legacy check && pnpm --filter @infinite-quest/web-next check",
@@ -40,13 +41,13 @@
     "test:sogni-live": "vitest run tests/live/sogni-sdk-durability.live.test.ts"
   },
   "dependencies": {
-    "@fastify/multipart": "^10.1.9",
-    "@fastify/static": "^10.1.3",
+    "@fastify/multipart": "^10.1.10",
+    "@fastify/static": "^10.1.12",
     "@infinite-quest/contracts": "workspace:*",
     "@sogni-ai/sogni-client": "5.70.0",
     "ajv": "8.20.0",
     "archiver": "^8.0.0",
-    "fastify": "^5.12.5",
+    "fastify": "^5.12.10",
     "node-pg-migrate": "9.0.0",
     "pg": "^8.23.1",
     "photoswipe": "^5.4.4",
@@ -56,7 +57,7 @@
     "sharp": "^0.35.5",
     "undici": "^8.14.0",
     "unzipper": "0.12.5",
-    "zod": "^4.0.17"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@babel/parser": "8.0.4",
