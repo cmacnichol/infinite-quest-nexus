@@ -12,6 +12,10 @@ allowBuilds:
 overrides:
   "@lit-labs/ssr>parse5": ^8.1.1
   "@parse5/tools>parse5": ^8.1.1
+  # VitePress 1 allows only Vite 5, which gets no more fixes. Its Vue plugin accepts Vite 6 too.
+  "vitepress>vite": ^6.4.6
+  # Only tests use linkedom. It takes just the parser from htmlparser2 10, whose range has no fixed version.
+  "htmlparser2>domutils": ^4.1.0
 
 onlyBuiltDependencies:
   - esbuild
