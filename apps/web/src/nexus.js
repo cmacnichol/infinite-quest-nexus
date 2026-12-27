@@ -11,6 +11,7 @@ import { createPhotoControl } from "./character-editor/photo-control.js";
 import { duplicateNameMessage, mountWorldCharacterEditor, worldEditorSectionForPath } from "./character-editor/world-character-editor.js";
 import { renderCharacterEditor } from "./character-editor/renderer.js";
 import { settingsBookmarkDestination } from "./settings-bookmark.js";
+import { oldAddress } from "./old-address.js";
 import { createCampaignCastApi, createWorldCharacterPhotos, createStoryMemoryApi, createNexusApiClient, createNoopSessionPort, writeCampaignSettings, browserDeviceStorage } from "@infinite-quest/client-web";
 import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-profile.js";
 import { mountReaderPreferenceFields } from "../../shared-ui/profile/profile-controls.js";
@@ -492,7 +493,7 @@ function handleCampaignSettingsRailKeydown(event) {
 function setCampaignSettingsAvailability(available) {
   const settings = document.getElementById("openCampaignSettings");
   if (settings) {
-    const params = new URLSearchParams({section:"campaign",returnTo:"/nexus/#campaigns"});
+    const params = new URLSearchParams({section:"campaign",returnTo:oldAddress("/nexus/#campaigns")});
     if (available && selectedCampaign) params.set("campaignId",selectedCampaign.id);
     settings.href = "/app/settings?" + params;
     for (const link of document.querySelectorAll("[data-campaign-settings-group]")) {
@@ -929,7 +930,7 @@ function updateStoryViewLink() {
     )
     : null;
   const hasResumeTarget = Boolean(resumeCampaign);
-  const storyHref = hasResumeTarget ? `/story/${encodeURIComponent(resumeCampaign.id)}` : "/nexus/#campaigns";
+  const storyHref = oldAddress(hasResumeTarget ? `/story/${encodeURIComponent(resumeCampaign.id)}` : "/nexus/#campaigns");
   if (elements.readingStoryExportLink) {
     elements.readingStoryExportLink.href = storyHref;
     elements.readingStoryExportLink.textContent = hasResumeTarget
@@ -2468,7 +2469,7 @@ function createDashboardCampaignCard(campaign, card = null) {
   body.append(title, description, meta, cta);
   card.replaceChildren(art, body);
   if (isNew) card.addEventListener("click", () => {
-    window.location.assign(`/story/${encodeURIComponent(campaign.id)}`);
+    window.location.assign(oldAddress(`/story/${encodeURIComponent(campaign.id)}`));
   });
   return card;
 }
@@ -5435,7 +5436,7 @@ async function createCampaignFromWorld(event) {
     }
     if (startAfterCreate) {
       try {
-        window.location.assign(`/story/${encodeURIComponent(session.committedCampaignId)}`);
+        window.location.assign(oldAddress(`/story/${encodeURIComponent(session.committedCampaignId)}`));
         elements.createCampaignDialog.close();
       } catch (error) {
         setCreateCampaignStatus(`Campaign was created, but the story could not be opened: ${error.message || String(error)}.${persistenceWarning}`);
@@ -5479,7 +5480,7 @@ function openCommittedCampaignStory() {
   if (!campaignId) return;
   try { ownerDevice.setItem("infiniteQuestLastCampaignId", campaignId); } catch { /* The committed campaign remains openable by its ID. */ }
   try {
-    window.location.assign(`/story/${encodeURIComponent(campaignId)}`);
+    window.location.assign(oldAddress(`/story/${encodeURIComponent(campaignId)}`));
   } catch (error) {
     setCreateCampaignStatus(`Campaign was created, but the story could not be opened: ${error.message || String(error)}`);
   }
@@ -5983,7 +5984,7 @@ async function exportSelectedCampaign() {
 
 async function loadSelectedCampaign() {
   if (!selectedCampaign || !(await canLeaveCampaignEditor(null))) return;
-  window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id));
+  window.location.assign(oldAddress("/story/" + encodeURIComponent(selectedCampaign.id)));
 }
 
 async function deleteSelectedCampaign() {
@@ -8040,7 +8041,7 @@ const campaignCastPanel = createLegacyCastPanel({
   pointOfView: async id => playModeForTurnControl(campaignTurnControlStyle(selectedCampaign?.turnControlStyle)) === "storyteller"
     ? currentPointOfView({ read: await campaignCastApi.pointOfView(id), chosenId: null, lostName: null }) : null,
   organizeCharacter: (campaign, request) => characterApi.campaigns.organizeCharacter(campaign, request),
-  navigateToTurn: async turn => { if (selectedCampaign) window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id) + "?turn=" + encodeURIComponent(turn)); },
+  navigateToTurn: async turn => { if (selectedCampaign) window.location.assign(oldAddress("/story/" + encodeURIComponent(selectedCampaign.id) + "?turn=" + encodeURIComponent(turn))); },
   onMatchingChanged: (campaign, characterMatching) => campaignCharacterSettingsChanged(campaign, { characterMatching })
 });
 elements.editCampaignCharacter.addEventListener("click", () => {

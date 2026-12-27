@@ -2,7 +2,7 @@
 
 ## Browser to Nexus
 
-By default, Compose publishes Nexus on `127.0.0.1`, host port 8080. Only the computer that runs Nexus can open it, for example at `http://localhost:8080/app/`. Other devices cannot connect.
+By default, Compose publishes Nexus on `127.0.0.1`, host port 8080. Only the computer that runs Nexus can open it, for example at `http://localhost:8080/`. Other devices cannot connect.
 
 ## Open Nexus to other devices
 
@@ -42,14 +42,13 @@ Apply them:
 docker compose up -d
 ```
 
-On the other device, open `http://nexus.example:8080/app/` with your own address and create a draft world. If the page opens and the world is saved, both settings are right.
+On the other device, open `http://nexus.example:8080/` with your own address and create a draft world. If the page opens and the world is saved, both settings are right.
 
 Also check these points:
 
 - **Firewall:** the firewall of this computer must let the port in. With Docker Engine on Linux, a published port is open even if `ufw` blocks it, so `ufw` does not protect Nexus.
 - **Installation Settings:** `INSTANCE_SETTINGS_ACCESS_MODE=local-single-user` works only on this computer. In this mode Nexus does not start with another `APP_BIND_ADDRESS`. For other devices, use [Operator Unlock over HTTPS](./docker-compose.md#local-single-user-settings).
 - **No encryption:** plain HTTP sends everything readable over the network, including an API key that you enter. Browsers also block the clipboard there, so copy and paste buttons do not work.
-- **Interface:** use the pages under `/app/`. Over plain HTTP, some actions under `/nexus/` fail.
 
 In a Swarm, the port is open by default. See [Swarm architecture](../operations/swarm/architecture.md#published-port).
 

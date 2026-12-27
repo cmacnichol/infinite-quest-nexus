@@ -1,20 +1,21 @@
 # Configure a story text provider
 
-1. Open **Setup → Provider Setup** and select **New provider profile**.
+1. Open **Settings → Providers** and select **New provider profile**.
 2. Enter a **Profile name**.
-3. Choose LM Studio native, OpenRouter, Anthropic, OpenAI, Manifest, or OpenAI-compatible.
-4. Select the **Story text** role.
+3. Under **Provider**, choose LM Studio native, OpenRouter, Anthropic, OpenAI, Manifest, or OpenAI-compatible.
+4. Keep the **Story text** role.
 5. Enter the **Base URL** and role-specific API key where required.
-6. Discover and choose the **Default model**.
-7. Review **Context window**, **Maximum output**, **Temperature**, streaming, and advanced timeout settings. An Anthropic profile has no **Temperature** setting, and an OpenAI profile has one only for some models (see below).
-8. Enable the profile and optionally make it the role default.
+6. Select **Refresh models** and choose the **Default model**.
+7. Open **Advanced model and provider settings** and review **Context window**, **Maximum output**, **Temperature**, **Streaming**, and **Request timeout (minutes)**. An Anthropic profile has no **Temperature** setting, and an OpenAI profile has one only for some models (see below).
+8. Keep **Profile enabled** selected, and select **Use as my default profile for this role** if all campaigns should use it.
 9. Select **Save provider**.
+10. On the **Story text** card, select **Check model inventory**. The card then says whether the profile is ready.
 
 New Story text profiles start with a **25,000-token maximum output** and a **40,960-token context estimate**. Check both limits against your model. If the model advertises a smaller context or you enter one, Nexus reduces the suggested output to leave room for the prompt, schema and history. For example, a 32,768-token context suggests 20,480 output tokens. Very small contexts may still be unable to fit a Story request. You can change the output limit under **Advanced model and provider settings**. Existing profiles keep their saved limits.
 
 **Structured output** starts with **Legacy JSON** for every provider type, so a new profile can play its first turn without further setup. **Require verified schema** refuses every turn until the server has verification records for the model; see [Structured output policy](../../installation/provider-configuration.md#structured-output-policy-for-story-text).
 
-Schema verification matches the saved streaming setting and response format policy. If the editor reports a policy mismatch, check **Use schema when verified** or **Required** against the policy you tested. To keep the selected policy, [repeat verification with matching settings](../../installation/provider-configuration.md#smoke-tests-for-lm-studio-and-openai-compatible-servers).
+Schema verification matches the saved streaming setting and response format policy. If the editor reports a policy mismatch, check **Use schema when verified** or **Require verified schema** against the policy you tested. To keep the selected policy, [repeat verification with matching settings](../../installation/provider-configuration.md#smoke-tests-for-lm-studio-and-openai-compatible-servers).
 
 ## OpenAI-compatible
 
@@ -35,7 +36,7 @@ Choose **Manifest** and **Story text**. Check the **Base URL** before entering a
 - **Private network.** For a gateway at `http://10.20.30.40:2099/v1`, add `10.20.30.40` to [`PROVIDER_NETWORK_ALLOWLIST`](../../installation/environment-configuration.md) on both the API and worker, or on the combined service. Use a comma-separated list of trusted hostnames or IP addresses without ports or paths. Recreate the affected containers, then refresh the model list. Use HTTPS outside a trusted local network.
 - **API key.** Enter the [Manifest agent key](https://manifest.build/blog/deprecating-rule-based-routing/) beginning with `mnfst_` for this gateway. Keep upstream provider keys in Manifest.
 - **Default model.** Choose `auto` to let Manifest route each request according to the agent's settings. Choose a named model to request it directly.
-- **Structured output.** Automatic routing uses Legacy JSON. For a named model, [verify the route and each operation](../../installation/provider-configuration.md#verified-structured-output-for-manifest) before requiring schemas. Required stays selected when you switch between named models. A missing verification or fallback stops generation.
+- **Structured output.** Automatic routing uses Legacy JSON. For a named model, [verify the route and each operation](../../installation/provider-configuration.md#verified-structured-output-for-manifest) before requiring schemas. **Require verified schema** stays selected when you switch between named models. A missing verification or fallback stops generation.
 
 ## Anthropic
 
@@ -94,7 +95,7 @@ Prices are a Portable Setting: they are kept with the profile in a System Archiv
 
 ## Request timeout
 
-The **Request timeout** in the advanced settings limits how long Nexus waits on one request to the provider. How it is counted depends on whether the request is streamed.
+**Request timeout (minutes)**, under **Advanced model and provider settings**, limits how long Nexus waits on one request to the provider. How it is counted depends on whether the request is streamed.
 
 - **Streamed story requests.** The timeout is an idle limit. Nexus closes the request only when nothing arrives from the provider for that long. Each part of the response that arrives restarts the count, so a long story that keeps arriving is never cut off, however long it takes in total. With LM Studio, the model-load and prompt-processing progress that it reports before the story begins also counts, so a slow model load does not end the request while LM Studio is still reporting progress.
 - **All other requests.** The timeout is a total limit. Nexus closes the request when it has taken that long from start to finish, whether or not a response was arriving. This applies to story requests sent without streaming, character tracking, model discovery, embeddings and images.
@@ -108,12 +109,12 @@ When a streamed request is closed for silence, the error says the request went i
 A campaign can track characters with a different text profile than the one that writes its story. This lets a slower or cheaper model, such as one on your own computer, read the story for characters while the story provider keeps writing. If you want this for all campaigns, set up an [Auxiliary model](./auxiliary.md#character-tracking) instead: campaigns on **Default** use it by themselves.
 
 1. Create a text profile of type **OpenAI-compatible** or **OpenRouter**. For a local server, enter its OpenAI-compatible **Base URL**, for example `http://localhost:1234/v1`, and choose the model. LM Studio native and Manifest profiles cannot track characters.
-2. In the advanced settings, set the **Request timeout** to the longest time one request may take. Tracking requests are not streamed, so this is a limit on the whole request. Tracking allows at least 5 minutes and at most 60.
+2. Under **Advanced model and provider settings**, set **Request timeout (minutes)** to the longest time one request may take. Tracking requests are not streamed, so this is a limit on the whole request. Tracking allows at least 5 minutes and at most 60.
 3. Set **Character tracking requests at once** to the number of requests the server can run together. Use 1 for a local server that runs one request at a time. Leave it empty to use the installation's shared limit. The limit counts only character tracking on this profile; story requests are not counted and do not wait for it.
 4. Save and enable the profile.
-5. Open the campaign's settings, find **Character tracking and matching**, and choose the profile under **Tracking provider**. **Default** goes back to the campaign's Auxiliary model, or to the story model without one. **Story provider** is always the provider that writes the story.
+5. Open **Campaigns**, then the campaign, then **Characters**. Under **Character tracking and matching**, choose the profile as **Tracking provider**. The change is saved at once. **Default** goes back to the campaign's Auxiliary model, or to the story model without one. **Story provider** is always the provider that writes the story.
 
-The choice applies to turns from then on. If the profile is later disabled, the select shows it as unavailable and new turns are not tracked until you enable it or choose another provider. The story is never sent to a different provider in its place, also not to the Auxiliary model. If you delete the profile, its campaigns change to **Story provider**.
+The choice applies to turns from then on. If the profile is later disabled, the list shows it as unavailable and new turns are not tracked until you enable it or choose another provider. The story is never sent to a different provider in its place, also not to the Auxiliary model. If you delete the profile, its campaigns change to **Story provider**.
 
 On an **OpenAI-compatible** profile, a tracking answer may have at most 4,096 tokens, or fewer when the profile's output limit is lower. The longest answer we have seen for a real turn has about 2,000. When a turn needs a longer answer, Nexus asks for it in halves. A model that thinks before it answers can use up the 4,096 tokens on its thoughts. Turn thinking off for it, or choose another model. OpenAI and OpenRouter profiles keep the output limit of the profile, because these services count thinking as output.
 
@@ -121,9 +122,9 @@ On an **OpenAI-compatible** profile, a tracking answer may have at most 4,096 to
 
 Some models sometimes lose the thread. They repeat the same entry again and again, or they generate tokens that contain no text at all, until the output limit ends the answer. Your model server then shows a long request with thousands of tokens, and Nexus gets nothing it can use.
 
-Nexus recognises both cases and asks for the turn again: the story model when the Auxiliary model failed, and else the same model once more. After three such answers, none more than a week after the one before, the status at the top of the **Characters** page turns into a warning that names the model. Choose another model then. The warning goes away when the campaign uses another model, or after a week without such an answer.
+Nexus recognises both cases and asks for the turn again: the story model when the Auxiliary model failed, and else the same model once more. After three such answers, none more than a week after the one before, the status at the top of **Characters** in the story turns into a warning that names the model. Choose another model then. The warning goes away when the campaign uses another model, or after a week without such an answer.
 
-- A turn that failed for this reason says so under **First tracking gap** in the scan panel.
+- A turn that failed for this reason says so in the line **First tracking gap** in the story's **Characters**.
 - A picture prompt that failed for this reason names the model in the error of the picture.
 - The server log has `cast_discovery_runaway_answer` and `illustration_prompt_runaway_answer` with the model and the number of tokens, and no story text.
 

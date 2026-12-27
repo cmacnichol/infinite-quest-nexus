@@ -2,10 +2,11 @@
 
 Archiving removes a world from active authoring without deleting its history.
 
-1. Select the world.
-2. Open **More actions**.
-3. Select **Archive**.
+1. Open **Worlds** and select the world.
+2. Save the draft if it has unsaved changes.
+3. Open **Publish & versions**.
+4. Select **Archive world** and confirm.
 
-Archived worlds cannot be edited or published. Existing campaigns remain available because they depend on immutable versions, not on the draft's active status.
+Archived worlds cannot be edited or published, and cannot start new campaigns. Existing campaigns remain available because they depend on immutable versions, not on the draft's active status.
 
-To resume authoring, select the archived world, open **More actions**, and select **Restore**.
+To resume authoring, set **Show** to **Archived** in the World Library, select the world, open **Publish & versions**, and select **Restore world**.

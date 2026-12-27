@@ -2,7 +2,7 @@
 
 Infinite Quest is the player-facing story experience backed by an authoritative Nexus campaign. Use this guide after an administrator or world author has configured a provider, published a world, and created a campaign.
 
-The Nexus dashboard is the normal starting point: select a campaign card to resume, or select a world card to create a campaign and begin its first turn. The same slim navigation bar remains available throughout the Story experience.
+**Home** is the normal starting point: continue the story you read last, open a recent campaign, or start a new one. The navigation bar at the top stays available while you play.
 
 ## Learn the player experience
 

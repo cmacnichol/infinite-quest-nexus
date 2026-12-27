@@ -1,18 +1,27 @@
 # Get to know Infinite Quest Nexus
 
-Infinite Quest Nexus preserves story worlds and campaigns outside the browser and outside any model context window. The management application is **Infinite Quest Nexus**. The player-facing story experience is **Infinite Quest**.
+Infinite Quest Nexus preserves story worlds and campaigns outside the browser and outside any model context window. The application is **Infinite Quest Nexus**. The story experience in it is **Infinite Quest**.
 
 ## The basic workflow
 
-1. Configure a story text provider.
-2. Create or import a world draft in World Library.
-3. Add at least one complete playable character.
-4. Publish an immutable world version.
-5. Return to the dashboard and select the published world.
-6. Create a campaign with a name and player character; Nexus applies the system defaults for other settings.
-7. Continue in Infinite Quest as the new campaign opens and starts its first turn.
+1. Add a story text provider under **Settings → Providers**.
+2. Create or import a world under **Worlds**.
+3. Add at least one character that a campaign can start as.
+4. Publish a version of the world.
+5. Select **New campaign**, enter a title and choose the player character. The other settings start with defaults.
+6. Select **Create and start**, then **Begin Story**.
 
-After campaigns exist, their searchable dashboard carousel is the fastest way to resume one. Use **Setup → World Management** or **Setup → Campaign Management** when you need detailed editing or advanced options.
+## Find your way
+
+| Page | What it is for |
+| --- | --- |
+| **Home** | Continue the story you read last, open another recent campaign, or start a new one |
+| **Story** | Choose a campaign to read and play |
+| **Campaigns** | Find a campaign and change its settings, characters, state and pictures |
+| **Worlds** | Create, edit and publish worlds |
+| **Settings** | Providers, prompts, import and export, and settings for the whole installation |
+
+The **Profile** menu holds your own preferences, such as the theme and the reading appearance.
 
 ## Core records
 

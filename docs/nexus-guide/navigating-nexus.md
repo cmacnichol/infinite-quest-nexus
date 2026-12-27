@@ -1,15 +1,40 @@
 # Navigate Nexus
 
-Open Nexus at `/nexus/`.
+Open Nexus at `http://localhost:8080/`. It starts on [Home](./dashboard.md).
 
-The slim universal navigation bar remains visible across the dashboard, Story page, and management pages. Select the themed Infinite Quest Nexus logo at any time to return to the dashboard.
+The bar at the top is the same on every page. Select the Infinite Quest Nexus logo to return to Home.
 
-- **Dashboard** opens the central Nexus landing page.
-- **Story** opens the active campaign or the empty Story page when no campaign is active.
-- **Setup** groups **World Management**, **Campaign Management**, **Providers**, **Import**, **Chronicle**, and related configuration.
-- **Export** appears only on the Story page, with Markdown and print-to-PDF choices that include available illustrations.
-- **About** opens application and release information.
+| Entry | What it opens |
+| --- | --- |
+| **Home** | Your last story, recent campaigns, and totals |
+| **Story** | A list of your active campaigns to choose from. Inside a campaign, the story itself |
+| **Campaigns** | All campaigns. Select one to open its pages |
+| **Worlds** | The World Library, where you create, edit, and publish worlds |
+| **Settings** | Providers, prompts, import and export, and the settings of this installation |
 
-The [dashboard](./dashboard.md) is optimized for browsing worlds, creating a campaign with system defaults, and resuming play. Use **Setup → World Management** for authoring and version operations. Use **Setup → Campaign Management** for advanced campaign creation and configuration, Chronicle settings, illustration settings, and archive or deletion workflows. Use **Setup → Import** to open the shared import workspace.
+Beside these entries you can switch between light and dark. **Profile → User Profile** holds your name, your reading appearance, and the default Play Mode for new campaigns.
 
-Nexus shows confirmation dialogs for permanent or dependency-sensitive operations. Read the typed confirmation target carefully; world titles, campaign titles, and version numbers prevent accidental deletion of the wrong record.
+## Campaign pages
+
+Select a campaign under **Campaigns**. Its pages are **Overview**, **Story**, **Characters**, **State**, **History**, **Chronicle**, **Illustrations**, **Prompts**, **World & Transfer**, and **Data**. **Enter story** opens the story. See [Configure a campaign](./campaigns/configure.md).
+
+## Inside a story
+
+**Characters** opens the campaign's characters. The **Campaign Tools** menu holds the rest:
+
+- **Current World Setup**, **Edit Campaign State**, **Campaign settings**, and **Turn History & State**
+- **Activity Log** and **About**, which shows the version of Nexus
+- **Export Markdown**, **Export HTML**, and **Print PDF + images**
+
+## World pages
+
+Select a world under **Worlds**. Its pages are **Overview**, **Characters**, **Canon**, **Mechanics**, **Assets**, and **Publish & versions**. **Save draft** at the bottom saves the changes of all pages together.
+
+## Settings
+
+- **Your account:** **Providers**, **Prompts**, and **Import and export**
+- **This installation:** **Characters and AI Authoring**, **Sharing and transfer limits**, **Performance and Requests**, and **Diagnostics and Deployment**
+
+## Unsaved changes and deletion
+
+Nexus asks before you leave a page with unsaved changes. To delete a world or a campaign, you type its title. To delete a world version, you type its number, such as `Version 2`. This prevents you from deleting the wrong one.

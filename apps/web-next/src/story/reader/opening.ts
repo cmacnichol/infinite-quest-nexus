@@ -10,6 +10,9 @@ export type OpeningState =
   | Readonly<{ kind: "chooser"; campaigns: readonly CampaignSummary[] }>
   | Readonly<{ kind: "begin"; world: NonNullable<CampaignProjection["world"]>; hasProvider: boolean; writing: boolean }>;
 
+/** A world can be published without a first action, and a turn needs one. */
+export const openingAction = (world: Readonly<{ firstAction: string }>): string => world.firstAction.trim() || "Begin the adventure.";
+
 /** What the page shows while there is no turn to read. */
 export function drawOpening(document: Document, state: OpeningState): readonly HTMLElement[] {
   if (state.kind === "loading") {
@@ -22,7 +25,7 @@ export function drawOpening(document: Document, state: OpeningState): readonly H
     const background = make(document, "div", "story-prose story-background");
     background.dataset.storyBackground = "";
     background.append(...narrationLines(state.world.backgroundStory).map((line) => make(document, "p", "", line)));
-    const firstAction = make(document, "p", "story-first-action", state.world.firstAction);
+    const firstAction = make(document, "p", "story-first-action", openingAction(state.world));
     firstAction.dataset.firstAction = "";
     if (state.writing) return [background, firstAction];
     const begin = actionButton(document, "begin-story", "Begin Story", "primary");

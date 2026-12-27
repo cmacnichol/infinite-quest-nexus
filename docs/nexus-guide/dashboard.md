@@ -1,47 +1,30 @@
-# Nexus dashboard
+# Home
 
-The Nexus dashboard is the landing page for Infinite Quest Nexus. It brings together a high-level activity summary, available worlds, and the current user's campaigns without replacing the full management workspaces.
+Home is the start page of Infinite Quest Nexus. Open `http://localhost:8080/`, or select **Home** or the Infinite Quest Nexus logo on any page.
 
-## Activity summary
+## Continue your story
 
-The stats area provides an at-a-glance view of the library and recent play, including:
+The first block shows the story that you last read on this device. Without one, it shows your first active campaign. You see its title, world, player character, and latest turn.
 
-- Available worlds
-- Open campaigns
-- Total accepted turns generated
-- Provider-reported API fees, grouped by text, image, or memory work and provider when cost data is available
+- **Continue your story** opens the campaign. If it has no turns yet, the button says **Begin this story**.
+- **Campaign settings** opens the campaign's **Story** page. See [Configure a campaign](./campaigns/configure.md).
 
-Additional activity indicators may appear alongside these core totals. Provider fees include only costs reported by providers; Nexus does not estimate missing prices or usage.
+If a turn is still being written, the story shows its progress when you open it.
 
-## Browse available worlds
+Without an active campaign, the block offers **New campaign**. A campaign needs a published world. If there is none, select **Open worlds** and [create one](./worlds/create.md).
 
-Use the world search to narrow the horizontal carousel by title or description. Each world card summarizes the world and displays a generated world cover when one is available; otherwise it shows a themed placeholder. World-cover generation is managed from **Setup → World Management** and uses the default image provider.
+## Recent campaigns
 
-Select a card to open **World Details**. The details view presents the world's published information and offers two paths:
+**Recent campaigns** lists up to five other active campaigns. Select one to open its story. **All campaigns** opens the full list, where you can search, sort, and find archived campaigns.
 
-- **Edit world** opens **Setup → World Management** for authoring, publishing, version history, and other administrative work.
-- **Create campaign** opens the basic campaign form for a campaign name and playable-character selection. Other settings use the current system defaults.
+**New campaign** opens the form for a new one. See [Create a campaign](./campaigns/create.md).
 
-Choose **Advanced creation** from the basic form to open **Setup → Campaign Management** when you need provider, response-length, turn-control, or other campaign settings. Completing the basic form creates the campaign, opens its Story page, and starts the world's first turn immediately.
+## Your library
 
-Campaign creation still requires an eligible published world version and a complete playable-character roster. The selected world version and character are snapshotted into the new campaign.
+**Your library** counts your worlds, campaigns, and accepted turns.
 
-## Resume a campaign
+**Reported costs** adds up what your providers reported, separately for each currency. It includes only providers that report prices. Nexus does not estimate missing prices or usage. A campaign's **Overview** page divides its costs into story text, illustrations, and Chronicle search.
 
-Use campaign search to narrow the campaign carousel. Campaign cards summarize each campaign and reserve a place for campaign artwork. Select a campaign card to resume it at the latest accepted scene. If that campaign has a durable generation in progress, the Story page reconnects to it.
+## Before your first story
 
-Use **Setup → Campaign Management** for configuration, version upgrades, archive and deletion, Chronicle controls, and illustration settings. The dashboard is intentionally focused on discovery, quick creation, and resume.
-
-## Universal navigation
-
-The slim navigation bar remains available on the dashboard, Story page, and management pages. The themed Infinite Quest Nexus logo returns to the dashboard.
-
-**Dashboard** and **Story** are grouped together before a divider because they switch between the two primary application experiences. Setup and other context-specific controls follow the divider. Open controls use a highlighted state instead of a caret indicator.
-
-- **Dashboard** opens the Nexus landing page.
-- **Story** opens the active campaign, or the empty Story page when no campaign is active.
-- **Setup** groups World Management, Campaign Management, Providers, Import, Chronicle, and related configuration.
-- **Export** appears only in the Story view and offers readable Markdown or print-to-PDF output. Available scene illustrations are included.
-- **About** opens application and release information.
-
-The active destination is highlighted. On narrow screens, the same destinations remain available in the responsive bar.
+If no story text provider is enabled, Home says so. Select **Set up a story text provider** to open **Settings → Providers**, then follow [Configure a story text provider](./providers/text.md).

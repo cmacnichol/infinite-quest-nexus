@@ -1,7 +1,11 @@
 # Select and load a campaign
 
-On the dashboard, use campaign search or the campaign carousel and select a card to resume at the latest accepted scene. If a durable generation is already pending, the Story page reconnects and resumes progress.
+- **Continue the last story:** select **Continue your story** on [Home](../dashboard.md).
+- **Open another story:** select it under **Recent campaigns** on Home, or select **Story** and choose from your active campaigns.
+- **Open a campaign's settings:** select **Campaigns**, then the campaign. **Enter story** opens the story from there.
 
-For advanced review, open **Setup → Campaign Management**, then select a campaign from the list. Review its title, status, pinned version, text profile, and story length before using its story-opening action.
+In the campaign list, **Find a campaign** searches by campaign, world, or character. **Show** switches between active, archived, and all campaigns. **Sort by** orders the list by the last turn played or by title.
 
-A campaign created with the basic dashboard form opens immediately. A zero-turn campaign displays its background when available and queues the world opening action. Configure and test the default text profile before creating or opening it for the first time.
+If a turn is still being written, the story reconnects to it and shows its progress.
+
+A campaign without turns shows the background of its world and its first action. Select **Begin Story** to write the first turn. The button needs an enabled story text provider. Without one, select **Set up a text provider** below it.

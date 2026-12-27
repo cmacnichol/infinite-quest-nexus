@@ -1,19 +1,20 @@
 # Nexus management guide
 
-Infinite Quest Nexus provides the management workflows for reusable worlds, persistent campaigns, Chronicle memory, and independent provider profiles.
+Infinite Quest Nexus manages reusable worlds, persistent campaigns, Chronicle memory, and independent provider profiles.
 
-The [Nexus dashboard](./dashboard.md) is the main landing page. It provides library and campaign totals, searchable world and campaign carousels, quick campaign creation, and one-click campaign resume. Detailed authoring and administration remain in the management workspaces under **Setup**.
+[Home](./dashboard.md) is the start page. It continues your last story, lists your recent campaigns, and starts a new one. **Campaigns**, **Worlds**, and **Settings** hold everything else.
 
 ## Management areas
 
 - [Navigate Nexus](./navigating-nexus.md)
-- [Nexus dashboard](./dashboard.md)
+- [Home](./dashboard.md)
 - [World Library](./worlds/create.md)
 - [Campaigns](./campaigns/create.md)
 - [Chronicle](./chronicle/inspect.md)
 - [Providers](./providers/text.md)
 - [Auxiliary model](./providers/auxiliary.md)
-- [Prompt Library](./prompt-library.md)
+- [Prompts](./prompt-library.md)
+- [Import and export](./operations/system-data-transfer.md)
 - [Turn intent classification retirement](./providers/turn-intent.md)
 
 ## Safety model

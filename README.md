@@ -13,12 +13,12 @@ The player-facing experience is **Infinite Quest**. The management platform is *
 
 The repository contains a production-shaped pre-authentication deployment for a trusted network. It includes:
 
-- A central Nexus dashboard for world discovery, quick campaign creation, campaign resume, and activity totals
+- A Home page that continues your last story, starts a new campaign, and shows totals for your library
 - A database-backed World Library and campaign manager
 - The Infinite Quest player experience
 - Durable, validated Story Engine jobs and recovery
 - Campaign-scoped Chronicle memory and optional embeddings
-- Campaign memory levels in both interfaces, defaulting to Max with enforced continuity review and bounded conflict repair
+- Campaign memory levels, defaulting to Max, with an optional continuity review and bounded conflict repair
 - Independent text, embedding, and illustration provider profiles
 - OpenRouter image-model discovery with image-unit pricing, campaign text-versus-image cost totals, and durable world-cover generation
 - A two-container local Compose deployment
@@ -51,20 +51,19 @@ docker compose up --build
 
 Open:
 
-- Nexus dashboard: `http://localhost:8080/nexus/`
-- Infinite Quest player: `http://localhost:8080/story`
+- Infinite Quest Nexus: `http://localhost:8080/`
 - Readiness check: `http://localhost:8080/health/ready`
 - Application metadata: `http://localhost:8080/api/v1/meta`
 
 Nexus has no login, so only the computer that runs it can open it. Before you open it to other devices, read [Network access](docs/installation/network-access.md#open-nexus-to-other-devices).
 
-Requests to `/` or `/index.html` redirect permanently to the active Nexus application at `/nexus/`.
+The start address forwards to Home at `/app/`.
 
-The slim universal navigation bar links the dashboard, active Story, Setup, and About areas across the application. Setup includes the shared Import workspace; a Story-only Export menu provides Markdown and print-to-PDF output with available illustrations. Published container images expose their release version, source commit, and build timestamp under **About**. World versions, database migrations, export formats, and prompt protocols retain their own independent version numbers.
+The navigation bar leads to **Home**, **Story**, **Campaigns**, **Worlds**, and **Settings**. Import and System Archive are under **Settings → Import and export**. In a story, **Campaign Tools** exports it as Markdown or HTML, or prints it with its illustrations. Published container images show their release version, source commit, and build time under **Campaign Tools → About**. World versions, database migrations, export formats, and prompt protocols retain their own independent version numbers.
 
-The first startup creates the database schema and credential-free initial owner. Configure a text provider under **Setup**, create or import a world in **World Management**, and publish a version. Configure a separate default image provider when you want optional turn illustrations or generated world covers. The dashboard then supports quick campaign creation from a world card and immediately opens the new story; existing campaign cards resume play.
+The first startup creates the database schema and credential-free initial owner. Add a story text provider under **Settings → Providers**, create or import a world under **Worlds**, and publish a version. Then select **New campaign**, and **Begin Story** when the story opens. Home continues it later. Add an image provider when you want illustrations or generated world covers.
 
-Upgrading through migration `0096` enables **Max** memory for every existing campaign. New campaigns, branches and imports also start at Max. Choose Off, Standard, Enhanced or Max in campaign settings or the Story player's campaign tools. Changes apply to newly queued turns; accepted history and already queued jobs retain their existing behavior. Max can add review and repair calls and blocks unresolved continuity conflicts. See [campaign memory settings](docs/nexus-guide/campaigns/configure.md#choose-a-memory-level) and the [upgrade and rollback runbook](docs/runbooks/story-memory-rollout.md), including custom-prompt acknowledgement and explicit operator overrides.
+Upgrading through migration `0096` enables **Max** memory for every existing campaign. New campaigns, branches and imports also start at Max. Choose Off, Standard, Enhanced or Max under **Memory level** on the campaign's **Story** page. Changes apply to newly queued turns; accepted history and already queued jobs retain their existing behavior. With Max, **Check continuity before a turn is accepted** adds review and repair requests and can pause a turn for your decision. It is off in new campaigns. See [campaign memory settings](docs/nexus-guide/campaigns/configure.md#choose-a-memory-level) and the [upgrade and rollback runbook](docs/runbooks/story-memory-rollout.md), including custom-prompt acknowledgement and explicit operator overrides.
 
 Stop the containers while preserving the database and generated assets:
 
@@ -105,7 +104,7 @@ pnpm test
 pnpm build
 ```
 
-For replacement UI development, keep Fastify running on port 8080 with
+For work on the web interface, keep Fastify running on port 8080 with
 `pnpm dev`, then run `pnpm dev:web` in a second terminal. Vite serves the local
 UI and proxies `/api`, `/health`, and the required application asset paths to
 Fastify, preserving same-origin browser behavior.
@@ -119,7 +118,7 @@ When this checkout contains nested worktrees, use `pnpm test:unit --exclude '**/
 The active code is organized under:
 
 ```text
-apps/web/             browser client
+apps/web-next/        web interface
 services/api/         HTTP API and management services
 services/worker/      durable Story Engine and Chronicle work
 packages/contracts/   shared validated payloads

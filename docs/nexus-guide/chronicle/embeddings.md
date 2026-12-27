@@ -8,13 +8,13 @@ New campaigns created from a world use the enabled default Chronicle embeddings 
 4. Select the **Embedding provider** and enter or choose the **Embedding model**.
 5. Review the optional **Document prefix** and **Query prefix**.
 6. Check the **Batch size** against the endpoint's limits.
-7. Review **Production implementation** and **Shadow comparison**. New campaigns created from a world default to **Chunked hybrid** with shadow comparison enabled. Existing settings are preserved.
+7. Open **Indexing details** and review **Production implementation** and **Compare both implementations**, which turns on shadow comparison. New campaigns created from a world default to **Chunked hybrid** with shadow comparison enabled. Existing settings are preserved.
 8. Select **Save and index** to persist the selected configuration. Chunked or shadow-enabled configuration queues `index_memory_chunks_v2`; legacy-only configuration uses legacy embedding work. Until the chunk readiness gate passes, chunked selection uses the complete legacy fallback.
 9. If staging an existing legacy campaign, select **Chunked hybrid** after the index is ready and shadow diagnostics are acceptable. A new campaign already configured for chunked retrieval begins using it when readiness passes; other existing campaigns are not converted.
 
-Production implementation, shadow comparison, prefixes, and batch size are under **Indexing details**.
+The prefixes and the batch size are under **Indexing details** too.
 
-**Shadow comparison** controls diagnostics in explicit Chronicle context previews. A preview honors the saved setting and can compare retrieval implementations without replacing the production context. Ordinary turn generation runs only the configured production implementation and its readiness/fallback path, even with Shadow comparison enabled. This does not change saved defaults or the chunk-index jobs queued by **Save and index**.
+**Compare both implementations** controls diagnostics in explicit Chronicle context previews. A preview honors the saved setting and can compare retrieval implementations without replacing the production context. Ordinary turn generation runs only the configured production implementation and its readiness/fallback path, even with this comparison enabled. This does not change saved defaults or the chunk-index jobs queued by **Save and index**.
 
 Leave prefixes blank to use model-aware defaults when available. Override them only when the embedding model documents another instruction format.
 

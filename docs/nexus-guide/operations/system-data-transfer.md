@@ -9,7 +9,7 @@ not a database clone, merge, synchronization service, or disaster-recovery
 backup.
 
 ::: tip Released capability
-System Archive is enabled by default for the direct runtime and single-node Compose deployment. Its API routes and both Data Transfer clients are available while `SYSTEM_ARCHIVE_ENABLED=true`. Set the value to `false` to withdraw the capability for an instance; World, Campaign, legacy/external, and readable export workflows remain available.
+System Archive is enabled by default for the direct runtime and single-node Compose deployment. Its API routes and its controls under **Settings → Import and export** are available while `SYSTEM_ARCHIVE_ENABLED=true`. Set the value to `false` to withdraw the capability for an instance; World, Campaign, legacy/external, and readable export workflows remain available.
 
 The automated release matrix and an isolated source-to-empty-destination drill have completed. The replicated base Swarm stack remains disabled because its node-local bind mounts are not shared storage; use a reviewed shared-storage topology before enabling System Archive across multiple Swarm nodes.
 
@@ -82,12 +82,12 @@ Import never merges, overwrites, synchronizes, or contacts the Source Instance. 
 
 ## Export and download
 
-In a release-approved validation deployment, open **Data Transfer** in Nexus or `/app/data-transfer` in the replacement UI:
+Open **Settings → Import and export** (`/app/data-transfer`) and go to **Everything at once: the System Archive**:
 
-1. Confirm the capability reports **Available**.
+1. Confirm that it says **Available**.
 2. Select **Create System Archive**.
 3. Monitor the durable export through capture, write, checksum verification, and publication.
-4. Download the published ZIP before it expires.
+4. Select **Download published archive** before the file expires.
 5. Record the job ID and published ZIP-byte SHA-256/strong ETag with your migration evidence.
 
 Only one export can be active for the Current Owner. Export captures a repeatable-read logical snapshot while unrelated operational work may continue. That work is omitted and reported only as safe category counts. Original files are re-read and verified while the ZIP is written; a missing or changed original fails the export instead of publishing an incomplete archive.
@@ -103,6 +103,8 @@ pnpm system-archive -- export --base-url https://source.example --output .\nexus
 Use `--idempotency-key` to replay an ambiguously accepted create request without starting a second logical export.
 
 ## Resumable upload and Import Preview
+
+On the destination, open **Settings → Import and export**. Under **Import into an empty installation**, choose the **System Archive file** and select **Upload and preview**. **Cancel current operation** stops an upload, or an import that has not reached the commit boundary.
 
 The browser and CLI hash the local file, create a durable upload session, and send bounded chunks. The server verifies each chunk's offset, length, and SHA-256, then verifies the assembled file length and hash before opening the archive. Browser JavaScript never opens ZIP entries and never receives a server filesystem path.
 
@@ -133,7 +135,7 @@ The browser cannot raise limits, assert free space, choose a server path, or byp
 
 ## Commit and cancellation boundary
 
-Review the complete preview before committing. System Import requires five explicit acknowledgements:
+Review the complete **Import Preview** before committing. Then confirm every line and select **Import System Archive**. System Import requires five explicit acknowledgements:
 
 1. the archive contains sensitive unencrypted content;
 2. the destination must be empty;
@@ -183,7 +185,7 @@ The durable Import Report reconciles final records and Original Assets against t
 After import:
 
 1. Compare Preview and Import Report record/asset counts and confirm all integrity checks are true.
-2. Re-enter credentials separately for text, image, and embedding profiles.
+2. Under **Settings → Providers**, re-enter credentials separately for text, image, and embedding profiles.
 3. Verify endpoint health **and model discovery** for each profile, then explicitly enable the intended profiles and assignments.
 4. Monitor Chronicle-index and thumbnail rebuilds. Playable authority is committed before these derived jobs complete, but retrieval quality and thumbnails may be limited until they do.
 5. Create new share links and external access. Source sessions, OIDC bindings, and capabilities do not transfer.
@@ -194,11 +196,11 @@ After import:
 
 System Archive uses the private `ARCHIVE_STORAGE_ROOT` for durable upload, preview, and export staging and `ASSET_STORAGE_ROOT` for retained Original Assets. API and worker replicas must see the same durable roots and the same PostgreSQL database. See [Runtime configuration](../../installation/environment-configuration.md#system-archive-settings) for exact settings, limits, bounds, and Compose/Swarm injection requirements.
 
-Do not point archive staging at an OS temporary directory. Do not remove a live staged file, edit System Archive job/upload rows, or copy a private server path to a client. Use the API, Data Transfer UI, or official CLI so database and filesystem authority remain coordinated.
+Do not point archive staging at an OS temporary directory. Do not remove a live staged file, edit System Archive job/upload rows, or copy a private server path to a client. Use the API, the **Import and export** page, or the official CLI so database and filesystem authority remain coordinated.
 
 ### API surface
 
-The CLI and both browser products use only these Current Owner-scoped routes:
+The CLI and the browser use only these Current Owner-scoped routes:
 
 | Method | Route | Purpose |
 | --- | --- | --- |

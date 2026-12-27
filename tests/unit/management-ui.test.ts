@@ -128,6 +128,7 @@ function managementFunctions<T extends Record<string, (...args: never[]) => unkn
     campaignCharacterSettings: null,
     renderPlayModeSelect,
     PLAY_MODE_LOCKED_NOTE,
+    oldAddress: (address: string) => address,
     ...bindings
   };
   const bindingNames = Object.keys(resolvedBindings);

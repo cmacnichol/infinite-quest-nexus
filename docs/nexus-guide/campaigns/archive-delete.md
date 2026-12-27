@@ -1,10 +1,12 @@
 # Archive or delete a campaign
 
+Open **Campaigns**, select the campaign, and open its **Data** page.
+
 ## Archive
 
-Set **Status** to **Archived** and select **Save campaign**. Archiving keeps the accepted ledger, state, Chronicle, assets, and audit records while removing the campaign from ordinary active play.
+Select **Archive campaign** and confirm. Archiving keeps the accepted ledger, state, Chronicle, assets, and audit records while removing the campaign from ordinary active play.
 
-Set the status back to **Active** to resume.
+To resume, set **Show** to **Archived** in the campaign list, open the campaign, and select **Restore campaign** on its **Data** page.
 
 ## Delete
 
@@ -12,7 +14,7 @@ Set the status back to **Active** to resume.
 Campaign deletion removes its accepted turns, campaign state, Chronicle memory, jobs, and asset records. Export important story data and verify an operator backup first.
 :::
 
-1. Select **Delete campaign**.
+1. On the **Data** page, select **Delete campaign**.
 2. Type the exact campaign title.
 3. Confirm deletion.
 

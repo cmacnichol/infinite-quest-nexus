@@ -165,6 +165,7 @@ import type { CharacterPhotoPublication } from "../../runtime/src/character-phot
 import { createPrivateCharacterPhotoPublicationComposition } from "../../runtime/src/character-photo-publication-composition.js";
 import type { CampaignCastApplication } from "../../../packages/application/src/campaign-cast/index.js";
 import { registerAuthoringRoutes } from "./authoring-routes.js";
+import { registerOldAddresses } from "./old-addresses.js";
 import { registerReaderHistoryRoutes } from "./reader-history-routes.js";
 import { acquireAdmission, releaseAdmission } from "./admission-service.js";
 import { createApiAssetComposition } from "../../runtime/src/api-asset-composition.js";
@@ -275,7 +276,8 @@ function staticFileTarget(
     const relativePath = pathname.slice("/nexus/".length);
     return { rootPath: config.legacyWebRoot, relativePath: relativePath === "" || relativePath.endsWith("/") ? `${relativePath}index.html` : relativePath };
   }
-  if (pathname === "/story" || (/^\/story\/[^/]+$/u.test(pathname) && !pathname.endsWith("/"))) {
+  if (pathname === "/old/") return { rootPath: config.legacyWebRoot, relativePath: "index.html" };
+  if (/^\/old\/story(?:\/[^/]+)?$/u.test(pathname)) {
     return { rootPath: config.legacyWebRoot, relativePath: "story.html" };
   }
   if (pathname.startsWith("/app/")) {
@@ -989,8 +991,7 @@ export async function buildServer({
     maxAge: "30d"
   });
 
-  app.get("/", async (_request, reply) => reply.redirect("/nexus/", 308));
-  app.get("/index.html", async (_request, reply) => reply.redirect("/nexus/", 308));
+  registerOldAddresses(app);
   app.get("/app", async (_request, reply) => reply.redirect("/app/", 308));
 
   await app.register(async (staticGroup) => {
@@ -1014,7 +1015,7 @@ export async function buildServer({
     await staticGroup.register(fastifyStatic, {
       root: config.legacyWebRoot,
       prefix: "/nexus/",
-      index: ["index.html"],
+      index: false,
       decorateReply: true,
       preCompressed: true,
       etag: false,
@@ -1022,9 +1023,10 @@ export async function buildServer({
       setHeaders: setStaticCacheHeader
     });
 
-    // Story Player — clean URL for campaign gameplay.
-    staticGroup.get("/story", async (_request, reply) => reply.sendFile("story.html", config.legacyWebRoot));
-    staticGroup.get("/story/:campaignId", async (_request, reply) => reply.sendFile("story.html", config.legacyWebRoot));
+    // The old interface, as a way back until it is removed. Its files stay under /nexus/.
+    staticGroup.get("/old/", async (_request, reply) => reply.sendFile("index.html", config.legacyWebRoot));
+    staticGroup.get("/old/story", async (_request, reply) => reply.sendFile("story.html", config.legacyWebRoot));
+    staticGroup.get("/old/story/:campaignId", async (_request, reply) => reply.sendFile("story.html", config.legacyWebRoot));
 
     await staticGroup.register(async (appScope) => {
       appScope.setNotFoundHandler(async (request, reply) => {

@@ -12,10 +12,25 @@ An image job can add or replace artwork for an accepted turn. It cannot:
 - See private mechanics, scratchpads, raw responses, or rejected narration
 - Reuse text-provider credentials automatically
 
-## View and regenerate an image
+## Turn automatic pictures on or off
 
-When a scene has artwork, its image controls can open **Edit image prompt**. Review the fiction-only prompt and select **🖼️ Regenerate image**. The story and choices remain unchanged.
+Open the campaign's **Illustrations** page. Under **Automatic pictures**, choose whether accepted turns get no pictures, pictures from your image library, or new pictures, then select **Save picture settings**. New pictures need an image provider, and the provider may charge for each one.
+
+## Make and change pictures in the story
+
+The **Pictures** menu below a turn holds the actions for that turn:
+
+- **Make pictures for this turn** or **Make missing pictures**
+- **Make all pictures again**
+- **Find a match in the image library**
+- **Why these pictures?**
+- **Hide pictures of this turn** and **Show pictures of this turn**
+- **Refresh pictures**
+
+To change one picture of the latest turn, open **Change picture** on it and select **Describe it differently…**. Review the description under **What the picture shows** and select **Make this picture again**. The story and suggestions remain unchanged. When a picture has several versions, the arrows on it switch between them.
+
+To hide all pictures while you read, open **Profile → User Profile** in the story and clear **Show artwork in this campaign**. This applies to the device you use.
 
 ## Failures
 
-If image generation is disabled, unavailable, incompatible, or unsuccessful, the accepted story remains complete. An administrator can retry a recoverable image job from the campaign's **Campaign illustrations** section without regenerating narration.
+If image generation is disabled, unavailable, incompatible, or unsuccessful, the accepted story remains complete. **Try again** in the **Change picture** menu repeats a failed picture of the latest turn. For earlier turns, open the campaign's **Illustrations** page and use **Add missing pictures**, or open **History** there and choose **Manage turn → Make pictures again**. None of these write the narration again.

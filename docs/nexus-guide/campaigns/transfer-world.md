@@ -1,14 +1,13 @@
-# Transfer a campaign to another world
+# Continue a campaign in another world
 
-Use a cross-world transfer when you want to continue an existing campaign's accepted history against the canon of a different world. Transfer creates a new campaign; it does not alter the original.
+Use this when you want to continue an existing campaign's accepted history against the canon of a different world. It creates a new campaign and does not alter the original.
 
-1. Open **Campaigns** and select the source campaign.
-2. Select **Transfer to another world…**.
-3. Choose an active target world and an exact published version.
-4. Name the new campaign.
-5. Review the compatibility preview. Resolve blocking findings and acknowledge any warnings.
-6. Select **Create transferred campaign**.
-7. Review the newly selected campaign before continuing its story.
+1. Open **Campaigns**, select the campaign, then open **World & Transfer**.
+2. Under **Continue in another world**, choose the **Other world** and the **Version of that world**.
+3. Enter the **Title of the copy**.
+4. Select **Check the other world** and read the notes. Resolve what prevents the copy. If there are warnings, tick **I have read these notes and want to continue**.
+5. Select **Create the copy**. The new campaign opens.
+6. Review it before you continue its story.
 
 Nexus preserves the source character snapshot, accumulated campaign state, and accepted turns. Future story generation uses the target version's world canon. Target defaults are not silently merged into the existing state, and conflicts are reported rather than automatically rewritten.
 

@@ -226,7 +226,7 @@ it("serves custom Story and SPA HTML through negotiation, including HEAD and saf
     await writeSidecars(join(fixture.legacyWebRoot, "index.html"), Buffer.from("<!doctype html><title>Nexus</title>"));
     await writeSidecars(join(fixture.nextWebRoot, "index.html"), Buffer.from("<!doctype html><title>New App</title>"));
 
-    for (const path of ["/story", "/story/campaign-123", "/app/", "/app/worlds/example"]) {
+    for (const path of ["/old/story", "/old/story/campaign-123", "/app/", "/app/worlds/example"]) {
       const response = await fixture.app.inject({ url: path, headers: { "accept-encoding": "gzip", origin: TEST_ORIGIN } });
       expect(response.statusCode).toBe(200);
       expect(response.headers["content-encoding"]).toBe("gzip");
@@ -237,7 +237,7 @@ it("serves custom Story and SPA HTML through negotiation, including HEAD and saf
       expect(response.headers["x-content-type-options"]).toBe("nosniff");
     }
 
-    for (const path of ["/nexus/", "/story", "/story/campaign-123", "/app/", "/app/worlds/example"]) {
+    for (const path of ["/old/", "/old/story", "/old/story/campaign-123", "/app/", "/app/worlds/example"]) {
       const get = await fixture.app.inject({ url: path, headers: { "accept-encoding": "gzip", origin: TEST_ORIGIN } });
       const head = await fixture.app.inject({ method: "HEAD", url: path, headers: { "accept-encoding": "gzip", origin: TEST_ORIGIN } });
       expect(head.statusCode).toBe(200);

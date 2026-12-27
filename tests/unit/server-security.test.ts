@@ -588,15 +588,29 @@ describe("API server security and CORS headers", () => {
     await app.close();
   });
 
-  it.each(["/", "/index.html"])("redirects %s to the active Nexus client without serving legacy HTML", async (url) => {
+  const campaign = "22222222-2222-4222-8222-222222222222";
+  it.each([
+    ["/", "/app/"],
+    ["/index.html", "/app/"],
+    ["/nexus", "/app/"],
+    ["/nexus/", "/app/"],
+    ["/nexus/index.html", "/app/"],
+    ["/story", "/app/story"],
+    [`/story/${campaign}`, `/app/story/${campaign}`],
+    [`/story/${campaign}?turn=12`, `/app/story/${campaign}?turn=12`],
+    [`/story/${campaign}?turn=x`, `/app/story/${campaign}`],
+    [`/story/${campaign}?character=abc`, `/app/story/${campaign}#characters`],
+    ["/story/%2F%2Fexample.com", "/app/story/%2F%2Fexample.com"]
+  ])("forwards %s to %s for now", async (url, target) => {
     const config = makeConfig();
     const mockPool = { query: async () => ({ rows: [] }) } as unknown as DatabasePool;
     const app = await buildServer(serverOptions({ config, pool: mockPool }));
 
     const response = await app.inject({ method: "GET", url });
 
-    expect(response.statusCode).toBe(308);
-    expect(response.headers.location).toBe("/nexus/");
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe(target);
+    expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.headers["content-type"] ?? "").not.toContain("text/html");
     expect(response.payload).not.toContain("<!DOCTYPE html>");
 
@@ -697,7 +711,7 @@ describe("API server security and CORS headers", () => {
         });
       }
 
-      const story = await app.inject({ method: "GET", url: "/story/not-real" });
+      const story = await app.inject({ method: "GET", url: "/old/story/not-real" });
       expect(story.statusCode).toBe(200);
       expect(story.payload).toContain("legacy story shell");
       expect(story.payload).not.toContain("replacement app shell");
@@ -710,13 +724,13 @@ describe("API server security and CORS headers", () => {
     }
   });
 
-  it("keeps legacy Nexus and Story routes on the explicit legacy root", async () => {
+  it("keeps the old interface under /old/", async () => {
     const fixture = await staticRootFixture();
     const app = await buildServer(serverOptions({ config: fixture.config, pool: mockPool }));
 
     try {
-      const nexus = await app.inject({ method: "GET", url: "/nexus/" });
-      const story = await app.inject({ method: "GET", url: "/story" });
+      const nexus = await app.inject({ method: "GET", url: "/old/" });
+      const story = await app.inject({ method: "GET", url: "/old/story" });
 
       expect(nexus.statusCode).toBe(200);
       expect(nexus.payload).toContain("legacy nexus shell");

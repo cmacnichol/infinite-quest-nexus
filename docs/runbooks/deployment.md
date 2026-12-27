@@ -838,6 +838,16 @@ Apply migration `0177_interrupted_attempt_receipts` before you upgrade the API a
 
 **Rollback.** Leave the migration in place. An older version works with it, but it does not know the new receipts, so an activation can stop there again. To remove the migration as well, run the down migration. It refuses while a receipt exists that the older version cannot read.
 
+## Start address rollout
+
+The new web interface now opens at `/`. It needs no migration and no setting. Replace every API node together.
+
+- **Old addresses forward.** `/nexus/` and `/story` lead to the matching new page and keep the selected world, campaign, story and turn. This also works in a browser that remembers the earlier permanent redirect. The new redirects are temporary (302), and browsers do not store them.
+- **The way back is `/old/`.** The previous interface stays there until it is removed. A few functions exist only there, most of all the Activity Log with earlier requests. [ADR 0066](../architecture/0066-new-interface-at-the-start-address.md) has the list.
+- **People keep their reading settings, unsent drafts, reading position and unfinished uploads.** Browsers forget which story was open last, so Home offers the campaign that was played last.
+- **Check your reverse proxy.** If it lets only certain paths through, add `/app/` and `/old/`. The files of the previous interface still load from `/nexus/`.
+- **Going back to an older version needs no preparation.** It serves the previous interface at `/` again.
+
 ## Tracked outfits rollout
 
 Tracked outfits need no migration and no setting. Replace every API and worker node together.

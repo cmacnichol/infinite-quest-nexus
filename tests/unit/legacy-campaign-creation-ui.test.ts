@@ -69,6 +69,7 @@ function submitHarness(overrides: Record<string, unknown> = {}) {
     loadCampaigns,
     worldMessage: vi.fn(),
     ownerDevice: { setItem },
+    oldAddress: (address: string) => address,
     window: { location: { assign } },
     ...overrides
   };

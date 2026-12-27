@@ -14,6 +14,8 @@ vi.mock("../../apps/web-next/src/campaign-editor-page", () => ({ mountCampaignEd
 vi.mock("../../apps/web-next/src/data-transfer-page", () => ({ mountDataTransferPage: () => mocked.mount("transfer") }));
 vi.mock("../../apps/web-next/src/settings/page", () => ({ mountSettingsPage: (_root: unknown, { section }: { section: string }) => mocked.mount(`settings ${section}`) }));
 
+const ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
 async function settle(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
@@ -88,5 +90,32 @@ it("leads the old address of a campaign's settings to its page, and shows nothin
   await settle();
   expect(fixture.replace).toHaveBeenCalledExactlyOnceWith(`/app/campaigns/${campaignId}/illustrations`);
   expect(fixture.mount).not.toHaveBeenCalled();
+  fixture.restore();
+});
+
+it.each([
+  ["#world-library", "/app/worlds"],
+  [`#world-library?worldId=${ID}`, `/app/worlds/${ID}`],
+  ["#campaigns", "/app/campaigns"],
+  [`#campaigns?campaignId=${ID.toUpperCase()}`, `/app/campaigns/${ID}/overview`],
+  ["#campaigns?campaignId=//elsewhere.example", "/app/campaigns"],
+  ["#providers", "/app/settings?section=providers"],
+  ["#prompt-library", "/app/settings?section=prompts"],
+  [`#prompt-library?campaignId=${ID}`, `/app/campaigns/${ID}/prompts`],
+  ["#data-transfer", "/app/data-transfer"],
+  ["#imports", "/app/data-transfer"]
+])("forwards the old library address %s to %s", async (hash, target) => {
+  const fixture = await boot(() => Promise.resolve(), `/app/${hash}`);
+  await settle();
+  expect(fixture.replace).toHaveBeenCalledExactlyOnceWith(target);
+  expect(fixture.mount).not.toHaveBeenCalled();
+  fixture.restore();
+});
+
+it.each(["", "#dashboard", "#main-content", "#unknown?worldId=1"])("opens Home for the address part \"%s\"", async (hash) => {
+  const fixture = await boot(() => Promise.resolve(), `/app/${hash}`);
+  await settle();
+  expect(fixture.replace).not.toHaveBeenCalled();
+  expect(fixture.mount).toHaveBeenCalledExactlyOnceWith("home");
   fixture.restore();
 });

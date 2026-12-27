@@ -1,15 +1,15 @@
 # Configure an image provider
 
-Create a separate provider profile with the **Illustrations** role.
-
-1. Enter its independent base URL and API key.
-2. Discover or enter an image-capable model.
+1. Open **Settings → Providers**, select **New provider profile**, and choose the **Illustrations** role. Enter its own base URL and API key.
+2. Select **Refresh models** and choose an image-capable model, or enter its ID.
 3. Under **Picture settings**, choose the image size, quality and file format that campaigns start with.
-4. Save and enable the profile.
-5. Open the campaign and choose **Illustrations**.
+4. Select **Save provider**.
+5. Open **Campaigns**, then the campaign, then **Illustrations**.
 6. Under **Automatic pictures**, choose when new pictures are made, the provider and the model.
 7. Open **Size, quality and prompt** to change the size, quality, file format or number of attempts for this campaign.
 8. Select **Save picture settings**.
+
+**Image provider** at the top of the page has its own button, **Save image provider**. It makes the pictures that you ask for in the story. Under **Earlier turns**, **Add missing pictures** makes the pictures that earlier turns lack, and **Make all pictures again** makes all of them again. Your provider may charge for each picture.
 
 OpenRouter uses its dedicated image API; Sogni offers separate Creative Workflow and Supernet SDK asynchronous adapters; generic profiles use a compatible image-generation endpoint. Nexus validates PNG, JPEG, or WebP before storing it. Temporary Sogni artifact URLs are downloaded by the worker and are not retained as the generated asset; generic image URLs and SVG output are rejected.
 
@@ -47,9 +47,9 @@ The new description replaces the text in the box, and no picture is made yet. Re
 
 A description gives a slightly different person in every picture. To keep the same face, let Nexus send the portraits of the characters:
 
-1. See on the campaign's **Characters** page whether the characters who appear often have a portrait you like. Nexus makes one for each new character, unless [**Auto photo**](../../player-guide/characters-and-stats.md#auto-photo) is off.
-2. Open the campaign and choose **Illustrations**.
-3. Under **Automatic pictures**, select **Send portraits with the picture request**.
+1. Open **Characters** in the story and see whether the characters who appear often have a portrait you like. Nexus makes one for each new character, unless [**Auto photo**](../../player-guide/characters-and-stats.md#auto-photo) is off.
+2. Open **Campaigns**, then the campaign, then **Illustrations**.
+3. Under **Automatic pictures**, tick **Send portraits with the picture request**.
 4. Select **Save picture settings**.
 
 The setting is off for every campaign until you switch it on. **The portraits then go to your image provider.** If a portrait shows a real person, think about whether that provider may have it. Nexus sends a copy of at most 1,024 pixels on a side, without the metadata of the file, such as the place where a photo was taken.
@@ -107,7 +107,7 @@ If llama-swap requires an API key, enter it in the profile. Without it, the mode
 
 ### Style and exclusions
 
-The **Style** group appears when the campaign generates images.
+Both fields are on the campaign's **Illustrations** page, under **Automatic pictures**.
 
 - **Art style** is the first line of every generated image prompt: `Art style: …`. Use it to keep one medium and palette across the campaign, for example "ink and watercolor storybook, muted palette". When it is set, the text model does not choose its own style. Leave it empty to let each prompt choose. When you make one picture again, you can change this line for that picture.
 - **Keep out of pictures** lists things images should not contain. New campaigns start with text, captions, watermarks, logos, interface elements, speech bubbles, and borders excluded.
@@ -131,6 +131,6 @@ For Sogni-specific profile defaults and troubleshooting, see [Configure Sogni](.
 
 ## Generate a world cover
 
-Set an enabled image profile as the default image provider and give it a default model. In **World Management**, either select **Generate cover** when creating a world or select an existing world and use the **World cover** control on the Overview tab. Leave the prompt blank to build a fiction-only cover prompt from the world's genre, tone, and premise, or provide a custom fiction-only prompt. The title stays out, because an image model would try to write it on the picture.
+Set an enabled image profile as the default image provider and give it a default model. When you create a world, choose **Generate a cover** in the **Cover** step. For an existing world, open **Worlds**, then the world, then **Assets**, and select **Generate a cover** under **World cover**. Leave **What the cover shows (optional)** blank to build a fiction-only cover prompt from the world's genre, tone, and premise, or provide a custom fiction-only prompt. The title stays out, because an image model would try to write it on the picture.
 
 World covers are durable image jobs, so slow and asynchronous providers remain supported. A cover is stored as a Nexus asset and does not block saving, publishing, or campaign creation. Cover charges are retained on the image job but are not added to any campaign cost total because no campaign caused the request.

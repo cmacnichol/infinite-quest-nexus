@@ -1,6 +1,6 @@
 # Choose and connect providers
 
-Open **Settings → Providers** to manage the current user's provider profiles. Personal reading, theme, and device preferences stay under **User Profile** in the user menu. Installation unlock grants no authority over another user's providers or credentials.
+Open **Settings → Providers** to manage the current user's provider profiles. Personal reading, theme, and device preferences stay under **Profile → User Profile**. Installation unlock grants no authority over another user's providers or credentials.
 
 | Provider type | Common role | Notes |
 | --- | --- | --- |
@@ -414,7 +414,7 @@ Some models on OpenRouter, such as Claude, cache a prompt only when the request 
 
 ### Choosing structured output for OpenAI and Anthropic
 
-Open **Settings → Provider Profiles** and edit the story text profile. **Model Configuration** shows whether native V2 admission is enabled on the running server. New profiles start with **Legacy JSON** and need nothing more. If you choose **Require verified schema**, saving keeps that choice even while admission is disabled, the default for Compose.
+Open **Settings → Providers** and edit the story text profile. **Model Configuration** shows whether native V2 admission is enabled on the running server. New profiles start with **Legacy JSON** and need nothing more. If you choose **Require verified schema**, saving keeps that choice even while admission is disabled, the default for Compose.
 
 - To use **Require verified schema**, set `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true` and mount the reviewed records as `TEXT_SCHEMA_VERIFICATION_FILE` using the Compose override above with your registry filename. Recreate the app container. The records must cover the provider, endpoint, model, streaming setting and every required operation and delivery mode. The sections below describe how to generate them.
 - To run without verified schemas, open **Advanced model and provider settings → Structured output**, select **Legacy JSON** and save the profile.

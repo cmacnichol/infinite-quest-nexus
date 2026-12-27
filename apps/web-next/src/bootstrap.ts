@@ -15,6 +15,7 @@ import { mountWorldLibraryPage, type MountedPage } from "./world-library-page";
 import { mountStoryPlayerPage } from "./story-player-page";
 import { storyRouteFromLocation } from "./story-route";
 import { mountHomePage } from "./home/home-page";
+import { oldLibraryTarget } from "./navigation/old-address";
 import { isAppEntryPath } from "./navigation/story-resume";
 import { mountDataTransferPage } from "./data-transfer-page";
 import { provideRandomIds } from "./random-ids";
@@ -32,7 +33,12 @@ async function start(): Promise<MountedPage | null> {
   await ensureWebAwesome();
   if (pageDisposed) return null;
   const address = new URL(window.location.href);
-  if (isAppEntryPath(address.pathname)) return mountHomePage(appRoot);
+  if (isAppEntryPath(address.pathname)) {
+    const target = oldLibraryTarget(address.hash);
+    if (target === null) return mountHomePage(appRoot);
+    window.location.replace(target);
+    return null;
+  }
   const moved = movedSettingsPath(address);
   if (moved) {
     window.location.replace(moved);

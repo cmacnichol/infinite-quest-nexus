@@ -100,8 +100,9 @@ export default withMermaid({
           text: "Nexus Guide",
           items: [
             { text: "Overview", link: "/nexus-guide/" },
-            { text: "Dashboard", link: "/nexus-guide/dashboard" },
-            { text: "Navigate Nexus", link: "/nexus-guide/navigating-nexus" }
+            { text: "Home", link: "/nexus-guide/dashboard" },
+            { text: "Navigate Nexus", link: "/nexus-guide/navigating-nexus" },
+            { text: "Prompts", link: "/nexus-guide/prompt-library" }
           ]
         },
         {
@@ -110,10 +111,10 @@ export default withMermaid({
           items: [
             { text: "Create a world", link: "/nexus-guide/worlds/create" },
             { text: "Edit drafts", link: "/nexus-guide/worlds/edit-drafts" },
-            { text: "Playable characters", link: "/nexus-guide/worlds/characters" },
+            { text: "Characters", link: "/nexus-guide/worlds/characters" },
             { text: "Publish a version", link: "/nexus-guide/worlds/publish" },
             { text: "Version history", link: "/nexus-guide/worlds/version-history" },
-            { text: "Fork a version", link: "/nexus-guide/worlds/fork" },
+            { text: "Copy a world", link: "/nexus-guide/worlds/fork" },
             { text: "Archive and restore", link: "/nexus-guide/worlds/archive-restore" },
             { text: "Delete worlds or versions", link: "/nexus-guide/worlds/delete" },
             { text: "Import and export", link: "/nexus-guide/worlds/import-export" }

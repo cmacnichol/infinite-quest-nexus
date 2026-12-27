@@ -2,14 +2,16 @@
 
 ## Production retrieval
 
+Choose the **Production implementation** on the campaign's **Chronicle** page, under **Indexing details**.
+
 | Implementation | Behavior |
 | --- | --- |
 | Legacy hybrid | Uses the established memory-level lexical, entity, semantic, recency, and chronology path. Chronological coverage is a deterministic evenly-spaced sample of at most 32 memories, so a long campaign does not fill the prompt with every past turn and crowd out relevance-selected entries. |
 | Chunked hybrid | Default for new campaigns created from a world. Uses current deterministic chunks, the generated weighted reciprocal-rank-fusion profile, and deterministic diversity limits. It falls back to the complete legacy path unless the chunk index meets the readiness gate. |
 
-Enabling **Shadow comparison** calculates lexical, legacy-hybrid, and proposed chunked results for diagnostics while legacy or chunked production selection continues independently. Shadow comparison never changes production selection. It is enabled by default for new campaigns created from a world; existing campaign settings are unchanged.
+**Compare both implementations** turns on shadow comparison. It calculates lexical, legacy-hybrid, and proposed chunked results for diagnostics while legacy or chunked production selection continues independently. Shadow comparison never changes production selection. It is enabled by default for new campaigns created from a world; existing campaign settings are unchanged.
 
-New campaigns created from a world automatically enable Semantic Retrieval and queue indexing when the enabled default Chronicle embeddings profile has a model configured. Otherwise Chronicle uses lexical retrieval. To enable semantic search manually, choose the profile and model and select **Save & index**.
+New campaigns created from a world automatically enable Semantic Retrieval and queue indexing when the enabled default Chronicle embeddings profile has a model configured. Otherwise Chronicle uses lexical retrieval. To enable semantic search manually, choose the profile and model and select **Save and index**.
 
 Chunked retrieval is eligible at 100% terminal coverage: every current parent has a terminal current-protocol chunk, every current chunk is terminal, at least one current chunk is embedded, and the latest chunk job is completed or absent. A fully sanitized-skipped index uses the complete legacy path with the existing `chunk_index_not_ready` fallback. Available ranks are combined by weighted reciprocal-rank fusion only after the readiness gate, followed by deterministic duplicate and diversity controls. There is no reranking stage or separate reranker provider.
 
@@ -36,13 +38,15 @@ history.
 
 ## Compression
 
+On the **Chronicle** page, **Compression** applies to **Search the Chronicle only**.
+
 | Mode | Behavior |
 | --- | --- |
 | Automatic | Uses the least compressed selection that fits the effective budget |
-| Full history | Preserves complete selected action and narration memories |
+| Full text | Preserves complete selected action and narration memories |
 | Balanced | Preserves complete actions with bounded older narration |
 | Compact | Uses action and outcome excerpts |
-| Summary + recent | Uses the newest summary checkpoint plus recent and relevant turns |
+| Summary | Uses the newest summary checkpoint plus recent and relevant turns |
 
 The Story Engine reserves room for prompt overhead and provider output before selecting memory. When the available context is tight, it sheds lower-priority derived material instead of dropping authoritative current-scene requirements.
 

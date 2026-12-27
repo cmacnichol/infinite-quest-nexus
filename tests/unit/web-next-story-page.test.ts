@@ -593,7 +593,7 @@ describe("Story Player page shell", () => {
 
   it("offers the campaigns when the address names none", async () => {
     const page = fixture();
-    const list = vi.fn().mockResolvedValue({ campaigns: [campaignSummary()] });
+    const list = vi.fn().mockResolvedValue({ campaigns: [campaignSummary(), campaignSummary({ id: "99999999-9999-4999-8999-999999999999", title: "Put away", status: "archived" })] });
     const mounted = mountStoryPlayerPage(page.root, { campaignId: null, turnNumber: null }, composition({ list }));
     await settle();
 
@@ -871,6 +871,19 @@ describe("Story Player page shell", () => {
         inputModeSource: "opening_action"
       })
     }));
+    mounted.dispose();
+  });
+
+  it("begins a world without a first action with a sentence of its own", async () => {
+    const page = fixture(), loaded = sync();
+    const base = composition({ syncStatus: vi.fn().mockResolvedValue({ ...loaded, world: { ...loaded.world, firstAction: "  " } }) });
+    const submit = vi.fn().mockRejectedValue(new Error("stop here"));
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, { ...base, workflow: { ...base.workflow, submit } } as StoryPlayerComposition);
+    await settle();
+    expect(page.document.querySelector("[data-first-action]")?.textContent).toBe("Begin the adventure.");
+    page.document.querySelector<HTMLButtonElement>("[data-action='begin-story']")?.click();
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit).toHaveBeenCalledWith(campaignId, expect.objectContaining({ request: expect.objectContaining({ action: "Begin the adventure." }) }));
     mounted.dispose();
   });
 

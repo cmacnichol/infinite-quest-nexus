@@ -26,4 +26,4 @@ Readiness queries PostgreSQL and requires the `vector` extension. It returns dat
 
 ## Product smoke test
 
-Open Nexus, create an enabled text profile, discover a model, and create a draft world. This verifies application writes and provider reachability more completely than the health endpoints alone.
+Open `http://localhost:8080/`. Under **Settings → Providers**, add a **Story text** profile and choose one of its models. Then create a world under **Worlds**. This verifies application writes and provider reachability more completely than the health endpoints alone.

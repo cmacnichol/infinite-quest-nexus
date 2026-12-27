@@ -1809,8 +1809,8 @@ describe("Story route coexistence", () => {
     const app = await buildServer(serverOptions({ config: config(storyStorageRoot), pool: mockPool() }));
     try {
       const [legacyRoot, legacyCampaign, replacementRoot, replacementCampaign, worldLibrary, worldEditor, missingAsset] = await Promise.all([
-        app.inject({ method: "GET", url: "/story" }),
-        app.inject({ method: "GET", url: "/story/campaign-1" }),
+        app.inject({ method: "GET", url: "/old/story" }),
+        app.inject({ method: "GET", url: "/old/story/campaign-1" }),
         app.inject({ method: "GET", url: "/app/story" }),
         app.inject({ method: "GET", url: "/app/story/campaign-1" }),
         app.inject({ method: "GET", url: "/app/worlds" }),

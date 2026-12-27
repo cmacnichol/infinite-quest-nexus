@@ -2,6 +2,8 @@
 
 ## Check the profile
 
+Open **Settings → Providers**. The cards for **Story text**, **Illustrations** and **Chronicle embeddings** show the health, the model inventory and structured output. **Check model inventory** asks the provider again. To check a profile, select **Edit** beside it:
+
 - Confirm **Profile enabled** is selected.
 - Confirm the role matches the intended story text, embedding, or image use.
 - Confirm the base URL is reachable from the application or worker container, not merely from the host browser. The model picker says [why it was not reached](./model-discovery.md#why-the-model-list-is-unavailable).
@@ -13,7 +15,7 @@ For Sogni, the request timeout applies separately to workflow submission and pol
 
 ## Saved provider identity mismatch
 
-If Story reports that the saved provider identity no longer matches a job, check the provider settings, select **Discard this attempt**, then start the turn again. The same holds for every failure that a setting causes: an attempt keeps the settings it began with, so only a new one uses the corrected ones. The panel then offers no **Try again**, names the setting and links to it. Discarding an attempt leaves accepted turns unchanged. The older interface calls the button **Discard generation job**.
+If Story reports that the saved provider identity no longer matches a job, check the provider settings, select **Discard this attempt**, then start the turn again. The same holds for every failure that a setting causes: an attempt keeps the settings it began with, so only a new one uses the corrected ones. The panel then offers no **Try again**, names the setting and links to it. Discarding an attempt leaves accepted turns unchanged.
 
 ## Manifest gateway errors
 
@@ -28,7 +30,7 @@ Manifest can return an error in an assistant message even when HTTP reports succ
 | `fallback_exhausted` | The primary and all backups failed. Check the tier's routes and upstream health. The gateway can keep the primary status and code. Nexus also checks the fallback exhaustion header. |
 | `M101`, `M303`, `M500` | Check that the harness has a usable route, that the gateway can reach the selected provider and that the gateway is healthy. |
 
-Manifest Cloud allows [10 requests in flight per workspace](https://manifest.build/llm-gateway/docs/errors/M203) across all harnesses. A stream occupies one slot until it ends. Start with one or two simultaneous requests and leave room for other clients. **Text provider capacity** controls shared slots. A profile's **Character tracking requests at once** setting uses a separate pool when configured, so count those requests too. Self-hosted gateways can change `MANIFEST_CONCURRENCY_MAX` per replica.
+Manifest Cloud allows [10 requests in flight per workspace](https://manifest.build/llm-gateway/docs/errors/M203) across all harnesses. A stream occupies one slot until it ends. Start with one or two simultaneous requests and leave room for other clients. **Text provider capacity**, under **Settings → Performance and Requests**, controls shared slots. A profile's **Character tracking requests at once** setting uses a separate pool when configured, so count those requests too. Self-hosted gateways can change `MANIFEST_CONCURRENCY_MAX` per replica.
 
 See the [Manifest error reference](https://manifest.build/llm-gateway/docs/errors) for additional codes.
 
