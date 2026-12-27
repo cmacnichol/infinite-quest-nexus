@@ -1,3 +1,4 @@
+import { runHandler } from "./abandoned-reply.js";
 import { LEGACY_STORY_IMPORT_PATH, LEGACY_STORY_PREVIEW_PATH } from "../../../packages/contracts/src/imports.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -68,7 +69,7 @@ export function installRequestAdmission(app:FastifyInstance,pool:DatabasePool,co
       if(state)state.pendingHandlers++;
       try {
         if(state?.responseEnded)return;
-        return await handler.call(this,request,reply);
+        return await runHandler(reply,()=>handler.call(this,request,reply));
       }finally{
         if(state)state.pendingHandlers--;
         await release(request);

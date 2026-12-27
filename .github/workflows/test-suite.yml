@@ -43,6 +43,9 @@ jobs:
       - name: Reject story exports and sensitive data
         run: pnpm check:data
 
+      - name: Reject shipped packages with known vulnerabilities
+        run: pnpm check:advisories
+
       - name: Type check
         run: pnpm check
 

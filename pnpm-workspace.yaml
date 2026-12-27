@@ -8,9 +8,10 @@ allowBuilds:
   esbuild: true
   sharp: true
 
-minimumReleaseAgeExclude:
-  - fast-uri@3.1.5 || 4.1.2
-  - brace-expansion@5.0.9
+# Only Web Awesome's server rendering uses parse5, and Nexus does not load that. The range of @lit-labs/ssr has no fixed version.
+overrides:
+  "@lit-labs/ssr>parse5": ^8.1.1
+  "@parse5/tools>parse5": ^8.1.1
 
 onlyBuiltDependencies:
   - esbuild

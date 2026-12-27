@@ -193,17 +193,20 @@ describe("provider output schema registry", () => {
     }
   });
 
-  it("keeps UTF-16 length authority in the continuity contract when JSON Schema counts Unicode code points", () => {
-    const astralQuote = "😀".repeat(1000);
-    const response = {
+  it("counts the characters of a continuity quote like JSON Schema does, and its offsets in UTF-16 units", () => {
+    const review = (astralQuote: string, end: number) => ({
       version: "story-continuity-review-v1", verdict: "conflict", findings: [{
         kind: "contradiction", category: "location", severity: "contradiction",
         basis: { kind: "source", evidenceId: "a".repeat(64), quote: "Quay" },
-        output: { path: "/narration", start: 0, end: astralQuote.length, quote: astralQuote }, explanation: "The locations conflict."
+        output: { path: "/narration", start: 0, end, quote: astralQuote }, explanation: "The locations conflict."
       }]
-    };
-    expect(validateWire("continuity_review", response)).toBe(true);
-    expect(continuityReviewSchema.safeParse(response).success).toBe(false);
+    });
+    for (const [length, accepted] of [[1000, true], [1001, false]] as const) {
+      const quote = "😀".repeat(length);
+      expect(validateWire("continuity_review", review(quote, quote.length))).toBe(accepted);
+      expect(continuityReviewSchema.safeParse(review(quote, quote.length)).success).toBe(accepted);
+    }
+    expect(continuityReviewSchema.safeParse(review("😀".repeat(1000), 1000)).success).toBe(false);
   });
 
   it("uses immutable versioned schema content and a stable content hash", () => {

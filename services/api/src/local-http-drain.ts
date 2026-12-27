@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { runHandler } from "./abandoned-reply.js";
 
 const RESTART_PATH = "/api/v1/settings/instance/restart";
 
@@ -32,7 +33,7 @@ export function installLocalHttpDrain(app: FastifyInstance, isDraining: () => bo
       if (reply.raw.destroyed) return;
       const finish = begin();
       try {
-        return await handler.call(this, request, reply);
+        return await runHandler(reply, () => handler.call(this, request, reply));
       } finally {
         finish();
       }

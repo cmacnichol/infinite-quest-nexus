@@ -10,6 +10,8 @@ export default defineConfig({
     target: ["chrome107", "edge107", "firefox104", "safari16"],
     emptyOutDir: true,
     manifest: true,
+    // The bundles leave out the notices of the libraries inside them, so they ship in this file.
+    license: { fileName: "THIRD-PARTY-LICENSES.md" },
     outDir: "dist"
   },
   server: {

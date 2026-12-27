@@ -2,6 +2,7 @@
   "name": "@infinite-quest/web-next",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "dependencies": {
     "@awesome.me/webawesome": "3.14.0",

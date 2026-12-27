@@ -375,7 +375,8 @@ integration("PostgreSQL API admission control", () => {
       await expect.poll(importCanStart).toBe(true);
       expect((await app.inject({ url: "/ready" })).json()).toEqual({ ready: 1 });
       expect((await app.inject({ method: "POST", url: "/work" })).json()).toEqual({ done: true });
-      expect(requestPool.idleCount).toBe(requestPool.totalCount);
+      // An abandoned request that was still waiting may give its connection back a moment after this answer.
+      await expect.poll(() => requestPool.idleCount === requestPool.totalCount).toBe(true);
     } finally {
       releaseWork();
       await app.close();

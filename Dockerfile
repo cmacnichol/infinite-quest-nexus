@@ -20,6 +20,8 @@ FROM build AS production-dependencies
 RUN CI=true pnpm prune --prod
 
 FROM node:26-bookworm-slim AS runtime
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/cmacnichol/infinite-quest-nexus"
 ARG NEXUS_VERSION=0.1.0
 ARG NEXUS_BUILD_COMMIT
 ARG NEXUS_BUILD_DATE
@@ -41,6 +43,7 @@ RUN groupadd --system --gid 10001 infinitequest \
     && useradd --system --uid 10001 --gid infinitequest --home-dir /app infinitequest \
     && mkdir -p /var/lib/infinitequest/assets /var/lib/infinitequest/archives /var/lib/infinitequest/secrets \
     && chown -R infinitequest:infinitequest /var/lib/infinitequest /app
+COPY --chown=infinitequest:infinitequest LICENSE ./LICENSE
 COPY --from=production-dependencies --chown=infinitequest:infinitequest /app/node_modules ./node_modules
 COPY --from=build --chown=infinitequest:infinitequest /app/dist ./dist
 COPY --from=build --chown=infinitequest:infinitequest /app/packages/contracts/package.json ./packages/contracts/package.json

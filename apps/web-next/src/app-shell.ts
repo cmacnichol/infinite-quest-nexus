@@ -61,6 +61,7 @@ export function renderAppShell(
       <footer>
         <p>Infinite Quest Nexus</p>
         <p>Worlds remain separate from the campaigns they inspire.</p>
+        <p><a href="https://github.com/cmacnichol/infinite-quest-nexus" target="_blank" rel="noopener noreferrer">Source code and licence</a></p>
       </footer>
     </div>
   `;

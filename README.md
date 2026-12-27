@@ -145,8 +145,27 @@ Keep these values separate and out of source control:
 - Image-provider credentials
 - Private campaign exports and database backups
 
+To report a vulnerability, follow the [security policy](SECURITY.md). Please do not open a public issue for it.
+
 Provider profiles, imported content, rendered model output, and generated Markdown or HTML are untrusted input. See the documentation security and operations sections before exposing or operating a deployment.
+
+## Contributing
+
+Bug reports and ideas are welcome. Please open an issue before you write code. See the [contributing guide](CONTRIBUTING.md).
 
 ## AI-assisted development
 
 This project is developed with AI assistance. All changes remain subject to repository review, automated tests, architecture rules, and human approval.
+
+## Licence
+
+Infinite Quest Nexus is free software under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You may use, change, and share it. If you offer a changed version to other people, also over a network, you must offer them its source code under the same licence.
+
+The licence covers the program. It makes no claim on the worlds and stories that you create with it.
+
+The packages, fonts, and icons that ship with Nexus keep their own licences:
+
+- Server packages keep their licence information in `/app/node_modules` in the image. The image library libvips is under the LGPL.
+- Libraries inside the web files are listed in `THIRD-PARTY-LICENSES.md` in both web folders of the image.
+- The fonts Chakra Petch, Geologica, and Literata are under the [SIL Open Font License](apps/web-next/public/fonts/OFL.txt).
+- Web Awesome is under the MIT licence. Its Font Awesome Free icons are under CC BY 4.0.
