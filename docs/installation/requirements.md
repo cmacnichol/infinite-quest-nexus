@@ -12,8 +12,8 @@ The included database image is `pgvector/pgvector:0.8.6-pg18-trixie`, providing 
 
 ## Source workflows
 
-- Node.js 22.19 or newer; the container uses Node.js 26 and CI uses Node.js 24
-- The pnpm version in the `packageManager` field of `package.json`; `corepack pnpm` uses it
+- Node.js 22.19 or newer. Use Node.js 26 if you can: the container and CI use it
+- pnpm, for example from `npm install --global pnpm`. It switches to the version in the `packageManager` field of `package.json` by itself. Guides that say `corepack pnpm` mean the same; Node.js 25 and later no longer include Corepack, so leave that word out there
 - A PostgreSQL/pgvector test database for integration tests
 
 ## Story providers

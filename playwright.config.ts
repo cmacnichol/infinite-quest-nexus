@@ -27,14 +27,14 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `corepack pnpm --filter @infinite-quest/web-legacy exec vite --host 127.0.0.1 --port ${legacyPort} --strictPort`,
+      command: `pnpm --filter @infinite-quest/web-legacy exec vite --host 127.0.0.1 --port ${legacyPort} --strictPort`,
       env: { PLAYWRIGHT_WEB_NEXT_PORT: String(webNextPort) },
       url: `http://127.0.0.1:${legacyPort}/nexus/index.html`,
       reuseExistingServer,
       timeout: 30_000
     },
     {
-      command: `corepack pnpm --filter @infinite-quest/web-next exec vite --host 127.0.0.1 --port ${webNextPort} --strictPort`,
+      command: `pnpm --filter @infinite-quest/web-next exec vite --host 127.0.0.1 --port ${webNextPort} --strictPort`,
       url: `http://127.0.0.1:${webNextPort}/app/data-transfer`,
       reuseExistingServer,
       timeout: 30_000

@@ -10,7 +10,8 @@ services:
     volumes:
       - infinitequest-postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U infinitequest -d infinitequest"]
+      # Over TCP: during its first start PostgreSQL answers on the local socket, and then restarts.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U infinitequest -d infinitequest"]
       interval: 5s
       timeout: 5s
       retries: 20
