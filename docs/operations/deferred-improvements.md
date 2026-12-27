@@ -91,8 +91,7 @@ persists the accumulating text to `generation_jobs.partial_output` every
 `GET /api/v1/generation-jobs/:jobId/stream` (`server.ts:741-780`) polls
 that row and pushes it over SSE, and `story.js:1009-1234`
 (`renderStreamingPreview`) writes the text into a `.streaming-narration`
-DOM node with a "Streaming Live" badge and auto-scroll-follow — see
-`docs/ui/OPEN_QUESTIONS.md` Q1 for the full trace. Durable server-side
+DOM node with a "Streaming Live" badge and auto-scroll-follow. Durable server-side
 cancellation is also implemented (`POST
 /api/v1/generation-jobs/:jobId/cancel` → `cancelGeneration()`), not just a
 client-side abort.
