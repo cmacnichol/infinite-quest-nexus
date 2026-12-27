@@ -24,6 +24,12 @@ const CONTAINER_LIFETIME = "3h";
 export const TEST_DATABASE_IMAGE = "pgvector/pgvector:0.8.6-pg18-trixie";
 
 /**
+ * Unpacks the working tree from standard input. `tar` stops at the archive's end marker, which can be before the input
+ * is closed. Node then fails the copy with "Premature close", so the rest of the input is read too.
+ */
+export const UNPACK_COMMAND = Object.freeze(["sh", "-c", "tar --extract --touch --file=- && cat >/dev/null"]);
+
+/**
  * Integration files that cannot share the machine with the others: the first rebuilds `dist` while it runs, and the
  * others limit how long one step may take.
  */
@@ -121,6 +127,15 @@ async function finished(child, description) {
   if (code !== 0) throw new Error(`${description} failed (${signal ?? `exit ${code}`}).`);
 }
 
+/** Pipes the archive from one process into the other. Fails if either process or the pipe fails. */
+export async function copyArchive(archive, unpack) {
+  await Promise.all([
+    finished(archive, "Reading the working tree"),
+    finished(unpack, "Copying the working tree"),
+    pipeline(archive.stdout, unpack.stdin),
+  ]);
+}
+
 export async function runLocalTests(argumentsList = []) {
   const suites = planLocalTestSuites(parseLocalTestArguments(argumentsList), await discoverIntegrationTestFiles(join(PROJECT_ROOT, "tests/integration")));
   const id = randomBytes(4).toString("hex");
@@ -169,12 +184,8 @@ export async function runLocalTests(argumentsList = []) {
     say("Copying the working tree");
     const tree = await snapshotWorkingTree(PROJECT_ROOT);
     const archive = start("git", ["-c", "core.autocrlf=false", "archive", "--format=tar", tree], ["ignore", "pipe", "inherit"]);
-    const unpack = start(DOCKER, ["exec", "--interactive", runner, "tar", "--extract", "--touch", "--file=-"], ["pipe", "inherit", "inherit"]);
-    await Promise.all([
-      finished(archive, "Reading the working tree"),
-      finished(unpack, "Copying the working tree"),
-      pipeline(archive.stdout, unpack.stdin),
-    ]);
+    const unpack = start(DOCKER, ["exec", "--interactive", runner, ...UNPACK_COMMAND], ["pipe", "inherit", "inherit"]);
+    await copyArchive(archive, unpack);
 
     say("Installing dependencies and building the web clients");
     await docker("Preparing the code", [
