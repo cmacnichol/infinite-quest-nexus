@@ -52,9 +52,11 @@ Restore into an isolated test environment, never over the only production copy. 
 - Initial-user UUID and ownership
 - World and campaign counts
 - Accepted-turn continuity
-- Representative generated assets
+- Representative generated assets, opened through the application. Readiness does not check them
 - Provider credential decryption through a safe model-discovery check
 - Chronicle rebuild from accepted history
+
+Restored picture files have new device numbers, inodes and change times. Nexus then checks the length and SHA-256 hash of a picture before it sends it ([ADR 0064](../architecture/0064-restored-picture-files.md)). Older releases refuse these files, and every restored picture fails with status 500. Restore with a release that contains this change.
 
 ::: warning Verification status
 The repository does not yet automate or certify this complete restore drill. Treat these steps as the required operator runbook and record an environment-specific successful restore before relying on the backup for production recovery. A successful System Archive import is not evidence that this disaster-recovery drill passed.
