@@ -35,7 +35,7 @@ async function drill(title, { backup, key, args = [], expected, says = [] }) {
 try {
   const good = join(folder, "current");
   const key = join(folder, "current-key.txt");
-  const made = await program("make-check-backup.mjs", ["--output", good, "--key-file", key, "--saved-settings"]);
+  const made = await program("make-check-backup.mjs", ["--output", good, "--key-file", key, "--saved-settings", "--old-picture-hash"]);
   if (made.code !== 0) throw new Error(`The backup could not be made.\n${made.output}\n${made.errors}`);
   const older = join(folder, "older");
   await mkdir(older);
@@ -76,7 +76,7 @@ try {
     drill("target with data", { backup: good, key, args: ["--project", occupied], expected: ["already has data or containers"] })
   ]);
   await Promise.all([
-    drill("backup of the current version with saved settings", { backup: good, key, expected: [], says: ["The backup has saved installation settings (revision 1)."] }),
+    drill("backup of the current version with saved settings and an old picture hash", { backup: good, key, expected: [], says: ["The backup has saved installation settings (revision 1)."] }),
     drill("backup from migration 0166", { backup: older, key: join(older, "encryption-key.txt"), expected: [] }),
     drill("wrong key and pictures of another volume", { backup: emptyPictures, key: wrongKey, expected: [
       "The encryption key does not belong to this backup.", "assets.tar does not fit this database.", "Do not rely on this backup."

@@ -83,7 +83,7 @@ The command only reads the backup. It stops if the target already has data. The 
 | Files | The database dump and both archives can be read, and fit `SHA256SUMS`. If that file is there, it must name all three |
 | Story | The campaign with the longest story opens and ends at its last accepted turn |
 | Pictures | Every picture file is there with the right size, and five of them load unchanged |
-| Chronicle | The search for a word of the story finds the turn |
+| Chronicle | The search for words of a Chronicle entry finds matching entries |
 | Provider keys | Every saved provider key can be read with your encryption key |
 
 A line can also say `not checked`, for example when no provider key is saved. With `--require-all` that counts as a failure.

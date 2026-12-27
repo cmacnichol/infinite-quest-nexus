@@ -7,6 +7,7 @@ import pg from "pg";
 import { decryptCredential } from "/app/dist/packages/story-engine/src/credentials.js";
 
 const PICTURES_TO_LOAD = 5;
+const sha256 = (content) => createHash("sha256").update(content).digest("hex");
 const database = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await database.connect();
 const rows = async (sql, values) => (await database.query(sql, values)).rows;
@@ -48,20 +49,25 @@ async function checkPictures() {
   for (const picture of sample) {
     const response = await read(`/assets/${picture.id}`);
     if (!response.ok) throw new Error(`The server answered ${response.status} for a stored picture.`);
-    const hash = createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex");
-    if (hash !== picture.content_hash.replace(/^sha256:/u, "")) throw new Error("A picture has other content than the database says.");
+    const content = Buffer.from(await response.arrayBuffer().catch(() => { throw new Error("The server stopped sending a stored picture. Its file is probably damaged."); }));
+    // Older versions saved the hash of the Base64 text instead of the hash of the file.
+    if (![sha256(content), sha256(content.toString("base64"))].includes(picture.content_hash.replace(/^sha256:/u, ""))) throw new Error("A picture has other content than the database says.");
   }
   return { result: "passed", detail: `All ${pictures.length} picture files are there. ${sample.length} of them were loaded and are unchanged.` };
 }
 
 async function checkChronicle() {
   if (!campaign) return { result: "not checked", detail: "The backup has no campaign with an accepted turn." };
-  const [turn] = await rows("SELECT narration FROM turns WHERE campaign_id = $1 AND narration <> '' ORDER BY turn_number LIMIT 1", [campaign.id]);
-  const word = turn?.narration.match(/\p{L}{6,}/u)?.[0] ?? "story";
-  const found = await json(`/campaigns/${campaign.id}/memory/context-preview?query=${encodeURIComponent(word)}`);
-  const text = JSON.stringify([found.scopes?.chronicle, found.scopes?.currentScene]).toLowerCase();
-  if (!text.includes(word.toLowerCase())) throw new Error("The search for a word of the story did not find the turn that contains it.");
-  return { result: "passed", detail: "The search for a word of the story found it." };
+  // Facts come first in the limited space of the answer. In a long campaign, the text of one turn can be left out although the search works.
+  const [entry] = await rows(`SELECT content FROM chronicle_memories WHERE campaign_id = $1
+    ORDER BY (memory_kind = 'canonical_fact') DESC, ordinal DESC, id LIMIT 1`, [campaign.id]);
+  if (!entry) throw new Error("The longest campaign has no Chronicle entry.");
+  const words = [...new Set(entry.content.toLowerCase().match(/\p{L}{5,}/gu) ?? [])].slice(0, 12);
+  if (words.length === 0) return { result: "not checked", detail: "The chosen Chronicle entry has no word to search for." };
+  const answer = await json(`/campaigns/${campaign.id}/memory/context-preview?query=${encodeURIComponent(words.join(" "))}`);
+  const found = (answer.scopes?.chronicle ?? []).filter(({ content, lexicalRelevance }) => lexicalRelevance > 0 && words.some((word) => content.toLowerCase().includes(word)));
+  if (found.length === 0) throw new Error("The search for words of a Chronicle entry found nothing.");
+  return { result: "passed", detail: "The search for words of a Chronicle entry finds matching entries." };
 }
 
 async function checkKeys() {
