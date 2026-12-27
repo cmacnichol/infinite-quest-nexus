@@ -6,15 +6,13 @@ The production operator executable is `node /app/dist/services/runtime/src/setti
 
 ## Local single-user installation
 
-An orphaned physical dispatch with a cancelled parent can be reconciled offline after operator review. Stop every process using the installation and verify that its work has ended. Record the exact attempt and parent IDs, kind, cancelled parent status and UTC row fingerprint for each approved attempt. Use `scripts/recover-cancelled-dispatches.sql` with the reviewed JSON manifest and maintenance reference as psql variables. Its immutable receipts apply only while the entire original dispatch row still matches and the same owner's parent remains cancelled. Provider outcomes, costs, usage and the dispatch ledger are preserved. A reservation, an unreviewed attempt, or a changed record still blocks activation.
-
 Use the [local Compose override](../installation/docker-compose.md#local-single-user-settings) on the computer where the browser runs. It sets `INSTANCE_SETTINGS_ACCESS_MODE=local-single-user` on the combined service. This mode requires `APP_ROLE=all` and zero trusted proxy hops. Browser writes must originate from the same local HTTP origin. Operator Unlock remains the default for HTTPS ingress.
 
 For a fresh or previously unseeded installation, first startup migrates the database, captures its effective configuration, creates a stable installation ID and activates revision 1 under the normal drain guards. Subsequent starts preserve the active revision, requested revision and initial owner. Keep the existing database, asset, archive and encryption-key volumes. If the database was seeded using an operator-supplied policy, retain the matching policy mount when switching access modes. An absent or mismatched policy stops startup so the process cannot silently replace the installation's authority.
 
 The generated local policy retains the initial feature gates and request-rate tuple. It permits a slower queue polling interval and a reduction in generation concurrency. Most numeric bounds are pinned to their seed values. For example, changing Log level in Diagnostics stages a new revision immediately. A restart alone preserves that pending revision.
 
-In the local installation Settings editor, select **Apply saved settings and restart** beside the revision numbers. The app stops accepting new work, lets admitted work finish, and runs the activation checks against the selected revision. Docker restarts the combined service when the process exits. The browser reconnects and checks readiness and the active revision. If the revision changes or the activation guard reports a blocker, check the reported status before retrying. This procedure relies on the local Compose restart policy.
+In the local installation Settings editor, select **Apply saved settings and restart** beside the revision numbers. The app stops accepting new work, lets admitted work finish, and runs the activation checks against the selected revision. Docker restarts the combined service when the process exits. The browser reconnects and checks readiness and the active revision. If the revision changes or the activation guard reports a blocker, check the reported status before retrying. For `settings_active_invocations`, see [Clear interrupted provider requests](#clear-interrupted-provider-requests). This procedure relies on the local Compose restart policy.
 
 To activate from the command line, follow the drain checks in [Stage, activate and observe](#stage-activate-and-observe). For the combined local service, these PowerShell commands show the one-shot invocation. Substitute the revisions and epoch reported by `status`, and your maintenance reference:
 
@@ -61,11 +59,57 @@ secrets:
 
 Supply a private exact HTTPS origin and correctly scoped trusted proxy when using a TLS terminator. Ensure only the trusted proxy can reach the API in a proxy-trusting topology, and size `TRUST_PROXY_HOPS` for that topology. Retain the deployment's CORS and provider network policy. A policy-only deployment can use the operator CLI while leaving browser management disabled.
 
+## Clear interrupted provider requests
+
+The activation can stop with `settings_active_invocations`. Then Nexus has a record of a text request without a known result. This happens when a process stops during a request, or when you cancel a turn during a request. The record stays open, also when the job was tried again and finished.
+
+List these records at any time, also while Nexus runs. Requests that are running at that moment are in the list too:
+
+```powershell
+docker compose exec -T postgres psql -U infinitequest -d infinitequest -c "SELECT attempt_id, logical_kind, attempt_status, reserved_at, parent_job_id, parent_status, recoverable FROM unresolved_text_attempts ORDER BY reserved_at"
+```
+
+- **`recoverable` is `t`:** the job is finished or deleted. You can clear the record with the steps below.
+- **`recoverable` is `f` and `parent_status` has a value:** the job can still run. Let it finish, or cancel or discard it in Nexus. Then list the records again.
+- **`parent_status` is empty:** the request did not belong to a job. This release cannot clear it. Do not change the table by hand. [Report it](https://github.com/cmacnichol/infinite-quest-nexus/issues).
+
+To clear records, use PowerShell 7 in the folder of the repository:
+
+1. Take a [backup](../operations/backup-restore.md). Then stop every process that uses this database, and check that none is left. For the local installation:
+
+   ```powershell
+   docker compose stop infinitequest-app
+   ```
+
+2. Write the records to a file:
+
+   ```powershell
+   docker compose exec -T postgres psql -U infinitequest -d infinitequest -qtA -c "SET TIME ZONE 'UTC'" -c "SELECT jsonb_pretty(jsonb_agg(jsonb_build_object('attempt_id', u.attempt_id, 'parent_job', u.parent_job_id, 'kind', u.logical_kind, 'parent_status', u.parent_status, 'row_fingerprint', md5(to_jsonb(a)::text)))) FROM unresolved_text_attempts u JOIN prepared_text_physical_attempts a ON a.id = u.attempt_id WHERE u.recoverable" > interrupted-requests.json
+   ```
+
+3. Compare the file with the list. Remove every entry that you do not want to clear.
+4. Record the receipts. Use your own reference:
+
+   ```powershell
+   $manifest = Get-Content -Raw interrupted-requests.json
+   ```
+
+   ```powershell
+   Get-Content -Raw scripts/recover-cancelled-dispatches.sql | docker compose exec -T postgres psql -X -U infinitequest -d infinitequest -v "manifest=$manifest" -v "reference=local/interrupted-001" -f -
+   ```
+
+   The last line must be `COMMIT`. If one entry does not match, the script records nothing.
+5. List the records again. The cleared ones are gone. Now activate the Settings, or start Nexus again.
+
+The script only adds receipts, and a receipt cannot be changed. Results, costs and usage of the requests stay as they are. Whether the provider finished a request, or charged for it, stays unknown.
+
+A receipt counts as long as the record is unchanged and its job keeps the state that you reviewed. If you start a failed job again with Retry, the record blocks again. Clear it once more when the job is finished. A receipt from an older release counts again after migration `0177_interrupted_attempt_receipts`. [ADR 0065](../architecture/0065-receipts-for-interrupted-provider-attempts.md) has the reasons.
+
 ## Stage, activate and observe
 
 1. With the input file mounted, run `operator seed --input role-seeds.json`. The first seed becomes requested revision 1. The same seed and installation ID may be imported again. Later environment changes never overwrite it. In Settings, unlock the installation, edit one section, review it and save. A pending revision and the process's currently active values remain visible. A concurrent editor must refresh after a conflict.
 2. Run `operator validate` and `operator status`. Record requested and active revision, epoch, policy digest and external image inventory. Stop ingress, drain work and stop **all** API, worker and combined processes. Verify absence of uninstrumented processes externally. Record the verification in the maintenance reference. Keep the ten-minute worker grace. Follow the [admission recovery procedure](deployment.md#http-admission-leases-and-selective-offline-recovery) for orphaned reservations. Review queued or recoverable jobs for binary compatibility and preserve frozen job inputs.
-3. Run `operator activate --expected-active null --expected-requested 2 --expected-epoch 0 --maintenance maintenance/change-123`, substituting the recorded revisions/epoch. The operation checks them under lock, rejects fresh runtime reports, unexpired leases, pinned HTTP reservations and unresolved physical invocations, and advances the epoch. A stale heartbeat cannot establish safe shutdown.
+3. Run `operator activate --expected-active null --expected-requested 2 --expected-epoch 0 --maintenance maintenance/change-123`, substituting the recorded revisions/epoch. The operation checks them under lock, rejects fresh runtime reports, unexpired leases, pinned HTTP reservations and [unresolved provider requests](#clear-interrupted-provider-requests), and advances the epoch. A stale heartbeat cannot establish safe shutdown.
 4. Restart every intended role with identical policy and compatible images. API `/health/ready` and `operator status` must confirm the active revision and all expected roles healthy before restoring ingress. Review any unknown or mismatched role, digest, protocol or epoch. A staged policy change uses a new policy-digest revision even if values stay the same.
 5. To restore an older Settings snapshot using the current binary, run `operator propose-rollback --revision 1 --expected-requested 2`. Validate the new revision under the current policy, drain, activate and restart as above. Historical revisions and audit records survive.
 

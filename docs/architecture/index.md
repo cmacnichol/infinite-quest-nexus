@@ -74,6 +74,7 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0062: Reported context limits keep their meaning](./0062-reported-context-limits.md)
 - [ADR 0063: Tracking records whole outfits, and a picture decides clothes per person](./0063-tracked-outfits.md)
 - [ADR 0064: A picture is read by its content when its file has moved](./0064-restored-picture-files.md)
+- [ADR 0065: A receipt for an interrupted provider attempt names what it covers](./0065-receipts-for-interrupted-provider-attempts.md)
 
 ADR 0014 supersedes only the backward-compatibility portions of ADR 0013 that allowed legacy top-level character guidance to remain authoritative. It does not supersede structured rosters or campaign character snapshots.
 
