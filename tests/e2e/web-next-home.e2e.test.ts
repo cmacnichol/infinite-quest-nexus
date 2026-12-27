@@ -73,3 +73,17 @@ test("Home shows a new player where to begin", async ({ page }) => {
   await next(page).getByRole("link", { name: "Open worlds" }).first().click();
   await expect(page).toHaveURL(/\/app\/worlds$/u);
 });
+
+for (const width of [1280, 390]) test(`Home says that a story text provider is missing, at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await open(page, { turnCount: 0, worldCount: 0, campaignCount: 0 });
+  await page.route("**/api/v1/providers", route => route.fulfill({ json: { providers: [] } }));
+  await page.goto("/app/");
+  const setup = page.locator(".home-setup");
+  await expect(setup).toContainText("No story text provider is set up yet.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await captureEvidence(page, { path: `${evidence}/home-no-provider-${width}.png`, fullPage: true });
+  await setup.getByRole("link", { name: "Set up a story text provider" }).click();
+  await expect(page).toHaveURL(/\/app\/settings\?section=providers$/u);
+  await expect(page.getByRole("heading", { name: "Providers", exact: true })).toBeVisible();
+});

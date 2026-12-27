@@ -116,6 +116,17 @@ describe("provider readiness", () => {
     expect(assess(profile({ responseFormatCapability: inverted }))).toMatchObject({ state: "unavailable", capability: "malformed" });
   });
 
+  it("does not ask for verified schemas when the profile sends none", () => {
+    const local = profile({ configuration: { textResponseFormatPolicy: "legacy" }, responseFormatCapability: undefined });
+    expect(assess(local)).toMatchObject({ state: "ready", capability: "not-applicable" });
+    // The other evidence still counts.
+    expect(assess(local, [])).toMatchObject({ state: "unavailable", inventory: "unknown" });
+    expect(assess({ ...local, healthStatus: "unavailable" }).state).toBe("unavailable");
+    for (const configuration of [{}, { textResponseFormatPolicy: "auto" as const }, { textResponseFormatPolicy: "required" as const }]) {
+      expect(assess(profile({ configuration, responseFormatCapability: undefined }))).toMatchObject({ state: "unavailable", capability: "unknown" });
+    }
+  });
+
   it("keeps image and embedding readiness independent of text schema capability", () => {
     const image = profile({ id: "22222222-2222-4222-8222-222222222222", name: "Synthetic image", providerType: "openai_compatible", providerRole: "image", baseUrl: "https://image.example.test/v1", defaultModel: "vendor/image-model", textSelection: { kind: "model", modelId: "vendor/image-model" }, responseFormatCapability: undefined, configuration: {} });
     const embedding = profile({ id: "33333333-3333-4333-8333-333333333333", name: "Synthetic embedding", providerRole: "embedding", defaultModel: "vendor/embedding-model", textSelection: { kind: "model", modelId: "vendor/embedding-model" }, responseFormatCapability: undefined, configuration: {} });

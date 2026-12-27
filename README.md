@@ -41,7 +41,7 @@ Copy-Item .env.example .env
 notepad .env
 ```
 
-Set a database password. Docker Compose generates and persists a local credential-encryption key on its first start. You may set `CREDENTIAL_ENCRYPTION_KEY` explicitly when restoring an existing local deployment; keep that key backed up because changing or losing it makes saved provider credentials unreadable.
+Set a database password. If your model server runs on this computer, also set `PROVIDER_NETWORK_ALLOWLIST=host.docker.internal`. The [quick start](docs/getting-started/quick-start.md) goes through every step to the first story turn. Docker Compose generates and persists a local credential-encryption key on its first start. You may set `CREDENTIAL_ENCRYPTION_KEY` explicitly when restoring an existing local deployment; keep that key backed up because changing or losing it makes saved provider credentials unreadable.
 
 Start the application and PostgreSQL:
 

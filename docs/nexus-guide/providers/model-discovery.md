@@ -21,7 +21,7 @@ Nexus asks for the list from its own server, not from your browser. The message 
 
 | Message | What to do |
 | --- | --- |
-| This installation may not connect to `192.0.2.10` | The address is in a private network or uses plain HTTP, and the operator has not allowed it. Enter a host name of the same server that is already allowed, or add the host name or IP address to [`PROVIDER_NETWORK_ALLOWLIST`](../../installation/environment-configuration.md) and restart Nexus. Allowing a host name does not allow its IP address: enter the address the way it is listed. |
+| This installation may not connect to `192.0.2.10` | The address is in a private network or uses plain HTTP, and the operator has not allowed it. Enter a host name of the same server that is already allowed, or add the host name or IP address to [`PROVIDER_NETWORK_ALLOWLIST`](../../installation/environment-configuration.md) and restart Nexus. With Compose, that is `docker compose up -d` after the change in `.env`; `docker compose restart` does not read the file again. Allowing a host name does not allow its IP address: enter the address the way it is listed. |
 | The server does not know the host name `models.example` | Check the name. Names ending in `.local` usually do not work inside a container. Use the IP address. |
 | The server could not connect to `192.0.2.10:8080` | Check the port, and that the provider is running and listens on the network and not only on `127.0.0.1`. |
 | `192.0.2.10` did not answer in time | Check the address and the provider, or raise the request timeout. |
@@ -39,7 +39,7 @@ Choose **Check operation** in the picker to group models by structured output su
 
 When a provider supplies a shutdown date, Nexus shows **Retiring** before that date and **Retired** from that date in UTC. The date is advisory and independent of verification. A date in a model name has no effect.
 
-The readiness card combines health, model inventory and schema verification. Open **Advanced** in the editor and expand **Operation details and schema hashes** to inspect the evidence for each operation. Game and Storyteller use different sets of operations. Streaming Story requires a common verified schema for streaming and whole-response recovery. Continuity review has its own status.
+The readiness card combines health, model inventory and schema verification. A profile with **Legacy JSON** sends no schemas, so its card shows **Not applicable** for structured output and needs only the other two. Open **Advanced** in the editor and expand **Operation details and schema hashes** to inspect the evidence for each operation. Game and Storyteller use different sets of operations. Streaming Story requires a common verified schema for streaming and whole-response recovery. Continuity review has its own status.
 
 ## Refresh and choose a model
 

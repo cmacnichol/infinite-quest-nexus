@@ -1,5 +1,5 @@
 import type { ModelContextLimits, SafeProviderProfileView } from "@infinite-quest/contracts";
-import { LEGACY_RESPONSE_FORMAT_IDENTITIES, providerStreamingEnabled, findProviderOutputSchemaV2, responseFormatCapabilitySchema } from "@infinite-quest/contracts";
+import { LEGACY_RESPONSE_FORMAT_IDENTITIES, effectiveSchemaPolicy, providerStreamingEnabled, findProviderOutputSchemaV2, responseFormatCapabilitySchema } from "@infinite-quest/contracts";
 
 export type ProviderTimestampParser = (value: string) => number;
 
@@ -150,11 +150,13 @@ export function providerReadinessForRole(
     const checkedAt = validTimestamp(inventory.checkedAt, parseTimestamp);
     inventoryState = checkedAt !== null && checkedAt <= now && inventory.modelIds.includes(profile.defaultModel) ? "available" : "unavailable";
   }
-  const capability = role !== "text" ? "not-applicable" : assessProviderSchemas(
+  // Legacy JSON sends no schema, so there is nothing to verify.
+  const needsSchemas = role === "text" && effectiveSchemaPolicy(profile.configuration) !== "legacy";
+  const capability = !needsSchemas ? "not-applicable" : assessProviderSchemas(
     inventory?.responseFormatCapability ?? profile.responseFormatCapability, profile.defaultModel,
     providerStreamingEnabled(profile.configuration), now, parseTimestamp
   ).state;
-  const capabilityReady = role !== "text" || capability === "verified";
+  const capabilityReady = !needsSchemas || capability === "verified";
   const allReady = health === "healthy" && inventoryState === "available" && capabilityReady;
   const hasFailure = health === "unavailable" || inventoryState === "unavailable" || (role === "text" && ["advertised", "expired", "malformed", "identity-mismatch", "unsupported"].includes(capability));
   const state: ProviderReadinessState = allReady ? "ready" : !hasFailure && inventoryState === "checking" ? "checking" : "unavailable";
