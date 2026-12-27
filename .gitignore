@@ -24,6 +24,7 @@ tmp/
 .env.*
 !.env.example
 !.env.test.example
+deploy/swarm/nexus.env
 
 # Application runtime data and local databases
 *.story

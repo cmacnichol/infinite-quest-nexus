@@ -210,6 +210,7 @@ export default withMermaid({
             { text: "Architecture", link: "/operations/swarm/architecture" },
             { text: "Prerequisites", link: "/operations/swarm/prerequisites" },
             { text: "Secrets and configuration", link: "/operations/swarm/secrets-and-configs" },
+            { text: "Move from Compose", link: "/operations/swarm/from-compose" },
             { text: "Deploy", link: "/operations/swarm/deploy" },
             { text: "Upgrade and rollback", link: "/operations/swarm/upgrade-rollback" },
             { text: "Scaling", link: "/operations/swarm/scaling" },

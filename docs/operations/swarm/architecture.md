@@ -19,4 +19,6 @@ Compose publishes Nexus only on the computer that runs it. A Swarm cannot do tha
 Everyone who can reach one of the nodes on this port can read and change everything. Before you deploy, limit the port to your proxy with a firewall in front of the nodes, and let the proxy ask for a login.
 :::
 
-Browsers never open a Swarm at `localhost`, so set `CORS_ALLOWED_ORIGINS` to the exact address of the proxy. Without it, pages open, but nothing can be saved.
+If the proxy is itself a service in the same Swarm, it does not need this port. Copy the stack, remove the `ports` section of the API, and add the network of the proxy to the API service.
+
+Browsers never open a Swarm at `localhost`, so set `CORS_ALLOWED_ORIGINS` to the exact address of the proxy. Without it, pages open, but nothing can be saved. Set `TRUST_PROXY_HOPS=1` behind one HTTPS proxy. Otherwise Nexus does not know that the browser uses HTTPS, and the installation Settings cannot be unlocked. Use it only if nobody can get past the proxy.

@@ -27,37 +27,114 @@ A System Archive is unencrypted and cannot recover encrypted provider credential
 
 ## Create a Recovery Set
 
-Coordinate the database dump, asset-volume snapshot, and inventory so they describe the same recovery point. Example database step for local Compose:
+The parts must describe the same moment, so stop Nexus first. Nexus waits up to ten minutes for running work. These commands are for the root `compose.yaml`; run them in its folder:
 
 ```powershell
+docker compose stop infinitequest-app
+mkdir recovery
 docker compose exec -T postgres pg_dump -U infinitequest -d infinitequest -Fc -f /tmp/infinitequest.dump
-docker compose cp postgres:/tmp/infinitequest.dump ./infinitequest.dump
+docker compose cp postgres:/tmp/infinitequest.dump ./recovery/infinitequest.dump
+docker run --rm --network none -v infinitequest_infinitequest-assets:/from:ro -v "${PWD}/recovery:/to" pgvector/pgvector:0.8.6-pg18-trixie tar --numeric-owner -C /from -cf /to/assets.tar .
+docker run --rm --network none -v infinitequest_infinitequest-archives:/from:ro -v "${PWD}/recovery:/to" pgvector/pgvector:0.8.6-pg18-trixie tar --numeric-owner -C /from -cf /to/archives.tar .
 ```
 
-Copy the asset volume through an operator-approved volume-backup process. Alongside the dump and asset snapshot, record:
+Check that the dump can be read, and write down the checksums:
+
+```powershell
+docker run --rm --network none -v "${PWD}/recovery:/to" pgvector/pgvector:0.8.6-pg18-trixie sh -c "cd /to && pg_restore --list infinitequest.dump > contents.txt && tar -tf assets.tar > /dev/null && tar -tf archives.tar > /dev/null && sha256sum infinitequest.dump assets.tar archives.tar > SHA256SUMS && echo 'Backup can be read'"
+```
+
+Then start Nexus again with `docker compose start infinitequest-app`, unless you are about to [move to a Swarm](./swarm/from-compose.md).
+
+In a Swarm, scale both services to 0 and wait until no container is left. Then use the backup tools of your database server and of the shared storage.
+
+### Save the encryption key
+
+The key is not in the files above. Store it in a password manager such as Bitwarden, away from the backup. In Compose, the key can be in two places: `CREDENTIAL_ENCRYPTION_KEY` in `.env` wins over the key file in the `infinitequest-secrets` volume. If you save the wrong one, you notice it only after a restore. [Copy the key that the application uses](./swarm/from-compose.md#_1-store-the-encryption-key-in-bitwarden), and write down its check value.
+
+### Write down the environment
+
+Record next to the backup:
 
 - the exact application release, commit, image tag, and immutable image digest;
 - the applied migration IDs/checksums and PostgreSQL plus required-extension versions;
-- the sanitized Compose/Swarm manifest and non-secret environment/config inventory;
+- the sanitized Compose/Swarm manifest and non-secret environment/config inventory, for a Swarm also the Settings policy file;
 - the logical asset/archive roots, volume or mount identities, network topology, and restore ordering; and
 - the backup timestamp, consistency procedure, checksums, retention, and restore owner.
 
-Do not put secret values in that inventory. Record the secret identifiers and restore locations, then escrow the original credential-encryption key separately from the repository, database dump, and ordinary inventory. Protect and checksum the four coordinated components as one Recovery Set.
+Do not put secret values in that inventory. Record the names of the secrets and where they are kept.
 
-## Restore drill
+## Restore
 
-Restore into an isolated test environment, never over the only production copy. Restore PostgreSQL, restore the asset tree at the same logical root, supply the original encryption key, then verify:
+Restore into empty storage, never over the only production copy. Use the release that made the backup, or a newer one that supports it.
 
-- Readiness and migration inventory
-- Initial-user UUID and ownership
-- World and campaign counts
-- Accepted-turn continuity
-- Representative generated assets, opened through the application. Readiness does not check them
-- Provider credential decryption through a safe model-discovery check
-- Chronicle rebuild from accepted history
+To restore into a Swarm, follow [Move from Compose to a Swarm](./swarm/from-compose.md) from step 4.
+
+To restore into Compose, use another project name and another port. Then the running installation is not touched:
+
+```powershell
+$env:APP_PORT = '8099'
+docker compose -p nexus-restore up -d --wait postgres
+docker compose -p nexus-restore cp ./recovery/infinitequest.dump postgres:/tmp/infinitequest.dump
+docker compose -p nexus-restore exec -T postgres pg_restore -U infinitequest -d infinitequest --no-owner --exit-on-error --single-transaction /tmp/infinitequest.dump
+docker compose -p nexus-restore create infinitequest-app
+docker run --rm --network none -v nexus-restore_infinitequest-assets:/to -v "${PWD}/recovery:/from:ro" pgvector/pgvector:0.8.6-pg18-trixie tar --numeric-owner -C /to -xf /from/assets.tar
+docker run --rm --network none -v nexus-restore_infinitequest-archives:/to -v "${PWD}/recovery:/from:ro" pgvector/pgvector:0.8.6-pg18-trixie tar --numeric-owner -C /to -xf /from/archives.tar
+```
+
+If `pg_restore` reports an error, it leaves the database empty. Stop and correct the cause before you go on.
+
+Set the original key as `CREDENTIAL_ENCRYPTION_KEY` in `.env`. Without it, Compose creates a new key and says nothing.
+
+::: warning A copy continues waiting jobs
+Turns and pictures that were waiting at the time of the backup start as soon as the copy runs. If the original also runs, the provider charges you twice. For a test copy, cancel the waiting work before the first start:
+
+```sql
+UPDATE image_jobs SET status = 'cancelled', completed_at = now(), updated_at = now(),
+  error_code = 'restore_test', error_message = 'Cancelled in a restored test copy.'
+WHERE status = 'queued';
+UPDATE generation_jobs
+SET streaming_segments_state = streaming_segments_state - 'provisionalIllustrationReconciliation'
+WHERE streaming_segments_state->>'provisionalIllustrationReconciliation' = 'pending';
+```
+
+Also look for rows in `generation_jobs` that still wait. Do not run this in the installation that you want to keep.
+:::
+
+Start it, and open it at port 8099:
+
+```powershell
+docker compose -p nexus-restore up -d --wait
+```
+
+If the copy cannot reach an AI server in your own network, Docker may have given the new network the same address range. Set another `subnet` for `infinitequest-backend` in a Compose override.
+
+When you are done, remove the copy with its data and the port from this window. Check the project name in the first command, because `--volumes` deletes the data for good:
+
+```powershell
+docker compose -p nexus-restore down --volumes
+Remove-Item Env:APP_PORT
+```
+
+## Check a restore
+
+`/health/ready` is not enough. It reports ready with a wrong key, without a key, and with missing files. Check these points in the application:
+
+| Check | How |
+| --- | --- |
+| Data | The numbers of worlds, campaigns and turns are the same as before |
+| Story | The last turn of a campaign that you know is there |
+| Pictures | Several old pictures open, also in the largest size |
+| Encryption key | The [check value of the key](./swarm/from-compose.md#_1-store-the-encryption-key-in-bitwarden) is the same as before |
+| Providers | In each provider profile, the list of models loads |
+| New work | One new turn works. Only in the installation that you keep, or with a test provider |
+
+If every provider with a key fails, the key is wrong. **Do not save any provider key** until you have corrected it. If only a local AI server fails, compare `PROVIDER_NETWORK_ALLOWLIST` with the old installation.
 
 Restored picture files have new device numbers, inodes and change times. Nexus then checks the length and SHA-256 hash of a picture before it sends it ([ADR 0064](../architecture/0064-restored-picture-files.md)). Older releases refuse these files, and every restored picture fails with status 500. Restore with a release that contains this change.
 
-::: warning Verification status
-The repository does not yet automate or certify this complete restore drill. Treat these steps as the required operator runbook and record an environment-specific successful restore before relying on the backup for production recovery. A successful System Archive import is not evidence that this disaster-recovery drill passed.
+::: info What has been tested
+On 26 December 2026 we ran the commands on this page with a small installation. We also restored a copy of a large installation into Compose and into a Swarm with one node: all 2,736 picture requests worked, and all saved provider keys could be read. We have not tested several nodes with real shared storage such as NFS or CephFS, nor a new turn in a restored copy.
+
+Record a successful restore in your own environment before you rely on the backup. A successful System Archive import does not replace this test.
 :::

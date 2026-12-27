@@ -37,6 +37,8 @@ services:
       TEXT_PROVIDER_CONCURRENCY: ${TEXT_PROVIDER_CONCURRENCY:-2}
       PROVIDER_NETWORK_ALLOWLIST: ${PROVIDER_NETWORK_ALLOWLIST:-}
       CSP_IMAGE_ALLOWED_ORIGINS: ${CSP_IMAGE_ALLOWED_ORIGINS:-}
+      # Number of proxies in front of the API. Operator Unlock needs 1 behind one HTTPS proxy.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
     secrets:
       - infinitequest_database_url
       - infinitequest_credential_encryption_key
@@ -171,8 +173,12 @@ networks:
     driver: overlay
     attachable: true
 
+# A Swarm secret cannot change. For a new value, create a secret with a new name
+# and set the variable to it. The path in the container stays the same.
 secrets:
   infinitequest_database_url:
     external: true
+    name: ${DATABASE_URL_SWARM_SECRET:-infinitequest_database_url}
   infinitequest_credential_encryption_key:
     external: true
+    name: ${CREDENTIAL_ENCRYPTION_KEY_SWARM_SECRET:-infinitequest_credential_encryption_key}
