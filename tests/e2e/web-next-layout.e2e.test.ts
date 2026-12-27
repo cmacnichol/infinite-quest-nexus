@@ -88,3 +88,47 @@ for (const target of pages) {
     expect(unmarked).toEqual([]);
   });
 }
+
+const nav = (page: Page) => page.getByRole("navigation", { name: "Primary navigation" });
+const openInTheme = async (page: Page, theme: "light" | "dark", address = "/app/campaigns") => {
+  await page.emulateMedia({ colorScheme: theme });
+  await installLegacyUiFixture(page, legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 }));
+  await page.goto(address);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await expect(nav(page)).toBeVisible();
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test(`the ${theme} navigation has no scrollbar where its links fit, and scrolls where they do not`, async ({ page }) => {
+    await openInTheme(page, theme);
+    for (const width of [1480, 1280, 1081, 1080, 1024, 820, 720, 681, 680, 560, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      const row = await nav(page).evaluate((element: HTMLElement) => ({
+        down: element.scrollHeight - element.clientHeight, across: element.scrollWidth - element.clientWidth,
+        // A scrollbar takes room between the border and the content.
+        bars: [element.offsetWidth - element.clientWidth, element.offsetHeight - element.clientHeight - Number.parseFloat(getComputedStyle(element).borderTopWidth)]
+      }));
+      expect.soft({ width, ...row }).toEqual({ width, down: width > 1080 ? expect.any(Number) : 0, across: 0, bars: [0, 0] });
+      if (width > 1080) expect.soft(await nav(page).evaluate((element) => getComputedStyle(element).overflowY)).toBe("visible");
+    }
+    // Large text on a narrow page: the links do not fit any more.
+    await page.setViewportSize({ width: 700, height: 800 });
+    await page.addStyleTag({ content: ".app-shell .site-nav a { padding-inline: 60px; flex: none; }" });
+    const moved = await nav(page).evaluate((element) => { element.scrollLeft = 10_000; element.scrollTop = 10; return { across: element.scrollLeft > 0, down: element.scrollTop }; });
+    expect(moved).toEqual({ across: true, down: 0 });
+    await nav(page).getByRole("link", { name: "Settings" }).click();
+    await expect(page).toHaveURL(/\/app\/settings/u);
+  });
+
+  test(`a ${theme} page has its own title or the product name from the first moment`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const titles: string[] = (window as unknown as { titles: string[] }).titles = [];
+      new MutationObserver(() => { if (document.title && titles.at(-1) !== document.title) titles.push(document.title); }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    for (const [address, title] of [["/app/", "Home"], ["/app/campaigns", "Campaigns"], ["/app/worlds", "World Library"], ["/app/settings", "Settings"], ["/app/story", "Story"]] as const) {
+      await openInTheme(page, theme, address);
+      await expect(page).toHaveTitle(`${title} · Infinite Quest Nexus`);
+      expect(await page.evaluate(() => (window as unknown as { titles: string[] }).titles)).toEqual(["Infinite Quest Nexus", `${title} · Infinite Quest Nexus`]);
+    }
+  });
+}
