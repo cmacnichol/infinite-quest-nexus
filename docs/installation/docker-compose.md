@@ -11,8 +11,11 @@ Set:
 
 - `POSTGRES_PASSWORD` to a unique database password
 - `APP_PORT` when host port 8080 is unavailable
+- `PROVIDER_NETWORK_ALLOWLIST` when your model server is on this computer or in your private network. With Docker Desktop, use `host.docker.internal` for this computer
 
 Nexus has no login, so only this computer can open it. To use it from another device, read [Open Nexus to other devices](./network-access.md#open-nexus-to-other-devices) first.
+
+After a change in `.env`, run `docker compose up -d`. `docker compose restart` does not read the file again.
 
 ## Start
 

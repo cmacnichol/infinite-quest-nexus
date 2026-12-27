@@ -33,7 +33,7 @@ The application supports the following runtime settings, but a deployment manife
 | `ARCHIVE_STORAGE_ROOT` | `local-data/archives` | Private durable staging/export root for portable archives |
 | `CREDENTIAL_ENCRYPTION_KEY` / `_FILE` | Empty | Provider-key encryption secret |
 | `CORS_ALLOWED_ORIGINS` | Empty | Comma-separated exact browser origins; empty permits changes only from `localhost` addresses. Needed for [other devices](./network-access.md#open-nexus-to-other-devices) |
-| `PROVIDER_NETWORK_ALLOWLIST` | Loopback only | Comma-separated provider hostnames, IP addresses, or CIDRs in addition to loopback defaults |
+| `PROVIDER_NETWORK_ALLOWLIST` | Loopback only | Comma-separated provider hostnames, IP addresses, or CIDRs in addition to loopback defaults. Without an entry, Nexus refuses private addresses, also `host.docker.internal` |
 | `TRUST_PROXY_HOPS` | `0` | Number of trusted proxies in front of the API. `1` behind one HTTPS proxy, which Operator Unlock needs. The Swarm stack passes it; for Compose, add it in an override |
 | `CSP_IMAGE_ALLOWED_ORIGINS` | Empty | Comma-separated exact origins allowed for remote image sources |
 | `API_DEFAULT_BODY_LIMIT_BYTES` | `1048576` | Default request-body limit in bytes |

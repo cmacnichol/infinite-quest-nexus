@@ -14,7 +14,7 @@ The new draft opens in World Library.
 
 Complete the relevant editor tabs:
 
-- **Overview**: **Title**, **Genre**, **Tone**, and optional **Release notes**
+- **Overview**: **Title**, **Genre**, **Tone**, and optional **Release notes**. In the web interface at `/app/`, you enter them as **What changed** when you publish
 - **Lore**: **Premise**, **Background and canon**, and **Opening action**
 - **Mechanics & Characters**: world **Rules** and the **Playable character roster**
 

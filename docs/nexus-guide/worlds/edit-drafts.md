@@ -4,7 +4,7 @@ Select a world in World Library and edit its current draft.
 
 ## Authoring tabs
 
-- **Overview**: title, genre, tone, and release notes
+- **Overview**: title, genre, tone, and release notes. In the web interface at `/app/`, you enter them as **What changed** when you publish
 - **Overview → World cover**: optional fiction-only cover prompt and durable cover generation through the default image provider
 - **Lore**: premise, background and canon, and opening action
 - **Mechanics & Characters**: rules and the playable-character roster

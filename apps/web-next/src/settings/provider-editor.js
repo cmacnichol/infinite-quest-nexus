@@ -333,7 +333,7 @@ export function mountProviderEditor(root, ports) {
         const capability = observation?.responseFormatCapability ?? profile?.responseFormatCapability;
         const gaps = card.querySelector("[data-readiness-gaps]");
         gaps.textContent = "";
-        if (capability?.requirements && readiness.capability !== "verified") {
+        if (capability?.requirements && readiness.capability !== "verified" && readiness.capability !== "not-applicable") {
           const coverage = assessProviderSchemas(capability, profile.defaultModel,
             providerStreamingEnabled(profile.configuration ?? {}), now, Date.parse);
           if (coverage.operations.length) {

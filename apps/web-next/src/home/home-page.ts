@@ -33,18 +33,23 @@ export interface HomePorts {
   figures(signal: AbortSignal): Promise<LibraryFigures>;
   /** The campaign that was read last on this device. */
   lastRead(signal: AbortSignal): Promise<string | null>;
+  /** False when no provider profile can write story text. */
+  hasTextProvider(signal: AbortSignal): Promise<boolean>;
   readonly create: typeof openCreateCampaign;
 }
 
+const nexusApi = () => createNexusApiClient({ basePath: "/api/v1", session: createNoopSessionPort() });
+
 const homePorts = (view: Window): HomePorts => ({
   campaigns: loadCampaigns,
-  worlds: async (signal) => (await createNexusApiClient({ basePath: "/api/v1", session: createNoopSessionPort() }).worlds.list(signal)).worlds,
+  worlds: async (signal) => (await nexusApi().worlds.list(signal)).worlds,
   figures: (signal) => campaignApi.general<LibraryFigures>("/api/v1/dashboard/stats", signal),
   async lastRead(signal) {
     const storage = browserDeviceStorage(view);
     storage.activate(await loadUserProfile(signal));
     return createStoryResumeStore(storage).read();
   },
+  hasTextProvider: async (signal) => (await nexusApi().providers.list(signal)).providers.some((provider) => provider.providerRole === "text" && provider.enabled),
   create: openCreateCampaign
 });
 
@@ -161,7 +166,16 @@ export function mountHomePage(root: HTMLElement, options: Partial<HomePorts> = {
     element.append(header, part);
     return element;
   };
+  // Without a provider for story text no story can go on. The page does not wait for the answer, and a failed request says nothing about it.
+  const setup = text("div", "", "home-setup");
+  setup.setAttribute("role", "status");
+  void ports.hasTextProvider(signal).then((ready) => {
+    if (ready || !live()) return;
+    setup.append(text("p", "No story text provider is set up yet. Nexus needs one to write your story."), link("Set up a story text provider", "/app/settings?section=providers"));
+  }, () => undefined);
+
   root.querySelector("main")!.append(
+    setup,
     loadPart(document, { name: "your stories", live, load: story }),
     section("Recent campaigns", loadPart(document, { name: "the recent campaigns", live, load: recent }), link("All campaigns", campaignEditorPath()), newCampaign("secondary")),
     section("Your library", loadPart(document, { name: "the figures", live, load: figures }))
