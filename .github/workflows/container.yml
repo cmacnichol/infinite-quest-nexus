@@ -25,7 +25,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Reject story exports and sensitive data
         run: node scripts/check-repository-data.mjs
@@ -64,6 +64,25 @@ jobs:
           fi
           echo "version=${version#v}" >> "$GITHUB_OUTPUT"
           echo "built-at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
+      - name: Build image for the check
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: infinitequest-nexus:release-check
+          build-args: |
+            NEXUS_VERSION=${{ steps.build-info.outputs.version }}
+            NEXUS_BUILD_COMMIT=${{ github.sha }}
+            NEXUS_BUILD_DATE=${{ steps.build-info.outputs.built-at }}
+          cache-from: type=gha
+
+      # The same check as in CI. Nothing is published when it fails.
+      - name: Check the running container
+        env:
+          EXPECTED_VERSION: ${{ steps.build-info.outputs.version }}
+        run: node scripts/check-container-image.mjs --image infinitequest-nexus:release-check --commit "$GITHUB_SHA" --version "$EXPECTED_VERSION"
 
       - name: Build and push image
         id: push

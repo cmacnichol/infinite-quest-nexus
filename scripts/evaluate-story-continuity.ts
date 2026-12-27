@@ -43,7 +43,7 @@ async function writeSanitizedReport(output: string | undefined, report: unknown)
 async function executeDeterministicHarness(environment: Record<string, string | undefined> = {}): Promise<void> {
   const integrationConfig = argument("--integration-config") ?? "vitest.integration.config.ts";
   if (!/^[A-Za-z0-9_./\\:-]+$/u.test(integrationConfig)) throw new Error("Integration config must be a plain local path without shell characters.");
-  const command = ["corepack", "pnpm", "vitest", "run", "--config", integrationConfig, "--configLoader", "runner", "tests/integration/story-continuity-evaluator.integration.test.ts", "--reporter=dot"];
+  const command = ["pnpm", "vitest", "run", "--config", integrationConfig, "--configLoader", "runner", "tests/integration/story-continuity-evaluator.integration.test.ts", "--reporter=dot"];
   const executable = process.platform === "win32" ? "cmd.exe" : command[0]!;
   const args = process.platform === "win32" ? ["/d", "/s", "/c", command.join(" ")] : command.slice(1);
   const result = await new Promise<number>((done, reject) => {

@@ -20,6 +20,7 @@ function readWorkflow(name: string) {
 const ci = readWorkflow("ci");
 const nightly = readWorkflow("nightly");
 const suite = readWorkflow("test-suite");
+const container = readWorkflow("container");
 const job = suite.job;
 
 describe("GitHub CI test workflow", () => {
@@ -30,7 +31,9 @@ describe("GitHub CI test workflow", () => {
       "pnpm check:web-bundle-budget",
       'POSTGRES_PASSWORD="$(openssl rand -hex 32)" docker compose config --quiet',
       "docker stack config -c deploy/swarm/stack.yaml >/dev/null",
-      "docker build --tag infinitequest-nexus:ci ."
+      'docker build --build-arg "NEXUS_BUILD_COMMIT=$GITHUB_SHA" --tag infinitequest-nexus:ci .',
+      'node scripts/check-container-image.mjs --image infinitequest-nexus:ci --commit "$GITHUB_SHA"',
+      "node scripts/check-restore-drill.mjs --image infinitequest-nexus:ci"
     ]]
   ])("runs every %s command", (name, commands) => {
     const lines = job(name).split("\n").map((line) => line.trim());
@@ -79,6 +82,27 @@ describe("GitHub CI test workflow", () => {
     expect(job("story-only")).toContain("run: pnpm test:e2e:story-only");
     expect([ci, nightly, suite].flatMap(({ text }) => text.match(/[a-z-]+: write/gu) ?? [])).toEqual(["issues: write"]);
     expect(nightly.job("report-failure")).toContain("issues: write");
+  });
+
+  it("restores backups only in the nightly run", () => {
+    expect(job("package")).toContain("if: inputs.scope == 'full'\n        run: node scripts/check-restore-drill.mjs");
+  });
+
+  it("checks the running image before it publishes one", () => {
+    const block = container.job("publish");
+    const check = block.indexOf("node scripts/check-container-image.mjs");
+
+    expect(check).toBeGreaterThan(block.indexOf("load: true"));
+    expect(check).toBeLessThan(block.indexOf("push: true"));
+  });
+
+  it("tests with the Node.js major version of the image", () => {
+    const image = [...readFileSync("Dockerfile", "utf8").matchAll(/^FROM node:(\d+)/gmu)].map((match) => match[1]);
+    const localTests = /^FROM node:(\d+)/mu.exec(readFileSync("scripts/local-tests.Dockerfile", "utf8"))?.[1];
+    const workflows = [suite, container, readWorkflow("docs")].flatMap(({ text }) => [...text.matchAll(/node-version: (\d+)/gu)].map((match) => match[1]));
+
+    expect(workflows.length).toBeGreaterThan(0);
+    expect(new Set([...image, localTests, ...workflows]).size).toBe(1);
   });
 
   it("provisions PostgreSQL through the test harness without fixed credentials", () => {

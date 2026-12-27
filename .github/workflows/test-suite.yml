@@ -34,7 +34,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
 
       - name: Install dependencies
@@ -70,7 +70,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
 
       - name: Install dependencies
@@ -113,7 +113,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
 
       - name: Install dependencies
@@ -149,7 +149,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
 
       - name: Install dependencies
@@ -176,7 +176,7 @@ jobs:
   package:
     if: inputs.code
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -187,7 +187,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
 
       - name: Install dependencies
@@ -206,10 +206,19 @@ jobs:
         run: docker stack config -c deploy/swarm/stack.yaml >/dev/null
 
       - name: Build container image
-        run: docker build --tag infinitequest-nexus:ci .
+        run: docker build --build-arg "NEXUS_BUILD_COMMIT=$GITHUB_SHA" --tag infinitequest-nexus:ci .
 
       - name: Verify container web artifacts
         run: >-
           docker run --rm --entrypoint sh infinitequest-nexus:ci -c
           'test -f /app/apps/web/dist/index.html &&
           test -f /app/apps/web-next/dist/index.html'
+
+      # Starts it with the Compose file that users get, plays a turn, and restarts it.
+      - name: Check the running container
+        run: node scripts/check-container-image.mjs --image infinitequest-nexus:ci --commit "$GITHUB_SHA"
+
+      # Restores a backup of this version and one of an older version, and refuses damaged ones.
+      - name: Run the Restore Drill
+        if: inputs.scope == 'full'
+        run: node scripts/check-restore-drill.mjs --image infinitequest-nexus:ci

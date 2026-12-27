@@ -1,5 +1,5 @@
 # The Linux environment for `pnpm test:local`. It holds tools only: the runner copies the code in for each run.
-FROM node:24-bookworm
+FROM node:26-bookworm
 ARG PNPM_VERSION
 ARG PLAYWRIGHT_VERSION
 RUN apt-get update \

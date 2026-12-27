@@ -1,0 +1,33 @@
+# Added to the root compose.yaml by check-container-image.mjs and restore-drill.mjs.
+# It uses a finished image, its own network addresses, and a stand-in for the AI provider. Do not use it for a real installation.
+services:
+  infinitequest-app:
+    build: !reset null
+    image: ${INSTALLATION_IMAGE:?}
+    pull_policy: missing
+    environment:
+      APP_ROLE: ${INSTALLATION_ROLE:-all}
+
+  stand-in-provider:
+    image: ${INSTALLATION_IMAGE:?}
+    pull_policy: missing
+    profiles: [stand-in]
+    command: ["node", "/stand-in/stand-in-provider.mjs"]
+    volumes:
+      - ./scripts/installation/stand-in-provider.mjs:/stand-in/stand-in-provider.mjs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/v1/models').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+    networks:
+      - infinitequest-backend
+
+networks:
+  infinitequest-backend:
+    # With true, nothing in this installation can reach the internet, an AI provider or the original installation.
+    internal: ${INSTALLATION_ISOLATED:-false}
+    ipam:
+      config:
+        - subnet: ${INSTALLATION_SUBNET:?}

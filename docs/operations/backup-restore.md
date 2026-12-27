@@ -64,6 +64,32 @@ Record next to the backup:
 
 Do not put secret values in that inventory. Record the names of the secrets and where they are kept.
 
+## Test the backup
+
+A backup that nobody has restored may not work. This command restores it into a new installation with its own name, checks it, and removes that installation again. Run it from a checkout of the repository, on a computer with Docker and Node.js:
+
+```powershell
+node scripts/restore-drill.mjs --backup ./recovery --key-file ./encryption-key.txt
+```
+
+`--key-file` names a text file that contains only the encryption key. Save it from your password manager for the test, and delete it afterwards. You can also set `CREDENTIAL_ENCRYPTION_KEY` instead. `--image` chooses another image than `infinitequest-nexus:local`; use the version that you want to run after a loss.
+
+The command only reads the backup. It stops if the target already has data. The test installation cannot reach the internet or your AI servers, and it starts no worker, so no waiting turn or picture runs a second time.
+
+| Check | Passed when |
+| --- | --- |
+| Files | The database dump and both archives can be read, and fit `SHA256SUMS` |
+| Story | The campaign with the longest story opens and ends at its last accepted turn |
+| Pictures | Every picture file is there with the right size, and five of them load unchanged |
+| Chronicle | The search for a word of the story finds the turn |
+| Provider keys | Every saved provider key can be read with your encryption key |
+
+A line can also say `not checked`, for example when no provider key is saved. With `--require-all` that counts as a failure.
+
+The result is also written to a file such as `restore-drill-2026-12-27T09-58-17.json`, with the date, the versions, the numbers of worlds, campaigns, turns and pictures, and each check. It contains no keys, titles or story text. Keep it with your notes, not in the backup folder.
+
+You need free disk space for a second copy of the database and the pictures.
+
 ## Restore
 
 Restore into empty storage, never over the only production copy. Use the release that made the backup, or a newer one that supports it.
@@ -134,7 +160,9 @@ If every provider with a key fails, the key is wrong. **Do not save any provider
 Restored picture files have new device numbers, inodes and change times. Nexus then checks the length and SHA-256 hash of a picture before it sends it ([ADR 0064](../architecture/0064-restored-picture-files.md)). Older releases refuse these files, and every restored picture fails with status 500. Restore with a release that contains this change.
 
 ::: info What has been tested
-On 26 December 2026 we ran the commands on this page with a small installation. We also restored a copy of a large installation into Compose and into a Swarm with one node: all 2,736 picture requests worked, and all saved provider keys could be read. We have not tested several nodes with real shared storage such as NFS or CephFS, nor a new turn in a restored copy.
+Every night, a test on Linux makes a backup of the current version with invented data and restores it with the command above. It also restores a backup from an older version (migration 0166), and checks that a wrong or missing key, a damaged database dump and missing pictures are refused.
 
-Record a successful restore in your own environment before you rely on the backup. A successful System Archive import does not replace this test.
+On 26 December 2026 we also restored a copy of a large installation into Compose and into a Swarm with one node: all 2,736 picture requests worked, and all saved provider keys could be read. We have not tested several nodes with real shared storage such as NFS or CephFS, nor a new turn in a restored copy.
+
+This does not test your backup. [Test it yourself](#test-the-backup), and again after each change of your setup. A successful System Archive import does not replace this test.
 :::

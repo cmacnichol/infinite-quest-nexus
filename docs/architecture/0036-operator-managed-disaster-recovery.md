@@ -12,7 +12,7 @@ Exact installation recovery requires database contents, externally stored assets
 
 Disaster-Recovery Backup is an operator-only CLI and runbook workflow. It creates and verifies a Recovery Set containing a PostgreSQL logical dump, Original Asset storage, application/database/extension and migration inventory, counts, integrity checks, and restore instructions. Credential-encryption keys and deployment secrets are escrowed separately and are never placed in the ordinary recovery archive or exposed through the application UI.
 
-The repository provides `create`, `inspect`, `verify`, `restore`, and `drill` operations with machine-readable manifests and reports. Commands accept operator-selected paths or streams. External schedulers and backup platforms own scheduling, remote storage, replication, and retention; Nexus does not embed vendor-specific cloud backup behavior.
+The repository provides `create`, `inspect`, `verify`, `restore`, and `drill` operations with machine-readable manifests and reports. So far only the drill exists as a command: `scripts/restore-drill.mjs`, described in [Back up and restore](../operations/backup-restore.md#test-the-backup). The guide covers the other operations with Docker and PostgreSQL commands. Commands accept operator-selected paths or streams. External schedulers and backup platforms own scheduling, remote storage, replication, and retention; Nexus does not embed vendor-specific cloud backup behavior.
 
 Recovery capture uses a controlled maintenance window that stops application mutations and workers. A deployment may substitute an explicitly supported atomic database-and-volume snapshot mechanism. An uncoordinated live database dump and filesystem copy is never described as a complete Recovery Set.
 
