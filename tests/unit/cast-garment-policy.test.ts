@@ -158,6 +158,16 @@ describe("the outfit after a turn", () => {
       "Tom puts his cloak on the table.", "\"Tom puts on his cloak,\" says Mara."]) expect(on(line), line).toBe("refused");
     expect(on("Tom puts on his cloak.", "Tom takes off his cloak and hangs it on a hook.")).toBe("refused");
   });
+  it("follows the story order when a garment has two names, and what 'it' can mean", () => {
+    const change = (text: string, current: string, quote?: string) => { const result = decideClothing({ change: { wears: [], tookOff: quote ? [{ item: "raincoat", quote, paragraphId: "p1" }] : [], whole: false },
+      paragraphs: new Map([["p1", text]]), current, subject: cast[2]!, others: [], pointOfViewCharacterId: null }); return result.kind === "changed" ? result.value : current; };
+    expect(change("Tom takes off his coat. He puts his raincoat back on.", "raincoat, shirt")).toBe("raincoat, shirt");
+    expect(change("Tom takes off his raincoat. He puts his coat back on.", "raincoat, shirt")).toBe("raincoat, shirt");
+    expect(change("Tom puts his raincoat back on. Then he takes off his coat.", "raincoat, shirt")).toBe("shirt");
+    // The boots only say where the hook is. A scarf before "it" is what "it" means.
+    expect(change("Tom unbuttons his raincoat. He hangs it on a hook above his boots.", "raincoat, shirt, hat", "He hangs it on a hook above his boots.")).toBe("shirt, hat");
+    expect(change("Tom looks at his raincoat. He takes the wet scarf and hangs it on a hook.", "raincoat, shirt", "He takes the wet scarf and hangs it on a hook.")).toBe("raincoat, shirt");
+  });
   it("does not believe a complete outfit that only repeats the recorded one", () => {
     const worn = "yellow raincoat, black waistcoat, white shirt, felt cap", first = "Tom hangs his yellow raincoat on a hook near the entrance.";
     const change = (text: string, wears: [string, string][], tookOff: [string, string][]) => { const cited = (items: [string, string][]) => items.map(([item, quote]) => ({ item, quote, paragraphId: "p1" }));

@@ -188,6 +188,9 @@ const isMeantBy = (own: string, name: string, sentence: string) => [...sentence.
 /** "Hangs the coat on a hook" may be about the coat of somebody else, and "hangs his coat on a hook" is not. */
 const saysWhose = (name: string, sentence: string) => new RegExp(`(?<!\\p{L})(?:his|her|their|your|\\p{Lu}[\\p{L}-]*['’]s?)\\s+(?:[\\p{L}'’-]+,?\\s+){0,4}${name.replace(/[^\p{L}\p{N}-]/gu, "")}(?!\\p{L})`, "iu").test(sentence);
 
+/** "Hangs it on a hook above his boots" can mean a garment of the sentence before. "Takes the scarf and hangs it up" is about the scarf. */
+const saysIt = (sentence: string): boolean => { const at = sentence.search(/(?<!\p{L})(?:it|them|both|one|other)(?!\p{L})/iu); return at >= 0 && !putOn(sentence.slice(0, at)).length; };
+
 /** `unclear`: something about the clothes changed that the new outfit does not show, so nobody should rely on it. */
 export type ClothingDecision = { kind: "changed"; value: string; paragraphId: string; quote: string; unclear: boolean }
   | { kind: "unchanged" } | { kind: "unclear" } | { kind: "refused"; reason: string };
@@ -208,7 +211,7 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   const isNamed = (item: string, texts: readonly string[] = [...paragraphs.values()]) => { const all = outfitItems(current ?? ""), own = all.find((held) => canBeOne(held, item)) ?? item; return [garmentWord(item), ...namesOf(own, all)].some((name) => texts.some((text) => garmentsNamed(text, name))) || texts.some((text) => words(text).some((word) => isCalled(own, word))); };
   change.tookOff = change.tookOff.filter(({ item, paragraphId, quote }) => { const sentence = sentenceOfQuote(paragraphs.get(paragraphId) ?? "", quote) ?? quote;
     if (isUnder(sentence, item) || plainlyGoesOn(sentence, garmentWord(item)) && !plainlyComesOff(sentence, garmentWord(item))) return false;
-    return !garmentWord(item) || isVagueGarment(item) || isNamed(item, [sentence]) || everything.test(outfitItem(item)) || /(?<!\p{L})(?:it|them|both|one|other)(?!\p{L})/iu.test(sentence) && !putOn(sentence).length && isNamed(item)
+    return !garmentWord(item) || isVagueGarment(item) || isNamed(item, [sentence]) || everything.test(outfitItem(item)) || saysIt(sentence) && isNamed(item)
     || /(?<!\p{L})(?:off|out\s+of|down\s+to|strip\p{L}*|undress\p{L}*|disrob\p{L}*|naked|nude|bare\p{L}*|clothes|clothing|outfit|chang\p{L}*|remov\p{L}*|shed\p{L}*|only|nothing)(?!\p{L})/iu.test(sentence); });
   const isHeld = ({ item }: Garment) => current !== null && outfitHolds(current, item);
   /** A blue gown is not the simple dress of before, although a gown is a dress. */
@@ -257,11 +260,12 @@ export function decideClothing(input: { change: CastClothingChange; paragraphs: 
   for (const own of known) {
     if (twice({ item: own } as Garment, change.tookOff).some((garment) => read(garment, false).kind !== "drop")) continue;
     let off: Garment | null = null;
-    for (const name of namesOf(own, known)) for (const sentence of sentences) {
-      const garment = { ...sentence, item: name };
-      if (!garmentsNamed(sentence.quote, name) || off !== null && position(off) > position(garment)) continue;
-      if (read(garment, true).kind === "publish") off = null;
-      else if (plainlyComesOff(sentence.quote, name) && isMeantBy(own, name, sentence.quote) && read(garment, false).kind === "publish") off = garment;
+    // In the order of the story, whatever a sentence calls the garment: "takes off his coat. He puts his raincoat back on."
+    const names = namesOf(own, known);
+    for (const sentence of sentences) {
+      const called = names.filter((name) => garmentsNamed(sentence.quote, name)).map((name) => ({ ...sentence, item: name }));
+      if (called.some((garment) => read(garment, true).kind === "publish")) off = null;
+      else off = called.find((garment) => plainlyComesOff(sentence.quote, garment.item) && isMeantBy(own, garment.item, sentence.quote) && read(garment, false).kind === "publish") ?? off;
     }
     if (off && !saysWhose(off.item, off.quote) && isSomebodyElses(off)) continue;
     if (off) change.tookOff = [...change.tookOff.filter((garment) => !twice({ item: own } as Garment, [garment]).length), off];
