@@ -38,7 +38,7 @@ Only the claim that sent a request may complete its attempt. This rule keeps a l
 
 This also holds for `reserved` attempts, which were never sent, and for jobs that were deleted with their campaign.
 
-**A receipt holds only for the state that was reviewed.** Retry can start a failed job again, and a new scan can start a cancelled tracking job again. The receipt then stops counting, and the attempt blocks as before. When the job is final again, the operator can add another receipt. A deleted job cannot start again, so its receipts stay valid.
+**A receipt holds only for the state that was reviewed.** Retry can start a failed job again, and a new scan can start a cancelled tracking job again. The receipt then stops counting, and the attempt blocks as before. When the job ends in another final state, the operator can add another receipt. When it ends in the reviewed state again, the old receipt counts again. This is safe, because a receipt is about one attempt and not about the job. A new run records its own attempts, and each of them blocks until it is completed or reviewed. If a new run did use the old attempt, its row would change, and the receipt would no longer match. A deleted job cannot start again, so its receipts stay valid.
 
 **One view decides.** `unresolved_text_attempts` lists the attempts that block. The activation check, the recovery script and the runbook use it.
 

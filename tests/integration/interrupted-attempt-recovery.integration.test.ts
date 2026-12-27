@@ -217,6 +217,26 @@ describe("recovery of interrupted provider attempts", () => {
     await expect(recover(attempt, "complete")).rejects.toThrow("Dispatch recovery failed");
   });
 
+  it("counts a receipt again when the job fails again, but blocks for what the new run left behind", async () => {
+    const attempt = await addAttempt("cast_discovery", "failed", "reserved");
+    await recover(attempt, "failed");
+    await setStatus(attempt, "queued");
+    expect(await blocker()).toBe("settings_active_invocations");
+    await setStatus(attempt, "failed");
+    expect(await blocker()).toBeNull();
+    // The new run was cut off too. Its request has a row of its own, which nobody has reviewed.
+    const next = (await pool.query(`INSERT INTO prepared_text_physical_attempts(owner_user_id,logical_kind,reservation_key,logical_reservation,plan_hash,
+        candidate_ordinal,requested_model,provider_policy,request_payload_hash,request_body,status,dispatched_at)
+      SELECT owner_user_id,logical_kind,reservation_key||':retry:1',logical_reservation,plan_hash,candidate_ordinal,requested_model,provider_policy,
+        request_payload_hash,request_body,'dispatched',clock_timestamp() FROM prepared_text_physical_attempts WHERE id=$1 RETURNING id`, [attempt.id])).rows[0].id;
+    expect((await pool.query("SELECT attempt_id FROM unresolved_text_attempts")).rows).toEqual([{ attempt_id: next }]);
+    await recover({ ...attempt, id: next }, "failed");
+    expect(await blocker()).toBeNull();
+    // A run that used the reviewed attempt itself would change its row.
+    await pool.query("UPDATE prepared_text_physical_attempts SET status='dispatched',dispatched_at=clock_timestamp() WHERE id=$1", [attempt.id]);
+    expect(await blocker()).toBe("settings_active_invocations");
+  });
+
   it("treats a deleted job as finished: receipts stay valid, and open attempts can be cleared", async () => {
     const remove = (attempt: Attempt) => writeJob(`DELETE FROM ${PARENTS[attempt.kind].table} WHERE id=$1 RETURNING id`, [attempt.parent]);
     for (const kind of KINDS) {

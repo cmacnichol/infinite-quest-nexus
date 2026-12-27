@@ -105,7 +105,7 @@ To clear records, use PowerShell 7 in the folder of the repository:
 
 The script only adds receipts, and a receipt cannot be changed. Results, costs and usage of the requests stay as they are. Whether the provider finished a request, or charged for it, stays unknown.
 
-A receipt counts as long as the record is unchanged and its job keeps the state that you reviewed. If you start a failed job again with Retry, the record blocks again. Clear it once more when the job is finished. A receipt from an older release counts again after migration `0177_interrupted_attempt_receipts`. [ADR 0065](../architecture/0065-receipts-for-interrupted-provider-attempts.md) has the reasons.
+A receipt counts as long as the record is unchanged and its job keeps the state that you reviewed. If you start a failed job again with Retry, the record blocks while the job runs. If the job then ends in another state, clear the record once more. If it fails again, the receipt counts again, and only new interrupted requests need a review. A receipt from an older release counts again after migration `0177_interrupted_attempt_receipts`. [ADR 0065](../architecture/0065-receipts-for-interrupted-provider-attempts.md) has the reasons.
 
 ## Stage, activate and observe
 

@@ -3,8 +3,9 @@
 -- says that an operator reviewed it. Receipts used to compare the whole row, so each new column made them all worthless, and they
 -- were only possible below a cancelled job. The outcome of the attempt stays unknown: a receipt never changes the ledger.
 
--- The states in which no worker takes the job by itself. Retry can start a failed one again, and a new scan a cancelled one. Then the
--- state changes, and the receipt no longer counts. Deleting a campaign deletes its jobs and keeps their attempts: 'deleted'.
+-- The states in which no worker takes the job by itself. Retry can start a failed one again, and a new scan a cancelled one. The
+-- receipt then counts only when the job has the reviewed state again. A new run records its own attempts.
+-- Deleting a campaign deletes its jobs and keeps their attempts: 'deleted'.
 CREATE FUNCTION public.text_attempt_parent_is_final(logical_kind text, parent_status text) RETURNS boolean
     LANGUAGE sql IMMUTABLE
     AS $$
