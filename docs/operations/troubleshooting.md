@@ -71,7 +71,7 @@ These answers belong to [step 5 of the move to a Swarm](./swarm/from-compose.md#
 | --- | --- |
 | `settings_runtime_not_drained` | A Nexus process still runs or stopped less than a minute ago. Check the old installation too, then wait and repeat |
 | `settings_active_leases` | A job or request was cut off when Nexus stopped. Wait five minutes and repeat. If the answer stays the same, follow [selective offline recovery](../runbooks/deployment.md#http-admission-leases-and-selective-offline-recovery) |
-| `settings_active_invocations` | A provider call has no recorded end. The move shows [how to find it](./swarm/from-compose.md#_2-write-down-the-settings-in-use). The same code can stop **Apply saved settings and restart** in Compose |
+| `settings_active_invocations` | A provider call has no recorded end. [Find it and clear it](../runbooks/instance-settings.md#clear-interrupted-provider-requests). The same code can stop **Apply saved settings and restart** in Compose |
 | `settings_operator_initialization_failed` | Usually `DATABASE_URL` is empty in this shell, or the database cannot be reached |
 | `settings_seed_inconsistent`, `settings_seed_roles_missing` | The API and worker values differ. Create both again after loading `nexus.env` |
 
