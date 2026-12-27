@@ -28,7 +28,7 @@ import { sayInOpenDialog } from "./story/dialogs/tool-dialog";
 import { exportBrowser, printSnapshot } from "./story/exports";
 import { createFailedPromptKeeper, isUnrecoverableAppendFailure } from "./story/failed-prompt";
 import type { StartFailure } from "./story/failure-parts";
-import type { OpeningState } from "./story/reader/opening";
+import { openingAction, type OpeningState } from "./story/reader/opening";
 import { mountStoryReader, type ReaderNotice } from "./story/reader/reader";
 import type { PictureAction } from "./story/reader/scene-pictures";
 import type { ScenePicturesAction, StoryTurn } from "./story/reader/scene";
@@ -347,7 +347,7 @@ export function mountStoryPlayerPage(
 
   function openingState(): OpeningState | null {
     const { phase, message } = ui.get();
-    if (phase === "chooser") return { kind: "chooser", campaigns };
+    if (phase === "chooser") return { kind: "chooser", campaigns: campaigns.filter((campaign) => campaign.status !== "archived") };
     if (phase === "not_found" || (phase === "error" && !opened)) return { kind: phase, message };
     if (!opened) return { kind: "loading" };
     if (latestTurnNumber() > 0) return null;
@@ -629,7 +629,7 @@ export function mountStoryPlayerPage(
   function beginStory(): void {
     if (!projection.world || !canContinue()) return;
     submittedDraft = null;
-    const submission = prepareTurnSubmission(projection.world.firstAction, turnInputModeForControlStyle(selectedCampaign?.turnControlStyle), null, "opening_action");
+    const submission = prepareTurnSubmission(openingAction(projection.world), turnInputModeForControlStyle(selectedCampaign?.turnControlStyle), null, "opening_action");
     void submit(() => generation.submitAppend(submission));
   }
   function chooseSuggestion(index: number): void {

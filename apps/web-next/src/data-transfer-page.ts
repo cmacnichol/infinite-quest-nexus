@@ -96,7 +96,7 @@ const pageMarkup = `
 
     <section class="action-block" data-transfer-purpose="exports">
       <h3>Export a world or a campaign</h3>
-      <p>A world is exported from one of its published versions. A campaign is exported from its Data page, as an archive or as a copy to read in Markdown, HTML or PDF.</p>
+      <p>A world is exported from one of its published versions. A campaign is exported from its Data page, as an archive or as a copy to read. A PDF is made from Campaign Tools in the story.</p>
       <div class="action-block-actions"><a href="/app/worlds">Open worlds</a><a href="/app/campaigns">Open campaigns</a></div>
     </section>
 

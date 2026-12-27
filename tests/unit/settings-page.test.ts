@@ -22,7 +22,7 @@ it("leaves every other address alone", () => {
   for (const address of ["/app/settings", "/app/settings?section=prompts", "/app/settings?section=providers", `/app/story/${id}?section=campaign`]) expect(movedSettingsPath(at(address))).toBeNull();
 });
 it("leads back to a story or to the older campaign list, and never to another address", () => {
-  for (const address of [`/story/${id}`, `/app/story/${id}`, story, "/nexus/#campaigns"]) expect(safeReturnTo(address)).toBe(address);
+  for (const address of [`/story/${id}`, `/old/story/${id}`, `/app/story/${id}`, story, "/old/#campaigns", "/nexus/#campaigns"]) expect(safeReturnTo(address)).toBe(address);
   for (const address of [null, "https://elsewhere.example/story", "//elsewhere.example", "/\\elsewhere.example", "/story/../api/v1", "/api/v1/session", "/story/%2f%2fevil", `${story}&next=//elsewhere.example`]) expect(safeReturnTo(address)).toBeNull();
 });
 it("converts readable units exactly with no rounding or unsafe integer acceptance", () => {

@@ -1,4 +1,5 @@
 import { settingsBookmarkDestination } from "./settings-bookmark.js";
+import { keepLinksInOldInterface } from "./old-address.js";
 export {
   createSelectionEditorState,
   reduceSelectionEditor,
@@ -43,6 +44,7 @@ export type {
 } from "@infinite-quest/client-core";
 
 if (typeof document !== "undefined" && document.querySelector("#dashboard")) {
+  keepLinksInOldInterface();
   const controllerUrl = "/nexus/nexus.js";
   const interactiveRoot = document.getElementById("managementInteractiveRoot");
   const bootStatus = document.getElementById("managementBootStatus");

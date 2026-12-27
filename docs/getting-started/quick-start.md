@@ -70,7 +70,7 @@ With Docker Desktop, the server does not have to be open to your network.
 
 ## 4. Connect Nexus to the model
 
-1. Open `http://localhost:8080/app/`. Home says that no story text provider is set up yet.
+1. Open `http://localhost:8080/`. Home says that no story text provider is set up yet.
 2. Select **Set up a story text provider**, then **New provider profile**.
 3. Keep **LM Studio native** and **Story text**.
 4. Change **Base URL** to `http://host.docker.internal:1234`. The suggested `http://localhost:1234` does not work here, because inside a container `localhost` is the container itself.

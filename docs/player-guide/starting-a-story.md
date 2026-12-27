@@ -1,27 +1,24 @@
 # Start or resume a story
 
-## Start from Nexus
+## Resume a story
 
-1. Open Nexus at `/nexus/`.
-2. Search or browse the campaign carousel.
-3. Select the campaign card.
+1. Open Nexus at its start address, for example `http://localhost:8080/`.
+2. On **Home**, select **Continue your story** for the story you read last, or select another one under **Recent campaigns**.
 
-The dashboard opens the campaign route with the accepted ledger and connection information prepared by the server. Use **Story** in the universal navigation to return to the active campaign from any other page.
+For all other campaigns, open **Campaigns**. **Find a campaign** searches the list, and **Show** switches between active and archived campaigns. Select a campaign to open its page, then select **Enter story**. **Story** in the navigation lists your campaigns too and opens the one you select.
 
-For advanced review before loading, open **Setup → Campaign Management**, select the campaign, confirm its **Text provider profile** and **Default story response length**, then use its story-opening action.
+A story opens at the turn where you stopped reading, or at the latest turn. Use **Previous**, **Next** and **History** to read earlier turns without changing the ledger. **Latest** takes you back to the end.
+
+If a turn was still being written, the page reconnects and resumes its progress.
 
 ## Start a new campaign
 
-Select an available world card, review **World Details**, and choose **Create campaign**. Enter a campaign name and choose a playable character. Other settings use the current system defaults; **Advanced creation** opens **Setup → Campaign Management** when you need more control.
+Select **New campaign** on **Home**, under **Campaigns**, or on a published world under **Worlds**. Choose the world, enter a **Campaign title** and choose the **Player character**. Other settings use the current defaults.
 
-Successful basic creation opens the new Story immediately and starts its first turn.
+**Create and start** opens the new story. **Create only** opens the campaign's settings instead. See [Create your first campaign](../getting-started/first-campaign.md) for the other choices.
 
-## New campaign behavior
+## Begin the story
 
-For a campaign with no accepted turns, Infinite Quest displays **Background Story** when the world provides one, then queues the world's opening action. There is no separate Begin button.
+A campaign without a turn shows the background story, when the world provides one, and the world's first action. Select **Begin Story** to send that action. Nothing is sent before you do.
 
-## Resume an existing campaign
-
-Loading an existing campaign opens at the latest accepted scene. Use **Turn History & State** to select and review earlier scenes without changing the ledger.
-
-If a durable generation was already pending, the player reconnects and resumes its progress after loading or refreshing.
+The first turn uses the campaign's **Response length** and text provider. To change them first, open **Campaign Tools → Campaign settings**.

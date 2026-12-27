@@ -1,11 +1,10 @@
-# Fork a world version
+# Copy a world
 
-Forking copies one immutable version into a new independent editable draft.
+A copy, or fork, turns one immutable version into a new independent editable draft.
 
-1. Select the source world and **Published version**.
-2. Open **More actions**.
-3. Select **Fork selected version**.
-4. Enter a **Fork title**.
-5. Select **Fork world**.
+1. Open **Worlds**, select the world, and open **Publish & versions**.
+2. Under **Published versions**, open **More** beside the version and select **Make a copy of this world**.
+3. Enter the **Title of the copy**.
+4. Select **Make a copy**. The new world opens.
 
-The fork records provenance but has its own identity, draft revision, publication history, and campaigns. Later source-world changes do not update the fork, and fork changes do not update the source.
+The copy records provenance but has its own identity, draft revision, publication history, and campaigns. Later source-world changes do not update the copy, and changes to the copy do not update the source.

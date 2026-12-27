@@ -1,40 +1,29 @@
 # Create a campaign
 
-## Basic creation from the dashboard
+A campaign needs a published world version with at least one character in **Can start as**. See [Publish a world version](../worlds/publish.md).
 
-1. Search or browse the dashboard's available-worlds carousel.
-2. Select a world card to open **World Details**.
-3. Select **Create campaign**.
-4. Enter the campaign name and choose a playable character.
-5. Select **Create campaign**.
+1. Select **New campaign** on Home, on the **Campaigns** page, or on a world in the World Library. This uses the latest published version of the world. To play an older one, open the world, then **Publish & versions**, and select **New campaign** under that version.
+2. Choose the **World** if the form asks for it.
+3. Enter a **Campaign title**.
+4. Choose the **Player character**.
+5. Under **Starting cast**, tick the supporting characters who belong to the story from the beginning.
+6. Open **Play mode and character tracking** if you want to change these two settings:
+   - **Play Mode** is **Game — Action only**, **Game — Flexible**, or **Storyteller**. Game turns use stats and Game trackers. Storyteller continues the story from your directions and does not use them. After the first turn you can still switch between the two Game modes, but not between Game and Storyteller.
+   - **Character tracking** is **Off**, **Track characters**, or **Track and use in story**.
+7. Select **Create and start** to open the story, or **Create only** to open the campaign's settings first.
 
-The basic form uses system defaults for the remaining campaign settings. Successful creation opens the Story page and starts the world's first turn. Choose **Advanced creation** to continue in **Setup → Campaign Management** instead.
+In the story, select **Begin Story** to write the first turn.
 
-## Advanced creation
+The form starts with the **Default Play Mode for new campaigns** from **Profile → User Profile**. Your choice here applies to this campaign only.
 
-1. Select a world and an exact **Published version**.
-2. Open **More actions** and select **Create campaign**.
-3. Enter a **New campaign title**.
-4. Choose the **Campaign player character**.
-5. Choose a **Turn control style**:
-   - **Player actions only** for mechanics-mediated attempts.
-   - **Action** for the existing Action workflow.
-   - **Story Direction** for the story-only workflow.
-6. Select **Create campaign**.
+You cannot create the campaign until the selected version has a playable character. The chosen character and world version are snapshotted into the campaign so later world edits cannot alter the story silently.
 
-The initial control-style selection comes from the current user's **Default turn input style for new campaigns** profile preference. You can override it for this campaign without changing that preference.
-
-Campaign creation is disabled until the selected version has a complete playable-character roster. The chosen character and world version are snapshotted into the campaign so later world edits cannot alter the story silently.
-
-The control style affects future turns, not world canon. Story Direction makes
-new jobs story-only; Action and Player actions only retain the existing
-mechanics path. The opening action uses the selected campaign style. See
-[Turn input modes](../../player-guide/turn-input-modes.md).
+The Play Mode affects future turns, not world canon. See [Turn input modes](../../player-guide/turn-input-modes.md).
 
 ## Starting cast
 
-When cast presets are enabled, select Supporting or Both characters from the published world version to copy into the campaign. The player character is excluded. Select up to 30, and optionally pin individual characters in context. Selections last until you close the dialog.
+When a starting cast is available on your installation, the list offers the supporting characters of the published version. Those in **Starts in the story** are ticked. The player character is excluded. Select up to 30, and tick **Always include** for a character that every turn should know about. Such characters take up room in every turn.
 
 The copies belong to the new campaign; later world edits and edits in other campaigns do not change them. Invalid names are skipped and invalid aliases are omitted, with a notice after creation. The created campaign is safe to open from that notice.
 
-Story Memory enrollment and character context determine whether the narrator can use the cast. After creation, follow the Story Memory settings link if shown; availability also depends on the installation's settings.
+The campaign's memory level and character tracking determine whether the narrator can use the cast. You set both after creation, on the campaign's **Story** and **Characters** pages. Availability also depends on the installation's settings.

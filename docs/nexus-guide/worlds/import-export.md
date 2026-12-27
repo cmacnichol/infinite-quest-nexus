@@ -16,15 +16,19 @@ A world created from a reviewed story prefix stores its accepted `sourceMaterial
 
 ## Export a published world version
 
-1. Select a world and explicit **Published version**.
-2. Open **More actions**.
-3. Select **Export version**.
+1. Open **Worlds**, select the world, and open **Publish & versions**.
+2. Under **Published versions**, open **More** beside the version.
+3. Select **Export world file**.
 
-World JSON is the right choice when you want to transfer or reuse one immutable world snapshot. It contains world canon only; it does not include a campaign or its progress. Use a Campaign Archive from Campaign Management when the campaign and its pinned world version must travel together.
+World JSON is the right choice when you want to transfer or reuse one immutable world snapshot. It contains world canon only; it does not include a campaign or its progress. Use a [Campaign Archive](../campaigns/import-export.md) when the campaign and its pinned world version must travel together.
 
 ## Import content
 
-Open **Import a world or campaign**. Choose a file or **Paste copied content**, then preview and validate before selecting **Import validated content**.
+1. Open **Settings → Import and export**. **Import** in the World Library leads there too.
+2. Under **Import a world or a campaign**, choose a **File**, or select **Paste the text instead** and then **Check the text**.
+3. If Nexus does not recognise the content, choose the format under **What it is**.
+4. Read what was found. Nothing is saved yet.
+5. Make the choices that the page asks for, then select **Import**.
 
 Supported workflows include:
 
@@ -33,11 +37,11 @@ Supported workflows include:
 - Infinite Worlds CYOA Writing.com JSON
 - Infinite Worlds raw world JSON
 - Infinite Worlds world-editor TXT converted with a selected text model
-- Matching story TXT attached to a selected published version
+- Infinite Worlds story TXT attached to a selected published version
 
-World JSON imports one world snapshot only. Matching story TXT is a separate campaign/history attachment workflow. Legacy `.story` content can contain both its world and accepted history. Campaign Archive ZIPs have their own preview and destination choice: they can create or reuse their attached world snapshot, or attach a new campaign to a compatible existing world version.
+World JSON imports one world snapshot only. Infinite Worlds story TXT is a separate campaign/history attachment workflow. Legacy `.story` content can contain both its world and accepted history. Campaign Archive ZIPs have a destination choice: they can create or reuse their attached world snapshot, or attach a new campaign to a compatible existing world version.
 
-Optional import controls can select a character, generate missing final-turn choices, or queue an illustration for the latest imported turn. Text conversion and image work remain independent provider operations.
+For an Infinite Worlds story, you choose the world and version it was played in, and the player character if there are several. **Write choices for the last turn** adds the choices that the export leaves out, and **Illustrate the last turn** queues a picture for it. Text conversion and image work remain independent provider operations.
 
 Importing the same story TXT again, with the same file name, character, and world version, selects the campaign that already exists. A different file name, character, or version creates a new campaign. So does an import that generates final-turn choices, because the provider writes a new answer each time.
 
@@ -49,7 +53,7 @@ The import uses no AI. It places the text of the file, and it never invents or r
 
 **Characters.** Each entry in the file becomes a playable character. The description becomes the character's background. Portrait details such as age, eyes, hair, and clothing fill the appearance fields. A name such as *Tobin Reed (Ferryman)* also gives both names as aliases.
 
-The preview and the world editors rate each character on four sections: background, personality, motivation, and appearance.
+Nexus rates each character on four sections: background, personality, motivation, and appearance. The check names what is missing, and the world's **Characters** page marks the character.
 
 | Mark | Meaning |
 | --- | --- |
@@ -59,15 +63,15 @@ The preview and the world editors rate each character on four sections: backgrou
 
 A mark never blocks publishing or a campaign. It disappears when you fill in the section. To fill in everything at once, see [Complete an imported character](characters.md#complete-an-imported-character).
 
-**The original file.** Parts that stories do not use, such as design notes, art style, and picture addresses, stay with the world. So do fields that Infinite Quest does not recognise. Read them in the world editor under **From the original file**. In Nexus this section is on the **Lore** step.
+**The original file.** Parts that stories do not use, such as design notes, art style, and picture addresses, stay with the world. So do fields that Infinite Quest does not recognise. Read them on the world's **Overview** page under **From the original file**.
 
 - No AI request contains this text, so design notes cannot spoil a story.
 - World JSON, Campaign Archive, and System Archive all carry it. **Anyone who receives the exported world can read the design notes.**
 - Values that look like passwords or access keys are removed, and links keep only their plain address.
 - Pictures are not downloaded.
-- A very large file is kept only in part, or not at all. The preview says so.
+- A very large file is kept only in part, or not at all. The check says so.
 
-**Warnings.** The preview says when text was shortened to fit. It also warns when the rules ask for first-person or third-person narration, because Infinite Quest tells the story to "you". The rules stay as written. Edit them in the world editor if they conflict.
+**Warnings.** The check says when text was shortened to fit. It also warns when the rules ask for first-person or third-person narration, because Infinite Quest tells the story to "you". The rules stay as written. Edit them on the world's **Overview** page if they conflict.
 
 **Worlds you imported before.** An import never changes an existing world. To fill in the characters of an older import, import the file again. This makes a new world.
 

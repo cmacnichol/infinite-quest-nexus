@@ -1,5 +1,7 @@
+import { oldAddress } from "./old-address.js";
+
 export function storyCampaignPath(campaignId) {
-  return `/story/${encodeURIComponent(campaignId)}`;
+  return oldAddress(`/story/${encodeURIComponent(campaignId)}`);
 }
 
 export function navigateToStoryCampaign(campaignId, browserLocation = window.location) {

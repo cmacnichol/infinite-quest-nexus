@@ -8,7 +8,7 @@ It does this work now:
 - **Suggest characters** for a scene
 - **Picture prompts:** with [**Written by AI**](./images.md#how-a-picture-prompt-is-written), the text for each picture, and **Write the description again**
 - **One character of a world:** **Generate character**, **Refine with AI** and [**Generate complete character**](../worlds/characters.md#complete-an-imported-character) for an imported one
-- **Organize with AI** for a world character and for the Starting Character of a campaign
+- **Organize notes with AI…** for a world character and **Organize with AI** for the Starting Character of a campaign
 - **Suggest a cast** for a world
 - **Character tracking** in new turns and in scans of earlier turns, unless the campaign [chooses otherwise](#character-tracking)
 - **The choices and the picture prompt of a Storyteller turn,** [after your story model wrote the story](#storyteller-turns). It also writes new choices when you select Retry for a turn whose choices were not valid
@@ -17,7 +17,7 @@ Your story model still writes the story, and the notes that later turns are base
 
 ## Create the profile
 
-1. Open **Setup → Provider Setup** and select **New provider profile**.
+1. Open **Settings → Providers** and select **New provider profile**.
 2. Choose a provider type. Every type that can write text works: LM Studio native, OpenRouter, Anthropic, OpenAI, Manifest, or OpenAI-compatible.
 3. Select the **Auxiliary model** role.
 4. Fill in the rest as for a [story text provider](./text.md). The settings and their defaults are the same.
@@ -40,7 +40,7 @@ The answers of both models pass the same checks. The campaign's costs record the
 
 ## Choose for one campaign
 
-Open the campaign, select **Story**, and choose under **Auxiliary model**:
+Open **Campaigns**, then the campaign, then **Story**. Choose under **Auxiliary model** and select **Save story behavior**:
 
 | Choice | Who does the supporting work of this campaign |
 | --- | --- |
@@ -83,7 +83,7 @@ If one server runs both models, it should keep both loaded. Otherwise it loads t
 
 ## Character tracking
 
-Tracking reads each turn once, so it is often the largest part of the supporting work. **Tracking provider** in the campaign's character settings decides who does it:
+Tracking reads each turn once, so it is often the largest part of the supporting work. **Tracking provider** on the campaign's **Characters** page, under **Campaigns**, decides who does it:
 
 | Choice | Who tracks characters |
 | --- | --- |
@@ -93,9 +93,9 @@ Tracking reads each turn once, so it is often the largest part of the supporting
 
 - **The model has to pass a check first.** Nexus sends it a short made-up text, once for each model and its settings. Only OpenAI, OpenAI-compatible and OpenRouter profiles can track characters. Until the check has passed, the story model tracks as before.
 - **Your model server has to enforce the answer format** (`response_format` with a JSON schema). Some servers accept the format and only add it to the prompt. A small model then often leaves out required parts, the story model reads the turn again, and tracking takes longer than without an Auxiliary model. oMLX, for example, enforces the format only with its optional `grammar` package. Without it, oMLX says so in its answer, and the check fails with that reason. Nexus cannot see it for a server that says nothing.
-- **The Characters page warns** when the model often [does not stop writing](./text.md#a-model-that-does-not-stop-writing). The story model reads those turns, so nothing is lost, but each one takes longer.
+- **Characters in the story warns** when the model often [does not stop writing](./text.md#a-model-that-does-not-stop-writing). The story model reads those turns, so nothing is lost, but each one takes longer.
 - **To find out,** look for `auxiliary_model_fallback` with `invalid_output` in the Nexus log. If it is there for most turns, choose **Story provider** as the tracking provider.
-- **If the model fails the check,** the character settings say why. Change the profile, then select **Check again**.
+- **If the model fails the check,** the campaign's **Characters** page says why below **Tracking provider**. Change the profile, then select **Check again**.
 - **When it cannot read a turn, the story model reads that turn.** Each of them gets one try for each part of the turn. A scan of earlier turns changes to the story model for good when this happens in three turns in a row.
 - **A turn or a scan that is already queued keeps its models.** An Auxiliary model that you add later starts with the next turn.
 - **A small model overlooks more.** In our test, a small local model read a turn in 12 seconds instead of 42, but it lost a character in about every fourth turn. The story model lost one in about every twelfth. If the character list matters more to you than speed, choose **Story provider**.

@@ -12,11 +12,11 @@ The Creative Workflow instructions below apply only to `sogni`. For the SDK adap
 ## Create a Creative Workflow profile {#create-the-profile}
 
 1. Obtain an API key from the [Sogni account dashboard](https://dashboard.sogni.ai/api-key).
-2. In **Provider Management**, add a profile and select **Sogni Creative Workflow (REST)**. Nexus assigns the **Illustrations** role and suggests the official `https://api.sogni.ai` base URL.
-3. Paste the key, then refresh the model picker or enter an image model ID manually. Nexus uses Sogni's media catalog rather than the LLM-only OpenAI model catalog.
+2. Open **Settings → Providers**, select **New provider profile**, and choose **Sogni Creative Workflow (REST)**. Nexus assigns the **Illustrations** role and suggests the official `https://api.sogni.ai` base URL.
+3. Paste the key, then select **Refresh models** or enter an image model ID manually. Nexus uses Sogni's media catalog rather than the LLM-only OpenAI model catalog.
 4. Choose one or two images, dimensions, aspect ratio, PNG or JPEG output, and quality. Content filtering remains provider-default for this adapter.
-5. Set the request, polling, generation-timeout, and submission-attempt limits, then save the profile. Refreshing the saved profile's model inventory performs the first authenticated connectivity check.
-6. Select the profile under a campaign's **Campaign illustrations** settings.
+5. Set the request, polling, generation-timeout, and submission-attempt limits, then select **Save provider**. **Check model inventory** on the **Illustrations** card performs the first authenticated connectivity check.
+6. Open **Campaigns**, then the campaign, then **Illustrations**. Choose the profile under **Provider for automatic pictures** and select **Save picture settings**.
 
 Sogni profile defaults are copied into the campaign illustration form when the profile is selected. The campaign may then override model, size, aspect ratio, quality, output format, and attempts. Image count and polling limits remain profile-level settings. Creative Workflow does not offer a content-filter override.
 
@@ -44,7 +44,7 @@ Nexus uses Sogni's provider-default content filtering for direct inline workflow
 
 Sogni work is asynchronous. Nexus submits a durable creative workflow, persists its `workflowId`, and polls the same workflow until it completes or reaches the configured deadline. Automatic submission retries reuse the image job's idempotency key, so a lost response does not intentionally create duplicate provider work. Once a remote ID is stored, lease recovery and transient polling failures resume polling instead of submitting again. `Retry-After` guidance is honored within Nexus's retry bounds.
 
-Selecting **Retry illustration** after a terminal failure starts a new generation revision with a new idempotency key and clears the old remote workflow association. It does not regenerate or alter the accepted story turn.
+After a terminal failure, open **Change picture** below the picture in the latest turn and select **Try again**. This starts a new generation revision with a new idempotency key and clears the old remote workflow association. It does not regenerate or alter the accepted story turn.
 
 Completed artifact URLs are temporary transport references. The worker downloads them without sending the Sogni bearer credential, rejects URLs that directly name localhost, `.local`, or private literal IP ranges by default, enforces a 20 MB download limit, verifies PNG, JPEG, or WebP signatures, and stores content-addressed assets. Temporary URLs and authorization-like metadata are removed before durable provider metadata is written.
 
@@ -54,11 +54,11 @@ Sogni may bill by account plan or usage; consult [current Sogni pricing](https:/
 
 ## Supernet SDK setup and recovery
 
-1. In **Provider Management**, choose **Sogni Supernet SDK** and the **Illustrations** role. Keep `https://api.sogni.ai`; this adapter rejects other origins. Supply its own API key.
-2. Select the **Fast** or **Relaxed** network and refresh the model inventory. Choose a model with available workers on that network. Changing networks can change model availability.
+1. Open **Settings → Providers**, select **New provider profile**, and choose **Sogni Supernet SDK** with the **Illustrations** role. Keep `https://api.sogni.ai`; this adapter rejects other origins. Supply its own API key.
+2. Under **Worker type**, choose **Fast GPU workers** or **Relaxed Mac workers**, then select **Refresh models**. Choose a model with available workers of that type. Changing the type can change model availability.
 3. Review the discovered model's size presets and supported controls. The profile supports steps, guidance, seed, sampler, scheduler, and preview count; use model-supported values instead of assuming every model accepts the same options.
-4. Review billing-token selection (`auto`, `sogni`, or `spark`) and content filtering. Defaults are Fast, automatic token choice, filtering enabled, and zero previews. The SDK exposes a filter override; it does not change Nexus's fiction-only prompt boundary.
-5. Save and select the profile in the campaign illustration settings. The generation deadline defaults to 600 seconds, with a 30–3,600-second range. Polling defaults to 2 seconds.
+4. Review **Token type** (**Automatic**, **SOGNI**, or **Spark**) and **Content filter**. Defaults are fast workers, automatic token choice, filtering enabled, and zero previews. The SDK exposes a filter override; it does not change Nexus's fiction-only prompt boundary.
+5. Select **Save provider**, then choose the profile on the campaign's **Illustrations** page. The generation deadline defaults to 600 seconds, with a 30–3,600-second range. Polling defaults to 2 seconds.
 
 The SDK adapter reuses a deterministic application ID for the profile. Locally tracked projects provide live progress, queue position, and ETA. After a worker change, Nexus reconciles the stored project ID through `/v1/projects/{id}`; a processing-time 404 is treated as pending until the durable deadline. Once the remote ID is persisted, recovery reconciles that project instead of creating another.
 

@@ -1,6 +1,6 @@
 # Discover provider models
 
-Open or refresh the model picker in a provider profile. Nexus queries the selected provider adapter and presents the advertised models and, where supplied, loaded or active status and context length.
+In a provider profile, select **Choose model** to open the model picker, or **Refresh models** to load the list again. Nexus queries the selected provider adapter and presents the advertised models and, where supplied, loaded or active status and context length.
 
 Model inventories are role- and endpoint-specific. An identifier found on a
 text endpoint is not proof that the image or embedding endpoint supports it.
@@ -39,7 +39,7 @@ Choose **Check operation** in the picker to group models by structured output su
 
 When a provider supplies a shutdown date, Nexus shows **Retiring** before that date and **Retired** from that date in UTC. The date is advisory and independent of verification. A date in a model name has no effect.
 
-The readiness card combines health, model inventory and schema verification. A profile with **Legacy JSON** sends no schemas, so its card shows **Not applicable** for structured output and needs only the other two. Open **Advanced** in the editor and expand **Operation details and schema hashes** to inspect the evidence for each operation. Game and Storyteller use different sets of operations. Streaming Story requires a common verified schema for streaming and whole-response recovery. Continuity review has its own status.
+The readiness card combines health, model inventory and schema verification. A profile with **Legacy JSON** sends no schemas, so its card shows **Not applicable** for structured output and needs only the other two. Edit the profile, open **Advanced model and provider settings**, and expand **Operation details and schema hashes** to inspect the evidence for each operation. Game and Storyteller use different sets of operations. Streaming Story requires a common verified schema for streaming and whole-response recovery. Continuity review has its own status.
 
 ## Refresh and choose a model
 
@@ -49,4 +49,4 @@ Refreshing the list or closing the picker keeps your model ID, context window, m
 
 For text profiles, choosing a listed model applies its advertised context window and limits the maximum output to leave room for input. If you switch to a custom ID without a listed context window, check the restored editable limits. Changing the model keeps **Structured output**. If it is **Require verified schema**, check verification for the new model before saving, because its turns are refused without it.
 
-After choosing a model, save the provider and explicitly select it on the applicable campaign configuration.
+After choosing a model, select **Save provider**. Campaigns that follow your default use it if the profile is the default for its role. Otherwise choose the profile on the campaign's page.

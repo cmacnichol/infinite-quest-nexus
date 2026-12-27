@@ -3,10 +3,10 @@
 Turn intent classification was the former Auto-input preflight. It is retired
 from active campaign creation, settings, player controls, and provider routing.
 
-New campaigns use the existing **Turn control style**:
+Campaigns use a **Play Mode**:
 
-- **Actions only** and **Action** use the existing Action workflow.
-- **Story Direction** uses the story-only workflow for newly queued jobs.
+- **Game — Action only** and **Game — Flexible** use the Action workflow.
+- **Storyteller** uses the story-only workflow for newly queued jobs. **Game — Flexible** uses it for a turn that you send as Story Direction.
 
 No classifier profile, endpoint request, or fallback is needed for either
 workflow. Story narration continues to use the campaign's Story text provider.

@@ -12,6 +12,7 @@ import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
 import { CHARACTER_MATCHING_UPGRADE_NOTICE, EDITING_OFF_REASON, castNarratorNotice, characterMatchingLabel, matchingSettingView, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
 import { renderCastReview } from "./cast-review-queue.js";
 import { createReviewSource } from "./character-review-source.js";
+import { oldAddress } from "./old-address.js";
 import { choiceKey, isGenerationConflict, isReviewConflict, renderReviewGroups, type ReviewChoices, type ReviewOutcome } from "./character-editor/review-groups-view.js";
 import { renderSceneCharacters } from "./character-editor/scene-characters.js";
 import { matchUndoMessage, renderMatchFeed } from "./character-editor/match-feed-view.js";
@@ -771,7 +772,7 @@ export function createLegacyCastPanel(options: {
       dialog.append(sidebar, button(back.label, () => requestNavigation(back.action)));
       if (detail) dialog.append(node("p", castActivityText(detail.character)));
       if (options.campaignPage && characterId) {
-        const link = node("a", "Open in Story"); link.href = "/story/" + encodeURIComponent(campaign) + "?character=" + encodeURIComponent(characterId); dialog.append(link);
+        const link = node("a", "Open in Story"); link.href = oldAddress("/story/" + encodeURIComponent(campaign) + "?character=" + encodeURIComponent(characterId)); dialog.append(link);
       }
     }
     const feedback = node("p"); feedback.setAttribute("role", "status"); feedback.className = "cast-page-feedback";

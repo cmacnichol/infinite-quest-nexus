@@ -19,6 +19,7 @@ export default defineConfig({
       "/api": fastifyTarget,
       "/health": fastifyTarget,
       "/nexus": fastifyTarget,
+      "/old": fastifyTarget,
       "/story": fastifyTarget,
       "/vendor": fastifyTarget
     }

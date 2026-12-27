@@ -58,12 +58,15 @@ For a reverse-proxied deployment, use the standard management configuration. Ter
 
 ## Open
 
-- Nexus: `http://localhost:8080/nexus/`
-- Player: `http://localhost:8080/story`
+- Nexus: `http://localhost:8080/`
 - Liveness: `http://localhost:8080/health/live`
 - Readiness: `http://localhost:8080/health/ready`
 
 Replace `8080` with the configured host `APP_PORT`.
+
+::: tip Previous interface
+The previous interface is still at `http://localhost:8080/old/` as a way back. It will be removed in a later version.
+:::
 
 ## Stop
 

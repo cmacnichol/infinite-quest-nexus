@@ -6,7 +6,7 @@ import { renderPlayModeSelect } from "./play-mode-select.js";
 import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-profile.js";
 import { chooseSavedValue } from "../../shared-ui/profile/profile-controls.js";
 import { createStoryActivityView, safeActivityDiagnostic } from "./story-activity.js";
-import { branchCampaignFromTurn } from "./story-routing.js";
+import { branchCampaignFromTurn, storyCampaignPath } from "./story-routing.js";
 import {
   appendExpectedTurnNumber,
   latestTurnNumber,
@@ -6232,7 +6232,7 @@ async function init() {
   if (match) {
     const campaignId = decodeURIComponent(match[1]);
     const navStoryLink = $("navStoryLink");
-    if (navStoryLink) navStoryLink.href = `/story/${encodeURIComponent(campaignId)}`;
+    if (navStoryLink) navStoryLink.href = storyCampaignPath(campaignId);
     await checkOnboarding();
     if (!await loadCampaign(campaignId)) return;
     const settings = $("storyCampaignSettings");

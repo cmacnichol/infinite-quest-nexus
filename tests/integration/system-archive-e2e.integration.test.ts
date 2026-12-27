@@ -2331,7 +2331,7 @@ async function importThroughLegacyUi(
   const context: BrowserContext = await browser.newContext();
   try {
     const page = await context.newPage();
-    await page.goto(`${runtime.baseUrl}/nexus/index.html#data-transfer`);
+    await page.goto(`${runtime.baseUrl}/old/#data-transfer`);
     await page.evaluate((upload) => {
       localStorage.setItem(
         `infiniteQuest.systemArchiveUpload.v1:${upload.byteLength}:${upload.sha256}`,

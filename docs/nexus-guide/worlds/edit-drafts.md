@@ -1,20 +1,26 @@
 # Edit a world draft
 
-Select a world in World Library and edit its current draft.
+Open **Worlds** and select a world to edit its current draft.
 
-## Authoring tabs
+## Sections
 
-- **Overview**: title, genre, tone, and release notes. In the web interface at `/app/`, you enter them as **What changed** when you publish
-- **Overview → World cover**: optional fiction-only cover prompt and durable cover generation through the default image provider
-- **Lore**: premise, background and canon, and opening action
-- **Mechanics & Characters**: rules and the playable-character roster
+- **Overview:** title, genre, tone, premise, background story, first action, and rules. A world imported from Infinite Worlds also shows **From the original file** here
+- **Characters:** the characters of the world. See [Author world characters](./characters.md)
+- **Canon:** entities and relationships
+- **Mechanics:** stats, default trackers, event triggers, and world defaults
+- **Assets:** the world cover and the assets of the draft
+- **Publish & versions:** publishing, earlier versions, copies, sharing, archiving, and deletion
 
-Additional structured world data can include entities, relationships, events, statistics, and trackers where exposed by the current editor/import contract.
+The bar at the bottom shows whether the draft is saved. Select **Save draft** to save the changes of all sections together. **Draft details** summarizes what the draft contains.
 
-Select **Save draft** to persist changes. Nexus uses an optimistic revision value: if another save has already advanced the draft, reload and reconcile rather than silently overwriting it.
+Nexus uses an optimistic revision value. If another save has already advanced the draft, the page says **This draft changed elsewhere** and does not overwrite it. Select **Copy unsaved draft** or **Download unsaved draft** to keep your text, then **Reload authoritative draft**.
 
 Saving a draft never edits a published version and never changes an existing campaign.
 
-Character editing has two steps: **Add/Apply to world draft** updates the roster in the open world form, and saving that parent form persists it. Applying a character does not publish or save the world. If the parent save fails or encounters a revision conflict, the edited roster remains in the form; review the error and reconcile before retrying. Do not reload to resolve a conflict until you have accounted for unsaved edits, because manual drafts are not recovered after reload.
+Character editing in the character workspace has two steps: **Keep changes** or **Add to world draft** updates the character on the world page, and **Save draft** saves it. If saving fails or meets a revision conflict, the edited characters remain on the page. Manual changes are not recovered after a reload, so copy them first.
 
-Generating or replacing a cover stores a world-level asset without changing the draft's content revision. A failed cover can be generated again; it does not prevent draft edits or publication.
+## World cover
+
+Under **Assets → World cover**, use **Choose from the image library**, **Generate a cover**, or **Remove cover**. **What the cover shows (optional)** can stay empty; the cover then follows the world's own description.
+
+A cover is saved at once, without changing the draft's content revision. A failed cover can be generated again; it does not prevent draft edits or publication.

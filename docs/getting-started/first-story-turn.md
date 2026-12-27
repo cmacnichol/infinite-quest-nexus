@@ -2,43 +2,35 @@
 
 Infinite Quest creates story turns through the durable Nexus Story Engine.
 
-## Watch the first generation
+## Begin the story
 
-Loading a zero-turn campaign queues its opening action automatically. The progress display moves through friendly stages such as:
+A campaign without a turn shows the background story of its world and the first action. Select **Begin Story** to send that action as the first turn.
 
-1. **Queued**
-2. **Reading state**
-3. **Resolving action**
-4. **Writing scene**
-5. **Saving turn**
-
-Where supported, narration appears with **Streaming Live** while the durable job continues. Scrolling away reveals **Follow live** so you can resume automatic following.
+**Writing Turn 1…** shows that the turn is being written. Where the provider supports it, the text appears while it is written. If you scroll away, **Follow live** takes you back to the end of the text. **Cancel generation** stops the turn.
 
 Only validated output is accepted. A failed or rejected generation cannot update campaign state or Chronicle memory.
 
 ## Submit the next turn
 
-After the scene completes:
+After the turn is finished:
 
-- Select a generated choice, or
-- Choose the campaign's **Action** or **Story Direction** workflow, then enter original text and submit it.
+- Select one of the suggestions, or
+- Write your own text and select **Continue Story**.
 
 Pressing Enter submits the typed turn. Use Shift+Enter for a new line.
 
-Choice selection submits immediately by default. To make a choice populate the action editor instead, open the user profile and clear **Auto-submit story turns when selecting a choice**.
+A suggestion is sent immediately by default. To put suggestions into the text box instead, open **Profile → User Profile** and clear **Submit turn choices automatically**.
 
-Use Action for what the character attempts. Use Story Direction for fiction
-requested for the next narration; world canon and corrected continuity still
-apply. See [Turn input modes](../player-guide/turn-input-modes.md).
+In a Game campaign, your text is a **Story Action**: what the character attempts. In a Storyteller campaign, it is a **Story Direction**: fiction requested for the next narration. World canon and corrected continuity still apply. A flexible Game campaign lets you choose between the two for each turn. See [Turn input modes](../player-guide/turn-input-modes.md).
 
 ## Confirm acceptance
 
-The header advances to the next **Turn N** and shows **Viewing latest**. The accepted action and narration are now part of the append-only campaign ledger. Chronicle derives fiction-only memory from that accepted content.
+The bar above the story shows the new turn, for example **Turn 2 of 2**. The accepted action and narration are now part of the append-only campaign ledger. Chronicle derives fiction-only memory from that accepted content.
 
-Optional rolls may be displayed in a collapsed result, but private resolution details, parser diagnostics, rejected output, and hidden trackers do not enter narration or Chronicle memory.
+**Inspect State** below the narration shows what the turn recorded, including the result of a check in a Game campaign. Private resolution details, parser diagnostics, rejected output, and hidden trackers do not enter narration or Chronicle memory.
 
 ## Refresh safely
 
-If you refresh while a generation is pending, the player reconnects to the durable job and resumes progress. Do not submit the same action again while the existing job is active.
+If you refresh while a turn is being written, the page reconnects to the durable job and resumes progress. Do not submit the same action again while the existing job is active.
 
 Continue with the [Player Guide](../player-guide/).

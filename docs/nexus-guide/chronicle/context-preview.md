@@ -1,8 +1,8 @@
 # Build a context preview
 
-1. Open **Chronicle** in the campaign editor.
-2. Enter the proposed **Next direction**. Leave **Context budget** at the saved campaign target or enter a trial limit.
-3. Leave **Compare with turn** empty for the latest accepted turn or enter an earlier turn number.
+1. Open **Campaigns**, then the campaign, then **Chronicle**.
+2. Under **Story context**, enter the proposed **Next direction**. Leave **Context budget** at the saved campaign target or enter a trial limit.
+3. Leave **Compare with turn** on **The latest one** or choose an earlier turn.
 4. Select **Preview Story context**. Expand either column to see section sizes and coverage.
 
 The next-turn estimate uses the current default viewpoint, configured text route, saved Story Memory policy and retrieval settings. A later model or route selection, game assessment, correction or new turn can change the result. For a direct model without a matching saved route, the estimate uses configured limits. Presets and saved execution overrides need a matching saved route. A turn with one-off overrides cannot supply those settings. Generate a turn with the saved profile after upgrading or changing settings to refresh this evidence. A preview may perform a query embedding and update the derived query cache. It creates no Story job and changes no campaign state.
@@ -15,7 +15,7 @@ If the choices of a Storyteller turn had to be repaired, the panel names the mod
 
 ## Search Chronicle separately
 
-Open **Chronicle retrieval only** and choose **Preview retrieval** to inspect matching fiction. In the original interface, use **Build context preview** under **Chronicle retrieval preview**. These searches use their own compression and presentation rules. Their records may differ from the final writer selection.
+Select **Search the Chronicle only** to inspect matching fiction for the same **Next direction**. **Compression** applies to this search only. The search uses its own compression and presentation rules. Its records may differ from the final writer selection.
 
 The budget, compression, and query are preview-only. They do not change the campaign's saved retrieval configuration or story-generation settings.
 

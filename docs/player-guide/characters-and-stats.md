@@ -4,36 +4,29 @@ The campaign's player character is selected when the campaign is created. Nexus 
 
 ## View the campaign character
 
-On the Story page, open **Setup** in the top navigation and select **Current World Setup**. The read-only view includes:
+Select **Characters** in the story and open the character marked **Started as**. Its page shows the character's appearance, story and identity, and the statistics in Game campaigns.
 
-- Character name and guidance
-- RPG statistics, in Game campaigns
-- Pinned world and version
-- Genre and tone
-- Premise, background, and rules
-
-In the new web app, **Current World Setup** is in the campaign tools of the story view. It is shorter: the world and version, the premise, the rules, and the names of the characters you could have started as. To read your character there, open **Characters**.
+**Campaign Tools → Current World Setup** shows the world and version, the premise, the rules, and the names of the characters you could have started as.
 
 ## Mechanics privacy
 
-The Story Engine can privately assess an action and resolve a typed mechanic. The player may see a concise roll outcome, but random values, targets, trigger reasons, diagnostics, and scratchpads remain outside narration, Chronicle memory, embeddings, and illustration prompts.
+The Story Engine can privately assess an action and resolve a typed mechanic. **Inspect State** below a turn shows the check with its roll and target. Random values, targets, trigger reasons, diagnostics, and scratchpads remain outside narration, Chronicle memory, embeddings, and illustration prompts.
 
 Retries reuse persisted private resolution where required; they do not reroll merely because narration needs recovery.
 
 ## Change the reusable character
 
-World authors can revise characters in an editable world draft and publish a new version. That does not mutate existing campaign character snapshots. Moving a campaign to a new world version is an explicit Nexus management operation.
-
+World authors can revise characters in an editable world draft and publish a new version. That does not mutate existing campaign character snapshots. You move a campaign to a new world version yourself, on its **World & Transfer** page.
 
 ## Campaign Characters
 
-Open **Characters** from Story to browse the Starting Character and supporting cast. Search by name or alias, or narrow the list with the buttons under the search box: **All**, **Recent**, **Pinned**, **Needs review**, **Conflicts** and **Ignored**. Some installations also show **Removed**. Select a character to read its page. On the Story page and in the new web app, open **Sources and edit history** at the bottom of a supporting character's page to see the passages behind it. The Starting Character has the same page as everyone else; supporting-character corrections remain separate from the Starting Character's profile.
+Select **Characters** in the story to browse the Starting Character and supporting cast. Search by name or alias, or narrow the list with the buttons under the search box: **All**, **Recent**, **Pinned**, **Needs review**, **Conflicts** and **Ignored**. Some installations also show **Removed**. Select a character to read its page. Open **Sources and edit history** at the bottom of a supporting character's page to see the passages behind it. The Starting Character has the same page as everyone else; supporting-character corrections remain separate from the Starting Character's profile.
 
 Tracking runs after accepted story turns when enabled. A text mention is not proof that someone is present. When the story names someone clearly, such as a full name or alias that belongs to one character, the game links it to that character for you. Those links keep their sources. Open **Matched automatically** to see the newest ones, each with the passage, the character and the turn. It lists matches the game made and also matches you confirmed in review, as long as the name that confirmation taught is still held. Choose **Not this person** on a match to undo it. Undo removes only the linked evidence and keeps your corrections. The passage goes back to **Needs attention**, and any name you taught with that match is forgotten. If that match was the only reason a character was in the cast, the character leaves the cast, and you can bring them back by answering the passage again.
 
 Open **Needs attention** to work through names the game was not sure about. Passages about the same name or likely person are grouped together, each with its quotes and a link to the turn. Every group asks **Who is this?** and offers three answers: **Same as {name}**, **New character** and **Not a character**. The game suggests an answer when the case is clear and leaves the group with nothing selected when it is not. Choose a character from the list to change a suggestion. **Accept** saves the selected answer. **Dismiss** hides the passage without adding a rule. **One at a time** opens the group's items in the detailed review. After **Dismiss** or **Not a character**, an **Undo** button stays on screen until your next answer. **Same as**, **New character** and **Accept all suggestions** have no Undo there. After a **Same as** answer, the character's page always offers **Not this person** for that match (marked "Confirmed by you"). **Matched automatically** lists it only when the answer taught a name that is still held. A character you made with **New character** can be removed from their page with **More actions**, **Remove**, where that is turned on.
 
-**New character** opens a short form with the name filled in and the details from the story listed. Create the character, then finish their page the way you finish any other. **Not a character** hides the passage and adds the phrase to a list of phrases that are never suggested as new characters. The list is under **Not characters** in the campaign's character settings, where you can remove a phrase. It blocks only that exact phrase, and never a known name. **Accept all suggestions** saves every group that still shows its suggested answer in one step. It skips any group without a suggestion and any group whose answer you changed. A changed group keeps your choice, and you save it with its own **Accept**. The number on the button counts the groups it will save. The button never touches withheld details, character change proposals or conflicts. You settle unclear names yourself, one group at a time. If a passage cannot be saved, the rest still go ahead and the message says what was left.
+**New character** opens a short form with the name filled in and the details from the story listed. Create the character, then finish their page the way you finish any other. **Not a character** hides the passage and adds the phrase to a list of phrases that are never suggested as new characters. The list is under **Not characters** on the campaign's **Characters** page, where you can remove a phrase. It blocks only that exact phrase, and never a known name. **Accept all suggestions** saves every group that still shows its suggested answer in one step. It skips any group without a suggestion and any group whose answer you changed. A changed group keeps your choice, and you save it with its own **Accept**. The number on the button counts the groups it will save. The button never touches withheld details, character change proposals or conflicts. You settle unclear names yourself, one group at a time. If a passage cannot be saved, the rest still go ahead and the message says what was left.
 
 Creating a separate character or attaching an identity does not automatically approve disputed details. **Skip for now** leaves the item undecided for another pass.
 
@@ -43,7 +36,7 @@ In character review, **Skip for now** only moves past an item for the current re
 
 **Learned aliases.** When you confirm that a name belongs to a character, the game can remember that exact name for later turns. It does not learn pronouns, names that belong to someone else, or a single word that is part of another character's name; it asks you again each time for those. A character's page lists their **Learned aliases**, each with the turn it came from. Choose **Remove** to forget one. That affects later turns only. Matches already made with that name stay, and you can undo them one at a time in **Matched automatically**.
 
-**Character tracking and matching.** Each campaign decides how matching works. In Nexus, open the campaign's settings and choose the **Story behavior** tab. In the new web app, open the campaign's settings and find the section **Character tracking and matching**. Under **Character matching**, **Automatic when confident** makes clear matches for you and lets you undo them, and **Always ask** makes every new name wait for your answer. A change is saved at once and applies to turns from now on. Items already waiting stay in **Needs attention**. A campaign that was made before automatic matching, or imported from an older archive, shows a notice at the top of the Characters list until you choose. It says that characters are now matched automatically when the match is clear, for new turns only. Choose **Keep automatic** to accept that, or **Always ask** to turn it off. Either choice ends the notice. The notice waits until a story turn has finished before it saves; the settings section does not. Until you choose, the settings show **Automatic when confident** already selected, so the notice is the way to accept it. New campaigns start with **Automatic when confident**. If the server's administrator has turned automatic matching off, the campaign shows that, and only **Always ask** is available.
+**Character tracking and matching.** Each campaign decides how matching works. Open the campaign under **Campaigns** and select its **Characters** page. Under **Character matching**, **Automatic when confident** makes clear matches for you and lets you undo them, and **Always ask** makes every new name wait for your answer. A change is saved at once and applies to turns from now on. Items already waiting stay in **Needs attention**. A campaign that was made before automatic matching, or imported from an older archive, shows a notice at the top of the Characters list until you choose. It says that characters are now matched automatically when the match is clear, for new turns only. Choose **Keep automatic** to accept that, or **Always ask** to turn it off. Either choice ends the notice. The notice waits until a story turn has finished before it saves; the settings section does not. Until you choose, the settings show **Automatic when confident** already selected, so the notice is the way to accept it. New campaigns start with **Automatic when confident**. If the server's administrator has turned automatic matching off, the campaign shows that, and only **Always ask** is available.
 
 **Tracking provider** chooses who reads the story for characters, in new turns and in scans of earlier turns. Your story is still written by the story provider.
 
@@ -65,19 +58,19 @@ The same place shows how many facts tracking found in the latest 20 turns, how m
 
 ### Earlier story
 
-If a campaign has turns that were never read for characters, such as an imported story, the game reads them by itself while you play. This happens in campaigns that you opened or played in the last week and that track characters. In the new web app, the top of the Characters list says how far it is, and **Tracking and tools** says it too:
+If a campaign has turns that were never read for characters, such as an imported story, the game reads them by itself while you play. This happens in campaigns that you opened or played in the last week and that track characters. The top of the Characters list says how far it is, and **Tracking and tools** says it too:
 
 - **Read the earlier story** starts it in a campaign that you have not played for a while, or that you cancelled.
 - If the provider does not answer, the game waits and tries again. If the model cannot track characters, the game says why and tries again later. **Try again now** does it at once.
-- **Details, or choose turns yourself** holds the controls for one scan: pause and resume it, cancel it, retry failed turns, or preview and start a range of your own. After **Cancel**, the game does not start by itself again until you start it.
+- **Details, or choose turns yourself** holds the controls for one scan: pause and resume it, cancel it, retry failed turns, or preview and start a range of your own. After **Cancel scan**, the game does not start by itself again until you start it.
 
 Every turn is sent to the model that tracks characters once, and to the story model as well if the Auxiliary model could not read it, so a long story can take a while and can cost money with a paid provider. To prevent it, set the campaign's character tracking to **Off**, or cancel the scan.
 
-On the Story page and in the new web app, **Likely included for this input** under **Tracking and tools** estimates which characters fit the current story context. Enter the intended story input and choose **Refresh estimate**. It explains selection and omissions within the available budget without sending a model request. Refresh after the story or characters change; later routing and action assessment can change the final selection.
+**Likely included for this input** under **Tracking and tools** estimates which characters fit the current story context. Enter the intended story input and choose **Refresh estimate**. It explains selection and omissions within the available budget without sending a model request. Refresh after the story or characters change; later routing and action assessment can change the final selection.
 
 ## Edit a campaign character
 
-In Nexus, open the campaign and choose **Characters**. The Story page and the story view of the new web app have a **Characters** button too. All three open the same list and the same character pages. Nexus leaves out **Sources and edit history**, **Likely included for this input** and **Scan earlier story**. Choose **Open in Story** on a character's page in Nexus to open the same character on the Story page, which has all three.
+Select **Characters** in the story, then select a character. The campaign's **Characters** page leads to the same place with **Open Characters** and **Open the Starting Character**.
 
 A character's page has these sections:
 
@@ -137,7 +130,7 @@ Where it is turned on, **Add from world** lists characters from the campaign's w
 
 ### While a turn is being written
 
-You cannot save character changes while a story turn is being written or is waiting for you to recover it. The page says so and turns off its editing buttons. Keep the page open to keep what you typed. The Story page and the new web app notice when the turn is finished. In Nexus, choose **Check again**.
+You cannot save character changes while a story turn is being written or is waiting for you to recover it. The page says so and turns off its editing buttons. Keep the page open to keep what you typed. It notices when the turn is finished. You can also choose **Check again**.
 
 ### Organize the Starting Character
 
@@ -158,7 +151,7 @@ Nothing is saved before that. The saved values are your own edits, and one **Und
 
 The game can ask for these suggestions by itself when a new character joins the campaign.
 
-- **For the whole campaign,** turn on **Auto flesh out for new characters** in the campaign's character settings, next to **Character matching**. It is off at first. The same place shows how many automatic calls the campaign has made.
+- **For the whole campaign,** turn on **Auto flesh out for new characters** on the campaign's **Characters** page. It is off at first. The same place shows how many automatic calls the campaign has made.
 - **For one character,** use **Auto flesh out** on their page.
 - **What it costs.** It makes one call for each character, and never a second one, also if the call fails or you turn it off and on again.
 - **Who gets it.** It covers characters that the story introduces and characters that you add. A character found in the earlier story gets it when the reading is finished. It does not cover the Starting Character or characters from the world, because their details are already written.
@@ -169,7 +162,7 @@ An automatic run never changes a character. **Needs attention** lists it under *
 
 ## Reference photos
 
-Each character can have a photo. It helps you recognize them on their card, on their page and in the point-of-view selector. The story and the illustrations do not use it. Open the character's page and go to **Reference photo**:
+Each character can have a photo. It helps you recognize them on their card, on their page and in the point-of-view selector. The story does not use it. Illustrations use it only when **Send portraits with the picture request** is on under the campaign's **Illustrations**. The portraits of up to four people then go to your image provider. Open the character's page and go to **Reference photo**:
 
 - **Upload photo** takes a PNG, JPEG or WebP picture of up to 10 MB. Hidden information in the file, such as where it was taken, is removed.
 - **Choose from library** uses a picture that is already in your image library.
@@ -183,7 +176,7 @@ Each character can have a photo. It helps you recognize them on their card, on t
 Every new character gets a portrait by itself, if you have an image provider. That covers the Starting Character of a new campaign, characters that come from the world without a photo, characters that the story introduces and characters that you add. When the earlier story has been read, the characters found there get one, and so does the Starting Character if they never had a photo.
 
 - **If nobody has described the character yet,** the picture shows only what is known, such as the role and the kind of world. When the story or you describe the appearance later, the game makes the portrait again, once. It does not replace a photo that you chose yourself.
-- **For the whole campaign,** turn **Auto photo for new characters** on or off in the campaign's character settings. It is on at first. In a campaign from before this was added it is off only if you had turned it off, or had turned on **Auto flesh out** without it.
+- **For the whole campaign,** turn **Auto photo for new characters** on or off on the campaign's **Characters** page. It is on at first. In a campaign from before this was added it is off only if you had turned it off, or had turned on **Auto flesh out** without it.
 - **For one character,** use **Auto photo** on their page. This also gives a portrait to a character that joined before.
 - **What it costs.** It makes one picture for each character, or two if the first one was made without a description. A picture that fails is not made again by itself; use **Generate**. If the image provider was switched off, the game tries again for about an hour, and later when the story mentions the character again. It does nothing for a character that has a photo. Pictures for the story are made first.
 

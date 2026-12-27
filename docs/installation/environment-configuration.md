@@ -25,8 +25,8 @@ The application supports the following runtime settings, but a deployment manife
 | `ALLOW_MAINTENANCE_MIGRATIONS` | `false` | Existing-database maintenance opt-in |
 | `WORKER_POLL_INTERVAL_MS` | `2000` | Durable queue polling interval |
 | `WORKER_LEASE_SECONDS` | `60` | Job lease duration |
-| `LEGACY_WEB_ROOT` | `apps/web/dist` | Built Nexus and Story Player assets served under `/nexus/` and `/story` |
-| `NEXT_WEB_ROOT` | `apps/web-next/dist` | Built replacement application assets served under `/app/` |
+| `LEGACY_WEB_ROOT` | `apps/web/dist` | Built web files served under `/old/` |
+| `NEXT_WEB_ROOT` | `apps/web-next/dist` | Built web interface, served under `/app/`. The start address `/` forwards there |
 | `ASSET_STORAGE_DRIVER` | `filesystem` | Only supported asset storage driver |
 | `WORLD_SHARING_ENABLED` | `false` | Enables world share-link creation, listing, revocation, and token redemption routes |
 | `ASSET_STORAGE_ROOT` | `local-data/assets` | Filesystem asset root |

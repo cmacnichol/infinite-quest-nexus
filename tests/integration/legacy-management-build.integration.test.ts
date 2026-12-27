@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import type { Server } from "node:http";
+import { createServer, request as forwardRequest, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import type { FastifyInstance } from "fastify";
@@ -15,6 +16,7 @@ import { installLegacyUiFixture, legacyUiFixture } from "../e2e/helpers/legacy-u
 import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 
 const OWNER_ID = "11111111-1111-4111-8111-111111111111";
+const OLD_LINK_ID = "22222222-2222-4222-8222-222222222222";
 const PRODUCTION_ROOT = resolve("apps/web/dist");
 const DEVELOPMENT_ROOT = resolve("apps/web");
 const NEXT_ROOT = resolve("apps/web-next/dist");
@@ -185,7 +187,7 @@ async function instrumentBoot(page: Page, controllerFirst: boolean): Promise<voi
 
 function managementShellUrl(baseUrl: string): string {
   // Vite serves the public HTML file explicitly; Fastify owns directory navigation.
-  return `${baseUrl}/nexus/${baseUrl === developmentBaseUrl ? "index.html" : ""}`;
+  return baseUrl === developmentBaseUrl ? `${baseUrl}/nexus/index.html` : `${baseUrl}/old/`;
 }
 
 async function suppressShellStartupForControllerFirstProof(page: Page, baseUrl: string): Promise<void> {
@@ -357,12 +359,66 @@ describe("legacy management served runtime bundle contract", () => {
   });
 
   it("serves stable production entry URLs and both legacy story routes through Fastify", async () => {
-    for (const path of ["/nexus/", "/nexus/legacy-management.js", "/nexus/nexus.js", "/story", "/story/22222222-2222-4222-8222-222222222222", "/app/"]) {
+    for (const path of ["/old/", "/nexus/legacy-management.js", "/nexus/nexus.js", "/old/story", "/old/story/22222222-2222-4222-8222-222222222222", "/app/"]) {
       const response = await builtApp.inject({ method: "GET", url: path });
       expect(response.statusCode, path).toBe(200);
       if (path.endsWith(".js")) expect(response.headers["content-type"]).toContain("javascript");
     }
   });
+
+  it("opens Home at the start address, also in a browser that remembers the former permanent redirect", async () => {
+    // First the redirect of the earlier version, then the current server, at the same address.
+    let upgraded = false, startRequests = 0;
+    const front = createServer((request, response) => {
+      if (request.url === "/") startRequests += 1;
+      if (!upgraded) {
+        if (request.url === "/") response.writeHead(308, { location: "/nexus/" }).end();
+        else response.writeHead(200, { "content-type": "text/html", "cache-control": "no-cache" }).end("<title>Earlier version</title>");
+        return;
+      }
+      request.pipe(forwardRequest(new URL(request.url!, productionBaseUrl), { method: request.method, headers: request.headers }, (answer) => {
+        response.writeHead(answer.statusCode!, answer.headers);
+        answer.pipe(response);
+      }));
+    });
+    await new Promise<void>((done) => front.listen(0, "127.0.0.1", done));
+    const { port } = front.address() as AddressInfo, address = `http://127.0.0.1:${port}/`;
+    const context = await browser.newContext(), page = await context.newPage();
+    try {
+      await page.goto(address);
+      expect([page.url(), await page.title(), startRequests]).toEqual([`${address}nexus/`, "Earlier version", 1]);
+      await page.goto("about:blank");
+      upgraded = true;
+      await page.goto(address);
+      await page.getByRole("heading", { name: "Home", level: 1 }).waitFor();
+      // The browser did not ask for the start address again.
+      expect([page.url(), startRequests]).toEqual([`${address}app/`, 1]);
+    } finally {
+      await context.close();
+      front.closeAllConnections();
+      await new Promise((done) => front.close(done));
+    }
+  }, 30_000);
+
+  it.each([
+    ["the library", "/nexus/#world-library", "/app/worlds"],
+    ["a world", `/nexus/#world-library?worldId=${OLD_LINK_ID}`, `/app/worlds/${OLD_LINK_ID}`],
+    ["the campaigns", "/nexus/index.html#campaigns", "/app/campaigns"],
+    ["a campaign", `/nexus/#campaigns?campaignId=${OLD_LINK_ID}`, `/app/campaigns/${OLD_LINK_ID}/overview`],
+    ["a story", `/story/${OLD_LINK_ID}`, `/app/story/${OLD_LINK_ID}`],
+    ["a turn of a story", `/story/${OLD_LINK_ID}?turn=2`, `/app/story/${OLD_LINK_ID}?turn=2`],
+    ["the provider settings", "/nexus/#providers", "/app/settings?section=providers"],
+    ["the prompts", "/#prompt-library", "/app/settings?section=prompts"],
+    ["the data transfer", "/nexus/#data-transfer", "/app/data-transfer"]
+  ])("forwards an old link to %s", async (_name, link, target) => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(`${productionBaseUrl}${link}`);
+      await page.waitForURL(`${productionBaseUrl}${target}`);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
 
   it("renders the built dashboard, management surfaces, and accepted Story through Fastify", async () => {
     const page = await browser.newPage();
@@ -373,16 +429,16 @@ describe("legacy management served runtime bundle contract", () => {
     page.on("pageerror", error => pageErrors.push(error.message));
     page.on("request", request => {
       const url = new URL(request.url());
-      if (url.pathname.startsWith("/nexus/") || url.pathname.startsWith("/story")) servedResources.add(url.pathname);
+      if (url.pathname.startsWith("/nexus/") || url.pathname.startsWith("/old/")) servedResources.add(url.pathname);
     });
 
     try {
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto(`${productionBaseUrl}/nexus/#dashboard`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${productionBaseUrl}/old/#dashboard`, { waitUntil: "domcontentloaded" });
       await page.locator("#dashboardTitle").waitFor({ state: "visible" });
       const dashboardWorld = page.locator(`#dashboardWorlds [data-world-id="${fixture.worldId}"]`);
       await dashboardWorld.waitFor({ state: "visible" });
-      await vi.waitFor(() => expect(page.locator("#dashboardStoryLink").getAttribute("href")).resolves.toBe(`/story/${fixture.campaignId}`));
+      await vi.waitFor(() => expect(page.locator("#dashboardStoryLink").getAttribute("href")).resolves.toBe(`/old/story/${fixture.campaignId}`));
       await captureRuntimeEvidence(page, "fastify-built-dashboard", {
         heading: await page.locator("#dashboardTitle").textContent(),
         storyHref: await page.locator("#dashboardStoryLink").getAttribute("href"),
@@ -441,7 +497,7 @@ describe("legacy management served runtime bundle contract", () => {
 
       // Providers opens the dedicated Settings application. Return to the dashboard for its Data Transfer menu.
       expect(page.url()).toContain("providers");
-      await page.goto(`${productionBaseUrl}/nexus/#dashboard`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${productionBaseUrl}/old/#dashboard`, { waitUntil: "domcontentloaded" });
       await page.locator("#dashboardTitle").waitFor({ state: "visible" });
       await openSetupRoute("#navDataTransfer");
       await page.locator("#dataTransferTitle").waitFor({ state: "visible", timeout: 5_000 });
@@ -464,10 +520,10 @@ describe("legacy management served runtime bundle contract", () => {
       });
 
       expect([...servedResources]).toEqual(expect.arrayContaining([
-        "/nexus/",
+        "/old/",
         "/nexus/legacy-management.js",
         "/nexus/nexus.js",
-        `/story/${fixture.campaignId}`
+        `/old/story/${fixture.campaignId}`
       ]));
       expect(api.writes).toEqual([]);
       expect(pageErrors).toEqual([]);

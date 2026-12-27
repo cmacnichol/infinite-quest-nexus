@@ -4,47 +4,55 @@ A world draft is editable. Publishing creates an immutable numbered version that
 
 ## 1. Create the draft
 
-1. Open `http://localhost:8080/nexus/` and select **Setup → World Management**.
-2. Enter a **New world title**.
-3. Select **New world**.
+1. Open **Worlds** and select **Create world**.
+2. Choose how to begin:
+   - **Manual**: you write each part yourself. Select **Continue manually**.
+   - **AI-assisted**: describe the world and select **Generate world draft**. Your story text provider writes a draft for you to review.
+   - **From story or chapter**: Nexus takes the facts of the world from a text you have.
+3. Go through the steps with **Continue**. Only the **Title** is needed to create the world. You can fill in the rest later.
+4. In the last step, select **Create world**.
 
-The new draft opens in World Library.
+The new draft opens in the world editor.
 
 ## 2. Describe the world
 
-Complete the relevant editor tabs:
+The world editor has these sections:
 
-- **Overview**: **Title**, **Genre**, **Tone**, and optional **Release notes**. In the web interface at `/app/`, you enter them as **What changed** when you publish
-- **Lore**: **Premise**, **Background and canon**, and **Opening action**
-- **Mechanics & Characters**: world **Rules** and the **Playable character roster**
+- **Overview**: **Title**, **Genre**, **Tone**, **Premise**, **Background story**, **First action** and **Rules**
+- **Characters**: the people of the world, and who a campaign can start as
+- **Canon**: entities, such as places and groups, and the relationships between them
+- **Mechanics**: stats, trackers and event triggers
+- **Assets**: the cover of the world
+- **Publish & versions**: published versions, share links, and archiving or deleting the world
 
-The opening action is queued automatically when a new zero-turn campaign is loaded. If it is blank, Infinite Quest uses `Begin the adventure.`
+Write a **First action** before you publish. **Begin Story** sends it as the first turn, and without it the story begins with “Begin the adventure.”
 
-Select **Save draft** after authoring changes. Draft saves use a revision check so one editor cannot silently overwrite a newer update.
+Select **Save draft** after your changes. The bar at the bottom shows whether the draft is saved. If the draft changed elsewhere in the meantime, your version is kept, and you decide how to go on. One editor cannot silently overwrite a newer update.
 
 ## 3. Add a playable character
 
-1. Open **Mechanics & Characters**.
-2. Select **+ Add character**.
-3. Enter **Character name** and **Character guidance**.
-4. Add any **RPG statistics** and **Starting trackers**.
-5. Select **Add character**.
+1. Open **Characters**.
+2. Next to **Can start as**, select **Add**, then **Blank character** to write the character yourself or **From a concept** to have one generated.
+3. Enter the **Name** in **Identity** and at least one detail in **Story**, such as the **Role**. **Appearance** and **Mechanics** are optional.
+4. Select **Add to world draft**.
+5. Back in the world, select **Save draft**.
 
-When an enabled default text model is available, **Generate with default text model** can propose one character from a concept or prompt. Generation fills the form only. Review every field and explicitly save the character.
+To generate a character, describe it and select **Generate character**. It needs a text provider. Generation only fills in the draft of the character. Review every field before you select **Add to world draft**.
 
-If **Premise** or **Background and canon** is empty, Nexus warns that world context is incomplete. Return to add that context or explicitly choose **Generate anyway**.
+To change a character, select it and choose **Edit in character workspace**. You can open any section directly. **Refine with AI** proposes changes to one section. Compare them with the current values and select **Apply** to use them. **Keep changes** puts the character into the world draft. You can edit several characters before you select **Save draft**.
 
-The character workspace groups identity, story, appearance, current situation, and mechanics. When editing an existing character, review the fields and navigate directly to a section. **Refine with AI** proposes changes to one section; inspect the comparison and choose **Apply** to keep them. Then save the world draft yourself. In the web interface at `/app/`, **Add to world draft** and **Keep changes** put the character into the draft, and you can edit several characters before you select **Save draft**.
+**Suggest a cast** proposes several characters that fit the world.
 
-A draft can be saved while incomplete, but campaign creation requires a published version with at least one complete playable character.
+A draft can be saved while it is incomplete. To publish it, you need at least one character under **Can start as**.
 
 ## 4. Publish an immutable version
 
-1. Select **Save draft**.
-2. Select **Publish version**.
-3. Confirm the publication.
+1. Select **Save draft**. Only the saved draft is published.
+2. Open **Publish & versions**.
+3. If you like, describe the version under **What changed (optional)**.
+4. Select **Publish a new version**.
 
-The result appears under **Published version** as a numbered snapshot. Later draft edits do not change this version, and they do not change campaigns already created from it.
+The result appears under **Published versions** as a numbered snapshot. Later draft edits do not change this version, and they do not change campaigns already created from it.
 
 You can publish another version after revising the draft. Version numbers increase and are not reused even if an unused version is later deleted.
 

@@ -1,15 +1,14 @@
 # Work with world-version history
 
-Use **Published version** to inspect **Latest published version** or an explicit numbered version.
+Open **Worlds**, select the world, and open **Publish & versions**. **Published versions** lists every version, the newest first, with its date, the number of campaigns that use it, and what changed.
 
-Version history supports:
+For each version you can:
 
-- Creating a campaign from an exact version
-- Exporting the selected immutable version
-- Forking the selected version
-- Inspecting whether a version can be deleted
-- Explicitly migrating a campaign to a newer version
+- Select **New campaign** to create a campaign from exactly this version
+- Open **More** for **Create a share link**, **Make a copy of this world**, **Export world file**, and **Delete version**
+
+**Delete version** says when a campaign still uses the version. To move a campaign to a newer version, see [Upgrade a campaign world version](../campaigns/upgrade-world-version.md).
 
 Version numbers are monotonic and never reused. Deleting an unused version leaves a gap so provenance and historical references remain unambiguous.
 
-Selecting an older version does not make it the editable draft.
+An older version does not become the editable draft. To edit one, make a copy of the world from it.
