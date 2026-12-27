@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -211,6 +211,50 @@ integration("asset-publication composition", () => {
     await originalSession!.finalize("eof");
     await expect(collect(thumbnailSession!.chunks)).resolves.toEqual(request.derivatives[0]!.bytes);
     await thumbnailSession!.finalize("eof");
+  });
+
+  it("delivers pictures from restored files and refuses a restored file with other bytes", async () => {
+    let composition = await compose();
+    const request = command(`restored:${crypto.randomUUID()}`, `:restored:${crypto.randomUUID()}`);
+    const published = await composition.publisher.publishAsset(request);
+    await composition.close();
+    compositions.delete(composition);
+    const file = (contentHash: string) => join(assetRoot, "assets/content", contentHash);
+    // The same path and bytes in a new file, as a restore leaves them.
+    for (const contentHash of [request.original.contentHash, request.derivatives[0]!.contentHash]) {
+      const before = await stat(file(contentHash), { bigint: true });
+      await copyFile(file(contentHash), `${file(contentHash)}.restored`);
+      await rename(`${file(contentHash)}.restored`, file(contentHash));
+      expect((await stat(file(contentHash), { bigint: true })).ino).not.toBe(before.ino);
+    }
+
+    composition = await compose();
+    const openOriginal = () => composition.storage.adapter.openAssetSession({
+      scope: { ownerUserId, assetId: published.assetId },
+      request: { kind: "original" },
+      limits: bindPrivateBoundedStreamLimits({
+        maximumBytes: 4_096,
+        chunkBytes: 8,
+        deadlineAt: new Date(Date.now() + 30_000).toISOString()
+      })
+    });
+    // Twice, because the recorded identity stays as it was.
+    for (let read = 0; read < 2; read += 1) {
+      await expect(collect((await openOriginal())!.chunks)).resolves.toEqual(request.original.bytes);
+    }
+    const thumbnail = await composition.storage.adapter.openAssetSession({
+      scope: { ownerUserId, assetId: published.assetId },
+      request: { kind: "derivative", derivativeKind: "thumbnail" },
+      limits: bindPrivateBoundedStreamLimits({
+        maximumBytes: 4_096,
+        chunkBytes: 8,
+        deadlineAt: new Date(Date.now() + 30_000).toISOString()
+      })
+    });
+    await expect(collect(thumbnail!.chunks)).resolves.toEqual(request.derivatives[0]!.bytes);
+
+    await writeFile(file(request.original.contentHash), Buffer.alloc(request.original.byteLength, "x"));
+    await expect(openOriginal()).rejects.toThrow("filesystem_identity_mismatch");
   });
 
   it("resumes a multi-artifact publication after one artifact finalized before restart", async () => {

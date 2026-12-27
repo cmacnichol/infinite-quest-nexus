@@ -191,6 +191,55 @@ async function timeoutExportFixture(input: Readonly<{
   return { acknowledge, acknowledged, adapter, content, events, physicalPath, session };
 }
 
+/** An adapter whose only stored picture carries the given descriptor. */
+async function finalizedAssetFixture(input: Readonly<{
+  content: Uint8Array;
+  stored?: Uint8Array;
+  identity?: Partial<PrivateStorageDescriptor["identity"]>;
+}>) {
+  const archiveRoot = await mkdtemp(join(tmpdir(), "iqn-restored-archives-"));
+  const assetRoot = await mkdtemp(join(tmpdir(), "iqn-restored-assets-"));
+  const relativePath = "original.png";
+  const physicalPath = join(assetRoot, relativePath);
+  await writeFile(physicalPath, input.stored ?? input.content);
+  const current = await descriptor(assetRoot, relativePath, input.content);
+  const recorded: PrivateStorageDescriptor = { ...current, identity: { ...current.identity, ...input.identity } };
+  const scope: AssetScope = { ownerUserId: "owner-1", assetId: "restored-asset" };
+  const adapter = await createSecureFilesystemAdapter({
+    archiveRoot,
+    assetRoot,
+    platform: "linux",
+    delivery: {
+      async resolveFinalizedAssetDelivery() {
+        return {
+          kind: "durable_finalized" as const,
+          scope,
+          request: { kind: "original" as const },
+          descriptor: {
+            assetId: scope.assetId,
+            kind: "original" as const,
+            derivativeKind: null,
+            mimeType: "image/png" as const,
+            byteLength: recorded.byteLength,
+            etag: recorded.contentHash
+          },
+          grant: "restored-grant" as never,
+          cleanupAuthority: "none" as const
+        };
+      },
+      async redeemFinalizedDeliveryGrant() { return recorded; },
+      redeemLegacyAnchoredRead: unsupported
+    },
+    transactions: { async run(work) { return work({}); } }
+  });
+  const openSession = () => adapter.openAssetSession({
+    scope,
+    request: { kind: "original" },
+    limits: bindPrivateBoundedStreamLimits({ maximumBytes: 1_048_576, chunkBytes: 4_096, deadlineAt: FUTURE })
+  });
+  return { adapter, openSession, physicalPath };
+}
+
 describe("secure filesystem adapter", () => {
   secureFilesystemIt("records durable target intent before O_EXCL and binds node identity before writing staged bytes", async () => {
     const archiveRoot = await mkdtemp(join(tmpdir(), "iqn-b4-stage-"));
@@ -885,6 +934,41 @@ describe("secure filesystem adapter", () => {
       }
       await fixture.adapter.close();
     }
+  });
+
+  secureFilesystemIt.each([
+    ["another device", { deviceId: "999999" }],
+    ["another inode", { fileId: "999999999" }],
+    ["another change time", { changeToken: "1:1" }],
+    ["everything new after a restore", { deviceId: "999999", fileId: "999999999", changeToken: "1:1" }],
+  ])("delivers a stored picture whose bytes are the same on %s", async (_case, identity) => {
+    // Longer than one hash buffer, so the check reads more than once.
+    const content = Buffer.alloc(150_000, "restored picture ");
+    const fixture = await finalizedAssetFixture({ content, identity });
+    const session = await fixture.openSession();
+    await expect(collect(session!.chunks)).resolves.toEqual(content);
+    await fixture.adapter.close();
+  });
+
+  secureFilesystemIt.each([
+    ["other bytes of the same length", Buffer.from("tampered picture"), { deviceId: "999999" }],
+    ["other bytes on the recorded device and inode", Buffer.from("tampered picture"), { changeToken: "1:1" }],
+    ["a shorter file", Buffer.from("restored"), { deviceId: "999999" }],
+  ])("refuses a moved picture with %s before it sends a byte", async (_case, stored, identity) => {
+    const fixture = await finalizedAssetFixture({ content: Buffer.from("restored picture"), stored, identity });
+    await expect(fixture.openSession()).rejects.toThrow("filesystem_identity_mismatch");
+    expect(await hasOpenDescriptorFor(fixture.physicalPath)).toBe(false);
+    await expect(stat(fixture.physicalPath)).resolves.toBeTruthy();
+    await fixture.adapter.close();
+  });
+
+  secureFilesystemIt("fails a restored picture that changes after its content check", async () => {
+    const content = Buffer.from("restored picture");
+    const fixture = await finalizedAssetFixture({ content, identity: { deviceId: "999999" } });
+    const session = await fixture.openSession();
+    await appendFile(fixture.physicalPath, "growth");
+    await expect(collect(session!.chunks)).rejects.toThrow(/filesystem_stream_/u);
+    await fixture.adapter.close();
   });
 
   secureFilesystemIt("fails an asset open racing shutdown and closes the unpublished handle", async () => {

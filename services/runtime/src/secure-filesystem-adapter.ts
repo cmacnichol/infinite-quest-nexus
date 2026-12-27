@@ -417,15 +417,17 @@ function statIdentity(value: BigIntStat): Readonly<{
   };
 }
 
-function requireDescriptorIdentity(value: BigIntStat, descriptor: PrivateStorageDescriptor): void {
+function hasDescriptorIdentity(value: BigIntStat, descriptor: PrivateStorageDescriptor): boolean {
   const identity = statIdentity(value);
-  if (!value.isFile()
-    || identity.deviceId !== descriptor.identity.deviceId
-    || identity.fileId !== descriptor.identity.fileId
-    || identity.changeToken !== descriptor.identity.changeToken
-    || identity.byteLength !== descriptor.byteLength) {
-    throw new Error("filesystem_identity_mismatch");
-  }
+  return value.isFile()
+    && identity.deviceId === descriptor.identity.deviceId
+    && identity.fileId === descriptor.identity.fileId
+    && identity.changeToken === descriptor.identity.changeToken
+    && identity.byteLength === descriptor.byteLength;
+}
+
+function requireDescriptorIdentity(value: BigIntStat, descriptor: PrivateStorageDescriptor): void {
+  if (!hasDescriptorIdentity(value, descriptor)) throw new Error("filesystem_identity_mismatch");
 }
 
 function descriptorFromStat(
@@ -510,6 +512,40 @@ async function writeBoundedContent(
   return Object.freeze({ contentHash: hash.digest("hex"), byteLength: position });
 }
 
+async function hashFile(handle: FileHandle, byteLength: number, expiresAt: string): Promise<string> {
+  const hash = createHash("sha256");
+  const buffer = Buffer.alloc(Math.min(64 * 1024, Math.max(1, byteLength)));
+  let position = 0;
+  while (position < byteLength) {
+    if (Date.now() >= Date.parse(expiresAt)) throw new Error("filesystem_read_expired");
+    const size = Math.min(buffer.byteLength, byteLength - position);
+    const result = await handle.read(buffer, 0, size, position);
+    if (result.bytesRead <= 0) throw new Error("filesystem_read_partial");
+    hash.update(buffer.subarray(0, result.bytesRead));
+    position += result.bytesRead;
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * A restore, a new mount or another node gives the same file a new device, inode or change time. The file is then
+ * accepted by its length and content hash, checked before any byte is delivered. That is enough to read a file.
+ * Deleting one still needs the exact identity.
+ */
+async function requireDescriptorContent(
+  handle: FileHandle,
+  value: BigIntStat,
+  descriptor: PrivateStorageDescriptor,
+  expiresAt: string,
+): Promise<void> {
+  if (hasDescriptorIdentity(value, descriptor)) return;
+  if (!value.isFile()
+    || statIdentity(value).byteLength !== descriptor.byteLength
+    || await hashFile(handle, descriptor.byteLength, expiresAt) !== descriptor.contentHash) {
+    throw new Error("filesystem_identity_mismatch");
+  }
+}
+
 async function verifyContentAddressedFile(
   handle: FileHandle,
   relativePath: string,
@@ -523,18 +559,7 @@ async function verifyContentAddressedFile(
     expectedHash,
     byteLength,
   );
-  const hash = createHash("sha256");
-  const buffer = Buffer.alloc(Math.min(64 * 1024, Math.max(1, byteLength)));
-  let position = 0;
-  while (position < byteLength) {
-    if (Date.now() >= Date.parse(expiresAt)) throw new Error("filesystem_write_expired");
-    const size = Math.min(buffer.byteLength, byteLength - position);
-    const result = await handle.read(buffer, 0, size, position);
-    if (result.bytesRead <= 0) throw new Error("filesystem_read_partial");
-    hash.update(buffer.subarray(0, result.bytesRead));
-    position += result.bytesRead;
-  }
-  if (hash.digest("hex") !== expectedHash) throw new Error("asset_publication_hash_mismatch");
+  if (await hashFile(handle, byteLength, expiresAt) !== expectedHash) throw new Error("asset_publication_hash_mismatch");
   requireDescriptorIdentity(
     await handle.stat({ bigint: true }) as BigIntStat,
     initial,
@@ -1949,7 +1974,13 @@ export async function createSecureFilesystemAdapter(
     try {
       const initialStat = await handle.stat({ bigint: true }) as BigIntStat;
       if (resolution.kind === "durable_finalized") {
-        requireDescriptorIdentity(initialStat, value as PrivateStorageDescriptor);
+        requireLimits(input.limits, value.byteLength);
+        await requireDescriptorContent(
+          handle,
+          initialStat,
+          value as PrivateStorageDescriptor,
+          input.limits.deadlineAt,
+        );
       } else if (!initialStat.isFile() || statIdentity(initialStat).byteLength !== value.byteLength) {
         throw new Error("filesystem_identity_mismatch");
       }

@@ -19,6 +19,12 @@ Requirements:
 - Backups are coordinated with PostgreSQL references.
 - Capacity and inode usage are monitored.
 
+Nodes may show different device numbers for the same shared file. Pictures still
+load, because Nexus then checks their content
+([ADR 0064](../../architecture/0064-restored-picture-files.md)). Archive previews,
+imports and exports do not have this check yet, and can fail when a follow-up
+request reaches another node.
+
 A node-local directory at either path would split durable files across replicas.
 That can make accepted-turn illustrations disappear depending on which API task
 serves a request, or make an archive preview/import fail when its follow-up
