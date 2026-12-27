@@ -66,13 +66,12 @@ If the file says `"status":"error"`, the installation takes its settings only fr
 **Look for unfinished provider calls now**, while Nexus still runs. One such call stops the conversion in step 5, when Nexus is already offline:
 
 ```powershell
-docker compose exec -T postgres psql -U infinitequest -d infinitequest -c "SET TIME ZONE 'UTC'" -c "SELECT a.id, a.logical_kind, a.reserved_at FROM prepared_text_physical_attempts a WHERE a.status IN ('reserved','dispatched') AND a.reserved_at < now() - interval '1 hour' AND NOT EXISTS (SELECT 1 FROM cancelled_dispatch_recoveries r JOIN cancelled_dispatch_evidence e USING (attempt_id, owner_user_id, parent_job_id, logical_kind, attempt_sha256) WHERE r.attempt_id = a.id)"
+docker compose exec -T postgres psql -U infinitequest -d infinitequest -c "SELECT attempt_id, logical_kind, attempt_status, reserved_at, parent_job_id, parent_status, recoverable FROM unresolved_text_attempts WHERE reserved_at < now() - interval '1 hour' ORDER BY reserved_at"
 ```
 
-The answer must be `(0 rows)`. A row is a call that was cut off when Nexus stopped. If there are rows, do not stop Nexus for the move yet:
+If the answer is `relation "unresolved_text_attempts" does not exist`, update this installation first, to a release with migration `0177_interrupted_attempt_receipts`. Then repeat the command.
 
-- For a call whose job was cancelled, use the [recovery of cancelled dispatches](../../runbooks/instance-settings.md#local-single-user-installation).
-- This release has no tool for a call whose job has another status, or for one that was recovered before a later update changed the table. Do not change the table by hand. [Report it](https://github.com/cmacnichol/infinite-quest-nexus/issues) and wait for a release that handles it.
+The answer must be `(0 rows)`. A row is a call that was cut off, for example when Nexus stopped. The command leaves out the last hour, because calls that are running now are in the same list. If there are rows, [clear them in this installation](../../runbooks/instance-settings.md#clear-interrupted-provider-requests) before you take the recovery set. The set then contains the receipts, and they count in the Swarm too.
 
 Create `deploy/swarm/nexus.env` from the example and fill it in with the table above. This command prints the lines that come from the export:
 

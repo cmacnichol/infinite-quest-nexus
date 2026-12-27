@@ -829,6 +829,15 @@ Apply migration `0176_text_route_response_cache` before you upgrade the API and 
 
 **Rollback.** Leave the migration in place. An older version works with it, but one refused turn can stop all pictures there again. To remove the migration as well, run the down migration. Turns with such a preset then get no pictures again.
 
+## Interrupted provider requests rollout
+
+Apply migration `0177_interrupted_attempt_receipts` before you upgrade the API and workers. It adds two columns to the receipts and changes no recorded request.
+
+- **Older receipts count again.** An update that added a column to the recorded requests had made them all worthless. Then every activation of Settings stopped with `settings_active_invocations`.
+- **More records can be cleared.** Before, this was only possible when the job of the request was cancelled. Now it is possible for every finished or deleted job. See [Clear interrupted provider requests](instance-settings.md#clear-interrupted-provider-requests).
+
+**Rollback.** Leave the migration in place. An older version works with it, but it does not know the new receipts, so an activation can stop there again. To remove the migration as well, run the down migration. It refuses while a receipt exists that the older version cannot read.
+
 ## Tracked outfits rollout
 
 Tracked outfits need no migration and no setting. Replace every API and worker node together.
