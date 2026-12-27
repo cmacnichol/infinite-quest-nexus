@@ -70,7 +70,9 @@
             <wa-option value="image">Illustrations</wa-option>
             <span slot="hint" id="providerRoleNote">Story text providers generate narration and other text workflows.</span>
           </wa-select>
-          <wa-input id="providerApiKey" label="API key (optional for local endpoints)" type="password" autocomplete="off" title="Bearer credential sent only to this provider. Leave blank for unauthenticated local endpoints or while editing to retain the stored key."></wa-input>
+          <wa-input id="providerApiKey" label="API key (optional for local endpoints)" type="password" autocomplete="off" title="Bearer credential sent only to this provider. Leave blank for unauthenticated local endpoints or while editing to retain the stored key.">
+            <span slot="hint" id="providerApiKeyNotice" class="provider-context-warning" role="status" aria-live="polite"></span>
+          </wa-input>
           <wa-input id="providerBaseUrl" class="provider-wide" label="Base URL" type="url" required title="The endpoint root Nexus calls from the server. Do not include a model-specific path."></wa-input>
         </div>
       </fieldset>

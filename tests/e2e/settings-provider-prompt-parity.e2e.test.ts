@@ -349,7 +349,8 @@ test("Manifest model prices distinguish listed zero from unknown", async ({ page
   await expect(page.locator("#providerDefaultModel input")).toHaveValue("vendor/model");
 });
 
-test("changing provider destinations clears credentials and previously discovered models", async ({page}) => {
+for (const theme of ["light", "dark"] as const) test(`changing provider destinations clears credentials and previously discovered models, and says why, in the ${theme} theme`, async ({page}) => {
+  await page.emulateMedia({colorScheme:theme});
   await api(page);
   const discoveries: Record<string, unknown>[] = [];
   await page.route("**/api/v1/providers/discover-models", async route => {
@@ -358,19 +359,33 @@ test("changing provider destinations clears credentials and previously discovere
     await route.fulfill({json:{models:[{id:model,displayName:model,loaded:true,contextLength:32000}]}});
   });
   await page.goto(base + "/app/settings?section=providers");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await page.locator("#newProviderButton").click();
+  const key = page.locator("#providerApiKey input"), address = page.locator("#providerBaseUrl input"), notice = page.locator("#providerApiKeyNotice");
+  // Without a typed key there is nothing to explain.
+  await address.fill("https://first-fixture.invalid/v1");
+  await expect(notice).toBeHidden();
   await chooseOption(page.locator("#providerType"), "openrouter");
   await page.locator("#providerApiKey input").fill("first-synthetic-key");
   await page.locator("#providerDefaultModel").click();
   await page.getByRole("button",{name:/Fixture model 1/}).click();
-  await page.locator("#providerBaseUrl input").fill("https://new-fixture.invalid/v1");
-  await expect(page.locator("#providerApiKey input")).toHaveValue("");
+  await expect(notice).toBeHidden();
+  await address.fill("https://new-fixture.invalid");
+  // The first letter removes the key. The message stays while the rest of the address is typed.
+  await address.press("End");
+  await address.pressSequentially("/v1");
+  await expect(key).toHaveValue("");
+  await expect(notice).toHaveText("The API key was removed because the provider changed. A key goes only to the provider that you entered it for. Enter the key for this one.");
+  const [below, above] = [await notice.boundingBox(), await key.boundingBox()];
+  expect(below!.y - (above!.y + above!.height)).toBeLessThan(24);
   await page.locator("#providerDefaultModel").click();
   await expect(page.getByRole("button",{name:/Fixture model 2/})).toBeVisible();
   await expect(page.getByRole("button",{name:/Fixture model 1/})).toHaveCount(0);
+  expect(discoveries[1]).toMatchObject({baseUrl:"https://new-fixture.invalid/v1"});
   expect(discoveries[1]).not.toHaveProperty("apiKey");
   await page.getByRole("button",{name:/Fixture model 2/}).click();
   await page.locator("#providerApiKey input").fill("another-synthetic-key");
+  await expect(notice).toBeHidden();
   await chooseOption(page.locator("#providerType"), "sogni");
   await expect(page.locator("#providerApiKey input")).toHaveValue("");
   await page.locator("#providerDefaultModel").click();
