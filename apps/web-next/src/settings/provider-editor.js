@@ -159,9 +159,12 @@ export function mountProviderEditor(root, ports) {
     const next = destination();
     if (next === formDestination) return;
     formDestination = next;
+    // Typing an address changes it letter by letter, so the message stays until there is a key again.
+    if (suppliedCredential()) apiKeyNotice("The API key was removed because the provider changed. A key goes only to the provider that you entered it for. Enter the key for this one.");
     elements.providerApiKey.value = "";
     invalidateInventory(true);
   }
+  function apiKeyNotice(text) { elements.providerApiKeyNotice.textContent = text; }
   const DEFAULT_LM_STUDIO_BASE_URL = "http://localhost:1234";
   const providerPresetsApi = ports.presets;
   const openManagedModal = dialog => dialog.showModal();
@@ -905,6 +908,7 @@ export function mountProviderEditor(root, ports) {
     clearResponseFormatCapability();
     editingProviderId = "";
     clearForm();
+    apiKeyNotice("");
     outputEdited = false;
     contextEdited = false;
     elements.providerName.value = nextAvailableProviderName("Local LM Studio");
@@ -1381,6 +1385,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerRole.value = provider.providerRole;
     elements.providerBaseUrl.value = provider.baseUrl;
     elements.providerApiKey.value = "";
+    apiKeyNotice("");
     elements.providerDefaultModel.value = provider.defaultModel || "";
     elements.providerContextTokens.value = String(provider.contextWindowTokens);
     elements.providerOutputTokens.value = String(provider.maxOutputTokens);
@@ -1969,7 +1974,7 @@ export function mountProviderEditor(root, ports) {
   });
   for (const event of ["input", "change"]) {
     elements.providerBaseUrl.addEventListener(event, syncDestination);
-    elements.providerApiKey.addEventListener(event, () => invalidateInventory(false));
+    elements.providerApiKey.addEventListener(event, () => { if (suppliedCredential()) apiKeyNotice(""); invalidateInventory(false); });
     elements.providerStreaming.addEventListener(event, clearResponseFormatCapability);
     elements.providerResponseFormatPolicy.addEventListener(event, clearResponseFormatCapability);
   }
@@ -2052,7 +2057,7 @@ export function mountProviderEditor(root, ports) {
     if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dismissEditDialog(elements.providerDialog);
   });
   elements.closeProviderProfile.addEventListener("click", () => dismissEditDialog(elements.providerDialog));
-  elements.providerDialog.addEventListener("close", () => { elements.providerApiKey.value = ""; });
+  elements.providerDialog.addEventListener("close", () => { elements.providerApiKey.value = ""; apiKeyNotice(""); });
   void ports.metadata(signal).then(metadata => {
     if (signal.aborted) return;
     nativeTextExecutionPlansSupportState = nativePresetSupport(metadata).state;

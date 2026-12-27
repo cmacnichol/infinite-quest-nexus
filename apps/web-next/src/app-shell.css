@@ -41,6 +41,13 @@
   }
 }
 
+/* Here the links have a row of their own that scrolls sideways when they do not fit. The line below the current
+   link stays inside the row: one pixel more, and the row scrolls up and down as well and shows a scrollbar. */
+@media (max-width: 1080px) {
+  .app-shell .site-nav { overflow-y: hidden; }
+  .app-shell .site-nav a::after { bottom: 0; }
+}
+
 /* A story adds its own buttons to the header, so there the name and the links give way. */
 @media (min-width: 1081px) and (max-width: 1480px) {
   .app-shell:has([data-shell-campaign-menu]:not([hidden])) .site-nav a {
