@@ -26,6 +26,8 @@ docker compose @stack run --rm --no-deps --entrypoint node infinitequest-app $op
 docker compose @stack up -d
 ```
 
+To take a locally initialized database to a Swarm, follow [Move from Compose to a Swarm](../operations/swarm/from-compose.md#_5-convert-the-installation-settings). The exported local policy does not fit there, because it allows only one combined process.
+
 To return to protected management on a locally initialized database, export the current policy **before** removing the local override. Run `docker compose @stack exec -T infinitequest-app node $operator export-policy` and save its JSON output to a UTF-8 file. Mount it using `INSTANCE_SETTINGS_POLICY_FILE` and follow [Mount the files](#mount-the-files) for the key and TLS proxy. Recreate the app with protected access and the same volumes. The saved revisions and actor history stay in the database.
 
 ## Capture the installation and review policy

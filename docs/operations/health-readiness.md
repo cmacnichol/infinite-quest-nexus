@@ -6,7 +6,7 @@
 
 ## API readiness
 
-`GET /health/ready` queries PostgreSQL and requires pgvector. Because API roles migrate before listening, a successful response also implies startup migration completed. It does not verify providers, worker progress, or asset writability.
+`GET /health/ready` queries PostgreSQL and requires pgvector. Because API roles migrate before listening, a successful response also implies startup migration completed. It does not verify providers, worker progress, or asset writability. It also does not notice a wrong or missing credential-encryption key, or missing picture files. After a restore, do the [other checks](./backup-restore.md#check-a-restore) as well.
 
 ## Worker health
 

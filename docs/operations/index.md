@@ -11,4 +11,5 @@ Operate Infinite Quest Nexus as an authoritative stateful application, even thou
 - [Security](./security.md)
 - [Compose lifecycle](./compose/lifecycle.md)
 - [Swarm deployment](./swarm/architecture.md)
+- [Move from Compose to a Swarm](./swarm/from-compose.md)
 - [Durable-job recovery](./recovery/generation-jobs.md)

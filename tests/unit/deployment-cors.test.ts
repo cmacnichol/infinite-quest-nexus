@@ -195,3 +195,30 @@ describe("deployment security configuration", () => {
     expect(composeGuide).toContain("Docker Compose generates and persists a local credential-encryption key on first start.");
   });
 });
+
+describe("Swarm deployment inputs", () => {
+  const stack = readFileSync("deploy/swarm/stack.yaml", "utf8");
+  const override = readFileSync("deploy/swarm/instance-settings.override.yaml", "utf8");
+
+  it.each([
+    ["infinitequest_database_url", "DATABASE_URL_SWARM_SECRET"],
+    ["infinitequest_credential_encryption_key", "CREDENTIAL_ENCRYPTION_KEY_SWARM_SECRET"]
+  ])("lets an operator choose a versioned Swarm name for %s and keeps the old name as default", (secret, variable) => {
+    const secrets = stack.slice(stack.lastIndexOf("\nsecrets:\n"));
+    expect(secrets).toContain(`  ${secret}:\n    external: true\n    name: \${${variable}:-${secret}}`);
+    // The path in the container must not change with the version.
+    expect(stack).toContain(`_FILE: /run/secrets/${secret}\n`);
+  });
+
+  it("lets the Swarm API trust its HTTPS proxy, which Operator Unlock needs", () => {
+    expect(serviceEnvironment(stack, "infinitequest-api")).toContain("TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}");
+  });
+
+  it("lists every value of the stack in the example, and no secret value", () => {
+    const example = readFileSync("deploy/swarm/nexus.env.example", "utf8");
+    const listed = [...example.matchAll(/^#? ?([A-Z][A-Z_0-9]*)=(.*)$/gmu)];
+    const used = [...`${stack}\n${override}`.matchAll(/\$\{([A-Z_][A-Z_0-9]*)[:}]/gu)].map(match => match[1]);
+    expect(listed.map(match => match[1]).sort()).toEqual([...new Set(used)].sort());
+    for (const match of listed) expect(match[1]).not.toMatch(/^(DATABASE_URL|POSTGRES_PASSWORD|CREDENTIAL_ENCRYPTION_KEY)$/u);
+  });
+});
