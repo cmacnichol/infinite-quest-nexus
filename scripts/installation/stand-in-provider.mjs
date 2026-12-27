@@ -1,20 +1,10 @@
-// Answers like an OpenAI-compatible server, always with the same invented text and the same small picture.
+// Answers like an OpenAI-compatible server, always with the same small picture and the invented text of
+// tests/fixtures/installation/story.json, which compose.yaml places next to this file.
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { deflateSync, crc32 } from "node:zlib";
 
-const turn = {
-  narration: "A lantern swings above the empty station as the next path opens.",
-  choices: ["Follow the lantern.", "Inspect the platform.", "Call into the tunnel.", "Wait for the signal."],
-  custom_action_suggestion: "Study the station map.",
-  scratchpad: "",
-  tracker_updates: [],
-  image_prompt: "",
-  continuity_summary: "The traveler has reached an empty station.",
-  canonical_facts: ["A lantern marks the open path."],
-  superseded_facts: [],
-  canonical_fact_updates: [],
-  open_threads: ["Learn who lit the lantern."]
-};
+const { turn } = JSON.parse(await readFile(new URL("./story.json", import.meta.url), "utf8"));
 const coverage = { covered: true, missing_required_beats: [], contradictions: [] };
 
 function pngChunk(type, data) {

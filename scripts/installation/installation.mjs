@@ -52,7 +52,7 @@ async function freePort() {
   return port;
 }
 
-export async function createInstallation({ project, image, credentialKey = randomBytes(32).toString("hex"), role = "all", isolated = false }) {
+export async function createInstallation({ project, image, credentialKey = randomBytes(32).toString("hex"), role = "all", isolated = false, savedSettings = false }) {
   const folder = await mkdtemp(join(tmpdir(), "nexus-installation-"));
   const emptyEnvFile = join(folder, "empty.env");
   await writeFile(emptyEnvFile, "");
@@ -65,6 +65,8 @@ export async function createInstallation({ project, image, credentialKey = rando
     CREDENTIAL_ENCRYPTION_KEY: credentialKey,
     APP_PORT: String(port),
     PROVIDER_NETWORK_ALLOWLIST: "stand-in-provider",
+    // With this mode, the first start saves the installation settings in the database and uses them from there.
+    ...(savedSettings ? { INSTANCE_SETTINGS_ACCESS_MODE: "local-single-user" } : {}),
     INSTALLATION_IMAGE: image,
     INSTALLATION_ROLE: role,
     INSTALLATION_ISOLATED: String(isolated),
@@ -123,23 +125,21 @@ async function waitFor(what, attempt, timeoutMs = 90_000) {
   throw new CheckError(`${what} took longer than ${timeoutMs / 1000} seconds.`);
 }
 
+/** The invented world, action and turn. */
+const readStory = async () => JSON.parse(await readFile(join(REPOSITORY, "tests/fixtures/installation/story.json"), "utf8"));
+
 /** Creates a provider, a world and a campaign, and plays one turn through the worker. */
 export async function playFirstTurn(baseUrl, { apiKey } = {}) {
+  const story = await readStory();
   const provider = await request(baseUrl, "/api/v1/providers", { method: "POST", body: {
     name: "Stand-in story model", providerType: "openai_compatible", providerRole: "text", baseUrl: "http://stand-in-provider:8081/v1",
     defaultModel: "stand-in", isDefault: true, configuration: { textResponseFormatPolicy: "legacy" }, ...(apiKey ? { apiKey } : {})
   } });
-  const world = await request(baseUrl, "/api/v1/worlds", { method: "POST", body: {
-    title: "Invented check world",
-    content: {
-      world: { title: "Invented check world", backgroundStory: "An empty railway station at night." },
-      playableCharacters: [{ id: "traveler", name: "Traveler", characterText: "A traveler who waits for the last train." }]
-    }
-  } });
+  const world = await request(baseUrl, "/api/v1/worlds", { method: "POST", body: story.world });
   const version = await request(baseUrl, `/api/v1/worlds/${world.id}/publish`, { method: "POST", body: { expectedRevision: 1 } });
-  const campaign = await request(baseUrl, "/api/v1/campaigns", { method: "POST", body: { worldVersionId: version.worldVersionId ?? version.id, title: "Invented check campaign", characterTracking: "off" } });
+  const campaign = await request(baseUrl, "/api/v1/campaigns", { method: "POST", body: { worldVersionId: version.worldVersionId ?? version.id, title: story.campaignTitle, characterTracking: "off" } });
   const job = await request(baseUrl, `/api/v1/campaigns/${campaign.id}/generations`, { method: "POST", body: {
-    action: "Look around the station.", idempotencyKey: `check-${randomBytes(8).toString("hex")}`, providerProfileId: provider.id
+    action: story.action, idempotencyKey: `check-${randomBytes(8).toString("hex")}`, providerProfileId: provider.id
   } });
   await waitFor("The turn", async () => {
     const state = await request(baseUrl, `/api/v1/generation-jobs/${job.id}`);
@@ -151,10 +151,11 @@ export async function playFirstTurn(baseUrl, { apiKey } = {}) {
 
 /** Lets the worker make one cover picture, so that asset storage holds a file. */
 export async function makeCover(baseUrl, worldId) {
+  const story = await readStory();
   await request(baseUrl, "/api/v1/providers", { method: "POST", body: {
     name: "Stand-in picture model", providerType: "openai_compatible", providerRole: "image", baseUrl: "http://stand-in-provider:8081/v1", defaultModel: "stand-in", isDefault: true
   } });
-  await request(baseUrl, `/api/v1/worlds/${worldId}/cover`, { method: "POST", body: { prompt: "An empty station" } });
+  await request(baseUrl, `/api/v1/worlds/${worldId}/cover`, { method: "POST", body: { prompt: story.coverPrompt } });
   await waitFor("The picture", async () => {
     const { status, errorMessage } = await request(baseUrl, `/api/v1/worlds/${worldId}/cover-job`);
     if (status === "failed" || status === "cancelled") throw new CheckError(`The picture ended as ${status}: ${errorMessage ?? "no message"}`);

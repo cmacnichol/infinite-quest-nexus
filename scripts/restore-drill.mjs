@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { CheckError, createInstallation, docker, POSTGRES_IMAGE, print, reportFailure, REPOSITORY } from "./installation/installation.mjs";
 
 const LARGE_BACKUP_MS = 60 * 60_000;
+const BACKUP_FILES = [["infinitequest.dump", "the database"], ["assets.tar", "the pictures"], ["archives.tar", "the stored archives"]];
 const inPostgresImage = (mounts, command) => docker(["run", "--rm", "--network", "none", ...mounts.flatMap((mount) => ["-v", mount]), POSTGRES_IMAGE, ...command], { timeoutMs: LARGE_BACKUP_MS });
 
 async function readKey(keyFile) {
@@ -24,14 +25,20 @@ async function sha256(file) {
 
 /** Reads the files only. A damaged or incomplete backup stops here, before anything is created. */
 async function checkBackupFiles(folder) {
-  for (const [name, meaning] of [["infinitequest.dump", "the database"], ["assets.tar", "the pictures"], ["archives.tar", "the stored archives"]]) {
+  for (const [name, meaning] of BACKUP_FILES) {
     const file = await stat(join(folder, name)).catch(() => null);
     if (!file?.isFile()) throw new CheckError(`The backup is incomplete: ${name} (${meaning}) is missing in ${folder}.`);
     if (file.size === 0) throw new CheckError(`The backup is damaged: ${name} is empty.`);
   }
-  const sums = await readFile(join(folder, "SHA256SUMS"), "utf8").catch(() => null);
-  for (const [, expected, name] of sums?.matchAll(/^([0-9a-f]{64}) [ *](\S+)\s*$/gmu) ?? []) {
-    if (await sha256(join(folder, name)) !== expected) throw new CheckError(`The backup is damaged: ${name} does not have the checksum in SHA256SUMS.`);
+  const sums = await readFile(join(folder, "SHA256SUMS"), "utf8").catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw new CheckError(`SHA256SUMS cannot be read: ${error.message}`);
+  });
+  if (sums !== null) {
+    const expected = new Map([...sums.matchAll(/^([0-9a-f]{64}) [ *](?:\.\/)?(\S+)\s*$/gmu)].map(([, sum, name]) => [name, sum]));
+    // All three first: a cut file must not look like a comparison.
+    for (const [name] of BACKUP_FILES) if (!expected.has(name)) throw new CheckError(`The backup is damaged: SHA256SUMS has no checksum for ${name}.`);
+    for (const [name] of BACKUP_FILES) if (await sha256(join(folder, name)) !== expected.get(name)) throw new CheckError(`The backup is damaged: ${name} does not have the checksum in SHA256SUMS.`);
   }
   const mount = [`${folder}:/from:ro`];
   await inPostgresImage(mount, ["pg_restore", "--list", "/from/infinitequest.dump"]).catch(() => { throw new CheckError("The backup is damaged: infinitequest.dump is not a readable database dump."); });
@@ -56,6 +63,18 @@ async function restore(installation, folder) {
   for (const [archive, volume] of [["assets.tar", "infinitequest-assets"], ["archives.tar", "infinitequest-archives"]]) {
     await inPostgresImage([`${installation.volume(volume)}:/to`, `${folder}:/from:ro`], ["tar", "--numeric-owner", "-C", "/to", "-xf", `/from/${archive}`]);
   }
+}
+
+/**
+ * An installation can keep its settings in the database. It then starts only with the access mode or the Settings policy of the
+ * original, and the local access mode always starts a worker. So this copy goes back to the settings of its environment, as the
+ * documented rollback of the Settings does. The saved settings stay in the database. Returns their revision, or null.
+ */
+async function startWithoutSavedSettings(installation) {
+  const [revision] = (await installation.sql(`WITH saved AS (SELECT active_revision FROM instance_settings_state WHERE mode = 'database')
+    UPDATE instance_settings_state SET mode = 'environment', active_revision = NULL, activation_epoch = activation_epoch + 1, updated_at = clock_timestamp()
+    FROM saved RETURNING saved.active_revision`)).match(/^\d+/mu) ?? [];
+  return revision ? Number(revision) : null;
 }
 
 async function versions(installation, image) {
@@ -89,6 +108,8 @@ try {
   print(`Database, pictures and archives are restored. The backup was made with migration ${before.lastMigration}.`);
   await installation.compose(["run", "--rm", "--no-deps", "-T", "-e", "APP_ROLE=migrate", "infinitequest-app"], { timeoutMs: LARGE_BACKUP_MS })
     .catch((error) => { throw new CheckError(`This version cannot update the restored database. ${error.message}`); });
+  const savedSettingsRevision = await startWithoutSavedSettings(installation);
+  if (savedSettingsRevision !== null) print(`The backup has saved installation settings (revision ${savedSettingsRevision}). The test runs with standard settings instead.`);
   await installation.compose(["up", "-d", "--wait", "--wait-timeout", "300"]);
   const after = await versions(installation, values.image);
   print(`The server is ready with migration ${after.lastMigration}.\n`);
@@ -100,7 +121,7 @@ try {
   const failed = Object.values(checks).some((check) => check.result === "failed" || (values["require-all"] && check.result !== "passed"));
   const record = {
     result: failed ? "failed" : "passed", date: startedAt.toISOString(), seconds: Math.round((Date.now() - startedAt) / 1000),
-    versions: { ...after, migrationInBackup: before.lastMigration }, checksumsCompared, counts, checks
+    versions: { ...after, migrationInBackup: before.lastMigration }, checksumsCompared, savedSettingsRevision, counts, checks
   };
   await writeFile(recordFile, `${JSON.stringify(record, null, 2)}\n`);
   print(`\nRecord: ${recordFile}`);

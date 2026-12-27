@@ -1,0 +1,43 @@
+{
+  "world": {
+    "title": "Invented check world",
+    "content": {
+      "world": {
+        "title": "Invented check world",
+        "backgroundStory": "An empty railway station at night."
+      },
+      "playableCharacters": [
+        {
+          "id": "traveler",
+          "name": "Traveler",
+          "characterText": "A traveler who waits for the last train."
+        }
+      ]
+    }
+  },
+  "campaignTitle": "Invented check campaign",
+  "action": "Look around the station.",
+  "coverPrompt": "An empty station",
+  "turn": {
+    "narration": "A lantern swings above the empty station as the next path opens.",
+    "choices": [
+      "Follow the lantern.",
+      "Inspect the platform.",
+      "Call into the tunnel.",
+      "Wait for the signal."
+    ],
+    "custom_action_suggestion": "Study the station map.",
+    "scratchpad": "",
+    "tracker_updates": [],
+    "image_prompt": "",
+    "continuity_summary": "The traveler has reached an empty station.",
+    "canonical_facts": [
+      "A lantern marks the open path."
+    ],
+    "superseded_facts": [],
+    "canonical_fact_updates": [],
+    "open_threads": [
+      "Learn who lit the lantern."
+    ]
+  }
+}

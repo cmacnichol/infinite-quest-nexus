@@ -15,6 +15,7 @@ services:
     command: ["node", "/stand-in/stand-in-provider.mjs"]
     volumes:
       - ./scripts/installation/stand-in-provider.mjs:/stand-in/stand-in-provider.mjs:ro
+      - ./tests/fixtures/installation/story.json:/stand-in/story.json:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/v1/models').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 2s

@@ -76,9 +76,11 @@ node scripts/restore-drill.mjs --backup ./recovery --key-file ./encryption-key.t
 
 The command only reads the backup. It stops if the target already has data. The test installation cannot reach the internet or your AI servers, and it starts no worker, so no waiting turn or picture runs a second time.
 
+**Saved installation settings.** If your installation keeps its settings in the database, as with `INSTANCE_SETTINGS_ACCESS_MODE=local-single-user` or a Settings policy, the test server runs with standard settings instead. The command says so, and the record names the saved revision. A real restore needs your access mode or your policy file.
+
 | Check | Passed when |
 | --- | --- |
-| Files | The database dump and both archives can be read, and fit `SHA256SUMS` |
+| Files | The database dump and both archives can be read, and fit `SHA256SUMS`. If that file is there, it must name all three |
 | Story | The campaign with the longest story opens and ends at its last accepted turn |
 | Pictures | Every picture file is there with the right size, and five of them load unchanged |
 | Chronicle | The search for a word of the story finds the turn |
@@ -160,7 +162,7 @@ If every provider with a key fails, the key is wrong. **Do not save any provider
 Restored picture files have new device numbers, inodes and change times. Nexus then checks the length and SHA-256 hash of a picture before it sends it ([ADR 0064](../architecture/0064-restored-picture-files.md)). Older releases refuse these files, and every restored picture fails with status 500. Restore with a release that contains this change.
 
 ::: info What has been tested
-Every night, a test on Linux makes a backup of the current version with invented data and restores it with the command above. It also restores a backup from an older version (migration 0166), and checks that a wrong or missing key, a damaged database dump and missing pictures are refused.
+Every night, a test on Linux makes a backup of the current version with invented data and restores it with the command above. It also restores a backup from an older version (migration 0166), and checks that a wrong or missing key, a damaged database dump, an incomplete checksum file and missing pictures are refused.
 
 On 26 December 2026 we also restored a copy of a large installation into Compose and into a Swarm with one node: all 2,736 picture requests worked, and all saved provider keys could be read. We have not tested several nodes with real shared storage such as NFS or CephFS, nor a new turn in a restored copy.
 

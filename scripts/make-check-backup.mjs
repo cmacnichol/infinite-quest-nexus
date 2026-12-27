@@ -1,16 +1,16 @@
 // Fills a new installation with invented data and saves a backup of it with the commands of docs/operations/backup-restore.md.
-// node scripts/make-check-backup.mjs --image infinitequest-nexus:ci --output ./check-backup --key-file ./check-key.txt
+// node scripts/make-check-backup.mjs --image infinitequest-nexus:ci --output ./check-backup --key-file ./check-key.txt [--saved-settings]
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createInstallation, docker, makeCover, playFirstTurn, POSTGRES_IMAGE, print, reportFailure } from "./installation/installation.mjs";
 
-const { values } = parseArgs({ options: { image: { type: "string" }, output: { type: "string" }, "key-file": { type: "string" } } });
+const { values } = parseArgs({ options: { image: { type: "string" }, output: { type: "string" }, "key-file": { type: "string" }, "saved-settings": { type: "boolean", default: false } } });
 if (!values.image || !values.output || !values["key-file"]) throw new Error("Usage: --image NAME --output FOLDER --key-file FILE");
 const output = resolve(values.output);
 const credentialKey = randomBytes(32).toString("hex");
-const installation = await createInstallation({ project: `nexus-check-backup-${randomBytes(4).toString("hex")}`, image: values.image, credentialKey });
+const installation = await createInstallation({ project: `nexus-check-backup-${randomBytes(4).toString("hex")}`, image: values.image, credentialKey, savedSettings: values["saved-settings"] });
 try {
   await mkdir(output);
   await chmod(output, 0o777);
