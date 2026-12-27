@@ -57,6 +57,27 @@ function withCampaignIdentities(answer: unknown, characters: readonly { id: stri
     ...(Array.isArray(person.observations) ? { observations: person.observations.map(observed) } : {}) } : person) };
 }
 
+const nameOf = (value: unknown): string => typeof value === "string" ? value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase() : "";
+/**
+ * outfit_v3: small models list a role that somebody plays as a person without a name, or one person twice, or leave out the ID of a
+ * person that they name. That must not cost the whole turn. An entry without a name, or a second one that says nothing, is left out,
+ * and the exact name of one character of the campaign stands for its ID.
+ */
+function withUsableEntries(answer: unknown, characters: readonly { id: string; name?: string; removed?: boolean | undefined }[]): unknown {
+  if (!isRecord(answer) || !Array.isArray(answer.characters) || !answer.characters.every(isRecord)) return answer;
+  const entries = answer.characters as Record<string, unknown>[], filled = (list: unknown) => Array.isArray(list) && list.length > 0;
+  const saysNothing = ({ observations, outfit }: Record<string, unknown>) => !filled(observations) && !(isRecord(outfit) && (filled(outfit.wears) || filled(outfit.tookOff)));
+  const kept = entries.filter((person, index) => typeof person.name !== "string" || nameOf(person.name) !== "" && !(saysNothing(person)
+    && entries.some((other, place) => place !== index && nameOf(other.name) === nameOf(person.name) && (!saysNothing(other) || place < index))));
+  const keys = new Set<unknown>();
+  return { ...answer, characters: kept.map((person, index) => {
+    const localKey = keys.has(person.localKey) ? `person ${index + 1}` : person.localKey; keys.add(localKey);
+    const named = characters.filter((character) => nameOf(character.name) === nameOf(person.name));
+    const id = person.existingCharacterId === null && named.length === 1 && !named[0]!.removed && !kept.some((other) => other !== person && (other.existingCharacterId === named[0]!.id || nameOf(other.name) === nameOf(person.name))) ? named[0]!.id : person.existingCharacterId;
+    return { ...person, localKey, existingCharacterId: id };
+  }) };
+}
+
 /** One durable chunk per tick. Story acceptance and its provider calls are never retried here. */
 export async function runCastDiscoveryOnce(input: {
   workerId: string; repository: CastDiscoveryJobPort; extractor: CastDiscoveryExtractorPort;
@@ -73,7 +94,8 @@ export async function runCastDiscoveryOnce(input: {
       const diagnostic = error instanceof CastDiscoveryExtractionError ? error.diagnostic : "provider_failed";
       return await input.repository.fail(claim, diagnostic) ? diagnostic === "dispatch_deferred" ? "deferred" : "failed" : "lost_lease";
     }
-    const parsed = castDiscoveryOutputSchemaFor(claim.execution.admission?.factPolicy).safeParse(withCampaignIdentities(value, claim.identities.characters));
+    const factPolicy = claim.execution.admission?.factPolicy, answer = withCampaignIdentities(value, claim.identities.characters);
+    const parsed = castDiscoveryOutputSchemaFor(factPolicy).safeParse(factPolicy === "outfit_v3" ? withUsableEntries(answer, claim.identities.characters) : answer);
     if (!parsed.success) {
       input.refused?.(claim, value === null ? ["not_json"] : answerIssues(parsed.error));
       return await input.repository.fail(claim, "invalid_output") ? "failed" : "lost_lease";

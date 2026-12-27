@@ -891,6 +891,26 @@ describe("outfit_v3", () => {
     // Words that stand in two paragraphs do not show where they are from.
     expect(validate(narration, [person(iven, narration, null, { identityEvidence: [{ paragraphId: "p9", quote: "Iven nods." }] })])).toMatchObject({ accepted: [], rejected: [{ code: "quote_not_in_source" }] });
   });
+  it("does not lose a known person because the answer adds an idle alias", () => {
+    const narration = "Your cloak is shed and hung on a hook by the door. Iven nods.", identityEvidence = [{ paragraphId: "p1", quote: "Iven nods." }];
+    const off = (character: CastCharacter, overrides: object) => ({ ...person(character, narration, { tookOff: ["cloak"], quote: "Your cloak is shed and hung on a hook by the door." }, overrides) });
+    for (const aliases of [[you.name], ["the stagehand"], ["you"]]) {
+      expect(validate(narration, [off(you, { aliases })], [[you.id, "cloak, shirt"]]).accepted[0], aliases[0]).toMatchObject({ observations: [{ field: "state.clothing", value: "shirt" }], outfit: { unclear: false } });
+    }
+    expect(validate(narration, [person(iven, narration, null, { identityEvidence, aliases: ["Iven"] })]).accepted).toHaveLength(1);
+    // The name of somebody else says that the answer mixes up two people.
+    expect(validate(narration, [person(iven, narration, null, { identityEvidence, aliases: [you.name] })]).accepted).toEqual([]);
+  });
+  it("finds a quote that leaves words out or begins with a pronoun of its own", () => {
+    const narration = "You discard the straw hat, the linen jacket, and the damp sandals. You unpin the cap, then unfasten the plain apron.", identityEvidence = [{ paragraphId: "p1", quote: "You discard the straw hat" }];
+    const off = (item: string, quote: string) => ({ ...person(you, narration, null, { identityEvidence }), outfit: { whole: false, wears: [], tookOff: [{ item, quote, paragraphId: "p1" }] } });
+    const result = (item: string, quote: string, worn: string) => validate(narration, [off(item, quote)], [[you.id, worn]]).accepted[0]?.observations;
+    expect(result("linen jacket", "You discard the... linen jacket", "linen jacket, shirt")).toMatchObject([{ value: "shirt", quote: "You discard the straw hat, the linen jacket" }]);
+    expect(result("plain apron", "you unfasten the plain apron", "plain apron, shirt")).toMatchObject([{ value: "shirt", quote: "unfasten the plain apron" }]);
+    // Words from two sentences, or in another order, are no quote.
+    expect(result("scarf", "You discard the… plain apron", "scarf, shirt") ?? []).toEqual([]);
+    expect(result("scarf", "linen jacket … straw hat", "scarf, shirt") ?? []).toEqual([]);
+  });
   it("counts a change that it cannot follow, and does not record a guess", () => {
     const narration = "You take off your gloves.";
     expect(validate(narration, [person(you, narration, { tookOff: ["gloves"] })], [[you.id, "coat"]]).accepted[0]).toMatchObject({ observations: [], outfit: { unclear: true }, dropped: [{ reason: "outfit_unclear" }] });

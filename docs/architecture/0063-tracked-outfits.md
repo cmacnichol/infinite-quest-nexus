@@ -28,18 +28,30 @@ The model also quotes a sentence for the person. When that sentence names somebo
 
 **The last word of the turn counts.** When a garment is in both lists, the later sentence decides. A coat that somebody puts on and takes off again in one turn was not worn before and is not worn after it. Only a sentence that shows the garment coming off can cancel it: a plan, or the coat of another person, cannot. Another person can take off what the turn put on somebody: "Tom removes the hat", after he put it on your head. The new garment is then recorded, and the person is listed as unclear. Stories also change the name of a garment: "the coat" can be the raincoat of the outfit, unless the colours differ or it is "a dry coat". A new gown, dress, costume or uniform takes the place of the overalls, shirt and trousers of the outfit, unless the sentence says that it goes over something. "Peels off the heavy, waxed fabric" is the coat or cloak, when the person wears only one. Models also leave out what comes off when the same sentence names the new garment ("the cloak is gone, replaced by a red jacket"), and Nexus reads that itself.
 
+**A garment that plainly comes off comes off, also when the answer does not say so.** Models forget removals more often than new garments, and then somebody wears a coat that hangs on a hook. Nexus looks for the recorded garments, and for those that the turn put on, in the sentences of the turn. It takes one off only when all of this is true: the sentence uses a clear verb ("takes off", "hangs up", "hands over"), it is about this person, only one garment of the outfit can be meant, nothing later in the turn shows it on this person, and the sentence is not a plan, a wish, a memory or a condition. Everything less clear changes nothing. The same rule replaces a removal whose quote is wrong. The rules for the verbs are shared with pictures (`cast-garment-removal.ts`).
+
+**A garment that plainly goes on goes on too.** The same holds for "pulls her cloak around herself", "puts his hat back on" and "dons the robe", when the answer leaves the garment out. The sentence has to name the garment as their own or as a known one, show it on this person, and be no plan, no speech and no refusal. Nothing later in the turn may take it off again.
+
+**What the turn does not say is no change.** Models copy the recorded outfit from the request into the answer, sometimes with `whole`, or name a cloak from the description of the person. A garment that the person already wears and whose quote is not in the turn is left out, and such an answer is no complete change. A removal counts only when the quoted sentence names the garment, says "it", or speaks of undressing.
+
+**A robe over the shirt is no complete change.** Models sometimes set `whole` when somebody swaps a raincoat for a robe, and then the shirt and the trousers would be gone from the record. Nexus believes `whole` when the answer names a dress, a suit or other body clothes, or when the story itself says "changes into", "strips" or something like it. Otherwise only the named garments come and go. When the answer names nothing that came off, the outfit is also marked as unclear.
+
 **The quote says where it is from.** In our tests, a model on a compatible server garbled the id of a paragraph even with an enforced format, and copied the quote exactly. When only one paragraph has these words, Nexus uses that one. It also accepts a quote that differs only in the case of its first letter, and records the words of the story.
 
 - It starts from the recorded clothing, or else from the usual clothing of the profile.
 - **It never guesses.** When something came off that the outfit does not have, or a reported garment is refused, the receipt lists the person in `validationSummary.unclearOutfits`.
 - A person who needs a review gets clothing only when the story describes a complete change. What somebody unknown wore before is not known.
 - One fact that is copied wrongly is lost by itself. Before, it took the whole person with it.
+- An alias that the story does not support is lost by itself too, for somebody who is known. Some models repeat the name as an alias ("Kai", also called "Kai"), and then nothing of the turn was recorded. The name of somebody else still holds the answer back.
+- An answer that leaves out the ID of a person counts for the one character with exactly that name, unless the answer has two people of that name. Before, everything about the person waited for review.
+- An entry without a name, and a second entry that says nothing about somebody, are left out. Before, one of them made the whole turn fail.
 
 **The cast list says how reliable the clothes are.** `wears now` means that tracking has read every turn since under these rules and none left the outfit unclear, or that the player wrote it. `wore last` can be out of date, and `usually wears` is from the profile. A picture of a turn starts from what people wore before that turn, and the text of the turn says what changes in it.
 
 **Nexus decides per person what a picture shows.** In `illustration-prompt-refinement-v3` each visible person has a `look` without clothes, and `wears`: everything that they wear in that moment. A model finds the garments well, but often gives them to the wrong person or keeps one that came off. So Nexus compares every garment in the answer with the sentences about each person, by the rules of tracking:
 
 - A sentence that puts a garment on somebody gives it to them, also when the answer gave it to somebody else.
+- What somebody holds is not worn: "a red robe over his arm" dresses nobody in a robe, or in an arm.
 - The last sentence about a garment decides. A recorded garment comes off when a sentence says so with a common verb ("takes off", "hangs up", "leaves"), or when the answer leaves it out and a sentence is about it.
 - When a sentence says that somebody changes into other clothes, nothing of the old outfit stays. A new gown, suit or uniform replaces what the answer leaves out.
 - A garment without a sentence needs the record of this person. Somebody without a record may get plain clothes that fit the setting, but not those of another person. When the story takes off the recorded clothes and only boots or nothing remain, the prompt also says "plain clothes". Without that, an image model could draw the person undressed.
@@ -66,5 +78,20 @@ Nexus then writes the clothes behind the look.
 - The check has no opinion about age. That stays with issue 477.
 
 The rules are measured on `tests/fixtures/cast-facts/outfit-v3.v1.json`, and `tests/unit/cast-fact-evaluation.test.ts` fails when a later change passes the limits.
+
+**A second measurement on stories that a model wrote (27 December 2026).** A local 12B model (Gemma 4) wrote six invented stories of six turns with three people each, in which clothes come off, are lent, are tried on or are only mentioned. We wrote down by hand what everybody wears after each turn, for the last four stories before any tracking answer existed. The same model then read the turns. The old and the new rules judged the same answers, and an outfit is right only when every garment is right.
+
+| Text | Old rules | New rules |
+| --- | --- | --- |
+| Stories 1 to 4, used to find the faults | 60 of 72 | 67 of 72 |
+| Stories 5 and 6, before we looked at them | 31 of 36 | 31 of 36 |
+| Stories 5 and 6, after their faults were corrected | 31 of 36 | 36 of 36 |
+| Held-back examples in the repository | 9 of 11 | 11 of 11 |
+
+The second row is the honest one for new text: this model names most removals itself, so there the new rules changed nothing. Each corrected fault has a test. Five outfits of the first four stories stay wrong. In two the story contradicts what it said before, in one the answer has the wrong quote for a cloak that somebody catches, one garment lies in a basket and is recorded as worn, and one that slips from a shoulder is not taken off.
+
+**Whole campaigns with a second model (27 December 2026).** Mistral Small 3.2 (24B) wrote and read new campaigns of six turns with the same six actions. Each run showed other faults: a robe that wiped the shirt, a name repeated as an alias, a missing ID, the recorded outfit copied back as news, "her figure draped in a gown" read as a stranger. Each was corrected and has a test. After the rules were frozen, one more campaign ran with them. It recorded seven of ten changes in their own turn: cloak, raincoat, robe and gown were right for everybody. The straw hat was not: it came off Mara in time, went on the player two turns late, and stayed on the player after it was put back on Mara's head.
+
+**Known gap.** When one person puts a garment on another ("places it on your head"), the model often reports only one side, and Nexus does not complete the other side. The picture of that last turn also gave the player the robe of somebody else.
 
 See [ADR 0057](./0057-illustration-cast-list.md) for the cast list, and [Clothes that tracking follows](../runbooks/campaign-cast.md#clothes-that-tracking-follows) for operation.

@@ -351,8 +351,21 @@ export function readCastDiscoveryOutput(source: CastDiscoverySource, written: un
     }
     return evidence;
   };
+  // "Ren discards the... linen jacket" and "she unfastens the apron", where the story says "then unfastens the apron": the words of the story take their place.
+  const garment = <T extends { paragraphId: string; quote: string }>(evidence: T): T => {
+    const placed = inPlace(evidence), own = source.paragraphs.find((paragraph) => paragraph.id === placed.paragraphId);
+    if (!own || quoteRanges(own.text, placed.quote).length) return placed;
+    const parts = placed.quote.split(/\s*(?:\.{3,}|…)\s*/u).filter(Boolean), without = placed.quote.replace(/^(?:she|he|they|you)\s+/iu, "");
+    if (parts.length > 1) for (const { start } of quoteRanges(own.text, parts[0]!)) {
+      let end = start;
+      for (const part of parts) { const at = own.text.indexOf(part, end); end = at < 0 ? -1 : at + part.length; if (end < 0) break; }
+      const quote = end < 0 ? "" : own.text.slice(start, end);
+      if (quote && quote.length <= 1000 && !/[.!?]["”’']?\s/u.test(quote)) return { ...placed, quote };
+    }
+    return without !== placed.quote && without.split(/\s+/u).length > 2 && quoteRanges(own.text, without).length === 1 ? { ...placed, quote: without } : placed;
+  };
   return { ...output, characters: (output.characters as DressedCandidate[]).map((person) => ({ ...person, identityEvidence: person.identityEvidence.map(inPlace), observations: person.observations.map(inPlace),
-    ...(person.outfit ? { outfit: { ...person.outfit, wears: person.outfit.wears.map(inPlace), tookOff: person.outfit.tookOff.map(inPlace) } } : {}) })) } as typeof output;
+    ...(person.outfit ? { outfit: { ...person.outfit, wears: person.outfit.wears.map(garment), tookOff: person.outfit.tookOff.map(garment) } } : {}) })) } as typeof output;
 }
 const isBuiltOutfit = (factPolicy: CastFactPolicy | undefined, observation: { field: string }) => factPolicy === "outfit_v3" && observation.field === "state.clothing";
 export function validateResolvedCastDiscovery(input: ResolvedDiscoveryInput): CastDiscoveryValidation {
@@ -480,12 +493,25 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     return found.length ? { ...candidate, identityEvidence } : candidate;
   };
   const outfits = input.factPolicy === "outfit_v3";
+  /**
+   * outfit_v3: models repeat the name as an alias, or add one that the story does not say. For somebody who is known, only that alias is lost,
+   * and not all that the turn says about them. The name of somebody else stays, because then nobody knows who is meant.
+   */
+  const withoutIdleAliases = <T extends Pick<CastDiscoveryCandidate, "localKey" | "name" | "aliases" | "existingCharacterId" | "identityEvidence">>(written: T): T => {
+    const own = normalizeEntityTerm(written.name), quoted = written.identityEvidence.map((evidence) => evidence.quote).join("\n");
+    const others = new Set([...knownCharacters.filter((person) => person.id !== written.existingCharacterId).flatMap((person) => [person.name, ...person.aliases]),
+      ...(input.worldCharacters ?? []).filter((person) => normalizeEntityTerm(person.name) !== own).flatMap((person) => [person.name, ...person.aliases]),
+      ...output.characters.filter((person) => person.localKey !== written.localKey).flatMap((person) => [person.name, ...person.aliases])].map(normalizeEntityTerm));
+    const aliases = written.aliases.filter((alias) => normalizeEntityTerm(alias) !== own
+      && (!written.existingCharacterId || others.has(normalizeEntityTerm(alias)) || contains(quoted, alias) && explicitlyLinksAlias(quoted, written.name, alias)));
+    return aliases.length === written.aliases.length ? written : { ...written, aliases };
+  };
   for (const { outfit: clothing = null, ...person } of output.characters as readonly DressedCandidate[]) {
     const isQuoted = (evidence: { paragraphId: string; quote: string }) => !!paragraphs.get(evidence.paragraphId)?.includes(evidence.quote);
     // outfit_v3: one fact that is copied wrongly is lost by itself. It says nothing about the person or the other facts.
     const misquoted = outfits && !explicitIdentity ? person.observations.filter((observation) => !isQuoted(observation)) : [];
     const cited = misquoted.length ? { ...person, observations: person.observations.filter(isQuoted) } : person;
-    const written = outfits && !explicitIdentity ? withStatedIdentity(cited, clothing) : cited;
+    const written = outfits && !explicitIdentity ? withoutIdleAliases(withStatedIdentity(cited, clothing)) : cited;
     const candidate = asNarrated(written);
     /** True when all matches are one person and nobody else has a name with the candidate's words in it. */
     const isOnlyPerson = ({ matches, worldMatches }: { matches: readonly { id: string }[]; worldMatches: readonly { entityId: string }[] }) => {
@@ -664,17 +690,20 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
         if (decision.kind === "publish" && observation.field === "state.status" && observation.value === "dead") status = "dead";
         return decision.kind === "publish";
       });
-      if (clothing && (clothing.wears.length || clothing.tookOff.length)) {
-        const decision = decideClothing({ change: clothing, paragraphs, current: input.currentOutfits?.get(subject.characterId) ?? null, subject, others, pointOfViewCharacterId: input.pointOfViewCharacterId ?? null });
+      const reported = clothing !== null && clothing.wears.length + clothing.tookOff.length > 0, worn = input.currentOutfits?.get(subject.characterId) ?? null;
+      const change = clothing ?? { wears: [], tookOff: [], whole: false };
+      // An answer without a change can still have missed one that the story says plainly.
+      const decision = outfits && (reported || worn !== null) ? decideClothing({ change, paragraphs, current: worn, subject, others, pointOfViewCharacterId: input.pointOfViewCharacterId ?? null }) : null;
+      if (decision && (reported || decision.kind !== "refused")) {
         const problem = decision.kind === "refused" ? decision.reason : decision.kind === "unclear" ? OUTFIT_UNCLEAR_REASON : null;
         if (decision.kind === "changed") {
           try { validateCastFiction(decision.value); observations = [...observations.slice(0, 19), outfitObservation(decision)]; }
           catch { reject("non_fiction_value"); continue; }
         } else if (problem) {
-          const [first] = [...clothing.wears, ...clothing.tookOff];
-          dropped.push({ observation: outfitObservation({ value: first!.item, paragraphId: first!.paragraphId, quote: first!.quote }), reason: problem });
+          const [first] = [...change.wears, ...change.tookOff];
+          if (first) dropped.push({ observation: outfitObservation({ value: first.item, paragraphId: first.paragraphId, quote: first.quote }), reason: problem });
         }
-        outfit = { change: clothing, unchanged: decision.kind === "unchanged", unclear: decision.kind === "unclear" || decision.kind === "changed" && decision.unclear };
+        outfit = { change, unchanged: decision.kind === "unchanged", unclear: decision.kind === "unclear" || decision.kind === "changed" && decision.unclear };
       }
     } else {
       // The last problem names the candidate.

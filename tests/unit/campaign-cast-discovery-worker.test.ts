@@ -72,6 +72,20 @@ describe("discovery worker application flow", () => {
     expect(f.repository.checkpoint).toHaveBeenCalledWith(f.claim, answer([known, null, null, null, null, null],
       [said("claim", known), said("fact", null), said("claim", null), said("claim", null)]));
   });
+  it("uses an outfit_v3 answer that repeats a person, has one without a name, or leaves out an ID", async () => {
+    const kai = "22222222-2222-4222-8222-222222222222", tom = "33333333-3333-4333-8333-333333333333", gone = "44444444-4444-4444-8444-444444444444", cite = { paragraphId: "p1", quote: "Tom waits." };
+    const person = (localKey: string, name: string, existingCharacterId: string | null, item?: string) => ({ localKey, name, aliases: [], existingCharacterId, identityEvidence: [cite], observations: [],
+      outfit: { wears: item ? [{ ...cite, item }] : [], tookOff: [], whole: false } });
+    const run = async (factPolicy: string | undefined, characters: object[]) => {
+      const f = fixture(); f.claim.identities = { ...f.claim.identities, characters: [{ id: kai, name: "Kai" }, { id: tom, name: "Tom" }, { id: gone, name: "Mara", removed: true }] as never };
+      f.claim.execution = { ...f.claim.execution, admission: { factPolicy } as never }; f.extractor.extract.mockResolvedValue({ version: 3, characters });
+      return { result: await runCastDiscoveryOnce({ ...f, workerId: "worker" }), saved: (f.repository.checkpoint.mock.calls as unknown as [unknown, { characters: unknown[] }][])[0]?.[1].characters };
+    };
+    expect(await run("outfit_v3", [person("Kai", "Kai", kai, "hat"), person("Kai", "Kai", null), person("role", " ", null), person("Tom", "Tom", null, "robe"), person("Tom", "Wick", null, "cap"), person("Mara", "Mara", null, "gown")]))
+      .toEqual({ result: "complete", saved: [person("Kai", "Kai", kai, "hat"), person("Tom", "Tom", tom, "robe"), person("person 3", "Wick", null, "cap"), person("Mara", "Mara", null, "gown")] });
+    // Two people of one name in the answer: nobody can tell which one is known.
+    expect((await run("outfit_v3", [person("a", "Tom", null, "robe"), person("b", "Tom", null, "cap")])).saved).toEqual([person("a", "Tom", null, "robe"), person("b", "Tom", null, "cap")]);
+  });
   it.each([["a list", []], ["a text", "wc-lamps-1-wick"], ["people that are no list", { version: 1, characters: "wc-lamps-1-wick" }], ["a person that is no object", { version: 1, characters: ["wc-lamps-1-wick", null] }],
     ["observations that are no list", { version: 1, characters: [{ existingCharacterId: "x", observations: { speakerCharacterId: "x" } }] }]])("still refuses %s", async (_name, answer) => {
     const f = fixture(), refused = vi.fn(); f.extractor.extract.mockResolvedValue(answer);
