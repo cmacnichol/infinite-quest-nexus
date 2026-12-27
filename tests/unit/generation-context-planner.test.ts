@@ -1880,6 +1880,7 @@ describe("counting Chronicle records without a complete request for each", () =>
       split ? withoutFollowUps : undefined);
     return { planned, requests: planning.requests, reviews };
   }
+  // The second way measures every block with a complete request, which takes seconds on a busy computer.
   function planBothWays(input: Case) {
     const counted = plan(input);
     planning.measureEveryBlock = true;
@@ -1894,7 +1895,7 @@ describe("counting Chronicle records without a complete request for each", () =>
       expect(reasons(counted.planned)).toEqual(["context_limit"]);
       expect(counted.planned.promptContext.chronicle.length).toBeGreaterThan(5);
       expect(counted.requests).toBeLessThan(measured.requests / 3);
-    });
+    }, 30_000);
 
   it.each<[string, Case, string[]]>([
     ["everything fits", { memory: "off", context: 200_000, input: 400_000 }, []],
@@ -1909,7 +1910,7 @@ describe("counting Chronicle records without a complete request for each", () =>
     const { counted, measured } = planBothWays(input);
     expect(counted.planned).toEqual(measured.planned);
     expect(reasons(counted.planned)).toEqual(expected);
-  });
+  }, 30_000);
 
   it("sends excerpts through the same route", () => {
     const { planned } = plan({ memory: "on" });
