@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,8 @@ import { discoverIntegrationTestFiles } from "../../scripts/run-isolated-integra
 import {
   RUN_APART,
   TEST_DATABASE_IMAGE,
+  UNPACK_COMMAND,
+  copyArchive,
   imageVersions,
   parseLocalTestArguments,
   planLocalTestSuites,
@@ -108,5 +111,41 @@ describe("local test environment", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+// The unpack command runs in the Linux test container, so it needs a POSIX shell and tar.
+describe.skipIf(process.platform === "win32")("copying the working tree", () => {
+  /** Runs the producer script on an archive of one file, and unpacks its output as the test container does. */
+  async function copy(producer: string) {
+    const root = await mkdtemp(join(tmpdir(), "iq-local-tests-unit-"));
+    const closed: Promise<unknown>[] = [];
+    try {
+      await writeFile(join(root, "file.txt"), "content\n");
+      execFileSync("tar", ["--create", "--file=archive.tar", "file.txt"], { cwd: root });
+      await unlink(join(root, "file.txt"));
+      const archive = spawn("sh", ["-c", producer], { cwd: root, stdio: ["ignore", "pipe", "ignore"] });
+      const [command, ...commandArguments] = UNPACK_COMMAND;
+      const unpack = spawn(command!, commandArguments, { cwd: root, stdio: ["pipe", "ignore", "ignore"] });
+      closed.push(once(archive, "close"), once(unpack, "close"));
+      await copyArchive(archive, unpack);
+      return await readFile(join(root, "file.txt"), "utf8");
+    } finally {
+      // A failed copy rejects while the other process may still be writing into the directory.
+      await Promise.all(closed);
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it("succeeds when the input closes after tar has read the whole archive", async () => {
+    await expect(copy("cat archive.tar; sleep 0.5")).resolves.toBe("content\n");
+  });
+
+  it("fails when the archive cannot be read", async () => {
+    await expect(copy("cat archive.tar; exit 1")).rejects.toThrow("Reading the working tree failed");
+  });
+
+  it("fails when tar cannot unpack the input", async () => {
+    await expect(copy("echo not an archive")).rejects.toThrow();
   });
 });
