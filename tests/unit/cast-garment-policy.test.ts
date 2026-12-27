@@ -110,6 +110,7 @@ describe("the outfit after a turn", () => {
     const change = (current: string, item: string) => { const quote = `Tom peels off the ${item}.`; const result = decideClothing({ change: { wears: [], tookOff: [{ item, quote, paragraphId: "p1" }], whole: false }, paragraphs: new Map([["p1", quote]]), current, subject: cast[2]!, others: cast.filter((other) => other !== cast[2]), pointOfViewCharacterId: "Kai" }); return result.kind === "changed" ? result.value : result.kind; };
     expect(change("yellow raincoat, black waistcoat, shirt", "heavy, waxed fabric")).toBe("black waistcoat, shirt");
     expect(change("grey cloak, shirt", "heavy wool")).toBe("shirt");
+    expect([change("red parka, wool sweater", "thick red shell"), change("red parka, wool sweater", "thick blue shell")]).toEqual(["wool sweater", "unclear"]);
     expect(change("yellow raincoat, shirt", "heavy waterproof jacket")).toBe("shirt");
     expect([change("yellow raincoat, shirt", "red jacket"), change("yellow raincoat, shirt", "spare jacket"), change("yellow raincoat, red jacket, shirt", "heavy waterproof cape")]).toEqual(["unclear", "unclear", "unclear"]);
     expect([change("grey cloak, brown coat, shirt", "heavy wool"), change("shirt, trousers", "heavy wool"), change("grey cloak, shirt", "scarf")]).toEqual(["unclear", "unclear", "unclear"]);
@@ -140,6 +141,120 @@ describe("the outfit after a turn", () => {
     const result = decideClothing({ change: { wears: cited(wears), tookOff: cited(tookOff), whole: false }, paragraphs: texts, current, subject: cast[2]!, others: cast.filter((person) => person !== cast[2]), pointOfViewCharacterId: "Kai" });
     return result.kind === "changed" ? `${result.value}${result.unclear ? " (unclear)" : ""}` : result.kind;
   };
+  it("reads a garment that is taken off in the passive", () => {
+    const off = (line: string) => after([line], [], [], "cloak, shirt");
+    for (const line of ["Tom's cloak, heavy with rain, is quickly shed and hung on a hook.", "Tom's cloak is hung on a hook by the door.", "Tom's cloak has been removed."]) expect(off(line), line).toBe("shirt");
+    for (const line of ["Mara's cloak is hung on a hook by the door.", "Tom's cloak is not shed.", "Tom's cloak could be hung on a hook.", "Tom's cloak is draped over his shoulders.", "Tom's cloak is removed from the list."]) expect(off(line), line).toBe("refused");
+  });
+  it("puts on a hat that somebody takes and then feels on the head", () => {
+    const take = "Tom takes the straw hat from her.", feels = "The weight of it feels strange on his head.", hands = "The weight of it feels strange in his hands.";
+    expect(after([`${take} ${feels}`], [["straw hat", take]], [], "shirt")).toBe("straw hat, shirt");
+    expect(after([`${take} ${hands}`], [["straw hat", take]], [], "shirt")).toBe("refused");
+  });
+  it("reads a garment that is plainly put on when the answer leaves it out", () => {
+    const on = (...lines: string[]) => after(lines, [], [], "shirt, straw hat");
+    for (const line of ["Tom pulls his grey wool cloak tightly around himself.", "Tom puts his grey wool cloak back on.", "Tom dons his grey wool cloak.", "Tom settles his grey wool cloak over his shoulders."]) expect(on(line), line).toContain("grey wool cloak");
+    for (const line of ["Tom could put his cloak back on.", "Tom does not put his cloak back on.", "Mara pulls her cloak around herself.", "Tom pulls his cloak around Mara.", "Tom pulls his cloak from the hook.", "Tom wants to put on his cloak.",
+      "Tom puts his cloak on the table.", "\"Tom puts on his cloak,\" says Mara."]) expect(on(line), line).toBe("refused");
+    expect(on("Tom puts on his cloak.", "Tom takes off his cloak and hangs it on a hook.")).toBe("refused");
+  });
+  it("follows the story order when a garment has two names, and what 'it' can mean", () => {
+    const change = (text: string, current: string, quote?: string) => { const result = decideClothing({ change: { wears: [], tookOff: quote ? [{ item: "raincoat", quote, paragraphId: "p1" }] : [], whole: false },
+      paragraphs: new Map([["p1", text]]), current, subject: cast[2]!, others: [], pointOfViewCharacterId: null }); return result.kind === "changed" ? result.value : current; };
+    expect(change("Tom takes off his coat. He puts his raincoat back on.", "raincoat, shirt")).toBe("raincoat, shirt");
+    expect(change("Tom takes off his raincoat. He puts his coat back on.", "raincoat, shirt")).toBe("raincoat, shirt");
+    expect(change("Tom puts his raincoat back on. Then he takes off his coat.", "raincoat, shirt")).toBe("shirt");
+    // The boots only say where the hook is. A scarf before "it" is what "it" means.
+    expect(change("Tom unbuttons his raincoat. He hangs it on a hook above his boots.", "raincoat, shirt, hat", "He hangs it on a hook above his boots.")).toBe("shirt, hat");
+    expect(change("Tom looks at his raincoat. He takes the wet scarf and hangs it on a hook.", "raincoat, shirt", "He takes the wet scarf and hangs it on a hook.")).toBe("raincoat, shirt");
+  });
+  it("does not believe a complete outfit that only repeats the recorded one", () => {
+    const worn = "yellow raincoat, black waistcoat, white shirt, felt cap", first = "Tom hangs his yellow raincoat on a hook near the entrance.";
+    const change = (text: string, wears: [string, string][], tookOff: [string, string][]) => { const cited = (items: [string, string][]) => items.map(([item, quote]) => ({ item, quote, paragraphId: "p1" }));
+      const result = decideClothing({ change: { wears: cited(wears), tookOff: cited(tookOff), whole: true }, paragraphs: new Map([["p1", text]]), current: worn, subject: cast[2]!, others: cast.filter((person) => person !== cast[2]), pointOfViewCharacterId: "Kai" });
+      return result.kind === "changed" ? `${result.value}${result.unclear ? " (unclear)" : ""}` : result.kind; };
+    // The answer copies the list of the request.
+    expect(change(first, [["white shirt", worn], ["felt cap", worn]], [["yellow raincoat", "hangs his yellow raincoat"]])).toBe("black waistcoat, white shirt, felt cap");
+    expect(change("Tom looks up from his script.", [["yellow raincoat", worn], ["white shirt", worn]], [])).not.toMatch(/raincoat|shirt/u);
+    // The shirt under the coat was there before, and nobody took off the cap.
+    const second = "Tom unfastens his wet raincoat and pulls it off, revealing a white shirt underneath. He slips into the red velvet robe.";
+    expect(change(second, [["white shirt", "revealing a white shirt underneath"], ["red velvet robe", "He slips into the red velvet robe"]], [["yellow raincoat", "Tom unfastens his wet raincoat and pulls it off"]]).split(", ").sort()).toEqual(["black waistcoat", "felt cap", "red velvet robe", "white shirt"]);
+    const third = "Tom steps out, draped in a long blue gown.", gown = decideClothing({ change: { wears: [{ item: "long blue gown", quote: third, paragraphId: "p1" }], tookOff: [{ item: "simple dress", quote: third, paragraphId: "p1" }], whole: true },
+      paragraphs: new Map([["p1", third]]), current: "simple dress", subject: cast[2]!, others: [], pointOfViewCharacterId: null });
+    expect(gown).toMatchObject({ kind: "changed", value: "long blue gown" });
+    expect(change("Tom comes back in a blue shirt and a kilt.", [["blue shirt", "in a blue shirt and a kilt"], ["kilt", "in a blue shirt and a kilt"]], [])).toBe("blue shirt, kilt");
+  });
+  it("ignores a garment that the turn never names", () => {
+    const line = "Tom chuckles, adjusting the red robe around him.";
+    expect(after([line], [["red robe", line]], [["felt cap", line]], "red robe, shirt, felt cap")).toBe("unchanged");
+    expect(after([`Mara puts her hat on your head. ${line}`], [["red robe", line]], [["felt cap", line]], "red robe, shirt, felt cap")).toBe("unchanged");
+    expect(after([line], [["grey cloak", line]], [], "red robe, shirt")).toBe("refused");
+    expect(after(["Tom strips down to his shirt."], [], [["felt cap", "Tom strips down to his shirt."]], "shirt, felt cap")).toContain("shirt");
+  });
+  it("keeps the robe under a coat that goes on over it", () => {
+    const over = "He picks up his raincoat, slipping it on over his robe.", lines = ["You still have the straw hat on. Tom stands up.", `Tom nods. ${over}`];
+    expect(after(lines, [["raincoat", over]], [["red robe", over], ["felt cap", over]], "red robe, felt cap")).toBe("raincoat, red robe, felt cap");
+    // The answer has it on the wrong list, or on none.
+    expect(after(lines, [], [["raincoat", over]], "raincoat, red robe, felt cap")).toBe("refused");
+    expect(after(lines, [], [], "red robe, felt cap")).toBe("raincoat, red robe, felt cap");
+    expect(after(["Tom picks up his raincoat and puts it on the chair."], [], [], "red robe, felt cap")).toBe("refused");
+  });
+  it("knows that somebody's figure is that person", () => {
+    for (const line of ["Tom steps out, his figure draped in a long grey coat.", "Tom steps out, his tall figure wrapped in a long grey coat."]) expect(after([line], [["long grey coat", line]], []), line).toContain("long grey coat");
+    for (const line of ["Tom looks at a figure draped in a long grey coat.", "Tom steps out behind a tall figure in a long grey coat."]) expect(after([line], [["long grey coat", line]], []), line).toBe("refused");
+  });
+  it("takes off a hat that somebody gives back", () => {
+    expect(after(["Tom carefully folds the straw hat and hands it back to Mara."], [], [], "shirt, straw hat")).toBe("shirt");
+    expect(after(["Mara carefully folds the straw hat and hands it back to Kai."], [], [], "shirt, straw hat")).toBe("refused");
+  });
+  it("puts on what replaces a garment in the same sentence", () => {
+    const line = "Tom swaps his wet jeans for a pair of dry trousers.";
+    expect(after([line], [["dry trousers", line]], [], "jeans, shirt")).toBe("dry trousers, shirt");
+  });
+  it("does not undress somebody because a piece of a garment comes loose", () => {
+    const line = "A silver button from his shirt has snagged on the door as Tom leaves.";
+    expect(after([line], [], [["shirt", line]])).toBe("refused");
+    const off = "Tom takes off his shirt, and a button from his shirt falls down.";
+    expect(after([off], [], [["shirt", off]])).toBe("black waistcoat");
+  });
+  it("records no fabric, and no garment that is only with somebody", () => {
+    const silk = "Tom is a vision of emerald silk.", detail = "Light catches the silver filigree of his mask as Tom turns.", basket = "Tom walks on, the heavy wool of the cardigan still pressing against the items in his basket.";
+    expect(after([silk], [["emerald silk", silk]], [], "emerald silk robe, shirt")).toBe("refused");
+    expect(after([silk], [["emerald silk", silk]], [])).toBe("refused");
+    const both = `${silk} He puts on a hat.`;
+    expect(after([both], [["emerald silk", silk], ["hat", "He puts on a hat."]], [])).toBe("hat, black waistcoat, shirt (unclear)");
+    expect(after([both], [["emerald silk", silk], ["hat", "He puts on a hat."]], [], "emerald silk robe, shirt")).toBe("hat, emerald silk robe, shirt");
+    expect(after([detail], [["silver filigree of his mask", detail]], [], "silver mask, shirt")).toBe("unchanged");
+    expect(after([basket], [["heavy wool of the cardigan", basket]], [])).toBe("refused");
+  });
+  it("tells an emerald gown from the black dress, and its skirts from a skirt", () => {
+    const gown = "Tom slips into a gown of emerald silk.", skirts = "Tom turns, his emerald skirts swishing.";
+    expect(after([gown, skirts], [["gown of emerald silk", gown], ["emerald skirts", skirts]], [], "black dress, shoes")).toBe("gown of emerald silk, shoes");
+    expect(after(["Tom adjusts his crimson coat."], [["crimson coat", "his crimson coat"]], [], "red coat, shirt")).toBe("unchanged");
+  });
+  it("knows a duster coat as the duster, and suit trousers as the suit", () => {
+    const duster = "Tom pulls the oversized duster tighter.", suit = "Tom shifts, his suit trousers swishing.", hands = "Tom clasps his white-gloved hands.";
+    expect(after([duster], [["oversized duster", duster]], [], "duster coat, shirt")).toBe("unchanged");
+    expect(after([suit], [["suit trousers", suit]], [], "grey suit, tie")).toBe("unchanged");
+    expect(after([hands], [["white-gloved hands", hands]], [], "uniform, white gloves")).toBe("refused");
+  });
+  it("does not take a midnight-blue gown for the cream dress that comes off", () => {
+    const line = "Tom is no longer the man in the cream dress, now draped in a midnight-blue gown.";
+    expect(after([line], [["midnight-blue gown", "now draped in a midnight-blue gown"]], [["cream dress", "no longer the man in the cream dress"]], "cream dress, hat")).toBe("midnight-blue gown, hat");
+  });
+  it("does not believe that a robe over the shirt is a complete change", () => {
+    const whole = (line: string, item: string, off: string[], current: string) => { const result = decideClothing({ change: { wears: [{ item, quote: line, paragraphId: "p1" }], tookOff: off.map((garment) => ({ item: garment, quote: line, paragraphId: "p1" })), whole: true },
+      paragraphs: new Map([["p1", line]]), current, subject: cast[2]!, others: cast.filter((person) => person !== cast[2]), pointOfViewCharacterId: "Kai" }); return result.kind === "changed" ? `${result.value}${result.unclear ? " (unclear)" : ""}` : result.kind; };
+    const worn = "yellow raincoat, black waistcoat, shirt";
+    expect(whole("Tom takes off his raincoat and slips into the velvet robe.", "velvet robe", ["raincoat"], worn)).toBe("velvet robe, black waistcoat, shirt");
+    // Nothing says what came off, so nobody should rely on it.
+    expect(whole("Tom puts on a velvet robe.", "velvet robe", [], "black waistcoat, shirt")).toBe("velvet robe, black waistcoat, shirt (unclear)");
+    expect(whole("Tom strips and slips into the velvet robe.", "velvet robe", [], worn)).toBe("velvet robe");
+    expect(whole("Tom changes into a velvet robe.", "velvet robe", [], worn)).toBe("velvet robe");
+    expect(whole("Tom comes back in a grey suit.", "grey suit", [], worn)).toBe("grey suit");
+    expect(whole("Tom, now fully dressed in the red velvet robe, laughs.", "red velvet robe", [], "red velvet robe, black waistcoat, shirt")).toBe("unchanged");
+    expect(whole("Tom is dressed only in the red velvet robe.", "red velvet robe", [], "red velvet robe, shirt")).toBe("red velvet robe");
+  });
   const home = ["Tom steps inside, his yellow raincoat dripping.", "He peels off the wet coat and hangs it by the door."];
   it("counts what the turn says last about a garment that comes on and off", () => {
     expect(after(home, [["yellow raincoat", "his yellow raincoat dripping"]], [["wet coat", "He peels off the wet coat"]])).toBe("unchanged");
@@ -185,6 +300,44 @@ describe("the outfit after a turn", () => {
     expect(after(["Tom comes back in a red costume that flows over the floor."], [["red costume", "Tom comes back in a red costume that flows over the floor."]], [], old)).toBe("red costume, grey scarf");
     expect(after(["Tom ties the robe."], [["robe", "Tom ties the robe."]], [], "pyjamas, socks")).toBe("robe, pyjamas, socks");
     expect(after(["Tom trades his wet cloak for a red jacket."], [["red jacket", "Tom trades his wet cloak for a red jacket."]], [], "grey cloak, shirt")).toBe("red jacket, shirt");
+  });
+  describe("a garment that comes off and is not in the answer", () => {
+    const worn = "straw hat, yellow raincoat, brown leather boots, shirt", none: [string, string][] = [];
+    it.each([
+      ["Tom lifts the hat from his head and nestles it back into its box.", "yellow raincoat, brown leather boots, shirt"],
+      ["Tom sets his hat back in the old wooden box.", "yellow raincoat, brown leather boots, shirt"],
+      ["Tom kicks off his boots at the door.", "straw hat, yellow raincoat, shirt"],
+      ["Tom shrugs out of the coat and hangs it on a hook.", "straw hat, brown leather boots, shirt"],
+      ["Tom unbuttons his raincoat and drapes it over the back of a chair.", "straw hat, brown leather boots, shirt"],
+      ["Mara laughs. Tom removes his hat, bowing to her.", "yellow raincoat, brown leather boots, shirt"],
+      ["Tom bows, and his hat falls to the floor.", "yellow raincoat, brown leather boots, shirt"],
+      ["You ease the wet coat off Tom's shoulders.", "straw hat, brown leather boots, shirt"],
+      ["Tom sheds the raincoat. He pulls off his boots with a groan.", "straw hat, shirt"],
+      ["Tom plops his hat onto Mara's head.", "yellow raincoat, brown leather boots, shirt"]
+    ])("comes off: %s", (line, outfit) => { expect(after([line], none, none, worn)).toBe(outfit); });
+    it.each([
+      "Tom takes off his hat, wipes his brow and puts it back on.", "Tom leaves the coat open.", "Tom pulls the hat low over his eyes.", "Tom tugs his left boot straight.", "Tom takes off one of his boots.",
+      "Tom takes a coat off the rack.", "Tom removes the hat from the box.", "Tom will take off his boots at home.", "\"Take off your hat,\" says Mara to Tom.", "Mara takes off her hat and hands Tom a cup.", "Tom removes the coat buttons.",
+      "If the rain stops, Tom takes off his coat.", "Tom remembers how he took off his boots in the desert.", "Tom tucks his shirt into his belt.", "Tom hangs the spare coat on a hook.", "Tom takes off the blue hat.", "Tom does not take off his boots.",
+      "Mara puts on a red coat. Tom hangs the coat on a hook.", "Tom lifts the hat, sees the box and sets it on the table.", "Anders sits with Tom. He takes off his hat.", "Has Tom taken off his boots?", "Tom slips the letter into his coat.",
+      "Tom shrugs out of it, feels the cold against his shirt, and drapes it over Mara's shoulders.", "Tom folds the blanket with his hat and puts it on the shelf."
+    ])("stays on: %s", (line) => { expect(["refused", "unchanged"]).toContain(after(line.split(/(?<=\.) (?=Tom hangs the coat)/u), none, none, worn)); });
+    it("reads what comes on and off within one turn", () => {
+      const on = "Mara plops the red cap onto Tom's head.", box = "In the end Tom pulls the cap off his head and drops it into the box.";
+      expect(after([on, box], [["red cap", on]], none)).toBe("unchanged");
+      expect(after([box, on], [["red cap", on]], none, "red cap, shirt")).toBe("unchanged");
+      expect(after(["Tom puts on a red scarf.", "He takes off his boots."], [["red scarf", "Tom puts on a red scarf."]], none, worn)).toBe("red scarf, straw hat, yellow raincoat, shirt");
+    });
+    it("does not choose between two garments of one name", () => { expect(after(["Tom takes off his hat."], none, none, "straw hat, felt hat, shirt")).toBe("refused"); });
+    it("replaces a removal that the answer quotes wrongly", () => {
+      const line = "Tom takes off his hat.";
+      expect(decideClothing({ change: { wears: [], tookOff: [{ item: "hat", quote: "Tom doffs the hat.", paragraphId: "p1" }], whole: false }, paragraphs: new Map([["p1", line]]), current: "straw hat, shirt", subject: cast[2]!, others: cast.filter((person) => person !== cast[2]), pointOfViewCharacterId: "Kai" }))
+        .toMatchObject({ kind: "changed", value: "shirt", unclear: false, quote: line });
+    });
+  });
+  it("does not record a part of a garment, and does not guess the garment", () => {
+    const line = "Mara plops the yellowed brim onto Tom's head.";
+    expect(after([line], [["yellowed brim", line]], [], "shirt")).toBe("refused");
   });
   it("trusts the answer where the story only says he or she", () => {
     expect(after(["Tom nods to Anders.", "He shrugs into a green parka."], [["green parka", "He shrugs into a green parka."]], [])).toBe("green parka, black waistcoat, shirt");

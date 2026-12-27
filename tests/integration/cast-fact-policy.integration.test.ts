@@ -185,7 +185,7 @@ integration("discovery under the sentence fact rules", () => {
   });
 
   it("does not call an outfit current after a change that nobody could follow, until a person writes it", async () => {
-    const f = await story("Tom puts on a red jacket.", "Tom takes off his gloves.", "Tom sits down.", "Tom looks up.");
+    const f = await story("Tom changes into a red jacket.", "Tom takes off his gloves.", "Tom sits down.", "Tom looks up.");
     await f.run(1, { Tom: [] }, { clothes: { Tom: { wears: ["red jacket"], whole: true } } });
     await f.run(2, { Tom: [] }, { clothes: { Tom: { tookOff: ["gloves"] } } });
     await f.run(3, { Tom: [] });

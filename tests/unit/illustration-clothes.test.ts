@@ -33,6 +33,13 @@ describe("clothes in a picture", () => {
     expect(outfits([marian(), jon()], { earlier }, { C1: "now a green gown", C2: "still wearing a black waistcoat" })).toEqual({ C1: own, C2: other });
   });
 
+  it("does not dress anybody in what they hold, or in an arm", () => {
+    const passage = "Jon slips off the red robe and folds it neatly over his arm. You nod, tucking the hat under your arm.";
+    for (const wears of ["black waistcoat, red robe over his arm", "black waistcoat and a red robe over his arm", "black waistcoat with a red robe draped over one arm"]) {
+      expect(outfits([marian("wears now: a green gown"), jon("wears now: a black waistcoat")], { passage }, { C1: "a green gown", C2: wears }), wears).toEqual({ C1: "a green gown", C2: expect.stringMatching(/^(?:a )?black waistcoat$/u) });
+    }
+  });
+
   it("keeps the old clothes when the answer does not know the new ones", () => {
     expect(outfits([marian()], { earlier: "You change into a green gown." }, { C1: "a long grey cloak" })).toEqual({ C1: "a long grey cloak" });
     expect(outfits([marian(), jon()], { earlier: "You change into a green gown. Jon buttons his blue jacket." }, { C1: "a blue jacket" })).toEqual({ C1: "a long grey cloak" });

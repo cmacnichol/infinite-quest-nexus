@@ -77,9 +77,9 @@ describe("changes of clothes", () => {
   });
   it("outfit_v3 builds the outfit that the story leaves a person in", () => {
     expect(after.filter((item) => item.label === "true" && !isHeldBack(item) && !item.right)).toEqual([]);
-    // Measured, not a goal. Of the two that it misses, one records nothing and one marks its outfit as incomplete.
+    // Measured, not a goal.
     const held = after.filter(isHeldBack);
-    expect(count(held, "true")).toEqual({ right: 9, of: 11 });
+    expect(count(held, "true")).toEqual({ right: 11, of: 11 });
     expect(held.filter((item) => item.label === "true" && !item.right).every((item) => item.outfit === null || item.unclear)).toBe(true);
   });
   it("outfit_v3 judges every other fact as sentence_v2 does, and knows more people by the words around a short quote", () => {
