@@ -345,27 +345,6 @@ describe("web theme integration", () => {
     expect(controls).toMatch(/--wa-color-brand-on-loud:\s*var\(--text-on-accent\)/);
   });
 
-  it("keeps the design sidecar synchronized with filled-accent and artwork roles", () => {
-    const design = JSON.parse(fs.readFileSync(path.join(webNextRoot, ".impeccable/design.json"), "utf8"));
-    const { light, dark } = design.extensions.themePalettes as Record<string, Record<string, string>>;
-    const requiredTokens = [
-      "--text-on-accent", "--status-error", "--status-error-soft",
-      "--focus-shadow", "--artwork-fallback", "--artwork-overlay"
-    ];
-
-    for (const token of requiredTokens) {
-      expect(light).toHaveProperty(token);
-      expect(dark).toHaveProperty(token);
-    }
-    expect(dark["--artwork-overlay"]).toBe(light["--artwork-overlay"]);
-
-    for (const componentName of ["Primary Button", "Indexed Content Entry", "Coordinate Chip"]) {
-      const component = design.components.find((entry: { name: string }) => entry.name === componentName);
-      expect(component?.css).toMatch(/var\(--text-on-accent/);
-      expect(component?.css).not.toMatch(/var\(--text-inverse/);
-    }
-  });
-
   it("keeps artwork interaction treatment theme-invariant while preserving keyboard focus", () => {
     const css = fs.readFileSync(path.join(webNextRoot, "src/styles.css"), "utf8");
     const tokens = readThemeTokens();

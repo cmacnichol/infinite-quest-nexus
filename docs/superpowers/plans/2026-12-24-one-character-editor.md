@@ -93,7 +93,7 @@ Each step is one pull request and leaves the app usable.
 - The new-world pages, **From a concept**, **Suggest a cast** and the entity conversion open the same page.
 - Remove `character-workspace-page.ts`, `character-workspace-session.ts`, `character-workspace-model.ts`, `character-workspace-sanitizer.ts`, `world-editor-character-workspace.ts`, `authoring-character-parent.ts` and `character-proposal-list.ts`, about 2,400 lines.
 - `/app/characters/…` and `?authoringCharacter=…` lead to the character in its world, so that old links and proposals still work.
-- Update the guide, the player guide and `apps/web-next/DESIGN.md`.
+- Update the guide and the player guide.
 
 ## Faults that this plan removes
 

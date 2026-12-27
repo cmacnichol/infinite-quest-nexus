@@ -1,8 +1,6 @@
 # Web Awesome maintenance
 
-Web Awesome supplies the controls of the `/app/` interface. There is no build flag and no second renderer. It does not apply to `/nexus/` or the legacy `/story/:campaignId`, which take bug fixes only until `/app/` replaces them. Do not describe a build, browser, PostgreSQL, provider, visual, or release gate as passed unless its actual evidence is recorded in [the acceptance record](web-awesome-quiet-leaf-acceptance.md).
-
-The Story layout follows the Nexus reader: one sticky turn bar, the player action on one line, then the prose, with pictures beside their passages. It replaced the earlier Quiet Leaf layout, so layout findings in the acceptance record describe the old one.
+Web Awesome supplies the controls of the `/app/` interface. There is no build flag and no second renderer. It does not apply to `/nexus/` or the legacy `/story/:campaignId`, which take bug fixes only until `/app/` replaces them. This page is about the controls and the code around them. It sets no design direction; see [User interface documents](index.md).
 
 ## Change map
 
@@ -23,7 +21,7 @@ The module foundation consists of the pinned loader and same-origin icon adapter
 
 ## Working rules
 
-Application semantic tokens are the design authority. Change `tokens.css` first; map any necessary Core token in the single `web-awesome-theme.css` adapter. Use only documented public CSS parts (for example, the existing `wa-button::part(button)` and form-control parts). Do not target a Core shadow tree, copy vendor CSS into a page, or add duplicate per-page overrides for a component state.
+Colors, type and spacing come from the application's own tokens. Change `tokens.css` first; map any necessary Core token in the single `web-awesome-theme.css` adapter. Use only documented public CSS parts (for example, the existing `wa-button::part(button)` and form-control parts). Do not target a Core shadow tree, copy vendor CSS into a page, or add duplicate per-page overrides for a component state.
 
 Import an individual Core component in `apps/web-next/src/ui/web-awesome.ts` only when an owned feature uses it. Retain typed event/callback interfaces at the owning module boundary rather than passing untyped DOM detail through Story or preference code. A mount function owns every listener, subscription, and child surface it creates, and its `dispose()` must remove or unsubscribe them. In particular, callers of `mountDialog()` append the element, populate its supplied body/footer, and dispose it when their view unmounts; the wrapper owns native dialog behavior and connected-opener restoration.
 
@@ -48,11 +46,11 @@ try {
 }
 ```
 
-The Quiet Leaf and Web Awesome browser suites were removed on 2026-12-06 because no CI job ran them. The linkedom unit tests (`tests/unit/web-next-story-*.test.ts` and `tests/unit/web-next-composer.test.ts`) cover the reader and the composer. In a browser, `tests/e2e/web-next-reader.e2e.test.ts` covers the reader and `tests/e2e/web-next-controls.e2e.test.ts` the standard controls. The other removed files are in Git history at `1c17a47a`.
+The earlier browser suites for Web Awesome were removed on 2026-12-06 because no CI job ran them. The linkedom unit tests (`tests/unit/web-next-story-*.test.ts` and `tests/unit/web-next-composer.test.ts`) cover the reader and the composer. In a browser, `tests/e2e/web-next-reader.e2e.test.ts` covers the reader and `tests/e2e/web-next-controls.e2e.test.ts` the standard controls. The other removed files are in Git history at `1c17a47a`.
 
 For interactive catalogue inspection, build the Core app and the fixture, run `pnpm exec tsx scripts/serve-ui-test-build.ts` in a dedicated terminal, and open [the catalogue](http://127.0.0.1:43175/ui-test/?catalogue=1). Add `&panel=automatic`, `comfortable`, `wide`, or `full` to inspect one panel. Do not rebuild bundles while the helper is running.
 
-The catalogue uses fictional test-only content. It is not a live campaign, and it does not prove durable generation or provider parity. Record exact commands, candidate SHA, browser versions, and results in the acceptance record; these commands collect evidence, not release approval. The [Story smoke checklist](../workflows/story-interface-smoke-test.md) remains required before a release.
+The catalogue uses fictional test-only content. It is not a live campaign, and it does not prove durable generation or provider parity. Record exact commands, commit, browser versions and results in the pull request, and do not call a check passed without them. The [Story smoke checklist](../workflows/story-interface-smoke-test.md) remains required before a release.
 
 ## Docker and release boundary
 
