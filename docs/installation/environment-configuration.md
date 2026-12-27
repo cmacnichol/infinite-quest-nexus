@@ -9,6 +9,7 @@ In environment mode, the process reads the effective settings listed below. Afte
 | `SETTINGS_MANAGEMENT_ENABLED` | Permanent deployment gate | Explicitly enables browser unlock on an API with a policy and a separate key |
 | `SETTINGS_MANAGEMENT_KEY_FILE` | Bootstrap secret path | Separate management key accessible only to intended API/combined processes |
 | `INSTANCE_SETTINGS_SWARM_CONFIG`, `INSTANCE_SETTINGS_SWARM_SECRET` | Deployment references | External versioned names used only by the optional Swarm override |
+| `DATABASE_URL_SWARM_SECRET`, `CREDENTIAL_ENCRYPTION_KEY_SWARM_SECRET` | Deployment references | Names of the two required [Swarm secrets](../operations/swarm/secrets-and-configs.md). Default: `infinitequest_database_url` and `infinitequest_credential_encryption_key` |
 
 The application supports the following runtime settings, but a deployment manifest must explicitly pass them into the container.
 
@@ -33,12 +34,15 @@ The application supports the following runtime settings, but a deployment manife
 | `CREDENTIAL_ENCRYPTION_KEY` / `_FILE` | Empty | Provider-key encryption secret |
 | `CORS_ALLOWED_ORIGINS` | Empty | Comma-separated exact browser origins; empty permits changes only from `localhost` addresses. Needed for [other devices](./network-access.md#open-nexus-to-other-devices) |
 | `PROVIDER_NETWORK_ALLOWLIST` | Loopback only | Comma-separated provider hostnames, IP addresses, or CIDRs in addition to loopback defaults |
+| `TRUST_PROXY_HOPS` | `0` | Number of trusted proxies in front of the API. `1` behind one HTTPS proxy, which Operator Unlock needs. The Swarm stack passes it; for Compose, add it in an override |
 | `CSP_IMAGE_ALLOWED_ORIGINS` | Empty | Comma-separated exact origins allowed for remote image sources |
 | `API_DEFAULT_BODY_LIMIT_BYTES` | `1048576` | Default request-body limit in bytes |
 | `API_IMPORT_BODY_LIMIT_BYTES` | `2147483648` | Import request and multipart field/file limit in bytes (2 GiB) |
 | `API_ASSET_BODY_LIMIT_BYTES` | `33554432` | Asset request-body limit in bytes |
 
 Direct secret environment values take precedence over `_FILE` values.
+
+The Swarm stack has other defaults than Compose for some values, and does not pass all of them. See [what changes from Compose to a Swarm](../operations/swarm/from-compose.md#what-changes).
 
 ## World sharing
 

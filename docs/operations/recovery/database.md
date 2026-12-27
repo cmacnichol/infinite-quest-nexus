@@ -8,7 +8,7 @@ If PostgreSQL becomes unavailable, API readiness fails and workers cannot claim 
 4. Verify migration inventory and pgvector.
 5. Verify initial-user UUID and ownership constraints.
 6. Verify accepted turns, campaign state, and asset references.
-7. Restore the original credential-encryption key and test safe provider decryption.
+7. Restore the original credential-encryption key and [compare its check value](../backup-restore.md#check-a-restore). Nexus starts with a wrong key too.
 8. Rebuild derived Chronicle indexes as needed.
 9. Re-enable API and workers and inspect expired job leases.
 
