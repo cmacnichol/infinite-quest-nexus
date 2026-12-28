@@ -2,7 +2,7 @@
 
 What people who use or run Infinite Quest Nexus notice. Read the [upgrade notes](docs/operations/upgrades.md) before you update an installation.
 
-## 1.0.0-rc.1 (not released yet)
+## 1.0.0-rc.1 (28 December 2026)
 
 The first release candidate. It covers everything since 0.1.0, the version of July 2026, which was never released as such.
 
