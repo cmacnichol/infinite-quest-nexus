@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error The check programs are plain ESM without declarations.
+import { createInstallation } from "../../scripts/installation/installation.mjs";
 
 function topLevelBlock(source: string, key: string): string | undefined {
   const match = new RegExp(`^${key}:\\n((?:[ \\t]+.*\\n?|\\n)*)`, "m").exec(source);
@@ -56,6 +58,48 @@ describe("Compose published address", () => {
     expect(publishedPorts(overlay)).toEqual(['- "127.0.0.1:8080:8080"']);
     expect(overlay).toContain("COMPOSE_APP_BIND_ADDRESS: 127.0.0.1\n");
     expect(publishedPorts(composeWith("compose.override.example.yaml"))).toEqual(['- "127.0.0.1:5432:5432"']);
+  });
+});
+
+// The check programs choose their own range, because Docker's choice can hide a LAN server. See scripts/installation.
+describe("Check installation network range", () => {
+  const taken = "failed to create network: Error response from daemon: invalid pool request: Pool overlaps with other one on this address space";
+
+  /** An installation whose `up` answers with these errors, in order, and then succeeds. Other commands succeed. */
+  async function starting(...errors: string[]) {
+    const ranges: string[] = [];
+    const run = async (_command: string, args: string[], { env }: { env: Record<string, string> }) => {
+      ranges.push(env.INSTALLATION_SUBNET!);
+      const error = args.includes("up") ? errors[ranges.length - 1] : undefined;
+      return { code: error ? 1 : 0, output: "", errors: error ?? "" };
+    };
+    const installation = await createInstallation({ project: "nexus-unit-test", image: "unused", run });
+    const failure: string | null = await installation.compose(["up"]).then(() => null, (error: Error) => error.message);
+    const commands = ranges.length;
+    await installation.remove();
+    for (const range of ranges) expect(range).toMatch(/^10\.213\.\d{1,3}\.0\/28$/u);
+    return { failure, ranges: ranges.slice(0, commands), later: ranges[commands] };
+  }
+
+  it("tries another range when the chosen one is taken, and keeps the one that works", async () => {
+    const { failure, ranges, later } = await starting(taken);
+    expect(failure).toBeNull();
+    expect(ranges).toHaveLength(2);
+    expect(ranges[1]).not.toBe(ranges[0]);
+    expect(later).toBe(ranges[1]);
+  });
+
+  it("gives up after ten different ranges and reports what Docker said", async () => {
+    const { failure, ranges } = await starting(...Array<string>(20).fill(taken));
+    expect(failure).toContain("Pool overlaps");
+    expect(ranges).toHaveLength(10);
+    expect(new Set(ranges).size).toBe(10);
+  });
+
+  it("reports another Docker error at once", async () => {
+    const { failure, ranges } = await starting("No such image: unused");
+    expect(failure).toBe("docker compose up failed: No such image: unused");
+    expect(ranges).toHaveLength(1);
   });
 });
 
