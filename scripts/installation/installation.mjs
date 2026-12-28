@@ -52,7 +52,28 @@ async function freePort() {
   return port;
 }
 
-export async function createInstallation({ project, image, credentialKey = randomBytes(32).toString("hex"), role = "all", isolated = false, savedSettings = false }) {
+/** A range for one installation. It is always set explicitly: a range that Docker chooses can hide a LAN server from containers. */
+const randomSubnet = () => `10.213.${randomInt(1, 255)}.0/28`;
+const SUBNET_ATTEMPTS = 10;
+
+/**
+ * Runs a Compose command, and again with another range while Docker says that the chosen one is in use. Docker then created no
+ * network, so the range can still change. The range that works stays in env for the later commands of the installation.
+ */
+async function runWithFreeSubnet(run, args, options) {
+  const tried = new Set([options.env.INSTALLATION_SUBNET]);
+  let result = await run("docker", args, options);
+  while (result.code !== 0 && result.errors.includes("Pool overlaps") && tried.size < SUBNET_ATTEMPTS) {
+    let subnet = randomSubnet();
+    while (tried.has(subnet)) subnet = randomSubnet();
+    tried.add(subnet);
+    options.env.INSTALLATION_SUBNET = subnet;
+    result = await run("docker", args, options);
+  }
+  return result;
+}
+
+export async function createInstallation({ project, image, credentialKey = randomBytes(32).toString("hex"), role = "all", isolated = false, savedSettings = false, run = runProcess }) {
   const folder = await mkdtemp(join(tmpdir(), "nexus-installation-"));
   const emptyEnvFile = join(folder, "empty.env");
   await writeFile(emptyEnvFile, "");
@@ -70,14 +91,14 @@ export async function createInstallation({ project, image, credentialKey = rando
     INSTALLATION_IMAGE: image,
     INSTALLATION_ROLE: role,
     INSTALLATION_ISOLATED: String(isolated),
-    INSTALLATION_SUBNET: `10.213.${randomInt(1, 255)}.0/28`
+    INSTALLATION_SUBNET: randomSubnet()
   };
   const secrets = [password, credentialKey];
   const redact = (text) => secrets.reduce((result, secret) => secret ? result.replaceAll(secret, "[hidden]") : result, text);
   const composeArguments = ["compose", "-p", project, "--project-directory", REPOSITORY, "--env-file", emptyEnvFile, ...COMPOSE_FILES.flatMap((file) => ["-f", file])];
 
   async function tryCompose(args, options = {}) {
-    const result = await runProcess("docker", [...composeArguments, ...args], { ...options, env });
+    const result = await runWithFreeSubnet(run, [...composeArguments, ...args], { ...options, env });
     return { ...result, output: redact(result.output), errors: redact(result.errors) };
   }
   async function compose(args, options) {
