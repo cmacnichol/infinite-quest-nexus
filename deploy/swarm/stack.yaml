@@ -2,7 +2,7 @@ version: "3.9"
 
 services:
   infinitequest-api:
-    image: ${NEXUS_IMAGE:-ghcr.io/cmacnichol/infinite-quest-nexus:latest}
+    image: ${NEXUS_IMAGE:-ghcr.io/cmacnichol/infinite-quest-nexus:1.0.0-rc.1}
     command: ["node", "dist/services/runtime/src/main.js", "api"]
     environment:
       # Opt-in config/key mounts: see instance-settings.override.yaml.
@@ -92,7 +92,7 @@ services:
           - spread: node.id
 
   infinitequest-worker:
-    image: ${NEXUS_IMAGE:-ghcr.io/cmacnichol/infinite-quest-nexus:latest}
+    image: ${NEXUS_IMAGE:-ghcr.io/cmacnichol/infinite-quest-nexus:1.0.0-rc.1}
     command: ["node", "dist/services/runtime/src/main.js", "worker"]
     environment:
       APP_ROLE: worker

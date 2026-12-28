@@ -53,12 +53,13 @@ The first release candidate. It covers everything since 0.1.0, the version of Ju
 - Installation Settings in the application, with a restart from the same page.
 - System Archive, a documented recovery set and an automated Restore Drill. Restored pictures load again.
 - A guide to move from Compose to a Swarm.
+- Compose and Swarm examples that run the published image, without a copy of the repository.
 - The published image is started and checked before it is published.
 
 ### Licence and security
 
 - Nexus is free software under the GNU Affero General Public License 3.0 (`AGPL-3.0-only`).
-- Packages with known high or critical vulnerabilities were updated, and CI rejects new ones.
+- Packages with known vulnerabilities were updated, and CI rejects new high or critical ones.
 
 ### Known limits
 
