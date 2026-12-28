@@ -33,4 +33,16 @@ A text profile says how much context Nexus may use. The server says how much a m
 - An LM Studio server is asked for its list more often: at most once a minute for each profile and process while it is used.
 - Without a named server, an LM Studio behind a compatible profile still reports no sizes. The editor says how to change that.
 - Nothing stops an oversized story request yet. Work outside turns and prepared story routes use the lower size. Plain JSON turns without native text execution use only the limits of the profile and of the request. [#449](https://github.com/cmacnichol/infinite-quest-nexus/issues/449) is about that.
-- We tested this with made-up servers that answer as LM Studio's documentation describes, and not with a running LM Studio.
+- The automated tests use made-up servers that answer as LM Studio's documentation describes. On 28 December 2026 we also checked it with a running LM Studio 0.4.32, see below.
+
+## Check with a running LM Studio
+
+An OpenAI-compatible profile that names LM Studio, without an API key:
+
+- A model loaded with less than it supports showed both sizes. The warning appeared in the editor and on the Story text card, and the offered values were stored only on save.
+- Two loaded instances of one model, with 4,096 and 8,192 tokens, each had its own row and size. The name of the model stated the maximum only.
+- A model that was not loaded stated the maximum only.
+- A size changed by loading the model again appeared after the one-minute cache.
+- Without a named server, Nexus asked only for the compatible list and claimed no size.
+
+Not checked with a running server: an LM Studio that requires an API key, and what a story turn uses ([#449](https://github.com/cmacnichol/infinite-quest-nexus/issues/449)).
