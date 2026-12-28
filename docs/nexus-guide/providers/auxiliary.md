@@ -18,7 +18,7 @@ Your story model still writes the story, and the notes that later turns are base
 ## Create the profile
 
 1. Open **Settings → Providers** and select **New provider profile**.
-2. Choose a provider type. Every type that can write text works: LM Studio native, OpenRouter, Anthropic, OpenAI, Manifest, or OpenAI-compatible.
+2. Choose a provider type. Every type that can write text works: LM Studio native, OpenRouter, Anthropic (experimental, not implemented yet), OpenAI, Manifest, or OpenAI-compatible.
 3. Select the **Auxiliary model** role.
 4. Fill in the rest as for a [story text provider](./text.md). The settings and their defaults are the same.
 5. Select **Save provider**.

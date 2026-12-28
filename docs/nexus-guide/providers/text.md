@@ -2,7 +2,7 @@
 
 1. Open **Settings → Providers** and select **New provider profile**.
 2. Enter a **Profile name**.
-3. Under **Provider**, choose LM Studio native, OpenRouter, Anthropic, OpenAI, Manifest, or OpenAI-compatible.
+3. Under **Provider**, choose LM Studio native, OpenRouter, Anthropic (experimental, not implemented yet), OpenAI, Manifest, or OpenAI-compatible.
 4. Keep the **Story text** role.
 5. Enter the **Base URL** and role-specific API key where required.
 6. Select **Refresh models** and choose the **Default model**.
@@ -40,9 +40,13 @@ Choose **Manifest** and **Story text**. Check the **Base URL** before entering a
 
 ## Anthropic
 
+::: warning Experimental, not implemented yet
+Do not rely on Anthropic profiles. Nexus has code for Anthropic, but no request has been tried with a real Anthropic account. What this page says about Anthropic is how it is meant to work.
+:::
+
 An **Anthropic** profile sends requests to Anthropic's own Messages API.
 
-- **Base URL.** The editor fills in `https://api.anthropic.com`. Change it only to send requests through a gateway that accepts the same API. Only Anthropic's own host is tested.
+- **Base URL.** The editor fills in `https://api.anthropic.com`. Change it only to send requests through a gateway that accepts the same API. No host has been tried, including Anthropic's own.
 - **API key.** Enter an Anthropic API key. Nexus stores it encrypted and sends it only to the profile's Base URL.
 - **Models.** Model discovery reads Anthropic's model list, with each model's context window. The list has no prices; enter them under **Model prices** to see turn cost (see below).
 - **No sampling settings.** Anthropic's current API version rejects temperature and the other sampling parameters, so the profile does not offer them and Nexus sends none.
