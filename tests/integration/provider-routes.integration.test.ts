@@ -147,6 +147,26 @@ integration("provider route configuration redaction", () => {
     expect(response.json()).not.toHaveProperty("apiKey");
   });
 
+  it("names the problem when a new or renamed profile takes a used name", async () => {
+    const used = `${baseProviderInput.name} used ${crypto.randomUUID()}`;
+    const other = `${baseProviderInput.name} other ${crypto.randomUUID()}`;
+    const create = (name: string) => app.inject({ method: "POST", url: "/api/v1/providers", payload: { ...baseProviderInput, name } });
+    expect((await create(used)).statusCode).toBe(201);
+    const second = await create(other);
+    const rename = (name: string) => app.inject({ method: "PATCH", url: `/api/v1/providers/${second.json().id}`, payload: { name } });
+
+    for (const refused of [await create(used), await rename(used)]) {
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({
+        message: expect.stringContaining("Another provider profile already uses this name."),
+        details: { code: "provider_name_taken" }
+      });
+      expect(refused.body).not.toContain("provider_profiles_owner_user_id_name_key");
+    }
+    // Saving a profile under its own name is no conflict.
+    expect((await rename(other)).statusCode).toBe(200);
+  });
+
   it("lists a valid unconfigured text profile without invalid capability metadata", async () => {
     const name = `${baseProviderInput.name} EMPTY MODEL ${crypto.randomUUID()}`;
     const created = await app.inject({ method: "POST", url: "/api/v1/providers", payload: {

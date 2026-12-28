@@ -4,7 +4,7 @@ import { nativePresetSupport } from "@infinite-quest/client-web";
 import { providerBaseUrlSchema, providerRejectionMessage } from "@infinite-quest/client-core";
 import { DEFAULT_IMAGE_SIZE, acceptsResponseContractsV1, contextBudgetMismatch, imageSizeConfiguration, imageSizeProblem, isTextExecutionRole, isTextProviderRole, providerImageDefaults, providerListingMessage } from "@infinite-quest/contracts";
 import { confirmAction } from "../ui/confirm-dialog.js";
-import { CONTROL_SELECTOR, createButton, createField, holdControls, setFieldError, setSelectOptions } from "../ui/controls.js";
+import { CONTROL_SELECTOR, createButton, createField, focusWhenReady, holdControls, setFieldError, setSelectOptions } from "../ui/controls.js";
 import { createImageSizeField } from "../ui/image-size-field.js";
 import "../ui/dialog.css";
 import "./provider-editor.css";
@@ -1470,9 +1470,12 @@ export function mountProviderEditor(root, ports) {
           configuration: providerConfigurationFromForm(existingConfig)
       }, signal);
     } catch (error) {
-      providerMessage(safeWorkflowFailure("Provider profile could not be saved.", error), "error");
+      const nameTaken = error?.domainCode === "provider_name_taken";
+      providerMessage(nameTaken ? "Another provider profile already uses this name. Choose a different name."
+        : safeWorkflowFailure("Provider profile could not be saved.", error), "error");
       releaseControls();
       providerSaveBusy = false;
+      if (nameTaken) void focusWhenReady(elements.providerName);
       return;
     }
 
