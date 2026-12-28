@@ -59,7 +59,7 @@ The first release candidate. It covers everything since 0.1.0, the version of Ju
 ### Licence and security
 
 - Nexus is free software under the GNU Affero General Public License 3.0 (`AGPL-3.0-only`).
-- Packages with known high or critical vulnerabilities were updated, and CI rejects new ones.
+- Packages with known vulnerabilities were updated, and CI rejects new high or critical ones.
 
 ### Known limits
 

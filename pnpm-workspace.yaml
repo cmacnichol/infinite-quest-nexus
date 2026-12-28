@@ -16,6 +16,11 @@ overrides:
   "vitepress>vite": ^6.4.6
   # Only tests use linkedom. It takes just the parser from htmlparser2 10, whose range has no fixed version.
   "htmlparser2>domutils": ^4.1.0
+  # archiver 8 allows only readdir-glob 3, which stays on minimatch 10. Version 4 is the same code on minimatch 11.
+  "archiver>readdir-glob": ^4.0.1
+  # Mermaid 11 allows only KaTeX 0.16, which gets no fix, and the VitePress plugin does not accept Mermaid 12.
+  # Only the docs site has Mermaid. It calls only renderToString, which is unchanged.
+  "mermaid>katex": ^0.18.2
 
 onlyBuiltDependencies:
   - esbuild
