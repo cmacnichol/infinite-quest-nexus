@@ -22,7 +22,7 @@ RUN CI=true pnpm prune --prod
 FROM node:26-bookworm-slim AS runtime
 LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.source="https://github.com/cmacnichol/infinite-quest-nexus"
-ARG NEXUS_VERSION=0.1.0
+ARG NEXUS_VERSION=1.0.0-rc.1
 ARG NEXUS_BUILD_COMMIT
 ARG NEXUS_BUILD_DATE
 ARG NEXUS_BUILD_DIRTY
