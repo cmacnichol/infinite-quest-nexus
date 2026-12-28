@@ -423,6 +423,23 @@ test("Nexus shows Required for an older profile without a saved choice, and save
   expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
 });
 
+test("a used profile name is named in the editor, which keeps what was typed", async ({ page }) => {
+  await installProviderApi(page);
+  await page.route("**/api/v1/providers", route => route.request().method() !== "POST" ? route.fallback() : route.fulfill({ status: 409, json: {
+    error: "Error", message: "Another provider profile already uses this name. Choose a different name.", details: { code: "provider_name_taken" }
+  } }));
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`);
+  await page.locator("#newProviderButton").click();
+  const name = page.locator("#providerName input");
+  await name.fill("Text A");
+  await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+  await expect(page.locator("#providerDialog")).toContainText("Another provider profile already uses this name. Choose a different name.");
+  await expect(page.locator("#providerDialog")).toBeVisible();
+  await expect(name).toHaveValue("Text A");
+  await expect(name).toBeFocused();
+});
+
 test("only an explicit model choice switches sampling, limits and verification together", async ({ page }) => {
   const api = await installProviderApi(page);
   const profile = requiredAt(api.providers, 0, "native provider");

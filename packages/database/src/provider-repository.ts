@@ -66,6 +66,13 @@ function httpError(message: string, statusCode: number): Error {
   return Object.assign(new Error(message), { statusCode });
 }
 
+function rejectUsedName(error: unknown): never {
+  const violation = error as { code?: unknown; constraint?: unknown };
+  if (violation.code !== "23505" || violation.constraint !== "provider_profiles_owner_user_id_name_key") throw error;
+  throw Object.assign(httpError("Another provider profile already uses this name. Choose a different name.", 409),
+    { details: { code: "provider_name_taken" } });
+}
+
 export async function findEnabledEmbeddingProfile(
   database: DatabaseClient | DatabasePool,
   ownerUserId: string,
@@ -339,7 +346,7 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
           command.baseUrl, command.defaultModel.trim(), command.textSelection ? JSON.stringify(command.textSelection) : null, command.contextWindowTokens,
           command.maxOutputTokens, command.temperature, command.requestTimeoutMs,
           JSON.stringify(command.configuration), command.enabled, command.isDefault]
-      );
+      ).catch(rejectUsedName);
       return profileView(result.rows[0]!);
     },
 
@@ -432,7 +439,7 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
         [row.id, command.ownerUserId, merged.name, merged.baseUrl, merged.defaultModel.trim(), merged.textSelection ? JSON.stringify(merged.textSelection) : null,
           merged.contextWindowTokens, merged.maxOutputTokens, merged.temperature,
           merged.requestTimeoutMs, JSON.stringify(merged.configuration), merged.enabled, merged.isDefault]
-      );
+      ).catch(rejectUsedName);
       if (row.provider_role === "embedding") {
         await applyEmbeddingProfileChange(client, {
           ownerUserId: command.ownerUserId,
