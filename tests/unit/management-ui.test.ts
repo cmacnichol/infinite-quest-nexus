@@ -28,13 +28,13 @@ describe("provider profile character tracking limit", () => {
   });
 
   it("offers Anthropic and OpenAI as text provider types with their own base URLs", () => {
-    expect(providerHtml).toContain('<wa-option value="anthropic">Anthropic</wa-option>');
+    expect(providerHtml).toContain('<wa-option value="anthropic">Anthropic (experimental, not implemented yet)</wa-option>');
     expect(providerHtml).toContain('<wa-option value="openai">OpenAI</wa-option>');
     expect(providerScript).toContain('anthropic: "https://api.anthropic.com",');
     expect(providerScript).toContain('openai: "https://api.openai.com/v1",');
     expect(providerScript).toContain('const textOnly = anthropic || elements.providerType.value === "openai";');
     expect(providerScript).toContain('if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;');
-    expect(providerScript).toContain('providerType === "anthropic" ? "Anthropic"');
+    expect(providerScript).toContain('providerType === "anthropic" ? "Anthropic (experimental, not implemented yet)"');
     expect(providerScript).toContain('providerType === "openai" ? "OpenAI"');
   });
   it("starts a new LM Studio profile on the loopback address and keeps no private network address", () => {

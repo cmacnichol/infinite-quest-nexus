@@ -390,6 +390,10 @@ The result holds counts, times, the model names and the settings. It holds no ad
 
 ### Anthropic prompt cache
 
+::: warning Experimental, not implemented yet
+Do not rely on Anthropic profiles. Nexus has code for Anthropic, but no request has been tried with a real Anthropic account. What this page says about Anthropic is how it is meant to work.
+:::
+
 A story request to an Anthropic profile marks the end of the world's rules and canon for Anthropic to cache, so the next turn of the campaign reads that part from the cache. **Prompt cache lifetime** in the profile's advanced settings is one hour by default, or five minutes. A one-hour cache costs more to write than a five-minute one and survives a longer pause between turns. Jobs queued by an earlier build send no marker. Usage records the tokens read from and written to the cache.
 
 ### Smoke test for OpenRouter
@@ -422,6 +426,10 @@ Open **Settings → Providers** and edit the story text profile. **Model Configu
 If admission is disabled or verification is missing, Nexus rejects a new turn that requires a schema before it queues a job. It never switches to Legacy JSON automatically. Jobs already queued keep their original policy. These instructions apply to the native **OpenAI** and **Anthropic** provider types. **OpenAI-compatible** also supports version 1 contracts.
 
 ### Verified structured output for Anthropic
+
+::: warning Experimental, not implemented yet
+Do not rely on Anthropic profiles. Nexus has code for Anthropic, but no request has been tried with a real Anthropic account. What this page says about Anthropic is how it is meant to work.
+:::
 
 Use a text profile of type **Anthropic** and select a concrete model. Follow the [structured output setup](#choosing-structured-output-for-openai-and-anthropic) above.
 

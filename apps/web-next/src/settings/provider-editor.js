@@ -277,7 +277,7 @@ export function mountProviderEditor(root, ports) {
   function providerTypeLabel(providerType) {
     return providerType === "sogni" ? "Sogni Creative Workflow (REST)"
       : providerType === "sogni_sdk" ? "Sogni Supernet SDK"
-        : providerType === "anthropic" ? "Anthropic"
+        : providerType === "anthropic" ? "Anthropic (experimental, not implemented yet)"
           : providerType === "openai" ? "OpenAI"
           : providerType;
   }
@@ -1123,7 +1123,8 @@ export function mountProviderEditor(root, ports) {
           ? "Embedding providers index Chronicle memory and do not generate narration. Changing the model also updates campaigns that use it and indexes them again."
           : elements.providerRole.value === "auxiliary" ? AUXILIARY_NOTE
           : "Story text providers generate narration."
-            + (elements.providerType.value === "openai" ? " For pictures from OpenAI, choose OpenAI-compatible with the base URL https://api.openai.com/v1." : "");
+            + (elements.providerType.value === "openai" ? " For pictures from OpenAI, choose OpenAI-compatible with the base URL https://api.openai.com/v1." : "")
+            + (anthropic ? " Anthropic is experimental and not implemented yet: no request has been tried with a real account." : "");
     elements.providerStreaming.disabled = sogni;
     if (sogni) elements.providerStreaming.checked = false;
     elements.providerTrackingConcurrency.hidden = !isTextExecutionRole(elements.providerRole.value);

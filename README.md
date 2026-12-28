@@ -24,7 +24,7 @@ The repository contains a production-shaped pre-authentication deployment for a 
 - A two-container local Compose deployment
 - Separate API and worker roles for Docker Swarm
 
-See the [current capabilities](docs/reference/capabilities.md) for the complete implemented feature set.
+See the [current capabilities](docs/reference/capabilities.md) for the complete implemented feature set. The [changelog](CHANGELOG.md) lists what changes between versions, and the [upgrade notes](docs/operations/upgrades.md) say how to update.
 
 ## Start locally
 
