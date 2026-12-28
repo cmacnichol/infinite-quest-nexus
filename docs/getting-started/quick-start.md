@@ -2,6 +2,10 @@
 
 This guide starts Nexus on your computer, connects it to a model in LM Studio, and ends with the first turn of a story. The steps are written for Docker Desktop. [On Linux with Docker Engine](#on-linux-with-docker-engine) says what differs there.
 
+::: tip Without a copy of the repository
+From `1.0.0-rc.1`, you can [install from the published image](../installation/published-image.md) instead of steps 1 and 2.
+:::
+
 ## What you need
 
 - Docker Desktop with Linux containers and the Compose plugin
