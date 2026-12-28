@@ -1,5 +1,7 @@
 # Install with Docker Compose
 
+These steps build Nexus from a copy of the repository. To run a released version without one, see [Install from the published image](./published-image.md).
+
 ## Configure
 
 ```powershell

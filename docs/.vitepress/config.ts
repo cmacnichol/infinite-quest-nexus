@@ -172,6 +172,7 @@ export default withMermaid({
             { text: "Choose a deployment", link: "/installation/" },
             { text: "Requirements", link: "/installation/requirements" },
             { text: "Docker Compose", link: "/installation/docker-compose" },
+            { text: "Published image", link: "/installation/published-image" },
             { text: "Runtime configuration", link: "/installation/environment-configuration" },
             { text: "Provider connectivity", link: "/installation/provider-configuration" },
             { text: "Verify installation", link: "/installation/verify-installation" },

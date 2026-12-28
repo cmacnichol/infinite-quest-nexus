@@ -58,3 +58,24 @@ describe("Compose published address", () => {
     expect(publishedPorts(composeWith("compose.override.example.yaml"))).toEqual(['- "127.0.0.1:5432:5432"']);
   });
 });
+
+// Somebody who did not clone the repository installs from these files.
+describe("Published image examples", () => {
+  const image = "ghcr.io/cmacnichol/infinite-quest-nexus:1.0.0-rc.1";
+  const read = (file: string) => readFileSync(file, "utf8").replace(/\r\n/gu, "\n");
+  /** The application service and everything after it, without comments. */
+  const application = (compose: string) => compose.slice(compose.indexOf("  infinitequest-app:\n")).replace(/^\s*#.*\n/gmu, "");
+
+  it("runs the published image and otherwise matches compose.yaml", () => {
+    const source = application(read("compose.yaml")).replace(/    build:\n[\s\S]*?    image: .*\n/u, `    image: \${NEXUS_IMAGE:-${image}}\n`);
+    expect(application(read("deploy/compose/compose.yaml"))).toBe(source);
+  });
+
+  it("names one version everywhere", () => {
+    for (const file of ["deploy/compose/compose.yaml", "deploy/compose/.env.example", "deploy/swarm/stack.yaml", "deploy/swarm/nexus.env.example"]) {
+      const named = read(file).match(/ghcr\.io\/cmacnichol\/infinite-quest-nexus:[\w.-]+/gu);
+      expect(named, file).not.toBeNull();
+      expect(new Set(named), file).toEqual(new Set([image]));
+    }
+  });
+});

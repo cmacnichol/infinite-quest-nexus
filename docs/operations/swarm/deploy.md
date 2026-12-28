@@ -2,6 +2,16 @@
 
 For an existing Compose installation, follow [Move from Compose to a Swarm](./from-compose.md) instead.
 
+The stack runs the published image, `ghcr.io/cmacnichol/infinite-quest-nexus:1.0.0-rc.1`. You need no copy of the repository. On the manager, make a folder and download the files (they exist once `1.0.0-rc.1` is released):
+
+```bash
+mkdir -p nexus/deploy/swarm && cd nexus
+base=https://raw.githubusercontent.com/cmacnichol/infinite-quest-nexus/v1.0.0-rc.1/deploy/swarm
+for file in stack.yaml nexus.env.example instance-settings.override.yaml; do
+  curl -fsSLo "deploy/swarm/$file" "$base/$file"
+done
+```
+
 1. Prepare [external PostgreSQL](./external-postgresql.md), private DNS, and the [shared storage](./shared-assets.md).
 2. Limit the [published port](./architecture.md#published-port) with a firewall. It is open on every node, and Nexus has no login.
 3. [Create the Swarm secrets](./secrets-and-configs.md#load-secrets-from-bitwarden-secrets-manager).

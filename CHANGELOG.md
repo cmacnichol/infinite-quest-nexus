@@ -53,6 +53,7 @@ The first release candidate. It covers everything since 0.1.0, the version of Ju
 - Installation Settings in the application, with a restart from the same page.
 - System Archive, a documented recovery set and an automated Restore Drill. Restored pictures load again.
 - A guide to move from Compose to a Swarm.
+- Compose and Swarm examples that run the published image, without a copy of the repository.
 - The published image is started and checked before it is published.
 
 ### Licence and security

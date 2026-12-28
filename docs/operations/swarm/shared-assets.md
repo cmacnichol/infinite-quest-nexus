@@ -11,6 +11,12 @@ Both API and worker services bind mount:
 
 The host path must be the same shared filesystem on every eligible node. The repository example assumes an externally managed CephFS-style mount but does not provision or verify it.
 
+Create the two folders once, on a node that has the shared filesystem mounted. The containers run as user and group 10001:
+
+```bash
+sudo install -d -o 10001 -g 10001 /srv/docker/appdata/infinite-quest-nexus/assets /srv/docker/appdata/infinite-quest-nexus/archives
+```
+
 Requirements:
 
 - The path exists before tasks start.
