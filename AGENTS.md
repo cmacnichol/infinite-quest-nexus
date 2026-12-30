@@ -146,6 +146,10 @@ Before assigning triage labels, read [Triage labels](docs/agents/triage-labels.m
 
 Single-context: root `CONTEXT.md` glossary plus ADRs in `docs/architecture/`. Before exploring a domain or changing domain documentation, read [Domain docs](docs/agents/domain.md).
 
+### Installed skills
+
+Skills are stored in `.agents/skills/` and copied to `.claude/skills/`. Before adding, changing or updating one, read [Installed skills](docs/agents/skills.md).
+
 ## Documentation and tools
 
 Before changing scene-context assembly or tracker handling, read the [scene-context and mechanics review note](docs/architecture/scene-context-mechanics-review.md). The note records an open review question; existing mechanics-separation safeguards remain in force.
