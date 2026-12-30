@@ -101,6 +101,7 @@ env/
 .vscode/
 /.claude/*
 !/.claude/CLAUDE.md
+!/.claude/skills/
 *.swp
 *.swo
 *~

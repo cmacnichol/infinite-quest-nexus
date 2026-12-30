@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { agentSkillCopyViolations } from "./agent-skill-copies.mjs";
 import { checkClientBoundaries } from "./check-client-boundaries.mjs";
 import {
   checkAssetImportStorageCompositionInventory,
@@ -159,6 +160,7 @@ for (const requiredFile of REQUIRED_WORLD_CAMPAIGN_BOUNDARIES) {
   }
 }
 
+violations.push(...agentSkillCopyViolations(files, normalizedText));
 violations.push(...checkClientBoundaries());
 
 if (violations.length > 0) {
