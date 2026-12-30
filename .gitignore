@@ -56,9 +56,6 @@ docs/*.local.md
 /.kangentic/
 kangentic.json
 /.worktrees/
-/.repowise/
-.repowise-workspace/
-.repowise-workspace.yaml
 
 # Python caches and tooling
 __pycache__/
@@ -100,7 +97,6 @@ env/
 
 # Editors and local agent configuration
 .mcp.json
-.projectmem/
 .idea/
 .vscode/
 /.claude/*
