@@ -43,7 +43,7 @@
   },
   "dependencies": {
     "@fastify/multipart": "^10.1.10",
-    "@fastify/static": "^10.1.12",
+    "@fastify/static": "^11.0.0",
     "@infinite-quest/contracts": "workspace:*",
     "@sogni-ai/sogni-client": "5.70.0",
     "ajv": "8.20.0",
