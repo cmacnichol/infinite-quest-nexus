@@ -63,7 +63,7 @@
   "devDependencies": {
     "@babel/parser": "8.0.4",
     "@types/archiver": "^8.0.0",
-    "@playwright/test": "^1.62.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.4.0",
     "@types/pg": "^8.23.1",
     "@types/unzipper": "0.10.11",
